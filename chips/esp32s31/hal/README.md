@@ -35,7 +35,8 @@ holds what lies below every block: the reset root (`root`), ownership
 (`owner`), the harts (`cores`), the platform port (`platform`), the DMA memory
 core (`memory`: `dma_address`, `dma_static`; the `dma_static!` macro is exported
 at the crate root) and the bootstrap's owners (`boot`). `power` holds the
-platform clocks, common radio power and the PMU sleep (`sleep`). `radio` holds the shared domain
+modem clock accounting (`clock`), the platform clocks it holds (`platform`),
+the radio's clients (`radio`) and the PMU sleep (`sleep`). `radio` holds the shared domain
 (`domain`), the modem (`modem`), coexistence (`coex`), the PHY's registers
 (`phy`) and Wi-Fi's hardware (`ieee80211`). The root drops the PAC's owners of their
 blocks at its claim, as it drops the PMU wake observer, and the shared radio
@@ -56,9 +57,17 @@ proof, `MacBlockReset`, is taken by the cold preparation
 (`radio::ieee80211::init::initialize_wifi_mac`), which is the Wi-Fi owner's
 and runs on the Wi-Fi partition alone.
 
-Shared radio membership, epoch policy, common power, semantic verification,
-cold-baseline restore and clock refcounts live in `oer-chips-family-radio-power`;
-HAL supplies owned atom ports and affine proofs.
+No owner of common power exists. Wi-Fi's power-up is its own three things:
+its power gate, its low-power clock (read before it is written, written back
+at its power-down) and its baseband-and-MAC reset, at every power-up. Every
+field the radio's modules share is written only by the modem clock
+accounting, at its first hold and its last release: the modem's register bus
+clock, the active ICG code and the ICG maps are its edge of "any holder"; the
+analog-I2C master's source select goes with that master's gate; every gate of
+`CLK_CONF1` and `MODEM_CONF` is its device's. A platform gate's first hold
+reads it and its last release writes that back, so a gate the boot left open
+stays open. The registration's epoch and Wi-Fi's low-power clock choice live in
+`oer-chips-family-radio-power`.
 `oer-chips-family-radio-phy` owns analog-I2C power/reset readback decisions, retained-wake
 parallel-host waits, serial-byte routing decisions and publication/completion
 order, PBus mode/completion order and short settles. The generated S31 routing

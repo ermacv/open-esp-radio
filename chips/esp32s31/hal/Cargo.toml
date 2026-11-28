@@ -9,7 +9,7 @@ description = "Ownership and async HAL boundaries for the ESP32-S31 radio"
 
 [features]
 # Synthetic Wi-Fi observations and DMA bindings for explicit test builds.
-test-support = ["oer-chips-family-radio-power/test-support", "oer-portable-riscv/host-hart"]
+test-support = ["oer-portable-riscv/host-hart"]
 
 [dependencies]
 oer-portable-clock = { path = "../../../portable/clock" }
@@ -46,7 +46,6 @@ oer-chips-family-platform-port = { path = "../../family/platform/port", features
 oer-chips-family-facts = { path = "../../family/facts" }
 
 [dev-dependencies]
-oer-chips-family-radio-power = { path = "../../family/radio/power", features = ["test-support"] }
 oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 oer-protocols-radio-regulatory = { path = "../../../protocols/radio/regulatory", features = ["test-support"] }
 critical-section = { version = "1.2.0", features = ["std"] }

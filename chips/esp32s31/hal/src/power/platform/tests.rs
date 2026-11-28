@@ -1,5 +1,6 @@
 //! The platform words' gates and their holders.
-use super::{PlatformClock, PlatformClocks};
+use super::{I2cMasterSource, PlatformClock, PlatformClocks};
+use oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m;
 use oer_chips_esp32s31_pac::{hp_sys_clkrst::HpSysClkrstPll160, modem_lpcon::ModemLpconChipClocks};
 use std::{vec, vec::Vec};
 
@@ -14,22 +15,34 @@ const ALL: [PlatformClock; 3] = [
     PlatformClock::ModemCoexistence,
 ];
 
+/// A test's analog-I2C master source select.
+struct Source(ClkI2cMstSel160m);
+
+impl I2cMasterSource for Source {
+    fn i2c_master_source(&self) -> ClkI2cMstSel160m {
+        self.0
+    }
+    fn set_i2c_master_source(&mut self, source: ClkI2cMstSel160m) {
+        self.0 = source;
+    }
+}
+
 #[test]
-fn the_first_hold_opens_a_gate_and_the_last_closes_it_keeping_every_other_bit() {
+fn the_first_hold_opens_a_closed_gate_and_the_last_closes_it_keeping_every_other_bit() {
     let (mut lpcon, mut clkrst) = memory();
     let mut clocks = PlatformClocks::host(&mut lpcon, &mut clkrst).expect("memory holds the words");
+    let mut source = Source(ClkI2cMstSel160m::Default);
     for clock in ALL {
         assert!(!clocks.gate_open(clock));
-        let first = clocks.acquire(clock);
+        clocks.acquire(clock, &mut source);
         assert!(clocks.gate_open(clock), "{clock:?}: the first hold opens");
-        let second = clocks.acquire(clock);
-        clocks.release(first);
+        clocks.acquire(clock, &mut source);
+        clocks.release(clock, &mut source);
         assert!(clocks.gate_open(clock), "{clock:?}: a hold is left");
-        assert!(clocks.any_held());
-        clocks.release(second);
+        clocks.release(clock, &mut source);
         assert!(!clocks.gate_open(clock), "{clock:?}: the last hold closes");
     }
-    assert!(!clocks.any_held());
+    assert_eq!(source.0, ClkI2cMstSel160m::Default, "the source as found");
     drop(clocks);
     let clkrst = HpSysClkrstPll160::host(&mut clkrst).expect("memory holds the word");
     assert_eq!(
@@ -41,13 +54,41 @@ fn the_first_hold_opens_a_gate_and_the_last_closes_it_keeping_every_other_bit() 
     assert_eq!(lpcon.read_clk_conf().record_word(), 0xa5a5_a5a0);
 }
 
+/// A gate the boot left open stays open after the last release, and the
+/// analog-I2C master's source is selected while held and written back as
+/// found.
+#[test]
+fn a_gate_found_open_stays_open_and_the_source_goes_back_as_found() {
+    let (mut lpcon, mut clkrst) = memory();
+    let mut clocks = PlatformClocks::host(&mut lpcon, &mut clkrst).expect("memory holds the words");
+    let mut source = Source(ClkI2cMstSel160m::Default);
+    for clock in ALL {
+        clocks.acquire(clock, &mut source);
+    }
+    assert_eq!(
+        source.0,
+        ClkI2cMstSel160m::I2cMst160m,
+        "the first hold selects 160 MHz"
+    );
+    // A second epoch starts with every gate open, as the boot leaves two.
+    for clock in ALL {
+        clocks.release(clock, &mut source);
+        clocks.set_gate(clock, true);
+    }
+    assert_eq!(source.0, ClkI2cMstSel160m::Default);
+    for clock in ALL {
+        clocks.acquire(clock, &mut source);
+        clocks.release(clock, &mut source);
+        assert!(clocks.gate_open(clock), "{clock:?}: found open, left open");
+    }
+}
+
 #[test]
 fn the_wifi_power_gate_is_opened_and_closed_by_its_own_edges() {
     let (mut lpcon, mut clkrst) = memory();
     let mut clocks = PlatformClocks::host(&mut lpcon, &mut clkrst).expect("memory holds the words");
     clocks.open_wifi_power();
     assert!(clocks.wifi_power_open());
-    assert!(!clocks.any_held(), "the Wi-Fi power gate is no count");
     assert!(ALL.iter().all(|clock| !clocks.gate_open(*clock)));
     clocks.close_wifi_power();
     assert!(!clocks.wifi_power_open());

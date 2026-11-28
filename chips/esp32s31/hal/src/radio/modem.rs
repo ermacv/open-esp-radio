@@ -7,13 +7,13 @@ pub(crate) mod ops;
 mod ops_tests;
 pub mod ownership;
 pub mod platform;
+pub(crate) mod power_state;
 pub mod shared_clock;
 pub mod syscon;
 pub mod values;
 pub use super::coex::timer_bank::CoexGrantTimerRegisters;
 pub use clock_device::ModemClockDevice;
 pub use ownership::{ForeignWifiMacWords, SharedRadioRegisters};
-pub use platform::{PlatformClockPowerObservation, PlatformPllSourceBaseline, WifiPowerBaseline};
 pub use shared_clock::*;
 pub use syscon::*;
 

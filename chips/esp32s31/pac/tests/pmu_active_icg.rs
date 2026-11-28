@@ -31,7 +31,7 @@ fn active_icg_selection_preserves_inherited_bits_and_other_words() {
             .expect("host memory holds the PMU owner")
             .modify_hp_active_icg_modem(|w| {
                 w.set_hp_active_dig_icg_modem_code(
-                    hp_active_icg_modem::HpActiveDigIcgModemCode::Active,
+                    hp_active_icg_modem::HpActiveDigIcgModemCode::Active.into(),
                 );
             });
         assert_eq!(memory, expected);

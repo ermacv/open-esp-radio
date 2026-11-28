@@ -625,7 +625,8 @@ impl RadioHardware {
     /// # Errors
     ///
     /// Returns both owners, the domain in its place, while a client holds
-    /// common power or a PHY calibration still owns a restore obligation.
+    /// the grant-protect request or a PHY calibration still owns a restore
+    /// obligation.
     #[allow(
         clippy::result_large_err,
         reason = "rejection returns the domain's handle and every partition without allocation"
@@ -676,19 +677,6 @@ pub enum RadioPhyReleaseError {
     BluetoothTxPowerControlRestorePending,
     /// The route still owns TSENS/SAR-I2C, or an acquisition failed mid-reset.
     TemperatureResourcesHeld,
-    /// A route-owned cold-power field did not return to its captured baseline.
-    WifiPowerRestore(WifiPowerRestoreCheckpoint),
-}
-
-/// Exact stage whose route-owned cold-power baseline could not be restored.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WifiPowerRestoreCheckpoint {
-    /// Modem syscon clocks and resets did not read back.
-    ModemSyscon,
-    /// The upstream PLL-source fields did not read back.
-    ModemSourceClocks,
-    /// The modem register bus clock did not read back.
-    ModemRegisterBusClock,
 }
 
 /// Reject release while a PHY calibration still owns a restore obligation.

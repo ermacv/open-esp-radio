@@ -1158,18 +1158,20 @@ defines the scan's scope and limits.
   the runtime epoch and lends it with `&mut`. There is no shared register
   arena or dynamic borrow guard.
 
-The family `oer-chips-family-radio-power` executes common radio power prerequisites,
-semantic power checks, ordered cold-baseline restoration and platform clock
-reference transitions over HAL register ports. HAL keeps the clock-word claim,
-register atoms, the permanent PSRAM MPLL owner and PHY custody. S31 modem clock
+No owner of common power exists. Wi-Fi's power-up is its own three things
+(its power gate, its low-power clock read before written and written back at
+its power-down, its block's reset); every field the radio's modules share is
+written only by the modem clock accounting, at its first hold and its last
+release, the modem's bus clock, ICG code and maps being its edge of "any
+holder". HAL keeps the clock-word claim, register atoms and PHY custody. S31 modem clock
 tables live in `knowledge::modem_clock`, with a HAL newtype implementing the
 family dependency contract. `oer-chips-family-radio-modem-clock` counts each
 dependency's holders and its `execution` orders the upstream-source and device
 edges; none can refuse. A module's hold is one token (the PHY's
 `PhyModuleHeld`, from the split's one `PhyModuleFree`; calibration's, which
 borrows it; Wi-Fi's `WifiClocksOn`), so the build bounds every count. The
-radio family also owns common-power membership, registration epoch policy and
-the low-power/external-coexistence edge order. The S31 HAL binding retains
+family `oer-chips-family-radio-power` keeps the registration's epoch and Wi-Fi's
+low-power clock choice. The S31 HAL binding retains
 affine public proofs and clock guards and lends its register atoms to those
 drivers. The PHY's registers are lent from the domain for the length of one
 operation. Neither family depends on a chip or protocol
@@ -1234,9 +1236,8 @@ successor; this section describes what the build holds.
   runs when the calibration sources change. A change to how a calibration
   field is computed or replayed raises the calibration revision, so a cached
   record of another revision is never replayed.
-- **Power and reset.** Common radio power enables the shared domain without
-  resetting the Wi-Fi MAC; Wi-Fi's power entry pulses its baseband and MAC
-  once per boot. The radio domain's owner resets the MAC's block
+- **Power and reset.** Wi-Fi's power-up pulses its baseband and MAC at
+  every power-up, as the block's owner does when it takes it. The radio domain's owner resets the MAC's block
   (`RST_WIFIMAC`, in the shared reset word only it writes) and writes back,
   in the same step, what
   the domain keeps inside that block: the PHY's channel field of the tuned

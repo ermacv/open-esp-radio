@@ -81,19 +81,3 @@ fn a_split_reunites_and_retires_the_registration() {
     let third = register(&mut shared);
     assert!(third != first && third != second);
 }
-
-#[test]
-fn reunion_waits_for_common_power() {
-    use crate::radio::domain::RadioClient;
-    let (mut shared, partitions) =
-        RadioHardware::for_host_test().split(crate::system::root::host_place());
-    shared.hold_common_power_for_test(RadioClient::Bluetooth);
-    let Err(failure) = RadioHardware::reunite(shared, partitions) else {
-        panic!("a client still holds common power");
-    };
-    assert_eq!(
-        failure.error(),
-        super::ReunionError::Shared(RadioDomainReleaseError::CommonPowerHeld)
-    );
-    let (_shared, _partitions) = failure.into_parts();
-}

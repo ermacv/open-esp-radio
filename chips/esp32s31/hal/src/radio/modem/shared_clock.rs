@@ -5,16 +5,9 @@
 
 #![forbid(unsafe_code)]
 
-use oer_chips_esp32s31_pac::dictionaries::IcgState;
 use oer_chips_family_radio_power::clocks::{RtcSlowClockSource, WifiLowPowerClockSource};
 
 use crate::{radio::modem::values::ModemLowPowerClockDivider, radio::phy::RadioPhyRegisters};
-
-/// Semantic route-owned observation used by protocol clock checkpoints.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SharedModemClockObservation {
-    pub power_state_map_configured: bool,
-}
 
 impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     /// The RTC slow-clock source, as `clk_ll_rtc_slow_get_src` reads it.
@@ -65,6 +58,36 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
         );
     }
 
+    /// Wi-Fi's low-power clock fields as they are, before its power-up
+    /// selects them.
+    pub(crate) fn wifi_low_power_found(&self) -> WifiLowPowerFound {
+        let registers = &self.peripherals.modem_lpcon_power;
+        let conf = registers.read_wifi_lp_clk_conf();
+        WifiLowPowerFound {
+            slow_oscillator: conf.clk_wifipwr_lp_sel_osc_slow(),
+            fast_oscillator: conf.clk_wifipwr_lp_sel_osc_fast(),
+            crystal_32khz: conf.clk_wifipwr_lp_sel_xtal32k(),
+            crystal: conf.clk_wifipwr_lp_sel_xtal(),
+            divider: conf.clk_wifipwr_lp_div_num(),
+            modem_32khz: registers.read_modem_32k_clk_conf().clk_modem_32k_sel(),
+        }
+    }
+
+    /// Write back what Wi-Fi's power-up found: its power-down.
+    pub(crate) fn restore_wifi_low_power(&mut self, found: WifiLowPowerFound) {
+        let registers = &mut self.peripherals.modem_lpcon_power;
+        registers.modify_wifi_lp_clk_conf(|w| {
+            w.set_clk_wifipwr_lp_sel_osc_slow(found.slow_oscillator)
+                .set_clk_wifipwr_lp_sel_osc_fast(found.fast_oscillator)
+                .set_clk_wifipwr_lp_sel_xtal32k(found.crystal_32khz)
+                .set_clk_wifipwr_lp_sel_xtal(found.crystal)
+                .set_clk_wifipwr_lp_div_num(found.divider);
+        });
+        registers.modify_modem_32k_clk_conf(|w| {
+            w.set_clk_modem_32k_sel(found.modem_32khz);
+        });
+    }
+
     #[doc(hidden)]
     pub fn prepare_shared_modem_clock_map(&mut self) {
         // This is the vendor's monotonic global ICG-map initialization, not
@@ -74,54 +97,31 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
             &mut self.peripherals.modem_lpcon_power,
         );
     }
+}
 
-    #[doc(hidden)]
-    pub fn shared_modem_clock_observation(&self) -> SharedModemClockObservation {
-        let clk_conf_power_st = self.peripherals.modem_lpcon_power.read_clk_conf_power_st();
-        let (
-            wifi_power_map_bit_one,
-            wifi_power_map_bit_two,
-            coexistence_map_bit_one,
-            coexistence_map_bit_two,
-            phy_i2c_map_bit_one,
-            phy_i2c_map_bit_two,
-            low_power_apb_map_bit_one,
-            low_power_apb_map_bit_two,
-        ) = (
-            clk_conf_power_st
-                .clk_wifipwr_st_map()
-                .contains(IcgState::NogatingModem),
-            clk_conf_power_st
-                .clk_wifipwr_st_map()
-                .contains(IcgState::NogatingActive),
-            clk_conf_power_st
-                .clk_coex_st_map()
-                .contains(IcgState::NogatingModem),
-            clk_conf_power_st
-                .clk_coex_st_map()
-                .contains(IcgState::NogatingActive),
-            clk_conf_power_st
-                .clk_i2c_mst_st_map()
-                .contains(IcgState::NogatingModem),
-            clk_conf_power_st
-                .clk_i2c_mst_st_map()
-                .contains(IcgState::NogatingActive),
-            clk_conf_power_st
-                .clk_lp_apb_st_map()
-                .contains(IcgState::NogatingModem),
-            clk_conf_power_st
-                .clk_lp_apb_st_map()
-                .contains(IcgState::NogatingActive),
-        );
-        SharedModemClockObservation {
-            power_state_map_configured: wifi_power_map_bit_one
-                && wifi_power_map_bit_two
-                && coexistence_map_bit_one
-                && coexistence_map_bit_two
-                && phy_i2c_map_bit_one
-                && phy_i2c_map_bit_two
-                && low_power_apb_map_bit_one
-                && low_power_apb_map_bit_two,
+/// Wi-Fi's low-power clock fields as its power-up found them: what its
+/// power-down writes back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WifiLowPowerFound {
+    slow_oscillator: bool,
+    fast_oscillator: bool,
+    crystal_32khz: bool,
+    crystal: bool,
+    divider: oer_chips_esp32s31_pac::Bits<12>,
+    modem_32khz: oer_chips_esp32s31_pac::Bits<2>,
+}
+
+impl WifiLowPowerFound {
+    /// A value over a host-test partition, which no power-up read.
+    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "riscv32")))]
+    pub(crate) const fn for_host_test() -> Self {
+        Self {
+            slow_oscillator: false,
+            fast_oscillator: false,
+            crystal_32khz: false,
+            crystal: false,
+            divider: oer_chips_esp32s31_pac::Bits::constant::<0>(),
+            modem_32khz: oer_chips_esp32s31_pac::Bits::constant::<0>(),
         }
     }
 }

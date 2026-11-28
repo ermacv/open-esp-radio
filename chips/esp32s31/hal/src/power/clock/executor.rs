@@ -8,80 +8,65 @@
 //!
 //! For the modem PLL-source dependency the executor takes the 160 MHz
 //! source before opening the modem gate and gives it back after closing the
-//! gate, in the vendor order. Each platform hold lives in
-//! [`ModemPlatformClocks`] while its dependency is enabled.
+//! gate, in the vendor order. The platform clocks count these edges, which
+//! the accounting pairs.
 
 use crate::{
-    power::platform::{PlatformClock, PlatformGates, PlatformHold},
+    power::platform::{I2cMasterSource, PlatformClock, PlatformGates},
     radio::modem::ModemClockDevice,
     radio::phy::RadioPhyRegisters,
 };
 
 use super::{ChipDependency, Dependency};
+use crate::radio::modem::power_state::ModemPowerFound;
 
-/// The platform holds the modem clock accounting's dependency edges keep,
-/// one a platform clock while a dependency that needs it is enabled.
-#[derive(Debug, Default)]
-pub(crate) struct ModemPlatformClocks {
-    pll_f160m: Option<PlatformHold>,
-    analog_i2c: Option<PlatformHold>,
-    coexistence: Option<PlatformHold>,
-}
-
-impl ModemPlatformClocks {
-    fn slot(&mut self, clock: PlatformClock) -> &mut Option<PlatformHold> {
-        match clock {
-            PlatformClock::Pll160m => &mut self.pll_f160m,
-            PlatformClock::AnalogI2cMaster => &mut self.analog_i2c,
-            PlatformClock::ModemCoexistence => &mut self.coexistence,
-        }
-    }
-
-    /// Take `clock` for its dependency's acquire edge.
-    fn acquire(&mut self, clock: PlatformClock, platform: &mut impl PlatformGates) {
-        let slot = self.slot(clock);
-        if slot.is_none() {
-            *slot = Some(platform.acquire(clock));
-        }
-    }
-
-    /// Give back the hold `clock`'s dependency keeps.
-    fn release(&mut self, clock: PlatformClock, platform: &mut impl PlatformGates) {
-        if let Some(hold) = self.slot(clock).take() {
-            platform.release(hold);
-        }
-    }
-}
-
-/// Modem clock gates driven by the radio PAC.
-pub(crate) trait ModemClockPort {
-    /// Publish the active modem state and its clock maps before any module
-    /// gate is opened, including the PHY's pre-client registration clocks.
-    fn prepare_power_state(&mut self);
+/// Modem clock gates driven by the radio PAC, the modem's power state and
+/// the analog-I2C master's source select.
+pub(crate) trait ModemClockPort: I2cMasterSource {
+    /// What the power state's publication found.
+    type PowerState: Copy;
+    /// Publish the modem's power state at the first hold of anything:
+    /// what it found.
+    fn publish_power_state(&mut self) -> Self::PowerState;
+    /// Write back what the publication found, at the last release.
+    fn withdraw_power_state(&mut self, found: Self::PowerState);
     fn enable_device(&mut self, device: ModemClockDevice);
     fn disable_device(&mut self, device: ModemClockDevice);
 }
 
 impl<P: crate::radio::phy::registers::RadioPlacement> ModemClockPort for RadioPhyRegisters<P> {
-    fn prepare_power_state(&mut self) {
-        self.prepare_modem_syscon_clock_map();
-        self.prepare_shared_modem_clock_map();
-        self.publish_modem_power_state();
+    type PowerState = ModemPowerFound;
+    fn publish_power_state(&mut self) -> ModemPowerFound {
+        self.publish_modem_power_state()
     }
-
+    fn withdraw_power_state(&mut self, found: ModemPowerFound) {
+        self.withdraw_modem_power_state(found);
+    }
     fn enable_device(&mut self, device: ModemClockDevice) {
         self.enable_modem_clock_device(device);
     }
-
     fn disable_device(&mut self, device: ModemClockDevice) {
         self.disable_modem_clock_device(device);
+    }
+}
+
+impl<P: crate::radio::phy::registers::RadioPlacement> I2cMasterSource for RadioPhyRegisters<P> {
+    fn i2c_master_source(
+        &self,
+    ) -> oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m {
+        self.phy_i2c_master_source()
+    }
+    fn set_i2c_master_source(
+        &mut self,
+        source: oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m,
+    ) {
+        self.set_phy_i2c_master_source(source);
     }
 }
 
 /// Borrowed chip binding; this owner lends no register handle to the family.
 pub(crate) struct ModemExecution<'a, H, G> {
     pub(crate) port: &'a mut H,
-    pub(crate) held: &'a mut ModemPlatformClocks,
     pub(crate) platform: &'a mut G,
 }
 
@@ -115,6 +100,7 @@ impl<H: ModemClockPort, G: PlatformGates>
 {
     type Device = ModemClockDevice;
     type Clock = PlatformClock;
+    type PowerState = H::PowerState;
 
     fn action(
         dependency: Dependency,
@@ -147,8 +133,12 @@ impl<H: ModemClockPort, G: PlatformGates>
         })
     }
 
-    fn prepare_power_state(&mut self) {
-        self.port.prepare_power_state();
+    fn publish_power_state(&mut self) -> H::PowerState {
+        self.port.publish_power_state()
+    }
+
+    fn withdraw_power_state(&mut self, found: H::PowerState) {
+        self.port.withdraw_power_state(found);
     }
 
     fn enable_device(&mut self, device: ModemClockDevice) {
@@ -160,11 +150,11 @@ impl<H: ModemClockPort, G: PlatformGates>
     }
 
     fn acquire_clock(&mut self, clock: PlatformClock) {
-        self.held.acquire(clock, self.platform);
+        self.platform.acquire(clock, self.port);
     }
 
     fn release_clock(&mut self, clock: PlatformClock) {
-        self.held.release(clock, self.platform);
+        self.platform.release(clock, self.port);
     }
 }
 

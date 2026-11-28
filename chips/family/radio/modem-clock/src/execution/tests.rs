@@ -29,6 +29,7 @@ impl ModemClockDependency for Dependency {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Event {
     Prepare,
+    Withdraw(u8),
     Acquire(u8),
     Enable(u8),
     Disable(u8),
@@ -43,6 +44,7 @@ struct Port {
 impl RegisterPort<Dependency> for Port {
     type Device = u8;
     type Clock = u8;
+    type PowerState = u8;
     fn action(dependency: Dependency) -> Action<u8, u8> {
         match dependency {
             Dependency::Source => Action::Source {
@@ -53,8 +55,12 @@ impl RegisterPort<Dependency> for Port {
             Dependency::Gate => Action::Device(1),
         }
     }
-    fn prepare_power_state(&mut self) {
+    fn publish_power_state(&mut self) -> u8 {
         self.events.push(Event::Prepare);
+        3
+    }
+    fn withdraw_power_state(&mut self, found: u8) {
+        self.events.push(Event::Withdraw(found));
     }
     fn enable_device(&mut self, device: u8) {
         self.events.push(Event::Enable(device));
@@ -97,22 +103,23 @@ fn upstream_brackets_its_device_in_both_directions_in_order() {
             Event::Disable(0),
             Event::Release(0),
             Event::Release(1),
-            Event::Disable(1)
+            Event::Disable(1),
+            Event::Withdraw(3)
         ]
     );
 }
 
 #[test]
-fn a_second_holder_publishes_the_maps_and_performs_no_edge() {
+fn a_second_holder_publishes_nothing_and_performs_no_edge() {
     let mut counts = ModemClockCounts::new();
     let mut port = Port::default();
     acquire(&mut counts, every(), &mut port);
     port.events.clear();
     acquire(&mut counts, every(), &mut port);
-    assert_eq!(port.events, [Event::Prepare]);
-    port.events.clear();
+    assert!(port.events.is_empty());
     release(&mut counts, every(), &mut port);
     assert!(port.events.is_empty());
     release(&mut counts, every(), &mut port);
-    assert_eq!(port.events.len(), 4);
+    assert_eq!(port.events.len(), 5);
+    assert_eq!(port.events.last(), Some(&Event::Withdraw(3)));
 }

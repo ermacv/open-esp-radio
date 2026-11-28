@@ -3,11 +3,11 @@
 //! Splitting the radio issues each client its [`CoexAbsent`]. Entering
 //! coexistence turns it into a [`Coexisting`] and leaving turns it back, so
 //! a client takes part at most once and `coex_enable` and `coex_disable`
-//! cannot be unbalanced. A client leaves common power only while it shows
-//! its [`CoexAbsent`]: it cannot leave power while it takes part.
+//! cannot be unbalanced. Wi-Fi powers down only while it shows its
+//! [`CoexAbsent`]: it cannot power down while it takes part.
 //!
-//! Coexistence does not depend on the client's common power: Wi-Fi enables
-//! it before entering power.
+//! Coexistence does not depend on Wi-Fi's power: Wi-Fi enables it before
+//! its power-up.
 
 use core::marker::PhantomData;
 
@@ -15,35 +15,33 @@ use crate::power::radio::RadioClientKind;
 
 /// Client `K` takes no part in coexistence.
 ///
-/// A client leaves common power only while it shows this state:
+/// Wi-Fi powers down only while it shows this state:
 ///
 /// ```
-/// use oer_chips_esp32s31_hal::radio::domain::{CoexAbsent, CommonPower, RadioDomain, WifiClient};
-/// use oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRadioRegisters;
+/// use oer_chips_esp32s31_hal::radio::domain::{CoexAbsent, RadioDomain, WifiClient};
+/// use oer_chips_esp32s31_hal::radio::ieee80211::client::{WifiCold, WifiPowered};
 ///
 /// fn leave(
 ///     radio: &mut RadioDomain,
-///     wifi: &WifiRadioRegisters,
-///     power: CommonPower<WifiClient>,
+///     powered: WifiPowered,
 ///     coex: &CoexAbsent<WifiClient>,
-/// ) {
-///     let _ = radio.exit_common_power(wifi, power, coex);
+/// ) -> WifiCold {
+///     powered.power_down(radio, coex)
 /// }
 /// ```
 ///
 /// Not while it takes part:
 ///
 /// ```compile_fail,E0308
-/// use oer_chips_esp32s31_hal::radio::domain::{CommonPower, Coexisting, RadioDomain, WifiClient};
-/// use oer_chips_esp32s31_hal::radio::ieee80211::registers::WifiRadioRegisters;
+/// use oer_chips_esp32s31_hal::radio::domain::{Coexisting, RadioDomain, WifiClient};
+/// use oer_chips_esp32s31_hal::radio::ieee80211::client::{WifiCold, WifiPowered};
 ///
 /// fn leave(
 ///     radio: &mut RadioDomain,
-///     wifi: &WifiRadioRegisters,
-///     power: CommonPower<WifiClient>,
+///     powered: WifiPowered,
 ///     coex: &Coexisting<WifiClient>,
-/// ) {
-///     let _ = radio.exit_common_power(wifi, power, coex);
+/// ) -> WifiCold {
+///     powered.power_down(radio, coex)
 /// }
 /// ```
 ///

@@ -118,7 +118,6 @@ pub(crate) type Failure = (u32, u32);
 /// The phases a failure names.
 pub(crate) mod phase {
     pub const REGISTER: u32 = 1;
-    pub const POWER: u32 = 2;
     pub const MAINTAIN: u32 = 6;
     pub const CHANNEL: u32 = 8;
     pub const MAC_COLD: u32 = 10;
@@ -289,15 +288,12 @@ async fn tune(
     .map_err(|_| (phase::CHANNEL, 1))
 }
 
-/// What stays held for the run beside the radio: coexistence and power.
+/// What stays held for the run beside the radio: coexistence.
 pub(crate) struct Held {
     _coex: Option<
         oer_chips_esp32s31_hal::radio::domain::Coexisting<
             oer_chips_esp32s31_hal::radio::domain::WifiClient,
         >,
-    >,
-    _power: oer_chips_esp32s31_hal::radio::domain::CommonPower<
-        oer_chips_esp32s31_hal::radio::domain::WifiClient,
     >,
 }
 
@@ -360,7 +356,7 @@ pub(crate) async fn bring_up<'p>(
     let waits = timer.tally().take();
     let coexisting = radio.enter_coex(coex);
     let (cold, walker) = WifiCold::from_partition(wifi);
-    let (powered, power) = cold.power_up(&mut radio).map_err(|_| (phase::POWER, 0))?;
+    let powered = cold.power_up(&mut radio);
     let (mut clocked, first) = powered.enable_clocks(&mut radio);
     clocked.set_initialized(&mut radio, WifiInitialization::Initialized);
     let open = track_if_due(&mut radio, &mut phy, open, timer, platform).await?;
@@ -428,7 +424,6 @@ pub(crate) async fn bring_up<'p>(
         station,
         held: Held {
             _coex: Some(coexisting),
-            _power: power,
         },
     })
 }

@@ -55,7 +55,10 @@ impl ModemClockDependency for Dependency {
 }
 
 /// The radio's modem clock counts.
-pub(crate) type ModemClockCounts = oer_chips_family_radio_modem_clock::ModemClockCounts<Dependency>;
+pub(crate) type ModemClockCounts = oer_chips_family_radio_modem_clock::ModemClockCounts<
+    Dependency,
+    crate::radio::modem::power_state::ModemPowerFound,
+>;
 
 /// The modules the radio owner holds, each by its one token: the PHY's
 /// (`PhyModuleHeld`, made from the split's one `PhyModuleFree`), its
@@ -100,20 +103,25 @@ pub(crate) const fn held(dependency: ChipDependency) -> bool {
     holders(dependency) > 0
 }
 
-/// Whether a held module's dependency needs `clock`: the modem accounting
-/// then holds it once.
-pub(crate) const fn platform_clock_needed(clock: crate::power::platform::PlatformClock) -> bool {
+/// The most holders `clock` has: one edge-pair of the accounting a held
+/// dependency that needs it, and, for a dependency whose count another owner
+/// keeps (the analog-I2C master), one a held module that lists it.
+pub(crate) const fn platform_clock_holders(clock: crate::power::platform::PlatformClock) -> u16 {
     let mut rest = ChipDependency::LOW_BIT_FIRST.as_slice();
+    let mut total = 0;
     while let Some((dependency, tail)) = rest.split_first() {
         if let Some(needed) = platform_clock_of(*dependency)
             && needed as u8 == clock as u8
-            && held(*dependency)
         {
-            return true;
+            total += if dependency.refcounted() {
+                if held(*dependency) { 1 } else { 0 }
+            } else {
+                holders(*dependency)
+            };
         }
         rest = tail;
     }
-    false
+    total
 }
 
 /// How many held modules list `dependency`.
@@ -158,7 +166,6 @@ mod executor;
 #[cfg(test)]
 pub(crate) use executor::ModemClockPort;
 pub(crate) use executor::ModemExecution;
-pub(crate) use executor::ModemPlatformClocks;
 pub(crate) use executor::platform_clock_of;
 
 #[cfg(test)]

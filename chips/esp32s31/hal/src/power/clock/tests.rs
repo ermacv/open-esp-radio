@@ -22,14 +22,20 @@ fn acquire(
     counts: &mut ModemClockCounts,
     dependencies: DependencySet<Dependency>,
 ) -> Vec<Dependency> {
-    counts.acquire(dependencies).low_bit_first().collect()
+    counts
+        .acquire(
+            dependencies,
+            crate::radio::modem::power_state::ModemPowerFound::for_test,
+        )
+        .low_bit_first()
+        .collect()
 }
 
 fn release(
     counts: &mut ModemClockCounts,
     dependencies: DependencySet<Dependency>,
 ) -> Vec<Dependency> {
-    counts.release(dependencies).low_bit_first().collect()
+    counts.release(dependencies).0.low_bit_first().collect()
 }
 
 #[test]

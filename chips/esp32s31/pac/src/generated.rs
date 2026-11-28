@@ -149317,6 +149317,10 @@ pub mod pmu {
             reason = "the variants are the model's value names"
         )]
         pub enum HpActiveDigIcgModemCode {
+            /// SDK HP_SLEEP bitmap position (`pmu_types.h` `PMU_HP_ICG_MODEM_CODE_SLEEP`).
+            Sleep = 0x0,
+            /// SDK HP_MODEM bitmap position (`PMU_HP_ICG_MODEM_CODE_MODEM`).
+            Modem = 0x1,
             /// SDK active-state bitmap position.
             Active = 0x2,
         }
@@ -149338,9 +149342,19 @@ pub mod pmu {
             #[inline]
             pub const fn from_bits(bits: u32) -> Option<Self> {
                 match bits {
+                    0x0 => Some(Self::Sleep),
+                    0x1 => Some(Self::Modem),
                     0x2 => Some(Self::Active),
                     _ => None,
                 }
+            }
+        }
+
+        /// A named value of the `HP_ACTIVE_DIG_ICG_MODEM_CODE` field, written as the field's value.
+        impl From<HpActiveDigIcgModemCode> for crate::Bits<2> {
+            #[inline]
+            fn from(value: HpActiveDigIcgModemCode) -> Self {
+                crate::Bits::cut(value.bits())
             }
         }
 
@@ -149349,7 +149363,7 @@ pub mod pmu {
         pub struct R(pub(super) u32);
 
         impl R {
-            /// Active-state modem clock bitmap selector. The SDK selects bitmap position two; per-domain state maps and module gates determine delivered clocks.
+            /// Active-state modem clock bitmap selector. The SDK selects bitmap position two; per-domain state maps and module gates determine delivered clocks. The radio's last release writes back the code its first hold found, so the field stays open for writing.
             #[inline]
             pub const fn hp_active_dig_icg_modem_code(self) -> crate::Bits<2> {
                 crate::Bits::cut(self.0 >> 30)
@@ -149375,7 +149389,7 @@ pub mod pmu {
         pub struct W(pub(super) u32);
 
         impl W {
-            /// Active-state modem clock bitmap selector. The SDK selects bitmap position two; per-domain state maps and module gates determine delivered clocks.
+            /// Active-state modem clock bitmap selector. The SDK selects bitmap position two; per-domain state maps and module gates determine delivered clocks. The radio's last release writes back the code its first hold found, so the field stays open for writing.
             #[inline]
             pub const fn hp_active_dig_icg_modem_code(&self) -> crate::Bits<2> {
                 crate::Bits::cut(self.0 >> 30)
@@ -149391,11 +149405,8 @@ pub mod pmu {
 
             /// Set `HP_ACTIVE_DIG_ICG_MODEM_CODE`.
             #[inline]
-            pub fn set_hp_active_dig_icg_modem_code(
-                &mut self,
-                value: HpActiveDigIcgModemCode,
-            ) -> &mut Self {
-                self.0 = (self.0 & 0x3fffffff) | (value.bits() << 30);
+            pub fn set_hp_active_dig_icg_modem_code(&mut self, value: crate::Bits<2>) -> &mut Self {
+                self.0 = (self.0 & 0x3fffffff) | (value.get() << 30);
                 self
             }
         }

@@ -50,16 +50,8 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     pub fn enable_modem_clock_device(&mut self, device: ModemClockDevice) {
         let syscon = &mut self.peripherals.modem_syscon_clock_reset;
         match device {
-            ModemClockDevice::ModemAdcCommonFe => {
-                super::ops::enable_modem_frontend_apb_clock(syscon);
-                super::ops::enable_modem_frontend_80m_clock(syscon);
-            }
-            ModemClockDevice::ModemPrivateFe => {
-                super::ops::enable_modem_frontend_160m_clock(syscon);
-                super::ops::enable_modem_frontend_dac_clock(syscon);
-                super::ops::enable_modem_frontend_pwdet_clock(syscon);
-                super::ops::enable_modem_frontend_adc_clock(syscon);
-            }
+            ModemClockDevice::ModemAdcCommonFe => set_common_frontend(syscon, ClockGate::Enabled),
+            ModemClockDevice::ModemPrivateFe => set_private_frontend(syscon, ClockGate::Enabled),
             ModemClockDevice::PllSourceGate => {
                 open_pll_source_gate(&mut PllSourceGate(
                     &mut self.peripherals.hp_sys_clkrst_radio,
@@ -73,13 +65,15 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     }
 
     /// Apply one vendor modem clock device's disabling action, in the vendor's
-    /// write order. Front-end devices perform no register access, as in the
-    /// vendor.
+    /// write order. The front-end devices close their gates at their last
+    /// release, which the vendor never does (it never leaves its modem
+    /// clocks): a set-up has its take-down.
     #[doc(hidden)]
     pub fn disable_modem_clock_device(&mut self, device: ModemClockDevice) {
         let syscon = &mut self.peripherals.modem_syscon_clock_reset;
         match device {
-            ModemClockDevice::ModemAdcCommonFe | ModemClockDevice::ModemPrivateFe => {}
+            ModemClockDevice::ModemAdcCommonFe => set_common_frontend(syscon, ClockGate::Disabled),
+            ModemClockDevice::ModemPrivateFe => set_private_frontend(syscon, ClockGate::Disabled),
             ModemClockDevice::PllSourceGate => {
                 close_pll_source_gate(&mut PllSourceGate(
                     &mut self.peripherals.hp_sys_clkrst_radio,
@@ -91,6 +85,27 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
             gated => set_gated_device(syscon, gated, ClockGate::Disabled),
         }
     }
+}
+
+/// The common front end's gates: APB and 80 MHz, in the vendor's order.
+fn set_common_frontend<P: oer_portable_mmio::Placement>(
+    syscon: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    gate: ClockGate,
+) {
+    super::ops::set_modem_frontend_apb_clock(syscon, gate);
+    super::ops::set_modem_frontend_80m_clock(syscon, gate);
+}
+
+/// The private front end's gates: 160 MHz, DAC, PWDET and ADC, in the
+/// vendor's order.
+fn set_private_frontend<P: oer_portable_mmio::Placement>(
+    syscon: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    gate: ClockGate,
+) {
+    super::ops::set_modem_frontend_160m_clock(syscon, gate);
+    super::ops::set_modem_frontend_dac_clock(syscon, gate);
+    super::ops::set_modem_frontend_pwdet_clock(syscon, gate);
+    super::ops::set_modem_frontend_adc_clock(syscon, gate);
 }
 
 /// The devices that are gates alone, written with `gate`: each field is one
