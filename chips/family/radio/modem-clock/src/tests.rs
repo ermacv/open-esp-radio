@@ -322,3 +322,20 @@ fn the_power_state_is_published_at_the_first_hold_and_withdrawn_at_the_last() {
     assert_eq!(publications, 2, "the next epoch publishes again");
     assert_eq!(released(clocks.release(Module::Wifi)).1, Some(true));
 }
+
+#[test]
+fn a_release_shows_what_it_did() {
+    let edges = DependencySet::of(&[Fixture::WifiMac]);
+    assert_eq!(
+        std::format!("{:?}", Released::<Fixture>::NotHeld),
+        "NotHeld"
+    );
+    assert_eq!(
+        std::format!("{:?}", Released::Held { edges }),
+        "Held { edges: {WifiMac} }"
+    );
+    assert_eq!(
+        std::format!("{:?}", Released::Last { edges }),
+        "Last { edges: {WifiMac} }"
+    );
+}
