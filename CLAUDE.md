@@ -73,9 +73,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   machine words (a machine, a driver, a table, a queue, an owner of memory)
   is built where it will live and reached by reference from then on: no
   constructor returns it to be moved into its place, no transition consumes
-  it, no function passes it on by value. Ownership crosses a function, a
-  task or a hart as at most two machine words: a small `Copy` value, a
-  proof, or the handle of the place the object stays in. A refusal leaves
+  it, no function passes it on by value. Ownership crosses a function as
+  at most two machine words: a small `Copy` value, a proof, or the handle
+  of the place the object stays in. What may cross a task is **A machine
+  stays on its task**'s. A refusal leaves
   its owner where it was: the callee is lent the place and takes the owner
   at its acceptance point. Outside the rule are data kept between turns (a
   payload, a stored block), whose copy names its reason at the site, and a
@@ -97,6 +98,24 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   runs on the application's level. A static that several contexts
   enter behind a lock, a critical section or a claim that can be refused
   at run time is debt to remove, never a precedent to repeat.
+- **A machine stays on its task.** A machine (a state whose
+  operations have an order: a driver, a role, the PHY) is made,
+  lives and is taken down on one task. Its handle, its proofs and
+  its views never cross a task, a level or a hart. What crosses is
+  a datum, whose whole state is who holds it: a command, an answer,
+  a buffer's handle, a part at rest (before its machine is made,
+  after it is taken down). Inside a task the order of operations is
+  types. Across a boundary it is the asker's own flow and what the
+  answers say, and what is in flight lies in the hand-over, the one
+  place both sides see. An operation on hardware is awaited to its
+  end by the task that owns its machine: nothing drops its future,
+  and an abort is an input it reads where it names. The kind of a
+  boundary (another task of the executor, a level above or below,
+  another hart) changes the hand-over's primitive, chosen at the
+  composition, and who may wait for whom, never the owner's code.
+  A machine's handle or proof that crosses a task, and an
+  operation's future dropped by a race or a timeout, are debt to
+  remove, never a precedent to repeat.
 - **DMA memory.** Memory the hardware reads or writes has three facts, and
   one layer answers each: its place (a fixed address in the chip's DMA
   window, a fact of the link: `portable/memory`), its layout (what the
