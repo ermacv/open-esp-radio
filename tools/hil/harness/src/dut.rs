@@ -20,9 +20,8 @@ use crate::finish::Board;
 /// How long a reset boot may take to say Hello.
 const RESET_HELLO: Duration = Duration::from_secs(10);
 /// How often the console is opened again after a device's own restart,
-/// and the pause before each: the bound of a USB re-enumeration (the
-/// stand's board came back 1.6 s after its power, `tasks/473`) many times
-/// over.
+/// and the pause before each: the bound of a USB re-enumeration (a stand
+/// board comes back on USB 1.6 s after its power) many times over.
 const RESTART_REOPENS: usize = 20;
 const RESTART_PAUSE: Duration = Duration::from_millis(500);
 
