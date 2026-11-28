@@ -2070,25 +2070,20 @@ async fn take_down(
     };
     match kind {
         // The cycles of the whole wake: its failure takes the PHY down
-        // inside it.
+        // inside it. The gate is closed after the wake's first poll, when
+        // its hold of the PHY's clocks has opened it; the release in the
+        // failure's take-down gives the field back as the hold found it.
         service::TakeDownKind::FailedWake => {
-            let mut gate = analog_master_gate();
-            gate.set_i2c_ana_mst_master_clock(false);
             let began = cycles.sample();
-            let woken = apart!(wake::<_, RomShortDelay>(closed));
+            let (woken, polls) =
+                after_first_poll(wake::<_, RomShortDelay>(closed), close_analog_master_gate).await;
             let taken = cycles.sample().wrapping_sub(began);
-            let finished = match woken {
-                // The wake did not fail: its guard is let go here.
-                Ok(open) => {
-                    drop(open);
-                    true
-                }
-                Err(_) => false,
-            };
-            gate.set_i2c_ana_mst_master_clock(true);
+            let finished = woken.is_ok();
+            // The wake did not fail: its guard is let go here.
+            drop(woken);
             Taken::Done {
                 cycles: taken,
-                polls: 0,
+                polls,
                 finished,
             }
         }
@@ -2162,30 +2157,52 @@ async fn let_go_after<F: core::future::Future>(
     (output, taken, stamp().wrapping_sub(began))
 }
 
-/// The analog-I2C master's gate word, `MODEM_LPCON.CLK_CONF`, taken by the
-/// probe for its forced failure: a probe's means, outside every owner's
-/// contract. The radio domain's platform clocks hold the same word; the
-/// probe closes and opens the master's gate alone, around one wake, while
-/// no other writer of the word runs (Wi-Fi is cold, coexistence left).
-fn analog_master_gate() -> oer_chips_esp32s31_pac::modem_lpcon::ModemLpconChipClocks {
+/// Close the analog-I2C master's gate (`MODEM_LPCON.CLK_CONF.CLK_I2C_MST_EN`)
+/// behind the HAL, to make a wake fail: the probe's own claim of the word.
+fn close_analog_master_gate() {
     #[allow(
         unsafe_code,
-        reason = "tasks/467: the probe's means for the forced failure, named by the architect"
+        reason = "the probe closes the analog-I2C master's gate behind the HAL to make a wake fail"
     )]
     #[allow(
         clippy::disallowed_methods,
-        reason = "tasks/467: the probe's means for the forced failure, named by the architect"
+        reason = "the probe closes the analog-I2C master's gate behind the HAL to make a wake fail"
     )]
-    // SAFETY: a probe's means. The word is the radio domain's platform
-    // clocks' too; the probe writes only the analog-I2C master's gate
-    // between the close and the wake it forces to fail, when nothing else
-    // writes the word, and lets the block go after.
-    unsafe {
+    // SAFETY: the word is the radio domain's platform clocks' too: the wake's
+    // hold of the PHY's clocks wrote it before, and the release in the
+    // failing wake's take-down writes it after. What holds is that all of
+    // it runs on this one task, in sequence: the probe writes the field
+    // between two polls of the wake, while no other code runs on the word,
+    // and lets the block go at once. The block is a volatile access at a
+    // fixed address with no reference to memory.
+    let mut gate = unsafe {
         oer_chips_esp32s31_pac::modem_lpcon::ModemLpconChipClocks::new(
             oer_portable_mmio::assume_owned::<
                 oer_chips_esp32s31_pac::modem_lpcon::ModemLpconChipClocksClaim,
             >(),
         )
+    };
+    gate.set_i2c_ana_mst_master_clock(false);
+}
+
+/// Poll `future` once, run `between` if it did not end, then poll it to
+/// its end: its output and the polls it took.
+async fn after_first_poll<F: core::future::Future>(
+    future: F,
+    between: impl FnOnce(),
+) -> (F::Output, u32) {
+    let mut future = core::pin::pin!(future);
+    let first = core::future::poll_fn(|context| {
+        core::task::Poll::Ready(crate::radio::poll_apart(future.as_mut(), context))
+    })
+    .await;
+    match first {
+        core::task::Poll::Ready(output) => (output, 1),
+        core::task::Poll::Pending => {
+            between();
+            let (output, polls) = crate::radio::counted(future).await;
+            (output, polls.saturating_add(1))
+        }
     }
 }
 
