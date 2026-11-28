@@ -4,10 +4,11 @@
 //! Its owner makes the place of the PHY's state ([`PhyPlace`]) from the one
 //! right the radio's split hands out ([`PhyStateRight`]) and memory of its
 //! own, and fills it at once: [`PhyPlace::fill`] gives the handle
-//! ([`PhyHandle`]) and the permit that nothing is registered ([`RfCold`]).
-//! The handle stays with the owner for good. A registration is lent the
-//! handle and takes `RfCold`; it gives the first view of RF, [`RfOpen`],
-//! which borrows the handle. Each next view is made only by the operation
+//! ([`PhyHandle`]). The handle stays with the owner for good. A
+//! registration is lent the handle, from any state, and gives the first
+//! view of RF, [`RfOpen`], which borrows the handle; on a handle already
+//! touched it first takes the PHY down, as the take-down does, so a second
+//! registration of one handle is a take-down and a registration. Each next view is made only by the operation
 //! that took the one before: the close takes `RfOpen` and gives
 //! [`RfClosed`]; the wake takes `RfClosed` and gives `RfOpen`; the channel
 //! and a tracking pass take `RfOpen` and give it back. No view is made from
@@ -35,13 +36,6 @@
 //! ```compile_fail,E0277
 //! fn requires_clone<T: Clone>() {}
 //! requires_clone::<oer_chips_esp32s31_radio_phy::owner::RfOpen<'static, 'static, oer_chips_esp32s31_hal::radio::domain::ChipPhy>>();
-//! ```
-//!
-//! ```compile_fail,E0451
-//! use oer_chips_esp32s31_hal::radio::domain::ChipPhy;
-//! let _forged = oer_chips_esp32s31_radio_phy::owner::RfCold::<ChipPhy> {
-//!     _brand: core::marker::PhantomData,
-//! };
 //! ```
 //!
 //! One right makes one place: a second place needs a second right, and the
@@ -114,21 +108,15 @@ impl<'s, P> PhyPlace<'s, P> {
         right
     }
 
-    /// Fill the place with a state nothing has registered: the handle and
-    /// the permit that RF is cold. This writes no register and cannot
-    /// refuse.
-    pub fn fill(self) -> (PhyHandle<'s, P>, RfCold<P>) {
+    /// Fill the place with a state nothing has registered: the handle,
+    /// not touched. This writes no register and cannot refuse.
+    pub fn fill(self) -> PhyHandle<'s, P> {
         let Self { memory, right } = self;
-        (
-            PhyHandle {
-                state: Occupied::fill(memory, PhyState::new(PhyConfig::esp32s31_default())),
-                right,
-                hardware: Hardware::Untouched,
-            },
-            RfCold {
-                _brand: core::marker::PhantomData,
-            },
-        )
+        PhyHandle {
+            state: Occupied::fill(memory, PhyState::new(PhyConfig::esp32s31_default())),
+            right,
+            hardware: Hardware::Untouched,
+        }
     }
 }
 
@@ -157,14 +145,30 @@ pub struct PhyHandle<'s, P> {
 }
 
 impl<'s, P> PhyHandle<'s, P> {
-    /// Empty the place, nothing having been written since the fill: the
-    /// inverse of [`PhyPlace::fill`], with its permit.
-    pub fn empty(self, cold: RfCold<P>) -> PhyPlace<'s, P> {
-        let RfCold { _brand } = cold;
-        self.into_place()
+    /// Leave the handle as the fill left it: where it was touched, take the
+    /// hardware down (`hardware`, lent the right), then a new state, not
+    /// touched; where it was not, nothing. The take-down's body, which a
+    /// registration runs first.
+    #[cfg(any(target_arch = "riscv32", test))]
+    pub(crate) fn renew(
+        &mut self,
+        hardware: impl FnOnce(&mut PhyStateRight<P>) -> TakeDownWrites,
+    ) -> TakeDownWrites {
+        match self.hardware {
+            Hardware::Untouched => TakeDownWrites::NOTHING,
+            Hardware::Touched => {
+                let writes = hardware(&mut self.right);
+                // The new state is moved into the place, as the fill's
+                // first one is.
+                *self.state = PhyState::new(PhyConfig::esp32s31_default());
+                self.hardware = Hardware::Untouched;
+                writes
+            }
+        }
     }
 
     /// The place, emptied: the take-down's last step.
+    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) fn into_place(self) -> PhyPlace<'s, P> {
         let Self {
             state,
@@ -197,23 +201,6 @@ impl<'s, P> PhyHandle<'s, P> {
     #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) fn right_mut(&mut self) -> &mut PhyStateRight<P> {
         &mut self.right
-    }
-}
-
-/// The permit that RF is cold: the place is filled and no register is
-/// written. Made by the fill; a registration or the place's emptying takes
-/// it.
-#[derive(Debug)]
-#[must_use = "only a registration or the place's emptying takes this permit"]
-pub struct RfCold<P> {
-    _brand: core::marker::PhantomData<P>,
-}
-
-impl<P> RfCold<P> {
-    /// The permit, spent by the registration.
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) fn spend(self) {
-        let Self { _brand } = self;
     }
 }
 
@@ -283,6 +270,25 @@ impl<'s> RfOpen<'_, 's, ChipPhy> {
     ) -> oer_chips_esp32s31_hal::radio::domain::PhyHardware<'a> {
         radio.phy_hardware(&mut self.handle.right)
     }
+}
+
+/// What the take-down's bounded analog writes did: its diagnostic beside
+/// the emptied place, or beside a registration that took a touched handle
+/// down first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TakeDownWrites {
+    /// The close's write of the RF close control.
+    pub close_control: Written,
+    /// The Bluetooth TX-power control's restore.
+    pub bluetooth_restore: Written,
+}
+
+impl TakeDownWrites {
+    /// A handle never touched: no write was needed.
+    pub const NOTHING: Self = Self {
+        close_control: Written::NotNeeded,
+        bluetooth_restore: Written::NotNeeded,
+    };
 }
 
 /// A bounded analog write of the take-down: made, or missed its bound and

@@ -1187,11 +1187,10 @@ async fn worker(
     let Placed {
         radio,
         mut phy,
-        cold,
         rest,
     } = place(parts, &mut radio_memory, &mut phy_memory);
     let up = async {
-        let brought = apart!(bring_up(radio, &mut phy, cold, rest, &timer, &mut platform))?;
+        let brought = apart!(bring_up(radio, &mut phy, rest, &timer, &mut platform))?;
         let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
         let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim().ok_or((phase::RING, 2))?;

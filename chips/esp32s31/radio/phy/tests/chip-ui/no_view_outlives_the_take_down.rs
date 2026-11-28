@@ -3,14 +3,13 @@ use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, RadioDomain};
 use oer_chips_esp32s31_radio_phy::{
     NoopPhyTargetObserver, PhyCalibrationIdentity, PhyRegisterConfig, RomShortDelay,
     executor::wait::WaitTally,
-    owner::{PhyHandle, RfCold},
+    owner::PhyHandle,
 };
 
 pub async fn down<T>(
     timer: &T,
     radio: &mut RadioDomain,
     mut phy: PhyHandle<'_, ChipPhy>,
-    cold: RfCold<ChipPhy>,
     identity: PhyCalibrationIdentity,
 ) where
     T: oer_portable_cooperate::CooperativeTimer
@@ -22,7 +21,6 @@ pub async fn down<T>(
         timer,
         radio,
         &mut phy,
-        cold,
         &mut (),
         PhyRegisterConfig::new(identity),
         NoopPhyTargetObserver,

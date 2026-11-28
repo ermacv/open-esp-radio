@@ -134,8 +134,7 @@ The PHY's state has one owner, which holds its place (`owner::PhyPlace`):
 the one right the radio's split hands out (`PhyStateRight<P>`, which the
 reunion takes back) and the owner's memory for the state. The owner fills
 the place once (`PhyPlace::fill`, which writes no register and cannot
-refuse) and holds the handle (`owner::PhyHandle`) for good; the fill also
-gives `RfCold`, the permit that nothing is registered. The radio domain
+refuse) and holds the handle (`owner::PhyHandle`) for good. The radio domain
 beside it, `RadioDomain`, holds the shared registers, the power and the
 modem clocks' accounting; it carries no PHY state. The accounting keeps
 which modules are held, so a hold of the PHY's module held already and a
@@ -153,11 +152,18 @@ next one is made only by the operation that took the one before. No view
 is made from a stored state, and none is `Copy` nor `Clone`. The
 operations (`target_port::owner`) are lent the domain:
 
-- `register` is lent the handle, takes `RfCold` and gives `RfOpen`. As
-  ESP-IDF's calibrating first `esp_phy_enable`, it marks the handle
-  touched, holds the `PHY` and `PHY_CALIBRATION` modules, runs over the
-  handle's state and releases `PHY_CALIBRATION` after calibration,
-  whatever its outcome. Taking `RfCold` is its acceptance point;
+- `register` is lent the handle and nothing more of the PHY, from any
+  state, and gives `RfOpen`. On a handle touched since its fill
+  (registered before, failed, or an operation let go) it first takes the
+  PHY down as the take-down does and makes the state new: that costs the
+  take-down's writes and a whole calibration, and its writes are answered
+  (`taken_down`); on a handle not touched it costs nothing. A second
+  registration of one handle is so a take-down and a registration, not a
+  registration over RF open. Then, as ESP-IDF's calibrating first
+  `esp_phy_enable`, it marks the handle touched, holds the `PHY` and
+  `PHY_CALIBRATION` modules, runs over the handle's state and releases
+  `PHY_CALIBRATION` after calibration, whatever its outcome. The call is
+  its acceptance point;
 - `close` takes `RfOpen` and gives `RfClosed`: the temperature
   observation and `phy_close_rf` run, the temperature sensor powers down
   and `PHY` is released, as the last `esp_phy_disable` does. The
@@ -186,10 +192,12 @@ view: the handle is the owner's again, and its one call is the take-down.
 the bounded settles of its analog writes, from any state: after a
 failure, after an operation let go, or at the owner's ordinary end from
 RF open or closed. It takes the handle by value, so no view of it can be
-alive (`tests/chip-ui`), and it cannot refuse. What it reads of the
-handle's place is one fact, whether the hardware was touched since the
-fill (a registration began); from a place never touched it writes
-nothing. Otherwise, in the reverse of the set-up's order, it holds `PHY`
+alive (`tests/chip-ui`), and it cannot refuse. Its body leaves the handle
+as the fill did (`PhyHandle::renew`, the same a registration runs first),
+then it empties the place. What it reads of the handle's place is one
+fact, whether the hardware was touched since the fill (a registration
+began); from a place never touched it writes nothing. Otherwise, in the
+reverse of the set-up's order, it holds `PHY`
 (so the registers are clocked), withdraws the grant-protect request and
 asks the restore slot what it owed (`RadioDomain::end_phy_obligations`),
 writes that back through the HAL's atoms in one `match` (the newest
@@ -197,8 +205,7 @@ RX-DCO capture first, the Bluetooth TX-power control's four analog
 registers by bounded direct writes), makes each edge of `phy_close_rf`,
 releases TSENS where it is held, releases `PHY_CALIBRATION` and `PHY`, and
 empties the place. An analog write that misses its bound is recorded in
-its answer (`TakeDownWrites`) and the rest goes on. A filled place not
-registered also empties with its `RfCold` (`PhyHandle::empty`). An empty
+its answer (`TakeDownWrites`) and the rest goes on. An empty
 place gives its right back for the reunion (`PhyPlace::into_right`); the
 right comes back only through the take-down, which ended the domain's
 obligations, so the reunion cannot refuse.
@@ -217,7 +224,8 @@ path lets an operation on hardware go; a stand run checks the take-down
 after one. The handle let go loses the place. No function of the PHY's
 path fails to return. The chip UI cases (`tests/chip-ui`) show that an
 operation cannot keep the domain past its end, that a view of another PHY
-serves no handle, and that no view outlives the take-down.
+serves no handle, that no operation but the registration runs without a
+view, and that no view is alive at a take-down or at a registration.
 
 ## Conditions and cadence
 

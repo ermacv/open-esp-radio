@@ -1239,9 +1239,9 @@ successor; this section describes what the build holds.
   hardware timer of its own take part; TIMG0 is free.
   Every operation is lent the domain and takes the view of RF its life
   is in, a borrow of the handle of the PHY's place: the place is filled
-  once by its owner (`PhyPlace::fill`, giving the handle and the permit
-  `RfCold`); a registration is lent the handle, takes `RfCold` and gives
-  the first view, `RfOpen`; the close takes `RfOpen` and gives `RfClosed`,
+  once by its owner (`PhyPlace::fill`, giving the handle); a registration
+  is lent the handle alone, valid from any state (on a touched handle it
+  takes the PHY down first), and gives the first view, `RfOpen`; the close takes `RfOpen` and gives `RfClosed`,
   the wake the reverse, and the channel and a tracking pass take `RfOpen`
   and give it back. No view is made from a stored state. A failure gives
   its leaf cause and no view; the owner's one call is then the take-down

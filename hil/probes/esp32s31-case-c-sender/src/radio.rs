@@ -30,7 +30,7 @@ use oer_chips_esp32s31_radio_phy::{
     NoopPhyTargetObserver, PhyCalibrationIdentity, PhyConfig, PhyRegisterConfig, PhyState,
     PhyTargetObserver, PhyTxTargetPowerProfile, RomShortDelay, enable_wifi_rx,
     executor::wait::{Polled, WaitTally, Waited},
-    owner::{ChipPhy, PhyHandle, PhyPlace, RfCold, Tracking, tracking_due},
+    owner::{ChipPhy, PhyHandle, PhyPlace, Tracking, tracking_due},
 };
 use oer_hil_services_radio_pair as service;
 use oer_portable_clock::Clock as _;
@@ -210,7 +210,6 @@ pub(crate) fn poll_apart<F: core::future::Future>(
 async fn register<'h, 'p>(
     radio: &mut Radio,
     phy: &'h mut Phy<'p>,
-    cold: RfCold<ChipPhy>,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
     identity: PhyCalibrationIdentity,
@@ -220,7 +219,6 @@ async fn register<'h, 'p>(
             timer,
             radio,
             phy,
-            cold,
             platform,
             PhyRegisterConfig::new(identity),
             NoopPhyTargetObserver,
@@ -326,8 +324,6 @@ pub(crate) struct Placed<'p> {
     pub(crate) radio: Occupied<'p, Radio>,
     /// The handle of the PHY's place.
     pub(crate) phy: Phy<'p>,
-    /// The permit that nothing is registered.
-    pub(crate) cold: RfCold<ChipPhy>,
     /// What the bring-up takes beside them.
     pub(crate) rest: Rest,
 }
@@ -369,11 +365,10 @@ pub(crate) fn place<'p>(
         wifi_coex: coex,
         phy: right,
     } = partitions;
-    let (phy, cold) = PhyPlace::new(right, memory).fill();
+    let phy = PhyPlace::new(right, memory).fill();
     Placed {
         radio,
         phy,
-        cold,
         rest: Rest {
             wifi,
             coex,
@@ -393,7 +388,6 @@ pub(crate) fn place<'p>(
 pub(crate) async fn bring_up<'h, 'p>(
     mut radio: Occupied<'p, Radio>,
     phy: &'h mut Phy<'p>,
-    cold: RfCold<ChipPhy>,
     rest: Rest,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
@@ -410,7 +404,7 @@ pub(crate) async fn bring_up<'h, 'p>(
     } = rest;
     let _before = timer.tally().take();
     let began = timer.now();
-    let open = register(&mut radio, phy, cold, timer, platform, identity).await?;
+    let open = register(&mut radio, phy, timer, platform, identity).await?;
     let register_micros = micros_between(began, timer.now());
     let waits = timer.tally().take();
     let coexisting = radio.enter_coex(coex);

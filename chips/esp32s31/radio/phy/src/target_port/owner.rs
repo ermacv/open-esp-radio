@@ -15,7 +15,9 @@ use oer_chips_esp32s31_hal::radio::phy::temperature::TemperaturePowerError;
 
 use super::domain::{PhyRegisterFailed, register_state};
 use super::*;
-use crate::owner::{ChipPhy, Hardware, PhyHandle, PhyPlace, RfClosed, RfCold, RfOpen, Written};
+use crate::owner::{
+    ChipPhy, PhyHandle, PhyPlace, PhyStateRight, RfClosed, RfOpen, TakeDownWrites, Written,
+};
 
 /// A completed registration: the view that RF is open, and what the
 /// registration produced.
@@ -29,14 +31,18 @@ pub struct Registered<'h, 's> {
     pub outcome: PhyRegisterOutcome,
     /// The port's counters.
     pub counters: PhyTargetPortCounters,
+    /// What the take-down of a touched handle, made first, wrote.
+    pub taken_down: TakeDownWrites,
 }
 
 /// A registration that did not complete: its cause. No view is left; the
-/// handle's one call is the take-down.
+/// handle's one call is the take-down, or a registration again.
 #[derive(Debug)]
 pub struct RegistrationFailure {
     /// The registration's failure.
     pub failure: PhyRegisterFailed,
+    /// What the take-down of a touched handle, made first, wrote.
+    pub taken_down: TakeDownWrites,
 }
 
 /// A close that did not complete, the temperature observation before its
@@ -72,9 +78,15 @@ pub struct ChannelFailure {
 /// Register the PHY in the handle's place: the calibrating first
 /// `esp_phy_enable`.
 ///
-/// The handle is marked touched, then `PHY` is held by its right, then
-/// `PHY_CALIBRATION`; neither can refuse, so taking `RfCold` is the
-/// acceptance point. The registration then runs over the handle's state;
+/// It is lent the handle and nothing more of the PHY, and is valid from any
+/// state. On a handle touched since its fill (registered before, failed,
+/// or an operation let go) it first takes the PHY down as [`take_down`]
+/// does: the restore obligations, the close's edges, TSENS and the
+/// modules, then a new state. That costs the take-down's writes and a
+/// whole registration's calibration; on a handle not touched it costs
+/// nothing. Then the handle is marked touched, `PHY` is held by its right,
+/// then `PHY_CALIBRATION`; none of this can refuse, so the call is the
+/// acceptance point. The registration runs over the handle's state;
 /// `PHY_CALIBRATION` is released after it whatever its outcome, and `PHY`
 /// stays held while RF is open, or until the take-down after a failure.
 #[must_use = "PHY registration must be driven to a terminal result"]
@@ -86,12 +98,11 @@ pub async fn register<'h, 's, P, D: PhyShortDelay, O: PhyTargetObserver>(
      ),
     radio: &mut RadioDomain,
     phy: &'h mut PhyHandle<'s, ChipPhy>,
-    cold: RfCold<ChipPhy>,
     platform: &mut P,
     config: PhyRegisterConfig,
     observer: O,
 ) -> Result<Registered<'h, 's>, RegistrationFailure> {
-    cold.spend();
+    let taken_down = phy.renew(|right| take_down_hardware::<D>(timer, radio, right));
     phy.touch();
     let (state, right) = phy.parts();
     radio.enable_phy_clocks(right);
@@ -114,9 +125,13 @@ pub async fn register<'h, 's, P, D: PhyShortDelay, O: PhyTargetObserver>(
                 calibration_cache: registration.calibration_cache,
                 outcome: registration.outcome,
                 counters: registration.counters,
+                taken_down,
             })
         }
-        Err(failure) => Err(RegistrationFailure { failure }),
+        Err(failure) => Err(RegistrationFailure {
+            failure,
+            taken_down,
+        }),
     }
 }
 
@@ -314,16 +329,6 @@ pub fn disable_wifi_rx(radio: &mut RadioDomain, _open: &RfOpen<'_, '_, ChipPhy>)
     radio.disable_wifi_rx();
 }
 
-/// What the take-down's bounded analog writes did: its diagnostic beside
-/// the emptied place.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TakeDownWrites {
-    /// The close's write of the RF close control.
-    pub close_control: Written,
-    /// The Bluetooth TX-power control's restore.
-    pub bluetooth_restore: Written,
-}
-
 /// The emptied place, with what the take-down's analog writes did.
 #[must_use = "the place is the owner's to fill again, or its right for the reunion"]
 pub struct TakenDown<'s> {
@@ -337,10 +342,22 @@ pub struct TakenDown<'s> {
 /// let go, or at the owner's ordinary end from RF open or closed. A plain
 /// function with no wait beyond the bounded settles of its writes; it
 /// cannot refuse, and an analog write that misses its bound is recorded and
-/// the rest goes on. After it the PHY is as the fill found it.
-///
-/// From a place never touched it writes nothing. Otherwise, in the reverse
-/// of the set-up's order:
+/// the rest goes on. It leaves the handle as the fill did (`renew`), then
+/// empties the place: after it the PHY is as the fill found it.
+pub fn take_down<'s, D: PhyShortDelay>(
+    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter),
+    radio: &mut RadioDomain,
+    mut phy: PhyHandle<'s, ChipPhy>,
+) -> TakenDown<'s> {
+    let writes = phy.renew(|right| take_down_hardware::<D>(timer, radio, right));
+    TakenDown {
+        place: phy.into_place(),
+        writes,
+    }
+}
+
+/// The take-down's hardware, of a touched handle, in the reverse of the
+/// set-up's order:
 ///
 /// 1. the PHY's module is held (a no-op where an operation left it held),
 ///    so the PHY's registers are clocked for the writes;
@@ -349,44 +366,29 @@ pub struct TakenDown<'s> {
 ///    TX-power control, its analog registers;
 /// 3. the close's edges (`phy_close_rf`), each of them;
 /// 4. TSENS and the SAR-I2C reference are released where they are held;
-/// 5. the calibration's and the PHY's modules are released;
-/// 6. the place is emptied.
-pub fn take_down<'s, D: PhyShortDelay>(
-    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter),
+/// 5. the calibration's and the PHY's modules are released.
+fn take_down_hardware<D: PhyShortDelay>(
+    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized),
     radio: &mut RadioDomain,
-    mut phy: PhyHandle<'s, ChipPhy>,
-) -> TakenDown<'s> {
-    let writes = match phy.hardware() {
-        Hardware::Untouched => TakeDownWrites {
-            close_control: Written::NotNeeded,
-            bluetooth_restore: Written::NotNeeded,
-        },
-        Hardware::Touched => {
-            let right = phy.right_mut();
-            radio.enable_phy_clocks(right);
-            let owed = radio.end_phy_obligations(right);
-            let mut registers = radio.phy_hardware(right);
-            let bluetooth_restore = write_back(timer, &mut registers, owed);
-            let mut close_control = Written::Made;
-            for operation in crate::lifecycle::PHY_RF_CLOSE_OPERATIONS {
-                if radio_lifecycle::execute_rf_close_step::<D, _>(timer, &mut registers, operation)
-                    .is_err()
-                {
-                    close_control = Written::Missed;
-                }
-            }
-            oer_chips_esp32s31_hal::radio::phy::temperature::release(&mut registers);
-            radio.release_calibration_clocks(right);
-            radio.release_phy_clocks(right);
-            TakeDownWrites {
-                close_control,
-                bluetooth_restore,
-            }
+    right: &mut PhyStateRight<ChipPhy>,
+) -> TakeDownWrites {
+    radio.enable_phy_clocks(right);
+    let owed = radio.end_phy_obligations(right);
+    let mut registers = radio.phy_hardware(right);
+    let bluetooth_restore = write_back(timer, &mut registers, owed);
+    let mut close_control = Written::Made;
+    for operation in crate::lifecycle::PHY_RF_CLOSE_OPERATIONS {
+        if radio_lifecycle::execute_rf_close_step::<D, _>(timer, &mut registers, operation).is_err()
+        {
+            close_control = Written::Missed;
         }
-    };
-    TakenDown {
-        place: phy.into_place(),
-        writes,
+    }
+    oer_chips_esp32s31_hal::radio::phy::temperature::release(&mut registers);
+    radio.release_calibration_clocks(right);
+    radio.release_phy_clocks(right);
+    TakeDownWrites {
+        close_control,
+        bluetooth_restore,
     }
 }
 
@@ -437,7 +439,7 @@ where
 
 /// Write back what the restore slot owed through the HAL's atoms.
 fn write_back(
-    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter),
+    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized),
     registers: &mut impl SharedPhyAccess,
     owed: Owed,
 ) -> Written {

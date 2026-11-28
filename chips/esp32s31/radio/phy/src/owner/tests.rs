@@ -56,11 +56,7 @@ fn split() -> (
 
 /// The view a completed registration gives: a host test marks the handle
 /// touched and holds no module, the domain's MMIO being the target's.
-fn registered<'h, 's>(
-    phy: &'h mut PhyHandle<'s, ChipPhy>,
-    cold: RfCold<ChipPhy>,
-) -> RfOpen<'h, 's, ChipPhy> {
-    cold.spend();
+fn registered<'h, 's>(phy: &'h mut PhyHandle<'s, ChipPhy>) -> RfOpen<'h, 's, ChipPhy> {
     phy.touch();
     RfOpen::of(phy)
 }
@@ -87,9 +83,9 @@ fn place(
 fn the_last_pass_outlives_rf_closed() {
     let (_radio, partitions) = split();
     let mut memory = MaybeUninit::uninit();
-    let (mut phy, cold) = place(partitions, &mut memory).fill();
+    let mut phy = place(partitions, &mut memory).fill();
     phy.parts().0.mark_tracked(at(7));
-    let closed = closed(registered(&mut phy, cold));
+    let closed = closed(registered(&mut phy));
     assert_eq!(closed.state().tracked_at(), Some(at(7)));
     let open = woken(closed);
     assert_eq!(open.state().tracked_at(), Some(at(7)));
@@ -99,8 +95,8 @@ fn the_last_pass_outlives_rf_closed() {
 fn the_calibration_cache_is_the_live_state_s() {
     let (_radio, partitions) = split();
     let mut memory = MaybeUninit::uninit();
-    let (mut phy, cold) = place(partitions, &mut memory).fill();
-    let open = registered(&mut phy, cold);
+    let mut phy = place(partitions, &mut memory).fill();
+    let open = registered(&mut phy);
     let identity = crate::PhyCalibrationIdentity {
         rf_cal_version: 7,
         base_mac_address: [1, 2, 3, 4, 5, 6],
@@ -127,32 +123,66 @@ fn the_calibration_cache_is_the_live_state_s() {
 fn only_a_registration_touches_the_hardware() {
     let (_radio, partitions) = split();
     let mut memory = MaybeUninit::uninit();
-    let (mut phy, cold) = place(partitions, &mut memory).fill();
+    let mut phy = place(partitions, &mut memory).fill();
     assert_eq!(phy.hardware(), Hardware::Untouched);
-    let open = registered(&mut phy, cold);
+    let open = registered(&mut phy);
     let closed = closed(open);
     let _ = closed.state();
     assert_eq!(phy.hardware(), Hardware::Touched);
-    let (phy, _cold) = phy.into_place().fill();
+    let phy = phy.into_place().fill();
     assert_eq!(phy.hardware(), Hardware::Untouched, "the next fill is new");
 }
 
+/// A registration on a touched handle first takes it down, once: the
+/// hardware's take-down, then a new state, not touched; on a handle never
+/// touched nothing is taken down.
 #[test]
-fn a_place_filled_and_not_registered_empties_with_its_cold_permit() {
+fn a_registration_on_a_touched_handle_first_takes_it_down() {
     let (_radio, partitions) = split();
     let mut memory = MaybeUninit::uninit();
-    let (mut phy, cold) = place(partitions, &mut memory).fill();
+    let mut phy = place(partitions, &mut memory).fill();
+    let mut downs = 0;
+    let writes = phy.renew(|_right| {
+        downs += 1;
+        TakeDownWrites::NOTHING
+    });
+    assert_eq!(
+        (downs, writes),
+        (0, TakeDownWrites::NOTHING),
+        "never touched"
+    );
+    registered(&mut phy).set_calibration_threshold(crate::CalibrationThreshold::Diagnostic(0));
     phy.parts().0.mark_tracked(at(9));
-    let (mut phy, cold) = phy.empty(cold).fill();
-    assert_eq!(registered(&mut phy, cold).state().tracked_at(), None);
+    let missed = TakeDownWrites {
+        close_control: Written::Missed,
+        bluetooth_restore: Written::Made,
+    };
+    let writes = phy.renew(|_right| {
+        downs += 1;
+        missed
+    });
+    assert_eq!(
+        (downs, writes),
+        (1, missed),
+        "the take-down's writes are answered"
+    );
+    assert_eq!(phy.hardware(), Hardware::Untouched);
+    let open = registered(&mut phy);
+    assert_eq!(open.state().tracked_at(), None, "a new state");
+    assert_eq!(
+        open.state()
+            .temperature_tracking_debug()
+            .calibration_threshold_override(),
+        None
+    );
 }
 
 #[test]
 fn a_threshold_reaches_the_registered_state() {
     let (_radio, partitions) = split();
     let mut memory = MaybeUninit::uninit();
-    let (mut phy, cold) = place(partitions, &mut memory).fill();
-    let mut open = registered(&mut phy, cold);
+    let mut phy = place(partitions, &mut memory).fill();
+    let mut open = registered(&mut phy);
     open.set_calibration_threshold(crate::CalibrationThreshold::Diagnostic(0));
     assert_eq!(
         open.state()
@@ -171,8 +201,8 @@ fn the_right_goes_back_to_the_reunion_and_the_next_split_hands_it_out_again() {
         phy: right,
     } = partitions;
     let mut memory = MaybeUninit::uninit();
-    let (phy, cold) = PhyPlace::new(right, &mut memory).fill();
-    let right = phy.empty(cold).into_right();
+    let phy = PhyPlace::new(right, &mut memory).fill();
+    let right = phy.into_place().into_right();
     let hardware = oer_chips_esp32s31_hal::system::root::RadioHardware::reunite(
         radio,
         oer_chips_esp32s31_hal::system::root::ProtocolPartitions {

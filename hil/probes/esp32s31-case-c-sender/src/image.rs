@@ -594,11 +594,10 @@ async fn worker(
     let Placed {
         radio,
         mut phy,
-        cold,
         rest,
     } = place(parts, &mut radio_memory, &mut phy_memory);
     let up = async {
-        let brought = apart!(bring_up(radio, &mut phy, cold, rest, &timer, &mut platform))?;
+        let brought = apart!(bring_up(radio, &mut phy, rest, &timer, &mut platform))?;
         // The ring's parts: the table, the walker's registers, the arena
         // and its buffers.
         let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
