@@ -991,7 +991,6 @@ async fn power_turn(
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
 ) -> Result<PowerTurned, Failure> {
-    use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiInitialization;
     let (radio, phy) = (&mut *turns.radio, &mut *turns.phy);
     let began = timer.now();
     let closed = apart!(oer_chips_esp32s31_radio_phy::close::<(), RomShortDelay>(
@@ -1005,8 +1004,7 @@ async fn power_turn(
     let cold = powered.power_down(radio, &absent);
     let down = power_words(radio);
     let powered = cold.power_up(radio);
-    let (mut clocked, first) = powered.enable_clocks(radio);
-    clocked.set_initialized(radio, WifiInitialization::Initialized);
+    let (clocked, first) = powered.enable_clocks(radio);
     held.coex = Some(radio.enter_coex(absent));
     let up = power_words(radio);
     let power_micros = crate::radio::micros_between(began, timer.now());

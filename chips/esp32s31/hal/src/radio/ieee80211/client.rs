@@ -5,8 +5,7 @@
 //! the modem clocks and every shared register stay with the radio domain.
 //! These owners follow ESP-IDF's bring-up: Wi-Fi's power-up (its power gate,
 //! its low-power clock, its block's reset), then
-//! `modem_clock_module_enable(PERIPH_WIFI_MODULE)`, then the Wi-Fi
-//! initialized status. Each stage proves only its own step; MAC, PHY and RF
+//! `modem_clock_module_enable(PERIPH_WIFI_MODULE)`. Each stage proves only its own step; MAC, PHY and RF
 //! readiness are later stages.
 //!
 //! A clocked client borrows its capabilities with the radio domain: the
@@ -22,7 +21,7 @@ use crate::radio::ieee80211::channel::RadioChannelHal;
 use crate::radio::ieee80211::registers::{WifiRadioRegisters, WifiRxDmaRegisters};
 
 use crate::{
-    radio::domain::{CoexAbsent, RadioDomain, WifiClient},
+    radio::domain::{CoexAbsent, RadioDomain, WifiMember},
     radio::ieee80211::{
         mac::{WifiMacColdHal, WifiMacHal},
         station_wake::StationWakeState,
@@ -55,16 +54,10 @@ pub struct WifiPowered {
     low_power: WifiLowPowerFound,
 }
 
-/// Whether Wi-Fi is marked initialized for the modem clocks, as
-/// `modem_clock_configure_wifi_status` records `esp_wifi_init` and
-/// `esp_wifi_deinit`: the modem clock accounting's own name.
-pub use oer_chips_family_radio_modem_clock::WifiInitialization;
-
 /// Wi-Fi client with its module clocks enabled.
 #[must_use = "the clocked Wi-Fi client must disable its clocks"]
 pub struct WifiClocked {
     registers: WifiClientRegisters,
-    initialized: WifiInitialization,
     station_wake: StationWakeState,
     clocks: WifiClocksOn,
 }
@@ -146,7 +139,7 @@ impl WifiPowered {
     /// Power Wi-Fi down, outside coexistence (`coex`): its low-power clock
     /// goes back to what its power-up found, and its power gate closes
     /// last. This cannot refuse.
-    pub fn power_down(self, radio: &mut RadioDomain, _coex: &CoexAbsent<WifiClient>) -> WifiCold {
+    pub fn power_down(self, radio: &mut RadioDomain, _coex: &CoexAbsent<WifiMember>) -> WifiCold {
         radio.power_down_wifi(&self.registers.mac, self.low_power);
         WifiCold {
             registers: self.registers,
@@ -162,7 +155,6 @@ impl WifiPowered {
         (
             WifiClocked {
                 registers: self.registers,
-                initialized: WifiInitialization::Uninitialized,
                 station_wake: StationWakeState::default(),
                 clocks: WifiClocksOn {
                     low_power: self.low_power,
@@ -174,14 +166,6 @@ impl WifiPowered {
 }
 
 impl WifiClocked {
-    /// Mark Wi-Fi initialized (`esp_wifi_init` success) or no longer
-    /// initialized (`esp_wifi_deinit`), as `modem_clock_configure_wifi_status`
-    /// does.
-    pub fn set_initialized(&mut self, radio: &mut RadioDomain, initialized: WifiInitialization) {
-        radio.set_wifi_initialized(&self.registers.mac, initialized);
-        self.initialized = initialized;
-    }
-
     /// A clocked owner over a host-test partition, without MMIO and without
     /// claiming any clock state.
     #[cfg(all(any(test, feature = "test-support"), not(target_arch = "riscv32")))]
@@ -189,7 +173,6 @@ impl WifiClocked {
     pub fn for_host_test(cold: WifiCold) -> Self {
         Self {
             registers: cold.registers,
-            initialized: WifiInitialization::Uninitialized,
             station_wake: StationWakeState::default(),
             clocks: WifiClocksOn {
                 low_power: WifiLowPowerFound::for_host_test(),
@@ -200,11 +183,6 @@ impl WifiClocked {
     /// The proof that this client's clocks are enabled.
     pub const fn clocks_on(&self) -> &WifiClocksOn {
         &self.clocks
-    }
-
-    /// Whether Wi-Fi is marked initialized.
-    pub const fn initialized(&self) -> WifiInitialization {
-        self.initialized
     }
 
     /// Borrow the cold MAC HAL over the Wi-Fi partition, with the walker's
@@ -243,7 +221,7 @@ impl WifiClocked {
     pub fn into_running(self) -> (RadioAccess, WifiClocksOn) {
         let WifiClientRegisters { mac } = self.registers;
         (
-            RadioAccess::from_clocked(mac, self.station_wake, self.initialized),
+            RadioAccess::from_clocked(mac, self.station_wake),
             self.clocks,
         )
     }
@@ -255,10 +233,9 @@ impl WifiClocked {
     /// the MAC's interrupt epoch. This performs no MMIO; the Wi-Fi clocks
     /// stay enabled.
     pub fn from_running(runtime: RadioAccess, clocks: WifiClocksOn) -> Self {
-        let (mac, station_wake, initialized) = runtime.into_clocked_parts();
+        let (mac, station_wake) = runtime.into_clocked_parts();
         Self {
             registers: WifiClientRegisters { mac },
-            initialized,
             station_wake,
             clocks,
         }
@@ -270,7 +247,6 @@ impl WifiClocked {
     /// the dependencies no other module holds. The caller has recovered the
     /// task owner into this value; its hold is the release's.
     pub fn release_clocks(mut self, radio: &mut RadioDomain) -> WifiPowered {
-        self.set_initialized(radio, WifiInitialization::Uninitialized);
         radio.release_wifi_clocks(&self.registers.mac);
         let WifiClocksOn { low_power } = self.clocks;
         WifiPowered {

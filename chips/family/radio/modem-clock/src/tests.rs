@@ -2,9 +2,8 @@ use std::vec::Vec;
 
 use super::*;
 
-/// A dependency table shaped after the ESP32-S31 vendor device order: one
-/// dependency that is not refcounted and five retained while Wi-Fi is
-/// initialized.
+/// A dependency table shaped after the ESP32-S31 vendor device order, with
+/// one dependency that is not refcounted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Fixture {
     ModemAdcCommonFe,
@@ -69,13 +68,6 @@ impl ModemClockDependency for Fixture {
 
     fn refcounted(self) -> bool {
         !matches!(self, Self::AnalogI2cMaster)
-    }
-
-    fn retained_while_wifi_initialized(self) -> bool {
-        matches!(
-            self,
-            Self::WifiApb | Self::WifiBb44m | Self::WifiMac | Self::WifiBb | Self::WifiBb80x1
-        )
     }
 }
 
@@ -224,36 +216,6 @@ fn the_analog_i2c_master_edge_follows_every_module_request() {
     assert_eq!(edges(counts.release(analog).0), [Fixture::AnalogI2cMaster]);
     assert!(edges(counts.release(phy).0).contains(&Fixture::AnalogI2cMaster));
     assert!(all_zero(&counts));
-}
-
-#[test]
-fn initialized_wifi_keeps_its_clocks_and_re_enables_them_on_the_next_request() {
-    let mut counts = Counts::new();
-    counts.set_wifi_initialized(WifiInitialization::Initialized);
-    let wifi = Module::Wifi.dependencies();
-    counts.acquire(wifi, || 0);
-    // Only the dependencies outside the Wi-Fi clock group are switched off.
-    assert_eq!(
-        edges(counts.release(wifi).0),
-        [Fixture::Pll160AndModemSource, Fixture::Coexistence]
-    );
-    assert!(all_zero(&counts));
-    // The next zero-to-one request enables them again, including the
-    // baseband reset carried by the WifiBb edge.
-    assert!(edges(counts.acquire(wifi, || 0)).contains(&Fixture::WifiBb));
-    counts.set_wifi_initialized(WifiInitialization::Uninitialized);
-    assert_eq!(
-        edges(counts.release(wifi).0),
-        [
-            Fixture::Pll160AndModemSource,
-            Fixture::Coexistence,
-            Fixture::WifiApb,
-            Fixture::WifiBb44m,
-            Fixture::WifiMac,
-            Fixture::WifiBb,
-            Fixture::WifiBb80x1,
-        ]
-    );
 }
 
 #[test]

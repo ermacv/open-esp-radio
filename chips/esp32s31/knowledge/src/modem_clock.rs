@@ -71,14 +71,6 @@ impl Dependency {
     pub const fn refcounted(self) -> bool {
         !matches!(self, Self::AnalogI2cMaster)
     }
-
-    /// Hardware stays enabled while Wi-Fi is initialized.
-    pub const fn retained_while_wifi_initialized(self) -> bool {
-        matches!(
-            self,
-            Self::WifiApb | Self::WifiBb44m | Self::WifiMac | Self::WifiBb | Self::WifiBb80x1
-        )
-    }
 }
 
 /// Radio modules that request modem clocks, with their vendor dependency sets.

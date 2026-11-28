@@ -520,17 +520,6 @@ pub(crate) fn assert_analog_i2c_reset<P: Placement>(
     });
 }
 
-// SOURCE: BLOB_ROM_S31_PMU_ACTIVE_CK_LOW4, S31_PMU_HEADERS.
-pub(crate) fn enable_frontend_baseband_power<P: Placement>(
-    registers: &mut oer_chips_esp32s31_pac::pmu::PmuRadio<P>,
-) {
-    registers.modify_hp_active_hp_ck_power(|w| {
-        // SOURCE: BLOB_ROM_S31_PMU_ACTIVE_CK_LOW4; observed configuration image.
-        w.set_bits_0_3_opaque(Bits::constant::<0xf>());
-        w.set_hp_active_xpd_bb_i2c(true);
-    });
-}
-
 // SOURCE: S31_MODEM_LPCON_STRUCT, ESP_HAL_63E97BE_S31_MODEM_CLOCK_MAP.
 pub(crate) fn initialize_shared_modem_power_state_map<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_lpcon::ModemLpconPower<P>,

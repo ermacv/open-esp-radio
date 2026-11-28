@@ -6,9 +6,12 @@ shares. Radio modules (Wi-Fi, the PHY, its calibration, ...) request fixed sets
 of modem clock dependencies. `ModemClockCounts` keeps one `u8` count of holders
 for each dependency and names a physical edge only when a count goes from zero
 to one or from one to zero, visiting the dependencies lowest vendor device
-first. It reproduces the vendor's two exceptions: a dependency whose count
-another owner keeps has its edge on every request, and the Wi-Fi clock
-dependencies stay enabled while Wi-Fi is initialized (`WifiInitialization`).
+first. It reproduces the vendor's
+exception of a dependency whose count another owner keeps: it has its edge on
+every request. The vendor's second exception, the Wi-Fi clock dependencies kept
+on while Wi-Fi is initialized (`modem_clock_configure_wifi_status`), is not
+carried: in the vendor Wi-Fi is initialized only while its own module holds
+every one of those dependencies, so the rule changes no edge.
 
 The accounting cannot refuse, and keeps no lease, slot or identity. Each
 module's hold is its owner's token, one a module: an enable takes it and a

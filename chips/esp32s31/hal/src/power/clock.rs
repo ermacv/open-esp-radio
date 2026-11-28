@@ -49,9 +49,6 @@ impl ModemClockDependency for Dependency {
     fn refcounted(self) -> bool {
         self.0.refcounted()
     }
-    fn retained_while_wifi_initialized(self) -> bool {
-        self.0.retained_while_wifi_initialized()
-    }
 }
 
 /// The radio's modem clock counts.

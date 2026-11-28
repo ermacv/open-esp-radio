@@ -27,20 +27,13 @@
 //! priority in hardware and gives software no acknowledgement. This crate
 //! therefore defines no grant outcome.
 
-/// A radio protocol that shares the powered radio and its RF path.
+/// A radio protocol that shares the powered radio and its RF path: the
+/// coexistence arbiter's name of a member that exists. A second radio adds
+/// its variant with its member.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum RadioClient {
     /// IEEE 802.11.
     Wifi,
-    /// Bluetooth LE.
-    Bluetooth,
-    /// IEEE 802.15.4.
-    Ieee802154,
-}
-
-impl RadioClient {
-    /// Every client, in declaration order.
-    pub const ALL: [Self; 3] = [Self::Wifi, Self::Bluetooth, Self::Ieee802154];
 }
 
 /// How an operation is served on the shared antenna.
@@ -64,16 +57,4 @@ pub trait Operation: Copy {
 
     /// How the operation is served on the shared antenna.
     fn class(&self) -> AirClass;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_client_is_listed_once() {
-        for (index, client) in RadioClient::ALL.iter().enumerate() {
-            assert!(!RadioClient::ALL[index + 1..].contains(client));
-        }
-    }
 }

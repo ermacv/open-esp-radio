@@ -5118,10 +5118,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "ModemClockDependency::refcounted",
         "predicate: a fact of the modem clock's dependency (chip knowledge)",
     ),
-    (
-        "ModemClockDependency::retained_while_wifi_initialized",
-        "predicate: a fact of the modem clock's dependency (chip knowledge)",
-    ),
     ("OwnedTransmit::notice_waiting", PHASE_C),
     ("ParallelAnalogBus::is_busy", SAMPLED_BIT),
     ("PbusAccess::is_busy", SAMPLED_BIT),
@@ -6049,7 +6045,6 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ),
     ("chips/esp32s31/hal/src/radio/ieee80211/init", BY_RADIO_LIFE),
     ("chips/esp32s31/hal/src/radio/domain", BY_PHY_OWNER),
-    ("chips/esp32s31/hal/src/power/", BY_PHY_OWNER),
     ("chips/esp32s31/hal/src/radio/phy/", BY_PHY_OWNER),
     (
         "chips/esp32s31/hal/src/system/platform/interrupt_controller",
@@ -6065,8 +6060,6 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("chips/esp32s31/radio/phy", BY_PHY_PROGRAMS),
     ("chips/family/radio/phy", BY_PHY_PROGRAMS),
     ("chips/family/drivers/regi2c", BY_PHY_PROGRAMS),
-    ("chips/family/radio/power", BY_PHY_OWNER),
-    ("chips/family/radio/modem-clock", BY_PHY_OWNER),
     ("protocols/radio/port", BY_PHY_OWNER),
     ("chips/family/radio/coex", BY_RECEIVE),
     ("protocols/radio/coex", BY_RECEIVE),
@@ -7716,6 +7709,7 @@ fn silences_a_bool_lint(source: &str) -> bool {
 /// register model gives a read value. A word decides nothing, so a new
 /// caller fails here; the developer's tools are aside.
 const RECORD_WORD_CALLERS: &[&str] = &[
+    "chips/esp32s31/hal/src/power/active_power.rs",
     "chips/esp32s31/hal/src/power/platform.rs",
     "chips/esp32s31/hal/src/radio/phy/power_words.rs",
     "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs",
@@ -7814,9 +7808,7 @@ const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
     ("chips/family/platform/interrupt-table", 0, 1, BY_LEVEL_TASK),
     ("chips/family/platform/runtime", 0, 2, BY_EXCEPTION_PATH),
     ("chips/family/radio/coex", 1, 0, BY_RECEIVE),
-    ("chips/family/radio/modem-clock", 0, 2, BY_PHY_OWNER),
     ("chips/family/radio/phy", 2, 1, BY_PHY_PROGRAMS),
-    ("chips/family/radio/power", 9, 0, BY_PHY_OWNER),
 ];
 
 /// The package whose one `bool` parameter is a bit's value: the PAC (the

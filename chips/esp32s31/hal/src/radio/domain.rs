@@ -31,7 +31,7 @@
 use crate::radio::ieee80211::registers::WifiRadioRegisters;
 
 use crate::power::clock::{ModemClockCounts, ModemClockModule, ModemExecution};
-pub use crate::power::radio::{RadioClient, RadioClientKind, WifiClient};
+pub use crate::power::radio::{RadioClient, RadioMember, WifiMember};
 #[cfg(test)]
 use crate::radio::coex::PhyGrantProtectError;
 pub use crate::radio::coex::participation::{CoexAbsent, Coexisting};
@@ -42,25 +42,6 @@ use crate::{radio::phy::restore::PhyRouteState, system::owner::PhyRegistrationEp
 
 mod lent;
 pub use lent::{PhyHardware, PhyLoan};
-
-mod sealed {
-    pub trait RadioClientOwner {}
-}
-
-/// Protocol register owner that proves which client calls the domain.
-///
-/// Only the protocol register sets implement it, so a caller cannot enter or
-/// leave common power on behalf of a protocol whose registers it lacks.
-pub trait RadioClientOwner: sealed::RadioClientOwner {
-    /// The client these registers belong to.
-    type Client: RadioClientKind;
-    const CLIENT: RadioClient = <Self::Client as RadioClientKind>::CLIENT;
-}
-
-impl sealed::RadioClientOwner for WifiRadioRegisters {}
-impl RadioClientOwner for WifiRadioRegisters {
-    type Client = WifiClient;
-}
 
 /// Shared registers and the PHY and clock state that must stay with them.
 struct SharedRadioState {
@@ -369,12 +350,12 @@ impl RadioDomain {
 
     /// Enter client `K` into coexistence. The shared radio's owner applies
     /// the coexistence policy.
-    pub fn enter_coex<K: RadioClientKind>(&mut self, absent: CoexAbsent<K>) -> Coexisting<K> {
+    pub fn enter_coex<K: RadioMember>(&mut self, absent: CoexAbsent<K>) -> Coexisting<K> {
         absent.enter()
     }
 
     /// Leave client `K` from coexistence.
-    pub fn leave_coex<K: RadioClientKind>(&mut self, coexisting: Coexisting<K>) -> CoexAbsent<K> {
+    pub fn leave_coex<K: RadioMember>(&mut self, coexisting: Coexisting<K>) -> CoexAbsent<K> {
         coexisting.leave()
     }
 
@@ -432,24 +413,12 @@ impl RadioDomain {
     /// Its one caller consumed the one Wi-Fi partition's powered owner, and
     /// its hold (`WifiClocksOn`) is what the release takes.
     pub(crate) fn enable_wifi_clocks(&mut self, _owner: &WifiRadioRegisters) {
-        self.acquire_module(ModemClockModule::Wifi);
+        self.acquire_module(<WifiMember as RadioMember>::MODULE);
     }
 
     /// Release Wi-Fi's module clocks; its one caller gives up `WifiClocksOn`.
     pub(crate) fn release_wifi_clocks(&mut self, _owner: &WifiRadioRegisters) {
-        self.release_module(ModemClockModule::Wifi);
-    }
-
-    /// Record whether Wi-Fi is initialized, as ESP-IDF's
-    /// `modem_clock_configure_wifi_status` does after `esp_wifi_init` and in
-    /// `esp_wifi_deinit`. While it is, a module's release keeps the Wi-Fi
-    /// clock dependencies' hardware enabled.
-    pub fn set_wifi_initialized(
-        &mut self,
-        _owner: &WifiRadioRegisters,
-        initialized: crate::radio::ieee80211::client::WifiInitialization,
-    ) {
-        self.state_mut().clocks.set_wifi_initialized(initialized);
+        self.release_module(<WifiMember as RadioMember>::MODULE);
     }
 
     fn acquire_module(&mut self, module: ModemClockModule) {

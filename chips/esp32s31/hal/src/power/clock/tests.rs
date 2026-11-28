@@ -120,28 +120,6 @@ fn the_analog_i2c_master_edge_follows_every_module_request() {
     assert!(release(&mut counts, set(ModemClockModule::Phy)).contains(&analog));
 }
 
-#[test]
-fn initialized_wifi_keeps_its_clocks_and_re_enables_them_on_the_next_request() {
-    let mut counts = ModemClockCounts::new();
-    counts
-        .set_wifi_initialized(oer_chips_family_radio_modem_clock::WifiInitialization::Initialized);
-    acquire(&mut counts, set(ModemClockModule::Wifi));
-    // Only the dependencies outside the Wi-Fi clock group are switched off.
-    assert_eq!(
-        release(&mut counts, set(ModemClockModule::Wifi)),
-        chip(&[
-            ChipDependency::Pll160AndModemSource,
-            ChipDependency::Coexistence
-        ])
-    );
-    // The next zero-to-one request enables them again, including the
-    // baseband reset carried by the WifiBb edge.
-    assert!(
-        acquire(&mut counts, set(ModemClockModule::Wifi))
-            .contains(&Dependency(ChipDependency::WifiBb))
-    );
-}
-
 /// The build's bound counts the modules the radio holds: the PHY's,
 /// calibration's and Wi-Fi's; the shared PLL source and 80x1 clock have all
 /// three, the PHY's own front-end clocks one.
