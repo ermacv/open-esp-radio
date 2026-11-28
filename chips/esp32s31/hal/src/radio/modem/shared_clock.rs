@@ -64,8 +64,8 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     ///
     /// SOURCE: S31_MODEM_LPCON_STRUCT (`WIFI_LP_CLK_CONF` and
     /// `MODEM_32K_CLK_CONF` reset `0x0`; the 32 kHz select's 0 is the
-    /// crystal's code); the stand's first cold snapshot after a power cycle
-    /// reads `0x0` in both (`tasks/473`).
+    /// crystal's code); HW_S31_RADIO_POWER_ON_WORDS_20261128 (both read
+    /// `0x0` at power-on).
     pub(crate) fn deselect_wifi_low_power_clock(&mut self) {
         let registers = &mut self.peripherals.modem_lpcon_power;
         super::ops::deselect_wifi_low_power_clock_slow_oscillator(registers);

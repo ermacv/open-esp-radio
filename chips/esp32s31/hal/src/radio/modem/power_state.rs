@@ -37,9 +37,9 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     ///
     /// SOURCE: S31_MODEM_SYSCON_STRUCT, S31_MODEM_LPCON_STRUCT and
     /// S31_PMU_HEADERS (each field's reset value 0: `IcgStateMap::EMPTY`,
-    /// `HpActiveDigIcgModemCode::Sleep`, `RegModemClkEn::Disabled`); the
-    /// stand's first cold snapshot after a power cycle reads the same
-    /// (`tasks/473`).
+    /// `HpActiveDigIcgModemCode::Sleep`, `RegModemClkEn::Disabled`);
+    /// HW_S31_RADIO_POWER_ON_WORDS_20261128 (the power-on code and maps
+    /// read the same; the bus clock the vendor's bootloader opens).
     pub(crate) fn withdraw_modem_power_state(&mut self) {
         let none = IcgStateMap::EMPTY;
         self.peripherals
