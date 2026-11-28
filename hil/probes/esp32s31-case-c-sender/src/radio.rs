@@ -233,38 +233,38 @@ async fn register<'a, 't>(
 }
 
 /// The PHY's tracking pass, when one is due.
-pub(crate) async fn track_if_due(
-    open: &mut RfOpen<'_, '_>,
+pub(crate) async fn track_if_due<'a, 't>(
+    open: RfOpen<'a, 't>,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
-) -> Result<(), Failure> {
+) -> Result<RfOpen<'a, 't>, Failure> {
     if let Tracking::NotBefore(_) = tracking_due(open.state(), timer.now()) {
-        return Ok(());
+        return Ok(open);
     }
     track(open, platform, NoopPhyTargetObserver).await
 }
 
 /// The PHY's tracking pass, observed by `observer`.
-pub(crate) async fn track(
-    open: &mut RfOpen<'_, '_>,
+pub(crate) async fn track<'a, 't>(
+    open: RfOpen<'a, 't>,
     platform: &mut (),
     observer: impl PhyTargetObserver,
-) -> Result<(), Failure> {
+) -> Result<RfOpen<'a, 't>, Failure> {
     apart!(oer_chips_esp32s31_radio_phy::track(
         open, platform, observer
     ))
-    .map(|_outcome| ())
+    .map(|(open, _outcome)| open)
     .map_err(|_| (phase::MAINTAIN, 0))
 }
 
 /// The channel's selection, by its primary number (20 MHz), over the
 /// registers the guard's domain and Wi-Fi's client lend.
-async fn tune(
-    open: &mut RfOpen<'_, '_>,
+async fn tune<'a, 't>(
+    open: RfOpen<'a, 't>,
     clocked: &mut WifiClocked,
     platform: &mut (),
     channel: Ghz2_4Channel,
-) -> Result<(), Failure> {
+) -> Result<RfOpen<'a, 't>, Failure> {
     let mut observer = NoopPhyTargetObserver;
     apart!(oer_chips_esp32s31_radio_phy::select_channel(
         open,
@@ -405,11 +405,11 @@ pub(crate) async fn bring_up<'a, 't>(
         let platform = radio.observe_platform_clocks(&observed.1);
         crate::pair::power_words(observed, platform)
     };
-    track_if_due(&mut open, timer, platform).await?;
+    let mut open = track_if_due(open, timer, platform).await?;
     enable_wifi_rx(&mut open);
     let channel =
         Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20).map_err(|_| (phase::CHANNEL, 0))?;
-    apart!(tune(&mut open, &mut clocked, platform, channel))?;
+    let mut open = apart!(tune(open, &mut clocked, platform, channel))?;
     let ceiling = Country::new(*b"DE")
         .ok()
         .and_then(RegulatoryDomain::of)
@@ -472,9 +472,9 @@ pub(crate) async fn bring_up<'a, 't>(
     clippy::too_many_arguments,
     reason = "each is one owner the preparation borrows"
 )]
-pub(crate) async fn prepare(
+pub(crate) async fn prepare<'a, 't>(
     clocked: &mut WifiClocked,
-    open: &mut RfOpen<'_, '_>,
+    open: RfOpen<'a, 't>,
     walker: &mut WifiRxDmaRegisters,
     sources: &mut Sources,
     reset: MacBlockReset,
@@ -482,15 +482,15 @@ pub(crate) async fn prepare(
     channel: Ghz2_4Channel,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
-) -> Result<MacPrepared, Failure> {
+) -> Result<(MacPrepared, RfOpen<'a, 't>), Failure> {
     let (_outcome, prepared) = {
         let mut hal = clocked.cold_mac_hal(walker);
         initialize_wifi_mac(reset, sources, &mut hal, timer, mac)
             .await
             .map_err(|_| (phase::MAC_COLD, 0))?
     };
-    apart!(tune(open, clocked, platform, channel))?;
-    Ok(prepared)
+    let open = apart!(tune(open, clocked, platform, channel))?;
+    Ok((prepared, open))
 }
 
 /// The microseconds from `began` to `ended`, saturated.

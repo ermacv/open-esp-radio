@@ -634,9 +634,9 @@ async fn worker(
         let reset =
             open.radio()
                 .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
-        let prepared = apart!(prepare(
+        let (prepared, open) = apart!(prepare(
             &mut clocked,
-            &mut open,
+            open,
             &mut walker,
             &mut sources,
             reset,

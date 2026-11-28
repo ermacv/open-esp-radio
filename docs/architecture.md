@@ -1242,8 +1242,8 @@ successor; this section describes what the build holds.
   domain and the timer, makes the core (whose destructor is the take-down)
   before its first write and gives `RfOpen`; the close takes `RfOpen` and
   gives `RfClosed`, the wake the reverse, and the channel and a tracking
-  pass are lent `&mut RfOpen`. A transition's failure or its future let go
-  drops the core and takes the PHY down; so does the guard let go at the
+  pass take `RfOpen` and give it back. An operation's failure or its
+  future let go drops the core and takes the PHY down; so does the guard let go at the
   owner's end. The take-down ends the calibrations' obligations, makes the
   close's edges, releases TSENS, writes the registration's own fields back
   and releases the PHY's modules; what its bounded writes did is the

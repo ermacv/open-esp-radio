@@ -4,8 +4,8 @@
 //! split hands out ([`PhyStateRight`]) and the memory of its state. A
 //! registration borrows them with the radio's domain and gives the guard
 //! that RF is open, [`RfOpen`]; the close takes it and gives [`RfClosed`],
-//! the wake the reverse; the channel and a tracking pass are lent
-//! `&mut RfOpen`. Both guards hold one core whose destructor is the PHY's
+//! the wake the reverse; the channel and a tracking pass take `RfOpen` and
+//! give it back. Both guards hold one core whose destructor is the PHY's
 //! take-down. The core is made before the registration's first write, so
 //! every way out of the PHY's life (a failure, an operation let go, the
 //! guard let go at the owner's end) takes the PHY down once, in the reverse
@@ -73,8 +73,8 @@ impl<S: Parts> Drop for Core<S> {
 }
 
 /// The guard that RF is open: made by a registration's and a wake's end,
-/// lent to the channel and a tracking pass, with the PHY module's clocks
-/// held. Letting it go takes the PHY down.
+/// and given back by the channel and a tracking pass, with the PHY module's
+/// clocks held. Letting it go takes the PHY down.
 ///
 /// ```compile_fail,E0423
 /// use oer_chips_esp32s31_radio_phy::owner::{Parts, RfOpen};

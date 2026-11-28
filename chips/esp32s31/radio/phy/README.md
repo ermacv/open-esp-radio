@@ -169,11 +169,11 @@ The operations (`target_port::owner`):
   are held again, `phy_wakeup_init` restores the retained registration
   without calibration and `PHY_CALIBRATION` is released, whatever its
   outcome;
-- `select_channel` and `switch_channel` are lent `&mut RfOpen` and Wi-Fi's
-  clocked client, and build the channel's registers from the guard's
+- `select_channel` and `switch_channel` take `RfOpen` and give it back; they
+  are lent Wi-Fi's clocked client, and build the channel's registers from the guard's
   domain and the client's MAC; the switch stops and restarts the Wi-Fi MAC
   around the retune;
-- `track` is lent `&mut RfOpen`: one pass of `phy_param_track_tot`, Wi-Fi's
+- `track` takes `RfOpen` and gives it back with its outcome: one pass of `phy_param_track_tot`, Wi-Fi's
   only. As the vendor's periodic timer, it runs under the PHY lock alone
   (the guard's domain) and brackets its RF-sensitive regions with the
   grant-protect request. The pass's instant is recorded in the state. A frequency-memory entry whose corrected capacitor code leaves 0
@@ -181,10 +181,11 @@ The operations (`target_port::owner`):
   (`entries_out_of_range`): that entry keeps the tuning it had;
 - `enable_wifi_rx` and `disable_wifi_rx` are lent `&mut RfOpen`.
 
-A transition's failure gives its leaf cause; the core it took was dropped,
-so the PHY is down. A failure of an operation lent the guard gives its
-cause and leaves the guard to the owner, whose leaving the scope (by `?`
-or its end) takes the PHY down; until then the guard gives nothing more.
+Every operation that can fail takes the guard by value (the receive path's
+switch, which cannot, is lent it):
+its failure gives its leaf cause, and the core it took was dropped inside
+it, so the PHY is down and the place that saw the failure is gone, by
+types.
 A guard reads the registered state (`state`, `calibration_cache`) and sets
 the tracking's threshold.
 
@@ -209,14 +210,31 @@ pass. The owner asks after every registration and every wake, as the vendor
 asks at every enable, and keeps its own timer for the next instant.
 
 An operation is a plain `async fn`. Letting its future go, even before its
-first poll, drops what it holds: a transition's future holds the core, so
+first poll, drops what it holds: an operation's future holds the core, so
 the PHY is taken down. No product path lets an operation on hardware go; a
 stand run checks the take-down after one. A guard is never forgotten
 (`mem::forget`). No function of the PHY's path fails to return. The chip UI
-cases (`tests/chip-ui`) show that an operation lent the guard keeps the
-domain for its length, that no second registration runs while a guard
-lives, that a guard a close took serves no operation, that the reunion
-does not compile while a guard lives, and that no guard is forged.
+cases (`tests/chip-ui`) show that an operation keeps the guard for its
+length, that no second registration runs while a guard lives, that a
+guard a close took or a failed pass dropped serves no operation, that the
+channel's registers need the PHY's right, that the reunion does not
+compile while a guard lives, and that no guard is forged.
+
+#### The invariants of the PHY's guard
+
+| # | Invariant | Rests on | After a core is forgotten (`mem::forget`) |
+|---|---|---|---|
+| 1 | no memory is read or written by hardware or a handler through the PHY's state | no `unsafe` in the crate; no address of the state taken; no DMA into it | holds |
+| 2 | the parts are never lost | they rest in the owner's frame; the core only borrows | holds |
+| 3 | the PHY's hardware is up exactly while a guard exists | the core is made in one piece with the first write; its destructor | **does not hold:** up, with no guard |
+| 4 | one registration at a time | the borrow of the right and the domain | **does not hold:** a second one builds over hardware that is up |
+| 5 | the reunion only with the PHY down | the borrow | **does not hold** |
+| 6 | a registration is as the first | the previous take-down ended the HAL's slot, TSENS and the grant protect, and wrote the own fields back | **does not hold:** the next registration fails once at TSENS's acquire and its destructor cleans the HAL's state; the own fields' cold baseline is lost |
+| 7 | the order of operations | every operation moves the guard | holds for what exists |
+| 8 | the take-down is right from any point | its writes depend on no leaf; its analog writes are bounded | by reasoning; the stand samples it |
+
+`mem::forget` of a guard breaks 3 to 6 and nothing of memory. Nothing in
+the tree forgets a guard, and the rule says none does.
 
 ## Conditions and cadence
 

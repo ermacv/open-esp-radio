@@ -1,13 +1,12 @@
 //! The PHY's guards on the target: the core's parts and their take-down,
-//! and the owner's operations, each taking or lent the guard of RF's state
+//! and the owner's operations, each taking the guard of RF's state
 //! its life is in.
 //!
-//! An operation is a plain `async fn`. A transition (`close`, `wake`) takes
-//! the guard by value and gives the next; its failure, or its future let
-//! go, drops the core, and the core's destructor takes the PHY down. An
-//! operation that keeps RF's state (`track`, the channel) is lent the
-//! guard; after its failure the guard is the owner's, whose drop of it (by
-//! `?` or the scope's end) takes the PHY down.
+//! An operation is a plain `async fn` that takes the guard by value and
+//! gives the next (`close`, `wake`) or the same back (`track`, the
+//! channel); its failure, or its future let go, drops the core inside it,
+//! and the core's destructor takes the PHY down. So the place that saw a
+//! failure is gone, by types.
 
 use core::mem::MaybeUninit;
 
@@ -125,16 +124,15 @@ pub struct WakeFailure {
     pub error: PhyTargetPortError,
 }
 
-/// A tracking pass that did not complete: its cause. The guard is the
-/// owner's; dropping it takes the PHY down.
+/// A tracking pass that did not complete: its cause. The PHY is down.
 #[derive(Debug)]
 pub struct TrackingFailure {
     /// Why.
     pub error: TargetPhyParamTrackingError,
 }
 
-/// A channel selection or switch that did not complete: its cause. The
-/// guard is the owner's; dropping it takes the PHY down.
+/// A channel selection or switch that did not complete: its cause. The PHY
+/// is down.
 #[derive(Debug)]
 pub struct ChannelFailure {
     /// Why.
@@ -295,14 +293,14 @@ where
 /// Select the Wi-Fi channel: `phy_chip_set_chan`, over the channel
 /// operation's registers, which the guard's domain and Wi-Fi's client
 /// lend.
-pub async fn select_channel<T, D, P, O>(
-    open: &mut RfOpen<'_, T, D>,
+pub async fn select_channel<'a, T, D, P, O>(
+    mut open: RfOpen<'a, T, D>,
     clocked: &mut WifiClocked,
     platform: &mut P,
     channel_or_frequency: u16,
     cbw: u8,
     observer: &mut O,
-) -> Result<(), ChannelFailure>
+) -> Result<RfOpen<'a, T, D>, ChannelFailure>
 where
     T: oer_portable_cooperate::CooperativeTimer
         + oer_portable_settle::SettleCounter
@@ -321,19 +319,20 @@ where
         observer,
     )
     .await
-    .map_err(|error| ChannelFailure { error })
+    .map_err(|error| ChannelFailure { error })?;
+    Ok(open)
 }
 
 /// Switch the Wi-Fi channel with the MAC's restart around it, over the
 /// registers the guard's domain and Wi-Fi's client lend.
-pub async fn switch_channel<T, D, P, O>(
-    open: &mut RfOpen<'_, T, D>,
+pub async fn switch_channel<'a, T, D, P, O>(
+    mut open: RfOpen<'a, T, D>,
     clocked: &mut WifiClocked,
     platform: &mut P,
     channel_or_frequency: u16,
     cbw: u8,
     observer: &mut O,
-) -> Result<(), ChannelFailure>
+) -> Result<RfOpen<'a, T, D>, ChannelFailure>
 where
     T: oer_portable_cooperate::CooperativeTimer
         + oer_portable_settle::SettleCounter
@@ -352,7 +351,8 @@ where
         observer,
     )
     .await
-    .map_err(|error| ChannelFailure { error })
+    .map_err(|error| ChannelFailure { error })?;
+    Ok(open)
 }
 
 /// Run one tracking pass with the protocols running, as the vendor's
@@ -360,11 +360,11 @@ where
 /// serializes the radio, and the tracking graph brackets its RF-sensitive
 /// regions with the grant-protect request. The pass's instant is the
 /// state's last tracking.
-pub async fn track<T, D, P, O>(
-    open: &mut RfOpen<'_, T, D>,
+pub async fn track<'a, T, D, P, O>(
+    mut open: RfOpen<'a, T, D>,
     platform: &mut P,
     observer: O,
-) -> Result<PhyParamTrackingOutcome, TrackingFailure>
+) -> Result<(RfOpen<'a, T, D>, PhyParamTrackingOutcome), TrackingFailure>
 where
     T: oer_portable_cooperate::CooperativeTimer
         + oer_portable_settle::SettleCounter
@@ -391,7 +391,7 @@ where
             parts
                 .state
                 .mark_tracked(oer_portable_clock::Clock::now(timer));
-            Ok(outcome)
+            Ok((open, outcome))
         }
         Err(error) => Err(TrackingFailure { error }),
     }
