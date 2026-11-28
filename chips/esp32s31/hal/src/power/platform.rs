@@ -7,8 +7,9 @@
 //! (`research/449-report-2026-11-28.md`, §2, found by the compiler). So
 //! the split hands them to the radio domain's shared registers, and the
 //! domain counts each clock's holders itself. Its holders are common power
-//! and the modem clock dependency that needs the clock, at most
-//! [`HOLDERS`] of them, so a count can neither wrap nor be refused. A
+//! and the modem clock accounting while a dependency needs the clock; the
+//! build counts them for each clock ([`MOST_HOLDERS`]), so a count can
+//! neither wrap nor be refused. A
 //! hold is a value: [`PlatformClocks::acquire`] gives a [`PlatformHold`]
 //! and only [`PlatformClocks::release`] takes it, so no release lacks its
 //! acquire.
@@ -46,13 +47,43 @@ pub(crate) enum PlatformClock {
     ModemCoexistence,
 }
 
-/// The most holders a platform clock has: common power and the one modem
-/// clock dependency that needs it (`Pll160AndModemSource`,
-/// `AnalogI2cMaster`, `Coexistence`).
-pub(crate) const HOLDERS: u8 = 2;
+impl PlatformClock {
+    /// Every platform clock.
+    const ALL: [Self; 3] = [Self::Pll160m, Self::AnalogI2cMaster, Self::ModemCoexistence];
+}
 
-const _: () = if HOLDERS == u8::MAX {
-    panic!("a platform clock's count must not reach its type's end")
+/// The most holders `clock` has: common power's holds of it
+/// ([`crate::power::radio::common_power_holds`]) and the modem accounting's,
+/// which keeps one hold a clock while a held module's dependency needs it
+/// ([`crate::power::clock::ModemPlatformClocks`]).
+const fn most_holders(clock: PlatformClock) -> u16 {
+    let modem = if crate::power::clock::platform_clock_needed(clock) {
+        1
+    } else {
+        0
+    };
+    crate::power::radio::common_power_holds(clock) + modem
+}
+
+/// Each platform clock's most holders, in [`PlatformClock::ALL`]'s order.
+const MOST_HOLDERS: [u16; PlatformClock::ALL.len()] = {
+    let mut holders = [0; PlatformClock::ALL.len()];
+    let mut rest = PlatformClock::ALL.as_slice();
+    let mut slots = holders.as_mut_slice();
+    while let (Some((clock, tail)), Some((slot, slots_tail))) =
+        (rest.split_first(), slots.split_first_mut())
+    {
+        *slot = most_holders(*clock);
+        rest = tail;
+        slots = slots_tail;
+    }
+    holders
+};
+
+/// The bound [`count_after`] names: no platform clock has more holders than
+/// its `u8` count holds.
+const _: () = if !oer_chips_family_radio_modem_clock::holders_fit(&MOST_HOLDERS) {
+    panic!("a platform clock has more holders than its count holds")
 };
 
 /// One hold of a platform clock: made only by [`PlatformClocks::acquire`]
@@ -191,7 +222,7 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
         if count == 0 {
             self.set_gate(clock, true);
         }
-        // At most `HOLDERS` holds exist (the const above): no wrap.
+        // At most `MOST_HOLDERS` holds exist (the const above): no wrap.
         *self.counts.of(clock) = count_after(count, 1);
         PlatformHold { clock }
     }
@@ -249,7 +280,7 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
     }
 }
 
-/// `count` moved by `step`, in a count the holders bound (`HOLDERS`).
+/// `count` moved by `step`, in a count the holders bound (`MOST_HOLDERS`).
 const fn count_after(count: u8, step: i8) -> u8 {
     count.wrapping_add_signed(step)
 }

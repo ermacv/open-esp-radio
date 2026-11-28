@@ -110,9 +110,9 @@ stateDiagram-v2
     Empty --> Empty: register ends in RegistrationCause::Clock
 ```
 
-After a failed close, wake, channel or pass the PHY's clock modules stay
-held as the failure left them: a registration into the emptied place finds
-them enabled (`AlreadyEnabled`) and ends in `RegistrationCause::Clock`.
+After a failed close, wake, channel or pass the PHY module's clocks stay
+held as the failure left them, in its `Vacate`; the vacate releases them, so
+a registration into the emptied place enables them once.
 
 RF close runs the current-vendor pre-close temperature observation and the
 complete finite `phy_close_rf` graph: it disables hardware frequency control
@@ -133,12 +133,22 @@ started failure consumes the proof.
 
 The PHY's state has one owner, which holds its place (`owner::PhyPlace`):
 the one right the radio's split hands out (`PhyStateRight<P>`, which the
-reunion takes back) and the owner's memory for the state. The owner fills
+reunion takes back), the PHY module's modem clocks as the split hands them
+out, not held (`PhyModuleFree<P>`, which the reunion takes back too), and
+the owner's memory for the state. The owner fills
 the place once (`PhyPlace::fill`, which writes no register and cannot
 refuse) and holds the handle (`owner::PhyHandle`) for good; the fill also
 gives `RfCold`, the proof that nothing is registered. The radio domain
-beside it, `RadioDomain<B>`, holds the shared registers and the power and
-clock obligations; it carries no PHY state. The right, the place, the
+beside it, `RadioDomain`, holds the shared registers, the power and the
+modem clocks' counts; it carries no PHY state. The proofs carry the PHY
+module's clocks: `RfCold` and `RfClosed` hold `PhyModuleFree`, `RfOpen`
+holds `PhyModuleHeld`, which only the domain's enable makes and only its
+release takes. So the module has one hold, and neither can refuse.
+`PHY_CALIBRATION`'s hold (`CalibrationClocks`) borrows `PhyModuleHeld`
+exclusively for one registration or wake, so it is nested inside the PHY's
+by its type. Wi-Fi's (`WifiClocksOn`) is nested inside the PHY's only by the
+callers' order: `RfOpen` moves through the operations by value, which no
+borrow can follow. The right, the place, the
 handle and every proof carry the PHY's brand `P` (`ChipPhy`), so a proof
 of one PHY cannot serve another's handle.
 
@@ -148,8 +158,8 @@ by `&mut`; each takes the proof its life is in and gives the next:
 - `register` takes `RfCold` and gives `RfOpen`. As ESP-IDF's calibrating
   first `esp_phy_enable`, it enables the `PHY` and `PHY_CALIBRATION` modem
   clock modules, runs over the handle's state and releases
-  `PHY_CALIBRATION` after calibration. A clock refusal before any PHY
-  register gives `RfCold` back; a failure releases both modules and gives
+  `PHY_CALIBRATION` after calibration, whatever its outcome. Taking
+  `RfCold` is its acceptance point; a failure releases `PHY` too and gives
   its leaf cause and `Vacate`;
 - `close` takes `RfOpen` and gives `RfClosed`: `phy_close_rf` runs, the
   temperature sensor powers down and `PHY` is released, as the last
@@ -158,8 +168,8 @@ by `&mut`; each takes the proof its life is in and gives the next:
   `RfOpen` back. The registration stays;
 - `wake` takes `RfClosed` and gives `RfOpen`: `PHY` and `PHY_CALIBRATION`
   are taken again, `phy_wakeup_init` restores the retained registration
-  without calibration and `PHY_CALIBRATION` is released; a clock refusal
-  gives `RfClosed` back;
+  without calibration and `PHY_CALIBRATION` is released, whatever its
+  outcome; a failure gives its leaf cause and `Vacate`, `PHY` still held;
 - `select_channel` and `switch_channel` take `RfOpen` and give it back,
   over the HAL Wi-Fi client's channel HAL; the switch stops and restarts
   the Wi-Fi MAC around the retune;
@@ -176,10 +186,13 @@ No proof is `Copy` nor `Clone`, and only the fill and the operations' ends
 make them. The handle's state is read with a proof of a registration only
 (`&RfOpen` or `&RfClosed`). A failed operation returns its leaf cause and
 has consumed its proof; its value carries `Vacate`, the one right
-`PhyHandle::vacate` takes, and the place is empty again and nothing more:
-the clock modules stay held as the failure left them. A filled place not
-registered empties with its `RfCold` (`PhyHandle::empty`); an empty place
-gives its right back for the reunion (`PhyPlace::into_right`).
+`PhyHandle::vacate` takes, with the PHY module's clocks as the failure left
+them. The vacate is lent the domain and releases them where they are held,
+the same release a close makes; the place is empty again and nothing more.
+A filled place not registered empties with its `RfCold`
+(`PhyHandle::empty`); an empty place gives its right and `PhyModuleFree`
+back for the reunion (`PhyPlace::into_right`), so the reunion cannot refuse
+for the PHY's clocks.
 
 `owner::tracking_due(&PhyState, now)` answers whether a pass is due: at once
 after a registration, and otherwise once more than `TRACKING_PERIOD`

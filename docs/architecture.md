@@ -1163,11 +1163,13 @@ semantic power checks, ordered cold-baseline restoration and platform clock
 reference transitions over HAL register ports. HAL keeps the clock-word claim,
 register atoms, the permanent PSRAM MPLL owner and PHY custody. S31 modem clock
 tables live in `knowledge::modem_clock`, with a HAL newtype implementing the
-family dependency contract. `oer-chips-family-radio-modem-clock::execution` orders the
-upstream-source and device edges; failed edges retain the poisoned planner and
-its leases. The radio family also owns common-power membership, registration
-epoch policy, module lease slots, and the low-power/external-coexistence edge
-order. The S31 HAL binding retains
+family dependency contract. `oer-chips-family-radio-modem-clock` counts each
+dependency's holders and its `execution` orders the upstream-source and device
+edges; none can refuse. A module's hold is one token (the PHY's
+`PhyModuleHeld`, from the split's one `PhyModuleFree`; calibration's, which
+borrows it; Wi-Fi's `WifiClocksOn`), so the build bounds every count. The
+radio family also owns common-power membership, registration epoch policy and
+the low-power/external-coexistence edge order. The S31 HAL binding retains
 affine public proofs and clock guards and lends its register atoms to those
 drivers. The PHY's registers are lent from the domain for the length of one
 operation. Neither family depends on a chip or protocol

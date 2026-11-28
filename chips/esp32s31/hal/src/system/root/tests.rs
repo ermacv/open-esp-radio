@@ -49,9 +49,8 @@ fn register(shared: &mut RadioDomain) -> crate::system::owner::PhyRegistrationEp
 #[test]
 fn every_pending_restore_blocks_the_reunion() {
     for restore in Restore::ALL {
-        let (mut shared, partitions) = RadioHardware::for_host_test()
-            .split(crate::system::root::host_place())
-            .expect("identity capacity");
+        let (mut shared, partitions) =
+            RadioHardware::for_host_test().split(crate::system::root::host_place());
         restore.occupy(shared.phy_state_mut_for_test());
         let Err(failure) = RadioHardware::reunite(shared, partitions) else {
             panic!("the split reunited over a pending restore");
@@ -65,9 +64,8 @@ fn every_pending_restore_blocks_the_reunion() {
 
 #[test]
 fn a_split_reunites_and_retires_the_registration() {
-    let (mut shared, partitions) = RadioHardware::for_host_test()
-        .split(crate::system::root::host_place())
-        .expect("identity capacity");
+    let (mut shared, partitions) =
+        RadioHardware::for_host_test().split(crate::system::root::host_place());
     let first = register(&mut shared);
     let second = register(&mut shared);
     assert_ne!(first, second);
@@ -75,9 +73,7 @@ fn a_split_reunites_and_retires_the_registration() {
         .unwrap_or_else(|_| panic!("an idle split reunites"));
 
     // Returning to the neutral root retires the registration.
-    let (mut shared, _partitions) = hardware
-        .split(crate::system::root::host_place())
-        .expect("identity capacity");
+    let (mut shared, _partitions) = hardware.split(crate::system::root::host_place());
     {
         let radio = &mut shared;
         assert_eq!(radio.registration_epoch(), None);
@@ -89,9 +85,8 @@ fn a_split_reunites_and_retires_the_registration() {
 #[test]
 fn reunion_waits_for_common_power() {
     use crate::radio::domain::RadioClient;
-    let (mut shared, partitions) = RadioHardware::for_host_test()
-        .split(crate::system::root::host_place())
-        .expect("identity capacity");
+    let (mut shared, partitions) =
+        RadioHardware::for_host_test().split(crate::system::root::host_place());
     shared.hold_common_power_for_test(RadioClient::Bluetooth);
     let Err(failure) = RadioHardware::reunite(shared, partitions) else {
         panic!("a client still holds common power");
@@ -101,20 +96,4 @@ fn reunion_waits_for_common_power() {
         super::ReunionError::Shared(RadioDomainReleaseError::CommonPowerHeld)
     );
     let (_shared, _partitions) = failure.into_parts();
-}
-
-#[test]
-fn exhausted_clock_identity_returns_every_split_owner_before_construction() {
-    use oer_chips_family_radio_modem_clock::IdentityExhausted;
-    let failure = RadioHardware::for_host_test()
-        .split_with_clock_identity(super::host_place(), Err(IdentityExhausted))
-        .err()
-        .expect("exhausted identity refuses split");
-    assert_eq!(failure.error(), IdentityExhausted);
-    let (domain, partitions) = failure
-        .into_hardware()
-        .split(super::host_place())
-        .expect("new identity available");
-    let _hardware = RadioHardware::reunite(domain, partitions)
-        .unwrap_or_else(|_| panic!("unchanged root reunites"));
 }

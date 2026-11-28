@@ -1,8 +1,5 @@
 use super::*;
-use crate::{DependencyIndex, DependencySet, ModemClockPlannerIdentity};
-use oer_portable_clock::Clock;
-use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualClock;
+use crate::{DependencyIndex, DependencySet};
 use std::vec::Vec;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -11,6 +8,7 @@ enum Dependency {
     Analog,
     Gate,
 }
+
 impl ModemClockDependency for Dependency {
     const LOW_BIT_FIRST: &'static [Self] = &[Self::Source, Self::Analog, Self::Gate];
     fn index(self) -> DependencyIndex {
@@ -27,37 +25,26 @@ impl ModemClockDependency for Dependency {
         false
     }
 }
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Event {
     Prepare,
     Acquire(u8),
-    Device(u8, bool),
+    Enable(u8),
+    Disable(u8),
     Release(u8),
 }
-#[derive(Debug)]
-struct Refused;
+
 #[derive(Default)]
 struct Port {
-    events: Vec<(Instant, Event)>,
-    time: VirtualClock,
-    refuse: Option<u8>,
-    held: [bool; 2],
+    events: Vec<Event>,
 }
-impl Port {
-    fn record(&mut self, event: Event) {
-        self.events.push((self.time.now(), event));
-        self.time.advance(Duration::from_micros(1)).unwrap();
-    }
-    fn events(&self) -> Vec<Event> {
-        self.events.iter().map(|(_, e)| *e).collect()
-    }
-}
+
 impl RegisterPort<Dependency> for Port {
     type Device = u8;
     type Clock = u8;
-    type Error = Refused;
-    fn action(d: Dependency) -> Action<u8, u8> {
-        match d {
+    fn action(dependency: Dependency) -> Action<u8, u8> {
+        match dependency {
             Dependency::Source => Action::Source {
                 clock: 0,
                 device: 0,
@@ -66,103 +53,66 @@ impl RegisterPort<Dependency> for Port {
             Dependency::Gate => Action::Device(1),
         }
     }
-    fn configure_device(&mut self, device: u8, on: bool) {
-        self.record(Event::Device(device, on));
-    }
-    fn release_clock(&mut self, clock: u8) -> Result<(), Refused> {
-        self.record(Event::Release(clock));
-        if self.refuse == Some(clock) {
-            return Err(Refused);
-        }
-        self.held[clock as usize] = false;
-        Ok(())
-    }
-}
-impl AcquirePort<Dependency> for Port {
     fn prepare_power_state(&mut self) {
-        self.record(Event::Prepare);
+        self.events.push(Event::Prepare);
     }
-    fn acquire_clock(&mut self, clock: u8) -> Result<(), Refused> {
-        self.record(Event::Acquire(clock));
-        if self.refuse == Some(clock) {
-            return Err(Refused);
-        }
-        self.held[clock as usize] = true;
-        Ok(())
+    fn enable_device(&mut self, device: u8) {
+        self.events.push(Event::Enable(device));
+    }
+    fn disable_device(&mut self, device: u8) {
+        self.events.push(Event::Disable(device));
+    }
+    fn acquire_clock(&mut self, clock: u8) {
+        self.events.push(Event::Acquire(clock));
+    }
+    fn release_clock(&mut self, clock: u8) {
+        self.events.push(Event::Release(clock));
     }
 }
-fn prepared() -> PreparedModemClockAcquire<Dependency> {
-    ModemClockPlanner::managed(ModemClockPlannerIdentity::new().unwrap())
-        .prepare_acquire(DependencySet::of_iter(
-            Dependency::LOW_BIT_FIRST.iter().copied(),
-        ))
-        .unwrap()
+
+fn every() -> DependencySet<Dependency> {
+    DependencySet::of(Dependency::LOW_BIT_FIRST)
 }
+
 #[test]
-fn upstream_brackets_device_and_both_directions_commit_in_order() {
+fn upstream_brackets_its_device_in_both_directions_in_order() {
+    let mut counts = ModemClockCounts::new();
     let mut port = Port::default();
-    let begin = port.time.now();
-    let (planner, lease) = acquire(prepared(), &mut port).unwrap();
+    acquire(&mut counts, every(), &mut port);
     assert_eq!(
-        port.events(),
+        port.events,
         [
             Event::Prepare,
             Event::Acquire(0),
-            Event::Device(0, true),
+            Event::Enable(0),
             Event::Acquire(1),
-            Event::Device(1, true)
+            Event::Enable(1)
         ]
     );
-    assert_eq!(port.held, [true, true]);
     port.events.clear();
-    let _planner = release(planner.prepare_release(lease).unwrap(), &mut port).unwrap();
+    release(&mut counts, every(), &mut port);
     assert_eq!(
-        port.events(),
+        port.events,
         [
-            Event::Device(0, false),
+            Event::Disable(0),
             Event::Release(0),
             Event::Release(1),
-            Event::Device(1, false)
+            Event::Disable(1)
         ]
     );
-    assert_eq!(port.held, [false, false]);
-    assert_eq!(
-        port.time.now().checked_duration_since(begin),
-        Some(Duration::from_micros(9))
-    );
 }
+
 #[test]
-fn acquire_refusal_poison_keeps_completed_sources_and_skips_the_suffix() {
-    for (clock, dependency, held) in [
-        (0, Dependency::Source, [false, false]),
-        (1, Dependency::Analog, [true, false]),
-    ] {
-        let mut port = Port {
-            refuse: Some(clock),
-            ..Port::default()
-        };
-        let Err(poisoned) = acquire(prepared(), &mut port) else {
-            panic!("refused acquisition");
-        };
-        assert_eq!(poisoned.dependency(), dependency);
-        assert_eq!(
-            port.events.last().map(|(_, e)| *e),
-            Some(Event::Acquire(clock))
-        );
-        assert_eq!(port.held, held);
-        assert!(!port.events().contains(&Event::Device(1, true)));
-    }
-}
-#[test]
-fn release_refusal_closes_device_once_and_keeps_source_with_poison() {
+fn a_second_holder_publishes_the_maps_and_performs_no_edge() {
+    let mut counts = ModemClockCounts::new();
     let mut port = Port::default();
-    let (planner, lease) = acquire(prepared(), &mut port).unwrap();
+    acquire(&mut counts, every(), &mut port);
     port.events.clear();
-    port.refuse = Some(0);
-    let Err(poisoned) = release(planner.prepare_release(lease).unwrap(), &mut port) else {
-        panic!("refused release");
-    };
-    assert_eq!(poisoned.dependency(), Dependency::Source);
-    assert_eq!(port.events(), [Event::Device(0, false), Event::Release(0)]);
-    assert_eq!(port.held, [true, true]);
+    acquire(&mut counts, every(), &mut port);
+    assert_eq!(port.events, [Event::Prepare]);
+    port.events.clear();
+    release(&mut counts, every(), &mut port);
+    assert!(port.events.is_empty());
+    release(&mut counts, every(), &mut port);
+    assert_eq!(port.events.len(), 4);
 }

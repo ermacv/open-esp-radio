@@ -6178,7 +6178,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/app/src/lib.rs", 1, BY_PUMP),
     ("chips/esp32s31/hal/src/power/radio.rs", 1, BY_PHY_OWNER),
     ("chips/esp32s31/hal/src/radio/coex.rs", 1, BY_RECEIVE),
-    ("chips/esp32s31/hal/src/radio/domain.rs", 1, BY_PHY_OWNER),
     ("chips/esp32s31/hal/src/radio/phy/i2c.rs", 2, BY_PHY_OWNER),
     (
         "chips/esp32s31/hal/src/radio/phy/temperature.rs",
@@ -6340,7 +6339,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         1,
         BY_PHY_OWNER,
     ),
-    ("chips/family/radio/power/src/modem.rs", 1, BY_PHY_OWNER),
     (
         "chips/family/drivers/watchdog/src/policy.rs",
         1,
@@ -6842,7 +6840,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 /// `Quarantin…`, `ResetRequired…`, `Unfinished…`), mentions by file. The
 /// list only shrinks.
 const KEPT_OUT: &[(&str, usize, &str)] = &[
-    ("chips/esp32s31/hal/src/radio/domain.rs", 4, BY_PHY_OWNER),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_ampdu_storage.rs",
         11,
@@ -6891,17 +6888,6 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
         1,
         BY_EXCEPTION_PATH,
     ),
-    (
-        "chips/family/radio/modem-clock/src/execution.rs",
-        4,
-        BY_PHY_OWNER,
-    ),
-    (
-        "chips/family/radio/modem-clock/src/lib.rs",
-        12,
-        BY_PHY_OWNER,
-    ),
-    ("chips/family/radio/power/src/modem.rs", 8, BY_PHY_OWNER),
     ("portable/memory/src/init_in_place.rs", 1, IN_ITS_HOME),
     ("portable/memory/src/placed.rs", 2, IN_ITS_HOME),
     ("portable/waker/src/lib.rs", 4, IN_ITS_HOME),
@@ -8981,12 +8967,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/client.rs",
-        "clippy::result_large_err",
-        1,
-        "failure must retain both stopped registers and the clock obligation",
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/client.rs",
         "clippy::type_complexity",
         1,
         "the failure returns the owner beside its power proof",
@@ -9616,30 +9596,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the hart's code alone guards / the hart's code alone paints / the hart's vectors alone take the shift",
     ),
     (
-        "chips/family/radio/modem-clock/src/execution.rs",
-        "clippy::result_large_err",
-        2,
-        "poison retains planner and lease without allocation / poison retains the allocation-free planner",
-    ),
-    (
-        "chips/family/radio/modem-clock/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_PHY_OWNER,
-    ),
-    (
-        "chips/family/radio/modem-clock/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        BY_PHY_OWNER,
-    ),
-    (
-        "chips/family/radio/modem-clock/src/lib.rs",
-        "clippy::result_large_err",
-        4,
-        "allocation-free failure retains the exact planner and lease owners / allocation-free failure retains the exact planner owner / the poisoned transaction retains the planner and lease without allocation / the poisoned transaction retains the planner without allocation",
-    ),
-    (
         "chips/family/radio/phy/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
@@ -9662,12 +9618,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::struct_excessive_bools",
         1,
         BY_PHY_OWNER,
-    ),
-    (
-        "chips/family/radio/power/src/modem.rs",
-        "clippy::large_enum_variant",
-        1,
-        "retain the planner or poisoned transaction without allocation",
     ),
     (
         "hil/probes/esp32s31-boot-smoke/src/main.rs",

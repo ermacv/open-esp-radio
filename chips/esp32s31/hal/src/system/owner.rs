@@ -378,8 +378,7 @@ impl RadioAccess {
     #[doc(hidden)]
     pub fn claim_for_host_test() -> Self {
         let (_shared, partitions) = crate::system::root::RadioHardware::for_host_test()
-            .split(crate::system::root::host_place())
-            .expect("identity capacity");
+            .split(crate::system::root::host_place());
         let clocked = crate::radio::ieee80211::client::WifiClocked::for_host_test(
             crate::radio::ieee80211::client::WifiCold::from_partition(partitions.wifi).0,
         );

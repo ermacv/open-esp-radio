@@ -68,12 +68,12 @@ impl Dependency {
     ];
 
     /// The vendor keeps this refcount in the platform analog-I2C owner.
-    pub fn refcounted(self) -> bool {
+    pub const fn refcounted(self) -> bool {
         !matches!(self, Self::AnalogI2cMaster)
     }
 
     /// Hardware stays enabled while Wi-Fi is initialized.
-    pub fn retained_while_wifi_initialized(self) -> bool {
+    pub const fn retained_while_wifi_initialized(self) -> bool {
         matches!(
             self,
             Self::WifiApb | Self::WifiBb44m | Self::WifiMac | Self::WifiBb | Self::WifiBb80x1

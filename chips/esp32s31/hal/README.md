@@ -198,8 +198,8 @@ build's only writers of them are `power::platform`'s, on the radio's level
 (`research/449-report-2026-11-28.md`, §2, found by the compiler). The root
 gives their parts to the radio's shared registers; the split and the reunion
 write no register. The domain counts each platform clock's holders (common
-power and the one modem clock dependency that needs it, at most
-`platform::HOLDERS`), so a count can neither wrap nor be refused, and a hold
+power and the modem clock accounting, which the build counts for each clock
+in `platform::MOST_HOLDERS`), so a count can neither wrap nor be refused, and a hold
 is a value: only its release takes it. Wi-Fi's power gate is opened first by
 Wi-Fi's power-up and closed last by its power-down.
 
