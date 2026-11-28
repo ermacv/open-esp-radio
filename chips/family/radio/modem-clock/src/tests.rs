@@ -288,3 +288,9 @@ fn a_set_lists_its_members_lowest_device_first_and_nothing_else() {
     );
     assert_ne!(set, DependencySet::of(&[Fixture::WifiMac]));
 }
+
+#[test]
+fn a_set_shows_its_members_lowest_device_first() {
+    let set = DependencySet::of(&[Fixture::WifiMac, Fixture::ModemAdcCommonFe]);
+    assert_eq!(std::format!("{set:?}"), "{ModemAdcCommonFe, WifiMac}");
+}
