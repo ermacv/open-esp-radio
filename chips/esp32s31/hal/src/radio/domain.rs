@@ -10,13 +10,19 @@
 //! The domain also owns common radio power. Each protocol enters and leaves
 //! it proving its identity with its own register set; the first client runs
 //! the modem/PHY power sequence once and the last restores the cold-power
-//! baseline. Refcounted modem clock dependencies are the shared modem clock
-//! planner's, and are not part of this membership.
+//! baseline. Refcounted modem clock dependencies are the modem clock
+//! accounting's, and are not part of this membership.
 //!
-//! Modem clocks are reference-counted per dependency by the shared modem clock
-//! planner inside the domain: each client's module clocks are enabled and
-//! disabled through it, and a client leaving never disables a clock another
-//! client still holds. The domain's own platform clocks
+//! Modem clocks are counted per dependency by the modem clock accounting
+//! inside the domain. Each module's hold is one token: the PHY's
+//! ([`PhyModuleHeld`], made from the split's one [`PhyModuleFree`]), its
+//! calibration's ([`CalibrationClocks`], which borrows the PHY's hold for its
+//! length) and Wi-Fi's (`WifiClocksOn`, made from the one Wi-Fi partition).
+//! An enable takes its module's token and a release gives it back, so
+//! neither can refuse, and a module leaving never disables a clock another
+//! still holds. Wi-Fi's hold is nested inside the PHY's only by its callers'
+//! order: the PHY's hold moves through its operations by value, which no
+//! borrow can follow. The domain's own platform clocks
 //! ([`crate::power::platform`]) give the upstream 160 MHz source, the
 //! analog-I2C master clock and coexistence's clock.
 //!
@@ -26,7 +32,7 @@
 use crate::radio::ieee80211::registers::WifiRadioRegisters;
 
 use crate::power::clock::{
-    ModemClockModule, ModemClockPlannerIdentity, ModemExecution, ModemPlatformClocks,
+    ModemClockCounts, ModemClockModule, ModemExecution, ModemPlatformClocks,
 };
 pub use crate::power::radio::{
     CommonPower, CommonPowerExitFailure, CommonRadioPowerError, RadioClient, RadioClientKind,
@@ -70,91 +76,110 @@ struct SharedRadioState {
     registers: SharedRadioRegisters,
     phy: PhyRouteState,
     power: CommonRadioPower,
-    clocks: ModemClocks,
-    /// Platform references of the modem clock planner's enabled
-    /// dependencies; a poisoned planner keeps them held.
+    clocks: ModemClockCounts,
+    /// Platform references of the modem clock accounting's enabled
+    /// dependencies.
     modem_platform_clocks: ModemPlatformClocks,
     phy_grant_protected: bool,
 }
 
 impl SharedRadioState {
     /// Whether any platform clock has a holder: common power or a modem
-    /// clock dependency (also while poisoned).
+    /// clock dependency.
     fn platform_clocks_held(&self) -> bool {
         self.registers.platform.any_held()
     }
 }
 
-type ModemClocks =
-    oer_chips_family_radio_power::modem::ModemClocks<crate::power::clock::Dependency, CLOCK_SLOTS>;
-
-/// Why a module's modem clocks cannot change.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ModemClockError {
-    /// The module already holds its modem clocks.
-    AlreadyEnabled,
-    /// The module does not hold its modem clocks.
-    NotEnabled,
-    /// The planner rejected the request before any register access.
-    Rejected,
-    /// A platform clock request failed at a physical edge; modem clocks are
-    /// poisoned until reset.
-    Poisoned,
+/// The PHY module's modem clocks, not held: the split makes it once,
+/// beside [`PhyStateRight`], and the reunion takes it back. Only
+/// [`RadioDomain::enable_phy_clocks`] takes it.
+///
+/// ```compile_fail,E0451
+/// use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyModuleFree};
+/// let _forged = PhyModuleFree::<ChipPhy> { _sealed: core::marker::PhantomData };
+/// ```
+///
+/// One token makes one hold: a second enable needs a second token, and the
+/// token moved into the first.
+///
+/// ```compile_fail,E0382
+/// use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyModuleFree, RadioDomain};
+/// fn twice(radio: &mut RadioDomain, free: PhyModuleFree<ChipPhy>) {
+///     let _first = radio.enable_phy_clocks(free);
+///     let _second = radio.enable_phy_clocks(free);
+/// }
+/// ```
+#[must_use = "the PHY module's clocks are enabled from this token, and the reunion takes it back"]
+#[derive(Debug)]
+pub struct PhyModuleFree<P> {
+    _sealed: core::marker::PhantomData<P>,
 }
 
-impl oer_portable_diagnostics::DiagnosticPath for ModemClockError {
-    fn push_path(&self, path: &mut oer_portable_diagnostics::DiagPath) {
-        path.name(match self {
-            Self::AlreadyEnabled => "AlreadyEnabled",
-            Self::NotEnabled => "NotEnabled",
-            Self::Rejected => "Rejected",
-            Self::Poisoned => "Poisoned",
-        });
+/// The PHY module's modem clocks, held: `PERIPH_PHY_MODULE` from the first
+/// `esp_phy_enable` until the last `esp_phy_disable`. Made only by
+/// [`RadioDomain::enable_phy_clocks`] and taken only by
+/// [`RadioDomain::release_phy_clocks`].
+///
+/// ```compile_fail,E0451
+/// use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyModuleHeld};
+/// let _forged = PhyModuleHeld::<ChipPhy> { _sealed: core::marker::PhantomData };
+/// ```
+#[must_use = "the PHY module's clocks stay on until their release takes this hold"]
+#[derive(Debug)]
+pub struct PhyModuleHeld<P> {
+    _sealed: core::marker::PhantomData<P>,
+}
+
+/// The PHY calibration module's modem clocks, held:
+/// `PERIPH_PHY_CALIBRATION_MODULE`, only while a registration or a wake
+/// runs. It borrows the PHY's hold exclusively for its length, so two are
+/// never alive at once and none outlives the PHY's.
+///
+/// ```compile_fail,E0499
+/// use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyModuleHeld, RadioDomain};
+/// fn twice(radio: &mut RadioDomain, phy: &mut PhyModuleHeld<ChipPhy>) {
+///     let first = radio.enable_calibration_clocks(phy);
+///     let second = radio.enable_calibration_clocks(phy);
+///     radio.release_calibration_clocks(first);
+///     radio.release_calibration_clocks(second);
+/// }
+/// ```
+#[must_use = "calibration's clocks stay on until their release takes this hold"]
+#[derive(Debug)]
+pub struct CalibrationClocks<'phy, P> {
+    _phy: core::marker::PhantomData<&'phy mut PhyModuleHeld<P>>,
+}
+
+impl PhyModuleHeld<ChipPhy> {
+    /// A hold over a host-test domain, without MMIO and without counting
+    /// the clocks.
+    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "riscv32")))]
+    #[doc(hidden)]
+    pub const fn for_host_test() -> Self {
+        Self {
+            _sealed: core::marker::PhantomData,
+        }
     }
 }
 
-/// Modem clock modules the shared PHY domain requests for itself.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyClockModule {
-    /// `PERIPH_PHY_MODULE`: ESP-IDF's `wifi_bt_common_module_enable`, held
-    /// from the first `esp_phy_enable` until the last `esp_phy_disable`
-    /// closes RF.
-    Phy,
-    /// `PERIPH_PHY_CALIBRATION_MODULE`: ESP-IDF's `phy_module_enable`, held
-    /// only while the first client's calibration or RF wake runs.
-    Calibration,
-}
-
-/// One modem clock lease slot per protocol client and per PHY-domain module.
-const CLOCK_SLOTS: usize = 5;
-
-const fn client_index(client: RadioClient) -> usize {
-    match client {
-        RadioClient::Wifi => 0,
-        RadioClient::Bluetooth => 1,
-        RadioClient::Ieee802154 => 2,
+impl PhyModuleFree<ChipPhy> {
+    /// A token over a host-test domain, as a release would give it back,
+    /// without MMIO.
+    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "riscv32")))]
+    #[doc(hidden)]
+    pub const fn for_host_test() -> Self {
+        Self::issued()
     }
-}
 
-const fn client_module(client: RadioClient) -> ModemClockModule {
-    match client {
-        RadioClient::Wifi => ModemClockModule::Wifi,
-        RadioClient::Bluetooth => ModemClockModule::Bluetooth,
-        RadioClient::Ieee802154 => ModemClockModule::Ieee802154,
+    pub(crate) const fn issued() -> Self {
+        Self {
+            _sealed: core::marker::PhantomData,
+        }
     }
-}
 
-const fn phy_index(module: PhyClockModule) -> usize {
-    match module {
-        PhyClockModule::Phy => 3,
-        PhyClockModule::Calibration => 4,
-    }
-}
-
-const fn phy_module(module: PhyClockModule) -> ModemClockModule {
-    match module {
-        PhyClockModule::Phy => ModemClockModule::Phy,
-        PhyClockModule::Calibration => ModemClockModule::PhyCalibration,
+    pub(crate) const fn returned(self) {
+        let Self { _sealed: _ } = self;
     }
 }
 
@@ -216,17 +241,13 @@ pub struct RadioDomain {
 impl RadioDomain {
     /// Place the shared owner and its PHY state in one domain. This performs
     /// no MMIO.
-    pub(crate) fn new(
-        registers: SharedRadioRegisters,
-        phy: PhyRouteState,
-        clock_identity: ModemClockPlannerIdentity,
-    ) -> Self {
+    pub(crate) fn new(registers: SharedRadioRegisters, phy: PhyRouteState) -> Self {
         Self {
             state: SharedRadioState {
                 registers,
                 phy,
                 power: CommonRadioPower::default(),
-                clocks: ModemClocks::new(clock_identity),
+                clocks: ModemClockCounts::new(),
                 modem_platform_clocks: ModemPlatformClocks::default(),
                 phy_grant_protected: false,
             },
@@ -238,16 +259,13 @@ impl RadioDomain {
     ///
     /// # Errors
     ///
-    /// A client still holds common power, modem or platform clocks or the
+    /// A client still holds common power, platform clocks or the
     /// grant-protect request, or a PHY calibration still owns a restore
     /// obligation.
     pub(crate) fn releasable(&self) -> Result<(), RadioDomainReleaseError> {
         let state = &self.state;
         if state.power.any_client() {
             return Err(RadioDomainReleaseError::CommonPowerHeld);
-        }
-        if state.clocks.any_held() {
-            return Err(RadioDomainReleaseError::ModemClocksHeld);
         }
         if state.phy_grant_protected {
             return Err(RadioDomainReleaseError::PhyGrantProtectHeld);
@@ -326,8 +344,6 @@ impl RadioDomain {
 pub enum RadioDomainReleaseError {
     /// A client still holds common radio power.
     CommonPowerHeld,
-    /// A client still holds modem clocks, or they are poisoned.
-    ModemClocksHeld,
     /// The PHY grant-protect request is still programmed.
     PhyGrantProtectHeld,
     /// The radio still holds a platform clock reference no client accounts
@@ -453,122 +469,102 @@ impl RadioDomain {
         (state.registers.radio_phy_mut(), &mut state.phy)
     }
 
-    /// Enable the modem clocks of the protocol that owns `owner`.
-    ///
-    /// This is ESP-IDF's reference-counted `modem_clock_module_enable` for the
-    /// client's module: the monotonic modem ICG maps are ORed in, then only
-    /// dependencies at zero references are enabled. The upstream 160 MHz
-    /// source and the analog-I2C master clock are the domain's platform clocks.
-    ///
-    /// # Errors
-    ///
-    /// The client already holds its clocks, the planner rejected the request
-    /// before any access, or a platform request failed and poisoned the modem
-    /// clocks.
-    pub fn enable_modem_clocks<O: RadioClientOwner>(
-        &mut self,
-        _owner: &O,
-    ) -> Result<(), ModemClockError> {
-        self.enable_slot(client_index(O::CLIENT), client_module(O::CLIENT))
+    /// Enable the PHY module's modem clocks: `PERIPH_PHY_MODULE`'s
+    /// `modem_clock_module_enable`, from the first `esp_phy_enable`. The
+    /// monotonic modem ICG maps are ORed in, then only dependencies no other
+    /// module holds are switched on. The upstream 160 MHz source and the
+    /// analog-I2C master clock are the domain's platform clocks.
+    pub fn enable_phy_clocks(&mut self, free: PhyModuleFree<ChipPhy>) -> PhyModuleHeld<ChipPhy> {
+        let PhyModuleFree { _sealed } = free;
+        self.acquire_module(ModemClockModule::Phy);
+        PhyModuleHeld { _sealed }
     }
 
-    /// Disable the modem clocks of the protocol that owns `owner`; only
-    /// dependencies no other module holds are disabled.
-    ///
-    /// # Errors
-    ///
-    /// The client does not hold its clocks, the planner rejected the release
-    /// before any access, or the modem clocks are poisoned. Platform
-    /// references are given back explicitly through their guards; a poisoned
-    /// release keeps the references it did not reach.
-    pub fn disable_modem_clocks<O: RadioClientOwner>(
+    /// Release the PHY module's modem clocks, at the last `esp_phy_disable`:
+    /// only dependencies no other module holds are switched off.
+    pub fn release_phy_clocks(&mut self, held: PhyModuleHeld<ChipPhy>) -> PhyModuleFree<ChipPhy> {
+        let PhyModuleHeld { _sealed } = held;
+        self.release_module(ModemClockModule::Phy);
+        PhyModuleFree { _sealed }
+    }
+
+    /// Enable the PHY calibration module's modem clocks for one registration
+    /// or wake: ESP-IDF's `phy_module_enable`.
+    pub fn enable_calibration_clocks<'phy>(
         &mut self,
-        _owner: &O,
-    ) -> Result<(), ModemClockError> {
-        self.disable_slot(client_index(O::CLIENT))
+        _phy: &'phy mut PhyModuleHeld<ChipPhy>,
+    ) -> CalibrationClocks<'phy, ChipPhy> {
+        self.acquire_module(ModemClockModule::PhyCalibration);
+        CalibrationClocks {
+            _phy: core::marker::PhantomData,
+        }
+    }
+
+    /// Release the PHY calibration module's modem clocks after its
+    /// registration or wake, whatever its outcome.
+    pub fn release_calibration_clocks(&mut self, clocks: CalibrationClocks<'_, ChipPhy>) {
+        let CalibrationClocks { _phy } = clocks;
+        self.release_module(ModemClockModule::PhyCalibration);
+    }
+
+    /// Enable Wi-Fi's module clocks: `modem_clock_module_enable(PERIPH_WIFI_MODULE)`.
+    /// Its one caller consumed the one Wi-Fi partition's powered owner, and
+    /// its hold (`WifiClocksOn`) is what the release takes.
+    pub(crate) fn enable_wifi_clocks(&mut self, _owner: &WifiRadioRegisters) {
+        self.acquire_module(ModemClockModule::Wifi);
+    }
+
+    /// Release Wi-Fi's module clocks; its one caller gives up `WifiClocksOn`.
+    pub(crate) fn release_wifi_clocks(&mut self, _owner: &WifiRadioRegisters) {
+        self.release_module(ModemClockModule::Wifi);
     }
 
     /// Record whether Wi-Fi is initialized, as ESP-IDF's
     /// `modem_clock_configure_wifi_status` does after `esp_wifi_init` and in
-    /// `esp_wifi_deinit`. While it is, disabling a module keeps the Wi-Fi
+    /// `esp_wifi_deinit`. While it is, a module's release keeps the Wi-Fi
     /// clock dependencies' hardware enabled.
-    ///
-    /// # Errors
-    ///
-    /// The modem clocks are poisoned.
     pub fn set_wifi_initialized(
         &mut self,
         _owner: &WifiRadioRegisters,
         initialized: crate::radio::ieee80211::client::WifiInitialization,
-    ) -> Result<(), ModemClockError> {
-        // The family planner's one translation of the name into its flag.
-        self.state_mut()
-            .clocks
-            .set_wifi_initialized(matches!(
-                initialized,
-                crate::radio::ieee80211::client::WifiInitialization::Initialized
-            ))
-            .map_err(modem_error)
+    ) {
+        self.state_mut().clocks.set_wifi_initialized(initialized);
     }
 
-    /// Enable a modem clock module of the shared PHY domain, with the same
-    /// reference-counted transaction as a client's module.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::enable_modem_clocks`], for the PHY module's own slot.
-    pub fn enable_phy_modem_clocks(
-        &mut self,
-        module: PhyClockModule,
-    ) -> Result<(), ModemClockError> {
-        self.enable_slot(phy_index(module), phy_module(module))
-    }
-
-    /// Disable a modem clock module of the shared PHY domain.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::disable_modem_clocks`], for the PHY module's own slot.
-    pub fn disable_phy_modem_clocks(
-        &mut self,
-        module: PhyClockModule,
-    ) -> Result<(), ModemClockError> {
-        self.disable_slot(phy_index(module))
-    }
-
-    fn enable_slot(
-        &mut self,
-        index: usize,
-        module: ModemClockModule,
-    ) -> Result<(), ModemClockError> {
+    fn acquire_module(&mut self, module: ModemClockModule) {
         let state = self.state_mut();
-        state
-            .clocks
-            .enable(
-                index,
-                crate::power::clock::module_dependencies(module),
-                &mut ModemExecution {
-                    port: &mut state.registers.radio_phy,
-                    held: &mut state.modem_platform_clocks,
-                    platform: &mut state.registers.platform,
-                },
-            )
-            .map_err(modem_error)
+        oer_chips_family_radio_modem_clock::execution::acquire(
+            &mut state.clocks,
+            crate::power::clock::module_dependencies(module),
+            &mut ModemExecution {
+                port: &mut state.registers.radio_phy,
+                held: &mut state.modem_platform_clocks,
+                platform: &mut state.registers.platform,
+            },
+        );
     }
 
-    fn disable_slot(&mut self, index: usize) -> Result<(), ModemClockError> {
+    fn release_module(&mut self, module: ModemClockModule) {
         let state = self.state_mut();
-        state
-            .clocks
-            .disable(
-                index,
-                &mut ModemExecution {
-                    port: &mut state.registers.radio_phy,
-                    held: &mut state.modem_platform_clocks,
-                    platform: &mut state.registers.platform,
-                },
-            )
-            .map_err(modem_error)
+        oer_chips_family_radio_modem_clock::execution::release(
+            &mut state.clocks,
+            crate::power::clock::module_dependencies(module),
+            &mut ModemExecution {
+                port: &mut state.registers.radio_phy,
+                held: &mut state.modem_platform_clocks,
+                platform: &mut state.registers.platform,
+            },
+        );
+    }
+
+    /// The holders of each modem clock dependency `module` lists, for a
+    /// test of the accounting.
+    #[cfg(test)]
+    pub(crate) fn module_holders(&self, module: ModemClockModule) -> std::vec::Vec<u8> {
+        crate::power::clock::module_dependencies(module)
+            .low_bit_first()
+            .map(|dependency| self.state().clocks.holders(dependency))
+            .collect()
     }
 
     /// The coexistence priority of `event`: the vendor's table, which no
@@ -732,13 +728,3 @@ pub(crate) fn reset_stopped_wifi_mac_block(
 mod tests;
 
 use crate::radio::modem::SharedRadioRegisters;
-
-fn modem_error(error: oer_chips_family_radio_power::modem::Error) -> ModemClockError {
-    use oer_chips_family_radio_power::modem::Error;
-    match error {
-        Error::AlreadyEnabled => ModemClockError::AlreadyEnabled,
-        Error::NotEnabled => ModemClockError::NotEnabled,
-        Error::Rejected => ModemClockError::Rejected,
-        Error::Poisoned => ModemClockError::Poisoned,
-    }
-}

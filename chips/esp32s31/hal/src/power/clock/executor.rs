@@ -1,7 +1,7 @@
-//! Target executor for the shared modem clock planner.
+//! Target executor for the modem clock accounting.
 //!
-//! The planner decides which dependency edges a module request needs; this
-//! executor performs each edge and only then records it complete. Modem gates
+//! The accounting decides which dependency edges a module request needs;
+//! this executor performs each edge. None can refuse. Modem gates
 //! go to the radio PAC. The upstream 160 MHz source, the analog-I2C master
 //! clock and the coexistence clock are the radio domain's platform clocks
 //! ([`PlatformClocks`]), which count their holders.
@@ -17,10 +17,10 @@ use crate::{
     radio::phy::RadioPhyRegisters,
 };
 
-use super::Dependency;
+use super::{ChipDependency, Dependency};
 
-/// The platform holds the modem clock planner's dependency edges keep, one
-/// per platform-owned dependency while it is enabled.
+/// The platform holds the modem clock accounting's dependency edges keep,
+/// one a platform clock while a dependency that needs it is enabled.
 #[derive(Debug, Default)]
 pub(crate) struct ModemPlatformClocks {
     pll_f160m: Option<PlatformHold>,
@@ -37,7 +37,7 @@ impl ModemPlatformClocks {
         }
     }
 
-    /// Take `clock` for its dependency, which the planner enables once.
+    /// Take `clock` for its dependency's acquire edge.
     fn acquire(&mut self, clock: PlatformClock, platform: &mut impl PlatformGates) {
         let slot = self.slot(clock);
         if slot.is_none() {
@@ -85,13 +85,37 @@ pub(crate) struct ModemExecution<'a, H, G> {
     pub(crate) platform: &'a mut G,
 }
 
+/// The platform clock a dependency's edge takes before its modem gate, or
+/// alone: the 160 MHz reference for the modem PLL source, and the analog-I2C
+/// master's and coexistence's own clocks.
+pub(crate) const fn platform_clock_of(dependency: ChipDependency) -> Option<PlatformClock> {
+    match dependency {
+        ChipDependency::Pll160AndModemSource => Some(PlatformClock::Pll160m),
+        ChipDependency::AnalogI2cMaster => Some(PlatformClock::AnalogI2cMaster),
+        ChipDependency::Coexistence => Some(PlatformClock::ModemCoexistence),
+        ChipDependency::ModemAdcCommonFe
+        | ChipDependency::ModemPrivateFe
+        | ChipDependency::WifiApb
+        | ChipDependency::WifiBb44m
+        | ChipDependency::WifiMac
+        | ChipDependency::WifiBb
+        | ChipDependency::WifiBb80x1
+        | ChipDependency::Etm
+        | ChipDependency::BtMac
+        | ChipDependency::BtPeripheral
+        | ChipDependency::BtApbAndSecurity
+        | ChipDependency::BtIeee802154CommonBaseband
+        | ChipDependency::Ieee802154ApbAndMac => None,
+    }
+}
+
 impl<H: ModemClockPort, G: PlatformGates>
     oer_chips_family_radio_modem_clock::execution::RegisterPort<Dependency>
     for ModemExecution<'_, H, G>
 {
     type Device = ModemClockDevice;
     type Clock = PlatformClock;
-    type Error = core::convert::Infallible;
+
     fn action(
         dependency: Dependency,
     ) -> oer_chips_family_radio_modem_clock::execution::Action<ModemClockDevice, PlatformClock>
@@ -122,29 +146,25 @@ impl<H: ModemClockPort, G: PlatformGates>
             D::Coexistence => return Action::Platform(PlatformClock::ModemCoexistence),
         })
     }
-    // The family port's one translation of its flag into the two actions.
-    fn configure_device(&mut self, device: ModemClockDevice, enable: bool) {
-        if enable {
-            self.port.enable_device(device);
-        } else {
-            self.port.disable_device(device);
-        }
-    }
-    fn release_clock(&mut self, clock: PlatformClock) -> Result<(), core::convert::Infallible> {
-        self.held.release(clock, self.platform);
-        Ok(())
-    }
-}
-impl<H: ModemClockPort, G: PlatformGates>
-    oer_chips_family_radio_modem_clock::execution::AcquirePort<Dependency>
-    for ModemExecution<'_, H, G>
-{
+
     fn prepare_power_state(&mut self) {
         self.port.prepare_power_state();
     }
-    fn acquire_clock(&mut self, clock: PlatformClock) -> Result<(), core::convert::Infallible> {
+
+    fn enable_device(&mut self, device: ModemClockDevice) {
+        self.port.enable_device(device);
+    }
+
+    fn disable_device(&mut self, device: ModemClockDevice) {
+        self.port.disable_device(device);
+    }
+
+    fn acquire_clock(&mut self, clock: PlatformClock) {
         self.held.acquire(clock, self.platform);
-        Ok(())
+    }
+
+    fn release_clock(&mut self, clock: PlatformClock) {
+        self.held.release(clock, self.platform);
     }
 }
 

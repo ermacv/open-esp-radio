@@ -1650,11 +1650,6 @@ dependencies = [
 [[package]]
 name = "oer-chips-family-radio-modem-clock"
 version = "0.1.0"
-dependencies = [
- "oer-portable-clock",
- "oer-portable-time",
- "oer-portable-time-virtual",
-]
 
 [[package]]
 name = "oer-chips-family-radio-phy"
@@ -1671,7 +1666,6 @@ dependencies = [
 name = "oer-chips-family-radio-power"
 version = "0.1.0"
 dependencies = [
- "oer-chips-family-radio-modem-clock",
  "oer-portable-clock",
  "oer-portable-time",
  "oer-portable-time-virtual",

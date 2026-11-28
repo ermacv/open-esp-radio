@@ -5,12 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
-description = "Chip-neutral shared modem clock reference-count planner ported from ESP-IDF modem_clock.c"
-
-[dev-dependencies]
-oer-portable-clock = { path = "../../../../portable/clock" }
-oer-portable-time = { path = "../../../../portable/time" }
-oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
+description = "Chip-neutral modem clock reference-count accounting ported from ESP-IDF modem_clock.c"
 
 [lints]
 workspace = true

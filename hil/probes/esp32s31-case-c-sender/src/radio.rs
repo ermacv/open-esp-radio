@@ -119,8 +119,6 @@ pub(crate) type Failure = (u32, u32);
 pub(crate) mod phase {
     pub const REGISTER: u32 = 1;
     pub const POWER: u32 = 2;
-    pub const CLOCKS: u32 = 3;
-    pub const INITIALIZED: u32 = 4;
     pub const MAINTAIN: u32 = 6;
     pub const CHANNEL: u32 = 8;
     pub const MAC_COLD: u32 = 10;
@@ -128,7 +126,6 @@ pub(crate) mod phase {
     #[allow(dead_code, reason = "the receive ring's probe's phase")]
     pub const RECEIVE: u32 = 12;
     pub const CEILING: u32 = 19;
-    pub const SPLIT: u32 = 20;
 }
 
 /// What the session is given at boot.
@@ -348,15 +345,14 @@ pub(crate) async fn bring_up<'p>(
         ap,
         cycles: _,
     } = parts;
-    // A refused split is the bring-up's failure; its root is let go with
-    // the session, which then serves only refusals.
-    let (mut radio, partitions) = radio.split(radio_memory).map_err(|_| (phase::SPLIT, 0))?;
+    let (mut radio, partitions) = radio.split(radio_memory);
     let oer_chips_esp32s31_hal::system::root::ProtocolPartitions {
         wifi,
         wifi_coex: coex,
         phy: right,
+        phy_module,
     } = partitions;
-    let (mut phy, cold) = PhyPlace::new(right, memory).fill();
+    let (mut phy, cold) = PhyPlace::new(right, phy_module, memory).fill();
     let _before = timer.tally().take();
     let began = timer.now();
     let open = register(&mut radio, &mut phy, cold, timer, platform, identity).await?;
@@ -365,12 +361,8 @@ pub(crate) async fn bring_up<'p>(
     let coexisting = radio.enter_coex(coex);
     let (cold, walker) = WifiCold::from_partition(wifi);
     let (powered, power) = cold.power_up(&mut radio).map_err(|_| (phase::POWER, 0))?;
-    let (mut clocked, first) = powered
-        .enable_clocks(&mut radio)
-        .map_err(|_| (phase::CLOCKS, 0))?;
-    clocked
-        .set_initialized(&mut radio, WifiInitialization::Initialized)
-        .map_err(|_| (phase::INITIALIZED, 0))?;
+    let (mut clocked, first) = powered.enable_clocks(&mut radio);
+    clocked.set_initialized(&mut radio, WifiInitialization::Initialized);
     let open = track_if_due(&mut radio, &mut phy, open, timer, platform).await?;
     enable_wifi_rx(&mut radio, &open);
     let channel =

@@ -24,7 +24,6 @@ pub mod clocks;
 pub mod domain;
 pub mod epoch;
 pub mod membership;
-pub mod modem;
 pub mod power;
 
 #[cfg(test)]

@@ -13,5 +13,5 @@ error[E0382]: use of moved value: `clocked`
 note: `WifiClocked::release_clocks` takes ownership of the receiver `self`, which moves `clocked`
  --> src/radio/ieee80211/client.rs
   |
-  |         mut self,
-  |             ^^^^
+  |     pub fn release_clocks(mut self, radio: &mut RadioDomain) -> WifiPowered {
+  |                               ^^^^

@@ -26,8 +26,8 @@ use crate::radio::ieee80211::registers::{WifiRadioRegisters, WifiRxDmaRegisters}
 use crate::{
     power::radio::ClockPort,
     radio::domain::{
-        CoexAbsent, CommonPower, CommonPowerExitFailure, CommonRadioPowerError, ModemClockError,
-        RadioDomain, WifiClient,
+        CoexAbsent, CommonPower, CommonPowerExitFailure, CommonRadioPowerError, RadioDomain,
+        WifiClient,
     },
     radio::ieee80211::{
         mac::{WifiMacColdHal, WifiMacHal},
@@ -72,12 +72,8 @@ pub struct WifiPowered {
 
 /// Whether Wi-Fi is marked initialized for the modem clocks, as
 /// `modem_clock_configure_wifi_status` records `esp_wifi_init` and
-/// `esp_wifi_deinit`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WifiInitialization {
-    Uninitialized,
-    Initialized,
-}
+/// `esp_wifi_deinit`: the modem clock accounting's own name.
+pub use oer_chips_family_radio_modem_clock::WifiInitialization;
 
 /// Wi-Fi client with its module clocks enabled.
 #[must_use = "the clocked Wi-Fi client must disable its clocks"]
@@ -133,8 +129,7 @@ impl<Owner, Error: Copy> WifiTransitionFailure<Owner, Error> {
         self.error
     }
 
-    /// Recover the owner. After [`ModemClockError::Poisoned`] no further
-    /// modem clock change succeeds until reset.
+    /// Recover the owner.
     pub fn into_owner(self) -> Owner {
         self.owner
     }
@@ -231,30 +226,21 @@ impl WifiPowered {
         }
     }
 
-    /// Enable the Wi-Fi module clocks through the shared planner:
+    /// Enable the Wi-Fi module clocks through the modem clock accounting:
     /// `modem_clock_module_enable(PERIPH_WIFI_MODULE)`. Only dependencies no
-    /// other client holds are switched on.
-    ///
-    /// # Errors
-    ///
-    /// The planner rejected the request before any access, or a platform
-    /// request failed and poisoned the modem clocks.
-    pub fn enable_clocks(
-        self,
-        radio: &mut RadioDomain,
-    ) -> Result<(WifiClocked, MacFirstReset), WifiTransitionFailure<Self, ModemClockError>> {
-        match radio.enable_modem_clocks(&self.registers.mac) {
-            Ok(()) => Ok((
-                WifiClocked {
-                    registers: self.registers,
-                    initialized: WifiInitialization::Uninitialized,
-                    station_wake: StationWakeState::default(),
-                    clocks: WifiClocksOn { _private: () },
-                },
-                MacFirstReset { _private: () },
-            )),
-            Err(error) => Err(WifiTransitionFailure { owner: self, error }),
-        }
+    /// other module holds are switched on. This consumes the one powered
+    /// Wi-Fi owner, so the hold it makes is Wi-Fi's one.
+    pub fn enable_clocks(self, radio: &mut RadioDomain) -> (WifiClocked, MacFirstReset) {
+        radio.enable_wifi_clocks(&self.registers.mac);
+        (
+            WifiClocked {
+                registers: self.registers,
+                initialized: WifiInitialization::Uninitialized,
+                station_wake: StationWakeState::default(),
+                clocks: WifiClocksOn { _private: () },
+            },
+            MacFirstReset { _private: () },
+        )
     }
 }
 
@@ -262,18 +248,9 @@ impl WifiClocked {
     /// Mark Wi-Fi initialized (`esp_wifi_init` success) or no longer
     /// initialized (`esp_wifi_deinit`), as `modem_clock_configure_wifi_status`
     /// does.
-    ///
-    /// # Errors
-    ///
-    /// The modem clocks are poisoned.
-    pub fn set_initialized(
-        &mut self,
-        radio: &mut RadioDomain,
-        initialized: WifiInitialization,
-    ) -> Result<(), ModemClockError> {
-        radio.set_wifi_initialized(&self.registers.mac, initialized)?;
+    pub fn set_initialized(&mut self, radio: &mut RadioDomain, initialized: WifiInitialization) {
+        radio.set_wifi_initialized(&self.registers.mac, initialized);
         self.initialized = initialized;
-        Ok(())
     }
 
     /// A clocked owner over a host-test partition, without MMIO and without
@@ -356,78 +333,19 @@ impl WifiClocked {
         }
     }
 
-    /// End this stopped installation's clock obligation exactly once.
-    ///
-    /// The caller has recovered the task owner into this value. Any failed clock release, whether a physical failure
-    /// or the shared modem planner's internal refusal (`Rejected`,
-    /// `NotEnabled`), returns stopped custody and an unreleased, poisoned
-    /// obligation; neither can restart or retry it.
-    /// The shared modem planner's recovery policy remains separate, unfinished
-    /// work. Its internal refusal is never exposed as a retryable Wi-Fi state.
-    #[allow(
-        clippy::result_large_err,
-        reason = "failure must retain both stopped registers and the clock obligation"
-    )]
-    pub fn release_clocks(
-        mut self,
-        radio: &mut RadioDomain,
-    ) -> Result<ClockReleased, (StoppedInstallation, ClockPoisoned)> {
-        let release = self
-            .set_initialized(radio, WifiInitialization::Uninitialized)
-            .and_then(|()| radio.disable_modem_clocks(&self.registers.mac));
-        self.finish_clock_release(release)
-    }
-
-    fn finish_clock_release(
-        self,
-        release: Result<(), ModemClockError>,
-    ) -> Result<ClockReleased, (StoppedInstallation, ClockPoisoned)> {
-        match release {
-            Ok(()) => {
-                let WifiClocksOn { _private: () } = self.clocks;
-                Ok(ClockReleased {
-                    powered: WifiPowered {
-                        registers: self.registers,
-                    },
-                })
-            }
-            Err(_release_failure) => Err((
-                StoppedInstallation {
-                    _registers: self.registers,
-                    _station_wake: self.station_wake,
-                },
-                ClockPoisoned {
-                    _obligation: self.clocks,
-                },
-            )),
+    /// Release the Wi-Fi module clocks of this stopped client: Wi-Fi is
+    /// marked no longer initialized (`esp_wifi_deinit`), then
+    /// `modem_clock_module_disable(PERIPH_WIFI_MODULE)` switches off only
+    /// the dependencies no other module holds. The caller has recovered the
+    /// task owner into this value; its hold is the release's.
+    pub fn release_clocks(mut self, radio: &mut RadioDomain) -> WifiPowered {
+        self.set_initialized(radio, WifiInitialization::Uninitialized);
+        radio.release_wifi_clocks(&self.registers.mac);
+        let WifiClocksOn { _private: () } = self.clocks;
+        WifiPowered {
+            registers: self.registers,
         }
     }
-}
-
-/// Successful consumption of one Wi-Fi module-clock obligation.
-#[must_use = "the powered owner must still leave common power"]
-pub struct ClockReleased {
-    powered: WifiPowered,
-}
-impl ClockReleased {
-    pub fn into_powered(self) -> WifiPowered {
-        self.powered
-    }
-}
-
-/// Register custody retained after a failed release; it cannot become running.
-#[must_use = "stopped custody remains installed until reset"]
-pub struct StoppedInstallation {
-    _registers: WifiClientRegisters,
-    _station_wake: StationWakeState,
-}
-
-/// The exact unresolved obligation, retained by value after any failed clock
-/// release, physical or a planner refusal.
-/// It has no release/retry method and cannot manufacture a fresh ClocksOn.
-#[must_use = "poison does not discharge the clock obligation"]
-pub struct ClockPoisoned {
-    _obligation: WifiClocksOn,
 }
 
 #[cfg(test)]

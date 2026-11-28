@@ -550,6 +550,9 @@ pub struct ProtocolPartitions {
     pub wifi_coex: CoexAbsent<WifiClient>,
     /// The right to the PHY's one state place.
     pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
+    /// The PHY module's modem clocks, not held: the one token their enable
+    /// takes.
+    pub phy_module: crate::radio::domain::PhyModuleFree<crate::radio::domain::ChipPhy>,
 }
 
 /// Why a split cannot become the neutral root again.
@@ -577,31 +580,6 @@ impl<'d> ReunionFailure<'d> {
     }
 }
 
-/// Refused split, retaining the exact hardware; the place stays empty.
-#[must_use = "a refused split retains all input owners"]
-pub struct RadioSplitFailure {
-    hardware: RadioHardware,
-    error: oer_chips_family_radio_modem_clock::IdentityExhausted,
-}
-
-impl core::fmt::Debug for RadioSplitFailure {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("RadioSplitFailure")
-            .field("error", &self.error)
-            .finish_non_exhaustive()
-    }
-}
-
-impl RadioSplitFailure {
-    pub const fn error(&self) -> oer_chips_family_radio_modem_clock::IdentityExhausted {
-        self.error
-    }
-
-    pub fn into_hardware(self) -> RadioHardware {
-        self.hardware
-    }
-}
-
 /// A test's place for a split's domain, its own memory for the test's
 /// length and after.
 #[cfg(test)]
@@ -619,53 +597,24 @@ impl RadioHardware {
     /// [`ProtocolPartitions`]. The two are separate owners, so a protocol
     /// driver takes its partition while the radio system owns the domain.
     ///
-    /// `B` is the platform clock backend shared by every provider used with
-    /// this domain.
-    ///
-    /// # Errors
-    ///
-    /// Identity exhaustion returns every input owner before any split or
-    /// MMIO; the place stays empty.
+    /// It cannot refuse.
     pub fn split<'d>(
         self,
         place: &'d mut MaybeUninit<RadioDomain>,
-    ) -> Result<(Occupied<'d, RadioDomain>, ProtocolPartitions), RadioSplitFailure> {
-        self.split_with_clock_identity(place, crate::power::clock::ModemClockPlannerIdentity::new())
-    }
-
-    fn split_with_clock_identity<'d>(
-        self,
-        place: &'d mut MaybeUninit<RadioDomain>,
-        clock_identity: Result<
-            crate::power::clock::ModemClockPlannerIdentity,
-            oer_chips_family_radio_modem_clock::IdentityExhausted,
-        >,
-    ) -> Result<(Occupied<'d, RadioDomain>, ProtocolPartitions), RadioSplitFailure> {
-        let clock_identity = match clock_identity {
-            Ok(identity) => identity,
-            Err(error) => {
-                return Err(RadioSplitFailure {
-                    hardware: self,
-                    error,
-                });
-            }
-        };
+    ) -> (Occupied<'d, RadioDomain>, ProtocolPartitions) {
         let RadioPartitions { shared, wifi } = self.partitions;
-        Ok((
+        (
             Occupied::fill(
                 place,
-                RadioDomain::new(
-                    shared,
-                    PhyRouteState::new(self.phy_registration),
-                    clock_identity,
-                ),
+                RadioDomain::new(shared, PhyRouteState::new(self.phy_registration)),
             ),
             ProtocolPartitions {
                 wifi,
                 wifi_coex: CoexAbsent::issued(),
                 phy: crate::radio::domain::PhyStateRight::issued(),
+                phy_module: crate::radio::domain::PhyModuleFree::issued(),
             },
-        ))
+        )
     }
 
     /// Reunite a split into the neutral root, emptying the domain's place.
@@ -700,8 +649,10 @@ impl RadioHardware {
             wifi,
             wifi_coex: _,
             phy: right,
+            phy_module,
         } = partitions;
         right.returned();
+        phy_module.returned();
         Ok(Self::returned(
             RadioPartitions {
                 shared: registers,

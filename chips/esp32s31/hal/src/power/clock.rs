@@ -1,9 +1,9 @@
-//! S31 newtype binding of the hardware-free profile to the family clock planner.
+//! S31 newtype binding of the hardware-free profile to the family modem
+//! clock accounting, and the build-time bound of its counts.
 #![forbid(unsafe_code)]
 use oer_chips_esp32s31_knowledge::modem_clock::Dependency as ChipDependency;
 pub(crate) use oer_chips_esp32s31_knowledge::modem_clock::ModemClockModule;
-pub(crate) use oer_chips_family_radio_modem_clock::ModemClockPlannerIdentity;
-use oer_chips_family_radio_modem_clock::{DependencySet, ModemClockDependency};
+use oer_chips_family_radio_modem_clock::{DependencySet, ModemClockDependency, holders_fit};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Dependency(ChipDependency);
@@ -54,23 +54,101 @@ impl ModemClockDependency for Dependency {
     }
 }
 
-#[cfg(test)]
-pub(crate) type ModemClockPlanner =
-    oer_chips_family_radio_modem_clock::ModemClockPlanner<Dependency>;
-#[cfg(test)]
-pub(crate) type ModemClockLease = oer_chips_family_radio_modem_clock::ModemClockLease<Dependency>;
-#[cfg(test)]
-pub(crate) type PreparedModemClockAcquire =
-    oer_chips_family_radio_modem_clock::PreparedModemClockAcquire<Dependency>;
-#[cfg(test)]
-pub(crate) type PreparedModemClockRelease =
-    oer_chips_family_radio_modem_clock::PreparedModemClockRelease<Dependency>;
-#[cfg(test)]
-pub(crate) type PoisonedModemClockAcquire =
-    oer_chips_family_radio_modem_clock::PoisonedModemClockAcquire<Dependency>;
-#[cfg(test)]
-pub(crate) type PoisonedModemClockRelease =
-    oer_chips_family_radio_modem_clock::PoisonedModemClockRelease<Dependency>;
+/// The radio's modem clock counts.
+pub(crate) type ModemClockCounts = oer_chips_family_radio_modem_clock::ModemClockCounts<Dependency>;
+
+/// The modules the radio owner holds, each by its one token: the PHY's
+/// (`PhyModuleHeld`, made from the split's one `PhyModuleFree`), its
+/// calibration's (`CalibrationClocks`, which borrows the PHY's hold
+/// exclusively) and Wi-Fi's (`WifiClocksOn`, made from the split's one
+/// Wi-Fi partition). So a dependency has at most as many holders as these
+/// modules list it.
+pub(crate) const HELD_MODULES: [ModemClockModule; 3] = [
+    ModemClockModule::Phy,
+    ModemClockModule::PhyCalibration,
+    ModemClockModule::Wifi,
+];
+
+/// The table's order is its indices: each dependency's discriminant is its
+/// position.
+const _: () = {
+    let mut rest = ChipDependency::LOW_BIT_FIRST.as_slice();
+    let mut position = 0;
+    while let Some((dependency, tail)) = rest.split_first() {
+        if *dependency as usize != position {
+            panic!("a modem clock dependency's index is not its position")
+        }
+        position += 1;
+        rest = tail;
+    }
+};
+
+/// Whether `module` lists `dependency`.
+const fn lists(module: ModemClockModule, dependency: ChipDependency) -> bool {
+    let mut rest = module.dependencies();
+    while let Some((listed, tail)) = rest.split_first() {
+        if *listed as u8 == dependency as u8 {
+            return true;
+        }
+        rest = tail;
+    }
+    false
+}
+
+/// Whether a held module lists `dependency`.
+pub(crate) const fn held(dependency: ChipDependency) -> bool {
+    holders(dependency) > 0
+}
+
+/// Whether a held module's dependency needs `clock`: the modem accounting
+/// then holds it once.
+pub(crate) const fn platform_clock_needed(clock: crate::power::platform::PlatformClock) -> bool {
+    let mut rest = ChipDependency::LOW_BIT_FIRST.as_slice();
+    while let Some((dependency, tail)) = rest.split_first() {
+        if let Some(needed) = platform_clock_of(*dependency)
+            && needed as u8 == clock as u8
+            && held(*dependency)
+        {
+            return true;
+        }
+        rest = tail;
+    }
+    false
+}
+
+/// How many held modules list `dependency`.
+const fn holders(dependency: ChipDependency) -> u16 {
+    let mut rest = HELD_MODULES.as_slice();
+    let mut count = 0;
+    while let Some((module, tail)) = rest.split_first() {
+        if lists(*module, dependency) {
+            count += 1;
+        }
+        rest = tail;
+    }
+    count
+}
+
+/// Each dependency's most holders, in table order.
+const DEPENDENCY_HOLDERS: [u16; ChipDependency::LOW_BIT_FIRST.len()] = {
+    let mut holders_of = [0; ChipDependency::LOW_BIT_FIRST.len()];
+    let mut rest = ChipDependency::LOW_BIT_FIRST.as_slice();
+    let mut slots = holders_of.as_mut_slice();
+    while let (Some((dependency, tail)), Some((slot, slots_tail))) =
+        (rest.split_first(), slots.split_first_mut())
+    {
+        *slot = holders(*dependency);
+        rest = tail;
+        slots = slots_tail;
+    }
+    holders_of
+};
+
+/// The bound the counts' `wrapping_` steps name: no dependency has more
+/// holders than its `u8` count holds.
+const _: () = if !holders_fit(&DEPENDENCY_HOLDERS) {
+    panic!("a modem clock dependency has more holders than its count holds")
+};
 
 pub(crate) fn module_dependencies(module: ModemClockModule) -> DependencySet<Dependency> {
     DependencySet::of_iter(module.dependencies().iter().copied().map(Dependency))
@@ -81,6 +159,7 @@ mod executor;
 pub(crate) use executor::ModemClockPort;
 pub(crate) use executor::ModemExecution;
 pub(crate) use executor::ModemPlatformClocks;
+pub(crate) use executor::platform_clock_of;
 
 #[cfg(test)]
 mod tests;

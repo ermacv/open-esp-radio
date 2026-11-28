@@ -23,15 +23,13 @@ The family selects Wi-Fi XTAL32K only for that RTC source; every other
 RTC selector, including invalid values, retains the existing RC_SLOW selection.
 
 The S31 modem tables live in `knowledge::modem_clock`; its HAL newtype binds
-them to `oer-chips-family-radio-modem-clock`. That family's `execution` module orders
-upstream and device edges and retains the planner's poison/lease semantics.
-The family's `membership` driver owns first/last common-power membership,
+them to `oer-chips-family-radio-modem-clock`, whose accounting the HAL's radio
+domain holds. The family's `membership` driver owns first/last common-power membership,
 retained baseline commit, retry order, one-time Wi-Fi reset and coexistence
 participant accounting. `epoch` retains the packed registration counter across
 route retirement. `domain` checks BTBB registration/gain generation before its
 first initialization, orders low-power selector/reference edges, and sequences
-external coexistence. `modem` retains each module lease and every poisoned
-planner transaction through refusals.
+external coexistence.
 
 The HAL's S31 binding retains public affine client/registration/coexistence
 proofs, clock guards, snapshots, register owners and PHY transactions. Its

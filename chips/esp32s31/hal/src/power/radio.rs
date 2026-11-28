@@ -57,6 +57,35 @@ impl ClockPort for RadioPhyRegisters {
     }
 }
 
+/// The platform clock common power's sequence takes as `clock`.
+const fn platform_clock(clock: oer_chips_family_radio_power::power::PowerClock) -> PlatformClock {
+    use oer_chips_family_radio_power::power::PowerClock;
+    match clock {
+        PowerClock::Pll160m => PlatformClock::Pll160m,
+        PowerClock::AnalogI2cMaster => PlatformClock::AnalogI2cMaster,
+    }
+}
+
+/// Every clock common power's sequence takes.
+const POWER_CLOCKS: [oer_chips_family_radio_power::power::PowerClock; 2] = [
+    oer_chips_family_radio_power::power::PowerClock::Pll160m,
+    oer_chips_family_radio_power::power::PowerClock::AnalogI2cMaster,
+];
+
+/// Common power's most holds of `clock`: [`PlatformClockRefs`] keeps one
+/// hold of each clock its sequence takes.
+pub(crate) const fn common_power_holds(clock: PlatformClock) -> u16 {
+    let mut rest = POWER_CLOCKS.as_slice();
+    let mut holds = 0;
+    while let Some((taken, tail)) = rest.split_first() {
+        if platform_clock(*taken) as u8 == clock as u8 {
+            holds += 1;
+        }
+        rest = tail;
+    }
+    holds
+}
+
 /// The platform clock holds common radio power keeps, one of each while
 /// any client holds it; a retried power-up takes only the holds it does not
 /// keep yet.
@@ -84,10 +113,11 @@ impl PlatformClockRefs {
         platform: &mut impl PlatformGates,
     ) {
         use oer_chips_family_radio_power::{membership::Clock, power::PowerClock};
-        let (held, clock) = match clock {
-            PowerClock::Pll160m => (Clock::Pll160m, PlatformClock::Pll160m),
-            PowerClock::AnalogI2cMaster => (Clock::AnalogI2c, PlatformClock::AnalogI2cMaster),
+        let held = match clock {
+            PowerClock::Pll160m => Clock::Pll160m,
+            PowerClock::AnalogI2cMaster => Clock::AnalogI2c,
         };
+        let clock = platform_clock(clock);
         let slot = self.slot(held);
         if slot.is_none() {
             *slot = Some(platform.acquire(clock));
@@ -211,8 +241,8 @@ pub enum CommonRadioPowerError {
 /// the retained PHY configuration in that window survives every entry. The
 /// cold-power clock baseline is captured before the first edge and restored
 /// after the last client leaves; the reset lines are not part of it. Refcounted modem
-/// clock dependencies such as coexistence belong to the shared modem clock
-/// planner, not to this membership.
+/// clock dependencies such as coexistence belong to the modem clock
+/// accounting, not to this membership.
 pub(crate) struct CommonRadioPower {
     membership: oer_chips_family_radio_power::membership::PowerMembership<WifiPowerBaseline>,
     refs: PlatformClockRefs,

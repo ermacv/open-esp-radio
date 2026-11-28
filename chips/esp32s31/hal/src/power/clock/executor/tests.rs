@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc, vec::Vec};
 
 use super::*;
-use crate::power::clock::{ModemClockModule, ModemClockPlanner, ModemClockPlannerIdentity};
+use crate::power::clock::{ModemClockCounts, ModemClockModule};
 use crate::power::test_gates::{GateEvent, RecordingGates};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,15 +56,9 @@ fn setup() -> (Log, Port, RecordingGates) {
 fn the_pll_source_brackets_the_modem_gate_and_the_analog_clock_goes_to_the_platform() {
     let (log, mut port, mut platform) = setup();
     let mut held_clocks = ModemPlatformClocks::default();
-    let identity = ModemClockPlannerIdentity::new().expect("identity capacity");
-    let planner = ModemClockPlanner::managed(identity);
-    let prepared = planner
-        .prepare_acquire(crate::power::clock::module_dependencies(
-            ModemClockModule::Phy,
-        ))
-        .unwrap_or_else(|_| panic!("PHY"));
-    let (planner, lease) = execute_acquire(prepared, &mut port, &mut held_clocks, &mut platform)
-        .unwrap_or_else(|_| panic!("acquire"));
+    let mut counts = ModemClockCounts::new();
+    let phy = crate::power::clock::module_dependencies(ModemClockModule::Phy);
+    execute_acquire(&mut counts, phy, &mut port, &mut held_clocks, &mut platform);
     assert_eq!(
         platform.held(),
         [PlatformClock::Pll160m, PlatformClock::AnalogI2cMaster]
@@ -83,11 +77,7 @@ fn the_pll_source_brackets_the_modem_gate_and_the_analog_clock_goes_to_the_platf
     );
 
     log.borrow_mut().clear();
-    let prepared = planner
-        .prepare_release(lease)
-        .unwrap_or_else(|_| panic!("release"));
-    let _planner = execute_release(prepared, &mut port, &mut held_clocks, &mut platform)
-        .unwrap_or_else(|_| panic!("release"));
+    execute_release(&mut counts, phy, &mut port, &mut held_clocks, &mut platform);
     assert!(platform.held().is_empty());
     assert_eq!(
         *log.borrow(),
@@ -102,9 +92,9 @@ fn the_pll_source_brackets_the_modem_gate_and_the_analog_clock_goes_to_the_platf
     );
 }
 
-/// The planner's release gives each platform hold back once.
+/// The accounting's release gives each platform hold back once.
 #[test]
-fn the_planner_releases_its_platform_holds_once() {
+fn the_accounting_releases_its_platform_holds_once() {
     let (_, _port, mut platform) = setup();
     let mut held_clocks = ModemPlatformClocks::default();
     for clock in [PlatformClock::Pll160m, PlatformClock::ModemCoexistence] {
@@ -130,14 +120,15 @@ fn phy_and_calibration_publish_power_before_any_clock_edge() {
     for module in [ModemClockModule::Phy, ModemClockModule::PhyCalibration] {
         let (log, mut port, mut platform) = setup();
         let mut held_clocks = ModemPlatformClocks::default();
-        let identity = ModemClockPlannerIdentity::new().expect("identity capacity");
-        let planner = ModemClockPlanner::managed(identity);
-        let prepared = planner
-            .prepare_acquire(crate::power::clock::module_dependencies(module))
-            .expect("module");
-        let (planner, lease) =
-            execute_acquire(prepared, &mut port, &mut held_clocks, &mut platform)
-                .unwrap_or_else(|_| panic!("module clocks"));
+        let mut counts = ModemClockCounts::new();
+        let dependencies = crate::power::clock::module_dependencies(module);
+        execute_acquire(
+            &mut counts,
+            dependencies,
+            &mut port,
+            &mut held_clocks,
+            &mut platform,
+        );
         let operations = log.borrow();
         assert_eq!(operations.first(), Some(&Operation::PreparePowerState));
         assert!(operations.contains(&Operation::Device(ModemClockDevice::WifiBaseband80x1, true)));
@@ -145,9 +136,13 @@ fn phy_and_calibration_publish_power_before_any_clock_edge() {
             assert!(operations.contains(&Operation::Device(ModemClockDevice::WifiBaseband, true)));
         }
         drop(operations);
-        let prepared = planner.prepare_release(lease).expect("release");
-        let _planner = execute_release(prepared, &mut port, &mut held_clocks, &mut platform)
-            .unwrap_or_else(|_| panic!("release"));
+        execute_release(
+            &mut counts,
+            dependencies,
+            &mut port,
+            &mut held_clocks,
+            &mut platform,
+        );
     }
 }
 
@@ -181,41 +176,38 @@ fn prepare_power_state_selects_active_modem_on_host_registers() {
     }
 }
 
-#[allow(clippy::result_large_err)]
 fn execute_acquire(
-    prepared: super::super::PreparedModemClockAcquire,
+    counts: &mut ModemClockCounts,
+    dependencies: oer_chips_family_radio_modem_clock::DependencySet<super::super::Dependency>,
     port: &mut impl ModemClockPort,
     held: &mut ModemPlatformClocks,
     platform: &mut RecordingGates,
-) -> Result<
-    (
-        super::super::ModemClockPlanner,
-        super::super::ModemClockLease,
-    ),
-    super::super::PoisonedModemClockAcquire,
-> {
+) {
     oer_chips_family_radio_modem_clock::execution::acquire(
-        prepared,
+        counts,
+        dependencies,
         &mut ModemExecution {
             port,
             held,
             platform,
         },
-    )
+    );
 }
-#[allow(clippy::result_large_err)]
+
 fn execute_release(
-    prepared: super::super::PreparedModemClockRelease,
+    counts: &mut ModemClockCounts,
+    dependencies: oer_chips_family_radio_modem_clock::DependencySet<super::super::Dependency>,
     port: &mut impl ModemClockPort,
     held: &mut ModemPlatformClocks,
     platform: &mut RecordingGates,
-) -> Result<super::super::ModemClockPlanner, super::super::PoisonedModemClockRelease> {
+) {
     oer_chips_family_radio_modem_clock::execution::release(
-        prepared,
+        counts,
+        dependencies,
         &mut ModemExecution {
             port,
             held,
             platform,
         },
-    )
+    );
 }

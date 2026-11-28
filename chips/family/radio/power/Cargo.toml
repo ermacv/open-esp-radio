@@ -12,7 +12,6 @@ test-support = []
 
 [dependencies]
 oer-protocols-radio-coex = { path = "../../../../protocols/radio/coex" }
-oer-chips-family-radio-modem-clock = { path = "../modem-clock" }
 
 [dev-dependencies]
 oer-portable-clock = { path = "../../../../portable/clock" }

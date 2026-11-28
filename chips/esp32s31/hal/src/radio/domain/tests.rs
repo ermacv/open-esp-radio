@@ -4,11 +4,7 @@ use crate::system::root::RadioPartitions;
 
 fn radio_domain() -> RadioDomain {
     let RadioPartitions { shared, .. } = RadioPartitions::for_host_test();
-    RadioDomain::new(
-        shared,
-        PhyRouteState::new(PhyRegistration::new()),
-        crate::power::clock::ModemClockPlannerIdentity::new().expect("identity capacity"),
-    )
+    RadioDomain::new(shared, PhyRouteState::new(PhyRegistration::new()))
 }
 
 #[test]
@@ -30,32 +26,94 @@ fn registration_epoch_persists_in_the_domain() {
     assert_eq!(phy.registration_epoch(), Some(epoch));
 }
 
-#[test]
-fn a_client_cannot_disable_modem_clocks_it_never_enabled() {
-    let wifi = WifiRadioRegisters::new(RadioPartitions::for_host_test().wifi.into_parts().0);
-    let mut radio = radio_domain();
-    let domain = &mut radio;
-    // Rejected before any register access.
-    assert_eq!(
-        domain.disable_modem_clocks(&wifi),
-        Err(ModemClockError::NotEnabled)
-    );
-    drop(domain);
-    assert!(radio.into_parts().is_ok());
+fn radio_holders(module: ModemClockModule, holders: u8) -> std::vec::Vec<u8> {
+    std::vec![holders; module.dependencies().len()]
 }
 
-#[test]
-fn the_phy_domain_cannot_disable_a_clock_module_it_never_enabled() {
-    let mut radio = radio_domain();
-    let domain = &mut radio;
-    // Rejected before any register access, per module slot.
-    for module in [PhyClockModule::Phy, PhyClockModule::Calibration] {
-        assert_eq!(
-            domain.disable_phy_modem_clocks(module),
-            Err(ModemClockError::NotEnabled)
+/// A port that records nothing: the counts are what these tests check.
+struct Silent;
+
+impl crate::power::clock::ModemClockPort for Silent {
+    fn prepare_power_state(&mut self) {}
+    fn enable_device(&mut self, _device: crate::radio::modem::ModemClockDevice) {}
+    fn disable_device(&mut self, _device: crate::radio::modem::ModemClockDevice) {}
+}
+
+/// Count `module` held once more, or once less, over a silent port.
+fn step(
+    radio: &mut RadioDomain,
+    platform: &mut crate::power::test_gates::RecordingGates,
+    module: ModemClockModule,
+    acquire: bool,
+) {
+    let state = radio.state_mut();
+    let mut execution = ModemExecution {
+        port: &mut Silent,
+        held: &mut state.modem_platform_clocks,
+        platform,
+    };
+    let set = crate::power::clock::module_dependencies(module);
+    if acquire {
+        oer_chips_family_radio_modem_clock::execution::acquire(
+            &mut state.clocks,
+            set,
+            &mut execution,
+        );
+    } else {
+        oer_chips_family_radio_modem_clock::execution::release(
+            &mut state.clocks,
+            set,
+            &mut execution,
         );
     }
-    drop(domain);
+}
+
+/// The PHY's and calibration's holds count each of their dependencies once;
+/// their releases give every one back, and the shared dependencies stay held
+/// while the other module holds them.
+#[test]
+fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
+    let mut radio = radio_domain();
+    let mut platform = crate::power::test_gates::RecordingGates::new();
+    step(&mut radio, &mut platform, ModemClockModule::Phy, true);
+    assert_eq!(
+        radio.module_holders(ModemClockModule::Phy),
+        radio_holders(ModemClockModule::Phy, 1)
+    );
+    step(
+        &mut radio,
+        &mut platform,
+        ModemClockModule::PhyCalibration,
+        true,
+    );
+    // `Pll160AndModemSource` and `WifiBb80x1` are both modules'.
+    assert_eq!(
+        radio
+            .module_holders(ModemClockModule::Phy)
+            .iter()
+            .filter(|holders| **holders == 2)
+            .count(),
+        2
+    );
+    step(
+        &mut radio,
+        &mut platform,
+        ModemClockModule::PhyCalibration,
+        false,
+    );
+    assert_eq!(
+        radio.module_holders(ModemClockModule::Phy),
+        radio_holders(ModemClockModule::Phy, 1)
+    );
+    step(&mut radio, &mut platform, ModemClockModule::Phy, false);
+    assert_eq!(
+        radio.module_holders(ModemClockModule::Phy),
+        radio_holders(ModemClockModule::Phy, 0)
+    );
+    assert_eq!(
+        radio.module_holders(ModemClockModule::PhyCalibration),
+        radio_holders(ModemClockModule::PhyCalibration, 0)
+    );
     assert!(radio.into_parts().is_ok());
 }
 
@@ -156,10 +214,10 @@ fn the_reset_after_a_stop_is_the_same_pulse_and_gives_the_release_proof() {
     );
 }
 
-/// The domain gives the planner its Wi-Fi initialization: while Wi-Fi is
+/// The domain gives the accounting its Wi-Fi initialization: while Wi-Fi is
 /// initialized, disabling the Wi-Fi module keeps the Wi-Fi clock group.
 #[test]
-fn wifi_initialization_reaches_the_planner_and_keeps_the_wifi_clocks() {
+fn wifi_initialization_reaches_the_accounting_and_keeps_the_wifi_clocks() {
     use crate::power::clock::ModemClockPort;
     use crate::radio::ieee80211::client::WifiInitialization;
     use crate::radio::modem::ModemClockDevice;
@@ -182,38 +240,29 @@ fn wifi_initialization_reaches_the_planner_and_keeps_the_wifi_clocks() {
     ] {
         let wifi = WifiRadioRegisters::new(RadioPartitions::for_host_test().wifi.into_parts().0);
         let mut radio = radio_domain();
-        assert_eq!(radio.set_wifi_initialized(&wifi, initialization), Ok(()));
+        radio.set_wifi_initialized(&wifi, initialization);
         let mut platform = crate::power::test_gates::RecordingGates::new();
         let mut port = Port::default();
         let state = radio.state_mut();
-        let index = client_index(RadioClient::Wifi);
-        assert!(
-            state
-                .clocks
-                .enable(
-                    index,
-                    crate::power::clock::module_dependencies(ModemClockModule::Wifi),
-                    &mut ModemExecution {
-                        port: &mut port,
-                        held: &mut state.modem_platform_clocks,
-                        platform: &mut platform,
-                    },
-                )
-                .is_ok()
+        let wifi_set = crate::power::clock::module_dependencies(ModemClockModule::Wifi);
+        oer_chips_family_radio_modem_clock::execution::acquire(
+            &mut state.clocks,
+            wifi_set,
+            &mut ModemExecution {
+                port: &mut port,
+                held: &mut state.modem_platform_clocks,
+                platform: &mut platform,
+            },
         );
         port.0.clear();
-        assert!(
-            state
-                .clocks
-                .disable(
-                    index,
-                    &mut ModemExecution {
-                        port: &mut port,
-                        held: &mut state.modem_platform_clocks,
-                        platform: &mut platform,
-                    },
-                )
-                .is_ok()
+        oer_chips_family_radio_modem_clock::execution::release(
+            &mut state.clocks,
+            wifi_set,
+            &mut ModemExecution {
+                port: &mut port,
+                held: &mut state.modem_platform_clocks,
+                platform: &mut platform,
+            },
         );
         assert_eq!(
             port.0.contains(&(ModemClockDevice::WifiMac, false)),
