@@ -18,6 +18,10 @@ pub mod memory;
 
 pub mod pbus;
 
+/// The PHY's own power, enable and reset fields, written off by the
+/// take-down.
+pub mod own_fields;
+
 pub mod power_detector;
 
 /// The radio's power, clock and reset words for a diagnostic record.
@@ -26,9 +30,6 @@ pub mod power_words;
 pub mod prelude;
 
 pub(crate) mod registration;
-/// The registration's own fields, read before its first write and written
-/// back by the take-down.
-pub mod registration_fields;
 
 pub(crate) mod restore;
 

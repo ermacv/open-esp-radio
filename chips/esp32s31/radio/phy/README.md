@@ -112,7 +112,7 @@ stateDiagram-v2
 
 The take-down holds the PHY's module (a no-op where it is held), ends the
 calibrations' obligations, makes the close's edges, releases TSENS, writes
-the registration's own fields back and releases the PHY's and
+the PHY's own power, enable and reset fields off and releases the PHY's and
 calibration's modules, so the next registration holds them once.
 
 RF close runs the current-vendor pre-close temperature observation and the
@@ -136,11 +136,13 @@ owner's frame: the one right the radio's split hands out
 (`PhyStateRight<P>`, which the reunion takes back) and the memory of its
 state. `register` borrows them with the radio's domain and the timer for
 the life of RF's guards; it makes the core (`owner::Core`, over the
-target's `PhyParts`) before its first write: it reads the registration's
-own fields (`PMU.RF_PWC`, `PMU.ANA_PERI_PWR_CTRL`, `MODEM_SYSCON.WIFI_BB_CFG`,
-`MODEM_LPCON.TICK_CONF`, each as its field's read variant,
-`hal::radio::phy::registration_fields`) and writes a new state into the
-memory. The core's destructor is the take-down. So every way out of the
+target's `PhyParts`) right after its first write, the hold of `PHY`. In the
+same piece it takes the PHY: it makes the HAL's state of the PHY idle with
+its hardware, whatever it finds (the grant-protect request withdrawn, what
+the restore slot owed written back, TSENS released, by the take-down's own
+atoms; each finds nothing after a cold start or a take-down), and writes a
+new state into the memory. It captures nothing as found: what the
+registration writes it writes whole. The core's destructor is the take-down. So every way out of the
 PHY's life takes it down once, in the reverse of its set-up: a failure of
 the registration or of a transition, an operation's future let go, or the
 guard let go at the owner's end. No path of failure is written, and no
@@ -197,8 +199,11 @@ request and asks the restore slot what it owed
 atoms in one `match` (the newest RX-DCO capture first, the Bluetooth
 TX-power control's four analog registers by bounded direct writes), makes
 each edge of `phy_close_rf`, releases TSENS where it is held, writes the
-registration's own fields back as it found them (a field written only with
-named values whose found image has no name keeps the close's), and
+PHY's own fields that hold power, an enable or a reset to their named off
+values (`hal::radio::phy::own_fields`: the analog-I2C peripheral's reset
+and power, `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface;
+`RF_PWC.XPD_RF_CIRCUIT` is the close's), leaves configuration (the AGC
+update mode, the 40 MHz state, the tick's target) to the next take, and
 releases `PHY_CALIBRATION` and `PHY`. What its bounded writes did is the
 domain's diagnostic record of the last take-down
 (`RadioDomain::last_phy_take_down`), which a probe reads.
@@ -229,11 +234,11 @@ compile while a guard lives, and that no guard is forged.
 | 3 | the PHY's hardware is up exactly while a guard exists | the core is made in one piece with the first write; its destructor | **does not hold:** up, with no guard |
 | 4 | one registration at a time | the borrow of the right and the domain | **does not hold:** a second one builds over hardware that is up |
 | 5 | the reunion only with the PHY down | the borrow | **does not hold** |
-| 6 | a registration is as the first | the previous take-down ended the HAL's slot, TSENS and the grant protect, and wrote the own fields back | **does not hold:** the next registration fails once at TSENS's acquire and its destructor cleans the HAL's state; the own fields' cold baseline is lost |
+| 6 | a registration is as the first, whatever it finds | the take: the registration's opening makes the HAL's state idle with its hardware and writes what it sets whole; not the previous take-down | holds; the take finds what the forgotten core left and makes it idle. A warm reset that kept hardware up is the same case |
 | 7 | the order of operations | every operation moves the guard | holds for what exists |
 | 8 | the take-down is right from any point | its writes depend on no leaf; its analog writes are bounded | by reasoning; the stand samples it |
 
-`mem::forget` of a guard breaks 3 to 6 and nothing of memory. Nothing in
+`mem::forget` of a guard breaks 3 to 5 and nothing of memory. Nothing in
 the tree forgets a guard, and the rule says none does.
 
 ## Conditions and cadence

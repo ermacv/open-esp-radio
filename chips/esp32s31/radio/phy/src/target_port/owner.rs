@@ -12,7 +12,6 @@ use core::mem::MaybeUninit;
 
 use oer_chips_esp32s31_hal::radio::domain::{Owed, PhyTakeDown, RadioDomain, Written};
 use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
-use oer_chips_esp32s31_hal::radio::phy::registration_fields::{self, RegistrationFields};
 
 use super::domain::{PhyRegisterFailed, register_state};
 use super::*;
@@ -20,8 +19,7 @@ use crate::owner::{ChipPhy, Core, Parts, PhyStateRight};
 
 /// The parts the PHY's registration borrows from its owner's frame for the
 /// life of RF's guards: the radio's domain, the PHY's right, the state in
-/// its memory, the timer, and the registration's own fields as it found
-/// them. Its take-down is the core's destructor.
+/// its memory and the timer. Its take-down is the core's destructor.
 pub struct PhyParts<'a, T, D>
 where
     T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
@@ -31,7 +29,6 @@ where
     right: &'a mut PhyStateRight<ChipPhy>,
     state: &'a mut PhyState,
     timer: &'a T,
-    found: RegistrationFields,
     _delay: core::marker::PhantomData<D>,
 }
 
@@ -41,7 +38,7 @@ where
     D: PhyShortDelay,
 {
     fn stop(&mut self) {
-        let record = take_down_hardware::<D>(self.timer, self.radio, self.right, self.found);
+        let record = take_down_hardware::<D>(self.timer, self.radio, self.right);
         self.radio.record_phy_take_down(self.right, record);
     }
     fn state(&self) -> &PhyState {
@@ -99,6 +96,9 @@ where
     pub outcome: PhyRegisterOutcome,
     /// The port's counters.
     pub counters: PhyTargetPortCounters,
+    /// What the restore slot owed at the take, written back: not needed
+    /// after a cold start or a take-down.
+    pub restore_at_take: Written,
 }
 
 /// A registration that did not complete: its cause. The PHY is down; the
@@ -145,8 +145,9 @@ pub struct ChannelFailure {
 /// state from the owner's frame, with the timer, for the life of RF's
 /// guards. Its first write is the hold of `PHY`, which clocks the modem's
 /// register bus; in the same piece, with no wait and no way out between,
-/// the registration's own fields are read, a new state is written into the
-/// memory and the core is made, so from there every way out takes the PHY
+/// the take makes the HAL's state of the PHY idle with its hardware
+/// (whatever a forgotten core or a reset left), a new state is written
+/// into the memory and the core is made, so from there every way out takes the PHY
 /// down (a failure here, the future let go, the guard's drop later). Then
 /// `PHY_CALIBRATION` is held; the registration runs over the state;
 /// `PHY_CALIBRATION` is released after it whatever its outcome, and `PHY`
@@ -171,19 +172,19 @@ where
     // One piece with no wait and no `?`, so no way out lies between the
     // first write and the core that takes it down: the PHY's module is held
     // first, because the modem's register bus is clocked only by that hold
-    // (cold, only the vendor's loader holds it); then the registration's own
-    // fields are read over the clocked bus, the new state is moved into its
-    // memory, and the core is made. From the core on, every way out takes
-    // the PHY down, the module's release among it.
+    // (cold, only the vendor's loader holds it); then the take makes the
+    // HAL's state of the PHY idle with its hardware, whatever it finds, the
+    // new state is moved into its memory, and the core is made. From the
+    // core on, every way out takes the PHY down, the module's release among
+    // it.
     radio.enable_phy_clocks(right);
-    let found = registration_fields::capture(&radio.phy_hardware(right));
+    let restore_at_take = idle_hal_state(timer, radio, right);
     let state = memory.write(PhyState::new(crate::PhyConfig::esp32s31_default()));
     let mut core = Core::new(PhyParts {
         radio,
         right,
         state,
         timer,
-        found,
         _delay: core::marker::PhantomData::<D>,
     });
     let parts = core.parts();
@@ -206,6 +207,7 @@ where
                 calibration_cache: registration.calibration_cache,
                 outcome: registration.outcome,
                 counters: registration.counters,
+                restore_at_take,
             })
         }
         Err(failure) => Err(RegistrationFailure { failure }),
@@ -418,6 +420,25 @@ where
     open.radio().disable_wifi_rx();
 }
 
+/// Make the HAL's state of the PHY idle with its hardware: the
+/// grant-protect request withdrawn, what the restore slot owed written
+/// back (through the HAL's atoms and, for the Bluetooth TX-power control,
+/// its analog registers), TSENS and the SAR-I2C reference released where
+/// they are held. Each finds nothing and writes nothing after a cold start
+/// or a take-down. The take's opening, with the PHY's module held; the
+/// take-down runs the same atoms around the close's edges.
+fn idle_hal_state(
+    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized),
+    radio: &mut RadioDomain,
+    right: &mut PhyStateRight<ChipPhy>,
+) -> Written {
+    let owed = radio.end_phy_obligations(right);
+    let mut registers = radio.phy_hardware(right);
+    let restore = write_back(timer, &mut registers, owed);
+    oer_chips_esp32s31_hal::radio::phy::temperature::release(&mut registers);
+    restore
+}
+
 /// The take-down's hardware, the core's destructor, in the reverse of the
 /// set-up's order:
 ///
@@ -428,9 +449,8 @@ where
 ///    TX-power control, its analog registers;
 /// 3. the close's edges (`phy_close_rf`), each of them;
 /// 4. TSENS and the SAR-I2C reference are released where they are held;
-/// 5. the registration's own fields are written back as it found them (a
-///    named-values-only field whose found image has no name keeps the
-///    close's);
+/// 5. the PHY's own power, enable and reset fields are written off
+///    (`own_fields::switch_off`); configuration is the next take's;
 /// 6. the calibration's and the PHY's modules are released.
 ///
 /// No wait but the bounded settles of its writes, and no refusal: a write
@@ -439,7 +459,6 @@ fn take_down_hardware<D: PhyShortDelay>(
     timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized),
     radio: &mut RadioDomain,
     right: &mut PhyStateRight<ChipPhy>,
-    found: RegistrationFields,
 ) -> PhyTakeDown {
     radio.enable_phy_clocks(right);
     let owed = radio.end_phy_obligations(right);
@@ -453,7 +472,7 @@ fn take_down_hardware<D: PhyShortDelay>(
         }
     }
     oer_chips_esp32s31_hal::radio::phy::temperature::release(&mut registers);
-    registration_fields::write_back(&mut registers, found);
+    oer_chips_esp32s31_hal::radio::phy::own_fields::switch_off(&mut registers);
     radio.release_calibration_clocks(right);
     radio.release_phy_clocks(right);
     PhyTakeDown {
