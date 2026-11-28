@@ -154,7 +154,7 @@ pub struct CalibrationClocks<'phy, P> {
 impl PhyModuleHeld<ChipPhy> {
     /// A hold over a host-test domain, without MMIO and without counting
     /// the clocks.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "riscv32")))]
     #[doc(hidden)]
     pub const fn for_host_test() -> Self {
         Self {
@@ -166,7 +166,7 @@ impl PhyModuleHeld<ChipPhy> {
 impl PhyModuleFree<ChipPhy> {
     /// A token over a host-test domain, as a release would give it back,
     /// without MMIO.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "riscv32")))]
     #[doc(hidden)]
     pub const fn for_host_test() -> Self {
         Self::issued()
