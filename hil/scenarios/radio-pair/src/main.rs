@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 10] = [
+const CASES: [Case; 9] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -82,10 +82,6 @@ const CASES: [Case; 10] = [
     Case {
         name: "take-down",
         run: take_down::take_down,
-    },
-    Case {
-        name: "warm-reset",
-        run: take_down::warm_reset,
     },
 ];
 
@@ -190,6 +186,11 @@ struct Addresses {
 
 static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 
+/// The receiver's cold snapshot of the run's first boot, which the
+/// `take-down` case keeps its image beside: a true cold one only when the
+/// run began after a power cycle (`tasks/473`).
+static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
+
 mod first_frame;
 mod ring_full;
 mod take_down;
@@ -274,6 +275,9 @@ fn cold_snapshots(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for role in [RECEIVER, SENDER] {
         let readings = snapshot(cx, role, Snapshot::Cold)?;
         keep(cx, role, "snapshot-cold", &readings);
+        if role == RECEIVER {
+            *FIRST_COLD.lock().unwrap_or_else(PoisonError::into_inner) = Some(readings);
+        }
     }
     Ok(())
 }

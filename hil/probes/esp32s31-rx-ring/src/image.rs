@@ -675,18 +675,11 @@ pub(crate) enum Answer {
     Turned(service::Turned),
     HandedOver(service::HandedOver),
     TakenDown(service::TakenDown),
-    Resetting(service::Resetting),
 }
 
 impl From<service::TakenDown> for Answer {
     fn from(answer: service::TakenDown) -> Self {
         Self::TakenDown(answer)
-    }
-}
-
-impl From<service::Resetting> for Answer {
-    fn from(answer: service::Resetting) -> Self {
-        Self::Resetting(answer)
     }
 }
 
@@ -779,7 +772,6 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Turned(answer) => frame.write(answer),
             Self::HandedOver(answer) => frame.write(answer),
             Self::TakenDown(answer) => frame.write(answer),
-            Self::Resetting(answer) => frame.write(answer),
         }
     }
 }
@@ -1167,7 +1159,6 @@ fn refuse(identity: Reply<'_>, request: ReceiverCommand, refusal: Refusal) {
         ReceiverCommand::Turn(_) => answer(identity, service::Turned::Refused(refusal)),
         ReceiverCommand::HandOver(_) => answer(identity, service::HandedOver::Refused(refusal)),
         ReceiverCommand::TakeDown(_) => answer(identity, service::TakenDown::Refused(refusal)),
-        ReceiverCommand::WarmReset(_) => answer(identity, service::Resetting::Refused(refusal)),
         ReceiverCommand::PowerWords(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
@@ -1327,17 +1318,24 @@ struct Rested {
 /// A life stopped or failed: nothing runs until the next boot.
 struct Down;
 
-/// What a take-down did, or the registration to let go in the worker's
-/// frame.
+/// What a take-down did, or the registration to make after it, with the
+/// guard gone.
 enum Taken {
     Done {
         cycles: u32,
         polls: u32,
         finished: bool,
     },
-    Registration {
-        polls: u32,
-    },
+    Registration(Again),
+}
+
+/// The registration made after a take-down.
+enum Again {
+    /// Let go after `polls` polls.
+    LetGo { polls: u32 },
+    /// Made to fail: the analog-I2C master's gate closed after its first
+    /// poll.
+    Failed,
 }
 
 /// The record of the domain's last take-down, for the host.
@@ -1569,16 +1567,6 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 );
                 return Err(Down);
             }
-            ReceiverCommand::WarmReset(request) => {
-                let Receiving::Up { .. } = &receiving else {
-                    answer(id, service::Resetting::Refused(Refusal::Down));
-                    continue;
-                };
-                answer(id, service::Resetting::Resetting);
-                // The answer leaves the console before the reset.
-                wait_micros(20_000).await;
-                warm_reset(request.kind);
-            }
             ReceiverCommand::TakeDown(request) => {
                 let (
                     Receiving::Up {
@@ -1625,23 +1613,48 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 } = parts;
                 let wifi = cold.into_partition(walker);
                 let taken = take_down(open, request.kind, platform, cycles).await;
-                // A registration let go is made here, the guard gone.
+                // A registration let go or made to fail is made here, the
+                // guard gone.
                 let taken = match taken {
-                    Taken::Registration { polls } => {
-                        let (ended, taken, dropped) = let_go_after(
-                            crate::radio::register(timer, radio, right, memory, platform, identity),
-                            polls,
-                            || cycles.sample(),
-                        )
-                        .await;
-                        let finished = ended.is_some();
-                        // Ended by itself: its guard, if any, is let go here.
-                        let began = cycles.sample();
-                        drop(ended);
-                        Taken::Done {
-                            cycles: dropped.wrapping_add(cycles.sample().wrapping_sub(began)),
-                            polls: taken,
-                            finished,
+                    Taken::Registration(again) => {
+                        let register =
+                            crate::radio::register(timer, radio, right, memory, platform, identity);
+                        match again {
+                            Again::LetGo { polls } => {
+                                let (ended, taken, dropped) =
+                                    let_go_after(register, polls, || cycles.sample()).await;
+                                let finished = ended.is_some();
+                                // Ended by itself: its guard, if any, is let go here.
+                                let began = cycles.sample();
+                                drop(ended);
+                                Taken::Done {
+                                    cycles: dropped
+                                        .wrapping_add(cycles.sample().wrapping_sub(began)),
+                                    polls: taken,
+                                    finished,
+                                }
+                            }
+                            // The cycles of the whole registration: its
+                            // failure takes the PHY down inside it. The gate
+                            // is closed after the registration's first poll,
+                            // when its hold of the PHY's clocks has opened
+                            // it; the release in the failure's take-down
+                            // gives the field back as the hold found it.
+                            Again::Failed => {
+                                let began = cycles.sample();
+                                let (ended, polls) =
+                                    after_first_poll(register, close_analog_master_gate).await;
+                                let taken = cycles.sample().wrapping_sub(began);
+                                // A registration that did not fail: its guard
+                                // is let go here, the gate still closed.
+                                let finished = ended.is_ok();
+                                drop(ended);
+                                Taken::Done {
+                                    cycles: taken,
+                                    polls,
+                                    finished,
+                                }
+                            }
                         }
                     }
                     done @ Taken::Done { .. } => done,
@@ -1652,7 +1665,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         polls,
                         finished,
                     } => (cycles, polls, finished),
-                    Taken::Registration { polls } => (0, polls, false),
+                    Taken::Registration(_) => (0, 0, false),
                 };
                 let words = power_words(radio);
                 answer(
@@ -2018,8 +2031,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::Turn(_)
                     | ReceiverCommand::HandOver(_)
                     | ReceiverCommand::PowerWords(_)
-                    | ReceiverCommand::TakeDown(_)
-                    | ReceiverCommand::WarmReset(_) => {}
+                    | ReceiverCommand::TakeDown(_) => {}
                 }
             }
         }
@@ -2027,100 +2039,50 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
 }
 
 /// End the PHY's guard as `kind` asks, with the rest of the radio already
-/// taken down: the cycles of the guard's (or the let-go future's) drop, of
-/// the whole wake made to fail, and the polls of the measured or let-go
-/// operation.
+/// taken down: the cycles of the guard's drop, or the registration to make
+/// after it.
 async fn take_down(
     open: RfOpen<'_, '_>,
     kind: service::TakeDownKind,
     platform: &mut (),
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
 ) -> Taken {
-    use oer_chips_esp32s31_radio_phy::{close, wake};
-    let closed = match kind {
+    use oer_chips_esp32s31_radio_phy::close;
+    match kind {
         service::TakeDownKind::FromOpen => {
             let began = cycles.sample();
             drop(open);
-            return Taken::Done {
+            Taken::Done {
                 cycles: cycles.sample().wrapping_sub(began),
                 polls: 0,
                 finished: true,
-            };
+            }
         }
         service::TakeDownKind::LetGoRegistration { polls } => {
             drop(open);
-            return Taken::Registration { polls };
+            Taken::Registration(Again::LetGo { polls })
         }
-        service::TakeDownKind::FromClosed
-        | service::TakeDownKind::FailedWake
-        | service::TakeDownKind::MeasureWake
-        | service::TakeDownKind::LetGoWake { .. } => {
+        service::TakeDownKind::FailedRegistration => {
+            drop(open);
+            Taken::Registration(Again::Failed)
+        }
+        service::TakeDownKind::FromClosed => {
             match apart!(close::<_, RomShortDelay, _>(open, platform)) {
-                Ok(closed) => closed,
-                // The close's failure took the PHY down inside it.
-                Err(_) => {
-                    return Taken::Done {
-                        cycles: 0,
+                Ok(closed) => {
+                    let began = cycles.sample();
+                    drop(closed);
+                    Taken::Done {
+                        cycles: cycles.sample().wrapping_sub(began),
                         polls: 0,
-                        finished: false,
-                    };
+                        finished: true,
+                    }
                 }
-            }
-        }
-    };
-    match kind {
-        // The cycles of the whole wake: its failure takes the PHY down
-        // inside it. The gate is closed after the wake's first poll, when
-        // its hold of the PHY's clocks has opened it; the release in the
-        // failure's take-down gives the field back as the hold found it.
-        service::TakeDownKind::FailedWake => {
-            let began = cycles.sample();
-            let (woken, polls) =
-                after_first_poll(wake::<_, RomShortDelay>(closed), close_analog_master_gate).await;
-            let taken = cycles.sample().wrapping_sub(began);
-            let finished = woken.is_ok();
-            // The wake did not fail: its guard is let go here.
-            drop(woken);
-            Taken::Done {
-                cycles: taken,
-                polls,
-                finished,
-            }
-        }
-        service::TakeDownKind::MeasureWake => {
-            let (woken, polls) = crate::radio::counted(wake::<_, RomShortDelay>(closed)).await;
-            let began = cycles.sample();
-            let finished = woken.is_ok();
-            drop(woken);
-            Taken::Done {
-                cycles: cycles.sample().wrapping_sub(began),
-                polls,
-                finished,
-            }
-        }
-        service::TakeDownKind::LetGoWake { polls } => {
-            let (ended, taken, dropped) =
-                let_go_after(wake::<_, RomShortDelay>(closed), polls, || cycles.sample()).await;
-            let finished = ended.is_some();
-            // Ended by itself: its guard is let go here.
-            let began = cycles.sample();
-            drop(ended);
-            Taken::Done {
-                cycles: dropped.wrapping_add(cycles.sample().wrapping_sub(began)),
-                polls: taken,
-                finished,
-            }
-        }
-        // `FromClosed`, and the kinds answered above.
-        service::TakeDownKind::FromClosed
-        | service::TakeDownKind::FromOpen
-        | service::TakeDownKind::LetGoRegistration { .. } => {
-            let began = cycles.sample();
-            drop(closed);
-            Taken::Done {
-                cycles: cycles.sample().wrapping_sub(began),
-                polls: 0,
-                finished: true,
+                // The close's failure took the PHY down inside it.
+                Err(_) => Taken::Done {
+                    cycles: 0,
+                    polls: 0,
+                    finished: false,
+                },
             }
         }
     }
@@ -2158,22 +2120,23 @@ async fn let_go_after<F: core::future::Future>(
 }
 
 /// Close the analog-I2C master's gate (`MODEM_LPCON.CLK_CONF.CLK_I2C_MST_EN`)
-/// behind the HAL, to make a wake fail: the probe's own claim of the word.
+/// behind the HAL, to make a registration fail: the probe's own claim of
+/// the word.
 fn close_analog_master_gate() {
     #[allow(
         unsafe_code,
-        reason = "the probe closes the analog-I2C master's gate behind the HAL to make a wake fail"
+        reason = "the probe closes the analog-I2C master's gate behind the HAL to make a registration fail"
     )]
     #[allow(
         clippy::disallowed_methods,
-        reason = "the probe closes the analog-I2C master's gate behind the HAL to make a wake fail"
+        reason = "the probe closes the analog-I2C master's gate behind the HAL to make a registration fail"
     )]
-    // SAFETY: the word is the radio domain's platform clocks' too: the wake's
-    // hold of the PHY's clocks wrote it before, and the release in the
-    // failing wake's take-down writes it after. What holds is that all of
-    // it runs on this one task, in sequence: the probe writes the field
-    // between two polls of the wake, while no other code runs on the word,
-    // and lets the block go at once. The block is a volatile access at a
+    // SAFETY: the word is the radio domain's platform clocks' too: the
+    // registration's hold of the PHY's clocks wrote it before, and the
+    // release in the failing registration's take-down writes it after. What
+    // holds is that all of it runs on this one task, in sequence: the probe
+    // writes the field between two polls of the registration, while no
+    // other code runs on the word, and lets the block go at once. The block is a volatile access at a
     // fixed address with no reference to memory.
     let mut gate = unsafe {
         oer_chips_esp32s31_pac::modem_lpcon::ModemLpconChipClocks::new(
@@ -2203,22 +2166,6 @@ async fn after_first_poll<F: core::future::Future>(
             let (output, polls) = crate::radio::counted(future).await;
             (output, polls.saturating_add(1))
         }
-    }
-}
-
-/// Reset with the radio up, as `kind` asks: the fatal path's software reset
-/// (`LP_SYS.SYS_CTRL.SYS_SW_RST`), or the armed watchdog left unfed: this
-/// level's task keeps the CPU, so the feeding task below it never runs.
-fn warm_reset(kind: service::WarmResetKind) -> ! {
-    match kind {
-        service::WarmResetKind::Software => {
-            oer_chips_family_platform_runtime::fatal::reset_recording::<
-                oer_chips_esp32s31_hal::system::platform::Port,
-            >(|_, _| ())
-        }
-        service::WarmResetKind::Watchdog => loop {
-            core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
-        },
     }
 }
 

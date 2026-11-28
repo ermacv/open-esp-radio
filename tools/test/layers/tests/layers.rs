@@ -9676,13 +9676,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "clippy::disallowed_methods",
         1,
-        "the probe closes the analog-I2C master's gate behind the HAL to make a wake fail",
+        "the probe closes the analog-I2C master's gate behind the HAL to make a registration fail",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "unsafe_code",
         1,
-        "the probe closes the analog-I2C master's gate behind the HAL to make a wake fail",
+        "the probe closes the analog-I2C master's gate behind the HAL to make a registration fail",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/main.rs",

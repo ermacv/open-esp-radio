@@ -6,7 +6,7 @@ use std::path::Path;
 /// (`tasks/380`) names the PAC's part types.
 const TIMER_FACTS: &str = "hil/probes/esp32s31-timer-facts";
 /// The receive ring's probe: its one claim of the analog-I2C master's gate
-/// word, closed behind the HAL to make a wake fail, names the PAC's part
+/// word, closed behind the HAL to make a registration fail, names the PAC's part
 /// type.
 const RX_RING: &str = "hil/probes/esp32s31-rx-ring";
 const PAC: &str = "oer-chips-esp32s31-pac";

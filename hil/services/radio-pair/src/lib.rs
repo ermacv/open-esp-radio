@@ -68,8 +68,6 @@ oer_protocols_hil_protocol::messages! {
     endpoint PowerWords = "radio-pair/power-words" => SnapshotPage;
     endpoint TakeDown = "radio-pair/take-down" => TakenDown;
     topic TakenDown = "radio-pair/taken-down";
-    endpoint WarmReset = "radio-pair/warm-reset" => Resetting;
-    topic Resetting = "radio-pair/resetting";
 }
 
 /// A page of the power and clock words the receiver kept at `which`.
@@ -846,14 +844,11 @@ pub enum TakeDownKind {
     FromOpen,
     /// RF closed, then the guard let go.
     FromClosed,
-    /// RF closed, the analog-I2C master's gate closed, then a wake that
-    /// fails at its first analog write; the gate is opened again after.
-    FailedWake,
-    /// RF closed, then a wake measured to its end and its guard let go:
-    /// the wake's healthy length in polls.
-    MeasureWake,
-    /// RF closed, then a wake's future let go after `polls` polls.
-    LetGoWake { polls: u32 },
+    /// The guard let go, then a registration whose first poll holds the
+    /// PHY's clocks, after which the analog-I2C master's gate is closed:
+    /// the registration fails, and its take-down runs with the analog bus
+    /// dead.
+    FailedRegistration,
     /// The guard let go, then a registration's future let go after `polls`
     /// polls.
     LetGoRegistration { polls: u32 },
@@ -891,30 +886,6 @@ pub enum Written {
     Missed,
 }
 
-/// Reset the receiver with its radio up (the PHY registered, RF open,
-/// Wi-Fi powered): the fatal path's software reset, or the armed
-/// watchdog's expiry. The next boot's cold snapshot is the case's reading.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct WarmReset {
-    pub kind: WarmResetKind,
-}
-
-/// How a [`WarmReset`] resets.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum WarmResetKind {
-    /// `LP_SYS.SYS_CTRL.SYS_SW_RST`, through the fatal path.
-    Software,
-    /// The armed RTC watchdog left unfed until it expires.
-    Watchdog,
-}
-
-/// The answer to [`WarmReset`]: the reset comes after it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub enum Resetting {
-    Resetting,
-    Refused(Refusal),
-}
-
 oer_protocols_hil_agent::service! {
     /// The sender's requests: the radio's and its own. The cold snapshot is
     /// the radio's owner's own reading, answered at once; the rest are the
@@ -947,7 +918,6 @@ oer_protocols_hil_agent::service! {
         HandOver(HandOver) => command hand_over,
         PowerWords(PowerWords) => command power_words,
         TakeDown(TakeDown) => command take_down,
-        WarmReset(WarmReset) => command warm_reset,
     }
 }
 
