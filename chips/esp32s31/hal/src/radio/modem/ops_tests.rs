@@ -1225,7 +1225,10 @@ owner_golden!(
     |r| {
         r.enable_frontend_baseband_power();
     },
-    [(0, &[("pmu_active_ck_power", 0x001c, 0x0040000f)]), (u32::MAX, &[])]
+    [
+        (0, &[("pmu_active_ck_power", 0x001c, 0x0040000f)]),
+        (u32::MAX, &[])
+    ]
 );
 
 owner_golden!(
