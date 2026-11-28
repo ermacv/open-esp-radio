@@ -159,6 +159,21 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   memory the operation does not reach. An existing refusal of a reunion, a
   split that drops a part and a set-up without its take-down are debt to
   remove, never a precedent to repeat.
+- **A level is a guard.** A level of hardware that is set up and
+  taken down is a guard: a value that borrows its parent level
+  and the part it uses, made before the level's first write, whose
+  destructor is the level's stop. So a level is up exactly while
+  its guard exists, every way out of a scope (an error, its end, a
+  future let go) takes the levels down in the reverse of their
+  set-up, and no path of failure is written. A destructor's stop
+  has no wait: its writes and their bounded settles. An end that
+  waits or answers is an awaited call beside the destructor, which
+  then makes the last resort. What a destructor's writes observed
+  goes to the diagnostic record. A guard is never forgotten
+  (`mem::forget`). A state that alternates without nesting is a
+  state inside its level, not a guard. A level its owner must
+  remember to take down, and a record of how far a set-up came,
+  are debt to remove, never a precedent to repeat.
 - **Runtime panics.** Runtime code has zero panics; a change adds no runtime
   panic site. Compile-time panics and test assertions are allowed; a
   compile-time check is `const { if !cond { panic!("…") } }` as a const item

@@ -733,6 +733,17 @@ probe has one at each of P1 to P4).
   token or lease beyond it, an actor across tasks. A handle shared over a
   mutex is not ownership. A read-only capability without side effects may be
   `Copy`.
+- A level of hardware that is set up and taken down is a guard: a value
+  made before the level's first write, borrowing its parent level and the
+  part it uses, whose destructor is the level's stop. The level is up
+  exactly while its guard lives; leaving a scope by any way, an error, its
+  end or a future let go, takes the levels down in the reverse of their
+  set-up, so no failure path is written. The destructor's stop does not
+  wait (writes and their bounded settles); an end that waits or answers is
+  an awaited call beside it, and the destructor stays the last resort.
+  What its writes observed is a diagnostic record. A guard is never
+  forgotten, and a state that alternates inside a level is a state of
+  that level, not a guard of its own ([A level is a guard](../CLAUDE.md)).
 - A machine, a state whose operations have an order (a driver, a role,
   the PHY), is made, lives and is taken down on one task, and its order
   is types there. Its handle, proofs and views stay on that task; across
