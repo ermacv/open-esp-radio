@@ -592,12 +592,19 @@ async fn worker(
     let mut radio_memory = MaybeUninit::uninit();
     let mut phy_memory = MaybeUninit::uninit();
     let Placed {
-        radio,
-        mut phy,
+        mut radio,
+        mut right,
         rest,
-    } = place(parts, &mut radio_memory, &mut phy_memory);
+    } = place(parts, &mut radio_memory);
     let up = async {
-        let brought = apart!(bring_up(radio, &mut phy, rest, &timer, &mut platform))?;
+        let brought = apart!(bring_up(
+            &timer,
+            &mut radio,
+            &mut right,
+            &mut phy_memory,
+            rest,
+            &mut platform
+        ))?;
         // The ring's parts: the table, the walker's registers, the arena
         // and its buffers.
         let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
@@ -608,8 +615,7 @@ async fn worker(
             .try_init(MaybeUninit::uninit())
             .ok_or((phase::RING, 5))?;
         let Brought {
-            mut radio,
-            open,
+            mut open,
             register_micros,
             waits,
             mut clocked,
@@ -625,11 +631,12 @@ async fn worker(
         } = brought;
         // S4 to S10: the first reset, the cold preparation and the channel,
         // the core, the publication, the walker, the MAC's receive.
-        let reset = radio.reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
-        let (prepared, open) = apart!(prepare(
-            &mut radio,
+        let reset =
+            open.radio()
+                .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
+        let prepared = apart!(prepare(
             &mut clocked,
-            open,
+            &mut open,
             &mut walker,
             &mut sources,
             reset,
@@ -655,7 +662,6 @@ async fn worker(
         );
         let (frames, ordinary) = transmit::prepare(&sources)?;
         Ok((
-            radio,
             (open, register_micros, waits),
             access,
             clocks_on,
@@ -670,7 +676,6 @@ async fn worker(
         ))
     };
     let (
-        mut radio,
         // RF open stays held for the run.
         (mut open, register_micros, waits),
         mut access,
@@ -706,7 +711,7 @@ async fn worker(
             waits,
         },
     );
-    let up = pair::up(&mut radio, reset, &mut open, identity);
+    let up = pair::up(reset, &mut open, identity);
     // The receiver the host named, absent until its `target`.
     let mut receiver = None;
     let mut steps = Steps::Open;
@@ -897,7 +902,7 @@ async fn worker(
             }
             SenderCommand::Stop(_) => {
                 let began = EmbassyClock.now();
-                let _stopped = stop(&mut radio, &mut access, &clocks_on, ring, enabled, cycles);
+                let _stopped = stop(open.radio(), &mut access, &clocks_on, ring, enabled, cycles);
                 let micros = u32::try_from(
                     EmbassyClock
                         .now()

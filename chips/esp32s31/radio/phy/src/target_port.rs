@@ -118,9 +118,9 @@ use crate::{
 
 mod owner;
 pub use owner::{
-    ChannelFailure, CloseFailure, Registered, RegistrationFailure, TakenDown, TrackingFailure,
-    WakeFailure, close, disable_wifi_rx, enable_wifi_rx, register, select_channel, switch_channel,
-    take_down, track, wake,
+    ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
+    TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, register, select_channel,
+    switch_channel, track, wake,
 };
 mod domain;
 pub use domain::{PhyRegisterConfig, PhyRegisterFailed};

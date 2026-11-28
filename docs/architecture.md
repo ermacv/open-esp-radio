@@ -1237,20 +1237,18 @@ successor; this section describes what the build holds.
   the bound's comparison, so a late wake that finds the conversion finished
   succeeds; an unready end reads no result. No interrupt handler and no
   hardware timer of its own take part; TIMG0 is free.
-  Every operation is lent the domain and takes the view of RF its life
-  is in, a borrow of the handle of the PHY's place: the place is filled
-  once by its owner (`PhyPlace::fill`, giving the handle); a registration
-  is lent the handle alone, valid from any state (on a touched handle it
-  takes the PHY down first), and gives the first view, `RfOpen`; the close takes `RfOpen` and gives `RfClosed`,
-  the wake the reverse, and the channel and a tracking pass take `RfOpen`
-  and give it back. No view is made from a stored state. A failure gives
-  its leaf cause and no view; the owner's two calls are then the
-  take-down (`take_down`), or a registration, which takes the PHY down
-  first. The take-down is a plain function from any state with no `Result`, which
-  ends the calibrations' obligations, makes the close's edges, releases the
-  PHY's modules and empties the place; it reads one fact of the place,
-  whether the hardware was touched since the fill. The right, the place,
-  the handle and every view carry the PHY's brand.
+  The PHY is a guard: its parts (the right and the memory of its state)
+  rest in the owner's frame, and a registration borrows them with the
+  domain and the timer, makes the core (whose destructor is the take-down)
+  before its first write and gives `RfOpen`; the close takes `RfOpen` and
+  gives `RfClosed`, the wake the reverse, and the channel and a tracking
+  pass are lent `&mut RfOpen`. A transition's failure or its future let go
+  drops the core and takes the PHY down; so does the guard let go at the
+  owner's end. The take-down ends the calibrations' obligations, makes the
+  close's edges, releases TSENS, writes the registration's own fields back
+  and releases the PHY's modules; what its bounded writes did is the
+  domain's record of the last take-down. While a guard lives the domain is
+  reached through it.
   The domain is built once in the place its owner
   gives (`RadioHardware::split`) and the reunion empties that place. No
   function of the PHY's path fails to return. The channel's registers are

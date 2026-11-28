@@ -2,7 +2,7 @@
 //! written and fails with its marked error when `ui_reject` is set.
 
 #[test]
-fn an_operation_is_lent_and_a_proof_is_branded() {
+fn the_guards_hold_what_the_types_say() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(4)
@@ -18,10 +18,10 @@ fn an_operation_is_lent_and_a_proof_is_branded() {
         &[("oer-chips-esp32s31-radio-phy", "radio-health")],
         &[
             "chips/esp32s31/radio/phy/tests/chip-ui/an_operation_cannot_keep_the_registers.rs",
-            "chips/esp32s31/radio/phy/tests/chip-ui/a_proof_of_another_phy_serves_no_handle.rs",
-            "chips/esp32s31/radio/phy/tests/chip-ui/no_view_outlives_the_take_down.rs",
-            "chips/esp32s31/radio/phy/tests/chip-ui/no_view_lives_at_a_registration.rs",
-            "chips/esp32s31/radio/phy/tests/chip-ui/an_operation_but_the_registration_needs_a_view.rs",
+            "chips/esp32s31/radio/phy/tests/chip-ui/no_second_registration_while_a_guard_lives.rs",
+            "chips/esp32s31/radio/phy/tests/chip-ui/no_operation_with_a_guard_the_close_took.rs",
+            "chips/esp32s31/radio/phy/tests/chip-ui/no_reunion_while_a_guard_lives.rs",
+            "chips/esp32s31/radio/phy/tests/chip-ui/no_forged_guard.rs",
         ],
     );
 }

@@ -1,7 +1,6 @@
 use super::*;
 use crate::{PhyConfig, PhyState};
-use core::mem::MaybeUninit;
-use oer_portable_memory::Occupied;
+use oer_chips_esp32s31_hal::radio::domain::Written;
 
 fn at(micros: u64) -> Instant {
     Instant::from_micros(micros)
@@ -39,53 +38,67 @@ fn an_instant_before_the_last_pass_waits_for_the_period() {
     );
 }
 
-type Radio = oer_chips_esp32s31_hal::radio::domain::RadioDomain;
-
-/// A test's own memory for a split's domain.
-fn domain_place() -> &'static mut MaybeUninit<Radio> {
-    std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()))
+/// A guard over a test's core, counting its stops.
+fn open(stops: &core::cell::Cell<u8>) -> RfOpen<Counted<'_>> {
+    RfOpen(Core::new(Counted {
+        stops,
+        state: PhyState::new(PhyConfig::esp32s31_default()),
+    }))
 }
 
-/// The one right of a fresh split, with what the reunion takes back.
-fn split() -> (
-    Occupied<'static, Radio>,
-    oer_chips_esp32s31_hal::system::root::ProtocolPartitions,
-) {
-    oer_chips_esp32s31_hal::system::root::RadioHardware::for_host_test().split(domain_place())
+/// A transition, as `close` makes it: the core moves, nothing stops.
+fn closed(open: RfOpen<Counted<'_>>) -> RfClosed<Counted<'_>> {
+    let RfOpen(core) = open;
+    RfClosed(core)
 }
 
-/// The view a completed registration gives: a host test marks the handle
-/// touched and holds no module, the domain's MMIO being the target's.
-fn registered<'h, 's>(phy: &'h mut PhyHandle<'s, ChipPhy>) -> RfOpen<'h, 's, ChipPhy> {
-    phy.touch();
-    RfOpen::of(phy)
+/// A transition, as `wake` makes it.
+fn woken(closed: RfClosed<Counted<'_>>) -> RfOpen<Counted<'_>> {
+    let RfClosed(core) = closed;
+    RfOpen(core)
 }
 
-/// The view a completed close gives, from the open one.
-fn closed<'h, 's>(open: RfOpen<'h, 's, ChipPhy>) -> RfClosed<'h, 's, ChipPhy> {
-    RfClosed::of(open.into_handle())
+/// An operation that fails, as a close whose edge misses its bound: the
+/// core it took is dropped.
+fn failed_close(open: RfOpen<Counted<'_>>) -> Result<RfClosed<Counted<'_>>, ()> {
+    let RfOpen(_core) = open;
+    Err(())
 }
 
-/// The view a completed wake gives, from the closed one.
-fn woken<'h, 's>(closed: RfClosed<'h, 's, ChipPhy>) -> RfOpen<'h, 's, ChipPhy> {
-    RfOpen::of(closed.into_handle())
+#[test]
+fn a_guard_let_go_takes_the_phy_down_once() {
+    let stops = core::cell::Cell::new(0);
+    let guard = open(&stops);
+    assert_eq!(stops.get(), 0);
+    drop(guard);
+    assert_eq!(stops.get(), 1);
+    let closed = closed(open(&stops));
+    drop(closed);
+    assert_eq!(stops.get(), 2, "from RF closed too");
 }
 
-/// A place from a fresh split's right.
-fn place(
-    partitions: oer_chips_esp32s31_hal::system::root::ProtocolPartitions,
-    memory: &mut MaybeUninit<PhyState>,
-) -> PhyPlace<'_, ChipPhy> {
-    PhyPlace::new(partitions.phy, memory)
+#[test]
+fn a_transition_takes_nothing_down() {
+    let stops = core::cell::Cell::new(0);
+    let guard = woken(closed(woken(closed(open(&stops)))));
+    assert_eq!(stops.get(), 0);
+    drop(guard);
+    assert_eq!(stops.get(), 1);
+}
+
+#[test]
+fn a_failure_inside_an_operation_takes_the_phy_down_once() {
+    let stops = core::cell::Cell::new(0);
+    assert!(failed_close(open(&stops)).is_err());
+    assert_eq!(stops.get(), 1);
 }
 
 #[test]
 fn the_last_pass_outlives_rf_closed() {
-    let (_radio, partitions) = split();
-    let mut memory = MaybeUninit::uninit();
-    let mut phy = place(partitions, &mut memory).fill();
-    phy.parts().0.mark_tracked(at(7));
-    let closed = closed(registered(&mut phy));
+    let stops = core::cell::Cell::new(0);
+    let mut guard = open(&stops);
+    guard.0.parts().state_mut().mark_tracked(at(7));
+    let closed = closed(guard);
     assert_eq!(closed.state().tracked_at(), Some(at(7)));
     let open = woken(closed);
     assert_eq!(open.state().tracked_at(), Some(at(7)));
@@ -93,10 +106,8 @@ fn the_last_pass_outlives_rf_closed() {
 
 #[test]
 fn the_calibration_cache_is_the_live_state_s() {
-    let (_radio, partitions) = split();
-    let mut memory = MaybeUninit::uninit();
-    let mut phy = place(partitions, &mut memory).fill();
-    let open = registered(&mut phy);
+    let stops = core::cell::Cell::new(0);
+    let mut open = open(&stops);
     let identity = crate::PhyCalibrationIdentity {
         rf_cal_version: 7,
         base_mac_address: [1, 2, 3, 4, 5, 6],
@@ -105,9 +116,7 @@ fn the_calibration_cache_is_the_live_state_s() {
     let before = *open.calibration_cache(identity).snapshot();
     // A later write to the registered state is in the next capture: the
     // reading is of the state as it is, not of the registration's end.
-    let phy = open.into_handle();
-    phy.parts().0.apply_rc_calibration(45);
-    let open = RfOpen::of(phy);
+    open.0.parts().state_mut().apply_rc_calibration(45);
     let after = open.calibration_cache(identity);
     assert!(after.matches(identity));
     assert_ne!(*after.snapshot(), before);
@@ -117,72 +126,10 @@ fn the_calibration_cache_is_the_live_state_s() {
     );
 }
 
-/// A registration touches the handle; the fill's and a never registered
-/// place's do not: what the take-down reads.
-#[test]
-fn only_a_registration_touches_the_hardware() {
-    let (_radio, partitions) = split();
-    let mut memory = MaybeUninit::uninit();
-    let mut phy = place(partitions, &mut memory).fill();
-    assert_eq!(phy.hardware(), Hardware::Untouched);
-    let open = registered(&mut phy);
-    let closed = closed(open);
-    let _ = closed.state();
-    assert_eq!(phy.hardware(), Hardware::Touched);
-    let phy = phy.into_place().fill();
-    assert_eq!(phy.hardware(), Hardware::Untouched, "the next fill is new");
-}
-
-/// A registration on a touched handle first takes it down, once: the
-/// hardware's take-down, then a new state, not touched; on a handle never
-/// touched nothing is taken down.
-#[test]
-fn a_registration_on_a_touched_handle_first_takes_it_down() {
-    let (_radio, partitions) = split();
-    let mut memory = MaybeUninit::uninit();
-    let mut phy = place(partitions, &mut memory).fill();
-    let mut downs = 0;
-    let writes = phy.renew(|_right| {
-        downs += 1;
-        TakeDownWrites::NOTHING
-    });
-    assert_eq!(
-        (downs, writes),
-        (0, TakeDownWrites::NOTHING),
-        "never touched"
-    );
-    registered(&mut phy).set_calibration_threshold(crate::CalibrationThreshold::Diagnostic(0));
-    phy.parts().0.mark_tracked(at(9));
-    let missed = TakeDownWrites {
-        close_control: Written::Missed,
-        bluetooth_restore: Written::Made,
-    };
-    let writes = phy.renew(|_right| {
-        downs += 1;
-        missed
-    });
-    assert_eq!(
-        (downs, writes),
-        (1, missed),
-        "the take-down's writes are answered"
-    );
-    assert_eq!(phy.hardware(), Hardware::Untouched);
-    let open = registered(&mut phy);
-    assert_eq!(open.state().tracked_at(), None, "a new state");
-    assert_eq!(
-        open.state()
-            .temperature_tracking_debug()
-            .calibration_threshold_override(),
-        None
-    );
-}
-
 #[test]
 fn a_threshold_reaches_the_registered_state() {
-    let (_radio, partitions) = split();
-    let mut memory = MaybeUninit::uninit();
-    let mut phy = place(partitions, &mut memory).fill();
-    let mut open = registered(&mut phy);
+    let stops = core::cell::Cell::new(0);
+    let mut open = open(&stops);
     open.set_calibration_threshold(crate::CalibrationThreshold::Diagnostic(0));
     assert_eq!(
         open.state()
@@ -190,29 +137,6 @@ fn a_threshold_reaches_the_registered_state() {
             .calibration_threshold_override(),
         Some(0)
     );
-}
-
-#[test]
-fn the_right_goes_back_to_the_reunion_and_the_next_split_hands_it_out_again() {
-    let (radio, partitions) = split();
-    let oer_chips_esp32s31_hal::system::root::ProtocolPartitions {
-        wifi,
-        wifi_coex,
-        phy: right,
-    } = partitions;
-    let mut memory = MaybeUninit::uninit();
-    let phy = PhyPlace::new(right, &mut memory).fill();
-    let right = phy.into_place().into_right();
-    let hardware = oer_chips_esp32s31_hal::system::root::RadioHardware::reunite(
-        radio,
-        oer_chips_esp32s31_hal::system::root::ProtocolPartitions {
-            wifi,
-            wifi_coex,
-            phy: right,
-        },
-    );
-    let (_radio, partitions) = hardware.split(domain_place());
-    let _place = place(partitions, &mut memory);
 }
 
 /// What the slot owed, as the take-down writes it back.

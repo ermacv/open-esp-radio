@@ -26,6 +26,9 @@ pub mod power_words;
 pub mod prelude;
 
 pub(crate) mod registration;
+/// The registration's own fields, read before its first write and written
+/// back by the take-down.
+pub mod registration_fields;
 
 pub(crate) mod restore;
 

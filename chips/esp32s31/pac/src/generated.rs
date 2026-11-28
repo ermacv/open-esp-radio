@@ -147834,6 +147834,8 @@ pub mod modem_syscon {
             reason = "the variants are the model's value names"
         )]
         pub enum Bits11_13Opaque {
+            /// The register's reset image (WIFI_BB_CFG resets to 0): what the PHY's registration finds and its take-down writes back.
+            Reset = 0x0,
             Initialization = 0x1,
             RegisterUpdatesEnabled = 0x7,
         }
@@ -147855,6 +147857,7 @@ pub mod modem_syscon {
             #[inline]
             pub const fn from_bits(bits: u32) -> Option<Self> {
                 match bits {
+                    0x0 => Some(Self::Reset),
                     0x1 => Some(Self::Initialization),
                     0x7 => Some(Self::RegisterUpdatesEnabled),
                     _ => None,

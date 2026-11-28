@@ -48,6 +48,30 @@ struct SharedRadioState {
     phy: PhyRouteState,
     clocks: ModemClocks,
     phy_grant_protected: bool,
+    last_phy_take_down: Option<PhyTakeDown>,
+}
+
+/// A bounded analog write of the PHY's take-down: not needed, made, or
+/// missed its bound and recorded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Written {
+    /// Not needed from the state the take-down found.
+    NotNeeded,
+    /// Made.
+    Made,
+    /// Its bound passed: the take-down went on.
+    Missed,
+}
+
+/// What the PHY's last take-down's bounded writes did: a diagnostic record
+/// of the domain, which the take-down's destructor has nobody to return
+/// to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PhyTakeDown {
+    /// The close's write of the RF close control.
+    pub close_control: Written,
+    /// The Bluetooth TX-power control's restore.
+    pub bluetooth_restore: Written,
 }
 
 /// The right to the PHY's one state place.
@@ -115,6 +139,7 @@ impl RadioDomain {
                 phy,
                 clocks: ModemClocks::new(),
                 phy_grant_protected: false,
+                last_phy_take_down: None,
             },
         }
     }
@@ -150,6 +175,18 @@ impl RadioDomain {
             .withdraw();
         }
         phy.take_owed()
+    }
+
+    /// Record what the PHY's take-down's bounded writes did, as the last
+    /// take-down's.
+    pub fn record_phy_take_down(&mut self, _phy: &mut PhyStateRight<ChipPhy>, record: PhyTakeDown) {
+        self.state.last_phy_take_down = Some(record);
+    }
+
+    /// What the PHY's last take-down's bounded writes did; absent before
+    /// the first take-down. Writes nothing.
+    pub const fn last_phy_take_down(&self) -> Option<PhyTakeDown> {
+        self.state.last_phy_take_down
     }
 
     /// The parts, for a test of the reunion's parts.
