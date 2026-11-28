@@ -675,6 +675,13 @@ pub(crate) enum Answer {
     Turned(service::Turned),
     HandedOver(service::HandedOver),
     TakenDown(service::TakenDown),
+    Resetting(service::Resetting),
+}
+
+impl From<service::Resetting> for Answer {
+    fn from(answer: service::Resetting) -> Self {
+        Self::Resetting(answer)
+    }
 }
 
 impl From<service::TakenDown> for Answer {
@@ -772,6 +779,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Turned(answer) => frame.write(answer),
             Self::HandedOver(answer) => frame.write(answer),
             Self::TakenDown(answer) => frame.write(answer),
+            Self::Resetting(answer) => frame.write(answer),
         }
     }
 }
@@ -978,6 +986,70 @@ fn power_words(radio: &Radio) -> pair::PowerReadings {
     pair::power_words(observed, platform)
 }
 
+/// The power words after a take-down. The last release leaves the modem's
+/// register bus clock off (`tasks/474`), so the modem's words read
+/// unreadable: the probe opens the clock for one more reading by its own
+/// claim of the word, closes it again, and takes from that reading only the
+/// words the first could not read. Every other word is the first reading's,
+/// the bus clock's own among them.
+fn taken_down_words(radio: &Radio) -> pair::PowerReadings {
+    let mut words = power_words(radio);
+    if words
+        .iter()
+        .all(|reading| reading.value != service::Value::Unreadable)
+    {
+        return words;
+    }
+    let mut bus = modem_bus_clock();
+    bus.modify_modem_ctrl0(|w| {
+        w.set_reg_modem_clk_en(
+            oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn::Enabled,
+        );
+    });
+    let opened = power_words(radio);
+    bus.modify_modem_ctrl0(|w| {
+        w.set_reg_modem_clk_en(
+            oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn::Disabled,
+        );
+    });
+    for reading in words.iter_mut() {
+        if reading.value == service::Value::Unreadable
+            && let Some(found) = opened
+                .iter()
+                .find(|other| other.item == reading.item && other.index == reading.index)
+        {
+            reading.value = found.value;
+        }
+    }
+    words
+}
+
+/// The modem's register bus clock word, `HP_SYS_CLKRST.MODEM_CTRL0`, taken
+/// by the probe to read the modem's words after a take-down: a probe's
+/// means, outside every owner's contract.
+fn modem_bus_clock() -> oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio {
+    #[allow(
+        unsafe_code,
+        reason = "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest"
+    )]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest"
+    )]
+    // SAFETY: the word is the radio domain's (the modem clock accounting's
+    // power state). The probe writes the bus clock's field on this one task
+    // while no registration is alive, so no other code runs on the word;
+    // it closes the clock again at once and lets the block go. The block is
+    // a volatile access at a fixed address with no reference to memory.
+    unsafe {
+        oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio::new(
+            oer_portable_mmio::assume_owned::<
+                oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadioClaim,
+            >(),
+        )
+    }
+}
+
 /// What a power turn gives back: RF open again, the turn's times, the
 /// clocked client with its block reset, and the words read after the
 /// power-down and after the power-up and clocks.
@@ -1159,6 +1231,7 @@ fn refuse(identity: Reply<'_>, request: ReceiverCommand, refusal: Refusal) {
         ReceiverCommand::Turn(_) => answer(identity, service::Turned::Refused(refusal)),
         ReceiverCommand::HandOver(_) => answer(identity, service::HandedOver::Refused(refusal)),
         ReceiverCommand::TakeDown(_) => answer(identity, service::TakenDown::Refused(refusal)),
+        ReceiverCommand::WarmReset(_) => answer(identity, service::Resetting::Refused(refusal)),
         ReceiverCommand::PowerWords(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
@@ -1567,6 +1640,16 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 );
                 return Err(Down);
             }
+            ReceiverCommand::WarmReset(request) => {
+                let Receiving::Up { .. } = &receiving else {
+                    answer(id, service::Resetting::Refused(Refusal::Down));
+                    continue;
+                };
+                answer(id, service::Resetting::Resetting);
+                // The answer leaves the console before the reset.
+                wait_micros(20_000).await;
+                warm_reset(request.kind);
+            }
             ReceiverCommand::TakeDown(request) => {
                 let (
                     Receiving::Up {
@@ -1667,7 +1750,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     } => (cycles, polls, finished),
                     Taken::Registration(_) => (0, 0, false),
                 };
-                let words = power_words(radio);
+                let words = taken_down_words(radio);
                 answer(
                     id,
                     service::TakenDown::Down {
@@ -2031,7 +2114,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::Turn(_)
                     | ReceiverCommand::HandOver(_)
                     | ReceiverCommand::PowerWords(_)
-                    | ReceiverCommand::TakeDown(_) => {}
+                    | ReceiverCommand::TakeDown(_)
+                    | ReceiverCommand::WarmReset(_) => {}
                 }
             }
         }
@@ -2166,6 +2250,22 @@ async fn after_first_poll<F: core::future::Future>(
             let (output, polls) = crate::radio::counted(future).await;
             (output, polls.saturating_add(1))
         }
+    }
+}
+
+/// Reset with the radio up, as `kind` asks: the fatal path's software reset
+/// (`LP_SYS.SYS_CTRL.SYS_SW_RST`), or the armed watchdog left unfed: this
+/// level's task keeps the CPU, so the feeding task below it never runs.
+fn warm_reset(kind: service::WarmResetKind) -> ! {
+    match kind {
+        service::WarmResetKind::Software => {
+            oer_chips_family_platform_runtime::fatal::reset_recording::<
+                oer_chips_esp32s31_hal::system::platform::Port,
+            >(|_, _| ())
+        }
+        service::WarmResetKind::Watchdog => loop {
+            core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        },
     }
 }
 

@@ -4,13 +4,17 @@
 //! first poll) and after a registration let go at moments spread over its
 //! healthy length; each followed by the words read after it against the
 //! first take-down's (one known image), a registration again and traffic.
-//! The image is kept beside the run's first cold snapshot, a true one only
-//! after a power cycle, and the words that differ are reported. Every
-//! registration's polls and time are kept as a record.
+//! The image may differ from the run's first cold snapshot (a true one
+//! only after a power cycle) only in a named set (`tasks/474`). Then
+//! `warm-reset` (`tasks/468`, `tasks/475`): resets with the radio up, each
+//! followed to its new boot and judged by the registration after it and
+//! its traffic; the new boot's cold words against the run's first cold are
+//! a record. Every registration's polls and time are kept as a record.
 
 use oer_hil_services_radio_pair::{
-    self as service, BringUp, BroughtUp, Burst, Bursted, Expect, Expecting, PowerPoint, Record,
-    TakeDown, TakeDownKind, TakenDown, To, Window, Windowed, Written,
+    self as service, BringUp, BroughtUp, Burst, Bursted, Expect, Expecting, Item, PowerPoint,
+    Record, Resetting, TakeDown, TakeDownKind, TakenDown, To, Value, WarmReset, WarmResetKind,
+    Window, Windowed, Written,
 };
 use oer_tools_hil_harness::{Cx, Failure};
 
@@ -27,6 +31,55 @@ const MOMENTS: u32 = 10;
 const WINDOW_MS: u32 = 500;
 const FRAMES: u16 = 200;
 const LENGTH: u16 = 100;
+/// The software resets, then one by the watchdog.
+const SOFTWARE_RESETS: u32 = 3;
+
+/// The bits of a word the take-down may leave other than the run's first
+/// cold snapshot has them, `tasks/474`'s named set.
+/// SOURCE: `chips/esp32s31/registers/types/modem-syscon.toml`
+/// (`WIFI_BB_CFG.BITS_11_13_OPAQUE`, bits 13:11, the AGC update mode: the
+/// registration's configuration).
+const AGC_UPDATE_MODE: u32 = 0b111 << 11;
+/// SOURCE: `chips/esp32s31/registers/types/hp-sys-clkrst.toml`
+/// (`MODEM_CTRL0.REG_MODEM_CLK_EN`, bit 0: the modem's bus clock, off at
+/// rest).
+const MODEM_BUS_CLOCK: u32 = 1;
+/// SOURCE: `chips/esp32s31/registers/types/modem-lpcon.toml`
+/// (`CLK_CONF.CLK_I2C_MST_EN`, bit 2: the analog-I2C master's gate, closed
+/// at rest).
+const I2C_MASTER_GATE: u32 = 1 << 2;
+
+/// The image's words that differ from the run's first cold snapshot
+/// outside the named set: `PMU.ANA_PERI_PWR_CTRL` zero, the AGC update
+/// mode's bits of `WIFI_BB_CFG`, and kind 2 off (the modem's bus clock, the
+/// analog-I2C master's gate). Each with the cold reading.
+fn unexpected(image: &[service::Reading], cold: &[service::Reading]) -> Vec<String> {
+    image
+        .iter()
+        .filter_map(|reading| {
+            let other = cold
+                .iter()
+                .find(|other| other.item == reading.item && other.index == reading.index)?;
+            if other.value == reading.value {
+                return None;
+            }
+            let allowed = match (reading.item, reading.value, other.value) {
+                (Item::PmuAnaPeriPwrCtrl, Value::Word(0), _) => true,
+                (Item::ModemSysconWifiBbCfg, Value::Word(now), Value::Word(cold)) => {
+                    (now ^ cold) & !AGC_UPDATE_MODE == 0
+                }
+                (Item::HpSysClkrstModemCtrl0, Value::Word(now), Value::Word(cold)) => {
+                    (now ^ cold) & !MODEM_BUS_CLOCK == 0 && now & MODEM_BUS_CLOCK == 0
+                }
+                (Item::ModemLpconClkConf, Value::Word(now), Value::Word(cold)) => {
+                    (now ^ cold) & !I2C_MASTER_GATE == 0 && now & I2C_MASTER_GATE == 0
+                }
+                _ => false,
+            };
+            (!allowed).then(|| format!("{reading:?} against cold {other:?}"))
+        })
+        .collect()
+}
 
 /// The `moment`-th of [`MOMENTS`] polls spread over an operation of
 /// `polls` polls: from its first poll to its last but one.
@@ -224,16 +277,28 @@ pub(crate) fn take_down(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     keep(cx, RECEIVER, "take-down", &book.samples);
     keep(cx, RECEIVER, "take-down-image", &book.image);
-    // The image beside the run's first cold snapshot: a record.
-    let first_cold = FIRST_COLD
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    let against = match (&book.image, &first_cold) {
-        (Some(image), Some(cold)) => serde_json::json!(differ(image, cold)),
-        _ => serde_json::json!("no image or no first cold snapshot"),
-    };
-    keep(cx, RECEIVER, "take-down-image-against-first-cold", &against);
+    // The image against the run's first cold snapshot: only the named set
+    // may differ.
+    match (&book.image, first_cold()) {
+        (Some(image), Some(cold)) => {
+            keep(
+                cx,
+                RECEIVER,
+                "take-down-image-against-first-cold",
+                &differ(image, &cold),
+            );
+            let outside = unexpected(image, &cold);
+            if !outside.is_empty() {
+                book.failed.push(format!(
+                    "the image differs from the first cold outside the named set: {}",
+                    outside.join(", ")
+                ));
+            }
+        }
+        _ => book
+            .failed
+            .push("no image or no first cold snapshot".to_owned()),
+    }
     if let Err(reason) = first {
         book.failed.push(format!("the first traffic: {reason}"));
     }
@@ -280,6 +345,76 @@ impl Book {
         }
         self.samples.push(sample);
         Ok(())
+    }
+}
+
+/// The run's first cold snapshot of the receiver, kept by `cold-snapshots`.
+fn first_cold() -> Option<Vec<service::Reading>> {
+    FIRST_COLD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+/// A reset with the radio up as `kind` asks, the new boot followed; its
+/// cold words against the run's first cold (a record) and a registration
+/// again with traffic (the verdict).
+fn reset_once(
+    cx: &mut Cx<'_>,
+    kind: WarmResetKind,
+    cold: Option<&[service::Reading]>,
+    sender: [u8; 6],
+) -> Result<(serde_json::Value, Result<(), String>), Failure> {
+    let receiver = cx.device(RECEIVER)?;
+    match receiver.call(WarmReset { kind }, STEP)? {
+        Resetting::Resetting => {}
+        other => {
+            return Ok((
+                serde_json::json!({ "kind": kind, "answer": other }),
+                Err(format!("{kind:?}: {other:?}")),
+            ));
+        }
+    }
+    receiver.follow_restart()?;
+    let warm = snapshot(cx, RECEIVER, Snapshot::Cold)?;
+    let differs = cold.map(|cold| differ(&warm, cold));
+    let next = again(cx, sender)?;
+    let sample = serde_json::json!({
+        "kind": kind,
+        "differ": differs,
+        "next": next,
+    });
+    Ok((
+        sample,
+        next.map(|_| ())
+            .map_err(|reason| format!("{kind:?}: next: {reason}")),
+    ))
+}
+
+/// `warm-reset`: three software resets and one by the watchdog with the
+/// radio up, each judged by the registration after it and its traffic.
+pub(crate) fn warm_reset(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let (receiver, first) = fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    keep(cx, RECEIVER, "warm-reset-first-registration", &first);
+    let cold = first_cold();
+    let (mut samples, mut failed) = (Vec::new(), Vec::new());
+    let kinds = (0..SOFTWARE_RESETS)
+        .map(|_| WarmResetKind::Software)
+        .chain([WarmResetKind::Watchdog]);
+    for kind in kinds {
+        let (sample, verdict) = reset_once(cx, kind, cold.as_deref(), sender)?;
+        samples.push(sample);
+        if let Err(reason) = verdict {
+            failed.push(reason);
+        }
+    }
+    keep(cx, RECEIVER, "warm-reset", &samples);
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
     }
 }
 
@@ -350,6 +485,54 @@ mod tests {
     fn a_take_down_not_answered_down_fails() {
         let refused = TakenDown::Refused(service::Refusal::Down);
         assert!(judged(TakeDownKind::FromOpen, &refused, 0).is_err());
+    }
+
+    fn word(item: Item, value: u32) -> service::Reading {
+        service::Reading {
+            item,
+            index: 0,
+            value: Value::Word(value),
+        }
+    }
+
+    #[test]
+    fn the_image_may_differ_from_the_first_cold_only_in_the_named_set() {
+        let cold = [
+            word(Item::PmuAnaPeriPwrCtrl, 0xc000_0000),
+            word(Item::ModemSysconWifiBbCfg, 0),
+            word(Item::HpSysClkrstModemCtrl0, 1),
+            word(Item::ModemLpconClkConf, 4),
+            word(Item::PmuRfPwc, 0),
+        ];
+        let image = [
+            word(Item::PmuAnaPeriPwrCtrl, 0),
+            word(Item::ModemSysconWifiBbCfg, 0x3800),
+            word(Item::HpSysClkrstModemCtrl0, 0),
+            word(Item::ModemLpconClkConf, 0),
+            word(Item::PmuRfPwc, 0),
+        ];
+        assert!(unexpected(&image, &cold).is_empty());
+        // Another bit of WIFI_BB_CFG, the bus clock left on, a power word.
+        for outside in [
+            word(Item::ModemSysconWifiBbCfg, 0x1000_3800),
+            word(Item::HpSysClkrstModemCtrl0, 3),
+            word(Item::ModemLpconClkConf, 6),
+            word(Item::PmuRfPwc, 0xffff_0000),
+            word(Item::PmuAnaPeriPwrCtrl, 0x8000_0000),
+        ] {
+            let mut changed = image;
+            if let Some(slot) = changed
+                .iter_mut()
+                .find(|reading| reading.item == outside.item)
+            {
+                *slot = outside;
+            }
+            assert_eq!(unexpected(&changed, &cold).len(), 1, "{outside:?}");
+        }
+        // An unreadable word differs.
+        let mut unreadable = image;
+        unreadable[1].value = Value::Unreadable;
+        assert_eq!(unexpected(&unreadable, &cold).len(), 1);
     }
 
     #[test]
