@@ -316,10 +316,12 @@ to the holder of the PHY's right: `RadioDomain::phy_hardware` gives
 `PhyHardware` (the register partition and its route state) and `phy_loan`
 gives `PhyLoan` (the same with the grant-protect request). The PHY's
 take-down ends what such loans left: `end_phy_obligations` withdraws the
-grant-protect request and writes back every calibration's restore
-obligation, and answers the Bluetooth TX-power control's analog restore
-for the caller's bounded writes (`abandon_bluetooth_restore` after a miss).
-The right comes back for the reunion only through that take-down. A channel operation takes the client's
+grant-protect request and answers what the restore slot owed (`Owed`, with
+the saved fields), holding none after it; the take-down writes it back
+through the HAL's atoms (`baseband::write_back_*`,
+`rx_dco::write_back_control`, the Bluetooth control's analog registers).
+TSENS's release is total: held, released; not held, nothing. The right
+comes back for the reunion only through that take-down. A channel operation takes the client's
 `channel_hal`, a borrow of the domain and the MAC. Letting a loan go gives
 nothing back, because nothing left the domain.
 

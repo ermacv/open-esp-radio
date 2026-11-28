@@ -25,9 +25,6 @@ pub const SAR_I2C_RESET_SETTLE: oer_portable_settle::SettleLimit =
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TemperaturePowerError {
     AlreadyAcquired,
-    NotAcquired,
-    /// A calibration must restore its fields before the resource is released.
-    RestorePending,
 }
 
 /// Whether an acquisition first configures the cold readout path.
@@ -112,20 +109,13 @@ impl Restore {
         Ok(())
     }
 
-    fn release_with(
-        &mut self,
-        port: &mut impl TemperaturePort,
-    ) -> Result<(), TemperaturePowerError> {
-        match self {
-            Self::TemperatureIdle => return Err(TemperaturePowerError::NotAcquired),
-            Self::Empty => {}
-            _ => return Err(TemperaturePowerError::RestorePending),
+    fn release_with(&mut self, port: &mut impl TemperaturePort) {
+        if let Self::Empty = self {
+            port.sensor_power(PowerUp::Disabled);
+            port.sensor_clock(LpTsensClkEn::Disabled);
+            port.power_off_sar();
+            *self = Self::TemperatureIdle;
         }
-        port.sensor_power(PowerUp::Disabled);
-        port.sensor_clock(LpTsensClkEn::Disabled);
-        port.power_off_sar();
-        *self = Self::TemperatureIdle;
-        Ok(())
     }
 }
 
@@ -152,10 +142,12 @@ pub fn acquire(
         .acquire_with(phy, settle_reset, Acquisition::Warm)
 }
 
-/// Last release after RF close: disable TSENS, its clock, then SAR-I2C power.
-pub fn release(registers: &mut impl SharedPhyAccess) -> Result<(), TemperaturePowerError> {
+/// Last release after RF close, and the PHY's take-down's step: where
+/// TSENS is held with no calibration's obligation, disable it, its clock,
+/// then SAR-I2C power; otherwise nothing.
+pub fn release(registers: &mut impl SharedPhyAccess) {
     let (phy, state) = phy_parts_mut(registers);
-    state.resources_mut().release_with(phy)
+    state.resources_mut().release_with(phy);
 }
 
 /// Sample one unsigned sensor code.

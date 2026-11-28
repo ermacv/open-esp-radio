@@ -13,6 +13,29 @@ pub mod ops;
 
 pub use ops::{TxDcPwdetFields, TxIqToneControlFields};
 
+/// Write back the TX-DC PWDET fields a calibration saved: the PHY's
+/// take-down's atom for what the restore slot owed.
+#[cfg(target_arch = "riscv32")]
+pub fn write_back_txdc_power_detector(
+    registers: &mut impl SharedPhyAccess,
+    fields: TxDcPwdetFields,
+) {
+    ops::restore_txdc_power_detector(
+        &mut phy_blocks_mut(registers).phy_baseband_config_oracle,
+        fields,
+    );
+}
+
+/// Write back the TX-IQ tone-control image a calibration saved: the PHY's
+/// take-down's atom for what the restore slot owed.
+#[cfg(target_arch = "riscv32")]
+pub fn write_back_txiq_tone_control(
+    registers: &mut impl SharedPhyAccess,
+    fields: TxIqToneControlFields,
+) {
+    fields.restore(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
+}
+
 /// Enable the two IQ-correction modes selected by PHY initialization.
 ///
 /// Complete rev0 ROM `phy_iq_corr_enable` at `0x2f82_7d8c`, size `0x24`,

@@ -9,13 +9,13 @@
 //! made for that end too, and a stand run checks it, but no product path
 //! lets an operation on hardware go.
 
-use oer_chips_esp32s31_hal::radio::domain::{AnalogRestore, RadioDomain};
+use oer_chips_esp32s31_hal::radio::domain::{Owed, RadioDomain};
 use oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal;
 use oer_chips_esp32s31_hal::radio::phy::temperature::TemperaturePowerError;
 
 use super::domain::{PhyRegisterFailed, register_state};
 use super::*;
-use crate::owner::{ChipPhy, Hardware, PhyHandle, PhyPlace, RfClosed, RfCold, RfOpen};
+use crate::owner::{ChipPhy, Hardware, PhyHandle, PhyPlace, RfClosed, RfCold, RfOpen, Written};
 
 /// A completed registration: the view that RF is open, and what the
 /// registration produced.
@@ -150,11 +150,10 @@ pub async fn close<'h, 's, P, D: PhyShortDelay>(
         .await;
         match observed {
             Ok(()) => radio_lifecycle::execute_rf_close_with_hal::<D, _>(timer, &mut registers)
-                .and_then(|()| {
+                .map(|()| {
                     // SOURCE: linked IDF override releases TSENS and the last
                     // peripheral SAR-I2C reference after phy_close_rf.
-                    oer_chips_esp32s31_hal::radio::phy::temperature::release(&mut registers)
-                        .map_err(|_| PhyTargetPortError::HardwareInvariant)
+                    oer_chips_esp32s31_hal::radio::phy::temperature::release(&mut registers);
                 }),
             Err(
                 PhyRfCloseTemperatureFailure::Recoverable(error)
@@ -315,18 +314,6 @@ pub fn disable_wifi_rx(radio: &mut RadioDomain, _open: &RfOpen<'_, '_, ChipPhy>)
     radio.disable_wifi_rx();
 }
 
-/// A bounded analog write of the take-down: made, or missed its bound and
-/// recorded.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Written {
-    /// Not needed from the state the take-down found.
-    NotNeeded,
-    /// Made.
-    Made,
-    /// Its bound passed: the take-down went on.
-    Missed,
-}
-
 /// What the take-down's bounded analog writes did: its diagnostic beside
 /// the emptied place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -335,20 +322,6 @@ pub struct TakeDownWrites {
     pub close_control: Written,
     /// The Bluetooth TX-power control's restore.
     pub bluetooth_restore: Written,
-    /// TSENS and the SAR-I2C reference.
-    pub temperature: Temperature,
-}
-
-/// What the take-down's release of TSENS found.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Temperature {
-    /// Held, and released.
-    Released,
-    /// Not held: a close had released it.
-    NotHeld,
-    /// The HAL refused the release: its state is not one the take-down's
-    /// earlier steps leave (an obligation still pending), recorded.
-    Refused,
 }
 
 /// The emptied place, with what the take-down's analog writes did.
@@ -366,14 +339,14 @@ pub struct TakenDown<'s> {
 /// cannot refuse, and an analog write that misses its bound is recorded and
 /// the rest goes on. After it the PHY is as the fill found it.
 ///
-/// From a place never touched it writes nothing. Otherwise, in order:
+/// From a place never touched it writes nothing. Otherwise, in the reverse
+/// of the set-up's order:
 ///
 /// 1. the PHY's module is held (a no-op where an operation left it held),
 ///    so the PHY's registers are clocked for the writes;
-/// 2. every calibration's restore obligation is written back, the
-///    Bluetooth TX-power control's by its analog writes, and the
-///    grant-protect request is withdrawn, so the close's edges run over
-///    restored fields;
+/// 2. the grant-protect request is withdrawn and what the restore slot
+///    owed is written back, through the HAL's atoms and, for the Bluetooth
+///    TX-power control, its analog registers;
 /// 3. the close's edges (`phy_close_rf`), each of them;
 /// 4. TSENS and the SAR-I2C reference are released where they are held;
 /// 5. the calibration's and the PHY's modules are released;
@@ -387,54 +360,27 @@ pub fn take_down<'s, D: PhyShortDelay>(
         Hardware::Untouched => TakeDownWrites {
             close_control: Written::NotNeeded,
             bluetooth_restore: Written::NotNeeded,
-            temperature: Temperature::NotHeld,
         },
         Hardware::Touched => {
             let right = phy.right_mut();
             radio.enable_phy_clocks(right);
-            let bluetooth_restore = match radio.end_phy_obligations(right) {
-                AnalogRestore::None => Written::NotNeeded,
-                AnalogRestore::Bluetooth => {
-                    let written = restore_bluetooth_control(timer, &mut radio.phy_hardware(right));
-                    if let Written::Missed = written {
-                        radio.abandon_bluetooth_restore(right);
-                    }
-                    written
-                }
-            };
-            let (close_control, temperature) = {
-                let mut registers = radio.phy_hardware(right);
-                let mut close_control = Written::Made;
-                for operation in crate::lifecycle::PHY_RF_CLOSE_OPERATIONS {
-                    if radio_lifecycle::execute_rf_close_step::<D, _>(
-                        timer,
-                        &mut registers,
-                        operation,
-                    )
+            let owed = radio.end_phy_obligations(right);
+            let mut registers = radio.phy_hardware(right);
+            let bluetooth_restore = write_back(timer, &mut registers, owed);
+            let mut close_control = Written::Made;
+            for operation in crate::lifecycle::PHY_RF_CLOSE_OPERATIONS {
+                if radio_lifecycle::execute_rf_close_step::<D, _>(timer, &mut registers, operation)
                     .is_err()
-                    {
-                        close_control = Written::Missed;
-                    }
+                {
+                    close_control = Written::Missed;
                 }
-                let temperature = match oer_chips_esp32s31_hal::radio::phy::temperature::release(
-                    &mut registers,
-                ) {
-                    Ok(()) => Temperature::Released,
-                    // A close released it already: nothing is held.
-                    Err(TemperaturePowerError::NotAcquired) => Temperature::NotHeld,
-                    Err(
-                        TemperaturePowerError::AlreadyAcquired
-                        | TemperaturePowerError::RestorePending,
-                    ) => Temperature::Refused,
-                };
-                (close_control, temperature)
-            };
+            }
+            oer_chips_esp32s31_hal::radio::phy::temperature::release(&mut registers);
             radio.release_calibration_clocks(right);
             radio.release_phy_clocks(right);
             TakeDownWrites {
                 close_control,
                 bluetooth_restore,
-                temperature,
             }
         }
     };
@@ -444,51 +390,56 @@ pub fn take_down<'s, D: PhyShortDelay>(
     }
 }
 
-/// The Bluetooth TX-power control's restore: its `Restore` transaction,
-/// each command's start and completion within the direct edge's bound.
-fn restore_bluetooth_control(
-    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter),
-    registers: &mut impl SharedPhyAccess,
-) -> Written {
-    use crate::calibration::bluetooth::{PhyBluetoothI2cAction, PhyBluetoothI2cBinding};
-    use crate::calibration::cold::{PhyColdI2cError, PhyColdI2cObservation};
-    let mut binding = PhyBluetoothI2cBinding::new(
-        oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation::Restore,
-    );
-    // Four registers, each read or written once with a start and an edge.
-    for _ in 0..BLUETOOTH_RESTORE_EDGES {
-        let advanced = match binding.action() {
-            PhyBluetoothI2cAction::Complete => return Written::Made,
-            PhyBluetoothI2cAction::StartCommand => {
-                crate::executor::wait::poll::bounded(timer, || {
-                    match binding.start_target(registers) {
-                        Ok(()) => Ok(true),
-                        Err(PhyColdI2cError::BusyAtStart) => Ok(false),
-                        Err(error) => Err(error),
-                    }
-                })
-            }
-            PhyBluetoothI2cAction::AwaitCompletionEdge => {
-                crate::executor::wait::poll::bounded(timer, || {
-                    binding
-                        .observe_target_edge(registers)
-                        .map(|observed| matches!(observed, PhyColdI2cObservation::EdgeConsumed))
-                })
-            }
-        };
-        if !matches!(advanced, Ok(true)) {
-            return Written::Missed;
-        }
+/// The HAL's atoms for what the restore slot owed.
+struct HalWriteBack<'a, T: ?Sized, R> {
+    timer: &'a T,
+    registers: &'a mut R,
+}
+
+impl<T, R> crate::owner::WriteBackPort for HalWriteBack<'_, T, R>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized,
+    R: SharedPhyAccess,
+{
+    type Error = PhyTargetPortError;
+    fn txdc(&mut self, fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxDcPwdetFields) {
+        oer_chips_esp32s31_hal::radio::phy::baseband::write_back_txdc_power_detector(
+            self.registers,
+            fields,
+        );
     }
-    match binding.action() {
-        PhyBluetoothI2cAction::Complete => Written::Made,
-        PhyBluetoothI2cAction::StartCommand | PhyBluetoothI2cAction::AwaitCompletionEdge => {
-            Written::Missed
-        }
+    fn txiq(
+        &mut self,
+        fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxIqToneControlFields,
+    ) {
+        oer_chips_esp32s31_hal::radio::phy::baseband::write_back_txiq_tone_control(
+            self.registers,
+            fields,
+        );
+    }
+    fn rx_dco(&mut self, field: oer_chips_esp32s31_hal::radio::phy::rx_dco::RxDcoControlField) {
+        oer_chips_esp32s31_hal::radio::phy::rx_dco::write_back_control(self.registers, field);
+    }
+    fn read(
+        &mut self,
+        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
+    ) -> Result<u8, PhyTargetPortError> {
+        read_i2c_direct(self.timer, self.registers, register.address())
+    }
+    fn write(
+        &mut self,
+        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
+        value: u8,
+    ) -> Result<(), PhyTargetPortError> {
+        write_i2c_direct(self.timer, self.registers, register.address(), value)
     }
 }
 
-/// The most actions of the Bluetooth TX-power control's restore: six
-/// commands (two reads and four writes of its four registers), each a start
-/// and an edge.
-const BLUETOOTH_RESTORE_EDGES: u8 = 12;
+/// Write back what the restore slot owed through the HAL's atoms.
+fn write_back(
+    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter),
+    registers: &mut impl SharedPhyAccess,
+    owed: Owed,
+) -> Written {
+    crate::owner::write_back(&mut HalWriteBack { timer, registers }, owed)
+}

@@ -115,7 +115,7 @@ fn rx_dco_restore_slot_is_a_bounded_lifo_and_excludes_other_calibrations() {
     let restored = RefCell::new(Vec::new());
     slot.restore_rx_dco_with(|field| restored.borrow_mut().push(field))
         .unwrap();
-    assert!(slot.rx_dco_pending());
+    assert!(matches!(slot.restore, super::Restore::RxDcoControlOne(_)));
     slot.restore_rx_dco_with(|field| restored.borrow_mut().push(field))
         .unwrap();
     assert_eq!(
@@ -125,7 +125,7 @@ fn rx_dco_restore_slot_is_a_bounded_lifo_and_excludes_other_calibrations() {
             RxDcoControlField::for_host_test(1)
         ]
     );
-    assert!(!slot.rx_dco_pending());
+    assert!(matches!(slot.restore, super::Restore::Empty));
 
     let rejected = slot.restore_rx_dco_with(|_| panic!("empty stack must not write the register"));
     assert_eq!(rejected, Err(RxDcoControlRestoreError::RestoreNotPending));
@@ -150,4 +150,47 @@ fn bluetooth_tx_power_restore_owns_the_slot_until_finished() {
     slot.finish_bluetooth_tx_power_control_restore().unwrap();
     assert!(!slot.bluetooth_tx_power_control_pending());
     assert!(slot.finish_bluetooth_tx_power_control_restore().is_err());
+}
+
+/// Each pending obligation is answered with its saved fields, newest RX-DCO
+/// capture first; the slot then holds none and keeps TSENS's acquisition.
+#[test]
+fn the_slot_answers_what_is_owed_once_and_keeps_tsens() {
+    use super::{Owed, Restore};
+    let low = 7;
+    let high = crate::radio::phy::i2c::UNCAPTURED_HIGH;
+    let first = RxDcoControlField::for_host_test(1);
+    let second = RxDcoControlField::for_host_test(2);
+    let cases = [
+        (
+            Restore::TxDcPwdet(TxDcPwdetFields::default()),
+            Owed::TxDcPwdet(TxDcPwdetFields::default()),
+        ),
+        (
+            Restore::TxIqToneControl(TxIqToneControlFields::default()),
+            Owed::TxIqToneControl(TxIqToneControlFields::default()),
+        ),
+        (
+            Restore::RxDcoControlOne(first),
+            Owed::RxDcoControl(first, None),
+        ),
+        (
+            Restore::RxDcoControlTwo(first, second),
+            Owed::RxDcoControl(second, Some(first)),
+        ),
+        (
+            Restore::BluetoothTxPowerControl { low, high },
+            Owed::BluetoothTxPowerControl { low, high },
+        ),
+    ];
+    for (pending, owed) in cases {
+        let mut slot = PhyRouteState::for_host_test();
+        slot.restore = pending;
+        assert_eq!(slot.take_owed(), owed);
+        assert_eq!(slot.restore, Restore::Empty);
+        assert_eq!(slot.take_owed(), Owed::Nothing);
+    }
+    let mut idle = PhyRouteState::for_host_test();
+    assert_eq!(idle.take_owed(), Owed::Nothing);
+    assert_eq!(idle.restore, Restore::TemperatureIdle, "TSENS as it was");
 }

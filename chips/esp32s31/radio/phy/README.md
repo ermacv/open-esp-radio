@@ -189,10 +189,12 @@ RF open or closed. It takes the handle by value, so no view of it can be
 alive (`tests/chip-ui`), and it cannot refuse. What it reads of the
 handle's place is one fact, whether the hardware was touched since the
 fill (a registration began); from a place never touched it writes
-nothing. Otherwise it holds `PHY` (so the registers are clocked), writes
-back every calibration's restore obligation (the Bluetooth TX-power
-control's by its analog writes) and withdraws the grant-protect request
-(`RadioDomain::end_phy_obligations`), makes each edge of `phy_close_rf`,
+nothing. Otherwise, in the reverse of the set-up's order, it holds `PHY`
+(so the registers are clocked), withdraws the grant-protect request and
+asks the restore slot what it owed (`RadioDomain::end_phy_obligations`),
+writes that back through the HAL's atoms in one `match` (the newest
+RX-DCO capture first, the Bluetooth TX-power control's four analog
+registers by bounded direct writes), makes each edge of `phy_close_rf`,
 releases TSENS where it is held, releases `PHY_CALIBRATION` and `PHY`, and
 empties the place. An analog write that misses its bound is recorded in
 its answer (`TakeDownWrites`) and the rest goes on. A filled place not

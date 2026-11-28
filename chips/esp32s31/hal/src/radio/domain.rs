@@ -36,7 +36,7 @@ pub use crate::radio::coex::participation::{CoexAbsent, Coexisting};
 use crate::radio::coex::{CoexEventId, CoexPti, CoexPtiTable};
 #[cfg(test)]
 use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
-pub use crate::radio::phy::restore::AnalogRestore;
+pub use crate::radio::phy::restore::Owed;
 use crate::{radio::phy::restore::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
 mod lent;
@@ -128,12 +128,11 @@ impl RadioDomain {
     }
 
     /// End the PHY's obligations, its take-down's part in this domain: the
-    /// grant-protect request is withdrawn where it is programmed, and every
-    /// calibration's restore that register writes make is written back.
-    /// What is left is the Bluetooth TX-power control's analog-I2C restore,
-    /// for the caller's bounded writes ([`AnalogRestore::Bluetooth`]). No
-    /// wait and no refusal.
-    pub fn end_phy_obligations(&mut self, _phy: &mut PhyStateRight<ChipPhy>) -> AnalogRestore {
+    /// grant-protect request is withdrawn where it is programmed, and the
+    /// restore slot answers what must be restored, with the saved fields,
+    /// and holds none after it. The caller writes it back. No wait and no
+    /// refusal.
+    pub fn end_phy_obligations(&mut self, _phy: &mut PhyStateRight<ChipPhy>) -> Owed {
         let SharedRadioState {
             registers,
             phy,
@@ -150,13 +149,7 @@ impl RadioDomain {
             )
             .withdraw();
         }
-        phy.end_register_restores(registers.radio_phy_mut())
-    }
-
-    /// End the Bluetooth TX-power control's restore after its analog-I2C
-    /// writes missed their bound: the take-down recorded the miss.
-    pub fn abandon_bluetooth_restore(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
-        self.state.phy.abandon_bluetooth_restore();
+        phy.take_owed()
     }
 
     /// The parts, for a test of the reunion's parts.

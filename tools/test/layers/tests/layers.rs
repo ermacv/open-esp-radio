@@ -4732,8 +4732,8 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/tx_storage.rs", 556, WIFI_DMA),
     ("radio/phy/i2c.rs", 706, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 574, PHY_DRIVER),
-    ("radio/phy/restore.rs", 371, PHY_DRIVER),
-    ("radio/phy/temperature.rs", 167, PHY_DRIVER),
+    ("radio/phy/restore.rs", 367, PHY_DRIVER),
+    ("radio/phy/temperature.rs", 159, PHY_DRIVER),
     ("radio/phy/temperature/", 79, PHY_DRIVER),
 ];
 

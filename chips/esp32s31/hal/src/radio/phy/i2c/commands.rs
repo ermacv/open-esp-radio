@@ -499,7 +499,7 @@ pub enum BluetoothTxPowerControlRegister {
 }
 
 impl BluetoothTxPowerControlRegister {
-    pub(crate) const fn address(self) -> Address {
+    pub const fn address(self) -> Address {
         match self {
             Self::Low0 => analog_i2c::bbtop::byte_1c_opaque::ADDRESS,
             Self::Low1 => analog_i2c::bbtop::byte_1d_opaque::ADDRESS,

@@ -285,6 +285,94 @@ impl<'s> RfOpen<'_, 's, ChipPhy> {
     }
 }
 
+/// A bounded analog write of the take-down: made, or missed its bound and
+/// recorded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Written {
+    /// Not needed from the state the take-down found.
+    NotNeeded,
+    /// Made.
+    Made,
+    /// Its bound passed: the take-down went on.
+    Missed,
+}
+
+/// The writes that give back what the restore slot owed: the HAL's atoms
+/// on the target, a record in a test.
+#[cfg(any(target_arch = "riscv32", test))]
+pub(crate) trait WriteBackPort {
+    type Error;
+    fn txdc(&mut self, fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxDcPwdetFields);
+    fn txiq(&mut self, fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxIqToneControlFields);
+    fn rx_dco(&mut self, field: oer_chips_esp32s31_hal::radio::phy::rx_dco::RxDcoControlField);
+    fn read(
+        &mut self,
+        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
+    ) -> Result<u8, Self::Error>;
+    fn write(
+        &mut self,
+        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
+        value: u8,
+    ) -> Result<(), Self::Error>;
+}
+
+/// Write back what the restore slot owed (the take-down's step after it
+/// asked): register fields as they were saved, the newest RX-DCO capture
+/// first; the Bluetooth TX-power control's low byte to both low registers
+/// and its high field into each high register as it reads, every register
+/// attempted (one whose read missed has no byte to merge and is not
+/// written). The answer is the analog writes' outcome.
+#[cfg(any(target_arch = "riscv32", test))]
+pub(crate) fn write_back(
+    port: &mut impl WriteBackPort,
+    owed: oer_chips_esp32s31_hal::radio::domain::Owed,
+) -> Written {
+    use oer_chips_esp32s31_hal::radio::domain::Owed;
+    use oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister as Register;
+    match owed {
+        Owed::Nothing => Written::NotNeeded,
+        Owed::TxDcPwdet(fields) => {
+            port.txdc(fields);
+            Written::NotNeeded
+        }
+        Owed::TxIqToneControl(fields) => {
+            port.txiq(fields);
+            Written::NotNeeded
+        }
+        Owed::RxDcoControl(newest, older) => {
+            port.rx_dco(newest);
+            if let Some(older) = older {
+                port.rx_dco(older);
+            }
+            Written::NotNeeded
+        }
+        Owed::BluetoothTxPowerControl { low, high } => {
+            let written = [
+                port.write(Register::Low0, low),
+                port.write(Register::Low1, low),
+                high_into(port, Register::High0, high),
+                high_into(port, Register::High1, high),
+            ];
+            if written.iter().all(Result::is_ok) {
+                Written::Made
+            } else {
+                Written::Missed
+            }
+        }
+    }
+}
+
+/// Write `high` into `register`'s field, keeping its other lanes as read.
+#[cfg(any(target_arch = "riscv32", test))]
+fn high_into<P: WriteBackPort>(
+    port: &mut P,
+    register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
+    high: oer_chips_esp32s31_hal::radio::phy::i2c::Placed,
+) -> Result<(), P::Error> {
+    let byte = port.read(register)?;
+    port.write(register, high.apply(byte))
+}
+
 /// The period of Wi-Fi's tracking.
 ///
 /// SOURCE: ESP-IDF `components/esp_phy/src/phy_common.c` (the pinned
