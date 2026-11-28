@@ -94,26 +94,6 @@ golden!(
 );
 
 golden!(
-    enable_phy_calibration_clocks,
-    ModemSysconClockReset,
-    modem_syscon,
-    |b| {
-        ops::enable_phy_calibration_clocks(&mut b);
-    },
-    [(0, &[(0x0014, 0x003be5ff)]), (u32::MAX, &[])]
-);
-
-golden!(
-    select_phy_i2c_160mhz_source,
-    ModemSysconClockReset,
-    modem_syscon,
-    |b| {
-        ops::select_phy_i2c_160mhz_source(&mut b);
-    },
-    [(0, &[(0x0004, 0x00001000)]), (u32::MAX, &[])]
-);
-
-golden!(
     restore_phy_i2c_160mhz_source_default,
     ModemSysconClockReset,
     modem_syscon,
@@ -421,7 +401,7 @@ golden!(
     ModemSysconClockReset,
     modem_syscon,
     |b| {
-        ops::enable_modem_frontend_apb_clock(&mut b);
+        ops::set_modem_frontend_apb_clock(&mut b, ClockGate::Enabled);
     },
     [(0, &[(0x0014, 0x00008000)]), (u32::MAX, &[])]
 );
@@ -431,7 +411,7 @@ golden!(
     ModemSysconClockReset,
     modem_syscon,
     |b| {
-        ops::enable_modem_frontend_80m_clock(&mut b);
+        ops::set_modem_frontend_80m_clock(&mut b, ClockGate::Enabled);
     },
     [(0, &[(0x0014, 0x00002000)]), (u32::MAX, &[])]
 );
@@ -441,7 +421,7 @@ golden!(
     ModemSysconClockReset,
     modem_syscon,
     |b| {
-        ops::enable_modem_frontend_160m_clock(&mut b);
+        ops::set_modem_frontend_160m_clock(&mut b, ClockGate::Enabled);
     },
     [(0, &[(0x0014, 0x00004000)]), (u32::MAX, &[])]
 );
@@ -451,7 +431,7 @@ golden!(
     ModemSysconClockReset,
     modem_syscon,
     |b| {
-        ops::enable_modem_frontend_dac_clock(&mut b);
+        ops::set_modem_frontend_dac_clock(&mut b, ClockGate::Enabled);
     },
     [(0, &[(0x0014, 0x00200000)]), (u32::MAX, &[])]
 );
@@ -461,7 +441,7 @@ golden!(
     ModemSysconClockReset,
     modem_syscon,
     |b| {
-        ops::enable_modem_frontend_pwdet_clock(&mut b);
+        ops::set_modem_frontend_pwdet_clock(&mut b, ClockGate::Enabled);
     },
     [(0, &[(0x0014, 0x00080000)]), (u32::MAX, &[])]
 );
@@ -471,9 +451,69 @@ golden!(
     ModemSysconClockReset,
     modem_syscon,
     |b| {
-        ops::enable_modem_frontend_adc_clock(&mut b);
+        ops::set_modem_frontend_adc_clock(&mut b, ClockGate::Enabled);
     },
     [(0, &[(0x0014, 0x00100000)]), (u32::MAX, &[])]
+);
+
+golden!(
+    disable_modem_frontend_apb_clock,
+    ModemSysconClockReset,
+    modem_syscon,
+    |b| {
+        ops::set_modem_frontend_apb_clock(&mut b, ClockGate::Disabled);
+    },
+    [(0, &[]), (u32::MAX, &[(0x0014, 0xffff7fff)])]
+);
+
+golden!(
+    disable_modem_frontend_80m_clock,
+    ModemSysconClockReset,
+    modem_syscon,
+    |b| {
+        ops::set_modem_frontend_80m_clock(&mut b, ClockGate::Disabled);
+    },
+    [(0, &[]), (u32::MAX, &[(0x0014, 0xffffdfff)])]
+);
+
+golden!(
+    disable_modem_frontend_160m_clock,
+    ModemSysconClockReset,
+    modem_syscon,
+    |b| {
+        ops::set_modem_frontend_160m_clock(&mut b, ClockGate::Disabled);
+    },
+    [(0, &[]), (u32::MAX, &[(0x0014, 0xffffbfff)])]
+);
+
+golden!(
+    disable_modem_frontend_dac_clock,
+    ModemSysconClockReset,
+    modem_syscon,
+    |b| {
+        ops::set_modem_frontend_dac_clock(&mut b, ClockGate::Disabled);
+    },
+    [(0, &[]), (u32::MAX, &[(0x0014, 0xffdfffff)])]
+);
+
+golden!(
+    disable_modem_frontend_pwdet_clock,
+    ModemSysconClockReset,
+    modem_syscon,
+    |b| {
+        ops::set_modem_frontend_pwdet_clock(&mut b, ClockGate::Disabled);
+    },
+    [(0, &[]), (u32::MAX, &[(0x0014, 0xfff7ffff)])]
+);
+
+golden!(
+    disable_modem_frontend_adc_clock,
+    ModemSysconClockReset,
+    modem_syscon,
+    |b| {
+        ops::set_modem_frontend_adc_clock(&mut b, ClockGate::Disabled);
+    },
+    [(0, &[]), (u32::MAX, &[(0x0014, 0xffefffff)])]
 );
 
 golden!(
@@ -793,19 +833,6 @@ golden!(
 );
 
 golden!(
-    configure_modem_source_clocks,
-    HpSysClkrstRadio,
-    hp_sys_clkrst,
-    |b| {
-        ops::configure_modem_source_clocks(&mut b);
-    },
-    [
-        (0, &[(0x01e0, 0x0000001d)]),
-        (u32::MAX, &[(0x01e0, 0x0000001d)])
-    ]
-);
-
-golden!(
     apply_modem_icg_selection,
     PmuRadio,
     pmu,
@@ -1064,62 +1091,12 @@ macro_rules! owner_golden {
 }
 
 owner_golden!(
-    owner_restore_modem_syscon_power_baseline_disabled,
-    |r| {
-        r.restore_modem_syscon_power_baseline(super::syscon::ModemSysconPowerBaseline::DISABLED);
-    },
-    [
-        (0, &[]),
-        (
-            u32::MAX,
-            &[
-                ("modem_syscon_clock_reset", 0x0004, 0xffffefff),
-                ("modem_syscon_clock_reset", 0x0014, 0xffc41a00)
-            ]
-        )
-    ]
-);
-
-owner_golden!(
     owner_prepare_modem_syscon_clock_map,
     |r| {
         r.prepare_modem_syscon_clock_map();
     },
     [
         (0, &[("modem_syscon_clock_reset", 0x000c, 0x64646400)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_configure_wifi_power_clock_map,
-    |r| {
-        r.configure_wifi_power_clock_map();
-    },
-    [
-        (0, &[("modem_syscon_clock_reset", 0x000c, 0x64646400)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_enable_phy_calibration_clocks,
-    |r| {
-        r.enable_phy_calibration_clocks();
-    },
-    [
-        (0, &[("modem_syscon_clock_reset", 0x0014, 0x003be5ff)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_select_phy_i2c_160mhz_source,
-    |r| {
-        r.select_phy_i2c_160mhz_source();
-    },
-    [
-        (0, &[("modem_syscon_clock_reset", 0x0004, 0x00001000)]),
         (u32::MAX, &[])
     ]
 );
@@ -1183,9 +1160,11 @@ owner_golden!(
 );
 
 owner_golden!(
-    owner_publish_modem_power_state,
+    owner_select_and_apply_active_icg,
     |r| {
-        r.publish_modem_power_state();
+        r.select_hp_active_modem_icg();
+        r.apply_modem_icg_selection();
+        r.apply_sleep_icg_selection();
     },
     [
         (
@@ -1252,17 +1231,6 @@ owner_golden!(
 );
 
 owner_golden!(
-    owner_configure_modem_source_clocks,
-    |r| {
-        r.configure_modem_source_clocks();
-    },
-    [
-        (0, &[("hp_sys_clkrst_radio", 0x01e0, 0x0000001d)]),
-        (u32::MAX, &[("hp_sys_clkrst_radio", 0x01e0, 0x0000001d)])
-    ]
-);
-
-owner_golden!(
     owner_enable_frontend_baseband_power,
     |r| {
         r.enable_frontend_baseband_power();
@@ -1302,31 +1270,6 @@ owner_golden!(
     },
     [
         (0, &[("modem_syscon_clock_reset", 0x0010, 0x00000300)]),
-        (u32::MAX, &[])
-    ]
-);
-
-owner_golden!(
-    owner_set_wifi_baseband_reset_released,
-    |r| {
-        r.set_wifi_baseband_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
-    },
-    [
-        (0, &[]),
-        (
-            u32::MAX,
-            &[("modem_syscon_clock_reset", 0x0010, 0xfffffeff)]
-        )
-    ]
-);
-
-owner_golden!(
-    owner_set_wifi_baseband_reset_asserted,
-    |r| {
-        r.set_wifi_baseband_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
-    },
-    [
-        (0, &[("modem_syscon_clock_reset", 0x0010, 0x00000100)]),
         (u32::MAX, &[])
     ]
 );
@@ -1789,22 +1732,17 @@ owner_golden!(
 );
 
 owner_golden!(
-    owner_restore_platform_pll_source_baseline_default,
-    |r| {
-        r.restore_platform_pll_source_baseline(super::PlatformPllSourceBaseline::default());
-    },
-    [
-        (0, &[]),
-        (u32::MAX, &[("hp_sys_clkrst_radio", 0x01e0, 0xffffffc2)])
-    ]
-);
-
-owner_golden!(
     owner_disable_modem_clock_device_modem_adc_common_fe,
     |r| {
         r.disable_modem_clock_device(super::ModemClockDevice::ModemAdcCommonFe);
     },
-    [(0, &[]), (u32::MAX, &[])]
+    [
+        (0, &[]),
+        (
+            u32::MAX,
+            &[("modem_syscon_clock_reset", 0x0014, 0xffff5fff)]
+        )
+    ]
 );
 
 owner_golden!(
@@ -1823,7 +1761,13 @@ owner_golden!(
     |r| {
         r.disable_modem_clock_device(super::ModemClockDevice::ModemPrivateFe);
     },
-    [(0, &[]), (u32::MAX, &[])]
+    [
+        (0, &[]),
+        (
+            u32::MAX,
+            &[("modem_syscon_clock_reset", 0x0014, 0xffc7bfff)]
+        )
+    ]
 );
 
 owner_golden!(

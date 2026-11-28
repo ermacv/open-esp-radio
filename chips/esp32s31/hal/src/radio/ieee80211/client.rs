@@ -2,11 +2,11 @@
 //!
 //! The concurrent split hands Wi-Fi its MAC partition (its interrupt banks
 //! belong to the radio interrupt handler, which the root hands them to);
-//! common radio power, the modem clocks and every shared register stay with
-//! the radio domain. These owners follow ESP-IDF's bring-up: common power, then
+//! the modem clocks and every shared register stay with the radio domain.
+//! These owners follow ESP-IDF's bring-up: Wi-Fi's power-up (its power gate,
+//! its low-power clock, its block's reset), then
 //! `modem_clock_module_enable(PERIPH_WIFI_MODULE)`, then the Wi-Fi
-//! initialized status that keeps the Wi-Fi clocks enabled while Wi-Fi is
-//! initialized. Each stage proves only its own step; MAC, PHY and RF
+//! initialized status. Each stage proves only its own step; MAC, PHY and RF
 //! readiness are later stages.
 //!
 //! A clocked client borrows its capabilities with the radio domain: the
@@ -19,35 +19,18 @@
 
 use crate::radio::ieee80211::channel::RadioChannelHal;
 
-use core::fmt;
-
 use crate::radio::ieee80211::registers::{WifiRadioRegisters, WifiRxDmaRegisters};
 
 use crate::{
-    power::radio::ClockPort,
-    radio::domain::{
-        CoexAbsent, CommonPower, CommonPowerExitFailure, CommonRadioPowerError, RadioDomain,
-        WifiClient,
-    },
+    radio::domain::{CoexAbsent, RadioDomain, WifiClient},
     radio::ieee80211::{
         mac::{WifiMacColdHal, WifiMacHal},
         station_wake::StationWakeState,
     },
+    radio::modem::shared_clock::WifiLowPowerFound,
     system::owner::RadioAccess,
     system::root::WifiPartition,
 };
-
-/// The Wi-Fi-specific cold reset is unavailable to common power's port.
-pub(crate) trait WifiPowerPort: ClockPort {
-    fn pulse_wifi_baseband_and_mac_reset(&mut self);
-}
-
-impl WifiPowerPort for crate::radio::phy::RadioPhyRegisters {
-    fn pulse_wifi_baseband_and_mac_reset(&mut self) {
-        self.set_wifi_baseband_and_mac_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Asserted);
-        self.set_wifi_baseband_and_mac_reset(oer_chips_esp32s31_pac::dictionaries::Reset::Released);
-    }
-}
 
 /// The Wi-Fi MAC register set. The MAC's interrupt banks belong to the radio
 /// interrupt handler, and the receive walker's registers to the receive
@@ -64,10 +47,12 @@ pub struct WifiCold {
     registers: WifiClientRegisters,
 }
 
-/// Wi-Fi client inside common radio power; its module clocks are off.
-#[must_use = "the powered Wi-Fi client must leave common power"]
+/// Wi-Fi client powered up; its module clocks are off. It keeps what its
+/// power-up found of its low-power clock, for its power-down.
+#[must_use = "the powered Wi-Fi client is powered down to become cold again"]
 pub struct WifiPowered {
     registers: WifiClientRegisters,
+    low_power: WifiLowPowerFound,
 }
 
 /// Whether Wi-Fi is marked initialized for the modem clocks, as
@@ -112,36 +97,12 @@ pub struct MacFirstReset {
 /// fn requires_clone<T: Clone>() {}
 /// requires_clone::<WifiClocksOn>();
 /// ```
+///
+/// It carries what Wi-Fi's power-up found of its low-power clock, for the
+/// power-down after the clocks' release.
 #[must_use = "the proof returns to its clocked Wi-Fi client"]
 pub struct WifiClocksOn {
-    _private: (),
-}
-
-/// Failed Wi-Fi lifecycle transition retaining the unchanged owner.
-#[must_use = "a failed Wi-Fi transition still owns the partition"]
-pub struct WifiTransitionFailure<Owner, Error> {
-    owner: Owner,
-    error: Error,
-}
-
-impl<Owner, Error: Copy> WifiTransitionFailure<Owner, Error> {
-    pub const fn error(&self) -> Error {
-        self.error
-    }
-
-    /// Recover the owner.
-    pub fn into_owner(self) -> Owner {
-        self.owner
-    }
-}
-
-impl<Owner, Error: fmt::Debug> fmt::Debug for WifiTransitionFailure<Owner, Error> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("WifiTransitionFailure")
-            .field("error", &self.error)
-            .finish_non_exhaustive()
-    }
+    low_power: WifiLowPowerFound,
 }
 
 impl WifiCold {
@@ -167,62 +128,28 @@ impl WifiCold {
         WifiPartition::from_parts(mac.into_partition(), rx_dma)
     }
 
-    /// Enter Wi-Fi after PHY calibration: its first entry pulses its BB+MAC
-    /// reset, then enters common power. Later Wi-Fi entries retain the MAC
-    /// window. Other protocol clients do not perform this reset.
-    ///
-    /// # Errors
-    ///
-    /// The client already holds power, or the first client's sequence failed
-    /// a read-back checkpoint; the unchanged owner is returned.
-    pub fn power_up(
-        self,
-        radio: &mut RadioDomain,
-    ) -> Result<
-        (WifiPowered, CommonPower<WifiClient>),
-        WifiTransitionFailure<Self, CommonRadioPowerError>,
-    > {
-        match radio.enter_wifi_power(&self.registers.mac) {
-            Ok(power) => Ok((
-                WifiPowered {
-                    registers: self.registers,
-                },
-                power,
-            )),
-            Err(error) => Err(WifiTransitionFailure { owner: self, error }),
+    /// Power Wi-Fi up, after the PHY's registration: its power gate opens
+    /// first, its low-power clock is selected after reading what it was,
+    /// and its baseband and MAC are reset, as at every power-up. Nothing
+    /// else: every field the radio's modules share is the modem clock
+    /// accounting's. This cannot refuse.
+    pub fn power_up(self, radio: &mut RadioDomain) -> WifiPowered {
+        let low_power = radio.power_up_wifi(&self.registers.mac);
+        WifiPowered {
+            registers: self.registers,
+            low_power,
         }
     }
 }
 
 impl WifiPowered {
-    /// Leave common radio power, outside coexistence (`coex`); the last
-    /// client restores the cold baseline.
-    ///
-    /// # Errors
-    ///
-    /// The baseline did not read back; the client stays entered and keeps
-    /// its owner and proof.
-    #[allow(
-        clippy::type_complexity,
-        reason = "the failure returns the owner beside its power proof"
-    )]
-    pub fn power_down(
-        self,
-        radio: &mut RadioDomain,
-        power: CommonPower<WifiClient>,
-        coex: &CoexAbsent<WifiClient>,
-    ) -> Result<
-        WifiCold,
-        WifiTransitionFailure<(Self, CommonPower<WifiClient>), CommonRadioPowerError>,
-    > {
-        match radio.exit_common_power(&self.registers.mac, power, coex) {
-            Ok(()) => Ok(WifiCold {
-                registers: self.registers,
-            }),
-            Err(CommonPowerExitFailure { power, error }) => Err(WifiTransitionFailure {
-                owner: (self, power),
-                error,
-            }),
+    /// Power Wi-Fi down, outside coexistence (`coex`): its low-power clock
+    /// goes back to what its power-up found, and its power gate closes
+    /// last. This cannot refuse.
+    pub fn power_down(self, radio: &mut RadioDomain, _coex: &CoexAbsent<WifiClient>) -> WifiCold {
+        radio.power_down_wifi(&self.registers.mac, self.low_power);
+        WifiCold {
+            registers: self.registers,
         }
     }
 
@@ -237,7 +164,9 @@ impl WifiPowered {
                 registers: self.registers,
                 initialized: WifiInitialization::Uninitialized,
                 station_wake: StationWakeState::default(),
-                clocks: WifiClocksOn { _private: () },
+                clocks: WifiClocksOn {
+                    low_power: self.low_power,
+                },
             },
             MacFirstReset { _private: () },
         )
@@ -255,14 +184,16 @@ impl WifiClocked {
 
     /// A clocked owner over a host-test partition, without MMIO and without
     /// claiming any clock state.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "riscv32")))]
     #[doc(hidden)]
     pub fn for_host_test(cold: WifiCold) -> Self {
         Self {
             registers: cold.registers,
             initialized: WifiInitialization::Uninitialized,
             station_wake: StationWakeState::default(),
-            clocks: WifiClocksOn { _private: () },
+            clocks: WifiClocksOn {
+                low_power: WifiLowPowerFound::for_host_test(),
+            },
         }
     }
 
@@ -341,9 +272,10 @@ impl WifiClocked {
     pub fn release_clocks(mut self, radio: &mut RadioDomain) -> WifiPowered {
         self.set_initialized(radio, WifiInitialization::Uninitialized);
         radio.release_wifi_clocks(&self.registers.mac);
-        let WifiClocksOn { _private: () } = self.clocks;
+        let WifiClocksOn { low_power } = self.clocks;
         WifiPowered {
             registers: self.registers,
+            low_power,
         }
     }
 }

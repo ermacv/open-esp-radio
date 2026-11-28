@@ -6,21 +6,23 @@
 //! only writers of them are this module's, on the radio's level
 //! (`research/449-report-2026-11-28.md`, §2, found by the compiler). So
 //! the split hands them to the radio domain's shared registers, and the
-//! domain counts each clock's holders itself. Its holders are common power
-//! and the modem clock accounting while a dependency needs the clock; the
-//! build counts them for each clock ([`MOST_HOLDERS`]), so a count can
-//! neither wrap nor be refused. A
-//! hold is a value: [`PlatformClocks::acquire`] gives a [`PlatformHold`]
-//! and only [`PlatformClocks::release`] takes it, so no release lacks its
-//! acquire.
+//! domain counts each clock's holders itself. Its only holders are the
+//! modem clock accounting's edges of the dependencies that need a clock,
+//! each paired by the accounting's counts; the build counts them for each
+//! clock ([`MOST_HOLDERS`]), so a count can neither wrap nor be refused.
 //!
-//! What each gate's edge does:
+//! What each gate's edge does: a clock's first hold reads its gate before
+//! opening it, and its last release writes that back. So a gate the boot
+//! left open (the 160 MHz reference feeds the console's PLL chain) stays
+//! open, and a stop leaves the gate as its start found it.
 //!
-//! - **160 MHz reference**: the gate opens on the first hold and closes on
-//!   the last. Its parent BBPLL is the bootstrap's and stays powered.
+//! - **160 MHz reference**: its parent BBPLL is the bootstrap's and stays
+//!   powered.
 //! - **Analog-I2C master, coexistence**: the root's clock links of
 //!   `I2C_ANA_MST` (`master`) and `COEX` (`function`), through their
-//!   generated controls.
+//!   generated controls. The analog-I2C master's first hold also selects
+//!   its 160 MHz source (`MODEM_SYSCON.CLK_CONF.CLK_I2C_MST_SEL_160M`), and
+//!   its last release writes back the source it found.
 //! - **Wi-Fi power**: opened first by Wi-Fi's power-up and closed last by
 //!   its power-down ([`Self::open_wifi_power`], [`Self::close_wifi_power`]).
 //!
@@ -29,7 +31,7 @@
 use crate::radio::phy::power_words::ModemBus;
 use oer_chips_esp32s31_pac::{
     hp_sys_clkrst::HpSysClkrstPll160, instances, modem_lpcon::ModemLpconChipClocks,
-    ownership::ChipClockPeripherals,
+    modem_syscon::clk_conf::ClkI2cMstSel160m, ownership::ChipClockPeripherals,
 };
 use oer_portable_mmio::{Fixed, Placement};
 
@@ -52,20 +54,9 @@ impl PlatformClock {
     const ALL: [Self; 3] = [Self::Pll160m, Self::AnalogI2cMaster, Self::ModemCoexistence];
 }
 
-/// The most holders `clock` has: common power's holds of it
-/// ([`crate::power::radio::common_power_holds`]) and the modem accounting's,
-/// which keeps one hold a clock while a held module's dependency needs it
-/// ([`crate::power::clock::ModemPlatformClocks`]).
-const fn most_holders(clock: PlatformClock) -> u16 {
-    let modem = if crate::power::clock::platform_clock_needed(clock) {
-        1
-    } else {
-        0
-    };
-    crate::power::radio::common_power_holds(clock) + modem
-}
-
-/// Each platform clock's most holders, in [`PlatformClock::ALL`]'s order.
+/// Each platform clock's most holders, in [`PlatformClock::ALL`]'s order:
+/// the modem accounting's edges of the held modules' dependencies that need
+/// it ([`crate::power::clock::platform_clock_holders`]).
 const MOST_HOLDERS: [u16; PlatformClock::ALL.len()] = {
     let mut holders = [0; PlatformClock::ALL.len()];
     let mut rest = PlatformClock::ALL.as_slice();
@@ -73,7 +64,7 @@ const MOST_HOLDERS: [u16; PlatformClock::ALL.len()] = {
     while let (Some((clock, tail)), Some((slot, slots_tail))) =
         (rest.split_first(), slots.split_first_mut())
     {
-        *slot = most_holders(*clock);
+        *slot = crate::power::clock::platform_clock_holders(*clock);
         rest = tail;
         slots = slots_tail;
     }
@@ -86,70 +77,67 @@ const _: () = if !oer_chips_family_radio_modem_clock::holders_fit(&MOST_HOLDERS)
     panic!("a platform clock has more holders than its count holds")
 };
 
-/// One hold of a platform clock: made only by [`PlatformClocks::acquire`]
-/// and taken only by [`PlatformClocks::release`].
-#[derive(Debug)]
-#[must_use = "a hold keeps its clock on until it is released"]
-pub(crate) struct PlatformHold {
-    clock: PlatformClock,
+/// The analog-I2C master's source select, which its device holds with its
+/// gate: in `MODEM_SYSCON`, lent by the modem's registers.
+pub(crate) trait I2cMasterSource {
+    /// The select as it is.
+    fn i2c_master_source(&self) -> ClkI2cMstSel160m;
+    /// Write the select.
+    fn set_i2c_master_source(&mut self, source: ClkI2cMstSel160m);
 }
 
-/// The radio's platform clocks as its holders reach them: the domain's
-/// [`PlatformClocks`], or a test's record of the edges.
+/// The radio's platform clocks as the accounting's edges reach them: the
+/// domain's [`PlatformClocks`], or a test's record of the edges. Each
+/// release follows its acquire by the accounting's counts.
 pub(crate) trait PlatformGates {
-    /// Take a hold of `clock`.
-    fn acquire(&mut self, clock: PlatformClock) -> PlatformHold;
-    /// Give `hold` back.
-    fn release(&mut self, hold: PlatformHold);
+    /// One more holder of `clock`; the first opens its gate.
+    fn acquire(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource);
+    /// One holder fewer of `clock`; the last writes back what the first found.
+    fn release(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource);
 }
 
 impl<P: Placement, Q: Placement> PlatformGates for PlatformClocks<P, Q> {
-    fn acquire(&mut self, clock: PlatformClock) -> PlatformHold {
-        PlatformClocks::acquire(self, clock)
+    fn acquire(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource) {
+        PlatformClocks::acquire(self, clock, source);
     }
-    fn release(&mut self, hold: PlatformHold) {
-        PlatformClocks::release(self, hold);
-    }
-}
-
-#[cfg(test)]
-impl PlatformHold {
-    /// A hold a test's gates make for `clock`.
-    pub(crate) const fn for_test(clock: PlatformClock) -> Self {
-        Self { clock }
-    }
-
-    /// The clock this hold keeps.
-    pub(crate) const fn clock(&self) -> PlatformClock {
-        self.clock
+    fn release(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource) {
+        PlatformClocks::release(self, clock, source);
     }
 }
 
-/// Wi-Fi's power gate, opened by its power-up and closed by its power-down.
-pub(crate) trait WifiPowerGate {
-    fn open_wifi_power(&mut self);
-    fn close_wifi_power(&mut self);
+/// What a clock's first hold found, for its last release.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Found {
+    /// The gate: open or closed.
+    Gate { open: bool },
+    /// The analog-I2C master's gate and its source select.
+    I2cMaster {
+        open: bool,
+        source: ClkI2cMstSel160m,
+    },
 }
 
-impl<P: Placement, Q: Placement> WifiPowerGate for PlatformClocks<P, Q> {
-    fn open_wifi_power(&mut self) {
-        PlatformClocks::open_wifi_power(self);
-    }
-    fn close_wifi_power(&mut self) {
-        PlatformClocks::close_wifi_power(self);
-    }
-}
-
-/// Each platform clock's holders.
+/// A platform clock: no holder, or its holders and what the first found.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct Counts {
-    pll160m: u8,
-    analog_i2c: u8,
-    coexistence: u8,
+enum ClockState {
+    #[default]
+    Free,
+    Held {
+        holders: u8,
+        found: Found,
+    },
 }
 
-impl Counts {
-    fn of(&mut self, clock: PlatformClock) -> &mut u8 {
+/// Each platform clock's state.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Clocks {
+    pll160m: ClockState,
+    analog_i2c: ClockState,
+    coexistence: ClockState,
+}
+
+impl Clocks {
+    fn of(&mut self, clock: PlatformClock) -> &mut ClockState {
         match clock {
             PlatformClock::Pll160m => &mut self.pll160m,
             PlatformClock::AnalogI2cMaster => &mut self.analog_i2c,
@@ -158,14 +146,14 @@ impl Counts {
     }
 }
 
-/// The words of the platform clocks and each clock's holders.
+/// The words of the platform clocks and each clock's state.
 pub(crate) struct PlatformClocks<
     P: Placement = Fixed<{ instances::modem_lpcon::BASE }>,
     Q: Placement = Fixed<{ instances::hp_sys_clkrst::BASE }>,
 > {
     lpcon: ModemLpconChipClocks<P>,
     pll_f160m: HpSysClkrstPll160<Q>,
-    counts: Counts,
+    clocks: Clocks,
 }
 
 impl PlatformClocks {
@@ -178,7 +166,7 @@ impl PlatformClocks {
         Self {
             lpcon: modem_lpcon_chip_clocks,
             pll_f160m: hp_sys_clkrst_pll160,
-            counts: Counts::default(),
+            clocks: Clocks::default(),
         }
     }
 }
@@ -193,22 +181,13 @@ impl<'a, 'b> PlatformClocks<oer_portable_mmio::Host<'a>, oer_portable_mmio::Host
         Ok(Self {
             lpcon: ModemLpconChipClocks::host(modem_lpcon)?,
             pll_f160m: HpSysClkrstPll160::host(hp_sys_clkrst)?,
-            counts: Counts::default(),
+            clocks: Clocks::default(),
         })
     }
 }
 
 #[cfg(test)]
 impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
-    /// Whether `clock`'s gate reads open.
-    pub(crate) fn gate_open(&self, clock: PlatformClock) -> bool {
-        match clock {
-            PlatformClock::Pll160m => self.pll_f160m.read_ref_160m_ctrl0().reg_ref_160m_clk_en(),
-            PlatformClock::AnalogI2cMaster => self.lpcon.read_clk_conf().clk_i2c_mst_en(),
-            PlatformClock::ModemCoexistence => self.lpcon.read_clk_conf().clk_coex_en(),
-        }
-    }
-
     /// Whether the Wi-Fi power gate reads open.
     pub(crate) fn wifi_power_open(&self) -> bool {
         self.lpcon.read_clk_conf().clk_wifipwr_en()
@@ -216,31 +195,67 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
 }
 
 impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
-    /// Take a hold of `clock`; its first hold opens its gate.
-    pub(crate) fn acquire(&mut self, clock: PlatformClock) -> PlatformHold {
-        let count = *self.counts.of(clock);
-        if count == 0 {
-            self.set_gate(clock, true);
-        }
-        // At most `MOST_HOLDERS` holds exist (the const above): no wrap.
-        *self.counts.of(clock) = count_after(count, 1);
-        PlatformHold { clock }
+    /// One more holder of `clock`: the first reads its gate (and the
+    /// analog-I2C master's source), then opens it.
+    pub(crate) fn acquire(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource) {
+        let state = *self.clocks.of(clock);
+        let next = match state {
+            ClockState::Free => {
+                let open = self.gate_open(clock);
+                let found = match clock {
+                    PlatformClock::AnalogI2cMaster => Found::I2cMaster {
+                        open,
+                        source: source.i2c_master_source(),
+                    },
+                    PlatformClock::Pll160m | PlatformClock::ModemCoexistence => {
+                        Found::Gate { open }
+                    }
+                };
+                self.set_gate(clock, true);
+                if let PlatformClock::AnalogI2cMaster = clock {
+                    // SOURCE: ESP-IDF 4d80c1b2
+                    // `esp_hal_regi2c/esp32s31/include/hal/regi2c_ctrl_ll.h:66-69`
+                    // (`regi2c_ctrl_ll_master_configure_clock`).
+                    source.set_i2c_master_source(ClkI2cMstSel160m::I2cMst160m);
+                }
+                ClockState::Held { holders: 1, found }
+            }
+            ClockState::Held { holders, found } => ClockState::Held {
+                // At most `MOST_HOLDERS` holders exist (the const above):
+                // no wrap.
+                holders: count_after(holders, 1),
+                found,
+            },
+        };
+        *self.clocks.of(clock) = next;
     }
 
-    /// Give `hold` back; the last hold of its clock closes the gate.
-    pub(crate) fn release(&mut self, hold: PlatformHold) {
-        let PlatformHold { clock } = hold;
-        // A hold exists only after its acquire's increment: no wrap.
-        let count = count_after(*self.counts.of(clock), -1);
-        *self.counts.of(clock) = count;
-        if count == 0 {
-            self.set_gate(clock, false);
+    /// One holder fewer of `clock`: the last writes back what the first
+    /// found, the source before the gate.
+    pub(crate) fn release(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource) {
+        let ClockState::Held { holders, found } = *self.clocks.of(clock) else {
+            // No holder: the accounting's counts pair every release with
+            // its acquire.
+            return;
+        };
+        // A release follows its acquire's increment: no wrap.
+        let holders = count_after(holders, -1);
+        if holders != 0 {
+            *self.clocks.of(clock) = ClockState::Held { holders, found };
+            return;
         }
-    }
-
-    /// Whether any clock has a holder.
-    pub(crate) fn any_held(&self) -> bool {
-        self.counts != Counts::default()
+        let open = match found {
+            Found::Gate { open } => open,
+            Found::I2cMaster {
+                open,
+                source: found,
+            } => {
+                source.set_i2c_master_source(found);
+                open
+            }
+        };
+        self.set_gate(clock, open);
+        *self.clocks.of(clock) = ClockState::Free;
     }
 
     /// Open the Wi-Fi power gate: the first write of Wi-Fi's power-up.
@@ -254,6 +269,15 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
     /// Close the Wi-Fi power gate: the last write of Wi-Fi's power-down.
     pub(crate) fn close_wifi_power(&mut self) {
         self.lpcon.set_modem_pwr_wifi_power_clock(false);
+    }
+
+    /// Whether `clock`'s gate reads open: what its first hold finds.
+    pub(crate) fn gate_open(&self, clock: PlatformClock) -> bool {
+        match clock {
+            PlatformClock::Pll160m => self.pll_f160m.read_ref_160m_ctrl0().reg_ref_160m_clk_en(),
+            PlatformClock::AnalogI2cMaster => self.lpcon.read_clk_conf().clk_i2c_mst_en(),
+            PlatformClock::ModemCoexistence => self.lpcon.read_clk_conf().clk_coex_en(),
+        }
     }
 
     fn set_gate(&mut self, clock: PlatformClock, on: bool) {

@@ -7,11 +7,10 @@
 //! lifecycle and tracking. Client operations take short exclusive borrows;
 //! no lock is shared with an interrupt handler.
 //!
-//! The domain also owns common radio power. Each protocol enters and leaves
-//! it proving its identity with its own register set; the first client runs
-//! the modem/PHY power sequence once and the last restores the cold-power
-//! baseline. Refcounted modem clock dependencies are the modem clock
-//! accounting's, and are not part of this membership.
+//! No owner of common power exists. Wi-Fi's power-up is Wi-Fi's own three
+//! things (its power gate, its low-power clock, its block's reset); every
+//! field the radio's modules share is the modem clock accounting's, written
+//! only at its first hold and its last release.
 //!
 //! Modem clocks are counted per dependency by the modem clock accounting
 //! inside the domain. Each module's hold is one token: the PHY's
@@ -31,23 +30,15 @@
 
 use crate::radio::ieee80211::registers::WifiRadioRegisters;
 
-use crate::power::clock::{
-    ModemClockCounts, ModemClockModule, ModemExecution, ModemPlatformClocks,
-};
-pub use crate::power::radio::{
-    CommonPower, CommonPowerExitFailure, CommonRadioPowerError, RadioClient, RadioClientKind,
-    WifiClient,
-};
+use crate::power::clock::{ModemClockCounts, ModemClockModule, ModemExecution};
+pub use crate::power::radio::{RadioClient, RadioClientKind, WifiClient};
 #[cfg(test)]
 use crate::radio::coex::PhyGrantProtectError;
 pub use crate::radio::coex::participation::{CoexAbsent, Coexisting};
 use crate::radio::coex::{CoexEventId, CoexPti, CoexPtiTable};
 #[cfg(test)]
 use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
-use crate::{
-    power::radio::CommonRadioPower, radio::phy::restore::PhyRouteState,
-    system::owner::PhyRegistrationEpoch,
-};
+use crate::{radio::phy::restore::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
 mod lent;
 pub use lent::{PhyHardware, PhyLoan};
@@ -71,24 +62,12 @@ impl RadioClientOwner for WifiRadioRegisters {
     type Client = WifiClient;
 }
 
-/// Shared registers and the PHY and power state that must stay with them.
+/// Shared registers and the PHY and clock state that must stay with them.
 struct SharedRadioState {
     registers: SharedRadioRegisters,
     phy: PhyRouteState,
-    power: CommonRadioPower,
     clocks: ModemClockCounts,
-    /// Platform references of the modem clock accounting's enabled
-    /// dependencies.
-    modem_platform_clocks: ModemPlatformClocks,
     phy_grant_protected: bool,
-}
-
-impl SharedRadioState {
-    /// Whether any platform clock has a holder: common power or a modem
-    /// clock dependency.
-    fn platform_clocks_held(&self) -> bool {
-        self.registers.platform.any_held()
-    }
 }
 
 /// The PHY module's modem clocks, not held: the split makes it once,
@@ -226,7 +205,7 @@ impl PhyStateRight<ChipPhy> {
 }
 
 /// The shared radio domain: the shared radio registers, the shared PHY
-/// software state and common radio power, owned by value.
+/// software state and the modem clocks' counts, owned by value.
 ///
 /// ```compile_fail,E0277
 /// use oer_chips_esp32s31_hal::radio::domain::RadioDomain;
@@ -246,9 +225,7 @@ impl RadioDomain {
             state: SharedRadioState {
                 registers,
                 phy,
-                power: CommonRadioPower::default(),
                 clocks: ModemClockCounts::new(),
-                modem_platform_clocks: ModemPlatformClocks::default(),
                 phy_grant_protected: false,
             },
         }
@@ -259,22 +236,15 @@ impl RadioDomain {
     ///
     /// # Errors
     ///
-    /// A client still holds common power, platform clocks or the
-    /// grant-protect request, or a PHY calibration still owns a restore
+    /// The grant-protect request is still held, or a PHY calibration still owns a restore
     /// obligation.
     pub(crate) fn releasable(&self) -> Result<(), RadioDomainReleaseError> {
         let state = &self.state;
-        if state.power.any_client() {
-            return Err(RadioDomainReleaseError::CommonPowerHeld);
-        }
         if state.phy_grant_protected {
             return Err(RadioDomainReleaseError::PhyGrantProtectHeld);
         }
         if let Err(error) = crate::system::root::check_phy_restore_complete(&state.phy) {
             return Err(RadioDomainReleaseError::Restore(error));
-        }
-        if state.platform_clocks_held() {
-            return Err(RadioDomainReleaseError::PlatformClocksHeld);
         }
         Ok(())
     }
@@ -332,25 +302,13 @@ impl RadioDomain {
     pub fn hold_phy_grant_protect_for_host_test(&mut self) {
         self.state.phy_grant_protected = true;
     }
-
-    #[cfg(test)]
-    pub(crate) fn hold_common_power_for_test(&mut self, client: RadioClient) {
-        self.state.power.hold_for_test(client);
-    }
 }
 
 /// Why the radio domain cannot give its parts back.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RadioDomainReleaseError {
-    /// A client still holds common radio power.
-    CommonPowerHeld,
     /// The PHY grant-protect request is still programmed.
     PhyGrantProtectHeld,
-    /// The radio still holds a platform clock reference no client accounts
-    /// for, such as the sources a failed common power sequence took. The
-    /// reunion waits, as for the other holds: a retried power-up reuses
-    /// those sources, and its client's exit gives them back.
-    PlatformClocksHeld,
     /// A PHY calibration still owns a restore obligation.
     Restore(crate::system::root::RadioPhyReleaseError),
 }
@@ -369,11 +327,6 @@ impl RadioDomain {
         self.state().phy.registration_epoch()
     }
 
-    /// Whether `client` currently holds common radio power.
-    pub fn holds_common_power(&self, client: RadioClient) -> bool {
-        self.state().power.holds(client)
-    }
-
     /// The platform clock words as the hardware has them, the modem
     /// low-power word only behind the open modem register bus `bus`
     /// ([`Self::observe_power`]). Writes nothing.
@@ -384,43 +337,34 @@ impl RadioDomain {
         self.state().registers.platform.observe(bus)
     }
 
-    /// Enter common radio power as the protocol that owns `owner`.
-    ///
-    /// Only the first client runs the modem/PHY power sequence. Common power
-    /// does not reset the Wi-Fi MAC; that reset belongs to Wi-Fi's own entry.
-    ///
-    /// The first client also takes the domain's 160 MHz and analog-I2C
-    /// platform clocks.
-    ///
-    /// The returned proof is the client's membership; only
-    /// [`Self::exit_common_power`] consumes it.
-    ///
-    /// # Errors
-    ///
-    /// The client already holds power, or the first client's sequence failed
-    /// a read-back checkpoint and admitted no client.
-    pub fn enter_common_power<O: RadioClientOwner>(
-        &mut self,
-        _owner: &O,
-    ) -> Result<CommonPower<O::Client>, CommonRadioPowerError> {
-        let state = self.state_mut();
-        let registers = &mut state.registers;
-        state
-            .power
-            .enter::<O::Client>(&mut registers.radio_phy, &mut registers.platform)
-    }
-
-    /// Wi-Fi's checked cold-reset edge followed by common power. The whole
-    /// transition stays under this exclusive domain borrow with no yield.
-    pub(crate) fn enter_wifi_power(
+    /// Wi-Fi's power-up, its own three things: its power gate opens first,
+    /// its low-power clock is selected after reading what it was, and its
+    /// baseband and MAC are reset, as the block's owner does when it takes
+    /// it. What it found is the power-down's.
+    pub(crate) fn power_up_wifi(
         &mut self,
         _owner: &WifiRadioRegisters,
-    ) -> Result<CommonPower<WifiClient>, CommonRadioPowerError> {
-        let state = self.state_mut();
-        let registers = &mut state.registers;
-        state
-            .power
-            .enter_wifi(&mut registers.radio_phy, &mut registers.platform)
+    ) -> crate::radio::modem::shared_clock::WifiLowPowerFound {
+        let registers = &mut self.state_mut().registers;
+        registers.platform.open_wifi_power();
+        let found = registers.radio_phy.wifi_low_power_found();
+        oer_chips_family_radio_power::clocks::select_wifi_low_power_clock(&mut registers.radio_phy);
+        // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS: the Wi-Fi path pulses
+        // the baseband and MAC reset pair together.
+        registers.radio_phy.pulse_wifi_baseband_and_mac_reset();
+        found
+    }
+
+    /// Wi-Fi's power-down: its low-power clock goes back to what its
+    /// power-up found, and its power gate closes last.
+    pub(crate) fn power_down_wifi(
+        &mut self,
+        _owner: &WifiRadioRegisters,
+        found: crate::radio::modem::shared_clock::WifiLowPowerFound,
+    ) {
+        let registers = &mut self.state_mut().registers;
+        registers.radio_phy.restore_wifi_low_power(found);
+        registers.platform.close_wifi_power();
     }
 
     /// Enter client `K` into coexistence. The shared radio's owner applies
@@ -432,29 +376,6 @@ impl RadioDomain {
     /// Leave client `K` from coexistence.
     pub fn leave_coex<K: RadioClientKind>(&mut self, coexisting: Coexisting<K>) -> CoexAbsent<K> {
         coexisting.leave()
-    }
-
-    /// Leave common radio power as the protocol that owns `owner`.
-    ///
-    /// The last client gives back the analog-I2C hold, restores the
-    /// cold-power baseline captured before the first power edge and then
-    /// gives back the 160 MHz hold.
-    ///
-    /// # Errors
-    ///
-    /// The baseline did not read back; the client then stays entered and the
-    /// proof is returned so the exit can be retried.
-    pub fn exit_common_power<O: RadioClientOwner>(
-        &mut self,
-        _owner: &O,
-        power: CommonPower<O::Client>,
-        _coex: &CoexAbsent<O::Client>,
-    ) -> Result<(), CommonPowerExitFailure<O::Client>> {
-        let state = self.state_mut();
-        let registers = &mut state.registers;
-        state
-            .power
-            .exit(&mut registers.radio_phy, &mut registers.platform, power)
     }
 
     /// Borrow the shared PHY registers with the route restore state, for a
@@ -538,7 +459,6 @@ impl RadioDomain {
             crate::power::clock::module_dependencies(module),
             &mut ModemExecution {
                 port: &mut state.registers.radio_phy,
-                held: &mut state.modem_platform_clocks,
                 platform: &mut state.registers.platform,
             },
         );
@@ -551,7 +471,6 @@ impl RadioDomain {
             crate::power::clock::module_dependencies(module),
             &mut ModemExecution {
                 port: &mut state.registers.radio_phy,
-                held: &mut state.modem_platform_clocks,
                 platform: &mut state.registers.platform,
             },
         );

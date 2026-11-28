@@ -118,7 +118,6 @@ pub(crate) type Failure = (u32, u32);
 /// The phases a failure names.
 pub(crate) mod phase {
     pub const REGISTER: u32 = 1;
-    pub const POWER: u32 = 2;
     pub const MAINTAIN: u32 = 6;
     pub const CHANNEL: u32 = 8;
     pub const MAC_COLD: u32 = 10;
@@ -289,16 +288,15 @@ async fn tune(
     .map_err(|_| (phase::CHANNEL, 1))
 }
 
-/// What stays held for the run beside the radio: coexistence and power.
+/// What stays held for the run beside the radio: coexistence, and the
+/// power and clock words right after Wi-Fi's power-up and clocks.
 pub(crate) struct Held {
-    _coex: Option<
+    pub(crate) coex: Option<
         oer_chips_esp32s31_hal::radio::domain::Coexisting<
             oer_chips_esp32s31_hal::radio::domain::WifiClient,
         >,
     >,
-    _power: oer_chips_esp32s31_hal::radio::domain::CommonPower<
-        oer_chips_esp32s31_hal::radio::domain::WifiClient,
-    >,
+    pub(crate) powered: crate::pair::PowerReadings,
 }
 
 /// Wi-Fi brought up to its first reset (S0 to S3): the clocked client with
@@ -360,9 +358,14 @@ pub(crate) async fn bring_up<'p>(
     let waits = timer.tally().take();
     let coexisting = radio.enter_coex(coex);
     let (cold, walker) = WifiCold::from_partition(wifi);
-    let (powered, power) = cold.power_up(&mut radio).map_err(|_| (phase::POWER, 0))?;
+    let powered = cold.power_up(&mut radio);
     let (mut clocked, first) = powered.enable_clocks(&mut radio);
     clocked.set_initialized(&mut radio, WifiInitialization::Initialized);
+    let powered = {
+        let observed = radio.observe_power();
+        let platform = radio.observe_platform_clocks(&observed.1);
+        crate::pair::power_words(observed, platform)
+    };
     let open = track_if_due(&mut radio, &mut phy, open, timer, platform).await?;
     enable_wifi_rx(&mut radio, &open);
     let channel =
@@ -427,8 +430,8 @@ pub(crate) async fn bring_up<'p>(
         power_irq,
         station,
         held: Held {
-            _coex: Some(coexisting),
-            _power: power,
+            coex: Some(coexisting),
+            powered,
         },
     })
 }

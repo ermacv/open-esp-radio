@@ -27,44 +27,8 @@ pub(crate) fn set_wifi_baseband_reset<P: Placement>(
     });
 }
 
-// SOURCE: ROM_REV0_PHY_OPEN_FE_BB_CLK, S31_MODEM_SYSCON_STRUCT.
-pub(crate) fn enable_phy_calibration_clocks<P: Placement>(
-    registers: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
-) {
-    registers.modify_clk_conf1(|w| {
-        w.set_clk_wifibb_22m_en(ClockGate::Enabled);
-        w.set_clk_wifibb_40m_en(ClockGate::Enabled);
-        w.set_clk_wifibb_44m_en(ClockGate::Enabled);
-        w.set_clk_wifibb_80m_en(ClockGate::Enabled);
-        w.set_clk_wifibb_40x_en(ClockGate::Enabled);
-        w.set_clk_wifibb_80x_en(ClockGate::Enabled);
-        w.set_clk_wifibb_40x1_en(ClockGate::Enabled);
-        w.set_clk_wifibb_80x1_en(ClockGate::Enabled);
-        w.set_clk_wifibb_160x1_en(ClockGate::Enabled);
-        w.set_clk_wifi_apb_en(ClockGate::Enabled);
-        w.set_clk_fe_80m_en(ClockGate::Enabled);
-        w.set_clk_fe_160m_en(ClockGate::Enabled);
-        w.set_clk_fe_apb_en(ClockGate::Enabled);
-        w.set_clk_bt_apb_en(ClockGate::Enabled);
-        w.set_clk_btbb_en(ClockGate::Enabled);
-        w.set_clk_fe_pwdet_adc_en(ClockGate::Enabled);
-        w.set_clk_fe_adc_en(ClockGate::Enabled);
-        w.set_clk_fe_dac_en(ClockGate::Enabled);
-    });
-}
-
-// SOURCE: ROM_REV0_PHY_I2C, S31_MODEM_SYSCON_STRUCT.
-pub(crate) fn select_phy_i2c_160mhz_source<P: Placement>(
-    registers: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
-) {
-    registers.modify_clk_conf(|w| {
-        w.set_clk_i2c_mst_sel_160m(
-            oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m::I2cMst160m,
-        );
-    });
-}
-
-// SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, ROM_REV0_PHY_I2C, S31_MODEM_SYSCON_STRUCT.
+// SOURCE: ESP-IDF 4d80c1b2 `esp_hal_regi2c/esp32s31/include/hal/regi2c_ctrl_ll.h:66-69`
+// (`regi2c_ctrl_ll_master_configure_clock`), S31_MODEM_SYSCON_STRUCT.
 pub(crate) fn restore_phy_i2c_160mhz_source<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
     value: oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m,
@@ -249,56 +213,62 @@ pub(crate) fn set_modem_ieee802154_mac_clock<P: Placement>(
 }
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
-pub(crate) fn enable_modem_frontend_apb_clock<P: Placement>(
+pub(crate) fn set_modem_frontend_apb_clock<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
-        w.set_clk_fe_apb_en(ClockGate::Enabled);
+        w.set_clk_fe_apb_en(value);
     });
 }
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
-pub(crate) fn enable_modem_frontend_80m_clock<P: Placement>(
+pub(crate) fn set_modem_frontend_80m_clock<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
-        w.set_clk_fe_80m_en(ClockGate::Enabled);
+        w.set_clk_fe_80m_en(value);
     });
 }
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
-pub(crate) fn enable_modem_frontend_160m_clock<P: Placement>(
+pub(crate) fn set_modem_frontend_160m_clock<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
-        w.set_clk_fe_160m_en(ClockGate::Enabled);
+        w.set_clk_fe_160m_en(value);
     });
 }
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
-pub(crate) fn enable_modem_frontend_dac_clock<P: Placement>(
+pub(crate) fn set_modem_frontend_dac_clock<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
-        w.set_clk_fe_dac_en(ClockGate::Enabled);
+        w.set_clk_fe_dac_en(value);
     });
 }
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
-pub(crate) fn enable_modem_frontend_pwdet_clock<P: Placement>(
+pub(crate) fn set_modem_frontend_pwdet_clock<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
-        w.set_clk_fe_pwdet_adc_en(ClockGate::Enabled);
+        w.set_clk_fe_pwdet_adc_en(value);
     });
 }
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_MODEM_SYSCON_STRUCT.
-pub(crate) fn enable_modem_frontend_adc_clock<P: Placement>(
+pub(crate) fn set_modem_frontend_adc_clock<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    value: ClockGate,
 ) {
     registers.modify_clk_conf1(|w| {
-        w.set_clk_fe_adc_en(ClockGate::Enabled);
+        w.set_clk_fe_adc_en(value);
     });
 }
 
@@ -465,13 +435,6 @@ pub(crate) fn restore_modem_register_bus_clock<P: Placement>(
     registers.modify_modem_ctrl0(|w| {
         w.set_reg_modem_clk_en(value);
     });
-}
-
-// SOURCE: ESP_IDF_4D59230D_S31_MODEM_PLL_GATE.
-pub(crate) fn configure_modem_source_clocks<P: Placement>(
-    registers: &mut oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio<P>,
-) {
-    super::clock_device::open_pll_source_gate(&mut super::clock_device::PllSourceGate(registers));
 }
 
 // SOURCE: ESP_HAL_63E97BE_S31_MODEM_CLOCK_MAP, S31_PMU_HEADERS.

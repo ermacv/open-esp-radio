@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use oer_chips_esp32s31_pac::dictionaries::{IcgState, Reset};
+use oer_chips_esp32s31_pac::dictionaries::Reset;
 use oer_chips_esp32s31_pac::modem_syscon::{
     ModemSysconClockReset,
     clk_conf::ClkI2cMstSel160m,
@@ -16,60 +16,6 @@ use oer_chips_esp32s31_pac::modem_syscon::{
 use oer_portable_mmio::Placement;
 
 use crate::radio::phy::RadioPhyRegisters;
-
-/// The eighteen PHY-calibration clock gates of `CLK_CONF1`, from one read,
-/// in the order [`restore_calibration_clocks`] writes them.
-fn calibration_clocks<P: Placement>(registers: &ModemSysconClockReset<P>) -> [ClockGate; 18] {
-    let clk_conf1 = registers.read_clk_conf1();
-    [
-        clk_conf1.clk_wifibb_22m_en(),
-        clk_conf1.clk_wifibb_40m_en(),
-        clk_conf1.clk_wifibb_44m_en(),
-        clk_conf1.clk_wifibb_80m_en(),
-        clk_conf1.clk_wifibb_40x_en(),
-        clk_conf1.clk_wifibb_80x_en(),
-        clk_conf1.clk_wifibb_40x1_en(),
-        clk_conf1.clk_wifibb_80x1_en(),
-        clk_conf1.clk_wifibb_160x1_en(),
-        clk_conf1.clk_wifi_apb_en(),
-        clk_conf1.clk_fe_80m_en(),
-        clk_conf1.clk_fe_160m_en(),
-        clk_conf1.clk_fe_apb_en(),
-        clk_conf1.clk_bt_apb_en(),
-        clk_conf1.clk_btbb_en(),
-        clk_conf1.clk_fe_pwdet_adc_en(),
-        clk_conf1.clk_fe_adc_en(),
-        clk_conf1.clk_fe_dac_en(),
-    ]
-}
-
-/// One fresh-read RMW of the eighteen captured gates; every other bit of
-/// `CLK_CONF1` keeps the value read.
-fn restore_calibration_clocks<P: Placement>(
-    registers: &mut ModemSysconClockReset<P>,
-    clocks: [ClockGate; 18],
-) {
-    registers.modify_clk_conf1(|w| {
-        w.set_clk_wifibb_22m_en(clocks[0])
-            .set_clk_wifibb_40m_en(clocks[1])
-            .set_clk_wifibb_44m_en(clocks[2])
-            .set_clk_wifibb_80m_en(clocks[3])
-            .set_clk_wifibb_40x_en(clocks[4])
-            .set_clk_wifibb_80x_en(clocks[5])
-            .set_clk_wifibb_40x1_en(clocks[6])
-            .set_clk_wifibb_80x1_en(clocks[7])
-            .set_clk_wifibb_160x1_en(clocks[8])
-            .set_clk_wifi_apb_en(clocks[9])
-            .set_clk_fe_80m_en(clocks[10])
-            .set_clk_fe_160m_en(clocks[11])
-            .set_clk_fe_apb_en(clocks[12])
-            .set_clk_bt_apb_en(clocks[13])
-            .set_clk_btbb_en(clocks[14])
-            .set_clk_fe_pwdet_adc_en(clocks[15])
-            .set_clk_fe_adc_en(clocks[16])
-            .set_clk_fe_dac_en(clocks[17]);
-    });
-}
 
 /// One fresh-read RMW of the five Bluetooth peripheral gates of
 /// `CLK_CONF`: modem security, ECB, CCM, BAH and the BLE timer.
@@ -104,29 +50,6 @@ fn restore_bluetooth_peripheral_clocks<P: Placement>(
             ClockGate::Disabled
         });
     });
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct ModemSysconPowerObservation {
-    pub wifi_reset_released: bool,
-    pub active_clock_map_configured: bool,
-    pub phy_calibration_clocks_enabled: bool,
-    pub phy_i2c_160mhz_selected: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct ModemSysconPowerBaseline {
-    phy_calibration_clocks: [ClockGate; 18],
-    phy_i2c_160mhz: ClkI2cMstSel160m,
-}
-
-impl ModemSysconPowerBaseline {
-    /// Every gate disabled: the baseline of a host test.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) const DISABLED: Self = Self {
-        phy_calibration_clocks: [ClockGate::Disabled; 18],
-        phy_i2c_160mhz: ClkI2cMstSel160m::Default,
-    };
 }
 
 /// Release state of the two private IEEE 802.15.4 MAC resets.
@@ -266,89 +189,9 @@ impl ModemSysconBluetoothClock {
 }
 
 impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
-    pub(crate) fn modem_syscon_power_baseline(&self) -> ModemSysconPowerBaseline {
-        ModemSysconPowerBaseline {
-            phy_calibration_clocks: calibration_clocks(&self.peripherals.modem_syscon_clock_reset),
-            phy_i2c_160mhz: self
-                .peripherals
-                .modem_syscon_clock_reset
-                .read_clk_conf()
-                .clk_i2c_mst_sel_160m(),
-        }
-    }
-
-    pub(crate) fn restore_modem_syscon_power_baseline(
-        &mut self,
-        baseline: ModemSysconPowerBaseline,
-    ) {
-        let registers = &mut self.peripherals.modem_syscon_clock_reset;
-        super::ops::restore_phy_i2c_160mhz_source(registers, baseline.phy_i2c_160mhz);
-        restore_calibration_clocks(registers, baseline.phy_calibration_clocks);
-    }
-
     #[doc(hidden)]
     pub fn prepare_modem_syscon_clock_map(&mut self) {
         super::ops::prepare_modem_syscon_clock_map(&mut self.peripherals.modem_syscon_clock_reset);
-    }
-
-    #[doc(hidden)]
-    pub fn configure_wifi_power_clock_map(&mut self) {
-        self.prepare_modem_syscon_clock_map();
-    }
-
-    fn modem_syscon_clock_map_configured(&self) -> bool {
-        let clk_conf_power_st = self
-            .peripherals
-            .modem_syscon_clock_reset
-            .read_clk_conf_power_st();
-        let (
-            zb_map_bit_two,
-            frontend_map_bit_one,
-            frontend_map_bit_two,
-            bluetooth_map_bit_two,
-            wifi_map_bit_one,
-            wifi_map_bit_two,
-            modem_peripheral_map_bit_two,
-            modem_apb_map_bit_one,
-            modem_apb_map_bit_two,
-        ) = (
-            clk_conf_power_st
-                .clk_zb_st_map()
-                .contains(IcgState::NogatingActive),
-            clk_conf_power_st
-                .clk_fe_st_map()
-                .contains(IcgState::NogatingModem),
-            clk_conf_power_st
-                .clk_fe_st_map()
-                .contains(IcgState::NogatingActive),
-            clk_conf_power_st
-                .clk_bt_st_map()
-                .contains(IcgState::NogatingActive),
-            clk_conf_power_st
-                .clk_wifi_st_map()
-                .contains(IcgState::NogatingModem),
-            clk_conf_power_st
-                .clk_wifi_st_map()
-                .contains(IcgState::NogatingActive),
-            clk_conf_power_st
-                .clk_modem_peri_st_map()
-                .contains(IcgState::NogatingActive),
-            clk_conf_power_st
-                .clk_modem_apb_st_map()
-                .contains(IcgState::NogatingModem),
-            clk_conf_power_st
-                .clk_modem_apb_st_map()
-                .contains(IcgState::NogatingActive),
-        );
-        zb_map_bit_two
-            && frontend_map_bit_one
-            && frontend_map_bit_two
-            && bluetooth_map_bit_two
-            && wifi_map_bit_one
-            && wifi_map_bit_two
-            && modem_peripheral_map_bit_two
-            && modem_apb_map_bit_one
-            && modem_apb_map_bit_two
     }
 
     #[doc(hidden)]
@@ -359,141 +202,26 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
         );
     }
 
-    #[doc(hidden)]
-    pub(crate) fn set_wifi_baseband_reset(&mut self, reset: Reset) {
-        super::ops::set_wifi_baseband_reset(&mut self.peripherals.modem_syscon_clock_reset, reset);
+    /// Pulse Wi-Fi's baseband and MAC reset together.
+    pub(crate) fn pulse_wifi_baseband_and_mac_reset(&mut self) {
+        self.set_wifi_baseband_and_mac_reset(Reset::Asserted);
+        self.set_wifi_baseband_and_mac_reset(Reset::Released);
     }
 
-    #[doc(hidden)]
-    pub fn enable_phy_calibration_clocks(&mut self) {
-        super::ops::enable_phy_calibration_clocks(&mut self.peripherals.modem_syscon_clock_reset);
-    }
-
-    #[doc(hidden)]
-    pub fn select_phy_i2c_160mhz_source(&mut self) {
-        super::ops::select_phy_i2c_160mhz_source(&mut self.peripherals.modem_syscon_clock_reset);
-    }
-
-    #[doc(hidden)]
-    pub fn modem_syscon_power_observation(&self) -> ModemSysconPowerObservation {
-        let modem_rst_conf = self
-            .peripherals
+    /// The analog-I2C master's source select as it is.
+    pub(crate) fn phy_i2c_master_source(&self) -> ClkI2cMstSel160m {
+        self.peripherals
             .modem_syscon_clock_reset
-            .read_modem_rst_conf();
-        let (wifi_baseband_reset, wifi_mac_reset) =
-            (modem_rst_conf.rst_wifibb(), modem_rst_conf.rst_wifimac());
-        let clk_conf1 = self.peripherals.modem_syscon_clock_reset.read_clk_conf1();
-        let (
-            wifi_bb_22m,
-            wifi_bb_40m,
-            wifi_bb_44m,
-            wifi_bb_80m,
-            wifi_bb_40x,
-            wifi_bb_80x,
-            wifi_bb_40x1,
-            wifi_bb_80x1,
-            wifi_bb_160x1,
-            wifi_apb,
-            frontend_80m,
-            frontend_160m,
-            frontend_apb,
-            bluetooth_apb,
-            bluetooth_baseband,
-            frontend_power_detector_adc,
-            frontend_adc,
-            frontend_dac,
-        ) = (
-            clk_conf1.clk_wifibb_22m_en(),
-            clk_conf1.clk_wifibb_40m_en(),
-            clk_conf1.clk_wifibb_44m_en(),
-            clk_conf1.clk_wifibb_80m_en(),
-            clk_conf1.clk_wifibb_40x_en(),
-            clk_conf1.clk_wifibb_80x_en(),
-            clk_conf1.clk_wifibb_40x1_en(),
-            clk_conf1.clk_wifibb_80x1_en(),
-            clk_conf1.clk_wifibb_160x1_en(),
-            clk_conf1.clk_wifi_apb_en(),
-            clk_conf1.clk_fe_80m_en(),
-            clk_conf1.clk_fe_160m_en(),
-            clk_conf1.clk_fe_apb_en(),
-            clk_conf1.clk_bt_apb_en(),
-            clk_conf1.clk_btbb_en(),
-            clk_conf1.clk_fe_pwdet_adc_en(),
-            clk_conf1.clk_fe_adc_en(),
-            clk_conf1.clk_fe_dac_en(),
+            .read_clk_conf()
+            .clk_i2c_mst_sel_160m()
+    }
+
+    /// Write the analog-I2C master's source select.
+    pub(crate) fn set_phy_i2c_master_source(&mut self, source: ClkI2cMstSel160m) {
+        super::ops::restore_phy_i2c_160mhz_source(
+            &mut self.peripherals.modem_syscon_clock_reset,
+            source,
         );
-        ModemSysconPowerObservation {
-            wifi_reset_released: matches!(
-                wifi_baseband_reset,
-                oer_chips_esp32s31_pac::dictionaries::Reset::Released
-            ) && matches!(
-                wifi_mac_reset,
-                oer_chips_esp32s31_pac::dictionaries::Reset::Released
-            ),
-            active_clock_map_configured: self.modem_syscon_clock_map_configured(),
-            phy_calibration_clocks_enabled: matches!(
-                wifi_bb_22m,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                wifi_bb_40m,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                wifi_bb_44m,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                wifi_bb_80m,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                wifi_bb_40x,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                wifi_bb_80x,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                wifi_bb_40x1,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                wifi_bb_80x1,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                wifi_bb_160x1,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                wifi_apb,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                frontend_80m,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                frontend_160m,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                frontend_apb,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                bluetooth_apb,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                bluetooth_baseband,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                frontend_power_detector_adc,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                frontend_adc,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ) && matches!(
-                frontend_dac,
-                oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate::Enabled
-            ),
-            phy_i2c_160mhz_selected: matches!(
-                self.peripherals
-                    .modem_syscon_clock_reset
-                    .read_clk_conf()
-                    .clk_i2c_mst_sel_160m(),
-                ClkI2cMstSel160m::I2cMst160m
-            ),
-        }
     }
 
     #[doc(hidden)]

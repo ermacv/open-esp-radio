@@ -1665,12 +1665,6 @@ dependencies = [
 [[package]]
 name = "oer-chips-family-radio-power"
 version = "0.1.0"
-dependencies = [
- "oer-portable-clock",
- "oer-portable-time",
- "oer-portable-time-virtual",
- "oer-protocols-radio-coex",
-]
 
 [[package]]
 name = "oer-chips-family-registers-analog-i2c"

@@ -5128,18 +5128,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
     ("PhyI2cParallelAccess::is_busy", SAMPLED_BIT),
     ("PllRegisters::calibration_done", SAMPLED_BIT),
-    (
-        "PowerBaselinePort::bus_matches",
-        "predicate: a register matches the cold baseline",
-    ),
-    (
-        "PowerBaselinePort::source_matches",
-        "predicate: a register matches the cold baseline",
-    ),
-    (
-        "PowerBaselinePort::syscon_matches",
-        "predicate: a register matches the cold baseline",
-    ),
     ("Produce::current", PHASE_C),
     ("Produce::register", PHASE_C),
     ("PsramCommandRegisters::busy", SAMPLED_BIT),
@@ -6176,7 +6164,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[("chips/esp32s31/app/src/lib.rs", 1, BY
 /// only shrinks.
 const ERROR_STATES: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/app/src/lib.rs", 1, BY_PUMP),
-    ("chips/esp32s31/hal/src/power/radio.rs", 1, BY_PHY_OWNER),
     ("chips/esp32s31/hal/src/radio/coex.rs", 1, BY_RECEIVE),
     ("chips/esp32s31/hal/src/radio/phy/i2c.rs", 2, BY_PHY_OWNER),
     (
@@ -6333,12 +6320,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     ("chips/family/drivers/regi2c/src/lib.rs", 1, BY_PHY_PROGRAMS),
-    ("chips/family/radio/power/src/domain.rs", 1, BY_PHY_OWNER),
-    (
-        "chips/family/radio/power/src/membership.rs",
-        1,
-        BY_PHY_OWNER,
-    ),
     (
         "chips/family/drivers/watchdog/src/policy.rs",
         1,
@@ -8966,12 +8947,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the channel operations are built for the chip only; the host reads none of this",
     ),
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/client.rs",
-        "clippy::type_complexity",
-        1,
-        "the failure returns the owner beside its power proof",
-    ),
-    (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/receive.rs",
         "unsafe_code",
         3,
@@ -9606,18 +9581,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::fn_params_excessive_bools",
         1,
         BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/family/radio/power/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        BY_PHY_OWNER,
-    ),
-    (
-        "chips/family/radio/power/src/lib.rs",
-        "clippy::struct_excessive_bools",
-        1,
-        BY_PHY_OWNER,
     ),
     (
         "hil/probes/esp32s31-boot-smoke/src/main.rs",

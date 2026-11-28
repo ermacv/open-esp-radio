@@ -683,7 +683,11 @@ async fn worker(
         _mac_irq,
         _power_irq,
         station,
-        held,
+        // Coexistence stays held for the run.
+        crate::radio::Held {
+            coex: _coex,
+            powered: _powered,
+        },
         frames,
         mut ordinary,
     ) = match up.await {

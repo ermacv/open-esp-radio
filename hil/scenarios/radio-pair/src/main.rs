@@ -111,6 +111,68 @@ const BUFFERS: u8 = 32;
 /// Case C's long cases: 700 and 1 500 octets (`case_c::Case::tag`).
 const LONG_TAGS: [u32; 2] = [5, 6];
 
+/// R7's turns of power, each with RF woken.
+const POWER_TURNS: u32 = 5;
+
+/// The readings of `of` that differ from `against`'s at the same item and
+/// index, each with the other's.
+fn differ(of: &[service::Reading], against: &[service::Reading]) -> Vec<serde_json::Value> {
+    of.iter()
+        .filter_map(|reading| {
+            let other = against
+                .iter()
+                .find(|other| other.item == reading.item && other.index == reading.index);
+            (other.map(|other| other.value) != Some(reading.value))
+                .then(|| serde_json::json!({ "reading": reading, "against": other }))
+        })
+        .collect()
+}
+
+/// The receiver's power and clock words at each point, kept, and what
+/// `tasks/450` and `tasks/454` compare: the last power-down against the
+/// cold snapshot, the last power-up against the bring-up's powered words,
+/// and the first turn's against the last's.
+fn power_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use service::PowerPoint;
+    let cold = snapshot(cx, RECEIVER, Snapshot::Cold)?;
+    let mut at = |cx: &mut Cx<'_>, which, name| {
+        let words = snapshot(cx, RECEIVER, Snapshot::Power(which))?;
+        keep(cx, RECEIVER, name, &words);
+        Ok::<_, Failure>(words)
+    };
+    let powered = at(cx, PowerPoint::BroughtPowered, "power-brought")?;
+    let _woken = at(cx, PowerPoint::Woken, "power-woken")?;
+    let first_down = at(cx, PowerPoint::FirstDown, "r7-first-down")?;
+    let first_up = at(cx, PowerPoint::FirstUp, "r7-first-up")?;
+    let last_down = at(cx, PowerPoint::LastDown, "r7-last-down")?;
+    let last_up = at(cx, PowerPoint::LastUp, "r7-last-up")?;
+    keep(
+        cx,
+        RECEIVER,
+        "r7-down-against-cold",
+        &differ(&last_down, &cold),
+    );
+    keep(
+        cx,
+        RECEIVER,
+        "r7-up-against-powered",
+        &differ(&last_up, &powered),
+    );
+    keep(
+        cx,
+        RECEIVER,
+        "r7-down-against-first",
+        &differ(&last_down, &first_down),
+    );
+    keep(
+        cx,
+        RECEIVER,
+        "r7-up-against-first",
+        &differ(&last_up, &first_up),
+    );
+    Ok(())
+}
+
 /// The addresses the bring-up gave, which the later cases use.
 #[derive(Clone, Copy)]
 struct Addresses {
@@ -134,6 +196,8 @@ enum Snapshot {
     Cold,
     /// After it.
     Up,
+    /// The receiver's power and clock words at a point.
+    Power(service::PowerPoint),
 }
 
 /// `role`'s whole `snapshot`, page by page.
@@ -149,6 +213,9 @@ fn snapshot(
         let answer = match snapshot {
             Snapshot::Cold => device.call(SnapshotCold { page: next }, STEP)?,
             Snapshot::Up => device.call(SnapshotUp { page: next }, STEP)?,
+            Snapshot::Power(which) => {
+                device.call(service::PowerWords { which, page: next }, STEP)?
+            }
         };
         match answer {
             SnapshotPage::Readings {
@@ -348,7 +415,8 @@ fn turns(
                     && anomalies(after) == 0
                     && match (kind, rf) {
                         (TurnKind::Restart, TurnedRf::Kept)
-                        | (TurnKind::CloseAndWake, TurnedRf::ClosedAndWoken { .. }) => true,
+                        | (TurnKind::CloseAndWake, TurnedRf::ClosedAndWoken { .. })
+                        | (TurnKind::PowerTurn, TurnedRf::PowerTurned { .. }) => true,
                         (TurnKind::CloseWakeAndTrack, TurnedRf::Tracked { conversions, .. }) => {
                             conversions.ready > 0 && conversions.not_ready == 0
                         }
@@ -491,6 +559,16 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
         TRACKED_TURNS,
         "r6",
     )?;
+    // R7: turns of power with RF woken, then the words of the points.
+    turns(
+        cx,
+        &mut timeline,
+        &mut failed,
+        TurnKind::PowerTurn,
+        POWER_TURNS,
+        "r7",
+    )?;
+    power_words(cx)?;
     // The sender's rounds.
     let sent = cx.device(SENDER)?.wait(rounds, ROUNDS_TIMEOUT)?;
     keep(cx, SENDER, "rounds", &sent);

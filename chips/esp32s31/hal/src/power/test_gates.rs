@@ -3,15 +3,13 @@
 
 use std::{boxed::Box, vec::Vec};
 
-use super::platform::{PlatformClock, PlatformGates, PlatformHold, WifiPowerGate};
+use super::platform::{I2cMasterSource, PlatformClock, PlatformGates};
 
 /// One edge the recording gates saw.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GateEvent {
     Acquire(PlatformClock),
     Release(PlatformClock),
-    OpenWifiPower,
-    CloseWifiPower,
 }
 
 /// Platform gates that tell `sink` of every edge and keep the holds out.
@@ -39,26 +37,15 @@ impl RecordingGates {
 }
 
 impl PlatformGates for RecordingGates {
-    fn acquire(&mut self, clock: PlatformClock) -> PlatformHold {
+    fn acquire(&mut self, clock: PlatformClock, _source: &mut impl I2cMasterSource) {
         (self.sink)(GateEvent::Acquire(clock));
         self.held.push(clock);
-        PlatformHold::for_test(clock)
     }
-    fn release(&mut self, hold: PlatformHold) {
-        let clock = hold.clock();
+    fn release(&mut self, clock: PlatformClock, _source: &mut impl I2cMasterSource) {
         (self.sink)(GateEvent::Release(clock));
         let Some(index) = self.held.iter().position(|held| *held == clock) else {
             panic!("{clock:?} is released without its hold");
         };
         self.held.remove(index);
-    }
-}
-
-impl WifiPowerGate for RecordingGates {
-    fn open_wifi_power(&mut self) {
-        (self.sink)(GateEvent::OpenWifiPower);
-    }
-    fn close_wifi_power(&mut self) {
-        (self.sink)(GateEvent::CloseWifiPower);
     }
 }

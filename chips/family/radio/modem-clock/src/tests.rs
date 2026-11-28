@@ -144,7 +144,7 @@ const IEEE802154_EDGES: [Fixture; 7] = [
     Fixture::Ieee802154ApbAndMac,
 ];
 
-type Counts = ModemClockCounts<Fixture>;
+type Counts = ModemClockCounts<Fixture, u8>;
 
 fn edges(set: DependencySet<Fixture>) -> Vec<Fixture> {
     set.low_bit_first().collect()
@@ -167,11 +167,11 @@ fn the_fixture_table_is_in_index_order() {
 fn one_module_acquires_and_releases_its_set_lowest_device_first() {
     let mut counts = Counts::new();
     let set = Module::Ieee802154.dependencies();
-    assert_eq!(edges(counts.acquire(set)), IEEE802154_EDGES);
+    assert_eq!(edges(counts.acquire(set, || 0)), IEEE802154_EDGES);
     for dependency in IEEE802154_EDGES {
         assert_eq!(counts.holders(dependency), 1);
     }
-    assert_eq!(edges(counts.release(set)), IEEE802154_EDGES);
+    assert_eq!(edges(counts.release(set).0), IEEE802154_EDGES);
     assert!(all_zero(&counts));
 }
 
@@ -180,10 +180,10 @@ fn a_second_module_enables_only_its_missing_dependencies() {
     let mut counts = Counts::new();
     let wifi = Module::Wifi.dependencies();
     let bluetooth = Module::Bluetooth.dependencies();
-    counts.acquire(wifi);
+    counts.acquire(wifi, || 0);
     // Coexistence, the PLL source and the 80x1 clock are already on for Wi-Fi.
     assert_eq!(
-        edges(counts.acquire(bluetooth)),
+        edges(counts.acquire(bluetooth, || 0)),
         [
             Fixture::Etm,
             Fixture::BtMac,
@@ -195,7 +195,7 @@ fn a_second_module_enables_only_its_missing_dependencies() {
     assert_eq!(counts.holders(Fixture::Pll160AndModemSource), 2);
     // Leaving Wi-Fi keeps every dependency Bluetooth still uses.
     assert_eq!(
-        edges(counts.release(wifi)),
+        edges(counts.release(wifi).0),
         [
             Fixture::WifiApb,
             Fixture::WifiBb44m,
@@ -204,7 +204,7 @@ fn a_second_module_enables_only_its_missing_dependencies() {
         ]
     );
     assert_eq!(counts.holders(Fixture::Pll160AndModemSource), 1);
-    counts.release(bluetooth);
+    counts.release(bluetooth).0;
     assert!(all_zero(&counts));
 }
 
@@ -213,13 +213,16 @@ fn the_analog_i2c_master_edge_follows_every_module_request() {
     let mut counts = Counts::new();
     let phy = Module::Phy.dependencies();
     let analog = Module::AnalogI2cMaster.dependencies();
-    assert!(edges(counts.acquire(phy)).contains(&Fixture::AnalogI2cMaster));
+    assert!(edges(counts.acquire(phy, || 0)).contains(&Fixture::AnalogI2cMaster));
     // The platform owner counts analog-I2C references, so each request
     // reaches it even while the dependency is already enabled.
-    assert_eq!(edges(counts.acquire(analog)), [Fixture::AnalogI2cMaster]);
+    assert_eq!(
+        edges(counts.acquire(analog, || 0)),
+        [Fixture::AnalogI2cMaster]
+    );
     assert_eq!(counts.holders(Fixture::AnalogI2cMaster), 2);
-    assert_eq!(edges(counts.release(analog)), [Fixture::AnalogI2cMaster]);
-    assert!(edges(counts.release(phy)).contains(&Fixture::AnalogI2cMaster));
+    assert_eq!(edges(counts.release(analog).0), [Fixture::AnalogI2cMaster]);
+    assert!(edges(counts.release(phy).0).contains(&Fixture::AnalogI2cMaster));
     assert!(all_zero(&counts));
 }
 
@@ -228,19 +231,19 @@ fn initialized_wifi_keeps_its_clocks_and_re_enables_them_on_the_next_request() {
     let mut counts = Counts::new();
     counts.set_wifi_initialized(WifiInitialization::Initialized);
     let wifi = Module::Wifi.dependencies();
-    counts.acquire(wifi);
+    counts.acquire(wifi, || 0);
     // Only the dependencies outside the Wi-Fi clock group are switched off.
     assert_eq!(
-        edges(counts.release(wifi)),
+        edges(counts.release(wifi).0),
         [Fixture::Pll160AndModemSource, Fixture::Coexistence]
     );
     assert!(all_zero(&counts));
     // The next zero-to-one request enables them again, including the
     // baseband reset carried by the WifiBb edge.
-    assert!(edges(counts.acquire(wifi)).contains(&Fixture::WifiBb));
+    assert!(edges(counts.acquire(wifi, || 0)).contains(&Fixture::WifiBb));
     counts.set_wifi_initialized(WifiInitialization::Uninitialized);
     assert_eq!(
-        edges(counts.release(wifi)),
+        edges(counts.release(wifi).0),
         [
             Fixture::Pll160AndModemSource,
             Fixture::Coexistence,
@@ -257,15 +260,15 @@ fn initialized_wifi_keeps_its_clocks_and_re_enables_them_on_the_next_request() {
 fn a_count_reaches_the_bound_and_returns_to_zero() {
     let mut counts = Counts::new();
     let set = DependencySet::of(&[Fixture::Etm]);
-    assert_eq!(edges(counts.acquire(set)), [Fixture::Etm]);
+    assert_eq!(edges(counts.acquire(set, || 0)), [Fixture::Etm]);
     for _ in 1..u8::MAX {
-        assert!(edges(counts.acquire(set)).is_empty());
+        assert!(edges(counts.acquire(set, || 0)).is_empty());
     }
     assert_eq!(counts.holders(Fixture::Etm), u8::MAX);
     for _ in 1..u8::MAX {
-        assert!(edges(counts.release(set)).is_empty());
+        assert!(edges(counts.release(set).0).is_empty());
     }
-    assert_eq!(edges(counts.release(set)), [Fixture::Etm]);
+    assert_eq!(edges(counts.release(set).0), [Fixture::Etm]);
     assert_eq!(counts.holders(Fixture::Etm), 0);
 }
 
@@ -293,4 +296,34 @@ fn a_set_lists_its_members_lowest_device_first_and_nothing_else() {
 fn a_set_shows_its_members_lowest_device_first() {
     let set = DependencySet::of(&[Fixture::WifiMac, Fixture::ModemAdcCommonFe]);
     assert_eq!(std::format!("{set:?}"), "{ModemAdcCommonFe, WifiMac}");
+}
+
+/// The first hold of anything publishes, and the last release of
+/// everything gives back what the publication found; a release with
+/// holders left gives nothing.
+#[test]
+fn the_power_state_is_published_at_the_first_hold_and_given_back_at_the_last() {
+    let mut counts = Counts::new();
+    let phy = Module::Phy.dependencies();
+    let wifi = Module::Wifi.dependencies();
+    let mut publications = 0;
+    counts.acquire(phy, || {
+        publications += 1;
+        5
+    });
+    counts.acquire(wifi, || {
+        publications += 1;
+        9
+    });
+    assert_eq!(publications, 1, "a second holder does not publish again");
+    assert_eq!(counts.release(phy).1, Released::Held);
+    assert_eq!(counts.release(wifi).1, Released::Last(5));
+    assert!(all_zero(&counts));
+    counts.acquire(wifi, || 6);
+    assert_eq!(
+        counts.release(wifi).1,
+        Released::Last(6),
+        "the next epoch's own"
+    );
+    assert_eq!(counts.release(wifi), (DependencySet::EMPTY, Released::Held));
 }

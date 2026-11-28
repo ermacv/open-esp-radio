@@ -1,44 +1,17 @@
-# Shared radio domain drivers
+# Radio power decisions
 
-`oer-chips-family-radio-power` executes common power prerequisites, checks the semantic
-readback, restores the cold-power baseline in three verified stages, and
-counts platform clock references above a retained permanent memory owner.
-It is generic over register and reference-storage ports and contains no chip,
-PAC, runtime, protocol driver, reset or unsafe dependency.
+`oer-chips-family-radio-power` holds two decisions of the radio's power over
+chip-owned ports. It has no chip, PAC, runtime, protocol driver, reset or
+unsafe dependency.
 
-`power::PowerSequenceBackend` takes MPLL before PMU publication, opens the bus
-and maps, takes the 160 MHz reference before selecting the source, pulses only
-Wi-Fi baseband reset, enables calibration clocks and selects PHY I2C before
-its master reference. All readbacks are sampled after the final edge and checked
-in their original order. A failed readback names its checkpoint; the caller
-retains the references taken before it.
+- `clocks`: Wi-Fi's low-power clock choice. XTAL32K is chosen only for that
+  RTC source; every other RTC selector, invalid values included, gives
+  RC_SLOW. SOURCE: ESP-IDF 4d59230d `esp_perip_clk_init`.
+- `epoch`: the registration's packed counter across route retirement.
 
-`baseline::PowerBaselinePort` lends an opaque chip snapshot. Restore verifies
-syscon, source and bus in order, returning before the next write on disagreement.
-The caller retains its snapshot until success. Monotonic ICG maps are excluded.
-
-The platform clocks' counts are the chip's radio domain's (the S31's
-`power::platform`): taking and giving back a platform clock cannot be refused.
-The family selects Wi-Fi XTAL32K only for that RTC source; every other
-RTC selector, including invalid values, retains the existing RC_SLOW selection.
-
-The S31 modem tables live in `knowledge::modem_clock`; its HAL newtype binds
-them to `oer-chips-family-radio-modem-clock`, whose accounting the HAL's radio
-domain holds. The family's `membership` driver owns first/last common-power membership,
-retained baseline commit, retry order, one-time Wi-Fi reset and coexistence
-participant accounting. `epoch` retains the packed registration counter across
-route retirement. `domain` checks BTBB registration/gain generation before its
-first initialization, orders low-power selector/reference edges, and sequences
-external coexistence.
-
-The HAL's S31 binding retains public affine client/registration/coexistence
-proofs, clock guards, snapshots, register owners and PHY transactions. Its
-methods lend those atoms and owners to the family driver and translate typed
-results. Entry ports borrow a provider; release ports require only the held
-guards. The family obtains no register handle or reset authority. Exact affine
-reunion, both quarantine guards and the cancellation reporter ABI remain HAL
-custody obligations. Chip PHY and radio-system lifecycle run above this binding.
-
-Recording fake ports use `oer-portable-time-virtual` to check effect order, elapsed atom
-time, partial failures, first/last clock edges and permanent-owner retention.
-HAL tests separately check register atoms and ownership/UI constraints.
+No owner of common power exists. Wi-Fi's power-up is Wi-Fi's own three
+things in the S31 HAL: its power gate, its low-power clock (read before it is
+written and written back at its power-down) and its block's reset. Every
+field the radio's modules share is written only by the modem clock
+accounting (`oer-chips-family-radio-modem-clock`), at its first hold and its
+last release.
