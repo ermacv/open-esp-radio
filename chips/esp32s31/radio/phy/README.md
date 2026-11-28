@@ -201,7 +201,8 @@ TX-power control's four analog registers by bounded direct writes), makes
 each edge of `phy_close_rf`, releases TSENS where it is held, writes the
 PHY's own fields that hold power, an enable or a reset to their named off
 values (`hal::radio::phy::own_fields`: the analog-I2C peripheral's reset
-and power, `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface;
+and power, `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface,
+the baseband's analog-I2C power `HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BB_I2C`;
 `RF_PWC.XPD_RF_CIRCUIT` is the close's), leaves configuration (the AGC
 update mode, the 40 MHz state, the tick's target) to the next take, and
 releases `PHY_CALIBRATION` and `PHY`. What its bounded writes did is the

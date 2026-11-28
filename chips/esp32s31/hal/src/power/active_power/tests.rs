@@ -71,3 +71,32 @@ fn the_radio_s_stage_writes_the_front_end_s_bits_alone() {
         assert_eq!(word & 0x0040_000f, 0x0040_000f);
     }
 }
+
+/// The take-down's write: the baseband's analog-I²C power off, the PLLs'
+/// power and every other field as they were.
+#[test]
+fn the_radio_s_stage_takes_the_baseband_i2c_power_down_alone() {
+    for fill in [0, u32::MAX, 0x5a5a_a5a5] {
+        let mut words = memory(fill);
+        let mut owner = ActivePower::<Radio, _>::host(&mut words).expect("memory holds the PMU");
+        owner.enable_frontend_baseband_power();
+        let plls = |owner: &ActivePower<Radio, _>| {
+            let word = owner.part.read_hp_active_hp_ck_power();
+            (
+                word.hp_active_xpd_cpll(),
+                word.hp_active_xpd_cpll_i2c(),
+                word.hp_active_xpd_mpll(),
+                word.hp_active_xpd_mpll_i2c(),
+            )
+        };
+        let before = (owner.record_word(), plls(&owner));
+        owner.disable_frontend_baseband_i2c_power();
+        assert!(!owner.frontend_baseband_i2c_powered());
+        assert_eq!(plls(&owner), before.1, "the PLLs' power kept");
+        assert_eq!(
+            (before.0 ^ owner.record_word()).count_ones(),
+            1,
+            "one field changed"
+        );
+    }
+}

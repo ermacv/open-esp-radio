@@ -144,4 +144,27 @@ impl<P: Placement> ActivePower<Radio, P> {
             w.set_hp_active_xpd_bb_i2c(true);
         });
     }
+
+    /// Take the baseband's analog-I²C power down
+    /// (`HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BB_I2C`, bit 22), the one field
+    /// of [`Self::enable_frontend_baseband_power`] that holds power; every
+    /// other bit of the word as read. The PHY's take-down's, among its own
+    /// fields. Clear at power-on, set from the first registration on.
+    ///
+    /// SOURCE: S31_PMU_HEADERS. The word's power-on image keeps the bit
+    /// clear (the stand's first cold snapshot after a power cycle,
+    /// `0x44000000`).
+    pub(crate) fn disable_frontend_baseband_i2c_power(&mut self) {
+        self.part.modify_hp_active_hp_ck_power(|w| {
+            w.set_hp_active_xpd_bb_i2c(false);
+        });
+    }
+
+    /// Whether the baseband's analog-I²C power is on: a test's reading.
+    #[cfg(test)]
+    pub(crate) fn frontend_baseband_i2c_powered(&self) -> bool {
+        self.part
+            .read_hp_active_hp_ck_power()
+            .hp_active_xpd_bb_i2c()
+    }
 }

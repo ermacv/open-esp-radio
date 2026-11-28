@@ -16,9 +16,11 @@ fn the_take_down_switches_power_enables_and_resets_off() {
             analog.xpd_perif_i2c(),
             baseband.wifi_enable(),
             baseband.bit_28_opaque(),
+            parts.active_power.frontend_baseband_i2c_powered(),
         )
     });
-    let (reset_released, powered, wifi, mac) = read;
+    let (reset_released, powered, wifi, mac, baseband_i2c) = read;
+    assert!(!baseband_i2c, "the baseband's analog-I2C power off");
     assert!(!reset_released, "the analog-I2C reset asserted");
     assert!(!powered, "the analog-I2C power off");
     assert_eq!(wifi, WifiEnable::Disabled);
