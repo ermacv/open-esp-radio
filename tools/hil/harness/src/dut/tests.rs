@@ -120,3 +120,48 @@ fn a_device_that_did_not_restart_keeps_its_boot_and_link() {
     );
     assert_eq!(board.resets.get(), 0);
 }
+
+/// After the fatal path's software reset the device enumerates again: the
+/// console opened first is the old one and closes, and the device is away
+/// from USB for a while; the console opened again answers the new boot.
+#[test]
+fn a_restart_whose_first_console_closes_continues_on_the_reopened_one() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = board.connect().unwrap();
+    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
+        .with_hello(HELLO)
+        .with_reopens(5, std::time::Duration::ZERO);
+    board.boots.set(101);
+    board.closing_links.set(1);
+    board.absent.set(2);
+    assert_eq!(dut.follow_restart().map(|boot| boot.boot_id), Ok(101));
+    assert_eq!(board.resets.get(), 0, "no reset of the board");
+    assert_eq!(board.closing_links.get(), 0);
+    assert_eq!(board.absent.get(), 0);
+}
+
+/// A device that never answers again: the reopenings' bound refuses, with
+/// the last cause.
+#[test]
+fn a_restart_no_console_answers_is_refused_at_the_bound() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = board.connect().unwrap();
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
+        .with_hello(HELLO)
+        .with_reopens(3, std::time::Duration::ZERO);
+    board.boots.set(101);
+    board.closing_links.set(2);
+    board.absent.set(5);
+    let refused = dut.follow_restart();
+    assert!(
+        refused.as_ref().is_err_and(
+            |reason| reason.contains("within 3 reopenings") && reason.contains("not on USB")
+        ),
+        "{refused:?}"
+    );
+    assert!(dut.link().is_none());
+    assert_eq!(board.resets.get(), 0);
+}

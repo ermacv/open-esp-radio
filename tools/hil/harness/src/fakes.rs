@@ -73,6 +73,11 @@ pub(crate) struct FakeBoard {
     /// Links the board opens next on which the running image's Hello is
     /// lost: the device shows its boot by another frame and answers nothing.
     pub hellos_lost: Cell<usize>,
+    /// Links the board opens next whose line closes at once: the old
+    /// console of a device that left USB to enumerate again.
+    pub closing_links: Cell<usize>,
+    /// Connections the board refuses next: the device is away from USB.
+    pub absent: Cell<usize>,
     /// How a device behaves on a link the board opens while its image runs.
     pub serve: fn(Device),
     /// The router operations the cases ran, and how the router answers.
@@ -90,6 +95,8 @@ impl FakeBoard {
             resets: Cell::new(0),
             boots: Cell::new(100),
             hellos_lost: Cell::new(0),
+            closing_links: Cell::new(0),
+            absent: Cell::new(0),
             routed: std::cell::RefCell::new(Vec::new()),
             router: |_| Err("no router".to_owned()),
         }
@@ -130,6 +137,17 @@ impl Board for FakeBoard {
             .map_err(|error| error.to_string())
     }
     fn connect(&self) -> Result<Link, String> {
+        if self.absent.get() > 0 {
+            self.absent.set(self.absent.get() - 1);
+            return Err("the board is not on USB".to_owned());
+        }
+        if self.closing_links.get() > 0 {
+            self.closing_links.set(self.closing_links.get() - 1);
+            // The device end goes at once: the line closes.
+            let (device, link) = Device::new(self.boots.get());
+            drop(device);
+            return Ok(link);
+        }
         if !self.image_up.get() {
             return Ok(device(self.boots.get(), Behavior::Silent));
         }

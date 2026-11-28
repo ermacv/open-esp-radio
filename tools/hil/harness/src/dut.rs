@@ -4,15 +4,27 @@
 //! same image. The new console answers also a device the rung did not
 //! restart, so the reset counts only when another boot answers than the
 //! last one seen, which outlives a link a failed reset dropped.
+//!
+//! A device that restarts by itself (the fatal path's software reset)
+//! leaves USB and enumerates again: the console opened at once is the old
+//! one, and its line closes. That close is the restart itself, so the
+//! console is opened again, a bounded number of times, until another boot
+//! answers.
 
 use std::time::Duration;
 
-use oer_tools_hil_link::{Boot, Link};
+use oer_tools_hil_link::{Boot, Link, LinkError};
 
 use crate::finish::Board;
 
 /// How long a reset boot may take to say Hello.
 const RESET_HELLO: Duration = Duration::from_secs(10);
+/// How often the console is opened again after a device's own restart,
+/// and the pause before each: the bound of a USB re-enumeration (the
+/// stand's board came back 1.6 s after its power, `tasks/473`) many times
+/// over.
+const RESTART_REOPENS: usize = 20;
+const RESTART_PAUSE: Duration = Duration::from_millis(500);
 
 pub(crate) struct Dut<'a> {
     link: Option<Link>,
@@ -23,6 +35,10 @@ pub(crate) struct Dut<'a> {
     /// What the run's image was built with.
     built: oer_tools_image_bundle::BuildChoice,
     hello: Duration,
+    /// The reopenings a device's own restart may take, and the pause
+    /// before each.
+    reopens: usize,
+    pause: Duration,
 }
 
 impl<'a> Dut<'a> {
@@ -41,7 +57,16 @@ impl<'a> Dut<'a> {
             image_crc32,
             built,
             hello: RESET_HELLO,
+            reopens: RESTART_REOPENS,
+            pause: RESTART_PAUSE,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_reopens(mut self, reopens: usize, pause: Duration) -> Self {
+        self.reopens = reopens;
+        self.pause = pause;
+        self
     }
 
     #[cfg(test)]
@@ -108,7 +133,32 @@ impl Device for Dut<'_> {
         self.seen = previous;
         // The console opens again on the device's new boot.
         self.link = None;
-        self.reconnect(previous, "the device's restart")
+        let what = "the device's restart";
+        let mut last = String::from("no reopening was made");
+        for _ in 0..self.reopens {
+            // A board away from USB has no console to open yet, and a line
+            // that closes is the old console's: the device is restarting.
+            let link = match self.board.connect() {
+                Ok(link) => link,
+                Err(error) => {
+                    last = error;
+                    std::thread::sleep(self.pause);
+                    continue;
+                }
+            };
+            let answered = link.boot(self.hello);
+            if let Err(error @ LinkError::Transport(_)) = &answered {
+                self.seen = link.running_boot_id().or(self.seen);
+                last = error.to_string();
+                std::thread::sleep(self.pause);
+                continue;
+            }
+            return self.take(link, answered, previous, what);
+        }
+        Err(format!(
+            "after {what}: no console answered within {} reopenings: {last}",
+            self.reopens
+        ))
     }
 
     fn router(
@@ -125,6 +175,18 @@ impl Dut<'_> {
     fn reconnect(&mut self, previous: Option<u64>, what: &str) -> Result<Boot, String> {
         let link = self.board.connect()?;
         let answered = link.boot(self.hello);
+        self.take(link, answered, previous, what)
+    }
+
+    /// Take the boot that answered on `link`: it counts only when another
+    /// boot answers than `previous` and runs the built image.
+    fn take(
+        &mut self,
+        link: Link,
+        answered: Result<Boot, LinkError>,
+        previous: Option<u64>,
+        what: &str,
+    ) -> Result<Boot, String> {
         // A frame names its boot also when the boot's Hello does not come.
         self.seen = link.running_boot_id().or(previous);
         let boot = answered.map_err(|error| format!("after {what}: {error}"))?;
