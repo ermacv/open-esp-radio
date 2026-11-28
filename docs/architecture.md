@@ -1180,11 +1180,16 @@ defines the scan's scope and limits.
   arena or dynamic borrow guard.
 
 No owner of common power exists. Wi-Fi's power-up is its own three things
-(its power gate, its low-power clock read before written and written back at
-its power-down, its block's reset); every field the radio's modules share is
-written only by the modem clock accounting, at its first hold and its last
-release, the modem's bus clock, ICG code and maps being its edge of "any
-holder". HAL keeps the clock-word claim, register atoms and PHY custody. S31 modem clock
+(its power gate, its low-power clock selected and deselected to its reset
+values at its power-down, its block's reset); every field the radio's
+modules share is written only by the modem clock accounting, at its first
+hold and its last release, the modem's bus clock, ICG code and maps being its
+edge of "any holder". A take-down writes known values and keeps nothing a
+set-up found: the last release writes the ICG code, the maps, the gates of
+coexistence and of the analog-I2C master (with its source select) and the
+bus clock to their reset or off values. The 160 MHz reference's gate is not
+the radio's: the console's PLL chain hangs on it, so a hold opens it and no
+release writes it. HAL keeps the clock-word claim, register atoms and PHY custody. S31 modem clock
 tables live in `knowledge::modem_clock`, with a HAL newtype implementing the
 family dependency and module contracts. `oer-chips-family-radio-modem-clock`
 keeps which modules are held and derives each dependency's edge from that,

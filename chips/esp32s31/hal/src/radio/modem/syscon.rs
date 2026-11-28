@@ -208,14 +208,6 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
         self.set_wifi_baseband_and_mac_reset(Reset::Released);
     }
 
-    /// The analog-I2C master's source select as it is.
-    pub(crate) fn phy_i2c_master_source(&self) -> ClkI2cMstSel160m {
-        self.peripherals
-            .modem_syscon_clock_reset
-            .read_clk_conf()
-            .clk_i2c_mst_sel_160m()
-    }
-
     /// Write the analog-I2C master's source select.
     pub(crate) fn set_phy_i2c_master_source(&mut self, source: ClkI2cMstSel160m) {
         super::ops::restore_phy_i2c_160mhz_source(

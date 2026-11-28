@@ -17,29 +17,24 @@ use crate::{
 };
 
 use super::Dependency;
-use crate::radio::modem::power_state::ModemPowerFound;
 
 /// Modem clock gates driven by the radio PAC, the modem's power state and
 /// the analog-I2C master's source select.
 pub(crate) trait ModemClockPort: I2cMasterSource {
-    /// What the power state's publication found.
-    type PowerState: Copy;
-    /// Publish the modem's power state at the first hold of anything:
-    /// what it found.
-    fn publish_power_state(&mut self) -> Self::PowerState;
-    /// Write back what the publication found, at the last release.
-    fn withdraw_power_state(&mut self, found: Self::PowerState);
+    /// Publish the modem's power state at the first hold of anything.
+    fn publish_power_state(&mut self);
+    /// Withdraw it to its idle values at the last release.
+    fn withdraw_power_state(&mut self);
     fn enable_device(&mut self, device: ModemClockDevice);
     fn disable_device(&mut self, device: ModemClockDevice);
 }
 
 impl<P: crate::radio::phy::registers::RadioPlacement> ModemClockPort for RadioPhyRegisters<P> {
-    type PowerState = ModemPowerFound;
-    fn publish_power_state(&mut self) -> ModemPowerFound {
-        self.publish_modem_power_state()
+    fn publish_power_state(&mut self) {
+        self.publish_modem_power_state();
     }
-    fn withdraw_power_state(&mut self, found: ModemPowerFound) {
-        self.withdraw_modem_power_state(found);
+    fn withdraw_power_state(&mut self) {
+        self.withdraw_modem_power_state();
     }
     fn enable_device(&mut self, device: ModemClockDevice) {
         self.enable_modem_clock_device(device);
@@ -50,11 +45,6 @@ impl<P: crate::radio::phy::registers::RadioPlacement> ModemClockPort for RadioPh
 }
 
 impl<P: crate::radio::phy::registers::RadioPlacement> I2cMasterSource for RadioPhyRegisters<P> {
-    fn i2c_master_source(
-        &self,
-    ) -> oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m {
-        self.phy_i2c_master_source()
-    }
     fn set_i2c_master_source(
         &mut self,
         source: oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m,
@@ -75,7 +65,6 @@ impl<H: ModemClockPort, G: PlatformGates>
 {
     type Device = ModemClockDevice;
     type Clock = PlatformClock;
-    type PowerState = H::PowerState;
 
     fn action(
         dependency: Dependency,
@@ -108,12 +97,12 @@ impl<H: ModemClockPort, G: PlatformGates>
         })
     }
 
-    fn publish_power_state(&mut self) -> H::PowerState {
-        self.port.publish_power_state()
+    fn publish_power_state(&mut self) {
+        self.port.publish_power_state();
     }
 
-    fn withdraw_power_state(&mut self, found: H::PowerState) {
-        self.port.withdraw_power_state(found);
+    fn withdraw_power_state(&mut self) {
+        self.port.withdraw_power_state();
     }
 
     fn enable_device(&mut self, device: ModemClockDevice) {

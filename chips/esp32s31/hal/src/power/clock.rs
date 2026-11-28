@@ -89,10 +89,7 @@ impl oer_chips_family_radio_modem_clock::ModemClockModule for Module {
 }
 
 /// The radio's modem clocks: the modules held.
-pub(crate) type ModemClocks = oer_chips_family_radio_modem_clock::ModemClocks<
-    Module,
-    crate::radio::modem::power_state::ModemPowerFound,
->;
+pub(crate) type ModemClocks = oer_chips_family_radio_modem_clock::ModemClocks<Module>;
 
 /// The tables' orders are their indices: each dependency's and each
 /// module's discriminant is its position.

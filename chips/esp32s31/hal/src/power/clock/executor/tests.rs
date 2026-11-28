@@ -3,7 +3,7 @@ use std::{cell::RefCell, rc::Rc, vec::Vec};
 use super::*;
 use crate::power::clock::ModemClockModule;
 
-type ModemClocks = oer_chips_family_radio_modem_clock::ModemClocks<super::super::Module, ()>;
+type ModemClocks = oer_chips_family_radio_modem_clock::ModemClocks<super::super::Module>;
 use crate::power::test_gates::{GateEvent, RecordingGates};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,11 +25,6 @@ type Log = Rc<RefCell<Vec<Operation>>>;
 struct Port(Log);
 
 impl crate::power::platform::I2cMasterSource for Port {
-    fn i2c_master_source(
-        &self,
-    ) -> oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m {
-        oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m::Default
-    }
     fn set_i2c_master_source(
         &mut self,
         _source: oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m,
@@ -38,11 +33,10 @@ impl crate::power::platform::I2cMasterSource for Port {
 }
 
 impl ModemClockPort for Port {
-    type PowerState = ();
     fn publish_power_state(&mut self) {
         self.0.borrow_mut().push(Operation::PreparePowerState);
     }
-    fn withdraw_power_state(&mut self, (): ()) {
+    fn withdraw_power_state(&mut self) {
         self.0.borrow_mut().push(Operation::WithdrawPowerState);
     }
     fn enable_device(&mut self, device: ModemClockDevice) {
@@ -132,7 +126,7 @@ fn phy_and_calibration_publish_power_before_any_clock_edge() {
 fn execute_acquire(
     clocks: &mut ModemClocks,
     module: ModemClockModule,
-    port: &mut impl ModemClockPort<PowerState = ()>,
+    port: &mut impl ModemClockPort,
     platform: &mut RecordingGates,
 ) {
     oer_chips_family_radio_modem_clock::execution::acquire(
@@ -145,7 +139,7 @@ fn execute_acquire(
 fn execute_release(
     clocks: &mut ModemClocks,
     module: ModemClockModule,
-    port: &mut impl ModemClockPort<PowerState = ()>,
+    port: &mut impl ModemClockPort,
     platform: &mut RecordingGates,
 ) {
     oer_chips_family_radio_modem_clock::execution::release(

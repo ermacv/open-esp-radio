@@ -18,7 +18,8 @@ those dependencies, so the rule changes no edge.
 The accounting cannot refuse, and keeps no count, lease, slot or identity:
 the set has a place for every module. The modem's power state is the edge of
 "any holder": the set leaving empty publishes it, and the set reaching empty
-writes back what the publication found.
+withdraws it to known idle values; a release says whether it was the last.
+Nothing found before a publication is kept.
 
 A chip binding supplies:
 

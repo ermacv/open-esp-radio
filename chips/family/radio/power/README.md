@@ -10,8 +10,9 @@ unsafe dependency.
 - `epoch`: the registration's packed counter across route retirement.
 
 No owner of common power exists. Wi-Fi's power-up is Wi-Fi's own three
-things in the S31 HAL: its power gate, its low-power clock (read before it is
-written and written back at its power-down) and its block's reset. Every
+things in the S31 HAL: its power gate, its low-power clock (selected at its
+power-up, deselected to its reset values at its power-down) and its block's
+reset. Every
 field the radio's modules share is written only by the modem clock
 accounting (`oer-chips-family-radio-modem-clock`), at its first hold and its
 last release.

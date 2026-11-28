@@ -428,12 +428,13 @@ pub(crate) fn enable_modem_register_bus_clock<P: Placement>(
 }
 
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK, S31_ESP_PACS_SVD.
-pub(crate) fn restore_modem_register_bus_clock<P: Placement>(
+pub(crate) fn disable_modem_register_bus_clock<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio<P>,
-    value: oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn,
 ) {
     registers.modify_modem_ctrl0(|w| {
-        w.set_reg_modem_clk_en(value);
+        w.set_reg_modem_clk_en(
+            oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn::Disabled,
+        );
     });
 }
 

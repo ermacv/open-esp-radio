@@ -28,11 +28,6 @@ fn registration_epoch_persists_in_the_domain() {
 struct Silent;
 
 impl crate::power::platform::I2cMasterSource for Silent {
-    fn i2c_master_source(
-        &self,
-    ) -> oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m {
-        oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m::Default
-    }
     fn set_i2c_master_source(
         &mut self,
         _source: oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m,
@@ -41,11 +36,8 @@ impl crate::power::platform::I2cMasterSource for Silent {
 }
 
 impl crate::power::clock::ModemClockPort for Silent {
-    type PowerState = crate::radio::modem::power_state::ModemPowerFound;
-    fn publish_power_state(&mut self) -> Self::PowerState {
-        crate::radio::modem::power_state::ModemPowerFound::for_test()
-    }
-    fn withdraw_power_state(&mut self, _found: Self::PowerState) {}
+    fn publish_power_state(&mut self) {}
+    fn withdraw_power_state(&mut self) {}
     fn enable_device(&mut self, _device: crate::radio::modem::ModemClockDevice) {}
     fn disable_device(&mut self, _device: crate::radio::modem::ModemClockDevice) {}
 }

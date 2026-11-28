@@ -208,7 +208,11 @@ build's only writers of them are `power::platform`'s, on the radio's level
 gives their parts to the radio's shared registers; the split and the reunion
 write no register. Each platform clock is taken by the edges of one modem
 clock dependency, which come once on and once off, so a clock is held or
-free with what its hold found, and nothing counts. Wi-Fi's power gate is opened first by
+free, and nothing counts or is kept. A release writes a known value: the
+analog-I2C master's and coexistence's gates closed, the master's source
+select at its reset value. The 160 MHz reference's gate is not the radio's
+(the console's PLL chain hangs on it, below): its hold opens it and its
+release writes nothing. Wi-Fi's power gate is opened first by
 Wi-Fi's power-up and closed last by its power-down.
 
 ### The PLL chain's users
@@ -221,7 +225,7 @@ holds:
 |---|---|---|---|---|
 | The USB Serial/JTAG console | the 48 MHz from the BBPLL (`CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`, analog `0x66/05` `I2C_BBPLL_EN_USB`), and the 160 MHz reference's gate being open | the console: closing `REF_160M_CTRL0.REG_REF_160M_CLK_EN` takes it down, and opening it again does not bring it back | back: a reset over RTS (`CHIP_USB_UART_RESET`) brings the console back; a reset of the core alone was not tried | stand runs of `tasks/450`, run A against run B (`research/450-power-turn-2026-11-28.md`); the gates from `research/s31-clock-irq-block-linkage.md` and `research/analog-i2c-model.md` |
 | PSRAM | the MPLL, for the image's whole life: the bootstrap maps PSRAM over it and never unmaps it, and nothing writes its power fields at run time: `PMU.HP_ACTIVE_HP_CK_POWER` is a part of its own, whose owner (`power::active_power::ActivePower`) gives the bootstrap's stage the PLLs' power and the radio's stage the front end's alone | stage two's code and stacks, which run from PSRAM | set up again by the bootstrap | ESP-IDF 4d80c1b2 `esp_clk_tree.c` `esp_clk_tree_mpll_acquire`; esp-hal 1f646c5 `soc/esp32s31/clocks.rs:265-321`; the writers of `research/449-report-2026-11-28.md`, §2 |
-| The radio | the 160 MHz reference's gate and the analog-I2C master's clock, counted in its domain; both were open at boot (cold snapshot `0x102` and `0x5`) | the modem PLL source and the PHY's analog I2C | — | `power::platform`; the cold snapshot of `tasks/450` |
+| The radio | the 160 MHz reference's gate (opened at its hold, never closed by it) and the analog-I2C master's clock (opened at its hold, closed at its release); both were open at boot (cold snapshot `0x102` and `0x5`) | the modem PLL source and the PHY's analog I2C | — | `power::platform`; the cold snapshot of `tasks/450` |
 
 The modem's code during sleep (`PMU.HP_SLEEP_ICG_MODEM`) is the one word a
 light sleep with the radio up asks of the radio's owner; it is the sleep

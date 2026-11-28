@@ -145,8 +145,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   kinds is debt to remove, never a precedent to repeat.
 - **Set up, take down.** An operation that sets hardware up has the one
   that takes it down: an install its retirement, a start its stop, a key's
-  installation its removal. A stop leaves its block as its start found it,
-  so that a second run is as the first. A block has one owner, which resets
+  installation its removal. A stop leaves its block in the one known state
+  its start begins from, so that a second run is as the first: it writes
+  known values, and keeps nothing that a set-up read in order to write it
+  back. What an owner does not own it does not take down: it opens it and
+  leaves it, and the other user is named at the site with its `SOURCE:`. A block has one owner, which resets
   it once, when it takes it: no start resets a block, and no code resets a
   block of another owner. A word that serves several blocks has one writing
   context: its owner gives each block's owner an operation, and does in it
@@ -157,8 +160,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   up to the chip's root: what the code itself runs on (its clock, its cache
   and mapping, its memory) is set up and taken down by code placed in
   memory the operation does not reach. An existing refusal of a reunion, a
-  split that drops a part and a set-up without its take-down are debt to
-  remove, never a precedent to repeat.
+  split that drops a part, a set-up without its take-down and a value kept
+  from before a set-up for its take-down are debt to remove, never a
+  precedent to repeat.
 - **A level is a guard.** A level of hardware that is set up and
   taken down is a guard: a value that borrows its parent level
   and the part it uses, made before the level's first write, whose

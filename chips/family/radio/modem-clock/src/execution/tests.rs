@@ -47,7 +47,7 @@ impl ModemClockModule for Module {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Event {
     Prepare,
-    Withdraw(u8),
+    Withdraw,
     Acquire(u8),
     Enable(u8),
     Disable(u8),
@@ -62,7 +62,6 @@ struct Port {
 impl RegisterPort<Dependency> for Port {
     type Device = u8;
     type Clock = u8;
-    type PowerState = u8;
     fn action(dependency: Dependency) -> Action<u8, u8> {
         match dependency {
             Dependency::Source => Action::Source {
@@ -73,12 +72,11 @@ impl RegisterPort<Dependency> for Port {
             Dependency::Gate => Action::Device(1),
         }
     }
-    fn publish_power_state(&mut self) -> u8 {
+    fn publish_power_state(&mut self) {
         self.events.push(Event::Prepare);
-        3
     }
-    fn withdraw_power_state(&mut self, found: u8) {
-        self.events.push(Event::Withdraw(found));
+    fn withdraw_power_state(&mut self) {
+        self.events.push(Event::Withdraw);
     }
     fn enable_device(&mut self, device: u8) {
         self.events.push(Event::Enable(device));
@@ -118,7 +116,7 @@ fn upstream_brackets_its_device_in_both_directions_in_order() {
             Event::Release(0),
             Event::Release(1),
             Event::Disable(1),
-            Event::Withdraw(3)
+            Event::Withdraw
         ]
     );
 }
@@ -136,7 +134,7 @@ fn a_second_lister_publishes_nothing_and_performs_no_edge() {
     assert!(port.events.is_empty());
     release(&mut clocks, Module::Every, &mut port);
     assert_eq!(port.events.len(), 5);
-    assert_eq!(port.events.last(), Some(&Event::Withdraw(3)));
+    assert_eq!(port.events.last(), Some(&Event::Withdraw));
     port.events.clear();
     release(&mut clocks, Module::Every, &mut port);
     assert!(port.events.is_empty(), "a module not held has no edge");
