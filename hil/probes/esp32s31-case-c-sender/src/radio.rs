@@ -49,8 +49,8 @@ pub(crate) const CBW: u8 = 0;
 pub(crate) type Radio = RadioDomain;
 /// The handle of the PHY's place, held by the session.
 pub(crate) type Phy<'p> = PhyHandle<'p, ChipPhy>;
-/// The proof that RF is open.
-pub(crate) type RfOpen = oer_chips_esp32s31_radio_phy::owner::RfOpen<ChipPhy>;
+/// The view that RF is open, of the session's handle.
+pub(crate) type RfOpen<'h, 'p> = oer_chips_esp32s31_radio_phy::owner::RfOpen<'h, 'p, ChipPhy>;
 pub(crate) type Cooperative =
     oer_chips_family_platform_executor::Cooperative<Esp32s31, EmbassyClock>;
 /// The executor's cooperative timer beside the settle counter at the adopted
@@ -207,14 +207,14 @@ pub(crate) fn poll_apart<F: core::future::Future>(
 
 /// The PHY's registration over `radio`, in the place of `phy`: the proof
 /// that RF is open.
-async fn register(
+async fn register<'h, 'p>(
     radio: &mut Radio,
-    phy: &mut Phy<'_>,
+    phy: &'h mut Phy<'p>,
     cold: RfCold<ChipPhy>,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
     identity: PhyCalibrationIdentity,
-) -> Result<RfOpen, Failure> {
+) -> Result<RfOpen<'h, 'p>, Failure> {
     let registered = apart!(
         oer_chips_esp32s31_radio_phy::register::<(), RomShortDelay, _>(
             timer,
@@ -231,45 +231,42 @@ async fn register(
 }
 
 /// The PHY's tracking pass over `radio`, when one is due.
-pub(crate) async fn track_if_due(
+pub(crate) async fn track_if_due<'h, 'p>(
     radio: &mut Radio,
-    phy: &mut Phy<'_>,
-    open: RfOpen,
+    open: RfOpen<'h, 'p>,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
-) -> Result<RfOpen, Failure> {
-    if let Tracking::NotBefore(_) = tracking_due(phy.state(&open), timer.now()) {
+) -> Result<RfOpen<'h, 'p>, Failure> {
+    if let Tracking::NotBefore(_) = tracking_due(open.state(), timer.now()) {
         return Ok(open);
     }
-    track(radio, phy, open, timer, platform, NoopPhyTargetObserver).await
+    track(radio, open, timer, platform, NoopPhyTargetObserver).await
 }
 
 /// The PHY's tracking pass over `radio`, observed by `observer`.
-pub(crate) async fn track(
+pub(crate) async fn track<'h, 'p>(
     radio: &mut Radio,
-    phy: &mut Phy<'_>,
-    open: RfOpen,
+    open: RfOpen<'h, 'p>,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
     observer: impl PhyTargetObserver,
-) -> Result<RfOpen, Failure> {
+) -> Result<RfOpen<'h, 'p>, Failure> {
     let (open, _outcome) = apart!(oer_chips_esp32s31_radio_phy::track::<(), RomShortDelay, _>(
-        timer, radio, phy, open, platform, observer
+        timer, radio, open, platform, observer
     ))
     .map_err(|_| (phase::MAINTAIN, 0))?;
     Ok(open)
 }
 
 /// The channel's selection over `radio`, by its primary number (20 MHz).
-async fn tune(
+async fn tune<'h, 'p>(
     radio: &mut Radio,
     clocked: &mut WifiClocked,
-    phy: &mut Phy<'_>,
-    open: RfOpen,
+    open: RfOpen<'h, 'p>,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
     channel: Ghz2_4Channel,
-) -> Result<RfOpen, Failure> {
+) -> Result<RfOpen<'h, 'p>, Failure> {
     let mut observer = NoopPhyTargetObserver;
     let mut hal = clocked.channel_hal(platform, radio);
     apart!(oer_chips_esp32s31_radio_phy::select_channel::<
@@ -281,7 +278,6 @@ async fn tune(
         u16::from(channel.primary()),
         CBW,
         &mut hal,
-        phy,
         open,
         &mut observer,
     ))
@@ -302,11 +298,11 @@ pub(crate) struct Held {
 /// Wi-Fi brought up to its first reset (S0 to S3): the clocked client with
 /// the first reset's proof, the walker's registers by value, the cold
 /// start's sources, the channel tuned, the registered PHY with RF open.
-pub(crate) struct Brought<'p> {
+pub(crate) struct Brought<'h, 'p> {
     /// The radio domain, in the session's place.
     pub(crate) radio: Occupied<'p, Radio>,
-    pub(crate) phy: Phy<'p>,
-    pub(crate) open: RfOpen,
+    /// RF open, a view of the session's handle.
+    pub(crate) open: RfOpen<'h, 'p>,
     /// The registration's time, in microseconds.
     pub(crate) register_micros: u32,
     /// The registration's waits, by kind.
@@ -323,16 +319,40 @@ pub(crate) struct Brought<'p> {
     pub(crate) held: Held,
 }
 
-/// Bring Wi-Fi up in the radio system's order: the PHY's registration into
-/// the place made of `memory` and the split's right, coexistence, power (and the first reset's proof),
-/// the tracking due, RX enable and the channel.
-pub(crate) async fn bring_up<'p>(
+/// The split radio and the PHY's filled place: what the session's frame
+/// keeps while RF's views borrow the handle.
+pub(crate) struct Placed<'p> {
+    /// The radio domain, in the session's place.
+    pub(crate) radio: Occupied<'p, Radio>,
+    /// The handle of the PHY's place.
+    pub(crate) phy: Phy<'p>,
+    /// The permit that nothing is registered.
+    pub(crate) cold: RfCold<ChipPhy>,
+    /// What the bring-up takes beside them.
+    pub(crate) rest: Rest,
+}
+
+/// The session's parts the bring-up takes beside the radio and the PHY.
+pub(crate) struct Rest {
+    wifi: oer_chips_esp32s31_hal::system::root::WifiPartition,
+    coex: oer_chips_esp32s31_hal::radio::domain::CoexAbsent<
+        oer_chips_esp32s31_hal::radio::domain::WifiMember,
+    >,
+    pub(crate) identity: PhyCalibrationIdentity,
+    mac_irq: MacInterruptRegisters,
+    power_irq: MacPowerInterruptRegisters,
+    seed: u32,
+    station: [u8; 6],
+    ap: [u8; 6],
+}
+
+/// Split the radio into `radio_memory` and fill the PHY's place made of
+/// `memory` and the split's right. No register is written.
+pub(crate) fn place<'p>(
     parts: SessionParts,
     radio_memory: &'p mut MaybeUninit<Radio>,
     memory: &'p mut MaybeUninit<PhyState>,
-    timer: &CooperativeTimer<'_>,
-    platform: &mut (),
-) -> Result<Brought<'p>, Failure> {
+) -> Placed<'p> {
     let SessionParts {
         radio,
         identity,
@@ -343,16 +363,54 @@ pub(crate) async fn bring_up<'p>(
         ap,
         cycles: _,
     } = parts;
-    let (mut radio, partitions) = radio.split(radio_memory);
+    let (radio, partitions) = radio.split(radio_memory);
     let oer_chips_esp32s31_hal::system::root::ProtocolPartitions {
         wifi,
         wifi_coex: coex,
         phy: right,
     } = partitions;
-    let (mut phy, cold) = PhyPlace::new(right, memory).fill();
+    let (phy, cold) = PhyPlace::new(right, memory).fill();
+    Placed {
+        radio,
+        phy,
+        cold,
+        rest: Rest {
+            wifi,
+            coex,
+            identity,
+            mac_irq,
+            power_irq,
+            seed,
+            station,
+            ap,
+        },
+    }
+}
+
+/// Bring Wi-Fi up in the radio system's order: the PHY's registration in
+/// the place of `phy`, coexistence, power (and the first reset's proof), the
+/// tracking due, RX enable and the channel.
+pub(crate) async fn bring_up<'h, 'p>(
+    mut radio: Occupied<'p, Radio>,
+    phy: &'h mut Phy<'p>,
+    cold: RfCold<ChipPhy>,
+    rest: Rest,
+    timer: &CooperativeTimer<'_>,
+    platform: &mut (),
+) -> Result<Brought<'h, 'p>, Failure> {
+    let Rest {
+        wifi,
+        coex,
+        identity,
+        mac_irq,
+        power_irq,
+        seed,
+        station,
+        ap,
+    } = rest;
     let _before = timer.tally().take();
     let began = timer.now();
-    let open = register(&mut radio, &mut phy, cold, timer, platform, identity).await?;
+    let open = register(&mut radio, phy, cold, timer, platform, identity).await?;
     let register_micros = micros_between(began, timer.now());
     let waits = timer.tally().take();
     let coexisting = radio.enter_coex(coex);
@@ -364,14 +422,13 @@ pub(crate) async fn bring_up<'p>(
         let platform = radio.observe_platform_clocks(&observed.1);
         crate::pair::power_words(observed, platform)
     };
-    let open = track_if_due(&mut radio, &mut phy, open, timer, platform).await?;
+    let open = track_if_due(&mut radio, open, timer, platform).await?;
     enable_wifi_rx(&mut radio, &open);
     let channel =
         Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20).map_err(|_| (phase::CHANNEL, 0))?;
     let open = apart!(tune(
         &mut radio,
         &mut clocked,
-        &mut phy,
         open,
         timer,
         platform,
@@ -392,8 +449,8 @@ pub(crate) async fn bring_up<'p>(
             ))
         })
         .ok_or((phase::CEILING, 0))?;
-    let tx_power = phy
-        .state(&open)
+    let tx_power = open
+        .state()
         .tx_target_power_profile()
         .with_maximum_quarter_dbm(ceiling.quarter_dbm());
     let events = [
@@ -414,7 +471,6 @@ pub(crate) async fn bring_up<'p>(
     };
     Ok(Brought {
         radio,
-        phy,
         open,
         register_micros,
         waits,
@@ -441,11 +497,10 @@ pub(crate) async fn bring_up<'p>(
     clippy::too_many_arguments,
     reason = "each is one owner the preparation borrows"
 )]
-pub(crate) async fn prepare(
+pub(crate) async fn prepare<'h, 'p>(
     radio: &mut Radio,
     clocked: &mut WifiClocked,
-    phy: &mut Phy<'_>,
-    open: RfOpen,
+    open: RfOpen<'h, 'p>,
     walker: &mut WifiRxDmaRegisters,
     sources: &mut Sources,
     reset: MacBlockReset,
@@ -453,14 +508,14 @@ pub(crate) async fn prepare(
     channel: Ghz2_4Channel,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
-) -> Result<(MacPrepared, RfOpen), Failure> {
+) -> Result<(MacPrepared, RfOpen<'h, 'p>), Failure> {
     let (_outcome, prepared) = {
         let mut hal = clocked.cold_mac_hal(walker);
         initialize_wifi_mac(reset, sources, &mut hal, timer, mac)
             .await
             .map_err(|_| (phase::MAC_COLD, 0))?
     };
-    let open = apart!(tune(radio, clocked, phy, open, timer, platform, channel))?;
+    let open = apart!(tune(radio, clocked, open, timer, platform, channel))?;
     Ok((prepared, open))
 }
 

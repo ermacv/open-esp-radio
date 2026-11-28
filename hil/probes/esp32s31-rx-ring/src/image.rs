@@ -17,8 +17,8 @@
 use crate::case_c::{CASES, Case, byte, word_padded};
 use crate::pair;
 use crate::radio::{
-    Brought, Cooperative, CooperativeTimer, Failure, Phy, Radio, RfOpen, SessionParts, apart,
-    begin, bring_up, phase, prepare, stop, track_if_due,
+    Brought, Cooperative, CooperativeTimer, Failure, Placed, Radio, RfOpen, SessionParts, apart,
+    begin, bring_up, phase, place, prepare, stop, track_if_due,
 };
 use crate::usb;
 use core::mem::MaybeUninit;
@@ -969,8 +969,8 @@ fn power_words(radio: &Radio) -> pair::PowerReadings {
 /// What a power turn gives back: RF open again, the turn's times, the
 /// clocked client with its block reset, and the words read after the
 /// power-down and after the power-up and clocks.
-struct PowerTurned {
-    open: RfOpen,
+struct PowerTurned<'h, 'p> {
+    open: RfOpen<'h, 'p>,
     rf: service::TurnedRf,
     clocked: WifiClocked,
     reset: oer_chips_esp32s31_hal::radio::ieee80211::init::MacBlockReset,
@@ -982,19 +982,19 @@ struct PowerTurned {
 /// and Wi-Fi powered down, the words read; Wi-Fi powered up, its clocks and
 /// coexistence again, the words read; RF woken with its registration kept,
 /// the tracking pass when due, the MAC's first reset.
-async fn power_turn(
-    turns: &mut Turns<'_, '_>,
+async fn power_turn<'h, 'p>(
+    turns: &mut Turns<'_>,
     held: &mut crate::radio::Held,
-    open: RfOpen,
+    open: RfOpen<'h, 'p>,
     access: RadioAccess,
     clocks_on: WifiClocksOn,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
-) -> Result<PowerTurned, Failure> {
-    let (radio, phy) = (&mut *turns.radio, &mut *turns.phy);
+) -> Result<PowerTurned<'h, 'p>, Failure> {
+    let radio = &mut *turns.radio;
     let began = timer.now();
     let closed = apart!(oer_chips_esp32s31_radio_phy::close::<(), RomShortDelay>(
-        timer, radio, phy, open, platform
+        timer, radio, open, platform
     ))
     .map_err(|_| (POWER_TURN, 0))?;
     let close_micros = crate::radio::micros_between(began, timer.now());
@@ -1010,11 +1010,11 @@ async fn power_turn(
     let power_micros = crate::radio::micros_between(began, timer.now());
     let began = timer.now();
     let open = apart!(oer_chips_esp32s31_radio_phy::wake::<RomShortDelay>(
-        timer, radio, phy, closed
+        timer, radio, closed
     ))
     .map_err(|_| (POWER_TURN, 8))?;
     let wake_micros = crate::radio::micros_between(began, timer.now());
-    let open = apart!(track_if_due(radio, phy, open, timer, platform))?;
+    let open = apart!(track_if_due(radio, open, timer, platform))?;
     let reset = radio.reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
     Ok(PowerTurned {
         open,
@@ -1066,39 +1066,37 @@ impl PhyTargetObserver for &mut ConversionTally {
 /// A tracking pass now, with the calibration threshold at zero so that the
 /// common and the transmit branches are due, then the vendor's threshold
 /// again: the pass's conversions and its time in microseconds.
-async fn track_now(
+async fn track_now<'h, 'p>(
     radio: &mut Radio,
-    phy: &mut Phy<'_>,
-    open: RfOpen,
+    mut open: RfOpen<'h, 'p>,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
-) -> Result<(RfOpen, u32, service::Conversions), Failure> {
+) -> Result<(RfOpen<'h, 'p>, u32, service::Conversions), Failure> {
     let mut tally = ConversionTally::default();
-    phy.set_calibration_threshold(&open, CalibrationThreshold::Diagnostic(0));
+    open.set_calibration_threshold(CalibrationThreshold::Diagnostic(0));
     let began = timer.now();
-    let tracked = crate::radio::track(radio, phy, open, timer, platform, &mut tally).await;
+    let tracked = crate::radio::track(radio, open, timer, platform, &mut tally).await;
     let track_micros = crate::radio::micros_between(began, timer.now());
-    let open = tracked?;
-    phy.set_calibration_threshold(&open, CalibrationThreshold::Vendor);
+    let mut open = tracked?;
+    open.set_calibration_threshold(CalibrationThreshold::Vendor);
     Ok((open, track_micros, tally.conversions()))
 }
 
-async fn close_and_wake(
+async fn close_and_wake<'h, 'p>(
     radio: &mut Radio,
-    phy: &mut Phy<'_>,
-    open: RfOpen,
+    open: RfOpen<'h, 'p>,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
-) -> Result<(RfOpen, u32, u32, pair::PowerReadings), Failure> {
+) -> Result<(RfOpen<'h, 'p>, u32, u32, pair::PowerReadings), Failure> {
     let began = timer.now();
     let closed = apart!(oer_chips_esp32s31_radio_phy::close::<(), RomShortDelay>(
-        timer, radio, phy, open, platform
+        timer, radio, open, platform
     ));
     let close_micros = crate::radio::micros_between(began, timer.now());
     let closed = closed.map_err(|_| (CLOSE, 0))?;
     let began = timer.now();
     let woken = apart!(oer_chips_esp32s31_radio_phy::wake::<RomShortDelay>(
-        timer, radio, phy, closed
+        timer, radio, closed
     ));
     let wake_micros = crate::radio::micros_between(began, timer.now());
     let open = woken.map_err(|_| (WAKE, 0))?;
@@ -1108,9 +1106,8 @@ async fn close_and_wake(
 /// The owners a turn passes through: the radio, the running MAC with its
 /// clocks' proof, the walker's interrupt banks, the cold start's inputs and
 /// the registered PHY.
-struct Turns<'a, 'p> {
+struct Turns<'a> {
     radio: &'a mut Radio,
-    phy: &'a mut Phy<'p>,
     access: Option<(RadioAccess, WifiClocksOn)>,
     mac_irq: &'a mut MacInterruptRegisters,
     power_irq: &'a mut MacPowerInterruptRegisters,
@@ -1187,14 +1184,14 @@ async fn worker(
     let mut platform = ();
     let mut radio_memory = MaybeUninit::uninit();
     let mut phy_memory = MaybeUninit::uninit();
+    let Placed {
+        radio,
+        mut phy,
+        cold,
+        rest,
+    } = place(parts, &mut radio_memory, &mut phy_memory);
     let up = async {
-        let brought = apart!(bring_up(
-            parts,
-            &mut radio_memory,
-            &mut phy_memory,
-            &timer,
-            &mut platform
-        ))?;
+        let brought = apart!(bring_up(radio, &mut phy, cold, rest, &timer, &mut platform))?;
         let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
         let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim().ok_or((phase::RING, 2))?;
@@ -1211,7 +1208,6 @@ async fn worker(
             .ok_or((phase::RING, 6))?;
         let Brought {
             mut radio,
-            mut phy,
             open,
             register_micros,
             waits,
@@ -1230,7 +1226,6 @@ async fn worker(
         let (prepared, open) = apart!(prepare(
             &mut radio,
             &mut clocked,
-            &mut phy,
             open,
             &mut walker,
             &mut sources,
@@ -1257,7 +1252,7 @@ async fn worker(
         );
         Ok((
             radio,
-            (phy, open, register_micros, waits),
+            (open, register_micros, waits),
             access,
             clocks_on,
             ring,
@@ -1275,7 +1270,7 @@ async fn worker(
     };
     let (
         mut radio,
-        (mut phy, open, register_micros, waits),
+        (mut open, register_micros, waits),
         access,
         clocks_on,
         ring,
@@ -1308,10 +1303,9 @@ async fn worker(
             waits,
         },
     );
-    let up = pair::up(&mut radio, reset, &phy, &open, identity);
+    let up = pair::up(&mut radio, reset, &mut open, identity);
     let mut turns = Turns {
         radio: &mut radio,
-        phy: &mut phy,
         access: Some((access, clocks_on)),
         mac_irq: &mut mac_irq,
         power_irq: &mut power_irq,
@@ -1484,66 +1478,45 @@ async fn worker(
                         // A power turn is the branch below.
                         service::TurnKind::PowerTurn => Err((POWER_TURN, 0x7f)),
                         service::TurnKind::Restart => Ok((open, service::TurnedRf::Kept)),
-                        service::TurnKind::CloseAndWake => match apart!(close_and_wake(
-                            turns.radio,
-                            turns.phy,
-                            open,
-                            &timer,
-                            &mut platform
-                        )) {
-                            Ok((open, close_micros, wake_micros, woken)) => {
-                                record.woken = Some(woken);
-                                apart!(track_if_due(
-                                    turns.radio,
-                                    turns.phy,
-                                    open,
-                                    &timer,
-                                    &mut platform
-                                ))
-                                .map(|open| {
-                                    (
-                                        open,
-                                        service::TurnedRf::ClosedAndWoken {
-                                            close_micros,
-                                            wake_micros,
+                        service::TurnKind::CloseAndWake => {
+                            match apart!(close_and_wake(turns.radio, open, &timer, &mut platform)) {
+                                Ok((open, close_micros, wake_micros, woken)) => {
+                                    record.woken = Some(woken);
+                                    apart!(track_if_due(turns.radio, open, &timer, &mut platform))
+                                        .map(|open| {
+                                            (
+                                                open,
+                                                service::TurnedRf::ClosedAndWoken {
+                                                    close_micros,
+                                                    wake_micros,
+                                                },
+                                            )
+                                        })
+                                }
+                                Err(failure) => Err(failure),
+                            }
+                        }
+                        service::TurnKind::CloseWakeAndTrack => {
+                            match apart!(close_and_wake(turns.radio, open, &timer, &mut platform)) {
+                                Ok((open, close_micros, wake_micros, woken)) => {
+                                    record.woken = Some(woken);
+                                    apart!(track_now(turns.radio, open, &timer, &mut platform)).map(
+                                        |(open, track_micros, conversions)| {
+                                            (
+                                                open,
+                                                service::TurnedRf::Tracked {
+                                                    close_micros,
+                                                    wake_micros,
+                                                    track_micros,
+                                                    conversions,
+                                                },
+                                            )
                                         },
                                     )
-                                })
+                                }
+                                Err(failure) => Err(failure),
                             }
-                            Err(failure) => Err(failure),
-                        },
-                        service::TurnKind::CloseWakeAndTrack => match apart!(close_and_wake(
-                            turns.radio,
-                            turns.phy,
-                            open,
-                            &timer,
-                            &mut platform
-                        )) {
-                            Ok((open, close_micros, wake_micros, woken)) => {
-                                record.woken = Some(woken);
-                                apart!(track_now(
-                                    turns.radio,
-                                    turns.phy,
-                                    open,
-                                    &timer,
-                                    &mut platform
-                                ))
-                                .map(
-                                    |(open, track_micros, conversions)| {
-                                        (
-                                            open,
-                                            service::TurnedRf::Tracked {
-                                                close_micros,
-                                                wake_micros,
-                                                track_micros,
-                                                conversions,
-                                            },
-                                        )
-                                    },
-                                )
-                            }
-                            Err(failure) => Err(failure),
-                        },
+                        }
                     };
                     let (open, rf, clocked, reset) = match rf {
                         Ok((open, rf)) => (
@@ -1565,7 +1538,6 @@ async fn worker(
                 let prepared = apart!(prepare(
                     turns.radio,
                     &mut clocked,
-                    turns.phy,
                     open,
                     &mut walker,
                     turns.sources,
@@ -1749,13 +1721,13 @@ async fn worker(
 }
 
 /// The receiver's ring, while the bring-up's radio runs.
-enum Receiving {
+enum Receiving<'h, 'p> {
     /// The ring is up.
     Up {
         ring: oer_portable_memory::Occupied<'static, Ring>,
         enabled: oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEnabled,
         /// RF is open.
-        open: RfOpen,
+        open: RfOpen<'h, 'p>,
         steps: Steps,
     },
     /// A failed turn's stop took the ring down: the radio is stopped.

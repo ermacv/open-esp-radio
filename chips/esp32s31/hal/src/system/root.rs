@@ -41,7 +41,7 @@ use crate::{
         usb_serial_jtag::ConsoleRegisters,
         watchdog::{Mwdt0Registers, RwdtRegisters, SwdRegisters, WatchdogRegisters},
     },
-    radio::domain::{CoexAbsent, RadioDomain, RadioDomainReleaseError, WifiMember},
+    radio::domain::{CoexAbsent, RadioDomain, WifiMember},
     radio::ieee80211::registers::{MacLocalTime, WifiMacPartition, WifiRxDmaRegisters},
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, restore::PhyRouteState},
@@ -555,31 +555,6 @@ pub struct ProtocolPartitions {
     pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
 }
 
-/// Why a split cannot become the neutral root again.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ReunionError {
-    Shared(RadioDomainReleaseError),
-}
-
-/// Rejected reunion: the domain stays in its place and every partition
-/// comes back.
-#[must_use = "a rejected reunion still owns the domain and every partition"]
-pub struct ReunionFailure<'d> {
-    shared: Occupied<'d, RadioDomain>,
-    partitions: ProtocolPartitions,
-    error: ReunionError,
-}
-
-impl<'d> ReunionFailure<'d> {
-    pub const fn error(&self) -> ReunionError {
-        self.error
-    }
-
-    pub fn into_parts(self) -> (Occupied<'d, RadioDomain>, ProtocolPartitions) {
-        (self.shared, self.partitions)
-    }
-}
-
 /// A test's place for a split's domain, its own memory for the test's
 /// length and after.
 #[cfg(test)]
@@ -617,30 +592,12 @@ impl RadioHardware {
     }
 
     /// Reunite a split into the neutral root, emptying the domain's place.
-    /// This performs no MMIO.
+    /// This performs no MMIO and cannot refuse: the PHY's right comes back
+    /// only from the PHY's take-down, which ended every restore obligation
+    /// and the grant-protect request.
     ///
     /// Leaving retires the PHY registration, as every route return does.
-    ///
-    /// # Errors
-    ///
-    /// Returns both owners, the domain in its place, while a client holds
-    /// the grant-protect request or a PHY calibration still owns a restore
-    /// obligation.
-    #[allow(
-        clippy::result_large_err,
-        reason = "rejection returns the domain's handle and every partition without allocation"
-    )]
-    pub fn reunite<'d>(
-        shared: Occupied<'d, RadioDomain>,
-        partitions: ProtocolPartitions,
-    ) -> Result<Self, ReunionFailure<'d>> {
-        if let Err(error) = shared.releasable() {
-            return Err(ReunionFailure {
-                shared,
-                partitions,
-                error: ReunionError::Shared(error),
-            });
-        }
+    pub fn reunite(shared: Occupied<'_, RadioDomain>, partitions: ProtocolPartitions) -> Self {
         // The domain leaves its place by value once, at the reunion: what
         // it held becomes the root's again.
         let (domain, _place) = shared.vacate();
@@ -651,51 +608,14 @@ impl RadioHardware {
             phy: right,
         } = partitions;
         right.returned();
-        Ok(Self::returned(
+        Self::returned(
             RadioPartitions {
                 shared: registers,
                 wifi,
             },
             phy,
-        ))
+        )
     }
-}
-
-/// Why a cold protocol route cannot release the neutral radio root.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RadioPhyReleaseError {
-    /// TX-DC PWDET still owns fields that must be restored in this route.
-    TxDcPwdetRestorePending,
-    /// TX-IQ still owns a tone-control image that must be restored.
-    TxIqToneControlRestorePending,
-    /// RX-DCO still owns one or both nested control-field snapshots.
-    RxDcoControlRestorePending,
-    /// Bluetooth TX-power calibration still owns analog-control snapshots.
-    BluetoothTxPowerControlRestorePending,
-    /// The route still owns TSENS/SAR-I2C, or an acquisition failed mid-reset.
-    TemperatureResourcesHeld,
-}
-
-/// Reject release while a PHY calibration still owns a restore obligation.
-pub(crate) fn check_phy_restore_complete(
-    restore: &PhyRouteState,
-) -> Result<(), RadioPhyReleaseError> {
-    if restore.txdc_pending() {
-        return Err(RadioPhyReleaseError::TxDcPwdetRestorePending);
-    }
-    if restore.txiq_pending() {
-        return Err(RadioPhyReleaseError::TxIqToneControlRestorePending);
-    }
-    if restore.rx_dco_pending() {
-        return Err(RadioPhyReleaseError::RxDcoControlRestorePending);
-    }
-    if restore.bluetooth_tx_power_control_pending() {
-        return Err(RadioPhyReleaseError::BluetoothTxPowerControlRestorePending);
-    }
-    if restore.temperature_blocks_release() {
-        return Err(RadioPhyReleaseError::TemperatureResourcesHeld);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

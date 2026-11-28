@@ -68,10 +68,6 @@ pub(super) async fn observe_temperature_with_hal<P, D: PhyShortDelay>(
     ))
 }
 
-/// Execute the exact finite current-vendor RF-close graph after preflight.
-///
-/// The first operation crosses the point of no recovery. Any returned error
-/// means the powered hardware epoch is ambiguous and must remain poisoned.
 pub(super) fn execute_rf_close_with_hal<
     D: PhyShortDelay,
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
@@ -79,52 +75,62 @@ pub(super) fn execute_rf_close_with_hal<
     clock: &C,
     registers: &mut impl SharedPhyAccess,
 ) -> Result<(), PhyTargetPortError> {
-    drive_rf_close(|operation| {
-        match operation {
-            // The current ESP32-S31 library installs empty critical-section
-            // callbacks. Preserve the boundaries in the graph without
-            // inventing a CPU interrupt lock as an RF ownership proof.
-            PhyRfCloseOperation::EnterCritical | PhyRfCloseOperation::ExitCritical => {}
-            PhyRfCloseOperation::DisableHardwareFrequencyControl => {
-                oer_chips_esp32s31_hal::radio::phy::frequency::set_hardware_control(
-                    registers,
-                    oer_chips_esp32s31_hal::types::PhyFrequencyControl::Software,
-                );
-            }
-            PhyRfCloseOperation::SettleOneMicrosecond => {
-                D::settle(clock, crate::executor::wait::SETTLE_ONE_MICRO);
-            }
-            PhyRfCloseOperation::DisableAgc => {
-                oer_chips_esp32s31_hal::radio::phy::agc::disable(registers);
-            }
-            PhyRfCloseOperation::ClearBasebandControl => {
-                oer_chips_esp32s31_hal::radio::phy::clock::clear_rf_baseband_control(registers);
-            }
-            PhyRfCloseOperation::WriteI2c { address, value } => {
-                write_i2c_direct(clock, registers, address, value)?;
-            }
-            PhyRfCloseOperation::PowerOffRfCircuits => {
-                oer_chips_esp32s31_hal::radio::phy::analog_i2c::power_off_rf_circuits(registers);
-            }
-            PhyRfCloseOperation::ClearImmediateClockPower => {
-                // The vendor writes 0 to `PMU.IMM_HP_CK_POWER_0` here
-                // (SOURCE: BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907). Every field
-                // of that register is write-trigger by the PMU header
-                // (S31_PMU_HEADERS), so a write of zero starts no action:
-                // the step writes nothing.
-            }
-            PhyRfCloseOperation::CloseFrontendBasebandClocks => {
-                oer_chips_esp32s31_hal::radio::phy::clock::close_frontend_baseband(registers);
-            }
-            PhyRfCloseOperation::EnableBbpllCalibration => {
-                oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-                    registers,
-                    oer_chips_esp32s31_hal::types::PhyBbpllCalibration::Enabled,
-                );
-            }
+    drive_rf_close(|operation| execute_rf_close_step::<D, C>(clock, registers, operation))
+}
+
+/// One edge of `phy_close_rf`. Only the analog write can miss its bound.
+pub(super) fn execute_rf_close_step<
+    D: PhyShortDelay,
+    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
+>(
+    clock: &C,
+    registers: &mut impl SharedPhyAccess,
+    operation: PhyRfCloseOperation,
+) -> Result<(), PhyTargetPortError> {
+    match operation {
+        // The current ESP32-S31 library installs empty critical-section
+        // callbacks. Preserve the boundaries in the graph without
+        // inventing a CPU interrupt lock as an RF ownership proof.
+        PhyRfCloseOperation::EnterCritical | PhyRfCloseOperation::ExitCritical => {}
+        PhyRfCloseOperation::DisableHardwareFrequencyControl => {
+            oer_chips_esp32s31_hal::radio::phy::frequency::set_hardware_control(
+                registers,
+                oer_chips_esp32s31_hal::types::PhyFrequencyControl::Software,
+            );
         }
-        Ok(())
-    })
+        PhyRfCloseOperation::SettleOneMicrosecond => {
+            D::settle(clock, crate::executor::wait::SETTLE_ONE_MICRO);
+        }
+        PhyRfCloseOperation::DisableAgc => {
+            oer_chips_esp32s31_hal::radio::phy::agc::disable(registers);
+        }
+        PhyRfCloseOperation::ClearBasebandControl => {
+            oer_chips_esp32s31_hal::radio::phy::clock::clear_rf_baseband_control(registers);
+        }
+        PhyRfCloseOperation::WriteI2c { address, value } => {
+            write_i2c_direct(clock, registers, address, value)?;
+        }
+        PhyRfCloseOperation::PowerOffRfCircuits => {
+            oer_chips_esp32s31_hal::radio::phy::analog_i2c::power_off_rf_circuits(registers);
+        }
+        PhyRfCloseOperation::ClearImmediateClockPower => {
+            // The vendor writes 0 to `PMU.IMM_HP_CK_POWER_0` here
+            // (SOURCE: BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907). Every field
+            // of that register is write-trigger by the PMU header
+            // (S31_PMU_HEADERS), so a write of zero starts no action:
+            // the step writes nothing.
+        }
+        PhyRfCloseOperation::CloseFrontendBasebandClocks => {
+            oer_chips_esp32s31_hal::radio::phy::clock::close_frontend_baseband(registers);
+        }
+        PhyRfCloseOperation::EnableBbpllCalibration => {
+            oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
+                registers,
+                oer_chips_esp32s31_hal::types::PhyBbpllCalibration::Enabled,
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_arch = "riscv32")]

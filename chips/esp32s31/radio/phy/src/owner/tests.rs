@@ -54,23 +54,25 @@ fn split() -> (
     oer_chips_esp32s31_hal::system::root::RadioHardware::for_host_test().split(domain_place())
 }
 
-/// The proof a completed registration gives, from the fill's: a host test
-/// holds no module, the domain's MMIO being the target's.
-fn registered(cold: RfCold<ChipPhy>) -> RfOpen<ChipPhy> {
+/// The view a completed registration gives: a host test marks the handle
+/// touched and holds no module, the domain's MMIO being the target's.
+fn registered<'h, 's>(
+    phy: &'h mut PhyHandle<'s, ChipPhy>,
+    cold: RfCold<ChipPhy>,
+) -> RfOpen<'h, 's, ChipPhy> {
     cold.spend();
-    RfOpen::made()
+    phy.touch();
+    RfOpen::of(phy)
 }
 
-/// The proof a completed close gives, from the open one's.
-fn closed(open: RfOpen<ChipPhy>) -> RfClosed<ChipPhy> {
-    open.spend();
-    RfClosed::made()
+/// The view a completed close gives, from the open one.
+fn closed<'h, 's>(open: RfOpen<'h, 's, ChipPhy>) -> RfClosed<'h, 's, ChipPhy> {
+    RfClosed::of(open.into_handle())
 }
 
-/// The proof a completed wake gives, from the closed one's.
-fn woken(closed: RfClosed<ChipPhy>) -> RfOpen<ChipPhy> {
-    closed.spend();
-    RfOpen::made()
+/// The view a completed wake gives, from the closed one.
+fn woken<'h, 's>(closed: RfClosed<'h, 's, ChipPhy>) -> RfOpen<'h, 's, ChipPhy> {
+    RfOpen::of(closed.into_handle())
 }
 
 /// A place from a fresh split's right.
@@ -86,11 +88,11 @@ fn the_last_pass_outlives_rf_closed() {
     let (_radio, partitions) = split();
     let mut memory = MaybeUninit::uninit();
     let (mut phy, cold) = place(partitions, &mut memory).fill();
-    phy.state_mut().mark_tracked(at(7));
-    let closed = closed(registered(cold));
-    assert_eq!(phy.state(&closed).tracked_at(), Some(at(7)));
+    phy.parts().0.mark_tracked(at(7));
+    let closed = closed(registered(&mut phy, cold));
+    assert_eq!(closed.state().tracked_at(), Some(at(7)));
     let open = woken(closed);
-    assert_eq!(phy.state(&open).tracked_at(), Some(at(7)));
+    assert_eq!(open.state().tracked_at(), Some(at(7)));
 }
 
 #[test]
@@ -98,61 +100,62 @@ fn the_calibration_cache_is_the_live_state_s() {
     let (_radio, partitions) = split();
     let mut memory = MaybeUninit::uninit();
     let (mut phy, cold) = place(partitions, &mut memory).fill();
-    let open = registered(cold);
+    let open = registered(&mut phy, cold);
     let identity = crate::PhyCalibrationIdentity {
         rf_cal_version: 7,
         base_mac_address: [1, 2, 3, 4, 5, 6],
         mac_extension: 0x0908,
     };
-    let before = *phy.calibration_cache(&open, identity).snapshot();
+    let before = *open.calibration_cache(identity).snapshot();
     // A later write to the registered state is in the next capture: the
     // reading is of the state as it is, not of the registration's end.
-    phy.state_mut().apply_rc_calibration(45);
-    let after = phy.calibration_cache(&open, identity);
+    let phy = open.into_handle();
+    phy.parts().0.apply_rc_calibration(45);
+    let open = RfOpen::of(phy);
+    let after = open.calibration_cache(identity);
     assert!(after.matches(identity));
     assert_ne!(*after.snapshot(), before);
     assert_eq!(
         after.snapshot(),
-        phy.state(&open).calibration_cache(identity).snapshot()
+        open.state().calibration_cache(identity).snapshot()
     );
 }
 
+/// A registration touches the handle; the fill's and a never registered
+/// place's do not: what the take-down reads.
 #[test]
-fn a_failed_operation_s_right_empties_the_place_for_the_next_fill() {
-    let (mut radio, partitions) = split();
-    let mut memory = MaybeUninit::uninit();
-    let (mut phy, cold) = place(partitions, &mut memory).fill();
-    phy.state_mut().mark_tracked(at(3));
-    // A failed registration consumed the proof: the right to empty the
-    // place is what is left.
-    let vacate = registered(cold).fail();
-    let (phy, cold) = phy.vacate(&mut radio, vacate).fill();
-    assert_eq!(
-        phy.state(&registered(cold)).tracked_at(),
-        None,
-        "the next fill's state is new"
-    );
-}
-
-#[test]
-fn a_place_filled_and_not_registered_empties_with_its_cold_proof() {
+fn only_a_registration_touches_the_hardware() {
     let (_radio, partitions) = split();
     let mut memory = MaybeUninit::uninit();
     let (mut phy, cold) = place(partitions, &mut memory).fill();
-    phy.state_mut().mark_tracked(at(9));
-    let (phy, cold) = phy.empty(cold).fill();
-    assert_eq!(phy.state(&registered(cold)).tracked_at(), None);
+    assert_eq!(phy.hardware(), Hardware::Untouched);
+    let open = registered(&mut phy, cold);
+    let closed = closed(open);
+    let _ = closed.state();
+    assert_eq!(phy.hardware(), Hardware::Touched);
+    let (phy, _cold) = phy.into_place().fill();
+    assert_eq!(phy.hardware(), Hardware::Untouched, "the next fill is new");
 }
 
 #[test]
-fn a_threshold_needs_a_registration_and_reaches_the_state() {
+fn a_place_filled_and_not_registered_empties_with_its_cold_permit() {
     let (_radio, partitions) = split();
     let mut memory = MaybeUninit::uninit();
     let (mut phy, cold) = place(partitions, &mut memory).fill();
-    let open = registered(cold);
-    phy.set_calibration_threshold(&open, crate::CalibrationThreshold::Diagnostic(0));
+    phy.parts().0.mark_tracked(at(9));
+    let (mut phy, cold) = phy.empty(cold).fill();
+    assert_eq!(registered(&mut phy, cold).state().tracked_at(), None);
+}
+
+#[test]
+fn a_threshold_reaches_the_registered_state() {
+    let (_radio, partitions) = split();
+    let mut memory = MaybeUninit::uninit();
+    let (mut phy, cold) = place(partitions, &mut memory).fill();
+    let mut open = registered(&mut phy, cold);
+    open.set_calibration_threshold(crate::CalibrationThreshold::Diagnostic(0));
     assert_eq!(
-        phy.state(&open)
+        open.state()
             .temperature_tracking_debug()
             .calibration_threshold_override(),
         Some(0)
@@ -177,8 +180,7 @@ fn the_right_goes_back_to_the_reunion_and_the_next_split_hands_it_out_again() {
             wifi_coex,
             phy: right,
         },
-    )
-    .unwrap_or_else(|_| panic!("an idle split reunites"));
+    );
     let (_radio, partitions) = hardware.split(domain_place());
     let _place = place(partitions, &mut memory);
 }

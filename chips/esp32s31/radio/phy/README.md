@@ -97,7 +97,7 @@ not own the shared RF resource and cannot independently admit PHY maintenance.
 
 ## Power lifecycle boundary
 
-RF's power follows the owner's proofs: `RfOpen` while RF is open, `RfClosed`
+RF's power follows the owner's views: `RfOpen` while RF is open, `RfClosed`
 while it is closed and the registration stays.
 
 ```mermaid
@@ -105,28 +105,27 @@ stateDiagram-v2
     [*] --> Open: register (the place filled)
     Open --> Closed: close (RfOpen taken, RfClosed given)
     Closed --> Open: wake (RfClosed taken, RfOpen given)
-    Open --> Empty: a failed operation, then vacate
-    Closed --> Empty: a failed wake, then vacate
-    Empty --> Empty: register ends in RegistrationCause::Clock
+    Open --> Empty: take_down (also after a failure or an operation let go)
+    Closed --> Empty: take_down
 ```
 
-After a failed close, wake, channel or pass the PHY module's clocks stay
-held as the failure left them, in its `Vacate`; the vacate releases them, so
-a registration into the emptied place enables them once.
+After any end the take-down holds the PHY's module (a no-op where it is
+held), ends the calibrations' obligations, makes the close's edges and
+releases the PHY's and calibration's modules, so a registration into the
+emptied place holds them once.
 
 RF close runs the current-vendor pre-close temperature observation and the
 complete finite `phy_close_rf` graph: it disables hardware frequency control
 and AGC, closes the RF and frontend/baseband domains
-and publishes both retained analog close images. A preparation failure keeps
-RF open and gives `RfOpen` back; a failure after close begins consumes the
-proof.
+and publishes both retained analog close images. Any failure, the
+temperature observation's among them, gives no view.
 
 Retained wake executes the complete current-vendor wake parent in recovered
 order without retiring the registration epoch: frontend/baseband and
 analog-I2C power, retained frequency publication, channel and TX-cap state,
 PBUS boundaries, PHY and AGC register updates, CKGEN reset, then restoration
 of hardware frequency control, BBPLL, force-TX/RX and baseband mode. Every
-started failure consumes the proof.
+started failure consumes the view.
 
 
 ### The one owner
@@ -136,36 +135,37 @@ the one right the radio's split hands out (`PhyStateRight<P>`, which the
 reunion takes back) and the owner's memory for the state. The owner fills
 the place once (`PhyPlace::fill`, which writes no register and cannot
 refuse) and holds the handle (`owner::PhyHandle`) for good; the fill also
-gives `RfCold`, the proof that nothing is registered. The radio domain
+gives `RfCold`, the permit that nothing is registered. The radio domain
 beside it, `RadioDomain`, holds the shared registers, the power and the
 modem clocks' accounting; it carries no PHY state. The accounting keeps
 which modules are held, so a hold of the PHY's module held already and a
-release of one not held change nothing, and neither can refuse. The
-authority to hold and release the PHY's and `PHY_CALIBRATION`'s modules is
-the right, which the handle keeps for its life: a registration and a wake
-hold both and release calibration's at their end, a close releases the
-PHY's. Wi-Fi's (`WifiClocksOn`) is its partition's. The right, the place, the
-handle and every proof carry the PHY's brand `P` (`ChipPhy`), so a proof
-of one PHY cannot serve another's handle.
+release of one not held change nothing, and neither can refuse. The right,
+which the handle keeps for its life, is the authority to hold and release
+the PHY's and `PHY_CALIBRATION`'s modules and to borrow the PHY's
+registers from the domain (`phy_hardware`, `phy_loan`). Wi-Fi's modules
+(`WifiClocksOn`) are its partition's. The right, the place, the handle and
+every view carry the PHY's brand `P` (`ChipPhy`), so a view of one PHY
+cannot serve another's handle.
 
-The operations (`target_port::owner`) are lent the domain and the handle
-by `&mut`; each takes the proof its life is in and gives the next:
+RF's state is a view that borrows the handle: `RfOpen<'h, 's, P>` and
+`RfClosed<'h, 's, P>`. The first view is a registration's result; each
+next one is made only by the operation that took the one before. No view
+is made from a stored state, and none is `Copy` nor `Clone`. The
+operations (`target_port::owner`) are lent the domain:
 
-- `register` takes `RfCold` and gives `RfOpen`. As ESP-IDF's calibrating
-  first `esp_phy_enable`, it enables the `PHY` and `PHY_CALIBRATION` modem
-  clock modules, runs over the handle's state and releases
-  `PHY_CALIBRATION` after calibration, whatever its outcome. Taking
-  `RfCold` is its acceptance point; a failure releases `PHY` too and gives
-  its leaf cause and `Vacate`;
-- `close` takes `RfOpen` and gives `RfClosed`: `phy_close_rf` runs, the
-  temperature sensor powers down and `PHY` is released, as the last
-  `esp_phy_disable` does. Its acceptance point is the first RF edge: a
-  recoverable failure of the temperature observation before it gives
-  `RfOpen` back. The registration stays;
+- `register` is lent the handle, takes `RfCold` and gives `RfOpen`. As
+  ESP-IDF's calibrating first `esp_phy_enable`, it marks the handle
+  touched, holds the `PHY` and `PHY_CALIBRATION` modules, runs over the
+  handle's state and releases `PHY_CALIBRATION` after calibration,
+  whatever its outcome. Taking `RfCold` is its acceptance point;
+- `close` takes `RfOpen` and gives `RfClosed`: the temperature
+  observation and `phy_close_rf` run, the temperature sensor powers down
+  and `PHY` is released, as the last `esp_phy_disable` does. The
+  registration stays;
 - `wake` takes `RfClosed` and gives `RfOpen`: `PHY` and `PHY_CALIBRATION`
-  are taken again, `phy_wakeup_init` restores the retained registration
+  are held again, `phy_wakeup_init` restores the retained registration
   without calibration and `PHY_CALIBRATION` is released, whatever its
-  outcome; a failure gives its leaf cause and `Vacate`, `PHY` still held;
+  outcome;
 - `select_channel` and `switch_channel` take `RfOpen` and give it back,
   over the HAL Wi-Fi client's channel HAL; the switch stops and restarts
   the Wi-Fi MAC around the retune;
@@ -176,18 +176,30 @@ by `&mut`; each takes the proof its life is in and gives the next:
   is recorded in the state. A frequency-memory entry whose corrected capacitor code leaves 0
   to 511 is not written, and the pass's RFPLL outcome counts it
   (`entries_out_of_range`): that entry keeps the tuning it had;
-- `enable_wifi_rx` and `disable_wifi_rx` need `RfOpen`.
+- `enable_wifi_rx` and `disable_wifi_rx` need `&RfOpen`.
 
-No proof is `Copy` nor `Clone`, and only the fill and the operations' ends
-make them. The handle's state is read with a proof of a registration only
-(`&RfOpen` or `&RfClosed`). A failed operation returns its leaf cause and
-has consumed its proof; its value carries `Vacate`, the one right
-`PhyHandle::vacate` takes. The vacate is lent the domain and releases the
-PHY's and calibration's modules, wherever the failure left them, the same
-release a close makes; the place is empty again and nothing more. A filled
-place not registered empties with its `RfCold` (`PhyHandle::empty`); an
-empty place gives its right back for the reunion (`PhyPlace::into_right`),
-so the reunion cannot refuse for the PHY's clocks.
+A view reads the registered state (`state`, `calibration_cache`) and sets
+the tracking's threshold. A failed operation returns its leaf cause and no
+view: the handle is the owner's again, and its one call is the take-down.
+
+`take_down(timer, radio, handle)` is a plain function, with no wait but
+the bounded settles of its analog writes, from any state: after a
+failure, after an operation let go, or at the owner's ordinary end from
+RF open or closed. It takes the handle by value, so no view of it can be
+alive (`tests/chip-ui`), and it cannot refuse. What it reads of the
+handle's place is one fact, whether the hardware was touched since the
+fill (a registration began); from a place never touched it writes
+nothing. Otherwise it holds `PHY` (so the registers are clocked), writes
+back every calibration's restore obligation (the Bluetooth TX-power
+control's by its analog writes) and withdraws the grant-protect request
+(`RadioDomain::end_phy_obligations`), makes each edge of `phy_close_rf`,
+releases TSENS where it is held, releases `PHY_CALIBRATION` and `PHY`, and
+empties the place. An analog write that misses its bound is recorded in
+its answer (`TakeDownWrites`) and the rest goes on. A filled place not
+registered also empties with its `RfCold` (`PhyHandle::empty`). An empty
+place gives its right back for the reunion (`PhyPlace::into_right`); the
+right comes back only through the take-down, which ended the domain's
+obligations, so the reunion cannot refuse.
 
 `owner::tracking_due(&PhyState, now)` answers whether a pass is due: at once
 after a registration, and otherwise once more than `TRACKING_PERIOD`
@@ -197,13 +209,13 @@ asks at every enable, and keeps its own timer for the next instant.
 
 An operation is a plain `async fn`. Letting its future go, even before its
 first poll, ends its borrows: the domain and the handle are the owner's at
-once, the proof it took is gone with it, and the hardware is as far as the
-last atom left it; the owner has nothing to call. A
-proof let go is the same; the handle let go loses the place. No function of
-the PHY's path fails to return. The chip UI cases
-(`tests/chip-ui`) show that an operation cannot keep the registers past its
-end, that a proof of another PHY serves no handle, and that a cold place has
-no state to read.
+once, the view it took is gone with it, and the hardware is as far as the
+last atom left it; the take-down is what the owner calls then. No product
+path lets an operation on hardware go; a stand run checks the take-down
+after one. The handle let go loses the place. No function of the PHY's
+path fails to return. The chip UI cases (`tests/chip-ui`) show that an
+operation cannot keep the domain past its end, that a view of another PHY
+serves no handle, and that no view outlives the take-down.
 
 ## Conditions and cadence
 

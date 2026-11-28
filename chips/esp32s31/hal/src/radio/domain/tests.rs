@@ -20,9 +20,7 @@ fn registration_epoch_persists_in_the_domain() {
     let domain = &mut radio;
     assert_eq!(domain.registration_epoch(), Some(epoch));
     drop(domain);
-    let (_registers, phy) = radio
-        .into_parts()
-        .unwrap_or_else(|_| panic!("an idle domain gives its parts back"));
+    let (_registers, phy) = radio.into_parts();
     assert_eq!(phy.registration_epoch(), Some(epoch));
 }
 
@@ -130,7 +128,7 @@ fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
         assert!(radio.module_dependencies_on(module).iter().all(|on| !*on));
     }
     assert!(platform.held().is_empty());
-    assert!(radio.into_parts().is_ok());
+    let _parts = radio.into_parts();
 }
 
 #[test]
@@ -144,7 +142,7 @@ fn the_phy_grant_protect_request_cannot_be_withdrawn_before_it_is_programmed() {
         Err(crate::radio::coex::PhyGrantProtectError::NotProtected)
     );
     drop(domain);
-    assert!(radio.into_parts().is_ok());
+    let _parts = radio.into_parts();
 }
 
 #[test]

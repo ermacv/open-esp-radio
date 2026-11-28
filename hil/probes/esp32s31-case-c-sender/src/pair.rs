@@ -11,7 +11,7 @@ use oer_chips_esp32s31_radio_phy::{PhyCalibrationIdentity, PhyCalibrationSnapsho
 use oer_hil_services_radio_pair as service;
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
-use crate::radio::{Phy, Radio, RfOpen};
+use crate::radio::{Radio, RfOpen};
 use oer_chips_esp32s31_hal::power::ChipClockWords;
 use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
 
@@ -153,18 +153,17 @@ fn power<const N: usize>(
 pub(crate) fn up(
     radio: &mut Radio,
     reset_cause: u32,
-    phy: &Phy<'_>,
-    open: &RfOpen,
+    open: &mut RfOpen<'_, '_>,
     identity: PhyCalibrationIdentity,
 ) -> Readings {
-    let calibration = Some(phy.calibration_cache(open, identity).into_snapshot());
+    let calibration = Some(open.calibration_cache(identity).into_snapshot());
     let mut readings = {
         let observed = radio.observe_power();
         let platform = radio.observe_platform_clocks(&observed.1);
         cold(reset_cause, observed, platform)
     };
     let (temperature, frequency) = {
-        let mut hardware = radio.phy_hardware();
+        let mut hardware = open.hardware(radio);
         (
             oer_chips_esp32s31_hal::radio::phy::temperature::read_code(&hardware),
             oer_chips_esp32s31_hal::radio::phy::frequency::observe(&mut hardware),

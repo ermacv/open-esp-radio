@@ -12,7 +12,6 @@ use crate::{
 };
 
 use oer_chips_esp32s31_pac::Bits;
-#[cfg(target_arch = "riscv32")]
 use {oer_chips_esp32s31_pac::fe::PhyRxDcoOracle, oer_portable_mmio::Placement};
 
 /// Opaque capture of the two-bit RX-DCO calibration control field.
@@ -49,7 +48,6 @@ pub(crate) fn capture_and_clear<P: Placement>(rx_dco: &mut PhyRxDcoOracle<P>) ->
 }
 
 /// Restore one captured RX-DCO control field with a fresh RMW.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn restore<P: Placement>(rx_dco: &mut PhyRxDcoOracle<P>, field: RxDcoControlField) {
     rx_dco.modify_control(|w| {
         w.set_bits_22_23_opaque(field.0);

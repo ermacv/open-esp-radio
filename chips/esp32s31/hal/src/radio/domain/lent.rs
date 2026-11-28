@@ -8,13 +8,16 @@ use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
 /// calibration restore slots), lent from the domain.
 ///
 /// ```compile_fail,E0499
-/// use oer_chips_esp32s31_hal::radio::domain::RadioDomain;
-/// fn kept(radio: &mut RadioDomain) {
-///     let phy = radio.phy_hardware();
-///     let _also = radio.phy_hardware();
+/// use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight, RadioDomain};
+/// fn kept(radio: &mut RadioDomain, right: &mut PhyStateRight<ChipPhy>) {
+///     let phy = radio.phy_hardware(right);
+///     let _also = radio.phy_hardware(right);
 ///     drop(phy);
 /// }
 /// ```
+///
+/// Only the PHY's right lends them, so a restore obligation a loan makes is
+/// one the PHY's take-down ends.
 pub struct PhyHardware<'a> {
     pub(crate) registers: &'a mut crate::radio::phy::RadioPhyRegisters,
     pub(crate) restore: &'a mut PhyRouteState,
@@ -59,8 +62,9 @@ impl<'a> PhyLoan<'a> {
 }
 
 impl RadioDomain {
-    /// Lend the PHY's registers and route state.
-    pub fn phy_hardware(&mut self) -> PhyHardware<'_> {
+    /// Lend the PHY's registers and route state, to the holder of the PHY's
+    /// right.
+    pub fn phy_hardware(&mut self, _phy: &mut PhyStateRight<ChipPhy>) -> PhyHardware<'_> {
         let state = &mut self.state;
         PhyHardware {
             registers: state.registers.radio_phy_mut(),
@@ -68,8 +72,9 @@ impl RadioDomain {
         }
     }
 
-    /// Lend the PHY's registers with the grant-protect request.
-    pub fn phy_loan(&mut self) -> PhyLoan<'_> {
+    /// Lend the PHY's registers with the grant-protect request, to the
+    /// holder of the PHY's right.
+    pub fn phy_loan(&mut self, _phy: &mut PhyStateRight<ChipPhy>) -> PhyLoan<'_> {
         let SharedRadioState {
             registers,
             phy,

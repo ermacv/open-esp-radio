@@ -19,7 +19,7 @@ fn an_operation_is_lent_and_a_proof_is_branded() {
         &[
             "chips/esp32s31/radio/phy/tests/chip-ui/an_operation_cannot_keep_the_registers.rs",
             "chips/esp32s31/radio/phy/tests/chip-ui/a_proof_of_another_phy_serves_no_handle.rs",
-            "chips/esp32s31/radio/phy/tests/chip-ui/a_cold_place_has_no_state_to_read.rs",
+            "chips/esp32s31/radio/phy/tests/chip-ui/no_view_outlives_the_take_down.rs",
         ],
     );
 }

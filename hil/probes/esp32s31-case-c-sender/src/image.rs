@@ -6,8 +6,8 @@
 //! (`amsdu`) or cell E's (`ccmp`).
 use crate::pair;
 use crate::radio::{
-    Brought, Cooperative, CooperativeTimer, Failure, SessionParts, apart, begin, bring_up, phase,
-    prepare, stop,
+    Brought, Cooperative, CooperativeTimer, Failure, Placed, SessionParts, apart, begin, bring_up,
+    phase, place, prepare, stop,
 };
 use crate::usb;
 use core::mem::MaybeUninit;
@@ -591,14 +591,14 @@ async fn worker(
     let mut platform = ();
     let mut radio_memory = MaybeUninit::uninit();
     let mut phy_memory = MaybeUninit::uninit();
+    let Placed {
+        radio,
+        mut phy,
+        cold,
+        rest,
+    } = place(parts, &mut radio_memory, &mut phy_memory);
     let up = async {
-        let brought = apart!(bring_up(
-            parts,
-            &mut radio_memory,
-            &mut phy_memory,
-            &timer,
-            &mut platform
-        ))?;
+        let brought = apart!(bring_up(radio, &mut phy, cold, rest, &timer, &mut platform))?;
         // The ring's parts: the table, the walker's registers, the arena
         // and its buffers.
         let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
@@ -610,7 +610,6 @@ async fn worker(
             .ok_or((phase::RING, 5))?;
         let Brought {
             mut radio,
-            mut phy,
             open,
             register_micros,
             waits,
@@ -631,7 +630,6 @@ async fn worker(
         let (prepared, open) = apart!(prepare(
             &mut radio,
             &mut clocked,
-            &mut phy,
             open,
             &mut walker,
             &mut sources,
@@ -659,7 +657,7 @@ async fn worker(
         let (frames, ordinary) = transmit::prepare(&sources)?;
         Ok((
             radio,
-            (phy, open, register_micros, waits),
+            (open, register_micros, waits),
             access,
             clocks_on,
             ring,
@@ -674,8 +672,8 @@ async fn worker(
     };
     let (
         mut radio,
-        // The registered PHY with RF open stays held for the run.
-        (phy, open, register_micros, waits),
+        // RF open stays held for the run.
+        (mut open, register_micros, waits),
         mut access,
         clocks_on,
         mut ring,
@@ -709,7 +707,7 @@ async fn worker(
             waits,
         },
     );
-    let up = pair::up(&mut radio, reset, &phy, &open, identity);
+    let up = pair::up(&mut radio, reset, &mut open, identity);
     // The receiver the host named, absent until its `target`.
     let mut receiver = None;
     let mut steps = Steps::Open;

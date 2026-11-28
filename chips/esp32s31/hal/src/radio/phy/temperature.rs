@@ -87,10 +87,6 @@ impl<P: crate::radio::phy::registers::RadioPlacement> TemperaturePort for RadioP
 // Keeping the restore payload inside the acquired state expresses that
 // lifetime without a second field or an independent SAR-I2C reference count.
 impl Restore {
-    pub(crate) const fn blocks_release(&self) -> bool {
-        !matches!(self, Self::TemperatureIdle)
-    }
-
     fn acquire_with(
         &mut self,
         port: &mut impl TemperaturePort,
