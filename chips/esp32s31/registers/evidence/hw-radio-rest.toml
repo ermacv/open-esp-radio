@@ -1,0 +1,15 @@
+# Stand observations of what the radio's words hold at power-on, across the
+# chip's resets, and of one gate the radio does not own.
+schema = 1
+
+[[sources]]
+id = "HW_S31_RADIO_POWER_ON_WORDS_20261128"
+description = "SOURCE: stand s31-a rev0, run radio-pair-1795900774995764524 (tree 97938dab4907), begun after a verified power cycle (`cargo stand discover --verify-power s31-a`, queue #1650: the board left USB, returned 1.6 s after its port's power and read a power-on reset); evidence/468, SHA-256 0f86bea1a922e3e9e4d6a2294d4584255878c782f4fc2c0db7cac3c65ba9931e. The receiver's first boot read, before any radio write: PMU.RF_PWC 0x0, PMU.HP_ACTIVE_ICG_MODEM 0x0 (the code 0), PMU.HP_ACTIVE_HP_CK_POWER 0x44000000 (HP_ACTIVE_XPD_BB_I2C clear), PMU.ANA_PERI_PWR_CTRL 0xc0000000, MODEM_SYSCON.CLK_CONF_POWER_ST 0x0, MODEM_LPCON.CLK_CONF_POWER_ST 0x0, MODEM_LPCON.WIFI_LP_CLK_CONF 0x0, MODEM_LPCON.MODEM_32K_CLK_CONF 0x0, HP_SYS_CLKRST.MODEM_CTRL0 0x1, MODEM_LPCON.CLK_CONF 0x4, HP_SYS_CLKRST.REF_160M_CTRL0 0x102. That boot followed the harness's flash and its reset (cause 0x17), which does not reset the PMU's words: later boots of the same run after that reset read the previous boot's PMU values (ICG 0x80000000, CK_POWER 0x44400000, RF_PWC 0xffff0000). One board, one run."
+
+[[sources]]
+id = "HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128"
+description = "SOURCE: stand s31-a rev0, step 6's power-turn run A (tree 3743609b8, evidence/450/runA-160m-closes-3743609b8, SHA-256 163c491de66145192f8a67752c9e5efc0d6e0c5b43b43f55aa865d011ee31835) against run B (tree ffae88c9e, the analog-I2C master's gate closed alone, the console kept). Closing HP_SYS_CLKRST.REF_160M_CTRL0.REG_REF_160M_CLK_EN alone took the USB Serial JTAG console down at the first power turn; opening it again a few hundred microseconds later, in the same turn, did not bring it back. After the run the board was attached and answered nothing until a reset over RTS (cause 0x17, queue #1643) brought the console back. The gate's other user is the console's PLL chain."
+
+[[sources]]
+id = "HW_S31_WARM_RESETS_PMU_20261128"
+description = "SOURCE: stand s31-a rev0, run radio-pair-1795902918304273628, `--case warm-reset` on tree 25898d3f3 with the harness's follow_restart reopening the console through the USB re-enumeration; evidence/475, SHA-256 424eef98b6f8d52a36e3aa40af6660833e1700a74b0a3f50f25d654ec1c6f454. With the radio up, the fatal path's software reset (LP_SYS.SYS_CTRL.SYS_SW_RST) three times: each new boot answered on the new console with reset cause 3 and kept the PMU's words of the boot before (HP_ACTIVE_ICG_MODEM 0x80000000, HP_ACTIVE_HP_CK_POWER 0x44400000, RF_PWC 0xffff0000); the registration after it carried traffic. The armed RTC watchdog let expire once: reset cause 16 (0x10), and every cold word equal to the boot after the harness's reset but the cause; the registration after it carried traffic."

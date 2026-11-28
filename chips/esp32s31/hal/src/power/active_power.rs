@@ -151,9 +151,8 @@ impl<P: Placement> ActivePower<Radio, P> {
     /// other bit of the word as read. The PHY's take-down's, among its own
     /// fields. Clear at power-on, set from the first registration on.
     ///
-    /// SOURCE: S31_PMU_HEADERS. The word's power-on image keeps the bit
-    /// clear (the stand's first cold snapshot after a power cycle,
-    /// `0x44000000`).
+    /// SOURCE: S31_PMU_HEADERS; HW_S31_RADIO_POWER_ON_WORDS_20261128 (the
+    /// word's power-on image `0x44000000`, the bit clear).
     pub(crate) fn disable_frontend_baseband_i2c_power(&mut self) {
         self.part.modify_hp_active_hp_ck_power(|w| {
             w.set_hp_active_xpd_bb_i2c(false);
