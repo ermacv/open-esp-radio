@@ -55,31 +55,30 @@ fn split() -> (
 }
 
 /// The proof a completed registration gives, from the fill's: a host test
-/// holds the PHY module without the domain's MMIO.
+/// holds no module, the domain's MMIO being the target's.
 fn registered(cold: RfCold<ChipPhy>) -> RfOpen<ChipPhy> {
-    let _free = cold.into_module();
-    RfOpen::held(PhyModuleHeld::for_host_test())
+    cold.spend();
+    RfOpen::made()
 }
 
 /// The proof a completed close gives, from the open one's.
 fn closed(open: RfOpen<ChipPhy>) -> RfClosed<ChipPhy> {
-    let _held = open.into_module();
-    RfClosed::free(PhyModuleFree::for_host_test())
+    open.spend();
+    RfClosed::made()
 }
 
 /// The proof a completed wake gives, from the closed one's.
 fn woken(closed: RfClosed<ChipPhy>) -> RfOpen<ChipPhy> {
-    registered(RfCold {
-        module: closed.into_module(),
-    })
+    closed.spend();
+    RfOpen::made()
 }
 
-/// A place from a fresh split's right and PHY module.
+/// A place from a fresh split's right.
 fn place(
     partitions: oer_chips_esp32s31_hal::system::root::ProtocolPartitions,
     memory: &mut MaybeUninit<PhyState>,
 ) -> PhyPlace<'_, ChipPhy> {
-    PhyPlace::new(partitions.phy, partitions.phy_module, memory)
+    PhyPlace::new(partitions.phy, memory)
 }
 
 #[test]
@@ -124,29 +123,15 @@ fn a_failed_operation_s_right_empties_the_place_for_the_next_fill() {
     let mut memory = MaybeUninit::uninit();
     let (mut phy, cold) = place(partitions, &mut memory).fill();
     phy.state_mut().mark_tracked(at(3));
-    // A failed registration released the module and consumed the proof:
-    // the right to empty the place is what is left.
-    let vacate = Vacate::free(cold.into_module());
+    // A failed registration consumed the proof: the right to empty the
+    // place is what is left.
+    let vacate = registered(cold).fail();
     let (phy, cold) = phy.vacate(&mut radio, vacate).fill();
     assert_eq!(
         phy.state(&registered(cold)).tracked_at(),
         None,
         "the next fill's state is new"
     );
-}
-
-/// A failure that left the PHY module held leaves the same right as one
-/// that released it; the held one is the vacate's to release, which the
-/// target's domain does (no host test reaches its MMIO).
-#[test]
-fn a_failed_operation_leaves_its_right_with_the_module_as_it_left_it() {
-    let (_radio, partitions) = split();
-    let mut memory = MaybeUninit::uninit();
-    let (_phy, cold) = place(partitions, &mut memory).fill();
-    let held = registered(cold).fail();
-    assert!(matches!(held.module, FailedModule::Held(_)));
-    let free = Vacate::<ChipPhy>::free(PhyModuleFree::for_host_test());
-    assert!(matches!(free.module, FailedModule::Free(_)));
 }
 
 #[test]
@@ -181,18 +166,16 @@ fn the_right_goes_back_to_the_reunion_and_the_next_split_hands_it_out_again() {
         wifi,
         wifi_coex,
         phy: right,
-        phy_module,
     } = partitions;
     let mut memory = MaybeUninit::uninit();
-    let (phy, cold) = PhyPlace::new(right, phy_module, &mut memory).fill();
-    let (right, phy_module) = phy.empty(cold).into_right();
+    let (phy, cold) = PhyPlace::new(right, &mut memory).fill();
+    let right = phy.empty(cold).into_right();
     let hardware = oer_chips_esp32s31_hal::system::root::RadioHardware::reunite(
         radio,
         oer_chips_esp32s31_hal::system::root::ProtocolPartitions {
             wifi,
             wifi_coex,
             phy: right,
-            phy_module,
         },
     )
     .unwrap_or_else(|_| panic!("an idle split reunites"));

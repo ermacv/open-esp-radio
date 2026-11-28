@@ -27,9 +27,8 @@ pub struct Registered {
     pub counters: PhyTargetPortCounters,
 }
 
-/// A registration that did not complete: the PHY module's clocks were
-/// released after it, the proof is gone, and the right to empty the place
-/// is left.
+/// A registration that did not complete: the proof is gone, and the right
+/// to empty the place is left.
 #[derive(Debug)]
 pub struct RegistrationFailure {
     /// The registration's failure.
@@ -46,12 +45,12 @@ pub enum CloseFailure {
     /// back.
     StillOpen(RfOpen<ChipPhy>, PhyTargetPortError),
     /// An edge of the close failed: the proof is gone, and the right to
-    /// empty the place is left, with the PHY module's clocks still held.
+    /// empty the place is left.
     Failed(PhyTargetPortError, Vacate<ChipPhy>),
 }
 
 /// A wake that did not complete: its cause, and the right to empty the
-/// place, with the PHY module's clocks still held.
+/// place.
 #[derive(Debug)]
 pub struct WakeFailure {
     /// Why.
@@ -83,11 +82,11 @@ pub struct ChannelFailure {
 /// Register the PHY in the handle's place: the calibrating first
 /// `esp_phy_enable`.
 ///
-/// `PHY` is enabled from `RfCold`'s clocks, then `PHY_CALIBRATION`,
-/// borrowing `PHY`'s hold; neither can refuse, so taking `RfCold` is the
-/// acceptance point. The registration then runs over the handle's state;
-/// `PHY_CALIBRATION` is released after it whatever its outcome, and `PHY`
-/// stays held while RF is open, or is released after a failure.
+/// `PHY` is held by the handle's right, then `PHY_CALIBRATION`; neither can
+/// refuse, so taking `RfCold` is the acceptance point. The registration then
+/// runs over the handle's state; `PHY_CALIBRATION` is released after it
+/// whatever its outcome, and `PHY` stays held while RF is open, or until the
+/// vacate after a failure.
 #[must_use = "PHY registration must be driven to a terminal result"]
 pub async fn register<P, D: PhyShortDelay, O: PhyTargetObserver>(
     timer: &(
@@ -102,8 +101,9 @@ pub async fn register<P, D: PhyShortDelay, O: PhyTargetObserver>(
     config: PhyRegisterConfig,
     observer: O,
 ) -> Result<Registered, RegistrationFailure> {
-    let mut held = radio.enable_phy_clocks(cold.into_module());
-    let calibration = radio.enable_calibration_clocks(&mut held);
+    cold.spend();
+    radio.enable_phy_clocks(phy.right_mut());
+    radio.enable_calibration_clocks(phy.right_mut());
     let result = register_state::<P, _, D, O>(
         timer,
         platform,
@@ -113,12 +113,12 @@ pub async fn register<P, D: PhyShortDelay, O: PhyTargetObserver>(
         observer,
     )
     .await;
-    radio.release_calibration_clocks(calibration);
+    radio.release_calibration_clocks(phy.right_mut());
     match result {
         Ok(registration) => {
             registration.witness.spend();
             Ok(Registered {
-                open: RfOpen::held(held),
+                open: RfOpen::made(),
                 calibration_cache: registration.calibration_cache,
                 outcome: registration.outcome,
                 counters: registration.counters,
@@ -126,7 +126,7 @@ pub async fn register<P, D: PhyShortDelay, O: PhyTargetObserver>(
         }
         Err(failure) => Err(RegistrationFailure {
             failure,
-            vacate: Vacate::free(radio.release_phy_clocks(held)),
+            vacate: Vacate::left(),
         }),
     }
 }
@@ -171,7 +171,11 @@ pub async fn close<P, D: PhyShortDelay>(
         }
     };
     match closed {
-        Ok(()) => Ok(RfClosed::free(radio.release_phy_clocks(open.into_module()))),
+        Ok(()) => {
+            radio.release_phy_clocks(phy.right_mut());
+            open.spend();
+            Ok(RfClosed::made())
+        }
         Err(PhyRfCloseTemperatureFailure::Recoverable(error)) => {
             Err(CloseFailure::StillOpen(open, error))
         }
@@ -182,8 +186,8 @@ pub async fn close<P, D: PhyShortDelay>(
 }
 
 /// Wake RF from the retained registration: a later first
-/// `esp_phy_enable`. `PHY` is enabled from `RfClosed`'s clocks, then
-/// `PHY_CALIBRATION`, borrowing it; `phy_wakeup_init` restores the
+/// `esp_phy_enable`. `PHY` is held by the handle's right, then
+/// `PHY_CALIBRATION`; `phy_wakeup_init` restores the
 /// registration without calibration and `PHY_CALIBRATION` is released,
 /// whatever the wake's outcome. The owner asks [`crate::owner::tracking_due`]
 /// after it.
@@ -197,18 +201,21 @@ pub async fn wake<D: PhyShortDelay>(
     phy: &mut PhyHandle<'_, ChipPhy>,
     closed: RfClosed<ChipPhy>,
 ) -> Result<RfOpen<ChipPhy>, WakeFailure> {
-    let state = phy.state(&closed);
-    let mut held = radio.enable_phy_clocks(closed.into_module());
-    let calibration = radio.enable_calibration_clocks(&mut held);
-    let woken =
-        radio_lifecycle::execute_rf_wake_with_hal::<D>(timer, &mut radio.phy_hardware(), state)
-            .await;
-    radio.release_calibration_clocks(calibration);
+    closed.spend();
+    radio.enable_phy_clocks(phy.right_mut());
+    radio.enable_calibration_clocks(phy.right_mut());
+    let woken = radio_lifecycle::execute_rf_wake_with_hal::<D>(
+        timer,
+        &mut radio.phy_hardware(),
+        phy.registered_state(),
+    )
+    .await;
+    radio.release_calibration_clocks(phy.right_mut());
     match woken {
-        Ok(()) => Ok(RfOpen::held(held)),
+        Ok(()) => Ok(RfOpen::made()),
         Err(error) => Err(WakeFailure {
             error,
-            vacate: Vacate::held(held),
+            vacate: Vacate::left(),
         }),
     }
 }

@@ -5,14 +5,13 @@
 //! At run time the radio's owner is these words' one writer: the build's
 //! only writers of them are this module's, on the radio's level
 //! (`research/449-report-2026-11-28.md`, §2, found by the compiler). So
-//! the split hands them to the radio domain's shared registers, and the
-//! domain counts each clock's holders itself. Its only holders are the
-//! modem clock accounting's edges of the dependencies that need a clock,
-//! each paired by the accounting's counts; the build counts them for each
-//! clock ([`MOST_HOLDERS`]), so a count can neither wrap nor be refused.
+//! the split hands them to the radio domain's shared registers. Each clock
+//! is taken by the edges of one dependency of the modem clock accounting
+//! (the modem PLL source, the analog-I2C master, coexistence), which come
+//! once on and once off: so a clock is held or free, with no count.
 //!
-//! What each gate's edge does: a clock's first hold reads its gate before
-//! opening it, and its last release writes that back. So a gate the boot
+//! What each gate's edge does: a clock's hold reads its gate before
+//! opening it, and its release writes that back. So a gate the boot
 //! left open (the 160 MHz reference feeds the console's PLL chain) stays
 //! open, and a stop leaves the gate as its start found it.
 //!
@@ -49,34 +48,6 @@ pub(crate) enum PlatformClock {
     ModemCoexistence,
 }
 
-impl PlatformClock {
-    /// Every platform clock.
-    const ALL: [Self; 3] = [Self::Pll160m, Self::AnalogI2cMaster, Self::ModemCoexistence];
-}
-
-/// Each platform clock's most holders, in [`PlatformClock::ALL`]'s order:
-/// the modem accounting's edges of the held modules' dependencies that need
-/// it ([`crate::power::clock::platform_clock_holders`]).
-const MOST_HOLDERS: [u16; PlatformClock::ALL.len()] = {
-    let mut holders = [0; PlatformClock::ALL.len()];
-    let mut rest = PlatformClock::ALL.as_slice();
-    let mut slots = holders.as_mut_slice();
-    while let (Some((clock, tail)), Some((slot, slots_tail))) =
-        (rest.split_first(), slots.split_first_mut())
-    {
-        *slot = crate::power::clock::platform_clock_holders(*clock);
-        rest = tail;
-        slots = slots_tail;
-    }
-    holders
-};
-
-/// The bound [`count_after`] names: no platform clock has more holders than
-/// its `u8` count holds.
-const _: () = if !oer_chips_family_radio_modem_clock::holders_fit(&MOST_HOLDERS) {
-    panic!("a platform clock has more holders than its count holds")
-};
-
 /// The analog-I2C master's source select, which its device holds with its
 /// gate: in `MODEM_SYSCON`, lent by the modem's registers.
 pub(crate) trait I2cMasterSource {
@@ -87,12 +58,11 @@ pub(crate) trait I2cMasterSource {
 }
 
 /// The radio's platform clocks as the accounting's edges reach them: the
-/// domain's [`PlatformClocks`], or a test's record of the edges. Each
-/// release follows its acquire by the accounting's counts.
+/// domain's [`PlatformClocks`], or a test's record of the edges.
 pub(crate) trait PlatformGates {
-    /// One more holder of `clock`; the first opens its gate.
+    /// Hold `clock`: its gate opens.
     fn acquire(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource);
-    /// One holder fewer of `clock`; the last writes back what the first found.
+    /// Release `clock`: what its hold found is written back.
     fn release(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource);
 }
 
@@ -105,7 +75,7 @@ impl<P: Placement, Q: Placement> PlatformGates for PlatformClocks<P, Q> {
     }
 }
 
-/// What a clock's first hold found, for its last release.
+/// What a clock's hold found, for its release.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Found {
     /// The gate: open or closed.
@@ -117,13 +87,12 @@ enum Found {
     },
 }
 
-/// A platform clock: no holder, or its holders and what the first found.
+/// A platform clock: free, or held with what its hold found.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum ClockState {
     #[default]
     Free,
     Held {
-        holders: u8,
         found: Found,
     },
 }
@@ -195,8 +164,8 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
 }
 
 impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
-    /// One more holder of `clock`: the first reads its gate (and the
-    /// analog-I2C master's source), then opens it.
+    /// Hold `clock`: read its gate (and the analog-I2C master's source),
+    /// then open it. A clock held already changes nothing.
     pub(crate) fn acquire(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource) {
         let state = *self.clocks.of(clock);
         let next = match state {
@@ -218,32 +187,19 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
                     // (`regi2c_ctrl_ll_master_configure_clock`).
                     source.set_i2c_master_source(ClkI2cMstSel160m::I2cMst160m);
                 }
-                ClockState::Held { holders: 1, found }
+                ClockState::Held { found }
             }
-            ClockState::Held { holders, found } => ClockState::Held {
-                // At most `MOST_HOLDERS` holders exist (the const above):
-                // no wrap.
-                holders: count_after(holders, 1),
-                found,
-            },
+            held @ ClockState::Held { .. } => held,
         };
         *self.clocks.of(clock) = next;
     }
 
-    /// One holder fewer of `clock`: the last writes back what the first
-    /// found, the source before the gate.
+    /// Release `clock`: write back what its hold found, the source before
+    /// the gate. A free clock changes nothing.
     pub(crate) fn release(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource) {
-        let ClockState::Held { holders, found } = *self.clocks.of(clock) else {
-            // No holder: the accounting's counts pair every release with
-            // its acquire.
+        let ClockState::Held { found } = *self.clocks.of(clock) else {
             return;
         };
-        // A release follows its acquire's increment: no wrap.
-        let holders = count_after(holders, -1);
-        if holders != 0 {
-            *self.clocks.of(clock) = ClockState::Held { holders, found };
-            return;
-        }
         let open = match found {
             Found::Gate { open } => open,
             Found::I2cMaster {
@@ -302,11 +258,6 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
             },
         }
     }
-}
-
-/// `count` moved by `step`, in a count the holders bound (`MOST_HOLDERS`).
-const fn count_after(count: u8, step: i8) -> u8 {
-    count.wrapping_add_signed(step)
 }
 
 /// The platform clock words for a diagnostic record.

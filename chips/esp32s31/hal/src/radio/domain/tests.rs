@@ -26,11 +26,7 @@ fn registration_epoch_persists_in_the_domain() {
     assert_eq!(phy.registration_epoch(), Some(epoch));
 }
 
-fn radio_holders(module: ModemClockModule, holders: u8) -> std::vec::Vec<u8> {
-    std::vec![holders; module.dependencies().len()]
-}
-
-/// A port that records nothing: the counts are what these tests check.
+/// A port that records nothing: the held modules are what these tests check.
 struct Silent;
 
 impl crate::power::platform::I2cMasterSource for Silent {
@@ -56,7 +52,7 @@ impl crate::power::clock::ModemClockPort for Silent {
     fn disable_device(&mut self, _device: crate::radio::modem::ModemClockDevice) {}
 }
 
-/// Count `module` held once more, or once less, over a silent port.
+/// Hold `module`, or release it, over a silent port.
 fn step(
     radio: &mut RadioDomain,
     platform: &mut crate::power::test_gates::RecordingGates,
@@ -68,33 +64,37 @@ fn step(
         port: &mut Silent,
         platform,
     };
-    let set = crate::power::clock::module_dependencies(module);
+    let module = crate::power::clock::Module(module);
     if acquire {
         oer_chips_family_radio_modem_clock::execution::acquire(
             &mut state.clocks,
-            set,
+            module,
             &mut execution,
         );
     } else {
         oer_chips_family_radio_modem_clock::execution::release(
             &mut state.clocks,
-            set,
+            module,
             &mut execution,
         );
     }
 }
 
-/// The PHY's and calibration's holds count each of their dependencies once;
-/// their releases give every one back, and the shared dependencies stay held
-/// while the other module holds them.
+/// The PHY's and calibration's holds turn their dependencies on; a release
+/// keeps on what the other module still lists, and a second hold or a
+/// release of a module not held changes nothing.
 #[test]
 fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
     let mut radio = radio_domain();
     let mut platform = crate::power::test_gates::RecordingGates::new();
     step(&mut radio, &mut platform, ModemClockModule::Phy, true);
-    assert_eq!(
-        radio.module_holders(ModemClockModule::Phy),
-        radio_holders(ModemClockModule::Phy, 1)
+    step(&mut radio, &mut platform, ModemClockModule::Phy, true);
+    assert!(radio.module_held(ModemClockModule::Phy));
+    assert!(
+        radio
+            .module_dependencies_on(ModemClockModule::Phy)
+            .iter()
+            .all(|on| *on)
     );
     step(
         &mut radio,
@@ -102,34 +102,34 @@ fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
         ModemClockModule::PhyCalibration,
         true,
     );
-    // `Pll160AndModemSource` and `WifiBb80x1` are both modules'.
-    assert_eq!(
-        radio
-            .module_holders(ModemClockModule::Phy)
-            .iter()
-            .filter(|holders| **holders == 2)
-            .count(),
-        2
-    );
     step(
         &mut radio,
         &mut platform,
         ModemClockModule::PhyCalibration,
         false,
     );
+    // `Pll160AndModemSource` and `WifiBb80x1` stay on for the PHY.
+    assert!(
+        radio
+            .module_dependencies_on(ModemClockModule::Phy)
+            .iter()
+            .all(|on| *on)
+    );
     assert_eq!(
-        radio.module_holders(ModemClockModule::Phy),
-        radio_holders(ModemClockModule::Phy, 1)
+        radio
+            .module_dependencies_on(ModemClockModule::PhyCalibration)
+            .iter()
+            .filter(|on| **on)
+            .count(),
+        2
     );
     step(&mut radio, &mut platform, ModemClockModule::Phy, false);
-    assert_eq!(
-        radio.module_holders(ModemClockModule::Phy),
-        radio_holders(ModemClockModule::Phy, 0)
-    );
-    assert_eq!(
-        radio.module_holders(ModemClockModule::PhyCalibration),
-        radio_holders(ModemClockModule::PhyCalibration, 0)
-    );
+    step(&mut radio, &mut platform, ModemClockModule::Phy, false);
+    assert!(!radio.module_held(ModemClockModule::Phy));
+    for module in [ModemClockModule::Phy, ModemClockModule::PhyCalibration] {
+        assert!(radio.module_dependencies_on(module).iter().all(|on| !*on));
+    }
+    assert!(platform.held().is_empty());
     assert!(radio.into_parts().is_ok());
 }
 

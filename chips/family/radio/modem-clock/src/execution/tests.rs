@@ -1,5 +1,5 @@
 use super::*;
-use crate::{DependencyIndex, DependencySet};
+use crate::{DependencyIndex, DependencySet, ModemClockModule, ModuleIndex};
 use std::vec::Vec;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -18,8 +18,29 @@ impl ModemClockDependency for Dependency {
             Self::Gate => DependencyIndex::constant::<2>(),
         }
     }
-    fn refcounted(self) -> bool {
-        true
+}
+
+/// A module that lists every dependency, and one that lists the gate alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Module {
+    Every,
+    Gate,
+}
+
+impl ModemClockModule for Module {
+    type Dependency = Dependency;
+    const ALL: &'static [Self] = &[Self::Every, Self::Gate];
+    fn index(self) -> ModuleIndex {
+        match self {
+            Self::Every => ModuleIndex::constant::<0>(),
+            Self::Gate => ModuleIndex::constant::<1>(),
+        }
+    }
+    fn dependencies(self) -> DependencySet<Dependency> {
+        match self {
+            Self::Every => DependencySet::of(Dependency::LOW_BIT_FIRST),
+            Self::Gate => DependencySet::of(&[Dependency::Gate]),
+        }
     }
 }
 
@@ -73,15 +94,11 @@ impl RegisterPort<Dependency> for Port {
     }
 }
 
-fn every() -> DependencySet<Dependency> {
-    DependencySet::of(Dependency::LOW_BIT_FIRST)
-}
-
 #[test]
 fn upstream_brackets_its_device_in_both_directions_in_order() {
-    let mut counts = ModemClockCounts::new();
+    let mut clocks = ModemClocks::new();
     let mut port = Port::default();
-    acquire(&mut counts, every(), &mut port);
+    acquire(&mut clocks, Module::Every, &mut port);
     assert_eq!(
         port.events,
         [
@@ -93,7 +110,7 @@ fn upstream_brackets_its_device_in_both_directions_in_order() {
         ]
     );
     port.events.clear();
-    release(&mut counts, every(), &mut port);
+    release(&mut clocks, Module::Every, &mut port);
     assert_eq!(
         port.events,
         [
@@ -107,16 +124,20 @@ fn upstream_brackets_its_device_in_both_directions_in_order() {
 }
 
 #[test]
-fn a_second_holder_publishes_nothing_and_performs_no_edge() {
-    let mut counts = ModemClockCounts::new();
+fn a_second_lister_publishes_nothing_and_performs_no_edge() {
+    let mut clocks = ModemClocks::new();
     let mut port = Port::default();
-    acquire(&mut counts, every(), &mut port);
+    acquire(&mut clocks, Module::Every, &mut port);
     port.events.clear();
-    acquire(&mut counts, every(), &mut port);
+    acquire(&mut clocks, Module::Gate, &mut port);
+    acquire(&mut clocks, Module::Every, &mut port);
     assert!(port.events.is_empty());
-    release(&mut counts, every(), &mut port);
+    release(&mut clocks, Module::Gate, &mut port);
     assert!(port.events.is_empty());
-    release(&mut counts, every(), &mut port);
+    release(&mut clocks, Module::Every, &mut port);
     assert_eq!(port.events.len(), 5);
     assert_eq!(port.events.last(), Some(&Event::Withdraw(3)));
+    port.events.clear();
+    release(&mut clocks, Module::Every, &mut port);
+    assert!(port.events.is_empty(), "a module not held has no edge");
 }

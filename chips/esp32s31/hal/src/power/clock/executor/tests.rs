@@ -3,8 +3,7 @@ use std::{cell::RefCell, rc::Rc, vec::Vec};
 use super::*;
 use crate::power::clock::ModemClockModule;
 
-type ModemClockCounts =
-    oer_chips_family_radio_modem_clock::ModemClockCounts<super::super::Dependency, ()>;
+type ModemClocks = oer_chips_family_radio_modem_clock::ModemClocks<super::super::Module, ()>;
 use crate::power::test_gates::{GateEvent, RecordingGates};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,9 +72,9 @@ fn setup() -> (Log, Port, RecordingGates) {
 #[test]
 fn the_pll_source_brackets_the_modem_gate_and_the_analog_clock_goes_to_the_platform() {
     let (log, mut port, mut platform) = setup();
-    let mut counts = ModemClockCounts::new();
-    let phy = crate::power::clock::module_dependencies(ModemClockModule::Phy);
-    execute_acquire(&mut counts, phy, &mut port, &mut platform);
+    let mut clocks = ModemClocks::new();
+    let phy = ModemClockModule::Phy;
+    execute_acquire(&mut clocks, phy, &mut port, &mut platform);
     assert_eq!(
         platform.held(),
         [PlatformClock::Pll160m, PlatformClock::AnalogI2cMaster]
@@ -94,7 +93,7 @@ fn the_pll_source_brackets_the_modem_gate_and_the_analog_clock_goes_to_the_platf
     );
 
     log.borrow_mut().clear();
-    execute_release(&mut counts, phy, &mut port, &mut platform);
+    execute_release(&mut clocks, phy, &mut port, &mut platform);
     assert!(platform.held().is_empty());
     assert_eq!(
         *log.borrow(),
@@ -117,9 +116,8 @@ fn the_pll_source_brackets_the_modem_gate_and_the_analog_clock_goes_to_the_platf
 fn phy_and_calibration_publish_power_before_any_clock_edge() {
     for module in [ModemClockModule::Phy, ModemClockModule::PhyCalibration] {
         let (log, mut port, mut platform) = setup();
-        let mut counts = ModemClockCounts::new();
-        let dependencies = crate::power::clock::module_dependencies(module);
-        execute_acquire(&mut counts, dependencies, &mut port, &mut platform);
+        let mut clocks = ModemClocks::new();
+        execute_acquire(&mut clocks, module, &mut port, &mut platform);
         let operations = log.borrow();
         assert_eq!(operations.first(), Some(&Operation::PreparePowerState));
         assert!(operations.contains(&Operation::Device(ModemClockDevice::WifiBaseband80x1, true)));
@@ -127,32 +125,32 @@ fn phy_and_calibration_publish_power_before_any_clock_edge() {
             assert!(operations.contains(&Operation::Device(ModemClockDevice::WifiBaseband, true)));
         }
         drop(operations);
-        execute_release(&mut counts, dependencies, &mut port, &mut platform);
+        execute_release(&mut clocks, module, &mut port, &mut platform);
     }
 }
 
 fn execute_acquire(
-    counts: &mut ModemClockCounts,
-    dependencies: oer_chips_family_radio_modem_clock::DependencySet<super::super::Dependency>,
+    clocks: &mut ModemClocks,
+    module: ModemClockModule,
     port: &mut impl ModemClockPort<PowerState = ()>,
     platform: &mut RecordingGates,
 ) {
     oer_chips_family_radio_modem_clock::execution::acquire(
-        counts,
-        dependencies,
+        clocks,
+        super::super::Module(module),
         &mut ModemExecution { port, platform },
     );
 }
 
 fn execute_release(
-    counts: &mut ModemClockCounts,
-    dependencies: oer_chips_family_radio_modem_clock::DependencySet<super::super::Dependency>,
+    clocks: &mut ModemClocks,
+    module: ModemClockModule,
     port: &mut impl ModemClockPort<PowerState = ()>,
     platform: &mut RecordingGates,
 ) {
     oer_chips_family_radio_modem_clock::execution::release(
-        counts,
-        dependencies,
+        clocks,
+        super::super::Module(module),
         &mut ModemExecution { port, platform },
     );
 }

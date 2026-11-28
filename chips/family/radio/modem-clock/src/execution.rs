@@ -1,6 +1,6 @@
 //! Performing the accounting's edges over a chip's register port.
 
-use super::{DependencySet, ModemClockCounts, ModemClockDependency, Released};
+use super::{ModemClockDependency, ModemClockModule, ModemClocks};
 
 /// The chip profile binds a dependency to one physical action.
 pub enum Action<Device, Clock> {
@@ -34,14 +34,14 @@ pub trait RegisterPort<D: ModemClockDependency> {
     fn release_clock(&mut self, clock: Self::Clock);
 }
 
-/// Count `dependencies` held once more, publishing the power state at the
-/// first hold of anything, and perform each due edge, lowest device first.
-pub fn acquire<D: ModemClockDependency, P: RegisterPort<D>>(
-    counts: &mut ModemClockCounts<D, P::PowerState>,
-    dependencies: DependencySet<D>,
+/// Hold `module`, publishing the power state at the first hold of
+/// anything, and perform each due edge, lowest device first.
+pub fn acquire<M: ModemClockModule, P: RegisterPort<M::Dependency>>(
+    clocks: &mut ModemClocks<M, P::PowerState>,
+    module: M,
     port: &mut P,
 ) {
-    let edges = counts.acquire(dependencies, || port.publish_power_state());
+    let edges = clocks.acquire(module, || port.publish_power_state());
     for dependency in edges.low_bit_first() {
         match P::action(dependency) {
             Action::Device(device) => port.enable_device(device),
@@ -54,15 +54,15 @@ pub fn acquire<D: ModemClockDependency, P: RegisterPort<D>>(
     }
 }
 
-/// Count `dependencies` held once less and perform each due edge, lowest
-/// device first: a device closes before its source. The last release of
-/// everything then writes the power state back.
-pub fn release<D: ModemClockDependency, P: RegisterPort<D>>(
-    counts: &mut ModemClockCounts<D, P::PowerState>,
-    dependencies: DependencySet<D>,
+/// Release `module` and perform each due edge, lowest device first: a
+/// device closes before its source. The last release of everything then
+/// writes the power state back.
+pub fn release<M: ModemClockModule, P: RegisterPort<M::Dependency>>(
+    clocks: &mut ModemClocks<M, P::PowerState>,
+    module: M,
     port: &mut P,
 ) {
-    let (edges, released) = counts.release(dependencies);
+    let (edges, last) = clocks.release(module);
     for dependency in edges.low_bit_first() {
         match P::action(dependency) {
             Action::Device(device) => port.disable_device(device),
@@ -73,7 +73,7 @@ pub fn release<D: ModemClockDependency, P: RegisterPort<D>>(
             }
         }
     }
-    if let Released::Last(found) = released {
+    if let Some(found) = last {
         port.withdraw_power_state(found);
     }
 }

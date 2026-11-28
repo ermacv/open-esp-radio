@@ -6,35 +6,36 @@
 //! Ermachenkov; see `NOTICE`.
 //!
 //! Every radio module (Wi-Fi, the PHY, its calibration, ...) requests a
-//! fixed set of modem clock dependencies. Each dependency has one count of
-//! its holders. Both an acquire and a release visit a module's dependencies
-//! from the lowest vendor device to the highest. A physical acquire edge is
-//! due only when a count goes from zero to one, a release edge only when it
-//! goes from one to zero. One vendor exception is reproduced: a dependency
-//! that is not [refcounted](ModemClockDependency::refcounted) has its edge at
-//! every module acquire and release, because the vendor keeps that count in
-//! another owner (the analog-I2C master clock).
+//! fixed set of modem clock dependencies. The accounting keeps which modules
+//! are held, a place for each module, and derives every dependency's edge
+//! from that: a dependency is on while a held module lists it. Both an
+//! acquire and a release visit a module's dependencies from the lowest
+//! vendor device to the highest. A module's acquire has the edges of its
+//! dependencies that no other held module lists, its release the same; an
+//! acquire of a held module and a release of one not held change nothing.
 //!
-//! The vendor's second exception, keeping the Wi-Fi clock dependencies on
-//! while Wi-Fi is initialized (`modem_clock_configure_wifi_status`), is not
-//! carried: Wi-Fi is initialized only while its own module holds every one
-//! of those dependencies, so no release reaches one to zero on them.
+//! The vendor keeps a count a dependency, and the analog-I2C master's in
+//! another owner; a set of modules derives the same edges for every module
+//! held once, which is what a set holds. The vendor's other exception,
+//! keeping the Wi-Fi clock dependencies on while Wi-Fi is initialized
+//! (`modem_clock_configure_wifi_status`), is not carried: Wi-Fi is
+//! initialized only while its own module holds every one of those
+//! dependencies.
 //!
 //! Source: ESP-IDF `components/esp_hw_support/modem/modem_clock.c`
-//! (`config_wrapper`, `modem_clock_device_control`), shared by every chip. Each chip
-//! supplies its device order and module dependency sets, from its
+//! (`config_wrapper`, `modem_clock_device_control`), shared by every chip.
+//! Each chip supplies its device order and module dependency sets, from its
 //! `modem/port/<chip>/modem_clock_impl.c` and the device order of
 //! `modem/include/modem/modem_clock_impl.h`, as a [`ModemClockDependency`]
-//! table, and performs each edge through [`execution`].
+//! table and a [`ModemClockModule`] list, and performs each edge through
+//! [`execution`].
 //!
 //! The modem's power state (the chip's ICG code and maps) is the edge of
-//! "any holder": the first hold of anything publishes it, and the last
-//! release of everything writes back what that publication found.
+//! "any holder": the set leaving empty publishes it, and the set reaching
+//! empty writes back what that publication found.
 //!
-//! The accounting cannot refuse. A module's hold is its owner's token, one a
-//! module, so a release always follows its acquire; the chip proves at
-//! build time that no dependency has more holders than a count holds
-//! ([`holders_fit`]). This crate performs no MMIO.
+//! The accounting cannot refuse: the set has a place for every module. This
+//! crate performs no MMIO.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -98,25 +99,6 @@ pub trait ModemClockDependency: Copy + Eq + fmt::Debug + 'static {
 
     /// Position of `self` in [`Self::LOW_BIT_FIRST`].
     fn index(self) -> DependencyIndex;
-
-    /// Whether this accounting keeps the dependency's count for its edges.
-    /// Otherwise the vendor keeps it in another owner and every request has
-    /// its edge.
-    fn refcounted(self) -> bool;
-}
-
-/// Whether every one of `holders`' counts fits a dependency's count: the
-/// chip's build-time bound, over the number of holders it computes for each
-/// dependency.
-pub const fn holders_fit(holders: &[u16]) -> bool {
-    let mut rest = holders;
-    while let Some((&count, tail)) = rest.split_first() {
-        if count > u8::MAX as u16 {
-            return false;
-        }
-        rest = tail;
-    }
-    true
 }
 
 /// One module's dependency membership. No raw mask crosses the crate
@@ -176,6 +158,20 @@ impl<D: ModemClockDependency> DependencySet<D> {
         self.mask |= dependency.index().bit();
     }
 
+    const fn union(self, other: Self) -> Self {
+        Self {
+            mask: self.mask | other.mask,
+            _dependency: PhantomData,
+        }
+    }
+
+    const fn without(self, other: Self) -> Self {
+        Self {
+            mask: self.mask & !other.mask,
+            _dependency: PhantomData,
+        }
+    }
+
     /// The members, lowest vendor device first.
     pub fn low_bit_first(self) -> impl Iterator<Item = D> {
         D::LOW_BIT_FIRST
@@ -185,119 +181,169 @@ impl<D: ModemClockDependency> DependencySet<D> {
     }
 }
 
-/// Each dependency's holders.
-///
-/// While any dependency has a holder, the counts keep what the first hold's
-/// publication of the modem's power state found (`B`), for the last
-/// release to write back: the edge of "any holder".
-pub struct ModemClockCounts<D, B> {
-    holding: Holding<B>,
-    _dependency: PhantomData<fn() -> D>,
+/// Most modules one chip list may name.
+pub const MODULE_CAPACITY: usize = 32;
+
+/// A bit position within the fixed module capacity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModuleIndex(u8);
+
+impl ModuleIndex {
+    /// A fixed position checked when this constructor is monomorphized.
+    ///
+    /// ```compile_fail
+    /// use oer_chips_family_radio_modem_clock::ModuleIndex;
+    /// let _ = ModuleIndex::constant::<32>();
+    /// ```
+    pub const fn constant<const INDEX: u8>() -> Self {
+        const {
+            if (INDEX as usize) >= MODULE_CAPACITY {
+                panic!("module index exceeds capacity")
+            }
+        }
+        Self(INDEX)
+    }
+
+    pub const fn get(self) -> usize {
+        self.0 as usize
+    }
+
+    const fn bit(self) -> u32 {
+        1 << self.0
+    }
 }
 
-/// No holder, or the holders' counts and what the publication found.
+/// One chip's radio modules, each with its dependency set.
+///
+/// The chip proves at build time that every `index` equals its position in
+/// [`Self::ALL`].
+pub trait ModemClockModule: Copy + Eq + fmt::Debug + 'static {
+    /// The chip's dependency table.
+    type Dependency: ModemClockDependency;
+    /// Every module; at most [`MODULE_CAPACITY`].
+    const ALL: &'static [Self];
+    /// Position of `self` in [`Self::ALL`].
+    fn index(self) -> ModuleIndex;
+    /// The module's dependencies.
+    fn dependencies(self) -> DependencySet<Self::Dependency>;
+}
+
+/// The held modules, a place for each, never empty, and what the
+/// publication of the modem's power state found when the set left empty.
+#[derive(Clone, Copy)]
+struct Held<B> {
+    modules: u32,
+    found: B,
+}
+
+/// The modules each of a chip's radio modules holds, and the edge of "any
+/// holder".
+///
+/// While any module is held, the accounting keeps what the first hold's
+/// publication of the modem's power state found (`B`), for the last
+/// release to write back.
+pub struct ModemClocks<M, B> {
+    held: Holding<B>,
+    _module: PhantomData<fn() -> M>,
+}
+
+/// No module held, or the held ones and what the publication found.
 #[derive(Clone, Copy)]
 enum Holding<B> {
     Idle,
-    Held {
-        counts: [u8; DEPENDENCY_CAPACITY],
-        found: B,
-    },
+    Held(Held<B>),
 }
 
-/// What a release leaves: holders still, or none, with what the first
-/// hold's publication found, to write back.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Released<B> {
-    /// Some dependency still has a holder.
-    Held,
-    /// The last holder left: write `found` back.
-    Last(B),
-}
-
-impl<D: ModemClockDependency, B: Copy> Default for ModemClockCounts<D, B> {
+impl<M: ModemClockModule, B: Copy> Default for ModemClocks<M, B> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<D: ModemClockDependency, B: Copy> ModemClockCounts<D, B> {
-    /// No holder of any dependency.
+impl<M: ModemClockModule, B: Copy> ModemClocks<M, B> {
+    /// No module held.
     pub const fn new() -> Self {
         Self {
-            holding: Holding::Idle,
-            _dependency: PhantomData,
+            held: Holding::Idle,
+            _module: PhantomData,
         }
     }
 
-    /// The holders of `dependency`.
-    pub fn holders(&self, dependency: D) -> u8 {
-        match &self.holding {
+    const fn modules(&self) -> u32 {
+        match self.held {
             Holding::Idle => 0,
-            Holding::Held { counts, .. } => D::LOW_BIT_FIRST
-                .iter()
-                .zip(counts.iter())
-                .find(|(listed, _)| **listed == dependency)
-                .map_or(0, |(_, count)| *count),
+            Holding::Held(Held { modules, .. }) => modules,
         }
     }
 
-    /// Count one more holder of each of `dependencies`: the dependencies
-    /// whose acquire edge is due. The first hold of anything publishes the
-    /// modem's power state first (`publish`, which returns what it found).
+    /// Whether `module` is held.
+    pub fn holds(&self, module: M) -> bool {
+        self.modules() & module.index().bit() != 0
+    }
+
+    /// Whether a held module lists `dependency`: whether its edge is on.
+    pub fn on(&self, dependency: M::Dependency) -> bool {
+        self.listed_by(self.modules()).contains(dependency)
+    }
+
+    /// The dependencies the modules of `modules` list.
+    fn listed_by(&self, modules: u32) -> DependencySet<M::Dependency> {
+        M::ALL
+            .iter()
+            .filter(|module| modules & module.index().bit() != 0)
+            .fold(DependencySet::EMPTY, |listed, module| {
+                listed.union(module.dependencies())
+            })
+    }
+
+    /// Hold `module`: the dependencies whose acquire edge is due, those it
+    /// lists that no other held module lists. The first hold of anything
+    /// publishes the modem's power state first (`publish`, which returns what
+    /// it found). A module already held changes nothing and has no edge.
     pub fn acquire(
         &mut self,
-        dependencies: DependencySet<D>,
+        module: M,
         publish: impl FnOnce() -> B,
-    ) -> DependencySet<D> {
-        if let Holding::Idle = self.holding {
-            self.holding = Holding::Held {
-                counts: [0; DEPENDENCY_CAPACITY],
-                found: publish(),
-            };
-        }
-        let mut edges = DependencySet::EMPTY;
-        if let Holding::Held { counts, .. } = &mut self.holding {
-            for (&dependency, count) in D::LOW_BIT_FIRST.iter().zip(counts.iter_mut()) {
-                if dependencies.contains(dependency) {
-                    if !dependency.refcounted() || *count == 0 {
-                        edges.insert(dependency);
-                    }
-                    // The chip's build-time bound (`holders_fit`) counts every
-                    // module that lists this dependency, one hold a module: no
-                    // wrap.
-                    *count = count.wrapping_add(1);
-                }
+    ) -> DependencySet<M::Dependency> {
+        let bit = module.index().bit();
+        let (modules, found) = match self.held {
+            Holding::Held(Held { modules, .. }) if modules & bit != 0 => {
+                return DependencySet::EMPTY;
             }
-        }
+            Holding::Held(Held { modules, found }) => (modules, found),
+            Holding::Idle => (0, publish()),
+        };
+        let edges = module.dependencies().without(self.listed_by(modules));
+        self.held = Holding::Held(Held {
+            modules: modules | bit,
+            found,
+        });
         edges
     }
 
-    /// Count one holder fewer of each of `dependencies`, which its
-    /// module's token proves held: the dependencies whose release edge is
-    /// due, and whether that was the last holder of anything.
-    pub fn release(&mut self, dependencies: DependencySet<D>) -> (DependencySet<D>, Released<B>) {
-        let mut edges = DependencySet::EMPTY;
-        let Holding::Held { counts, found } = &mut self.holding else {
-            // No holder: a release has no token to prove one.
-            return (edges, Released::Held);
+    /// Release `module`: the dependencies whose release edge is due, those
+    /// it lists that no module still held lists, and, when it was the last
+    /// held module, what the first hold's publication found, to write back.
+    /// A module not held changes nothing and has no edge.
+    pub fn release(&mut self, module: M) -> (DependencySet<M::Dependency>, Option<B>) {
+        let bit = module.index().bit();
+        let Holding::Held(Held { modules, found }) = self.held else {
+            return (DependencySet::EMPTY, None);
         };
-        for (&dependency, count) in D::LOW_BIT_FIRST.iter().zip(counts.iter_mut()) {
-            if dependencies.contains(dependency) {
-                if !dependency.refcounted() || *count == 1 {
-                    edges.insert(dependency);
-                }
-                // The module's token proves its acquire counted this
-                // dependency: no wrap.
-                *count = count.wrapping_sub(1);
-            }
+        if modules & bit == 0 {
+            return (DependencySet::EMPTY, None);
         }
-        if counts.iter().all(|count| *count == 0) {
-            let found = *found;
-            self.holding = Holding::Idle;
-            (edges, Released::Last(found))
+        let rest = modules & !bit;
+        let edges = module.dependencies().without(self.listed_by(rest));
+        if rest == 0 {
+            self.held = Holding::Idle;
+            (edges, Some(found))
         } else {
-            (edges, Released::Held)
+            self.held = Holding::Held(Held {
+                modules: rest,
+                found,
+            });
+            (edges, None)
         }
     }
 }

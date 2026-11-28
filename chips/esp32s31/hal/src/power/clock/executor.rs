@@ -4,12 +4,11 @@
 //! this executor performs each edge. None can refuse. Modem gates
 //! go to the radio PAC. The upstream 160 MHz source, the analog-I2C master
 //! clock and the coexistence clock are the radio domain's platform clocks
-//! ([`PlatformClocks`]), which count their holders.
+//! ([`PlatformClocks`]), each held or free.
 //!
 //! For the modem PLL-source dependency the executor takes the 160 MHz
 //! source before opening the modem gate and gives it back after closing the
-//! gate, in the vendor order. The platform clocks count these edges, which
-//! the accounting pairs.
+//! gate, in the vendor order.
 
 use crate::{
     power::platform::{I2cMasterSource, PlatformClock, PlatformGates},
@@ -17,7 +16,7 @@ use crate::{
     radio::phy::RadioPhyRegisters,
 };
 
-use super::{ChipDependency, Dependency};
+use super::Dependency;
 use crate::radio::modem::power_state::ModemPowerFound;
 
 /// Modem clock gates driven by the radio PAC, the modem's power state and
@@ -68,30 +67,6 @@ impl<P: crate::radio::phy::registers::RadioPlacement> I2cMasterSource for RadioP
 pub(crate) struct ModemExecution<'a, H, G> {
     pub(crate) port: &'a mut H,
     pub(crate) platform: &'a mut G,
-}
-
-/// The platform clock a dependency's edge takes before its modem gate, or
-/// alone: the 160 MHz reference for the modem PLL source, and the analog-I2C
-/// master's and coexistence's own clocks.
-pub(crate) const fn platform_clock_of(dependency: ChipDependency) -> Option<PlatformClock> {
-    match dependency {
-        ChipDependency::Pll160AndModemSource => Some(PlatformClock::Pll160m),
-        ChipDependency::AnalogI2cMaster => Some(PlatformClock::AnalogI2cMaster),
-        ChipDependency::Coexistence => Some(PlatformClock::ModemCoexistence),
-        ChipDependency::ModemAdcCommonFe
-        | ChipDependency::ModemPrivateFe
-        | ChipDependency::WifiApb
-        | ChipDependency::WifiBb44m
-        | ChipDependency::WifiMac
-        | ChipDependency::WifiBb
-        | ChipDependency::WifiBb80x1
-        | ChipDependency::Etm
-        | ChipDependency::BtMac
-        | ChipDependency::BtPeripheral
-        | ChipDependency::BtApbAndSecurity
-        | ChipDependency::BtIeee802154CommonBaseband
-        | ChipDependency::Ieee802154ApbAndMac => None,
-    }
 }
 
 impl<H: ModemClockPort, G: PlatformGates>

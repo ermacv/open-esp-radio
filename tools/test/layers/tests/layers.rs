@@ -5114,10 +5114,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "Mask::take_interrupts",
         "predicate: interrupts were enabled before the mask",
     ),
-    (
-        "ModemClockDependency::refcounted",
-        "predicate: a fact of the modem clock's dependency (chip knowledge)",
-    ),
     ("OwnedTransmit::notice_waiting", PHASE_C),
     ("ParallelAnalogBus::is_busy", SAMPLED_BIT),
     ("PbusAccess::is_busy", SAMPLED_BIT),
