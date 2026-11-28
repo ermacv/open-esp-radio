@@ -147834,7 +147834,7 @@ pub mod modem_syscon {
             reason = "the variants are the model's value names"
         )]
         pub enum Bits11_13Opaque {
-            /// The register's reset image (WIFI_BB_CFG resets to 0): what the PHY's registration finds and its take-down writes back.
+            /// The register's reset image.
             Reset = 0x0,
             Initialization = 0x1,
             RegisterUpdatesEnabled = 0x7,

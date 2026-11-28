@@ -940,7 +940,7 @@ name = "BITS_11_13_OPAQUE"
 bits = "13:11"
 class = "plain"
 description = "Reviewed baseband AGC update mode used by initialization and subsequent register updates."
-values = [{ name = "RESET", value = 0, description = "The register's reset image (WIFI_BB_CFG resets to 0): what the PHY's registration finds and its take-down writes back.", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "S31_ESP_PACS_SVD"] }, { name = "INITIALIZATION", value = 1 }, { name = "REGISTER_UPDATES_ENABLED", value = 7 }]
+values = [{ name = "RESET", value = 0, description = "The register's reset image.", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "S31_ESP_PACS_SVD"] }, { name = "INITIALIZATION", value = 1 }, { name = "REGISTER_UPDATES_ENABLED", value = 7 }]
 write-values-only = true
 
 [[registers.fields]]

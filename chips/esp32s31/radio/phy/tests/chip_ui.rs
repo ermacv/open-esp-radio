@@ -22,6 +22,7 @@ fn the_guards_hold_what_the_types_say() {
             "chips/esp32s31/radio/phy/tests/chip-ui/no_operation_with_a_guard_the_close_took.rs",
             "chips/esp32s31/radio/phy/tests/chip-ui/no_reunion_while_a_guard_lives.rs",
             "chips/esp32s31/radio/phy/tests/chip-ui/no_forged_guard.rs",
+            "chips/esp32s31/radio/phy/tests/chip-ui/no_channel_registers_without_the_right.rs",
         ],
     );
 }

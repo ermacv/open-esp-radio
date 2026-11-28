@@ -202,11 +202,13 @@ impl WifiClocked {
     }
 
     /// Lend one channel operation its registers: this client's MAC, the
-    /// platform and the shared PHY borrowed from the radio domain.
+    /// platform and the shared PHY borrowed from the radio domain, to the
+    /// holder of the PHY's right, as `phy_hardware` and `phy_loan` are.
     pub fn channel_hal<'hal, P>(
         &'hal mut self,
         platform: &'hal mut P,
         radio: &'hal mut crate::radio::domain::RadioDomain,
+        _phy: &'hal mut crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     ) -> RadioChannelHal<'hal, P> {
         let (phy, restore) = radio.phy_parts_mut();
         RadioChannelHal::from_leased(platform, &mut self.registers.mac, phy, restore)

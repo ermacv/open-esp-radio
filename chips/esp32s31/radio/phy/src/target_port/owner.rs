@@ -145,12 +145,14 @@ pub struct ChannelFailure {
 ///
 /// It borrows the radio's domain, the PHY's right and the memory of its
 /// state from the owner's frame, with the timer, for the life of RF's
-/// guards. The core is made before the first write: the registration's
-/// own fields are read, a new state is written into the memory, and from
-/// there every way out takes the PHY down (a failure here, the future let
-/// go, the guard's drop later). Then `PHY` and `PHY_CALIBRATION` are held;
-/// the registration runs over the state; `PHY_CALIBRATION` is released
-/// after it whatever its outcome, and `PHY` stays held while RF is open.
+/// guards. Its first write is the hold of `PHY`, which clocks the modem's
+/// register bus; in the same piece, with no wait and no way out between,
+/// the registration's own fields are read, a new state is written into the
+/// memory and the core is made, so from there every way out takes the PHY
+/// down (a failure here, the future let go, the guard's drop later). Then
+/// `PHY_CALIBRATION` is held; the registration runs over the state;
+/// `PHY_CALIBRATION` is released after it whatever its outcome, and `PHY`
+/// stays held while RF is open.
 #[must_use = "PHY registration must be driven to a terminal result"]
 pub async fn register<'a, T, D, P, O>(
     timer: &'a T,
@@ -168,8 +170,15 @@ where
     D: PhyShortDelay,
     O: PhyTargetObserver,
 {
+    // One piece with no wait and no `?`, so no way out lies between the
+    // first write and the core that takes it down: the PHY's module is held
+    // first, because the modem's register bus is clocked only by that hold
+    // (cold, only the vendor's loader holds it); then the registration's own
+    // fields are read over the clocked bus, the new state is moved into its
+    // memory, and the core is made. From the core on, every way out takes
+    // the PHY down, the module's release among it.
+    radio.enable_phy_clocks(right);
     let found = registration_fields::capture(&radio.phy_hardware(right));
-    // The new state is moved into its memory, the registration's first step.
     let state = memory.write(PhyState::new(crate::PhyConfig::esp32s31_default()));
     let mut core = Core::new(PhyParts {
         radio,
@@ -180,7 +189,6 @@ where
         _delay: core::marker::PhantomData::<D>,
     });
     let parts = core.parts();
-    parts.radio.enable_phy_clocks(parts.right);
     parts.radio.enable_calibration_clocks(parts.right);
     let result = register_state::<P, _, D, O>(
         timer,
@@ -303,7 +311,7 @@ where
     O: PhyTargetObserver,
 {
     let parts = open.0.parts();
-    let mut channel = clocked.channel_hal(platform, parts.radio);
+    let mut channel = clocked.channel_hal(platform, parts.radio, parts.right);
     select_phy_channel_with_hal::<D, _, _>(
         parts.timer,
         parts.state,
@@ -334,7 +342,7 @@ where
     O: PhyTargetObserver,
 {
     let parts = open.0.parts();
-    let mut channel = clocked.channel_hal(platform, parts.radio);
+    let mut channel = clocked.channel_hal(platform, parts.radio, parts.right);
     switch_phy_channel_with_hal_and_mac_restart::<D, _, _>(
         parts.timer,
         parts.state,
