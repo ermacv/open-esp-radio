@@ -733,6 +733,16 @@ probe has one at each of P1 to P4).
   token or lease beyond it, an actor across tasks. A handle shared over a
   mutex is not ownership. A read-only capability without side effects may be
   `Copy`.
+- A machine, a state whose operations have an order (a driver, a role,
+  the PHY), is made, lives and is taken down on one task, and its order
+  is types there. Its handle, proofs and views stay on that task; across
+  a task, a level or a hart only data go (a command, an answer, a
+  buffer's handle, a part at rest before its machine is made or after it
+  is taken down), through a hand-over that holds what is in flight. An
+  operation on hardware is awaited to its end by the task that owns its
+  machine, and an abort reaches it as an input it reads; the boundary's
+  kind chooses the hand-over's primitive at the composition, not the
+  owner's code ([A machine stays on its task](../CLAUDE.md)).
 - Who controls a state decides its form: the caller's own state is a
   typestate or token; the world's (air, hardware, peers, time) a typed
   refusal or outcome. A `Busy` the caller's own state explains is a design
