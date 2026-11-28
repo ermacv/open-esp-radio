@@ -368,7 +368,6 @@ pub(crate) fn phy_parts_mut(
 pub struct RadioAccess {
     pub(crate) registers: WifiRadioRegisters,
     station_wake: StationWakeState,
-    initialized: crate::radio::ieee80211::client::WifiInitialization,
 }
 
 impl RadioAccess {
@@ -388,23 +387,15 @@ impl RadioAccess {
     pub(crate) fn from_clocked(
         registers: WifiRadioRegisters,
         station_wake: StationWakeState,
-        initialized: crate::radio::ieee80211::client::WifiInitialization,
     ) -> Self {
         Self {
             registers,
             station_wake,
-            initialized,
         }
     }
 
-    pub(crate) fn into_clocked_parts(
-        self,
-    ) -> (
-        WifiRadioRegisters,
-        StationWakeState,
-        crate::radio::ieee80211::client::WifiInitialization,
-    ) {
-        (self.registers, self.station_wake, self.initialized)
+    pub(crate) fn into_clocked_parts(self) -> (WifiRadioRegisters, StationWakeState) {
+        (self.registers, self.station_wake)
     }
 
     pub fn wifi_mac_hal(&mut self) -> wifi_mac::WifiMacHal<'_> {

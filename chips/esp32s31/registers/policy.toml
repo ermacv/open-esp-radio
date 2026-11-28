@@ -842,7 +842,13 @@ registers = ["MODEM_CTRL0", "MODEM_CONF"]
 [[partitions.parts]]
 name = "PmuRadio"
 instance = "PMU"
-registers = ["HP_ACTIVE_ICG_MODEM", "HP_ACTIVE_HP_CK_POWER", "IMM_HP_CK_POWER_0", "IMM_SLEEP_SYSCLK", "IMM_MODEM_ICG", "RF_PWC", "ANA_PERI_PWR_CTRL"]
+registers = ["HP_ACTIVE_ICG_MODEM", "IMM_HP_CK_POWER_0", "IMM_SLEEP_SYSCLK", "IMM_MODEM_ICG", "RF_PWC", "ANA_PERI_PWR_CTRL"]
+
+[[partitions.parts]]
+name = "PmuActiveCkPower"
+instance = "PMU"
+registers = ["HP_ACTIVE_HP_CK_POWER"]
+description = "The active state's clock power: the PLLs' power fields, the bootstrap's, beside the radio front end's, the radio's. The HAL's two-stage type gives each stage its own fields."
 
 [[partitions.parts]]
 name = "ModemSysconClockReset"

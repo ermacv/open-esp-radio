@@ -80,15 +80,14 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
 
     #[doc(hidden)]
     pub fn enable_frontend_baseband_power(&mut self) {
-        super::ops::enable_frontend_baseband_power(&mut self.peripherals.pmu_radio);
+        self.peripherals
+            .active_power
+            .enable_frontend_baseband_power();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadioWords;
-    use oer_portable_mmio::Registers;
 
     #[test]
     fn active_icg_selection_preserves_inherited_bits_and_other_pmu_words() {

@@ -932,16 +932,6 @@ golden!(
 );
 
 golden!(
-    enable_frontend_baseband_power,
-    PmuRadio,
-    pmu,
-    |b| {
-        ops::enable_frontend_baseband_power(&mut b);
-    },
-    [(0, &[(0x001c, 0x0040000f)]), (u32::MAX, &[])]
-);
-
-golden!(
     initialize_shared_modem_power_state_map,
     ModemLpconPower,
     modem_lpcon,
@@ -1235,7 +1225,10 @@ owner_golden!(
     |r| {
         r.enable_frontend_baseband_power();
     },
-    [(0, &[("pmu_radio", 0x001c, 0x0040000f)]), (u32::MAX, &[])]
+    [
+        (0, &[("pmu_active_ck_power", 0x001c, 0x0040000f)]),
+        (u32::MAX, &[])
+    ]
 );
 
 owner_golden!(

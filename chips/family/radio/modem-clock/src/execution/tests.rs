@@ -21,9 +21,6 @@ impl ModemClockDependency for Dependency {
     fn refcounted(self) -> bool {
         true
     }
-    fn retained_while_wifi_initialized(self) -> bool {
-        false
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -104,7 +104,7 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
         });
         let words = RadioPowerWords {
             pmu_hp_active_icg_modem: parts.pmu_radio.read_hp_active_icg_modem().record_word(),
-            pmu_hp_active_hp_ck_power: parts.pmu_radio.read_hp_active_hp_ck_power().record_word(),
+            pmu_hp_active_hp_ck_power: parts.active_power.record_word(),
             pmu_rf_pwc: parts.pmu_radio.read_rf_pwc().record_word(),
             pmu_ana_peri_pwr_ctrl: parts.pmu_radio.read_ana_peri_pwr_ctrl().record_word(),
             hp_sys_clkrst_modem_ctrl0: ctrl0.record_word(),

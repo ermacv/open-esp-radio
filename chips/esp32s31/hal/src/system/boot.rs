@@ -9,7 +9,6 @@
 //! Where the vendor polls without a limit, the bound is this crate's,
 //! stated with the poll it replaces; a first-boot stand run confirms it.
 
-mod active_power;
 mod brownout;
 mod cache;
 mod clock;
@@ -17,7 +16,6 @@ mod flash;
 mod psram;
 mod soc;
 
-pub use active_power::ActivePower;
 pub use brownout::BrownoutRegisters;
 pub use cache::{CacheMap, CacheRegisters};
 pub use clock::{

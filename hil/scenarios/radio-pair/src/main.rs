@@ -111,8 +111,8 @@ const BUFFERS: u8 = 32;
 /// Case C's long cases: 700 and 1 500 octets (`case_c::Case::tag`).
 const LONG_TAGS: [u32; 2] = [5, 6];
 
-/// R7's turns of power, each with RF woken.
-const POWER_TURNS: u32 = 5;
+/// R7's turns of power, each with RF woken: as many as R4's, for a slow drift.
+const POWER_TURNS: u32 = 50;
 
 /// The readings of `of` that differ from `against`'s at the same item and
 /// index, each with the other's.

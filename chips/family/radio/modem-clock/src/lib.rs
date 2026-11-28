@@ -10,19 +10,18 @@
 //! its holders. Both an acquire and a release visit a module's dependencies
 //! from the lowest vendor device to the highest. A physical acquire edge is
 //! due only when a count goes from zero to one, a release edge only when it
-//! goes from one to zero. Two vendor exceptions are reproduced exactly:
+//! goes from one to zero. One vendor exception is reproduced: a dependency
+//! that is not [refcounted](ModemClockDependency::refcounted) has its edge at
+//! every module acquire and release, because the vendor keeps that count in
+//! another owner (the analog-I2C master clock).
 //!
-//! - a dependency that is not [refcounted](ModemClockDependency::refcounted)
-//!   has its edge at every module acquire and release, because the vendor
-//!   keeps that count in another owner (the analog-I2C master clock);
-//! - while Wi-Fi is [initialized](WifiInitialization::Initialized), the
-//!   dependencies [retained](ModemClockDependency::retained_while_wifi_initialized)
-//!   for it keep their hardware enabled: their one-to-zero transitions have
-//!   no edge, and a later zero-to-one transition enables them again.
+//! The vendor's second exception, keeping the Wi-Fi clock dependencies on
+//! while Wi-Fi is initialized (`modem_clock_configure_wifi_status`), is not
+//! carried: Wi-Fi is initialized only while its own module holds every one
+//! of those dependencies, so no release reaches one to zero on them.
 //!
 //! Source: ESP-IDF `components/esp_hw_support/modem/modem_clock.c`
-//! (`config_wrapper`, `modem_clock_device_control`,
-//! `modem_clock_configure_wifi_status`), shared by every chip. Each chip
+//! (`config_wrapper`, `modem_clock_device_control`), shared by every chip. Each chip
 //! supplies its device order and module dependency sets, from its
 //! `modem/port/<chip>/modem_clock_impl.c` and the device order of
 //! `modem/include/modem/modem_clock_impl.h`, as a [`ModemClockDependency`]
@@ -104,9 +103,6 @@ pub trait ModemClockDependency: Copy + Eq + fmt::Debug + 'static {
     /// Otherwise the vendor keeps it in another owner and every request has
     /// its edge.
     fn refcounted(self) -> bool;
-
-    /// Whether the hardware stays enabled while Wi-Fi is initialized.
-    fn retained_while_wifi_initialized(self) -> bool;
 }
 
 /// Whether every one of `holders`' counts fits a dependency's count: the
@@ -189,25 +185,13 @@ impl<D: ModemClockDependency> DependencySet<D> {
     }
 }
 
-/// Whether Wi-Fi is initialized: `modem_clock_configure_wifi_status` after
-/// `esp_wifi_init` and in `esp_wifi_deinit`.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum WifiInitialization {
-    /// Not initialized: every last release has its edge.
-    #[default]
-    Uninitialized,
-    /// Initialized: the retained dependencies stay enabled.
-    Initialized,
-}
-
-/// Each dependency's holders, and whether Wi-Fi is initialized.
+/// Each dependency's holders.
 ///
 /// While any dependency has a holder, the counts keep what the first hold's
 /// publication of the modem's power state found (`B`), for the last
 /// release to write back: the edge of "any holder".
 pub struct ModemClockCounts<D, B> {
     holding: Holding<B>,
-    wifi: WifiInitialization,
     _dependency: PhantomData<fn() -> D>,
 }
 
@@ -238,18 +222,12 @@ impl<D: ModemClockDependency, B: Copy> Default for ModemClockCounts<D, B> {
 }
 
 impl<D: ModemClockDependency, B: Copy> ModemClockCounts<D, B> {
-    /// No holder of any dependency, Wi-Fi not initialized.
+    /// No holder of any dependency.
     pub const fn new() -> Self {
         Self {
             holding: Holding::Idle,
-            wifi: WifiInitialization::Uninitialized,
             _dependency: PhantomData,
         }
-    }
-
-    /// Record whether Wi-Fi is initialized.
-    pub const fn set_wifi_initialized(&mut self, wifi: WifiInitialization) {
-        self.wifi = wifi;
     }
 
     /// The holders of `dependency`.
@@ -300,15 +278,13 @@ impl<D: ModemClockDependency, B: Copy> ModemClockCounts<D, B> {
     /// due, and whether that was the last holder of anything.
     pub fn release(&mut self, dependencies: DependencySet<D>) -> (DependencySet<D>, Released<B>) {
         let mut edges = DependencySet::EMPTY;
-        let retain = self.wifi == WifiInitialization::Initialized;
         let Holding::Held { counts, found } = &mut self.holding else {
             // No holder: a release has no token to prove one.
             return (edges, Released::Held);
         };
         for (&dependency, count) in D::LOW_BIT_FIRST.iter().zip(counts.iter_mut()) {
             if dependencies.contains(dependency) {
-                let last = !dependency.refcounted() || *count == 1;
-                if last && !(retain && dependency.retained_while_wifi_initialized()) {
+                if !dependency.refcounted() || *count == 1 {
                     edges.insert(dependency);
                 }
                 // The module's token proves its acquire counted this

@@ -30,7 +30,9 @@ impl BootProfile for S31 {
     type Brownout = boot::Brownout;
     type LpFast = boot::LpFastClock;
     type Clock = boot::ClockRegisters;
-    type Active = boot::ActivePower;
+    type Active = oer_chips_esp32s31_hal::power::active_power::ActivePower<
+        oer_chips_esp32s31_hal::power::active_power::Plls,
+    >;
     type Psram = boot::PsramRegisters;
     type Cache = boot::CacheRegisters;
     type Flash = boot::FlashRegisters;

@@ -41,13 +41,13 @@ use crate::{
         usb_serial_jtag::ConsoleRegisters,
         watchdog::{Mwdt0Registers, RwdtRegisters, SwdRegisters, WatchdogRegisters},
     },
-    radio::domain::{CoexAbsent, RadioDomain, RadioDomainReleaseError, WifiClient},
+    radio::domain::{CoexAbsent, RadioDomain, RadioDomainReleaseError, WifiMember},
     radio::ieee80211::registers::{MacLocalTime, WifiMacPartition, WifiRxDmaRegisters},
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, restore::PhyRouteState},
     system::boot::{
-        ActivePower, Brownout, CacheRegisters, ClockRegisters, FLASH_MMU_WINDOW, FlashRegisters,
-        LpFastClock, MmuWindow, PsramRegisters, Soc,
+        Brownout, CacheRegisters, ClockRegisters, FLASH_MMU_WINDOW, FlashRegisters, LpFastClock,
+        MmuWindow, PsramRegisters, Soc,
     },
     system::owner::WifiInterruptBanks,
     system::platform::{
@@ -154,7 +154,9 @@ impl Root {
                 pmu_boot_clock,
                 hp_alive_sys_pll_clock,
             ),
-            active_power: ActivePower::new(radio_phy.pmu_radio),
+            active_power: crate::power::active_power::ActivePower::new(
+                radio_phy.pmu_active_ck_power,
+            ),
             lp_fast_clock: LpFastClock::new(radio_phy.lp_aon_radio_clock),
             psram: PsramRegisters::new(memspi2_psram, memspi3_psram, iomux_mspi_psram_pins),
             cache: CacheRegisters::new(cache_boot),
@@ -328,7 +330,7 @@ pub struct Bootstrap {
     /// Explicit LP-fast root selection, before any LP consumer starts.
     pub lp_fast_clock: LpFastClock,
     /// The PLLs' active-state power.
-    pub active_power: ActivePower,
+    pub active_power: crate::power::active_power::ActivePower<crate::power::active_power::Plls>,
     /// The PSRAM controllers, command port, pads and MMU.
     pub psram: PsramRegisters,
     /// The L1 cache's fetch suspension and sync engine.
@@ -547,7 +549,7 @@ impl WifiPartition {
 /// it returns with the partition when the split reunites.
 pub struct ProtocolPartitions {
     pub wifi: WifiPartition,
-    pub wifi_coex: CoexAbsent<WifiClient>,
+    pub wifi_coex: CoexAbsent<WifiMember>,
     /// The right to the PHY's one state place.
     pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     /// The PHY module's modem clocks, not held: the one token their enable

@@ -12,7 +12,7 @@ use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     radio::domain::RadioDomain,
     radio::ieee80211::{
-        client::{MacFirstReset, WifiClocked, WifiClocksOn, WifiCold, WifiInitialization},
+        client::{MacFirstReset, WifiClocked, WifiClocksOn, WifiCold},
         dma::receive::{RxRing, RxRingParts, WalkerEnabled},
         init::{
             MAC_COLD_HANDSHAKE_DEADLINE, MacBlockReset, MacCoexEvent, MacCoexPti, MacCoexPtiSource,
@@ -293,7 +293,7 @@ async fn tune(
 pub(crate) struct Held {
     pub(crate) coex: Option<
         oer_chips_esp32s31_hal::radio::domain::Coexisting<
-            oer_chips_esp32s31_hal::radio::domain::WifiClient,
+            oer_chips_esp32s31_hal::radio::domain::WifiMember,
         >,
     >,
     pub(crate) powered: crate::pair::PowerReadings,
@@ -360,7 +360,6 @@ pub(crate) async fn bring_up<'p>(
     let (cold, walker) = WifiCold::from_partition(wifi);
     let powered = cold.power_up(&mut radio);
     let (mut clocked, first) = powered.enable_clocks(&mut radio);
-    clocked.set_initialized(&mut radio, WifiInitialization::Initialized);
     let powered = {
         let observed = radio.observe_power();
         let platform = radio.observe_platform_clocks(&observed.1);

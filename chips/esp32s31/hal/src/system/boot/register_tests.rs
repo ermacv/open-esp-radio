@@ -22,8 +22,8 @@ use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 
 use super::{
-    ActivePower, BusDividers, CacheMap, CacheRegisters, ClockRegisters, CpllDividers, CpuRoot,
-    FlashRegisters, MemDivider, PsramRegisters, PsramSupplyLevel,
+    BusDividers, CacheMap, CacheRegisters, ClockRegisters, CpllDividers, CpuRoot, FlashRegisters,
+    MemDivider, PsramRegisters, PsramSupplyLevel,
 };
 use oer_chips_esp32s31_pac::{
     cache::CacheBoot as Cache, cache::cache_host, hp_alive_sys::HpAliveSysPllClock as HpAliveSys,
@@ -158,7 +158,11 @@ fn a_cold_cpu_clock_is_staged_with_its_pll_powered_and_waits_for_the_running_upd
     let deadline = BootDeadline::start(&ticking, budget());
     let mut active_words = memory(instances::pmu::SIZE, 0x5a5a_a5a5);
     let active_before = active_words.clone();
-    let mut active = ActivePower::host(&mut active_words).expect("host memory holds it");
+    let mut active =
+        crate::power::active_power::ActivePower::<crate::power::active_power::Plls, _>::host(
+            &mut active_words,
+        )
+        .expect("host memory holds it");
     let mut owner = words.owner();
     assert_eq!(
         bring_up(&mut owner, &mut active, PROFILE, WAITS, &deadline),
@@ -684,7 +688,11 @@ fn a_mode_register_read_selects_four_byte_addresses_even_at_address_zero() {
     let mut clock_owner = clock.owner();
     let psram_owner = psram.owner();
     let mut cache_owner = CacheRegisters::host(&mut cache_words).expect("host memory holds it");
-    let mut active = ActivePower::host(&mut active_words).expect("host memory holds it");
+    let mut active =
+        crate::power::active_power::ActivePower::<crate::power::active_power::Plls, _>::host(
+            &mut active_words,
+        )
+        .expect("host memory holds it");
     assert_eq!(
         psram::bring_up(
             PsramOwners {
@@ -728,7 +736,11 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
     let deadline = BootDeadline::start(&ticking, budget());
     let mut active_words = memory(instances::pmu::SIZE, 0x5a5a_a5a5);
     let active_before = active_words.clone();
-    let mut active = ActivePower::host(&mut active_words).expect("host memory holds it");
+    let mut active =
+        crate::power::active_power::ActivePower::<crate::power::active_power::Plls, _>::host(
+            &mut active_words,
+        )
+        .expect("host memory holds it");
     let mut clock_owner = clock.owner();
     let psram_owner = psram.owner();
     let mut cache_owner = CacheRegisters::host(&mut cache_words).expect("host memory holds it");
@@ -1038,7 +1050,8 @@ fn hart_1_s_thaw_that_never_reports_restores_its_cache_and_keeps_its_bus_shut() 
 /// The boot sequence keeps its PLL powered without changing the radio's other fields.
 fn assert_active_power(words: &mut [u32], before: &[u32], cpu: bool) {
     let mut expected = before.to_vec();
-    let mut view = oer_chips_esp32s31_pac::pmu::PmuRadio::host(&mut expected).expect("host PMU");
+    let mut view =
+        oer_chips_esp32s31_pac::pmu::PmuActiveCkPower::host(&mut expected).expect("host PMU");
     view.modify_hp_active_hp_ck_power(|w| {
         if cpu {
             w.set_hp_active_xpd_cpll(true)
