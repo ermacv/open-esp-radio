@@ -393,6 +393,9 @@ fn reset_once(
 
 /// `warm-reset`: three software resets and one by the watchdog with the
 /// radio up, each judged by the registration after it and its traffic.
+/// What each keeps is a record: the software reset (cause 3) keeps the
+/// PMU's words, the watchdog's (cause 16) does not
+/// (HW_S31_WARM_RESETS_PMU_20261128).
 pub(crate) fn warm_reset(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let (receiver, first) = fresh_receiver(cx, sender)?;
