@@ -982,13 +982,8 @@ struct PowerTurned {
 /// and Wi-Fi powered down, the words read; Wi-Fi powered up, its clocks and
 /// coexistence again, the words read; RF woken with its registration kept,
 /// the tracking pass when due, the MAC's first reset.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "each is one owner the turn borrows"
-)]
 async fn power_turn(
-    radio: &mut Radio,
-    phy: &mut Phy<'_>,
+    turns: &mut Turns<'_, '_>,
     held: &mut crate::radio::Held,
     open: RfOpen,
     access: RadioAccess,
@@ -997,6 +992,7 @@ async fn power_turn(
     platform: &mut (),
 ) -> Result<PowerTurned, Failure> {
     use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiInitialization;
+    let (radio, phy) = (&mut *turns.radio, &mut *turns.phy);
     let began = timer.now();
     let closed = apart!(oer_chips_esp32s31_radio_phy::close::<(), RomShortDelay>(
         timer, radio, phy, open, platform
@@ -1469,8 +1465,7 @@ async fn worker(
                 let (open, rf, mut clocked, reset) = if request.kind == service::TurnKind::PowerTurn
                 {
                     match apart!(power_turn(
-                        turns.radio,
-                        turns.phy,
+                        &mut turns,
                         &mut held,
                         open,
                         access,
@@ -1552,7 +1547,7 @@ async fn worker(
                             Err(failure) => Err(failure),
                         },
                     };
-                    let (open, rf, mut clocked, reset) = match rf {
+                    let (open, rf, clocked, reset) = match rf {
                         Ok((open, rf)) => (
                             open,
                             rf,

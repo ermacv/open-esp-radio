@@ -290,7 +290,6 @@ async fn tune(
 
 /// What stays held for the run beside the radio: coexistence, and the
 /// power and clock words right after Wi-Fi's power-up and clocks.
-#[allow(dead_code, reason = "the receiver's power turn takes them")]
 pub(crate) struct Held {
     pub(crate) coex: Option<
         oer_chips_esp32s31_hal::radio::domain::Coexisting<

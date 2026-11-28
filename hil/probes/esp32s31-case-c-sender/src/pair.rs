@@ -62,7 +62,6 @@ pub(crate) fn cold(
 
 /// The power, clock and reset words alone, as [`cold`] reads them: a
 /// power turn's and a wake's.
-#[allow(dead_code, reason = "the receiver's power turn")]
 pub(crate) fn power_words(
     observed: (RadioPowerWords, ModemBus<'_>),
     platform: ChipClockWords,
