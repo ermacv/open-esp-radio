@@ -222,6 +222,32 @@ fn a_second_module_enables_only_its_missing_dependencies() {
     assert!(none_on(&clocks));
 }
 
+/// A dependency two held modules list has no edge at a third lister's
+/// hold or release: it stays on for the other two.
+#[test]
+fn a_dependency_two_held_modules_list_has_no_edge_at_a_third_lister() {
+    let mut clocks = Clocks::new();
+    clocks.acquire(Module::Wifi, || 0);
+    clocks.acquire(Module::Bluetooth, || 0);
+    let shared = [
+        Fixture::Pll160AndModemSource,
+        Fixture::Coexistence,
+        Fixture::WifiBb80x1,
+    ];
+    let held = edges(clocks.acquire(Module::Ieee802154, || 0));
+    let (released, last) = clocks.release(Module::Ieee802154);
+    for dependency in shared {
+        assert!(!held.contains(&dependency), "{dependency:?} at the hold");
+        assert!(
+            !edges(released).contains(&dependency),
+            "{dependency:?} at the release"
+        );
+        assert!(clocks.on(dependency));
+    }
+    assert_eq!(edges(released), [Fixture::Ieee802154ApbAndMac]);
+    assert_eq!(last, None);
+}
+
 #[test]
 fn the_analog_i2c_master_edge_follows_its_last_lister() {
     let mut clocks = Clocks::new();

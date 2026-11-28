@@ -307,9 +307,6 @@ impl<M: ModemClockModule, B: Copy> ModemClocks<M, B> {
     ) -> DependencySet<M::Dependency> {
         let bit = module.index().bit();
         let (modules, found) = match self.held {
-            Holding::Held(Held { modules, .. }) if modules & bit != 0 => {
-                return DependencySet::EMPTY;
-            }
             Holding::Held(Held { modules, found }) => (modules, found),
             Holding::Idle => (0, publish()),
         };
