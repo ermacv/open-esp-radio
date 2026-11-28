@@ -204,17 +204,30 @@ pub(crate) fn poll_apart<F: core::future::Future>(
     future.poll(context)
 }
 
+/// A future driven to its end in this frame: its output and the polls it
+/// took.
+pub(crate) async fn counted<F: core::future::Future>(future: F) -> (F::Output, u32) {
+    let mut future = core::pin::pin!(future);
+    let mut polls = 0u32;
+    let output = core::future::poll_fn(|context| {
+        polls = polls.saturating_add(1);
+        poll_apart(future.as_mut(), context)
+    })
+    .await;
+    (output, polls)
+}
+
 /// The PHY's registration, borrowing the session's radio, right and state
 /// memory: the guard that RF is open.
-async fn register<'a, 't>(
+pub(crate) async fn register<'a, 't>(
     timer: &'a CooperativeTimer<'t>,
     radio: &'a mut Radio,
     right: &'a mut PhyStateRight<ChipPhy>,
     memory: &'a mut MaybeUninit<PhyState>,
     platform: &mut (),
     identity: PhyCalibrationIdentity,
-) -> Result<RfOpen<'a, 't>, Failure> {
-    let registered = apart!(oer_chips_esp32s31_radio_phy::register::<
+) -> Result<(RfOpen<'a, 't>, u32), Failure> {
+    let (registered, polls) = counted(oer_chips_esp32s31_radio_phy::register::<
         _,
         RomShortDelay,
         _,
@@ -228,8 +241,9 @@ async fn register<'a, 't>(
         PhyRegisterConfig::new(identity),
         NoopPhyTargetObserver,
     ))
-    .map_err(|_| (phase::REGISTER, 0))?;
-    Ok(registered.open)
+    .await;
+    let registered = registered.map_err(|_| (phase::REGISTER, 0))?;
+    Ok((registered.open, polls))
 }
 
 /// The PHY's tracking pass, when one is due.
@@ -294,6 +308,8 @@ pub(crate) struct Held {
 pub(crate) struct Brought<'a, 't> {
     /// RF open: the guard over the session's radio, right and state.
     pub(crate) open: RfOpen<'a, 't>,
+    /// The polls the registration's future took.
+    pub(crate) register_polls: u32,
     /// The registration's time, in microseconds.
     pub(crate) register_micros: u32,
     /// The registration's waits, by kind.
@@ -323,16 +339,16 @@ pub(crate) struct Placed<'p> {
 
 /// The session's parts the bring-up takes beside the radio and the PHY.
 pub(crate) struct Rest {
-    wifi: oer_chips_esp32s31_hal::system::root::WifiPartition,
-    coex: oer_chips_esp32s31_hal::radio::domain::CoexAbsent<
+    pub(crate) wifi: oer_chips_esp32s31_hal::system::root::WifiPartition,
+    pub(crate) coex: oer_chips_esp32s31_hal::radio::domain::CoexAbsent<
         oer_chips_esp32s31_hal::radio::domain::WifiMember,
     >,
     pub(crate) identity: PhyCalibrationIdentity,
-    mac_irq: MacInterruptRegisters,
-    power_irq: MacPowerInterruptRegisters,
-    seed: u32,
-    station: [u8; 6],
-    ap: [u8; 6],
+    pub(crate) mac_irq: MacInterruptRegisters,
+    pub(crate) power_irq: MacPowerInterruptRegisters,
+    pub(crate) seed: u32,
+    pub(crate) station: [u8; 6],
+    pub(crate) ap: [u8; 6],
 }
 
 /// Split the radio into `radio_memory`. No register is written.
@@ -392,7 +408,8 @@ pub(crate) async fn bring_up<'a, 't>(
     } = rest;
     let _before = timer.tally().take();
     let began = timer.now();
-    let mut open = register(timer, radio, right, memory, platform, identity).await?;
+    let (mut open, register_polls) =
+        register(timer, radio, right, memory, platform, identity).await?;
     let register_micros = micros_between(began, timer.now());
     let waits = timer.tally().take();
     let coexisting = open.radio().enter_coex(coex);
@@ -447,6 +464,7 @@ pub(crate) async fn bring_up<'a, 't>(
     };
     Ok(Brought {
         open,
+        register_polls,
         register_micros,
         waits,
         clocked,

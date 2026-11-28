@@ -5,6 +5,10 @@ use std::path::Path;
 /// The timer facts probe: its one second claim of the system timer
 /// (`tasks/380`) names the PAC's part types.
 const TIMER_FACTS: &str = "hil/probes/esp32s31-timer-facts";
+/// The receive ring's probe: its one claim of the analog-I2C master's gate
+/// word for the forced failure of a wake (`tasks/467`) names the PAC's part
+/// type.
+const RX_RING: &str = "hil/probes/esp32s31-rx-ring";
 const PAC: &str = "oer-chips-esp32s31-pac";
 
 fn inspect(
@@ -33,7 +37,7 @@ fn inspect(
                     .get("package")
                     .and_then(toml::Value::as_str)
                     .unwrap_or(alias);
-                if name == PAC && !matches!(owner, "chips/esp32s31/hal" | TIMER_FACTS) {
+                if name == PAC && !matches!(owner, "chips/esp32s31/hal" | TIMER_FACTS | RX_RING) {
                     found.push(format!("{owner}: direct PAC dependency"));
                 }
             }
@@ -67,7 +71,7 @@ fn only_the_hal_and_the_timer_facts_probe_may_depend_on_the_pac() {
 #[test]
 fn aliases_targets_and_other_facts_suffixes_do_not_expand_the_exception() {
     let spec: toml::Value = toml::from_str("[target.'cfg(test)'.dependencies]\nrenamed = { package = 'oer-chips-esp32s31-pac', path = 'pac' }\n").unwrap();
-    for owner in [TIMER_FACTS, "chips/esp32s31/hal"] {
+    for owner in [TIMER_FACTS, RX_RING, "chips/esp32s31/hal"] {
         let mut found = Vec::new();
         inspect(owner, &spec, None, &mut found);
         assert!(found.is_empty());
@@ -75,6 +79,7 @@ fn aliases_targets_and_other_facts_suffixes_do_not_expand_the_exception() {
     for owner in [
         "hil/probes/esp32s31-radio",
         "hil/probes/other-facts",
+        "hil/probes/esp32s31-rx-ring-2",
         "examples/x",
     ] {
         let mut found = Vec::new();

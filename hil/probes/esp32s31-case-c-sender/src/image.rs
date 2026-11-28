@@ -616,6 +616,7 @@ async fn worker(
             .ok_or((phase::RING, 5))?;
         let Brought {
             mut open,
+            register_polls,
             register_micros,
             waits,
             mut clocked,
@@ -662,7 +663,7 @@ async fn worker(
         );
         let (frames, ordinary) = transmit::prepare(&sources)?;
         Ok((
-            (open, register_micros, waits),
+            (open, register_micros, register_polls, waits),
             access,
             clocks_on,
             ring,
@@ -677,7 +678,7 @@ async fn worker(
     };
     let (
         // RF open stays held for the run.
-        (mut open, register_micros, waits),
+        (mut open, register_micros, register_polls, waits),
         mut access,
         clocks_on,
         mut ring,
@@ -709,6 +710,7 @@ async fn worker(
             ap,
             register_micros,
             waits,
+            register_polls,
         },
     );
     let up = pair::up(reset, &mut open, identity);

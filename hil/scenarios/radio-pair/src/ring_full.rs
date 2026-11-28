@@ -24,7 +24,7 @@ const FRAMES: u16 = 200;
 const LENGTH: u16 = 100;
 
 /// How long a burst may take: each frame awaited, at most 20 ms.
-fn burst_bound(frames: u16) -> std::time::Duration {
+pub(crate) fn burst_bound(frames: u16) -> std::time::Duration {
     STEP.saturating_add(std::time::Duration::from_millis(20 * u64::from(frames)))
 }
 
@@ -36,7 +36,7 @@ fn tail_written(standing: &service::Standing) -> bool {
 
 /// One boot's verdict once the tail was written: the ring went on, and
 /// gave every frame of the sender the receiver acknowledged.
-fn went_on(counts: &service::Counts, acknowledged: u16) -> Result<(), String> {
+pub(crate) fn went_on(counts: &service::Counts, acknowledged: u16) -> Result<(), String> {
     if counts.patterns == 0 {
         return Err(format!("the ring stood: {counts:?}"));
     }

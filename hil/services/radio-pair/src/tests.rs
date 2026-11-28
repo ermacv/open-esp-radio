@@ -161,6 +161,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         station: [u8::MAX; 6],
         ap: [u8::MAX; 6],
         register_micros: u32::MAX,
+        register_polls: u32::MAX,
         waits: Waits {
             settle_spun: wait,
             settle_timed: wait,
@@ -213,6 +214,18 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         ("tracked", encoded_length(&tracked)),
         ("brought up", encoded_length(&up)),
         (
+            "taken down",
+            encoded_length(&TakenDown::Down {
+                record: Some(TakeDownRecord {
+                    close_control: Written::Missed,
+                    bluetooth_restore: Written::NotNeeded,
+                }),
+                cycles: u32::MAX,
+                polls: u32::MAX,
+                finished: true,
+            }),
+        ),
+        (
             "bursted",
             encoded_length(&Bursted::Sent {
                 ended: u16::MAX,
@@ -248,6 +261,12 @@ fn every_request_fits_the_images_payload_bound() {
             kind: TurnKind::CloseAndWake,
         }),
         encoded_length(&HandOver),
+        encoded_length(&TakeDown {
+            kind: TakeDownKind::LetGoRegistration { polls: u32::MAX },
+        }),
+        encoded_length(&WarmReset {
+            kind: WarmResetKind::Watchdog,
+        }),
         encoded_length(&Burst {
             to: To::Receiver { length: u16::MAX },
             frames: u16::MAX,
@@ -267,7 +286,8 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // and their four answers: the two snapshots share their page.
     assert_eq!(shared.len(), 9);
     // Each side's own: the sender four endpoints and four answers, the
-    // receiver five and five (the hand-over's among them).
+    // receiver eight and seven (the hand-over's, the take-down's and the
+    // warm reset's among them; the power words answer with the page).
     assert_eq!(sender.len(), 9 + 8);
-    assert_eq!(receiver.len(), 9 + 11);
+    assert_eq!(receiver.len(), 9 + 15);
 }

@@ -674,6 +674,20 @@ pub(crate) enum Answer {
     Stood(service::Stood),
     Turned(service::Turned),
     HandedOver(service::HandedOver),
+    TakenDown(service::TakenDown),
+    Resetting(service::Resetting),
+}
+
+impl From<service::TakenDown> for Answer {
+    fn from(answer: service::TakenDown) -> Self {
+        Self::TakenDown(answer)
+    }
+}
+
+impl From<service::Resetting> for Answer {
+    fn from(answer: service::Resetting) -> Self {
+        Self::Resetting(answer)
+    }
 }
 
 impl From<service::SnapshotPage> for Answer {
@@ -764,6 +778,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Stood(answer) => frame.write(answer),
             Self::Turned(answer) => frame.write(answer),
             Self::HandedOver(answer) => frame.write(answer),
+            Self::TakenDown(answer) => frame.write(answer),
+            Self::Resetting(answer) => frame.write(answer),
         }
     }
 }
@@ -922,6 +938,8 @@ const CLOSE: u32 = 13;
 const WAKE: u32 = 14;
 /// A power turn's failure: the phase it names, its step the index.
 const POWER_TURN: u32 = 15;
+/// A take-down's phase.
+const TAKE_DOWN: u32 = 16;
 
 /// The receiver's power and clock words at its points: the words at each
 /// point the run has reached.
@@ -946,6 +964,8 @@ impl PowerRecord {
             service::PowerPoint::FirstUp => self.first.as_ref().map(|(_, up)| up),
             service::PowerPoint::LastDown => self.last.as_ref().map(|(down, _)| down),
             service::PowerPoint::LastUp => self.last.as_ref().map(|(_, up)| up),
+            // The worker's, between two registrations.
+            service::PowerPoint::TakenDown => None,
         }
     }
 
@@ -1010,7 +1030,7 @@ async fn power_turn<'a, 't>(
     };
     let power_micros = crate::radio::micros_between(began, timer.now());
     let began = timer.now();
-    let mut open = apart!(oer_chips_esp32s31_radio_phy::wake::<_, RomShortDelay>(
+    let open = apart!(oer_chips_esp32s31_radio_phy::wake::<_, RomShortDelay>(
         closed
     ))
     .map_err(|_| (POWER_TURN, 8))?;
@@ -1146,6 +1166,8 @@ fn refuse(identity: Reply<'_>, request: ReceiverCommand, refusal: Refusal) {
         ReceiverCommand::Stall(_) => answer(identity, service::Stood::Refused(refusal)),
         ReceiverCommand::Turn(_) => answer(identity, service::Turned::Refused(refusal)),
         ReceiverCommand::HandOver(_) => answer(identity, service::HandedOver::Refused(refusal)),
+        ReceiverCommand::TakeDown(_) => answer(identity, service::TakenDown::Refused(refusal)),
+        ReceiverCommand::WarmReset(_) => answer(identity, service::Resetting::Refused(refusal)),
         ReceiverCommand::PowerWords(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
@@ -1163,7 +1185,10 @@ async fn down(
     }
 }
 
-/// The receiver's worker: each step the host asks for, in its order.
+/// The receiver's worker: each step the host asks for, in its order. The
+/// radio is split once; each registration's life is [`registered`], after
+/// which the PHY is down, its parts rest in this frame and the next
+/// bring-up registers it again.
 async fn worker(
     parts: SessionParts,
     mut inbox: crate::radio::Work<ReceiverCommand, Outcome>,
@@ -1171,14 +1196,6 @@ async fn worker(
 ) -> Result<core::convert::Infallible, Ended> {
     let identity = parts.identity;
     let cycles = parts.cycles;
-    let ap = parts.ap;
-    let bring = loop {
-        let (request, id) = inbox.next().await;
-        match request {
-            ReceiverCommand::BringUp(_) => break id,
-            other => refuse(id, other, Refusal::NotUp),
-        }
-    };
     let cooperative = Cooperative::new(EmbassyClock);
     let book = crate::radio::WaitBook::default();
     let timer = CooperativeTimer::counted(&cooperative, cycles, &book);
@@ -1190,19 +1207,91 @@ async fn worker(
         mut right,
         rest,
     } = place(parts, &mut radio_memory);
-    let up = async {
-        let brought = apart!(bring_up(
-            &timer,
-            &mut radio,
-            &mut right,
-            &mut phy_memory,
-            rest,
-            &mut platform
-        ))?;
+    let mut resting = match Resting::claim(rest) {
+        Ok(resting) => resting,
+        Err((phase, index)) => loop {
+            let (request, id) = inbox.next().await;
+            match request {
+                ReceiverCommand::BringUp(_) => {
+                    answer(
+                        id,
+                        service::BroughtUp::Failed(service::Failure { phase, index }),
+                    );
+                    return down(inbox).await;
+                }
+                other => refuse(id, other, Refusal::NotUp),
+            }
+        },
+    };
+    let mut taken_down = None;
+    loop {
+        let life = registered(
+            Session {
+                timer: &timer,
+                radio: &mut radio,
+                right: &mut right,
+                memory: &mut phy_memory,
+                platform: &mut platform,
+                inbox: &mut inbox,
+                taken_down: taken_down.as_ref(),
+                cycles,
+                identity,
+                reset,
+            },
+            resting,
+        )
+        .await;
+        match life {
+            Err(Down) => return down(inbox).await,
+            Ok(Rested {
+                resting: next,
+                words,
+            }) => {
+                resting = next;
+                taken_down = Some(words);
+            }
+        }
+    }
+}
+
+use oer_chips_esp32s31_radio_phy::{
+    PhyState,
+    owner::{ChipPhy, PhyStateRight},
+};
+
+/// The radio's parts a registration's life borrows from the worker's frame.
+struct Session<'a, 't, 'i> {
+    timer: &'a CooperativeTimer<'t>,
+    radio: &'a mut Radio,
+    right: &'a mut PhyStateRight<ChipPhy>,
+    memory: &'a mut MaybeUninit<PhyState>,
+    platform: &'a mut (),
+    inbox: &'i mut crate::radio::Work<ReceiverCommand, Outcome>,
+    /// The words read after the last take-down, before this registration.
+    taken_down: Option<&'i pair::PowerReadings>,
+    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+    identity: oer_chips_esp32s31_radio_phy::PhyCalibrationIdentity,
+    reset: u32,
+}
+
+/// What rests between two registrations' lives: the bring-up's parts and
+/// the ring's.
+struct Resting {
+    rest: crate::radio::Rest,
+    table: RxTable<RING>,
+    arena: Arena<RingRx, BYTES>,
+    handles: [Handle<RingRx>; RING],
+    spares: heapless::Vec<Handle<RingRx>, SPARES>,
+    place: &'static mut MaybeUninit<Ring>,
+}
+
+impl Resting {
+    /// The ring's parts, claimed once.
+    fn claim(rest: crate::radio::Rest) -> Result<Self, Failure> {
         let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
         let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim().ok_or((phase::RING, 2))?;
-        let ring: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
+        let handles: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
         let mut spares = heapless::Vec::<Handle<RingRx>, SPARES>::new();
         for spare in fresh {
             spares.push(spare).map_err(|_| (phase::RING, 5))?;
@@ -1213,8 +1302,102 @@ async fn worker(
         let place = RING_PLACE
             .try_init(MaybeUninit::uninit())
             .ok_or((phase::RING, 6))?;
+        Ok(Self {
+            rest,
+            table,
+            arena,
+            handles,
+            spares,
+            place,
+        })
+    }
+}
+
+/// How a registration's life ended: taken down and answered, or
+/// [`Down`].
+type Life = Result<Rested, Down>;
+
+/// A life taken down and answered: the parts at rest and the words read
+/// after the take-down.
+struct Rested {
+    resting: Resting,
+    words: pair::PowerReadings,
+}
+
+/// A life stopped or failed: nothing runs until the next boot.
+struct Down;
+
+/// What a take-down did, or the registration to let go in the worker's
+/// frame.
+enum Taken {
+    Done {
+        cycles: u32,
+        polls: u32,
+        finished: bool,
+    },
+    Registration {
+        polls: u32,
+    },
+}
+
+/// The record of the domain's last take-down, for the host.
+fn record_of(
+    record: oer_chips_esp32s31_hal::radio::domain::PhyTakeDown,
+) -> service::TakeDownRecord {
+    use oer_chips_esp32s31_hal::radio::domain::Written;
+    let written = |written: Written| match written {
+        Written::NotNeeded => service::Written::NotNeeded,
+        Written::Made => service::Written::Made,
+        Written::Missed => service::Written::Missed,
+    };
+    service::TakeDownRecord {
+        close_control: written(record.close_control),
+        bluetooth_restore: written(record.bluetooth_restore),
+    }
+}
+
+/// One registration's life: the bring-up, the ring and the steps the host
+/// asks for, until a stop or a take-down.
+async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> Life {
+    let Session {
+        timer,
+        radio,
+        right,
+        memory,
+        platform,
+        inbox,
+        taken_down,
+        cycles,
+        identity,
+        reset,
+    } = session;
+    let bring = loop {
+        let (request, id) = inbox.next().await;
+        match request {
+            ReceiverCommand::BringUp(_) => break id,
+            ReceiverCommand::PowerWords(request) => match (taken_down, request.which) {
+                (Some(words), service::PowerPoint::TakenDown) => {
+                    answer(id, pair::page(words, request.page));
+                }
+                _ => answer(id, service::SnapshotPage::Refused(Refusal::NoSuchPage)),
+            },
+            other => refuse(id, other, Refusal::NotUp),
+        }
+    };
+    let Resting {
+        rest,
+        table,
+        arena,
+        handles,
+        mut spares,
+        place,
+    } = resting;
+    let (ap, seed) = (rest.ap, rest.seed);
+    let up = async {
+        let brought = apart!(bring_up(timer, radio, right, memory, rest, platform))?;
         let Brought {
-            mut open,
+            open,
+            register_polls,
             register_micros,
             waits,
             mut clocked,
@@ -1228,6 +1411,7 @@ async fn worker(
             station,
             held,
         } = brought;
+        let mut open = open;
         let reset =
             open.radio()
                 .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
@@ -1239,15 +1423,15 @@ async fn worker(
             reset,
             mac,
             channel,
-            &timer,
-            &mut platform,
+            timer,
+            platform,
         ))?;
         let (mut access, clocks_on) = clocked.into_running();
         let parts = RxRingParts {
             table,
             walker,
             arena,
-            ring,
+            ring: handles,
         };
         let (ring, enabled) = begin(
             &mut access,
@@ -1258,13 +1442,11 @@ async fn worker(
             parts,
         );
         Ok((
-            (open, register_micros, waits),
+            (open, register_micros, register_polls, waits),
             access,
             clocks_on,
             ring,
             enabled,
-            arena,
-            spares,
             sources,
             mac,
             channel,
@@ -1275,13 +1457,11 @@ async fn worker(
         ))
     };
     let (
-        (mut open, register_micros, waits),
+        (mut open, register_micros, register_polls, waits),
         access,
         clocks_on,
         ring,
         enabled,
-        arena,
-        mut spares,
         mut sources,
         mac,
         channel,
@@ -1296,7 +1476,7 @@ async fn worker(
                 bring,
                 service::BroughtUp::Failed(service::Failure { phase, index }),
             );
-            return down(inbox).await;
+            return Err(Down);
         }
     };
     answer(
@@ -1306,6 +1486,7 @@ async fn worker(
             ap,
             register_micros,
             waits,
+            register_polls,
         },
     );
     let up = pair::up(reset, &mut open, identity);
@@ -1374,7 +1555,7 @@ async fn worker(
                 )
                 else {
                     answer(id, service::Stopped::Refused(Refusal::Down));
-                    return down(inbox).await;
+                    return Err(Down);
                 };
                 let began = EmbassyClock.now();
                 let _stopped = stop(open.radio(), &mut access, &clocks_on, ring, enabled, cycles);
@@ -1386,7 +1567,123 @@ async fn worker(
                         micros: micros_since(began),
                     },
                 );
-                return down(inbox).await;
+                return Err(Down);
+            }
+            ReceiverCommand::WarmReset(request) => {
+                let Receiving::Up { .. } = &receiving else {
+                    answer(id, service::Resetting::Refused(Refusal::Down));
+                    continue;
+                };
+                answer(id, service::Resetting::Resetting);
+                // The answer leaves the console before the reset.
+                wait_micros(20_000).await;
+                warm_reset(request.kind);
+            }
+            ReceiverCommand::TakeDown(request) => {
+                let (
+                    Receiving::Up {
+                        ring,
+                        enabled,
+                        mut open,
+                        ..
+                    },
+                    Some((mut access, clocks_on)),
+                ) = (
+                    core::mem::replace(&mut receiving, Receiving::Stopped),
+                    turns.access.take(),
+                )
+                else {
+                    answer(id, service::TakenDown::Refused(Refusal::Down));
+                    return Err(Down);
+                };
+                // The ring's state, with its guard's lifetime, ends here: the
+                // PHY's parts are free again after the guard's end.
+                drop(receiving);
+                // The ring stopped, Wi-Fi made cold and coexistence left by
+                // hand, so the PHY's take-down is the last of the radio.
+                let (_reset, parts, place) =
+                    stop(open.radio(), &mut access, &clocks_on, ring, enabled, cycles);
+                let domain = open.radio();
+                let powered = WifiClocked::from_running(access, clocks_on).release_clocks(domain);
+                let Some(coexisting) = held.coex.take() else {
+                    answer(
+                        id,
+                        service::TakenDown::Failed(service::Failure {
+                            phase: TAKE_DOWN,
+                            index: 0,
+                        }),
+                    );
+                    return Err(Down);
+                };
+                let absent = domain.leave_coex(coexisting);
+                let cold = powered.power_down(domain, &absent);
+                let RxRingParts {
+                    table,
+                    walker,
+                    arena,
+                    ring: handles,
+                } = parts;
+                let wifi = cold.into_partition(walker);
+                let taken = take_down(open, request.kind, platform, cycles).await;
+                // A registration let go is made here, the guard gone.
+                let taken = match taken {
+                    Taken::Registration { polls } => {
+                        let (ended, taken, dropped) = let_go_after(
+                            crate::radio::register(timer, radio, right, memory, platform, identity),
+                            polls,
+                            || cycles.sample(),
+                        )
+                        .await;
+                        let finished = ended.is_some();
+                        // Ended by itself: its guard, if any, is let go here.
+                        let began = cycles.sample();
+                        drop(ended);
+                        Taken::Done {
+                            cycles: dropped.wrapping_add(cycles.sample().wrapping_sub(began)),
+                            polls: taken,
+                            finished,
+                        }
+                    }
+                    done @ Taken::Done { .. } => done,
+                };
+                let (taken_cycles, polls, finished) = match taken {
+                    Taken::Done {
+                        cycles,
+                        polls,
+                        finished,
+                    } => (cycles, polls, finished),
+                    Taken::Registration { polls } => (0, polls, false),
+                };
+                let words = power_words(radio);
+                answer(
+                    id,
+                    service::TakenDown::Down {
+                        record: radio.last_phy_take_down().map(record_of),
+                        cycles: taken_cycles,
+                        polls,
+                        finished,
+                    },
+                );
+                return Ok(Rested {
+                    words,
+                    resting: Resting {
+                        rest: crate::radio::Rest {
+                            wifi,
+                            coex: absent,
+                            identity,
+                            mac_irq,
+                            power_irq,
+                            seed,
+                            station,
+                            ap,
+                        },
+                        table,
+                        arena,
+                        handles,
+                        spares,
+                        place,
+                    },
+                });
             }
             ReceiverCommand::Turn(request) => {
                 let Some(sender) = sender else {
@@ -1469,16 +1766,10 @@ async fn worker(
                 let handles = parts.ring.len() + spares.len();
                 // A power turn, or RF closed and woken, with the tracking pass
                 // when one is due, when the turn's kind asks for it.
-                let (mut open, rf, mut clocked, reset) = if request.kind
-                    == service::TurnKind::PowerTurn
+                let (open, rf, mut clocked, reset) = if request.kind == service::TurnKind::PowerTurn
                 {
                     match apart!(power_turn(
-                        &mut held,
-                        open,
-                        access,
-                        clocks_on,
-                        &timer,
-                        &mut platform
+                        &mut held, open, access, clocks_on, timer, platform
                     )) {
                         Ok(turned) => {
                             // The stop's reset is spent by the turn's own.
@@ -1494,10 +1785,10 @@ async fn worker(
                         service::TurnKind::PowerTurn => Err((POWER_TURN, 0x7f)),
                         service::TurnKind::Restart => Ok((open, service::TurnedRf::Kept)),
                         service::TurnKind::CloseAndWake => {
-                            match apart!(close_and_wake(open, &timer, &mut platform)) {
+                            match apart!(close_and_wake(open, timer, platform)) {
                                 Ok((open, close_micros, wake_micros, woken)) => {
                                     record.woken = Some(woken);
-                                    apart!(track_if_due(open, &timer, &mut platform)).map(|open| {
+                                    apart!(track_if_due(open, timer, platform)).map(|open| {
                                         (
                                             open,
                                             service::TurnedRf::ClosedAndWoken {
@@ -1511,10 +1802,10 @@ async fn worker(
                             }
                         }
                         service::TurnKind::CloseWakeAndTrack => {
-                            match apart!(close_and_wake(open, &timer, &mut platform)) {
+                            match apart!(close_and_wake(open, timer, platform)) {
                                 Ok((open, close_micros, wake_micros, woken)) => {
                                     record.woken = Some(woken);
-                                    apart!(track_now(open, &timer, &mut platform)).map(
+                                    apart!(track_now(open, timer, platform)).map(
                                         |(open, track_micros, conversions)| {
                                             (
                                                 open,
@@ -1557,8 +1848,8 @@ async fn worker(
                     reset,
                     turns.mac,
                     turns.channel,
-                    &timer,
-                    &mut platform,
+                    timer,
+                    platform,
                 ));
                 let (prepared, open) = match prepared {
                     Ok(prepared) => prepared,
@@ -1726,10 +2017,191 @@ async fn worker(
                     | ReceiverCommand::Stop(_)
                     | ReceiverCommand::Turn(_)
                     | ReceiverCommand::HandOver(_)
-                    | ReceiverCommand::PowerWords(_) => {}
+                    | ReceiverCommand::PowerWords(_)
+                    | ReceiverCommand::TakeDown(_)
+                    | ReceiverCommand::WarmReset(_) => {}
                 }
             }
         }
+    }
+}
+
+/// End the PHY's guard as `kind` asks, with the rest of the radio already
+/// taken down: the cycles of the guard's (or the let-go future's) drop, of
+/// the whole wake made to fail, and the polls of the measured or let-go
+/// operation.
+async fn take_down(
+    open: RfOpen<'_, '_>,
+    kind: service::TakeDownKind,
+    platform: &mut (),
+    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+) -> Taken {
+    use oer_chips_esp32s31_radio_phy::{close, wake};
+    let closed = match kind {
+        service::TakeDownKind::FromOpen => {
+            let began = cycles.sample();
+            drop(open);
+            return Taken::Done {
+                cycles: cycles.sample().wrapping_sub(began),
+                polls: 0,
+                finished: true,
+            };
+        }
+        service::TakeDownKind::LetGoRegistration { polls } => {
+            drop(open);
+            return Taken::Registration { polls };
+        }
+        service::TakeDownKind::FromClosed
+        | service::TakeDownKind::FailedWake
+        | service::TakeDownKind::MeasureWake
+        | service::TakeDownKind::LetGoWake { .. } => {
+            match apart!(close::<_, RomShortDelay, _>(open, platform)) {
+                Ok(closed) => closed,
+                // The close's failure took the PHY down inside it.
+                Err(_) => {
+                    return Taken::Done {
+                        cycles: 0,
+                        polls: 0,
+                        finished: false,
+                    };
+                }
+            }
+        }
+    };
+    match kind {
+        // The cycles of the whole wake: its failure takes the PHY down
+        // inside it.
+        service::TakeDownKind::FailedWake => {
+            let mut gate = analog_master_gate();
+            gate.set_i2c_ana_mst_master_clock(false);
+            let began = cycles.sample();
+            let woken = apart!(wake::<_, RomShortDelay>(closed));
+            let taken = cycles.sample().wrapping_sub(began);
+            let finished = match woken {
+                // The wake did not fail: its guard is let go here.
+                Ok(open) => {
+                    drop(open);
+                    true
+                }
+                Err(_) => false,
+            };
+            gate.set_i2c_ana_mst_master_clock(true);
+            Taken::Done {
+                cycles: taken,
+                polls: 0,
+                finished,
+            }
+        }
+        service::TakeDownKind::MeasureWake => {
+            let (woken, polls) = crate::radio::counted(wake::<_, RomShortDelay>(closed)).await;
+            let began = cycles.sample();
+            let finished = woken.is_ok();
+            drop(woken);
+            Taken::Done {
+                cycles: cycles.sample().wrapping_sub(began),
+                polls,
+                finished,
+            }
+        }
+        service::TakeDownKind::LetGoWake { polls } => {
+            let (ended, taken, dropped) =
+                let_go_after(wake::<_, RomShortDelay>(closed), polls, || cycles.sample()).await;
+            let finished = ended.is_some();
+            // Ended by itself: its guard is let go here.
+            let began = cycles.sample();
+            drop(ended);
+            Taken::Done {
+                cycles: dropped.wrapping_add(cycles.sample().wrapping_sub(began)),
+                polls: taken,
+                finished,
+            }
+        }
+        // `FromClosed`, and the kinds answered above.
+        service::TakeDownKind::FromClosed
+        | service::TakeDownKind::FromOpen
+        | service::TakeDownKind::LetGoRegistration { .. } => {
+            let began = cycles.sample();
+            drop(closed);
+            Taken::Done {
+                cycles: cycles.sample().wrapping_sub(began),
+                polls: 0,
+                finished: true,
+            }
+        }
+    }
+}
+
+/// A future polled at most `polls` times: its output if it ended by then,
+/// with the polls it took, and the cycles (`stamp`'s) its drop took. A
+/// future not ended is let go here, with what it holds; an ended one's
+/// output is the caller's to drop.
+async fn let_go_after<F: core::future::Future>(
+    future: F,
+    polls: u32,
+    stamp: impl Fn() -> u32,
+) -> (Option<F::Output>, u32, u32) {
+    let began;
+    let (output, taken) = {
+        let mut future = core::pin::pin!(future);
+        let mut taken = 0u32;
+        let ended = core::future::poll_fn(|context| {
+            if taken >= polls {
+                return core::task::Poll::Ready((None, taken));
+            }
+            taken = taken.saturating_add(1);
+            match crate::radio::poll_apart(future.as_mut(), context) {
+                core::task::Poll::Ready(output) => core::task::Poll::Ready((Some(output), taken)),
+                core::task::Poll::Pending => core::task::Poll::Pending,
+            }
+        })
+        .await;
+        began = stamp();
+        ended
+        // The future is dropped here.
+    };
+    (output, taken, stamp().wrapping_sub(began))
+}
+
+/// The analog-I2C master's gate word, `MODEM_LPCON.CLK_CONF`, taken by the
+/// probe for its forced failure: a probe's means, outside every owner's
+/// contract. The radio domain's platform clocks hold the same word; the
+/// probe closes and opens the master's gate alone, around one wake, while
+/// no other writer of the word runs (Wi-Fi is cold, coexistence left).
+fn analog_master_gate() -> oer_chips_esp32s31_pac::modem_lpcon::ModemLpconChipClocks {
+    #[allow(
+        unsafe_code,
+        reason = "tasks/467: the probe's means for the forced failure, named by the architect"
+    )]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "tasks/467: the probe's means for the forced failure, named by the architect"
+    )]
+    // SAFETY: a probe's means. The word is the radio domain's platform
+    // clocks' too; the probe writes only the analog-I2C master's gate
+    // between the close and the wake it forces to fail, when nothing else
+    // writes the word, and lets the block go after.
+    unsafe {
+        oer_chips_esp32s31_pac::modem_lpcon::ModemLpconChipClocks::new(
+            oer_portable_mmio::assume_owned::<
+                oer_chips_esp32s31_pac::modem_lpcon::ModemLpconChipClocksClaim,
+            >(),
+        )
+    }
+}
+
+/// Reset with the radio up, as `kind` asks: the fatal path's software reset
+/// (`LP_SYS.SYS_CTRL.SYS_SW_RST`), or the armed watchdog left unfed: this
+/// level's task keeps the CPU, so the feeding task below it never runs.
+fn warm_reset(kind: service::WarmResetKind) -> ! {
+    match kind {
+        service::WarmResetKind::Software => {
+            oer_chips_family_platform_runtime::fatal::reset_recording::<
+                oer_chips_esp32s31_hal::system::platform::Port,
+            >(|_, _| ())
+        }
+        service::WarmResetKind::Watchdog => loop {
+            core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+        },
     }
 }
 

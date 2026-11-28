@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 8] = [
+const CASES: [Case; 10] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -78,6 +78,14 @@ const CASES: [Case; 8] = [
     Case {
         name: "ring-full",
         run: ring_full::ring_full,
+    },
+    Case {
+        name: "take-down",
+        run: take_down::take_down,
+    },
+    Case {
+        name: "warm-reset",
+        run: take_down::warm_reset,
     },
 ];
 
@@ -184,6 +192,7 @@ static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 
 mod first_frame;
 mod ring_full;
+mod take_down;
 
 fn main() -> ExitCode {
     oer_tools_hil_harness::main(&SCENARIO, &CASES)

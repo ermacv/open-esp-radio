@@ -66,6 +66,10 @@ oer_protocols_hil_protocol::messages! {
     endpoint HandOver = "radio-pair/hand-over" => HandedOver;
     topic HandedOver = "radio-pair/handed-over";
     endpoint PowerWords = "radio-pair/power-words" => SnapshotPage;
+    endpoint TakeDown = "radio-pair/take-down" => TakenDown;
+    topic TakenDown = "radio-pair/taken-down";
+    endpoint WarmReset = "radio-pair/warm-reset" => Resetting;
+    topic Resetting = "radio-pair/resetting";
 }
 
 /// A page of the power and clock words the receiver kept at `which`.
@@ -90,6 +94,8 @@ pub enum PowerPoint {
     LastDown,
     /// In the last power turn, after Wi-Fi's power-up and clocks again.
     LastUp,
+    /// After the last take-down ([`TakeDown`]), before any registration.
+    TakenDown,
 }
 
 /// Why an endpoint answered without acting: the step it needs is not the
@@ -278,6 +284,10 @@ pub enum BroughtUp {
         ap: [u8; 6],
         register_micros: u32,
         waits: Waits,
+        /// The polls the registration's future took to its end: a healthy
+        /// run's length, over which [`TakeDownKind::LetGoRegistration`]
+        /// sweeps its moments.
+        register_polls: u32,
     },
     Failed(Failure),
     Refused(Refusal),
@@ -820,6 +830,91 @@ pub enum Turned {
     Refused(Refusal),
 }
 
+/// Take the receiver's radio down, the PHY last, and read what its take-down
+/// did: the ring stopped, Wi-Fi made cold and coexistence left, then the
+/// PHY's guard ended as `kind` asks. The receiver then waits for the next
+/// [`BringUp`], which registers the PHY again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TakeDown {
+    pub kind: TakeDownKind,
+}
+
+/// How the PHY's guard ends in a [`TakeDown`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TakeDownKind {
+    /// RF open: the guard let go.
+    FromOpen,
+    /// RF closed, then the guard let go.
+    FromClosed,
+    /// RF closed, the analog-I2C master's gate closed, then a wake that
+    /// fails at its first analog write; the gate is opened again after.
+    FailedWake,
+    /// RF closed, then a wake measured to its end and its guard let go:
+    /// the wake's healthy length in polls.
+    MeasureWake,
+    /// RF closed, then a wake's future let go after `polls` polls.
+    LetGoWake { polls: u32 },
+    /// The guard let go, then a registration's future let go after `polls`
+    /// polls.
+    LetGoRegistration { polls: u32 },
+}
+
+/// The answer to [`TakeDown`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TakenDown {
+    /// Taken down: the domain's record of the last take-down, the cycles
+    /// from the guard's (or the future's) drop to after it, and the polls
+    /// the measured or let-go operation took.
+    Down {
+        record: Option<TakeDownRecord>,
+        cycles: u32,
+        polls: u32,
+        /// Whether the let-go future ended by itself before its moment.
+        finished: bool,
+    },
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// What the PHY's take-down's bounded analog writes did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TakeDownRecord {
+    pub close_control: Written,
+    pub bluetooth_restore: Written,
+}
+
+/// A bounded analog write of the take-down.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Written {
+    NotNeeded,
+    Made,
+    Missed,
+}
+
+/// Reset the receiver with its radio up (the PHY registered, RF open,
+/// Wi-Fi powered): the fatal path's software reset, or the armed
+/// watchdog's expiry. The next boot's cold snapshot is the case's reading.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct WarmReset {
+    pub kind: WarmResetKind,
+}
+
+/// How a [`WarmReset`] resets.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum WarmResetKind {
+    /// `LP_SYS.SYS_CTRL.SYS_SW_RST`, through the fatal path.
+    Software,
+    /// The armed RTC watchdog left unfed until it expires.
+    Watchdog,
+}
+
+/// The answer to [`WarmReset`]: the reset comes after it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Resetting {
+    Resetting,
+    Refused(Refusal),
+}
+
 oer_protocols_hil_agent::service! {
     /// The sender's requests: the radio's and its own. The cold snapshot is
     /// the radio's owner's own reading, answered at once; the rest are the
@@ -851,6 +946,8 @@ oer_protocols_hil_agent::service! {
         Turn(Turn) => command turn,
         HandOver(HandOver) => command hand_over,
         PowerWords(PowerWords) => command power_words,
+        TakeDown(TakeDown) => command take_down,
+        WarmReset(WarmReset) => command warm_reset,
     }
 }
 
