@@ -22,6 +22,12 @@ pub(crate) const READINGS: usize = 224;
 /// A snapshot's readings, in the order the host prints them.
 pub(crate) type Readings = heapless::Vec<Reading, READINGS>;
 
+/// The most power, clock and reset words one reading of them holds.
+pub(crate) const POWER_READINGS: usize = 32;
+
+/// The power, clock and reset words of one point.
+pub(crate) type PowerReadings = heapless::Vec<Reading, POWER_READINGS>;
+
 /// Page `page` of `readings`, or the refusal of a page past the last.
 pub(crate) fn page(readings: &[Reading], page: u8) -> SnapshotPage {
     let length = readings.len();
@@ -54,11 +60,23 @@ pub(crate) fn cold(
     readings
 }
 
+/// The power, clock and reset words alone, as [`cold`] reads them: a
+/// power turn's and a wake's.
+#[allow(dead_code, reason = "the receiver's power turn")]
+pub(crate) fn power_words(
+    observed: (RadioPowerWords, ModemBus<'_>),
+    platform: ChipClockWords,
+) -> PowerReadings {
+    let mut readings = PowerReadings::new();
+    power(&mut readings, observed, platform);
+    readings
+}
+
 /// The radio's power, clock and reset words ([`Radio::observe_power`]) and
 /// the platform clocks' ([`Radio::observe_platform_clocks`]): a modem
 /// block's word unreadable while its register bus is closed.
-fn power(
-    readings: &mut Readings,
+fn power<const N: usize>(
+    readings: &mut heapless::Vec<Reading, N>,
     observed: (RadioPowerWords, ModemBus<'_>),
     platform: ChipClockWords,
 ) {
@@ -203,7 +221,12 @@ pub(crate) fn up(
     readings
 }
 
-fn push(readings: &mut Readings, item: Item, index: usize, value: Value) {
+fn push<const N: usize>(
+    readings: &mut heapless::Vec<Reading, N>,
+    item: Item,
+    index: usize,
+    value: Value,
+) {
     let _full = readings.push(Reading {
         item,
         index: u8::try_from(index).unwrap_or(u8::MAX),

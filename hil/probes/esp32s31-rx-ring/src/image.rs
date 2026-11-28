@@ -920,6 +920,121 @@ fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]>
 const CLOSE: u32 = 13;
 /// A turn's failure to wake RF: the phase it names.
 const WAKE: u32 = 14;
+/// A power turn's failure: the phase it names, its step the index.
+const POWER_TURN: u32 = 15;
+
+/// The receiver's power and clock words at its points: the words at each
+/// point the run has reached.
+#[derive(Default)]
+struct PowerRecord {
+    woken: Option<pair::PowerReadings>,
+    first: Option<(pair::PowerReadings, pair::PowerReadings)>,
+    last: Option<(pair::PowerReadings, pair::PowerReadings)>,
+}
+
+impl PowerRecord {
+    /// The words kept at `which`, when the run has reached it.
+    fn at<'a>(
+        &'a self,
+        held: &'a crate::radio::Held,
+        which: service::PowerPoint,
+    ) -> Option<&'a pair::PowerReadings> {
+        match which {
+            service::PowerPoint::BroughtPowered => Some(&held.powered),
+            service::PowerPoint::Woken => self.woken.as_ref(),
+            service::PowerPoint::FirstDown => self.first.as_ref().map(|(down, _)| down),
+            service::PowerPoint::FirstUp => self.first.as_ref().map(|(_, up)| up),
+            service::PowerPoint::LastDown => self.last.as_ref().map(|(down, _)| down),
+            service::PowerPoint::LastUp => self.last.as_ref().map(|(_, up)| up),
+        }
+    }
+
+    /// A power turn's two readings: the first turn's stay, the last's are
+    /// replaced.
+    fn turned(&mut self, down: pair::PowerReadings, up: pair::PowerReadings) {
+        if self.first.is_none() {
+            self.first = Some((down.clone(), up.clone()));
+        }
+        self.last = Some((down, up));
+    }
+}
+
+/// The radio's power and clock words as they are.
+fn power_words(radio: &Radio) -> pair::PowerReadings {
+    let observed = radio.observe_power();
+    let platform = radio.observe_platform_clocks(&observed.1);
+    pair::power_words(observed, platform)
+}
+
+/// What a power turn gives back: RF open again, the turn's times, the
+/// clocked client with its block reset, and the words read after the
+/// power-down and after the power-up and clocks.
+struct PowerTurned {
+    open: RfOpen,
+    rf: service::TurnedRf,
+    clocked: WifiClocked,
+    reset: oer_chips_esp32s31_hal::radio::ieee80211::init::MacBlockReset,
+    down: pair::PowerReadings,
+    up: pair::PowerReadings,
+}
+
+/// A turn of power: RF closed, Wi-Fi's clocks released, coexistence left
+/// and Wi-Fi powered down, the words read; Wi-Fi powered up, its clocks and
+/// coexistence again, the words read; RF woken with its registration kept,
+/// the tracking pass when due, the MAC's first reset.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each is one owner the turn borrows"
+)]
+async fn power_turn(
+    radio: &mut Radio,
+    phy: &mut Phy<'_>,
+    held: &mut crate::radio::Held,
+    open: RfOpen,
+    access: RadioAccess,
+    clocks_on: WifiClocksOn,
+    timer: &CooperativeTimer<'_>,
+    platform: &mut (),
+) -> Result<PowerTurned, Failure> {
+    use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiInitialization;
+    let began = timer.now();
+    let closed = apart!(oer_chips_esp32s31_radio_phy::close::<(), RomShortDelay>(
+        timer, radio, phy, open, platform
+    ))
+    .map_err(|_| (POWER_TURN, 0))?;
+    let close_micros = crate::radio::micros_between(began, timer.now());
+    let began = timer.now();
+    let powered = WifiClocked::from_running(access, clocks_on).release_clocks(radio);
+    let absent = radio.leave_coex(held.coex.take().ok_or((POWER_TURN, 2))?);
+    let cold = powered.power_down(radio, &absent);
+    let down = power_words(radio);
+    let powered = cold.power_up(radio);
+    let (mut clocked, first) = powered.enable_clocks(radio);
+    clocked.set_initialized(radio, WifiInitialization::Initialized);
+    held.coex = Some(radio.enter_coex(absent));
+    let up = power_words(radio);
+    let power_micros = crate::radio::micros_between(began, timer.now());
+    let began = timer.now();
+    let open = apart!(oer_chips_esp32s31_radio_phy::wake::<RomShortDelay>(
+        timer, radio, phy, closed
+    ))
+    .map_err(|_| (POWER_TURN, 8))?;
+    let wake_micros = crate::radio::micros_between(began, timer.now());
+    let open = apart!(track_if_due(radio, phy, open, timer, platform))?;
+    let reset = radio.reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
+    Ok(PowerTurned {
+        open,
+        rf: service::TurnedRf::PowerTurned {
+            close_micros,
+            power_micros,
+            wake_micros,
+        },
+        clocked,
+        reset,
+        down,
+        up,
+    })
+}
 
 /// RF closed and woken again over the radio in `slot`, as the vendor's last
 /// `esp_phy_disable` and next `esp_phy_enable`: RF's proof again and the
@@ -980,7 +1095,7 @@ async fn close_and_wake(
     open: RfOpen,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
-) -> Result<(RfOpen, u32, u32), Failure> {
+) -> Result<(RfOpen, u32, u32, pair::PowerReadings), Failure> {
     let began = timer.now();
     let closed = apart!(oer_chips_esp32s31_radio_phy::close::<(), RomShortDelay>(
         timer, radio, phy, open, platform
@@ -993,7 +1108,7 @@ async fn close_and_wake(
     ));
     let wake_micros = crate::radio::micros_between(began, timer.now());
     let open = woken.map_err(|_| (WAKE, 0))?;
-    Ok((open, close_micros, wake_micros))
+    Ok((open, close_micros, wake_micros, power_words(radio)))
 }
 
 /// The owners a turn passes through: the radio, the running MAC with its
@@ -1039,6 +1154,9 @@ fn refuse(identity: Reply<'_>, request: ReceiverCommand, refusal: Refusal) {
         ReceiverCommand::Stall(_) => answer(identity, service::Stood::Refused(refusal)),
         ReceiverCommand::Turn(_) => answer(identity, service::Turned::Refused(refusal)),
         ReceiverCommand::HandOver(_) => answer(identity, service::HandedOver::Refused(refusal)),
+        ReceiverCommand::PowerWords(_) => {
+            answer(identity, service::SnapshotPage::Refused(refusal));
+        }
     }
 }
 
@@ -1176,7 +1294,7 @@ async fn worker(
         mut mac_irq,
         mut power_irq,
         station,
-        held,
+        mut held,
     ) = match up.await {
         Ok(up) => up,
         Err((phase, index)) => {
@@ -1208,6 +1326,7 @@ async fn worker(
         channel,
     };
     let mut sender = None;
+    let mut record = PowerRecord::default();
     let mut receiving = Receiving::Up {
         ring,
         enabled,
@@ -1225,6 +1344,10 @@ async fn worker(
                 id.answer(Outcome::Marks(Marks { taken, answering }));
             }
             ReceiverCommand::SnapshotUp(request) => answer(id, pair::page(&up, request.page)),
+            ReceiverCommand::PowerWords(request) => match record.at(&held, request.which) {
+                Some(words) => answer(id, pair::page(words, request.page)),
+                None => answer(id, service::SnapshotPage::Refused(Refusal::NoSuchPage)),
+            },
             ReceiverCommand::BringUp(_) => {
                 answer(id, service::BroughtUp::Refused(Refusal::AlreadyUp));
             }
@@ -1341,73 +1464,110 @@ async fn worker(
                     stop(turns.radio, &mut access, &clocks_on, ring, enabled, cycles);
                 let stopped = micros_since(began);
                 let handles = parts.ring.len() + spares.len();
-                // RF closed and woken, with the tracking pass when one is due,
-                // when the turn's kind asks for it.
-                let rf = match request.kind {
-                    service::TurnKind::Restart => Ok((open, service::TurnedRf::Kept)),
-                    service::TurnKind::CloseAndWake => match apart!(close_and_wake(
+                // A power turn, or RF closed and woken, with the tracking pass
+                // when one is due, when the turn's kind asks for it.
+                let (open, rf, mut clocked, reset) = if request.kind == service::TurnKind::PowerTurn
+                {
+                    match apart!(power_turn(
                         turns.radio,
                         turns.phy,
+                        &mut held,
                         open,
+                        access,
+                        clocks_on,
                         &timer,
                         &mut platform
                     )) {
-                        Ok((open, close_micros, wake_micros)) => apart!(track_if_due(
-                            turns.radio,
-                            turns.phy,
-                            open,
-                            &timer,
-                            &mut platform
-                        ))
-                        .map(|open| {
-                            (
-                                open,
-                                service::TurnedRf::ClosedAndWoken {
-                                    close_micros,
-                                    wake_micros,
-                                },
-                            )
-                        }),
-                        Err(failure) => Err(failure),
-                    },
-                    service::TurnKind::CloseWakeAndTrack => match apart!(close_and_wake(
-                        turns.radio,
-                        turns.phy,
-                        open,
-                        &timer,
-                        &mut platform
-                    )) {
-                        Ok((open, close_micros, wake_micros)) => apart!(track_now(
-                            turns.radio,
-                            turns.phy,
-                            open,
-                            &timer,
-                            &mut platform
-                        ))
-                        .map(|(open, track_micros, conversions)| {
-                            (
-                                open,
-                                service::TurnedRf::Tracked {
-                                    close_micros,
-                                    wake_micros,
-                                    track_micros,
-                                    conversions,
-                                },
-                            )
-                        }),
-                        Err(failure) => Err(failure),
-                    },
-                };
-                let (open, rf) = match rf {
-                    Ok(rf) => rf,
-                    Err((phase, index)) => {
-                        turns.access = Some((access, clocks_on));
-                        failed!(Receiving::Stopped, phase, index)
+                        Ok(turned) => {
+                            // The stop's reset is spent by the turn's own.
+                            let _stop_reset = reset;
+                            record.turned(turned.down, turned.up);
+                            (turned.open, turned.rf, turned.clocked, turned.reset)
+                        }
+                        Err((phase, index)) => failed!(Receiving::Stopped, phase, index),
                     }
+                } else {
+                    let rf = match request.kind {
+                        // A power turn is the branch below.
+                        service::TurnKind::PowerTurn => Err((POWER_TURN, 0x7f)),
+                        service::TurnKind::Restart => Ok((open, service::TurnedRf::Kept)),
+                        service::TurnKind::CloseAndWake => match apart!(close_and_wake(
+                            turns.radio,
+                            turns.phy,
+                            open,
+                            &timer,
+                            &mut platform
+                        )) {
+                            Ok((open, close_micros, wake_micros, woken)) => {
+                                record.woken = Some(woken);
+                                apart!(track_if_due(
+                                    turns.radio,
+                                    turns.phy,
+                                    open,
+                                    &timer,
+                                    &mut platform
+                                ))
+                                .map(|open| {
+                                    (
+                                        open,
+                                        service::TurnedRf::ClosedAndWoken {
+                                            close_micros,
+                                            wake_micros,
+                                        },
+                                    )
+                                })
+                            }
+                            Err(failure) => Err(failure),
+                        },
+                        service::TurnKind::CloseWakeAndTrack => match apart!(close_and_wake(
+                            turns.radio,
+                            turns.phy,
+                            open,
+                            &timer,
+                            &mut platform
+                        )) {
+                            Ok((open, close_micros, wake_micros, woken)) => {
+                                record.woken = Some(woken);
+                                apart!(track_now(
+                                    turns.radio,
+                                    turns.phy,
+                                    open,
+                                    &timer,
+                                    &mut platform
+                                ))
+                                .map(
+                                    |(open, track_micros, conversions)| {
+                                        (
+                                            open,
+                                            service::TurnedRf::Tracked {
+                                                close_micros,
+                                                wake_micros,
+                                                track_micros,
+                                                conversions,
+                                            },
+                                        )
+                                    },
+                                )
+                            }
+                            Err(failure) => Err(failure),
+                        },
+                    };
+                    let (open, rf, mut clocked, reset) = match rf {
+                        Ok((open, rf)) => (
+                            open,
+                            rf,
+                            WifiClocked::from_running(access, clocks_on),
+                            reset,
+                        ),
+                        Err((phase, index)) => {
+                            turns.access = Some((access, clocks_on));
+                            failed!(Receiving::Stopped, phase, index)
+                        }
+                    };
+                    (open, rf, clocked, reset)
                 };
                 // T5: the next start from the cold preparation.
                 let began = EmbassyClock.now();
-                let mut clocked = WifiClocked::from_running(access, clocks_on);
                 let mut walker = parts.walker;
                 let prepared = apart!(prepare(
                     turns.radio,
@@ -1587,7 +1747,8 @@ async fn worker(
                     | ReceiverCommand::ReceiveCounters(_)
                     | ReceiverCommand::Stop(_)
                     | ReceiverCommand::Turn(_)
-                    | ReceiverCommand::HandOver(_) => {}
+                    | ReceiverCommand::HandOver(_)
+                    | ReceiverCommand::PowerWords(_) => {}
                 }
             }
         }

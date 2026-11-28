@@ -288,13 +288,16 @@ async fn tune(
     .map_err(|_| (phase::CHANNEL, 1))
 }
 
-/// What stays held for the run beside the radio: coexistence.
+/// What stays held for the run beside the radio: coexistence, and the
+/// power and clock words right after Wi-Fi's power-up and clocks.
+#[allow(dead_code, reason = "the receiver's power turn takes them")]
 pub(crate) struct Held {
-    _coex: Option<
+    pub(crate) coex: Option<
         oer_chips_esp32s31_hal::radio::domain::Coexisting<
             oer_chips_esp32s31_hal::radio::domain::WifiClient,
         >,
     >,
+    pub(crate) powered: crate::pair::PowerReadings,
 }
 
 /// Wi-Fi brought up to its first reset (S0 to S3): the clocked client with
@@ -359,6 +362,11 @@ pub(crate) async fn bring_up<'p>(
     let powered = cold.power_up(&mut radio);
     let (mut clocked, first) = powered.enable_clocks(&mut radio);
     clocked.set_initialized(&mut radio, WifiInitialization::Initialized);
+    let powered = {
+        let observed = radio.observe_power();
+        let platform = radio.observe_platform_clocks(&observed.1);
+        crate::pair::power_words(observed, platform)
+    };
     let open = track_if_due(&mut radio, &mut phy, open, timer, platform).await?;
     enable_wifi_rx(&mut radio, &open);
     let channel =
@@ -423,7 +431,8 @@ pub(crate) async fn bring_up<'p>(
         power_irq,
         station,
         held: Held {
-            _coex: Some(coexisting),
+            coex: Some(coexisting),
+            powered,
         },
     })
 }
