@@ -186,7 +186,8 @@ operations (`target_port::owner`) are lent the domain:
 
 A view reads the registered state (`state`, `calibration_cache`) and sets
 the tracking's threshold. A failed operation returns its leaf cause and no
-view: the handle is the owner's again, and its one call is the take-down.
+view: the handle is the owner's again, and its two calls are the take-down
+or a registration, which takes the PHY down first.
 
 `take_down(timer, radio, handle)` is a plain function, with no wait but
 the bounded settles of its analog writes, from any state: after a

@@ -13,7 +13,8 @@
 //! [`RfClosed`]; the wake takes `RfClosed` and gives `RfOpen`; the channel
 //! and a tracking pass take `RfOpen` and give it back. No view is made from
 //! a stored state, none is `Copy` nor `Clone`, and a failure gives none: the
-//! handle is the owner's again, and its one call is the take-down.
+//! handle is the owner's again, and its two calls are the take-down or a
+//! registration, which takes the PHY down first.
 //!
 //! The right is also the authority to hold the PHY's and its calibration's
 //! modem clocks and to borrow the PHY's registers from the radio: the

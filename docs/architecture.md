@@ -1244,8 +1244,9 @@ successor; this section describes what the build holds.
   takes the PHY down first), and gives the first view, `RfOpen`; the close takes `RfOpen` and gives `RfClosed`,
   the wake the reverse, and the channel and a tracking pass take `RfOpen`
   and give it back. No view is made from a stored state. A failure gives
-  its leaf cause and no view; the owner's one call is then the take-down
-  (`take_down`), a plain function from any state with no `Result`, which
+  its leaf cause and no view; the owner's two calls are then the
+  take-down (`take_down`), or a registration, which takes the PHY down
+  first. The take-down is a plain function from any state with no `Result`, which
   ends the calibrations' obligations, makes the close's edges, releases the
   PHY's modules and empties the place; it reads one fact of the place,
   whether the hardware was touched since the fill. The right, the place,

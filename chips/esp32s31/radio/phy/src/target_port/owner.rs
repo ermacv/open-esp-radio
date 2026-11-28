@@ -4,7 +4,8 @@
 //! takes the handle from any state.
 //!
 //! An operation is a plain `async fn`. Its failure gives no view: the
-//! handle is the owner's again, and its one call is [`take_down`]. Letting
+//! handle is the owner's again, and its two calls are [`take_down`] or
+//! [`register`], which takes the PHY down first. Letting
 //! an operation's future go ends its borrows the same way; the take-down is
 //! made for that end too, and a stand run checks it, but no product path
 //! lets an operation on hardware go.
@@ -36,7 +37,7 @@ pub struct Registered<'h, 's> {
 }
 
 /// A registration that did not complete: its cause. No view is left; the
-/// handle's one call is the take-down, or a registration again.
+/// handle's two calls are the take-down or a registration again.
 #[derive(Debug)]
 pub struct RegistrationFailure {
     /// The registration's failure.
