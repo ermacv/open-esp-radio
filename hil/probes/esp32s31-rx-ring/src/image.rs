@@ -2223,7 +2223,9 @@ fn warm_reset(kind: service::WarmResetKind) -> ! {
 /// - `ClockReset`: the block's bus clock and 48 MHz PHY clock off before the
 ///   gate; after it both on and the block's reset pulsed
 ///   (`usb_serial_jtag_ll_enable_bus_clock`, `usb_serial_jtag_ll_reset_register`);
-/// - `PadClockReset`: both, the pad outermost.
+/// - `PadClockReset`: both, the pad outermost;
+/// - `Rewrite`: the gate left alone; the console's three words read and
+///   written back with the values read.
 ///
 /// The cycles between the steps.
 async fn console_cycle(
@@ -2237,6 +2239,21 @@ async fn console_cycle(
         service::ConsoleMeans::Pad => (true, false),
         service::ConsoleMeans::ClockReset => (false, true),
         service::ConsoleMeans::PadClockReset => (true, true),
+        service::ConsoleMeans::Rewrite => {
+            let began = cycles.sample();
+            // Each word read and written back unchanged: the modify's write
+            // is the value its read gave.
+            words.pads.modify_conf0(|_| {});
+            words.bus.modify_usb_device_ctrl0(|_| {});
+            words.phy.modify_sys_hp_usb_device_ctrl(|_| {});
+            let ended = cycles.sample();
+            return service::ConsoleRecorded::Recorded {
+                means,
+                pad_off_to_gate_closed: ended.wrapping_sub(began),
+                gate_closed_to_open: 0,
+                gate_open_to_pad_on: 0,
+            };
+        }
     };
     let began = cycles.sample();
     if pad {

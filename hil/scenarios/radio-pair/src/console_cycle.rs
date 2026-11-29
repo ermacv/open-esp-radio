@@ -1,6 +1,7 @@
 //! `console-cycle` (`tasks/479`): the console after its 160 MHz reference's
-//! gate is closed and opened again, the radio down. For each of the four
-//! means, three times: the receiver acknowledges and cuts the console (the
+//! gate is closed and opened again, the radio down; and, as a fifth means,
+//! the console's words written back unchanged with the gate left alone.
+//! For each means, three times: the receiver acknowledges and cuts the console (the
 //! means and the gate's cycle); the host waits past the probe's whole cycle,
 //! opens the console again on the running boot and asks what the probe
 //! kept. A console that does not come back, before the reopening's Hello or
@@ -87,6 +88,7 @@ pub(crate) fn console_cycle(cx: &mut Cx<'_>) -> Result<(), Failure> {
         ConsoleMeans::Pad,
         ConsoleMeans::ClockReset,
         ConsoleMeans::PadClockReset,
+        ConsoleMeans::Rewrite,
     ] {
         for _ in 0..TRIES {
             let outcome = one(cx, means)?;

@@ -943,6 +943,11 @@ pub enum ConsoleMeans {
     /// Both: the pad off, then the clocks off; after the gate the clocks on,
     /// the reset pulsed, then the pad on.
     PadClockReset,
+    /// The gate left alone: the console's words (`CONF0`, `USB_DEVICE_CTRL0`,
+    /// `SYS_HP_USB_DEVICE_CTRL`) read and written back with the values read,
+    /// to learn whether a write of known values into the running block cuts
+    /// its session.
+    Rewrite,
 }
 
 /// The cycle's steps, shared by the probe that runs them and the host that
