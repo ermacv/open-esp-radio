@@ -68,7 +68,12 @@ use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 /// are the spares a lent unit is exchanged for. Each buffer is 256 octets
 /// with the 64-octet header below its floor: case C's 700- and 1 500-octet
 /// frames are chains of three and of seven descriptors.
+#[cfg(not(feature = "small-ring"))]
 const RING: usize = 16;
+/// Six descriptors with `small-ring`: 960 bytes above the floors, so the
+/// sender's broadcast of 1 350 octets is one chain over the whole ring.
+#[cfg(feature = "small-ring")]
+const RING: usize = 6;
 const SIZE: usize = 256;
 const FLOOR: usize = 64;
 const BUFFERS: usize = 32;
@@ -76,6 +81,13 @@ const SPARES: usize = BUFFERS - RING;
 const BYTES: usize = BUFFERS * SIZE;
 /// A long place: the longest frame joined, its FCS and padding included.
 const COPY: usize = 1_600;
+/// The longest unit the ring is sized for: the long place on the ring of
+/// sixteen; on the ring of six, the walker's list of five but its tail above
+/// the floors.
+#[cfg(not(feature = "small-ring"))]
+const RING_LONGEST: usize = COPY;
+#[cfg(feature = "small-ring")]
+const RING_LONGEST: usize = (RING - 2) * (SIZE - FLOOR);
 
 oer_portable_memory::arena! {
     /// The ring's buffers and the spares.
@@ -1680,7 +1692,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             arena,
             ring: handles,
         };
-        let (ring, enabled) = begin::<_, BYTES, RING, COPY>(
+        let (ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST>(
             &mut access,
             &mut mac_irq,
             &mut power_irq,
@@ -2105,7 +2117,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 };
                 let (mut access, clocks_on) = clocked.into_running();
                 let parts = Parts { walker, ..parts };
-                let (mut ring, enabled) = begin::<_, BYTES, RING, COPY>(
+                let (mut ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST>(
                     &mut access,
                     turns.mac_irq,
                     turns.power_irq,

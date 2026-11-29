@@ -354,8 +354,11 @@ where
         let descriptors = table.descriptors;
         walker.initialize_prefix();
         walker.configure_window();
+        // Every descriptor armed; all but the last linked to the next, the one
+        // before the last the tail (its link zero), the last linked by none:
+        // the order holds it.
         let mut descriptor = descriptors.ring.iter();
-        let mut next = table.links.iter().skip(1);
+        let mut next = table.links.iter().skip(1).take(N.saturating_sub(2));
         let slots = ring.map(|handle| {
             let (lent, buffer) = arena.lend(handle);
             if let Some(descriptor) = descriptor.next() {
@@ -707,9 +710,15 @@ where
     fn rearm(&mut self, unit: Rearmable<N>) {
         let unit = unit.unit();
         // The run's links to each other are the walker's own path and stay;
-        // the last one's becomes zero.
+        // the last one's becomes zero (it is then held), and for a chain the
+        // one before it too (it becomes the tail).
         if let Some(last) = self.descriptors.get(unit.last().get()) {
             last.publish_next(None);
+        }
+        if unit.count() > 1
+            && let Some(tail) = self.descriptors.get(unit.last().previous().get())
+        {
+            tail.publish_next(None);
         }
         for offset in 0..unit.count() {
             if let Some(descriptor) = self.descriptors.get(unit.first().advance(offset).get()) {

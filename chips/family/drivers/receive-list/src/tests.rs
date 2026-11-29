@@ -23,10 +23,12 @@ struct Served {
 }
 
 /// How a service treats its units: every single for one of `spares` while
-/// they last, then stop; every chain joined.
-#[derive(Clone, Copy)]
+/// they last, then stop; every chain joined, or with `NoPlace` every chain
+/// left (the keeper with no long place), singles served without limit.
+#[derive(Clone, Copy, Debug)]
 enum Keep {
     Spares(usize),
+    NoPlace,
 }
 
 /// The longest chain the tests join.
@@ -42,14 +44,17 @@ fn serial(buffer: &Buffer) -> u32 {
 }
 
 /// One service: the units as `keep` says, then the doorbell.
-fn serve(
-    list: &mut ReceiveList<N>,
-    model: &mut Model<N>,
+fn serve<const M: usize>(
+    list: &mut ReceiveList<M>,
+    model: &mut Model<M>,
     keep: Keep,
     next_spare: &mut u32,
 ) -> (Served, Ended) {
     let mut served = Served::default();
-    let Keep::Spares(mut spares) = keep;
+    let (mut spares, places) = match keep {
+        Keep::Spares(spares) => (spares, true),
+        Keep::NoPlace => (usize::MAX, false),
+    };
     let mut walk = list.walk(model);
     while let Some(unit) = walk.next_unit() {
         match unit {
@@ -66,6 +71,7 @@ fn serve(
                 served.rebound.push(serial(&out));
                 served.given.push(serial(&out));
             }
+            Offered::Chain(_) if !places => break,
             Offered::Chain(chain) => {
                 let mut place = [0_u8; PLACE];
                 let count = chain.count();
@@ -80,6 +86,18 @@ fn serve(
     }
     let ended = walk.end();
     (served, ended)
+}
+
+/// The property: every armed descriptor is on the walker's way on but the
+/// one the order holds, `tail + 1` exactly when `start` is `tail + 2`.
+fn fenced<const M: usize>(model: &Model<M>, list: &ReceiveList<M>) -> bool {
+    let held = list.tail().advance(1);
+    let expected: Vec<usize> = if list.start() == list.tail().advance(2) {
+        std::vec![held.get()]
+    } else {
+        Vec::new()
+    };
+    model.armed_off_the_way() == expected
 }
 
 fn stored(model: &Model<N>) -> Vec<u32> {
@@ -103,7 +121,7 @@ fn completed_singles_are_exchanged_in_order_and_the_list_stays_whole() {
     assert_eq!(ended, Ok(()));
     assert_eq!(served.rebound, [1, 2, 3, 4, 5]);
     assert_eq!(model.armed(), N);
-    assert!(model.way_on_reaches_every_armed());
+    assert!(fenced(&model, &list));
     for _ in 0..20 {
         assert_eq!(model.air(100, Air::Addressed).1, Fate::Stored);
         let (served, ended) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
@@ -135,11 +153,12 @@ fn a_list_left_full_drops_nothing_and_acknowledges_nothing_after() {
     for _ in 0..12 {
         model.air(100, Air::Addressed);
     }
-    // N − 1 stored: the tail refuses an addressed frame.
-    assert_eq!(stored(&model).len(), N - 1);
+    // N − 2 stored: the walker's list has N − 1, and its tail refuses an
+    // addressed frame.
+    assert_eq!(stored(&model).len(), N - 2);
     let (served, ended) = serve(&mut list, &mut model, Keep::Spares(16), &mut spare);
     assert_eq!(ended, Ok(()));
-    assert_eq!(served.rebound, (1..=7).collect::<Vec<_>>());
+    assert_eq!(served.rebound, (1..=6).collect::<Vec<_>>());
     assert_eq!(model.air(100, Air::Addressed).1, Fate::Stored);
 }
 
@@ -148,16 +167,17 @@ fn the_unit_at_last_with_next_zero_is_withheld_until_the_walker_leaves_it() {
     let mut model = Model::<N>::published();
     let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
-    // The whole list written, the tail by a group frame: NEXT zero at LAST.
+    // The walker's list written whole, the tail by a group frame: NEXT zero
+    // at LAST; the held descriptor is not written.
     for _ in 0..N {
         model.air(100, Air::Unacknowledged);
     }
-    assert_eq!(stored(&model).len(), N);
+    assert_eq!(stored(&model).len(), N - 1);
     let (served, ended) = serve(&mut list, &mut model, Keep::Spares(16), &mut spare);
     assert_eq!(ended, Ok(()));
     // Every unit given: LAST's after the doorbell sent the walker on.
-    assert_eq!(served.rebound, (1..=8).collect::<Vec<_>>());
-    assert!(model.way_on_reaches_every_armed());
+    assert_eq!(served.rebound, (1..=7).collect::<Vec<_>>());
+    assert!(fenced(&model, &list));
     assert_eq!(model.air(100, Air::Addressed).1, Fate::Stored);
 }
 
@@ -191,7 +211,7 @@ fn a_chain_is_joined_and_its_descriptors_re_armed_in_order() {
     );
     assert_eq!(served.rebound, [single]);
     assert_eq!(model.armed(), N);
-    assert!(model.way_on_reaches_every_armed());
+    assert!(fenced(&model, &list));
 }
 
 #[test]
@@ -224,17 +244,17 @@ fn a_list_written_whole_before_its_first_service_is_given_whole_and_goes_on() {
     let mut model = Model::<N>::published();
     let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
-    for _ in 0..N - 1 {
+    for _ in 0..N - 2 {
         model.air(100, Air::Addressed);
     }
     model.air(100, Air::Unacknowledged);
     let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
-    assert_eq!((served.rebound.len(), ended), (N, Ok(())));
+    assert_eq!((served.rebound.len(), ended), (N - 1, Ok(())));
     for _ in 0..3 * N {
         assert_eq!(model.air(100, Air::Addressed).1, Fate::Stored);
         let (served, _) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
         assert_eq!(served.rebound.len(), 1);
-        assert!(model.way_on_reaches_every_armed());
+        assert!(fenced(&model, &list));
     }
 }
 
@@ -267,7 +287,8 @@ fn a_doorbell_the_walker_does_not_take_is_an_anomaly_and_what_was_re_armed_stays
     let (served, ended) = serve(&mut list, &mut model, Keep::Spares(4), &mut spare);
     assert_eq!(served.rebound, [1]);
     assert_eq!(ended, Err(Anomaly::DoorbellPending));
-    assert_eq!(list.tail().get(), 0);
+    // The held descriptor linked behind the old tail, the single's held.
+    assert_eq!((list.tail().get(), list.start().get()), (N - 1, 1));
 }
 
 #[test]
@@ -281,10 +302,10 @@ fn a_doorbell_that_leaves_next_zero_withholds_last() {
     model.doorbell = Doorbell::Inert;
     let (served, ended) = serve(&mut list, &mut model, Keep::Spares(16), &mut spare);
     assert_eq!(ended, Ok(()));
-    assert_eq!(served.rebound, (1..=7).collect::<Vec<_>>());
+    assert_eq!(served.rebound, (1..=6).collect::<Vec<_>>());
     model.doorbell = Doorbell::Taken;
     let (served, _) = serve(&mut list, &mut model, Keep::Spares(16), &mut spare);
-    assert_eq!(served.rebound, [8]);
+    assert_eq!(served.rebound, [7]);
 }
 
 #[test]
@@ -364,7 +385,7 @@ fn every_interleaving_of_frames_services_and_spares_keeps_the_way_on_whole() {
                     given.extend(served.given);
                 }
             }
-            assert!(model.way_on_reaches_every_armed(), "seed {seed}");
+            assert!(fenced(&model, &list), "seed {seed}");
         }
         let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
         assert_eq!(ended, Ok(()), "seed {seed}");
@@ -408,13 +429,14 @@ fn a_chain_discarded_keeps_the_list_whole() {
     assert_eq!(serial(&exchange.rebind(spare(1001))), single);
     assert_eq!(walk.end(), Ok(()));
     assert_eq!(model.armed(), N);
-    assert!(model.way_on_reaches_every_armed());
+    assert!(fenced(&model, &list));
 }
 
 #[test]
-fn a_list_of_two_descriptors_is_published() {
-    let list = ReceiveList::<2>::published::<Model<2>, 0>();
+fn a_list_of_three_descriptors_is_published_with_its_last_held() {
+    let list = ReceiveList::<3>::published::<Model<3>, 0>();
     assert_eq!((list.start().get(), list.tail().get()), (0, 1));
+    assert!(fenced(&Model::<3>::published(), &list));
 }
 
 #[test]
@@ -427,7 +449,7 @@ fn after_a_doorbell_pending_at_last_the_walk_offers_nothing_more() {
     let mut walk = list.walk(&mut model);
     // Every unit but LAST's rebound: LAST is no longer the tail; at LAST
     // the doorbell is never taken.
-    for id in 0..N - 1 {
+    for id in 0..N - 2 {
         let Some(Offered::Single(unit)) = walk.next_unit() else {
             panic!("a single unit");
         };
@@ -460,7 +482,7 @@ fn the_end_rings_again_only_when_the_walker_stayed_short_of_the_tail() {
     assert_eq!((served.rebound.len(), ended, model.rings), (1, Ok(()), 2));
     // The walker went on to the one armed descriptor, the new tail, which
     // takes a frame nobody acknowledges.
-    assert!(model.way_on_reaches_every_armed());
+    assert!(fenced(&model, &list));
     assert_eq!(model.air(100, Air::Unacknowledged).1, Fate::Stored);
     // Nothing re-armed: no doorbell.
     let mut idle = Model::<N>::published();
@@ -530,7 +552,7 @@ fn a_walk_let_go_after_a_rebind_rings_for_it_and_the_walker_goes_on() {
         // Let go without its end.
     }
     assert_eq!(model.rings, 1, "the destructor rang for the rebind");
-    assert!(model.way_on_reaches_every_armed());
+    assert!(fenced(&model, &list));
     assert_eq!(model.air(100, Air::Unacknowledged).1, Fate::Stored);
     // A walk ended does not ring again when it is dropped.
     let mut spare = 0;
@@ -650,7 +672,7 @@ fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a
     drain(&mut given);
     assert_eq!(given, [a, b as u8 as u32, c, d]);
     assert_eq!(model.armed(), N);
-    assert!(model.way_on_reaches_every_armed());
+    assert!(fenced(&model, &list));
 }
 
 #[test]
@@ -690,5 +712,289 @@ fn the_keeper_over_the_order_discards_a_chain_longer_than_its_places() {
     };
     assert_eq!(serial(&buffer), after);
     assert_eq!(model.armed(), N);
-    assert!(model.way_on_reaches_every_armed());
+    assert!(fenced(&model, &list));
+}
+
+/// A frame nobody acknowledges whose descriptors span the walker's whole
+/// list of `N − 1`: `(64 + bytes).div_ceil(256) == N − 1`.
+const WHOLE: usize = 1_650;
+
+#[test]
+fn the_whole_list_chain_is_given_with_the_held_descriptor_appended_and_receive_goes_on() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    assert_eq!(model.air(WHOLE, Air::Unacknowledged).1, Fate::Stored);
+    // The walker stands at the tail: nothing more is stored, and the held
+    // descriptor was never written.
+    assert_eq!(model.air(100, Air::Unacknowledged).1, Fate::Lost);
+    assert!(fenced(&model, &list));
+    let mut walk = list.walk(&mut model);
+    let Some(Offered::Chain(chain)) = walk.next_unit() else {
+        panic!("the whole-list chain is offered");
+    };
+    assert_eq!(chain.count(), N - 1);
+    assert!(chain.discard().is_ok());
+    assert_eq!(walk.end(), Ok(()));
+    assert!(fenced(&model, &list));
+    assert!(model.can_store());
+    let (serial, fate) = model.air(100, Air::Addressed);
+    assert_eq!(fate, Fate::Stored);
+    let mut spare = 0;
+    let (served, _) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
+    assert_eq!(served.rebound, [serial]);
+    assert!(fenced(&model, &list));
+}
+
+#[test]
+fn the_whole_list_chain_joined_then_frames_are_stored_in_order() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    let mut spare = 0;
+    model.air(WHOLE, Air::Unacknowledged);
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+    assert_eq!((served.joined.len(), ended), (1, Ok(())));
+    assert_eq!(served.joined[0].1, N - 1);
+    let serials: Vec<u32> = (0..3)
+        .map(|_| model.air(100, Air::Addressed))
+        .map(|(serial, fate)| {
+            assert_eq!(fate, Fate::Stored);
+            serial
+        })
+        .collect();
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+    assert_eq!((served.rebound, ended), (serials, Ok(())));
+    assert!(fenced(&model, &list));
+}
+
+#[test]
+fn the_whole_list_chain_reached_again_and_again_in_one_life_of_the_list() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    let mut spare = 0;
+    for time in 0..40 {
+        assert_eq!(
+            model.air(WHOLE, Air::Unacknowledged).1,
+            Fate::Stored,
+            "time {time}"
+        );
+        let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+        assert_eq!((served.joined.len(), ended), (1, Ok(())), "time {time}");
+        for _ in 0..3 {
+            assert_eq!(
+                model.air(100, Air::Addressed).1,
+                Fate::Stored,
+                "time {time}"
+            );
+        }
+        let (served, _) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+        assert_eq!(served.rebound.len(), 3, "time {time}");
+        assert!(fenced(&model, &list), "time {time}");
+    }
+}
+
+#[test]
+fn a_chain_ending_in_the_tail_is_given_once_the_walker_leaves_it() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    let mut spare = 0;
+    for _ in 0..3 {
+        model.air(100, Air::Unacknowledged);
+    }
+    // Four descriptors, d3 to d6, the tail.
+    let (chain, fate) = model.air(800, Air::Unacknowledged);
+    assert_eq!(fate, Fate::Stored);
+    // The singles leave; the walker does not move at the doorbell: the chain
+    // at LAST is not offered yet.
+    model.doorbell = Doorbell::Inert;
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(3), &mut spare);
+    assert_eq!(
+        (served.rebound.len(), served.joined.len(), ended),
+        (3, 0, Ok(()))
+    );
+    assert!(fenced(&model, &list));
+    model.doorbell = Doorbell::Taken;
+    let (served, _) = serve(&mut list, &mut model, Keep::Spares(3), &mut spare);
+    assert_eq!(served.joined, [(chain as u8 as u32, 4)]);
+    assert!(fenced(&model, &list));
+    assert!(model.can_store());
+}
+
+#[test]
+fn the_keeper_over_the_order_counts_the_whole_list_chain_and_goes_on() {
+    use oer_portable_memory::AffineSpscQueue;
+    use oer_portable_receive_keeper::{Down, Ends, Place, Stop};
+
+    const SHORT: usize = 300;
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    let mut store = [[0_u8; SHORT]; 1];
+    let mut down = AffineSpscQueue::<Down<'_, Buffer, SHORT>, N>::new();
+    let mut spares = AffineSpscQueue::<Buffer, N>::new();
+    let mut places = AffineSpscQueue::<Place<'_, SHORT>, 1>::new();
+    let (down_tx, down_rx) = down.split();
+    let (spares_tx, spares_rx) = spares.split();
+    let (places_tx, places_rx) = places.split();
+    places_tx.try_send(&mut store[0]).unwrap();
+    spares_tx.try_send(spare(1000)).unwrap();
+    let mut ends = Ends::<'_, '_, Buffer, SHORT, SHORT, N, N, 1> {
+        down: down_tx,
+        spares: spares_rx,
+        places: places_rx,
+    };
+    model.air(WHOLE, Air::Unacknowledged);
+    let mut walk = list.walk(&mut model);
+    let served = ends.serve(&mut walk);
+    assert_eq!(walk.end(), Ok(()));
+    assert_eq!((served.longer, served.stop), (1, Stop::Walked));
+    let (after, fate) = model.air(100, Air::Addressed);
+    assert_eq!(fate, Fate::Stored);
+    let mut walk = list.walk(&mut model);
+    let served = ends.serve(&mut walk);
+    assert_eq!(walk.end(), Ok(()));
+    assert_eq!(served.rebound, 1);
+    let Ok(Down::Rebound { buffer, .. }) = down_rx.try_receive() else {
+        panic!("the frame after the state");
+    };
+    assert_eq!(serial(&buffer), after);
+}
+
+/// One event of an exhaustive sequence.
+#[derive(Clone, Copy, Debug)]
+enum Event {
+    /// A frame of `descriptors` from the walker's way on.
+    Frame { descriptors: usize, air: Air },
+    /// A service with the keeper as `keep` says.
+    Serve(Keep),
+}
+
+/// The ring of the exhaustive search: four descriptors, the walker's list
+/// three.
+const SMALL: usize = 4;
+
+/// The bytes after the header of a frame of `descriptors` in the model's
+/// buffers: `(64 + bytes).div_ceil(256) == descriptors`.
+const fn bytes_of(descriptors: usize) -> usize {
+    match descriptors {
+        1 => 100,
+        2 => 300,
+        _ => 600,
+    }
+}
+
+/// Every event of the alphabet: a frame of one, two or three descriptors
+/// (three: the walker's whole list), addressed or not; a service with no
+/// spare, one spare, every spare, or no long place.
+fn alphabet() -> Vec<Event> {
+    let mut events = Vec::new();
+    for descriptors in 1..SMALL {
+        for air in [Air::Addressed, Air::Unacknowledged] {
+            events.push(Event::Frame { descriptors, air });
+        }
+    }
+    for keep in [
+        Keep::Spares(0),
+        Keep::Spares(1),
+        Keep::Spares(SMALL),
+        Keep::NoPlace,
+    ] {
+        events.push(Event::Serve(keep));
+    }
+    events
+}
+
+/// The state of one sequence so far.
+#[derive(Clone)]
+struct Run {
+    model: Model<SMALL>,
+    list: ReceiveList<SMALL>,
+    spare: u32,
+    given: Vec<u8>,
+}
+
+/// Step `run` by `event`, checking after every service that every descriptor
+/// is in the walker's list, held or completed, and that after a service that
+/// left nothing to give the walker can store a frame.
+fn step(run: &mut Run, event: Event, path: &[Event]) {
+    match event {
+        Event::Frame { descriptors, air } => {
+            run.model.air(bytes_of(descriptors), air);
+        }
+        Event::Serve(keep) => {
+            let (served, ended) = serve(&mut run.list, &mut run.model, keep, &mut run.spare);
+            assert_eq!(ended, Ok(()), "{path:?}");
+            run.given
+                .extend(served.given.iter().map(|serial| *serial as u8));
+            assert!(fenced(&run.model, &run.list), "{path:?}");
+            if let Keep::Spares(SMALL) = keep {
+                assert!(run.model.can_store(), "the walker stopped: {path:?}");
+            }
+        }
+    }
+}
+
+/// Every sequence of up to `depth` events from `run`; each ends drained, and
+/// every frame the walker stored was given once, in the order stored.
+fn search(run: &Run, depth: usize, path: &mut Vec<Event>, events: &[Event], count: &mut u64) {
+    // Drained: everything stored is given, in order.
+    let mut drained = run.clone();
+    step(&mut drained, Event::Serve(Keep::Spares(SMALL)), path);
+    let stored: Vec<u8> = drained
+        .model
+        .fates
+        .iter()
+        .filter(|(_, fate)| *fate == Fate::Stored)
+        .map(|(serial, _)| *serial as u8)
+        .collect();
+    assert_eq!(drained.given, stored, "{path:?}");
+    *count += 1;
+    if depth == 0 {
+        return;
+    }
+    for &event in events {
+        let mut next = run.clone();
+        path.push(event);
+        step(&mut next, event, path);
+        search(&next, depth - 1, path, events, count);
+        path.pop();
+    }
+}
+
+#[test]
+fn no_sequence_of_frames_and_services_stops_the_walker_or_loses_a_frame() {
+    let events = alphabet();
+    let run = Run {
+        model: Model::<SMALL>::published(),
+        list: ReceiveList::<SMALL>::published::<Model<SMALL>, 0>(),
+        spare: 0,
+        given: Vec::new(),
+    };
+    let mut count = 0;
+    // Every sequence of up to six events over the ten: 1 111 111 of them.
+    search(&run, 6, &mut Vec::new(), &events, &mut count);
+    assert_eq!(count, 1_111_111);
+}
+
+#[test]
+fn a_unit_longer_than_the_walker_s_list_is_a_length_anomaly() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    let mut spare = 0;
+    // The chain over the whole list; the doorbell after the append taken
+    // without moving the walker: the held one is appended, nothing is held.
+    model.air(WHOLE, Air::Unacknowledged);
+    model.doorbell = Doorbell::Inert;
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+    assert_eq!((served.joined.len(), ended), (0, Ok(())));
+    assert_eq!(list.tail().get(), N - 1);
+    // The walker writes on into the appended descriptor as if the chain went
+    // on: one unit of N descriptors from `start`, ending at the tail.
+    model.extend_past_its_list(N - 2, N - 1, 40);
+    let mut walk = list.walk(&mut model);
+    assert!(walk.next_unit().is_none());
+    assert_eq!(
+        walk.end(),
+        Err(Anomaly::Length {
+            word: (false, Some(40))
+        })
+    );
 }

@@ -575,6 +575,13 @@ enum Steps {
     Failed,
 }
 
+/// The next frame number: `sequence`, then it moves on.
+fn next(sequence: &mut u16) -> u16 {
+    let this = *sequence;
+    *sequence = sequence.wrapping_add(1);
+    this
+}
+
 /// The sender's worker: each step the host asks for, in its order.
 async fn worker(
     parts: SessionParts,
@@ -595,6 +602,9 @@ async fn worker(
     let book = crate::radio::WaitBook::default();
     let timer = CooperativeTimer::counted(&cooperative, cycles, &book);
     let mut platform = ();
+    // The sender's frame number, one a frame it sends to the receiver or
+    // broadcasts, so that each frame is told apart.
+    let mut sequence: u16 = 0;
     let mut radio_memory = MaybeUninit::uninit();
     let mut phy_memory = MaybeUninit::uninit();
     let Placed {
@@ -781,12 +791,20 @@ async fn worker(
                                     bssid: peer,
                                 },
                                 usize::from(length),
+                                next(&mut sequence),
                             )
                             .await
                         }
-                        service::To::ProbeRequest => {
-                            transmit::probe_request(&frames, &mut ordinary, &mut access, station)
-                                .await
+                        service::To::ProbeRequest { length } => {
+                            transmit::probe_request(
+                                &frames,
+                                &mut ordinary,
+                                &mut access,
+                                station,
+                                usize::from(length),
+                                next(&mut sequence),
+                            )
+                            .await
                         }
                     };
                     match sent {
@@ -838,6 +856,7 @@ async fn worker(
                         bssid: peer,
                     },
                     usize::from(request.length),
+                    next(&mut sequence),
                 )
                 .await
                 {

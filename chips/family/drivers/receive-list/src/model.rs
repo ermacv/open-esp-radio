@@ -16,9 +16,15 @@
 //!   with something linked behind `LAST` (`HW_RX_WHOLE_SERVICE_STANDS_20261127`,
 //!   `HW_RX_EXHAUSTED_TAIL_APPEND_EXIT_20261119`).
 //!
-//! What it does not model: timing, a frame longer than the list's armed
-//! descriptors up to the tail (it is lost here; the hardware's answer is not
-//! on record), BASE on a running walker, the MAC's own drops.
+//! - A frame longer than the descriptors armed ahead of it is not stored and
+//!   leaves the list as it was: no `RX_DONE`, the cursor unmoved, an addressed
+//!   one not acknowledged (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`).
+//! - It writes only where a link leads: a descriptor no link names is never
+//!   written (`HW_RX_CLOSED_RING_LAPS_20261129`, where a link leads it over
+//!   completed ones).
+//!
+//! What it does not model: timing, BASE on a running walker, the MAC's own
+//! drops, a frame under the No Ack policy.
 
 use std::vec::Vec;
 
@@ -85,6 +91,7 @@ pub(crate) enum Doorbell {
 }
 
 /// The modelled walker and its list.
+#[derive(Clone)]
 pub(crate) struct Model<const N: usize> {
     descriptors: [Descriptor; N],
     last: Option<usize>,
@@ -98,7 +105,8 @@ pub(crate) struct Model<const N: usize> {
 
 impl<const N: usize> Model<N> {
     /// A list as its cold publication leaves it: every descriptor armed with
-    /// buffer `i`, linked to the next, the last one's link zero.
+    /// buffer `i`; all but the last linked to the next, the one before the
+    /// last the tail, its link zero; the last linked by none.
     pub(crate) fn published() -> Self {
         let descriptors = core::array::from_fn(|index| Descriptor {
             buffer: Buffer {
@@ -107,7 +115,7 @@ impl<const N: usize> Model<N> {
             },
             armed: true,
             done: None,
-            link: (index + 1 < N).then_some(index + 1),
+            link: (index + 2 < N).then_some(index + 1),
         });
         Self {
             descriptors,
@@ -166,8 +174,9 @@ impl<const N: usize> Model<N> {
         Fate::Stored
     }
 
-    /// Every armed descriptor is on the walker's way on.
-    pub(crate) fn way_on_reaches_every_armed(&self) -> bool {
+    /// The armed descriptors off the walker's way on: none, or the one the
+    /// order holds.
+    pub(crate) fn armed_off_the_way(&self) -> Vec<usize> {
         let mut reached = [false; N];
         let mut at = self
             .next
@@ -181,10 +190,26 @@ impl<const N: usize> Model<N> {
             steps += 1;
             at = self.descriptors[index].link;
         }
-        self.descriptors
-            .iter()
-            .enumerate()
-            .all(|(index, descriptor)| !descriptor.armed || reached[index])
+        (0..N)
+            .filter(|index| self.descriptors[*index].armed && !reached[*index])
+            .collect()
+    }
+
+    /// The walker can store a frame: `NEXT` names an armed descriptor.
+    pub(crate) fn can_store(&self) -> bool {
+        self.next.is_some_and(|next| self.descriptors[next].armed)
+    }
+
+    /// The unit completed at `from` extended to `to`, which is written and
+    /// completed with `length` whether a link gave it or not: a walker that
+    /// writes past its list, what it must not do.
+    pub(crate) fn extend_past_its_list(&mut self, from: usize, to: usize, length: u16) {
+        self.descriptors[from].done = None;
+        let descriptor = &mut self.descriptors[to];
+        descriptor.armed = false;
+        descriptor.done = Some(length);
+        self.last = Some(to);
+        self.next = None;
     }
 
     /// The completed descriptor `at`'s `LENGTH` replaced: what the walker must
@@ -282,6 +307,9 @@ impl<const N: usize> Port<N> for Model<N> {
             descriptor.buffer.frame = None;
         }
         self.descriptors[unit.last().get()].link = None;
+        if unit.count() > 1 {
+            self.descriptors[unit.last().previous().get()].link = None;
+        }
     }
 
     fn link(&mut self, tail: Index<N>, first: Index<N>) {

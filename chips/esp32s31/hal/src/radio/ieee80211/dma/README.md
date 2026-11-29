@@ -72,7 +72,14 @@ of the service showed NEXT off zero (`HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`)
 The walk's end rings the doorbell for what was re-armed, and again when NEXT
 stayed zero short of the tail, each wait within `RELOAD_SETTLE`; a length the
 walker must not write and a doorbell it does not accept are its anomalies,
-which the walk's end answers to the order's caller. The HAL's atoms decide
+which the walk's end answers to the order's caller. The zero link of the tail is the list's fence: a
+ring closed by a link from its last descriptor to its first is written round
+over completed descriptors (`HW_RX_CLOSED_RING_LAPS_20261129`), so the ring is
+never closed. The cold publication links `N − 1` descriptors and arms the last
+one unlinked: the order holds it, and appends it behind the tail when the
+walker stands there (`HW_RX_EXHAUSTED_TAIL_APPEND_EXIT_20261119`). BASE is
+written once, at the publication. A frame longer than what is armed ahead of
+it is not stored (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`). The HAL's atoms decide
 nothing: each does the write it names, and the rebind and the re-arm take the
 order's proofs of their limits.
 A unit's header is read from the

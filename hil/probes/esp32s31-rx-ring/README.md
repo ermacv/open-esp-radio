@@ -12,6 +12,11 @@ The ring:
 - the other 16 buffers are the spares a single is lent for;
 - case C's 700- and 1 500-octet frames are chains of 3 and 7 descriptors.
 
+Built with the feature `small-ring`, the ring is 6 descriptors (the
+walker's list five of them, one held; the other 26 buffers are spares), for
+the scenario's cases of a chain over the whole list: the sender's broadcast
+of 1 150 octets spans the five.
+
 A frame is the sender's when it is to the station, from the sender the host
 named (`expect`), with Frame Control one of the cases'. It is then checked:
 - every byte the sender sets agrees (Duration, Sequence Control and Retry

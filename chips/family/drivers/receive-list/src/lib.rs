@@ -142,7 +142,9 @@ pub enum CopyRefused {
 pub enum Anomaly<C> {
     /// A completed descriptor's `LENGTH` the walker must not write: a single
     /// unit's outside the floor and the buffer, a chain's last one zero or
-    /// past the buffer. Its control word.
+    /// past the buffer; or a unit longer than the walker's list, which ends
+    /// at the tail with nothing held: the walker wrote a descriptor no link
+    /// gave it. Its control word (at `LAST` for the second).
     Length {
         /// The control word as the walker left it.
         word: C,
@@ -258,11 +260,13 @@ pub trait Port<const N: usize> {
     fn rebind(&mut self, unit: Exchangeable<N, Self::Single>, spare: Self::Buffer) -> Self::Buffer;
     /// A chain's frame copied into `into`, in order: the count copied.
     fn copy_chain(&self, unit: &Completed<N>, last: Self::Last, into: &mut [u8]) -> usize;
-    /// The unit's descriptors re-armed with their own buffers; its last link
-    /// zero, the links between them the walker's own path.
+    /// The unit's descriptors re-armed with their own buffers; its last
+    /// descriptor's link zero and, for a chain, the one before it zero too
+    /// (it becomes the tail); the links between the others the walker's own
+    /// path.
     fn rearm(&mut self, unit: Rearmable<N>);
-    /// The tail's link set to `first`.
-    fn link(&mut self, tail: Index<N>, first: Index<N>);
+    /// Descriptor `at`'s link set to `to`.
+    fn link(&mut self, at: Index<N>, to: Index<N>);
     /// The doorbell rung and waited for within its settle.
     fn ring(&mut self) -> Rung;
     /// The doorbell rung, and waited for within its settle until it is taken
@@ -317,16 +321,16 @@ struct Publication<G, const N: usize, const LONGEST: usize>(PhantomData<G>);
 
 impl<G: Geometry, const N: usize, const LONGEST: usize> Publication<G, N, LONGEST> {
     const LIST: ReceiveList<N> = {
-        let (Some(start), Some(tail)) = (Index::checked(0), Index::checked(N.wrapping_sub(1)))
+        let (Some(start), Some(tail)) = (Index::checked(0), Index::checked(N.wrapping_sub(2)))
         else {
-            panic!("a receive list has two descriptors at least")
+            panic!("a receive list has three descriptors at least")
         };
-        if N < 2 {
-            panic!("a receive list has two descriptors at least")
+        if N < 3 {
+            panic!("a receive list has three descriptors at least")
         }
-        match N.wrapping_sub(1).checked_mul(G::BYTES_ABOVE_FLOOR) {
+        match N.wrapping_sub(2).checked_mul(G::BYTES_ABOVE_FLOOR) {
             Some(holds) if holds >= LONGEST => {}
-            _ => panic!("the ring holds the longest unit in its descriptors but the tail"),
+            _ => panic!("the list holds the longest unit in its descriptors but the tail"),
         }
         ReceiveList {
             start,
@@ -354,14 +358,18 @@ pub struct ReceiveList<const N: usize> {
 
 impl<const N: usize> ReceiveList<N> {
     /// The order of a list as its cold publication leaves it: every
-    /// descriptor armed in ring order, the first one the walker's start
-    /// (`HW_RX_BASE_HEAD_20261122`), the last one's link zero.
+    /// descriptor but the last armed in ring order and linked, the first one
+    /// the walker's start (`HW_RX_BASE_HEAD_20261122`), the one before the
+    /// last the tail, its link zero; the last armed and linked by none, held
+    /// by the order.
     ///
     /// The list is sized for the longest unit the image admits, `LONGEST`
-    /// bytes: one chain over every descriptor but the tail holds it,
-    /// `(N − 1) × G::BYTES_ABOVE_FLOOR ≥ LONGEST`, checked at
+    /// bytes: one chain over the walker's list but its tail holds it,
+    /// `(N − 2) × G::BYTES_ABOVE_FLOOR ≥ LONGEST`, checked at
     /// monomorphization. It sizes the ring for what the image admits and
-    /// proves nothing about the air: a peer may send a longer frame.
+    /// proves nothing about the air: a peer may send a longer frame. One
+    /// longer than what is armed ahead of it is not stored
+    /// (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`).
     ///
     /// ```
     /// # use oer_chips_family_drivers_receive_list::*;
@@ -369,7 +377,7 @@ impl<const N: usize> ReceiveList<N> {
     /// impl Geometry for Ring {
     ///     const BYTES_ABOVE_FLOOR: usize = 192;
     /// }
-    /// // 15 × 192 = 2 880 bytes for a unit of 1 600.
+    /// // 14 × 192 = 2 688 bytes for a unit of 1 600.
     /// let _list = ReceiveList::<16>::published::<Ring, 1_600>();
     /// ```
     ///
@@ -381,10 +389,10 @@ impl<const N: usize> ReceiveList<N> {
     /// impl Geometry for Ring {
     ///     const BYTES_ABOVE_FLOOR: usize = 192;
     /// }
-    /// let _list = ReceiveList::<16>::published::<Ring, 2_881>();
+    /// let _list = ReceiveList::<16>::published::<Ring, 2_689>();
     /// ```
     ///
-    /// A list has two descriptors at least:
+    /// A list has three descriptors at least:
     ///
     /// ```compile_fail,E0080
     /// # use oer_chips_family_drivers_receive_list::*;
@@ -392,7 +400,7 @@ impl<const N: usize> ReceiveList<N> {
     /// impl Geometry for Ring {
     ///     const BYTES_ABOVE_FLOOR: usize = 192;
     /// }
-    /// let _one = ReceiveList::<1>::published::<Ring, 0>();
+    /// let _two = ReceiveList::<2>::published::<Ring, 0>();
     /// ```
     #[must_use]
     pub const fn published<G: Geometry, const LONGEST: usize>() -> Self {
@@ -430,6 +438,7 @@ impl<const N: usize> ReceiveList<N> {
             remaining,
             yielded: 0,
             rearmed: 0,
+            appended: 0,
             rung: 0,
             at_last,
             anomaly,
@@ -480,6 +489,8 @@ pub struct Walk<'w, const N: usize, P: Port<N>> {
     yielded: usize,
     /// Descriptors re-armed since the service began.
     rearmed: usize,
+    /// Descriptors linked behind the tail since the service began.
+    appended: usize,
     /// Descriptors re-armed when the walk last rang the doorbell itself.
     rung: usize,
     at_last: AtLast,
@@ -526,8 +537,8 @@ pub struct ChainFit<'v, 'w, const N: usize, P: Port<N>, const L: usize> {
 }
 
 impl<const N: usize, P: Port<N>, const L: usize> ChainFit<'_, '_, N, P, L> {
-    /// Its frame joined into `place` by one copy, its buffers re-armed in
-    /// place and linked behind the tail: the frame's bytes.
+    /// Its frame joined into `place` by one copy, then its buffers re-armed
+    /// in place and linked behind the tail: the frame's bytes.
     pub fn join(self, place: &mut [u8; L]) -> usize {
         let copied = self.walk.port.copy_chain(&self.unit, self.last, place);
         self.walk.port.rearm(Rearmable { unit: self.unit });
@@ -557,9 +568,28 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
             // link (`HW_RX_REBIND_AT_LAST_20261118`: an armed descriptor
             // ahead of the walker).
             if self.list.tail == last {
-                return None;
+                // LAST is the tail: nothing is linked behind it, and the
+                // held descriptor is appended, linked by none until now
+                // (`HW_RX_EXHAUSTED_TAIL_APPEND_EXIT_20261119`). It is held
+                // exactly when `start` is two past the tail; a unit at LAST
+                // with none held has been appended for already, and its walk
+                // rang.
+                let held = self.list.tail.advance(1);
+                if head != self.list.tail.advance(2) {
+                    // Nothing held: the held descriptor was appended for the
+                    // unit at LAST, so a unit from `start` ending at the
+                    // tail is longer than the walker's list. The walker
+                    // wrote what no link gave it.
+                    self.anomaly = Some(Anomaly::Length {
+                        word: self.port.control(last),
+                    });
+                    return None;
+                }
+                self.port.link(self.list.tail, held);
+                self.list.tail = held;
+                self.appended = self.appended.saturating_add(1);
             }
-            self.rung = self.rearmed;
+            self.rung = self.appended;
             match self.port.ring_until_left() {
                 LeftRaw::Moved(raw) => {
                     self.cursor = Cursor::placed(raw);
@@ -573,6 +603,17 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                 }
             }
         }
+        self.offer(head, last, count)
+    }
+
+    /// The unit from `head` to `last`, of `count` descriptors, offered by its
+    /// last word's length.
+    fn offer(
+        &mut self,
+        head: Index<N>,
+        last: Index<N>,
+        count: usize,
+    ) -> Option<Offered<'_, 'w, N, P>> {
         let Word::Done { length } = self.port.word(last) else {
             return None;
         };
@@ -653,10 +694,10 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
 
     /// The doorbells of [`Walk::close`], before the list keeps their answer.
     fn ring_for_rearmed(&mut self) -> Rung {
-        if self.rearmed == self.rung {
+        if self.appended == self.rung {
             return Rung::Accepted;
         }
-        self.rung = self.rearmed;
+        self.rung = self.appended;
         match self.port.ring() {
             Rung::Pending => Rung::Pending,
             Rung::Accepted => {
@@ -670,13 +711,35 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
         }
     }
 
-    /// Link the re-armed `unit` behind the tail: the old tail's link names
-    /// its first descriptor, and its last is the tail.
+    /// The consumed `unit` (`first..last`, re-armed in place) given back to
+    /// the walker's list: everything from `tail + 1` to `last − 1` linked
+    /// behind the tail in ring order, the held descriptor first when there
+    /// is one; `last` is then held. The tail's link is written last: it
+    /// publishes what lies behind it.
     fn linked(&mut self, unit: Completed<N>) {
-        self.port.link(self.list.tail, unit.first);
-        self.list.tail = unit.last;
+        let tail = self.list.tail;
+        let held = tail.advance(1);
+        let holding = self.list.start == tail.advance(2);
+        let appended = match (holding, unit.count) {
+            (true, 1) => {
+                self.port.link(tail, held);
+                1
+            }
+            (true, count) => {
+                self.port.link(held, unit.first);
+                self.port.link(tail, held);
+                count
+            }
+            (false, 1) => 0,
+            (false, count) => {
+                self.port.link(tail, unit.first);
+                count.saturating_sub(1)
+            }
+        };
+        self.list.tail = unit.last.previous();
         self.list.start = unit.last.advance(1);
         self.rearmed = self.rearmed.saturating_add(unit.count);
+        self.appended = self.appended.saturating_add(appended);
     }
 }
 
