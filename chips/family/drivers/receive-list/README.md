@@ -17,8 +17,11 @@ HAL's atoms, and nothing about what is done with a frame:
 
 A single unit's exchange for a spare is a value: `SingleUnit::exchange`
 answers, changing nothing, with the proof the HAL's rebind atom takes
-(`Exchangeable`) or with what blocks it (`RebindBlocked`). A copy or a join
-into a place too short is refused with the unit back (`CopyRefused`).
+(`Exchangeable`) or with what blocks it (`RebindBlocked`). A chain's join is
+one too: `ChainUnit::fit::<L>` answers with the proof whose join into a place
+of `L` bytes cannot refuse, or with what refuses (`CopyRefused`), the unit
+back. The order's walk implements the walk of `oer-portable-receive-keeper`,
+which decides what is done with each unit.
 
 The state between services is two positions (`ReceiveList`), held by the
 ring in its place. The crate is sans-IO: no `unsafe`, no panic path. Its

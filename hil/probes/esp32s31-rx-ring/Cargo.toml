@@ -32,6 +32,7 @@ oer-chips-esp32s31-hal = { path = "../../../chips/esp32s31/hal" }
 oer-chips-esp32s31-pac = { path = "../../../chips/esp32s31/pac" }
 oer-portable-mmio = { path = "../../../portable/mmio" }
 oer-chips-esp32s31-radio-phy = { path = "../../../chips/esp32s31/radio/phy" }
+oer-portable-receive-keeper = { workspace = true }
 oer-chips-family-drivers-receive-list = { path = "../../../chips/family/drivers/receive-list" }
 oer-portable-cooperate = { path = "../../../portable/cooperate" }
 oer-protocols-ieee80211-contracts-port = { path = "../../../protocols/ieee80211/contracts/port" }

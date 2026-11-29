@@ -256,15 +256,6 @@ impl<const N: usize> Port<N> for Model<N> {
         out
     }
 
-    fn copy_single(&self, unit: &Completed<N>, frame: usize, into: &mut [u8]) -> usize {
-        let serial = self.descriptors[unit.first().get()]
-            .buffer
-            .frame
-            .map_or(0, |frame| frame.serial);
-        into[..frame].fill(serial as u8);
-        frame
-    }
-
     fn copy_chain(&self, unit: &Completed<N>, last: usize, into: &mut [u8]) -> usize {
         let bytes = self.chain_len(unit.count(), last);
         let serial = self.descriptors[unit.first().get()]

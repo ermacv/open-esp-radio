@@ -120,6 +120,7 @@ members = [
     "chips/family/radio/coex",
     "chips/family/drivers/efuse",
     "chips/family/drivers/receive-list",
+    "portable/receive-keeper",
     "chips/family/drivers/usb-serial-jtag",
     "chips/family/drivers/system-timer",
     "chips/family/drivers/watchdog",
@@ -284,6 +285,7 @@ default-members = [
     "chips/family/radio/coex",
     "chips/family/drivers/efuse",
     "chips/family/drivers/receive-list",
+    "portable/receive-keeper",
     "chips/family/drivers/usb-serial-jtag",
     "chips/family/drivers/system-timer",
     "chips/family/drivers/watchdog",
@@ -327,6 +329,7 @@ publish = false
 static_cell = "2.1.1"
 oer-chips-family-platform-layout = { path = "chips/family/platform/layout" }
 oer-chips-family-drivers-receive-list = { path = "chips/family/drivers/receive-list" }
+oer-portable-receive-keeper = { path = "portable/receive-keeper" }
 oer-chips-family-drivers-usb-serial-jtag = { path = "chips/family/drivers/usb-serial-jtag" }
 oer-chips-esp32s31-platform-layout = { path = "chips/esp32s31/platform/layout" }
 # The HIL agent images' shared dependencies.

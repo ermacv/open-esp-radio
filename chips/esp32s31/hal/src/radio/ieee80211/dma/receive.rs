@@ -683,20 +683,6 @@ where
         self.arena.reclaim(released)
     }
 
-    fn copy_single(&self, unit: &Completed<N>, frame: Span<B>, into: &mut [u8]) -> usize {
-        let Some((lents, _)) = self.run(unit) else {
-            return 0;
-        };
-        Frame {
-            arena: &self.arena,
-            lents: (lents, &[]),
-            first: frame,
-            last: None,
-            count: 1,
-        }
-        .copy_to(into)
-    }
-
     fn copy_chain(&self, unit: &Completed<N>, last: LastBytes<B>, into: &mut [u8]) -> usize {
         let Some(lents) = self.run(unit) else {
             return 0;

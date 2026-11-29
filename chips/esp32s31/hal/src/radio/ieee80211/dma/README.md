@@ -61,10 +61,11 @@ its state (`ReceiveList`: the oldest descriptor not consumed and the tail) and
 lends it with its atoms for one service (`service(clock).walk()`). The walk
 reads the cursor once and offers the completed units up to that `LAST`, in
 the ring's order; a single unit answers whether it may be exchanged for a
-spare (`exchange`, the proof the rebind atom takes, or what blocks it), or is
-copied into a place (`copy`, refused with the unit back when the place is
-short), a chain is joined (`join`), a unit is discarded (`discard`), or let
-go and stays, ending the walk. The walker writes the tail too, with frames
+spare (`exchange`, the proof the rebind atom takes, or what blocks it); a
+chain answers whether it fits a place of `L` bytes (`fit`, whose `join`
+cannot refuse, or what refuses), or is discarded (`discard`); a unit let go
+stays, ending the walk. The order's walk is the walk the keeper
+(`oer-portable-receive-keeper`) serves. The walker writes the tail too, with frames
 nobody acknowledges (`HW_RX_UNACKNOWLEDGED_TAIL_WRITTEN_20261127`), and then
 stands at LAST with NEXT zero; LAST's unit is given only after a cursor read
 of the service showed NEXT off zero (`HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`).

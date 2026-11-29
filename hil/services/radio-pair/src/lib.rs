@@ -683,8 +683,8 @@ pub enum Expecting {
     Refused(Refusal),
 }
 
-/// Serve the ring for `millis`: every single lent for a spare (copied in
-/// place when none is held), every chain copied in place, each checked;
+/// Serve the ring for `millis` through the keeper: every single rebound for
+/// a spare, every chain joined into a long place, each checked;
 /// with `chains`, each chain's descriptors and continuation words
 /// recorded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
