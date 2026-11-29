@@ -92,6 +92,15 @@ task only through a handler above it, which pends it: a timer a task one
 day needs is a `Hardware` entry that pends it, which is why a task's part
 never has a source.
 
+A level task's entry of the `Task` form names its host for its part's place
+(`TaskPart => Host, …, Task`, class `LevelTask`): it has no cell, its vector
+enters the host (`TaskHost`), and `Router::bind_task_line` binds its line
+hardware-vectored, positive-edge, its pending byte cleared and the line left
+disabled, and gives the line's enable and pending bytes (`TaskLineBytes`) with
+the proof of the bind (`TaskBound`). The router writes a line only in its
+install, before any router exists, and in a bind, which consumes the entry's
+token, so after the bind the line's bytes are written by their holder alone.
+
 A wake from the same hart is the CLIC's pend of the woken line.
 `Here<'_, E>`, zero-sized, neither `Send` nor `Sync` and bounded by the
 call, witnesses that the code runs as entry `E`'s handler on `E`'s hart:

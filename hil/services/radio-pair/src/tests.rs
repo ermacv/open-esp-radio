@@ -214,6 +214,22 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         ("tracked", encoded_length(&tracked)),
         ("brought up", encoded_length(&up)),
         (
+            "level waited",
+            encoded_length(&LevelWaited::Waited {
+                waits: core::iter::repeat_n(
+                    WaitSample {
+                        systimer_micros: u32::MAX,
+                        cycles: u32::MAX,
+                        alarm_to_poll_cycles: u32::MAX,
+                        alarms: u32::MAX,
+                    },
+                    LEVEL_WAITS,
+                )
+                .collect(),
+                cycles_per_micro: u32::MAX,
+            }),
+        ),
+        (
             "taken down",
             encoded_length(&TakenDown::Down {
                 record: Some(TakeDownRecord {
@@ -261,6 +277,11 @@ fn every_request_fits_the_images_payload_bound() {
             kind: TurnKind::CloseAndWake,
         }),
         encoded_length(&HandOver),
+        encoded_length(&LevelWait {
+            micros: u32::MAX,
+            count: u8::MAX,
+            withdraw: Withdraw::Dropped,
+        }),
         encoded_length(&TakeDown {
             kind: TakeDownKind::LetGoRegistration { polls: u32::MAX },
         }),
@@ -289,5 +310,5 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // receiver eight and seven (the hand-over's, the take-down's and the
     // warm reset's among them; the power words answer with the page).
     assert_eq!(sender.len(), 9 + 8);
-    assert_eq!(receiver.len(), 9 + 15);
+    assert_eq!(receiver.len(), 9 + 17);
 }

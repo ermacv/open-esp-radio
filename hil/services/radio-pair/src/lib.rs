@@ -70,6 +70,58 @@ oer_protocols_hil_protocol::messages! {
     topic TakenDown = "radio-pair/taken-down";
     endpoint WarmReset = "radio-pair/warm-reset" => Resetting;
     topic Resetting = "radio-pair/resetting";
+    endpoint LevelWait = "radio-pair/level-wait" => LevelWaited;
+    topic LevelWaited = "radio-pair/level-waited";
+}
+
+/// The most waits one [`LevelWait`] answers.
+pub const LEVEL_WAITS: usize = 8;
+
+/// `count` waits of `micros` each on the radio level's timer, before the
+/// bring-up: what a wait through its alarm's pend takes, read on both of
+/// the hart's clocks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct LevelWait {
+    pub micros: u32,
+    pub count: u8,
+    pub withdraw: Withdraw,
+}
+
+/// What each wait does beside its own deadline: the control of the timer's
+/// one deadline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Withdraw {
+    /// The wait alone.
+    Alone,
+    /// A wait of half the time asked first and kept: two alarms.
+    Kept,
+    /// A wait of half the time asked in one entry and let go in the next,
+    /// before its deadline: one alarm, the deadline asked last.
+    Dropped,
+}
+
+/// One wait of a [`LevelWait`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct WaitSample {
+    /// The wait on the system timer's clock, in microseconds.
+    pub systimer_micros: u32,
+    /// The wait on the hart's cycle counter, in cycles.
+    pub cycles: u32,
+    /// From the alarm's handler to the task's first statement after the
+    /// wait, in cycles.
+    pub alarm_to_poll_cycles: u32,
+    /// The alarm's handler's entries over the wait.
+    pub alarms: u32,
+}
+
+/// The answer to [`LevelWait`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum LevelWaited {
+    Waited {
+        waits: heapless::Vec<WaitSample, LEVEL_WAITS>,
+        cycles_per_micro: u32,
+    },
+    Refused(Refusal),
 }
 
 /// A page of the power and clock words the receiver kept at `which`.
@@ -949,6 +1001,7 @@ oer_protocols_hil_agent::service! {
         PowerWords(PowerWords) => command power_words,
         TakeDown(TakeDown) => command take_down,
         WarmReset(WarmReset) => command warm_reset,
+        LevelWait(LevelWait) => command level_wait,
     }
 }
 

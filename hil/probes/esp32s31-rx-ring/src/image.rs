@@ -170,11 +170,21 @@ impl LevelAlarm for RadioAlarmProgram {
     }
 }
 
+/// The alarm handler's entries and the cycle counter at the last: the
+/// probe's own record for the case of a wait through a pend.
+static ALARMS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static ALARMED_AT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 /// TIMG0 T0's handler: its alarm acknowledged, the radio task pended.
 pub fn radio_alarm(
     alarm: &mut Timg0AlarmInterrupt,
     here: oer_chips_family_platform_interrupt_table::Here<'_, RadioAlarm>,
 ) {
+    ALARMED_AT.store(
+        oer_portable_riscv::cycle32(),
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    ALARMS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     if alarm.acknowledge().pending {
         oer_chips_family_platform_executor::level::pend_from_handler::<RadioLevel, RadioAlarm>(
             &here,
@@ -919,6 +929,82 @@ impl<P: Port<RING>, const L: usize> keeper::Fit<L> for RecordingFit<'_, '_, P, L
     }
 }
 
+/// `request`'s waits on the radio level's timer, each read on the system
+/// timer's clock and the hart's cycle counter, with the alarm handler's
+/// entries over it and its last entry's cycle stamp.
+async fn level_wait(
+    timer: &CooperativeTimer<'_>,
+    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+    request: service::LevelWait,
+) -> service::LevelWaited {
+    use core::sync::atomic::Ordering::Relaxed;
+    let cycles_per_micro = oer_portable_settle::SettleLimit::new(Duration::from_micros(1))
+        .map_or(1, |micro| cycles.cycles(micro));
+    let micros = u64::from(request.micros);
+    let mut waits = heapless::Vec::new();
+    for _ in 0..usize::from(request.count).min(service::LEVEL_WAITS) {
+        let alarms = ALARMS.load(Relaxed);
+        let began = timer.now();
+        let began_cycles = cycles.sample();
+        let Some(full) = began.checked_add(Duration::from_micros(micros)) else {
+            break;
+        };
+        let Some(half) = began.checked_add(Duration::from_micros(micros / 2)) else {
+            break;
+        };
+        match request.withdraw {
+            service::Withdraw::Alone => timer.wait_until(full).await,
+            service::Withdraw::Kept => {
+                let (mut first, mut last) = (
+                    core::pin::pin!(timer.wait_until(half)),
+                    core::pin::pin!(timer.wait_until(full)),
+                );
+                core::future::poll_fn(|cx| {
+                    let first = first.as_mut().poll(cx);
+                    match (first, last.as_mut().poll(cx)) {
+                        (core::task::Poll::Ready(()), core::task::Poll::Ready(())) => {
+                            core::task::Poll::Ready(())
+                        }
+                        _ => core::task::Poll::Pending,
+                    }
+                })
+                .await;
+            }
+            service::Withdraw::Dropped => {
+                {
+                    let mut first = core::pin::pin!(timer.wait_until(half));
+                    // Asked in this entry; the next entry lets it go.
+                    let mut asked = false;
+                    core::future::poll_fn(|cx| {
+                        if asked {
+                            return core::task::Poll::Ready(());
+                        }
+                        asked = true;
+                        let _ = first.as_mut().poll(cx);
+                        cx.waker().wake_by_ref();
+                        core::task::Poll::Pending
+                    })
+                    .await;
+                }
+                timer.wait_until(full).await;
+            }
+        }
+        let ended_cycles = cycles.sample();
+        let ended = timer.now();
+        let _ = waits.push(service::WaitSample {
+            systimer_micros: u32::try_from(ended.saturating_duration_since(began).as_micros())
+                .unwrap_or(u32::MAX),
+            cycles: ended_cycles.wrapping_sub(began_cycles),
+            alarm_to_poll_cycles: ended_cycles.wrapping_sub(ALARMED_AT.load(Relaxed)),
+            alarms: ALARMS.load(Relaxed).wrapping_sub(alarms),
+        });
+    }
+    service::LevelWaited::Waited {
+        waits,
+        cycles_per_micro,
+    }
+}
+
 /// Wait `micros` on the radio level's timer.
 async fn wait_micros(timer: &impl Timer, micros: u64) {
     if let Some(at) = timer.now().checked_add(Duration::from_micros(micros)) {
@@ -969,6 +1055,13 @@ pub(crate) enum Answer {
     HandedOver(service::HandedOver),
     TakenDown(service::TakenDown),
     Resetting(service::Resetting),
+    LevelWaited(service::LevelWaited),
+}
+
+impl From<service::LevelWaited> for Answer {
+    fn from(answer: service::LevelWaited) -> Self {
+        Self::LevelWaited(answer)
+    }
 }
 
 impl From<service::Resetting> for Answer {
@@ -1073,6 +1166,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::HandedOver(answer) => frame.write(answer),
             Self::TakenDown(answer) => frame.write(answer),
             Self::Resetting(answer) => frame.write(answer),
+            Self::LevelWaited(answer) => frame.write(answer),
         }
     }
 }
@@ -1525,6 +1619,7 @@ fn refuse(identity: Reply<'_>, request: ReceiverCommand, refusal: Refusal) {
         ReceiverCommand::HandOver(_) => answer(identity, service::HandedOver::Refused(refusal)),
         ReceiverCommand::TakeDown(_) => answer(identity, service::TakenDown::Refused(refusal)),
         ReceiverCommand::WarmReset(_) => answer(identity, service::Resetting::Refused(refusal)),
+        ReceiverCommand::LevelWait(_) => answer(identity, service::LevelWaited::Refused(refusal)),
         ReceiverCommand::PowerWords(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
@@ -1729,6 +1824,9 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         let (request, id) = inbox.next().await;
         match request {
             ReceiverCommand::BringUp(_) => break id,
+            ReceiverCommand::LevelWait(request) => {
+                answer(id, level_wait(timer, cycles, request).await);
+            }
             ReceiverCommand::PowerWords(request) => match (taken_down, request.which) {
                 (Some(words), service::PowerPoint::TakenDown) => {
                     answer(id, pair::page(words, request.page));
@@ -1865,6 +1963,9 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         // Taken: the command is this task's.
         let taken = cycles.sample();
         match request {
+            ReceiverCommand::LevelWait(_) => {
+                answer(id, service::LevelWaited::Refused(Refusal::AlreadyUp));
+            }
             ReceiverCommand::HandOver(_) => {
                 // A command that does no work: its answer is the two marks.
                 let answering = cycles.sample();
@@ -2371,7 +2472,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::HandOver(_)
                     | ReceiverCommand::PowerWords(_)
                     | ReceiverCommand::TakeDown(_)
-                    | ReceiverCommand::WarmReset(_) => {}
+                    | ReceiverCommand::WarmReset(_)
+                    | ReceiverCommand::LevelWait(_) => {}
                 }
             }
         }

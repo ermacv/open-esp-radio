@@ -63,6 +63,33 @@ which exports the Embassy time driver's `_embassy_time_now` and
 (`ThreadContext<SWI>`, `InterruptContext<SWI>`) name no binding, since an
 image links one.
 
+## A level's task
+
+`level` holds a level's one task: an `async fn` declared with its entry by
+`level_task!`, whose host is the vector of a `Task` entry of the image's
+table (`TaskPart => Host, …, Task`). Its place (`portable/memory`'s
+`LevelPlace`) is one static: the stage (start, running, ended with its
+output), the storage of the future, the slot of the line's bytes and the
+one-slot hand-over of the end.
+
+- `bind` takes the entry's token: the router binds the line disabled and
+  gives its enable and pending bytes, which go to the slot once.
+- `TaskLine::start` writes the start and enables and pends the line.
+- The entry makes the future in place at its first poll and polls it under
+  its poll boundary (`poll_level`) with the level waker: the binding's one
+  vtable, whose level kind takes a word at or above `0x400` for a slot's
+  address and pends its line.
+- At the future's end the entry drops it in place, keeps the output and
+  sends the end; `Running::ended` gives `Ended`, the proof only the entry
+  makes, and `Running::retire` disables the line, clears its pending byte
+  and gives back the output with the `TaskLine`.
+- The task's timer (`LevelTimer`) writes nothing to the hardware: a wait
+  records the earliest deadline, and `drive`, which holds the alarm
+  (`LevelAlarm`), arms it after each poll that ends pending and disarms it at
+  the end. A wait is polled again on every entry, as the whole future is.
+- A hand-over's end the task waits on is notified by its `Pend`
+  (`LevelNotify`), which stores no waker.
+
 ## Radio interrupt levels
 
 [`executor`](src/lib.rs) (`oer-chips-family-platform-executor`) places

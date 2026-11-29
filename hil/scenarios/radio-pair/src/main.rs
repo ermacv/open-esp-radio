@@ -44,10 +44,15 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 10] = [
+const CASES: [Case; 11] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
+    },
+    // Before the bring-up: the radio level's timer alone.
+    Case {
+        name: "level-wait",
+        run: level_wait::level_wait,
     },
     Case {
         name: "bring-up",
@@ -106,7 +111,7 @@ const SMALL_RING: [Case; 3] = [
 ];
 
 /// One step that answers at once.
-const STEP: Duration = Duration::from_secs(5);
+pub(crate) const STEP: Duration = Duration::from_secs(5);
 /// The bring-up: the PHY's registration and calibration, the MAC's cold
 /// start, the channel.
 const BRING_UP: Duration = Duration::from_secs(30);
@@ -234,6 +239,7 @@ static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
 mod first_frame;
+mod level_wait;
 mod ring_full;
 mod take_down;
 mod whole_list;
