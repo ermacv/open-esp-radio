@@ -91,6 +91,15 @@ impl<'a> Dut<'a> {
     }
 }
 
+/// Why a console's reopening did not continue on the running boot.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Reopening {
+    /// Another boot (or another image) answered: the device restarted.
+    Restarted(String),
+    /// No console answered within the bound.
+    NoConsole(String),
+}
+
 /// What a case's context needs of the device under test.
 pub(crate) trait Device {
     /// The link, while the device answers on one.
@@ -103,7 +112,7 @@ pub(crate) trait Device {
     /// Return the boot that was running, answering on a console the device
     /// opened again without a restart (its USB enumerated anew), and the
     /// reopenings that found no console before it.
-    fn reopen_console(&mut self) -> Result<(Boot, usize), String>;
+    fn reopen_console(&mut self) -> Result<(Boot, usize), Reopening>;
     /// Run `request` on the lab router under the run's lease.
     fn router(
         &self,
@@ -141,26 +150,26 @@ impl Device for Dut<'_> {
         self.take(link, answered, previous, what)
     }
 
-    fn reopen_console(&mut self) -> Result<(Boot, usize), String> {
+    fn reopen_console(&mut self) -> Result<(Boot, usize), Reopening> {
         let previous = self.last_boot();
         self.seen = previous;
         self.link = None;
         let what = "the console's reopening";
-        let (link, answered, reopenings) = self.reopen(what)?;
+        let (link, answered, reopenings) = self.reopen(what).map_err(Reopening::NoConsole)?;
         self.seen = link.running_boot_id().or(previous);
-        let boot = answered.map_err(|error| format!("after {what}: {error}"))?;
-        if previous.is_some_and(|previous| previous != boot.boot_id) {
-            return Err(format!(
-                "after {what} boot {:016x} answered, not the running {:016x}: the device restarted",
-                boot.boot_id,
-                previous.unwrap_or_default()
-            ));
+        let boot =
+            answered.map_err(|error| Reopening::NoConsole(format!("after {what}: {error}")))?;
+        if let Some(previous) = previous.filter(|previous| *previous != boot.boot_id) {
+            return Err(Reopening::Restarted(format!(
+                "after {what} boot {:016x} answered, not the running {previous:016x}",
+                boot.boot_id
+            )));
         }
         if boot.hello.image_crc32 != self.image_crc32 {
-            return Err(format!(
+            return Err(Reopening::Restarted(format!(
                 "after {what} the board runs image {:08x}, not the built {:08x}",
                 boot.hello.image_crc32, self.image_crc32
-            ));
+            )));
         }
         self.link = Some(link);
         Ok((boot, reopenings))

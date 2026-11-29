@@ -199,15 +199,14 @@ fn a_reopened_console_on_another_boot_is_refused_as_a_restart() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
+    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
         .with_hello(HELLO)
         .with_reopens(5, std::time::Duration::ZERO);
     board.boots.set(101);
     let refused = dut.reopen_console();
     assert!(
-        refused
-            .as_ref()
-            .is_err_and(|reason| reason.contains("the device restarted")),
+        matches!(refused, Err(super::Reopening::Restarted(_))),
         "{refused:?}"
     );
 }
@@ -225,9 +224,7 @@ fn a_console_that_does_not_come_back_is_refused_at_the_bound() {
     board.absent.set(5);
     let refused = dut.reopen_console();
     assert!(
-        refused
-            .as_ref()
-            .is_err_and(|reason| reason.contains("within 3 reopenings")),
+        matches!(&refused, Err(super::Reopening::NoConsole(reason)) if reason.contains("within 3 reopenings")),
         "{refused:?}"
     );
     assert!(dut.link().is_none());

@@ -541,12 +541,11 @@ impl<'a> DeviceCx<'a> {
     /// boot answering fails the case: the device restarted. A console that
     /// does not answer leaves it incomplete.
     pub fn reopen_console(&mut self) -> Result<usize, Failure> {
-        let (boot, reopenings) = self.dut.reopen_console().map_err(|reason| {
-            if reason.contains("the device restarted") {
-                Failure::Fail(reason)
-            } else {
-                Failure::Incomplete(reason)
+        let (boot, reopenings) = self.dut.reopen_console().map_err(|refusal| match refusal {
+            dut::Reopening::Restarted(reason) => {
+                Failure::Fail(format!("the device restarted: {reason}"))
             }
+            dut::Reopening::NoConsole(reason) => Failure::Incomplete(reason),
         })?;
         self.boot = boot;
         self.unconfirmed = None;
