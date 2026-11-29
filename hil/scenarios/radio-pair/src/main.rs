@@ -90,7 +90,7 @@ const CASES: [Case; 10] = [
 ];
 
 /// The cases for the receiver built with `small-ring`: its ring of six.
-const SMALL_RING: [Case; 3] = [
+const SMALL_RING: [Case; 4] = [
     Case {
         name: "whole-list",
         run: whole_list::whole_list,
@@ -102,6 +102,10 @@ const SMALL_RING: [Case; 3] = [
     Case {
         name: "whole-list-through",
         run: whole_list::whole_list_through,
+    },
+    Case {
+        name: "whole-list-diagnosis",
+        run: whole_list::whole_list_diagnosis,
     },
 ];
 

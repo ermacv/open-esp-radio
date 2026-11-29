@@ -34,7 +34,7 @@ use oer_chips_esp32s31_hal::{
     radio::ieee80211::{
         client::{WifiClocked, WifiClocksOn},
         dma::{
-            receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
+            receive::{Reload, RxDescriptors, RxRing, RxRingParts, RxTable},
             space::ChipDma,
         },
         init::MacColdStartConfig,
@@ -633,6 +633,29 @@ async fn window(
     Ok(counts)
 }
 
+/// The ring read raw, for the diagnosis.
+fn observation(
+    ring: &mut oer_portable_memory::Occupied<'static, Ring>,
+    floor_of: usize,
+) -> service::Observation {
+    let raw = ring.observe_raw(floor_of);
+    let controls = ring.descriptor_controls();
+    service::Observation {
+        last: raw.last,
+        next: raw.next,
+        reload_pending: raw.reload_pending,
+        base: raw.base,
+        start: u8::try_from(raw.start).unwrap_or(u8::MAX),
+        tail: u8::try_from(raw.tail).unwrap_or(u8::MAX),
+        words: controls.iter().map(|word| word.bits()).collect(),
+        completed: u8::try_from(controls.iter().filter(|word| word.rx_done()).count())
+            .unwrap_or(u8::MAX),
+        links: raw.links.iter().copied().collect(),
+        floor_of: u8::try_from(floor_of).unwrap_or(u8::MAX),
+        floor: raw.floor.iter().copied().collect(),
+    }
+}
+
 /// A frame's check, counted.
 fn tally(seen: Seen, counts: &mut Counts) {
     match seen {
@@ -871,6 +894,20 @@ pub(crate) enum Answer {
     HandedOver(service::HandedOver),
     TakenDown(service::TakenDown),
     Resetting(service::Resetting),
+    Looked(service::Looked),
+    Acted(service::Acted),
+}
+
+impl From<service::Looked> for Answer {
+    fn from(answer: service::Looked) -> Self {
+        Self::Looked(answer)
+    }
+}
+
+impl From<service::Acted> for Answer {
+    fn from(answer: service::Acted) -> Self {
+        Self::Acted(answer)
+    }
 }
 
 impl From<service::Resetting> for Answer {
@@ -975,6 +1012,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::HandedOver(answer) => frame.write(answer),
             Self::TakenDown(answer) => frame.write(answer),
             Self::Resetting(answer) => frame.write(answer),
+            Self::Looked(answer) => frame.write(answer),
+            Self::Acted(answer) => frame.write(answer),
         }
     }
 }
@@ -1430,6 +1469,8 @@ fn refuse(identity: Reply<'_>, request: ReceiverCommand, refusal: Refusal) {
         ReceiverCommand::PowerWords(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
+        ReceiverCommand::Look(_) => answer(identity, service::Looked::Refused(refusal)),
+        ReceiverCommand::Act(_) => answer(identity, service::Acted::Refused(refusal)),
     }
 }
 
@@ -2264,6 +2305,26 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         answer(
                             id,
                             service::Stood::Standing(pair::standing_of(ring.standing())),
+                        );
+                    }
+                    ReceiverCommand::Look(request) => {
+                        answer(
+                            id,
+                            service::Looked::Looked(observation(
+                                ring,
+                                usize::from(request.floor_of),
+                            )),
+                        );
+                    }
+                    ReceiverCommand::Act(request) => {
+                        let service::Acting::Ring = request.act;
+                        let reload = ring.ring_by_probe(&cycles);
+                        answer(
+                            id,
+                            service::Acted::Rung {
+                                reload_pending: reload == Reload::Pending,
+                                after: observation(ring, usize::from(request.floor_of)),
+                            },
                         );
                     }
                     // Answered above.

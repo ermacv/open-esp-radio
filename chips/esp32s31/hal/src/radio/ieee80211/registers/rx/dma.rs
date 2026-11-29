@@ -67,6 +67,11 @@ impl<M: MacPlacement> WifiRxDmaRegisters<M> {
         });
     }
 
+    /// `RX_DESCRIPTOR_BASE` read back: the diagnostic branch's observation.
+    pub fn mac_rx_descriptor_base(&self) -> u32 {
+        self.dma.read_rx_descriptor_base().address()
+    }
+
     pub fn mac_rx_last_descriptor_low(&self) -> u32 {
         self.dma.read_rx_last_descriptor().address_low().get()
     }

@@ -121,6 +121,9 @@ impl Walker for ModelWalker {
             links.next = links.index(head.address().get());
         }
     }
+    fn base(&mut self) -> u32 {
+        self.base.unwrap_or(0)
+    }
     fn enable(&mut self) {
         self.enabled = true;
         if let (Some(links), Some(base)) = (&mut self.links, self.base) {

@@ -70,6 +70,10 @@ oer_protocols_hil_protocol::messages! {
     topic TakenDown = "radio-pair/taken-down";
     endpoint WarmReset = "radio-pair/warm-reset" => Resetting;
     topic Resetting = "radio-pair/resetting";
+    endpoint Look = "radio-pair/look" => Looked;
+    topic Looked = "radio-pair/looked";
+    endpoint Act = "radio-pair/act" => Acted;
+    topic Acted = "radio-pair/acted";
 }
 
 /// A page of the power and clock words the receiver kept at `which`.
@@ -949,7 +953,72 @@ oer_protocols_hil_agent::service! {
         PowerWords(PowerWords) => command power_words,
         TakeDown(TakeDown) => command take_down,
         WarmReset(WarmReset) => command warm_reset,
+        Look(Look) => command look,
+        Act(Act) => command act,
     }
+}
+
+/// The ring as the receiver reads it, before any write (`tasks/497`): the
+/// cursor's two words raw, the doorbell's state, every descriptor's word 0
+/// whole and its link, the order's start and tail, and the first 64 bytes of
+/// the descriptor [`Look::floor_of`] names, and the first 32 above its floor.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Observation {
+    pub last: u32,
+    pub next: u32,
+    pub reload_pending: bool,
+    /// `RX_DESCRIPTOR_BASE` read back.
+    pub base: u32,
+    pub start: u8,
+    pub tail: u8,
+    pub words: heapless::Vec<u32, OBSERVED>,
+    /// The descriptors whose word 0 shows `RX_DONE`, by the layout's
+    /// accessor.
+    pub completed: u8,
+    pub links: heapless::Vec<u32, OBSERVED>,
+    pub floor_of: u8,
+    pub floor: heapless::Vec<u8, 96>,
+}
+
+/// The descriptors an [`Observation`] reads at most.
+pub const OBSERVED: usize = 16;
+
+/// Read the ring; the first 64 bytes of descriptor `floor_of`'s buffer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Look {
+    pub floor_of: u8,
+}
+
+/// The answer to [`Look`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Looked {
+    Looked(Observation),
+    Refused(Refusal),
+}
+
+/// One act on the ring, then the ring read again (its first descriptor's
+/// floor, `floor_of`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Act {
+    pub act: Acting,
+    pub floor_of: u8,
+}
+
+/// What [`Act`] does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Acting {
+    /// The doorbell rung within its settle, and nothing else written.
+    Ring,
+}
+
+/// The answer to [`Act`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Acted {
+    Rung {
+        reload_pending: bool,
+        after: Observation,
+    },
+    Refused(Refusal),
 }
 
 /// The largest request payload either image takes.

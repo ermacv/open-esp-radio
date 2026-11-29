@@ -84,6 +84,9 @@ pub trait Walker: sealed::Sealed {
     fn configure_window(&mut self);
     /// Publish `RX_DESCRIPTOR_BASE`.
     fn write_base(&mut self, head: DmaRef<WifiRxDmaDescriptor>);
+    /// `RX_DESCRIPTOR_BASE` read back: an observation of the diagnostic
+    /// branch alone.
+    fn base(&mut self) -> u32;
     /// Start the walker.
     fn enable(&mut self);
     /// Clear the walker's enable: its edge.
@@ -125,6 +128,9 @@ impl<M: MacPlacement> Walker for WifiRxDmaRegisters<M> {
 
     fn write_base(&mut self, head: DmaRef<WifiRxDmaDescriptor>) {
         self.write_mac_rx_descriptor_base(head);
+    }
+    fn base(&mut self) -> u32 {
+        self.mac_rx_descriptor_base()
     }
 
     fn enable(&mut self) {
@@ -174,6 +180,19 @@ pub struct Standing {
     pub tail_done: bool,
     /// The cursor read the same before and after the tail's word.
     pub unchanged: bool,
+}
+
+/// The ring read raw ([`RxRing::observe_raw`]).
+#[derive(Clone, Copy, Debug)]
+pub struct RawObservation<const N: usize> {
+    pub last: u32,
+    pub next: u32,
+    pub reload_pending: bool,
+    pub base: u32,
+    pub start: usize,
+    pub tail: usize,
+    pub links: [u32; N],
+    pub floor: [u8; 96],
 }
 
 /// The doorbell's state: still pending, or accepted by the walker.
@@ -483,6 +502,65 @@ where
             .ring
             .each_ref()
             .map(RxDescriptor::word0)
+    }
+
+    /// The ring read raw, for the diagnosis of a republication (this branch
+    /// is not merged): the cursor's two words, the doorbell's state, BASE read
+    /// back, every descriptor's link, the order's start and tail, and the
+    /// first 96 bytes of descriptor `floor_of`'s buffer.
+    pub fn observe_raw(&mut self, floor_of: usize) -> RawObservation<N> {
+        let (last, next) = self.walker.cursor();
+        let reload_pending = self.walker.reload() == Reload::Pending;
+        let base = self.walker.base();
+        let ring = &self.table.descriptors.ring;
+        RawObservation {
+            last,
+            next,
+            reload_pending,
+            base,
+            start: self.list.start().get(),
+            tail: self.list.tail().get(),
+            links: ring.each_ref().map(RxDescriptor::next_address),
+            floor: self.floor_bytes(floor_of),
+        }
+    }
+
+    /// The first 96 bytes of descriptor `at`'s buffer: the 64 below its
+    /// floor, then the first 32 above it.
+    fn floor_bytes(&self, at: usize) -> [u8; 96] {
+        let Some(lent) = self.slots.get(at) else {
+            return [0; 96];
+        };
+        #[allow(unsafe_code, reason = "the diagnostic branch's read of a lent buffer")]
+        // SAFETY: an observation of this branch only: a byte the walker writes
+        // meanwhile is seen as written or not, and nothing is decided by it.
+        let quiet = unsafe { Quiet::assume(lent, Span::FULL) };
+        self.arena.inspect(&quiet, |handle| {
+            let floor: [u8; 64] = self.arena.floor(handle).copy();
+            let mut head = [0_u8; 96];
+            for (to, from) in head
+                .iter_mut()
+                .zip(floor.iter().chain(self.arena.bytes(handle)))
+            {
+                *to = *from;
+            }
+            head
+        })
+    }
+
+    /// The doorbell rung within its settle, and nothing else written (this
+    /// branch only).
+    pub fn ring_by_probe<K: SettleCounter + ?Sized>(&mut self, counter: &K) -> Reload {
+        self.walker.fence();
+        self.walker.ring();
+        self.walker.fence();
+        let walker = &mut self.walker;
+        match settle(Settle::new(RELOAD_SETTLE, counter), || {
+            (walker.reload() == Reload::Accepted).then_some(())
+        }) {
+            Ok(()) => Reload::Accepted,
+            Err(Unsettled) => Reload::Pending,
+        }
     }
 
     /// One service of the ring: its order and its atoms, lent together

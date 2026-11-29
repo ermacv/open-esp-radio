@@ -198,6 +198,120 @@ pub(crate) fn whole_list_through(cx: &mut Cx<'_>) -> Result<(), Failure> {
     ways(cx, "whole-list-through", 10, Frames::Through)
 }
 
+/// The diagnosis of a republication that does not restart receive (this
+/// branch is not merged): lives of the ring, each after a fresh boot of the
+/// receiver, of turns each read raw after its windows; at a life's first
+/// turn whose frames are not acknowledged, the doorbell alone between reads.
+const LIVES: usize = 5;
+const TURNS: usize = 40;
+
+/// Whether a life of the ring has had a turn whose frames were not all
+/// acknowledged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Life {
+    Whole,
+    Failed,
+}
+
+fn look(cx: &mut Cx<'_>) -> Result<serde_json::Value, Failure> {
+    let looked: service::Looked = cx
+        .device(RECEIVER)?
+        .call(service::Look { floor_of: 0 }, crate::STEP)?;
+    Ok(serde_json::to_value(looked).unwrap_or_default())
+}
+
+/// Three addressed frames of 100 octets, each awaited alone: their ends, and
+/// how many were acknowledged.
+fn three(cx: &mut Cx<'_>) -> Result<(serde_json::Value, u16), Failure> {
+    let mut ends = Vec::new();
+    let mut acknowledged = 0_u16;
+    for _ in 0..AFTER {
+        let sent: service::SentOne = cx
+            .device(SENDER)?
+            .call(service::Single { length: LENGTH }, crate::STEP)?;
+        if let service::SentOne::Ended { status: 0 } = sent {
+            acknowledged = acknowledged.saturating_add(1);
+        }
+        ends.push(serde_json::to_value(sent).unwrap_or_default());
+    }
+    Ok((serde_json::Value::Array(ends), acknowledged))
+}
+
+/// One turn into `record`; whether its frames were all acknowledged.
+fn diagnosed(
+    cx: &mut Cx<'_>,
+    life: Life,
+    record: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<bool, Failure> {
+    let long = broadcast(cx)?;
+    record.insert(
+        "long".to_owned(),
+        serde_json::to_value(long).unwrap_or_default(),
+    );
+    let out = window(cx, WINDOW_MS)?;
+    record.insert(
+        "out".to_owned(),
+        serde_json::to_value(&out).unwrap_or_default(),
+    );
+    record.insert("look-out".to_owned(), look(cx)?);
+    let (ends, acknowledged) = three(cx)?;
+    record.insert("sent".to_owned(), ends);
+    let given = window(cx, WINDOW_MS)?;
+    record.insert(
+        "given".to_owned(),
+        serde_json::to_value(&given).unwrap_or_default(),
+    );
+    record.insert("look-given".to_owned(), look(cx)?);
+    let whole = acknowledged == AFTER;
+    if !whole && life == Life::Whole {
+        record.insert("failure-look".to_owned(), look(cx)?);
+        let rung: service::Acted = cx.device(RECEIVER)?.call(
+            service::Act {
+                act: service::Acting::Ring,
+                floor_of: 0,
+            },
+            crate::STEP,
+        )?;
+        record.insert(
+            "ring".to_owned(),
+            serde_json::to_value(&rung).unwrap_or_default(),
+        );
+        record.insert("ring-look".to_owned(), look(cx)?);
+        let (ends, _) = three(cx)?;
+        record.insert("ring-sent".to_owned(), ends);
+        record.insert("ring-sent-look".to_owned(), look(cx)?);
+    }
+    Ok(whole)
+}
+
+/// `whole-list-diagnosis`: the lives and their turns, every turn kept as it
+/// is made; it decides nothing, and fails only when a step does.
+pub(crate) fn whole_list_diagnosis(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let station = fresh_receiver(cx, sender)?;
+    stop_receiver(cx)?;
+    target(cx, station)?;
+    for life in 0..LIVES {
+        fresh_receiver(cx, sender)?;
+        let mut state = Life::Whole;
+        for turn in 0..TURNS {
+            let mut record = serde_json::Map::new();
+            let stepped = diagnosed(cx, state, &mut record);
+            keep(
+                cx,
+                RECEIVER,
+                &format!("whole-list-diagnosis/{life}/{turn}"),
+                &record,
+            );
+            if !stepped? {
+                state = Life::Failed;
+            }
+        }
+        stop_receiver(cx)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
