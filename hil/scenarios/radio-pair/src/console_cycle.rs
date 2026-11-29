@@ -1,7 +1,8 @@
 //! `console-cycle` (`tasks/479`): the console after its 160 MHz reference's
 //! gate is closed and opened again, the radio down; and, as a fifth means,
 //! the console's words written back unchanged with the gate left alone.
-//! For each means, three times: the receiver acknowledges and cuts the console (the
+//! For each means, three times (`Rewrite` asks on the link that stayed
+//! open, and never reopens): the receiver acknowledges and cuts the console (the
 //! means and the gate's cycle); the host waits past the probe's whole cycle,
 //! opens the console again on the running boot and asks what the probe
 //! kept. A console that does not come back, before the reopening's Hello or
@@ -39,6 +40,12 @@ enum Outcome {
     SilentAfterHello { reopenings: usize, reason: String },
     /// No console answered within the harness's bound; the board was reset.
     Dead { reason: String },
+    /// `Rewrite`: the record answered on the link that was open, which the
+    /// host never closed: the session was kept.
+    SessionKept { kept: ConsoleRecorded },
+    /// `Rewrite`: the link that was open did not answer the record: the
+    /// session was cut; the board was reset.
+    SessionCut { reason: String },
 }
 
 /// The board reset after a dead console, and its start's row of the table.
@@ -62,6 +69,19 @@ fn one(cx: &mut Cx<'_>, means: ConsoleMeans) -> Result<Outcome, Failure> {
     // The probe's whole cycle runs before the console is opened again: an
     // earlier Hello could be answered by the console it is about to cut.
     std::thread::sleep(Duration::from_micros(CONSOLE_CYCLE_BOUND_MICROS));
+    if means == ConsoleMeans::Rewrite {
+        // The session itself is the question: the host keeps its link, so
+        // that a cut that healed during the wait is not read as a console
+        // that never left.
+        return match cx.device(RECEIVER)?.call(ConsoleRecord, STEP) {
+            Ok(kept) => Ok(Outcome::SessionKept { kept }),
+            Err(Failure::Incomplete(reason)) => {
+                recover(cx)?;
+                Ok(Outcome::SessionCut { reason })
+            }
+            Err(other) => Err(other),
+        };
+    }
     let reopenings = match cx.device(RECEIVER)?.reopen_console() {
         Ok(reopenings) => reopenings,
         Err(Failure::Incomplete(reason)) => {
