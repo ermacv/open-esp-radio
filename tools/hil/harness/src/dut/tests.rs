@@ -211,6 +211,22 @@ fn a_reopened_console_on_another_boot_is_refused_as_a_restart() {
     );
 }
 
+/// With no running boot known there is nothing to continue on: refused,
+/// nothing done, the link kept.
+#[test]
+fn a_reopening_with_no_running_boot_known_is_refused() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let mut dut = Dut::new(None, &board, IMAGE, defaults())
+        .with_hello(HELLO)
+        .with_reopens(5, std::time::Duration::ZERO);
+    // A connection would take this refusal: it stays untaken.
+    board.absent.set(1);
+    assert_eq!(dut.reopen_console(), Err(super::Reopening::NoRunningBoot));
+    assert_eq!(board.absent.get(), 1, "no console was opened");
+    assert_eq!(board.resets.get(), 0);
+}
+
 /// A console that never answers again: the bound refuses with the last
 /// cause.
 #[test]
@@ -218,6 +234,7 @@ fn a_console_that_does_not_come_back_is_refused_at_the_bound() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
+    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
         .with_hello(HELLO)
         .with_reopens(3, std::time::Duration::ZERO);

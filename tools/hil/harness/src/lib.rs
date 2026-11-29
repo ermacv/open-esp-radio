@@ -546,6 +546,9 @@ impl<'a> DeviceCx<'a> {
                 Failure::Fail(format!("the device restarted: {reason}"))
             }
             dut::Reopening::NoConsole(reason) => Failure::Incomplete(reason),
+            dut::Reopening::NoRunningBoot => Failure::Incomplete(String::from(
+                "the console's reopening: no running boot is known to continue on",
+            )),
         })?;
         self.boot = boot;
         self.unconfirmed = None;

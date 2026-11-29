@@ -98,6 +98,9 @@ pub(crate) enum Reopening {
     Restarted(String),
     /// No console answered within the bound.
     NoConsole(String),
+    /// No running boot is known: there is nothing to continue on. Nothing
+    /// was done; the link is kept.
+    NoRunningBoot,
 }
 
 /// What a case's context needs of the device under test.
@@ -151,15 +154,15 @@ impl Device for Dut<'_> {
     }
 
     fn reopen_console(&mut self) -> Result<(Boot, usize), Reopening> {
-        let previous = self.last_boot();
-        self.seen = previous;
+        let previous = self.last_boot().ok_or(Reopening::NoRunningBoot)?;
+        self.seen = Some(previous);
         self.link = None;
         let what = "the console's reopening";
         let (link, answered, reopenings) = self.reopen(what).map_err(Reopening::NoConsole)?;
-        self.seen = link.running_boot_id().or(previous);
+        self.seen = link.running_boot_id().or(Some(previous));
         let boot =
             answered.map_err(|error| Reopening::NoConsole(format!("after {what}: {error}")))?;
-        if let Some(previous) = previous.filter(|previous| *previous != boot.boot_id) {
+        if boot.boot_id != previous {
             return Err(Reopening::Restarted(format!(
                 "after {what} boot {:016x} answered, not the running {previous:016x}",
                 boot.boot_id
