@@ -180,6 +180,18 @@ fn once(
         "verdict",
         serde_json::to_value(verdict.as_ref().err()).unwrap_or_default(),
     );
+    if verdict.is_err() {
+        // A turn that fails keeps the ring's look at once: the walker's
+        // cursor and the tail as `standing` reads them, and every
+        // descriptor's word.
+        let look: service::Counters = cx
+            .device(RECEIVER)?
+            .call(service::ReceiveCounters, crate::STEP)?;
+        record.insert(
+            "look".to_owned(),
+            serde_json::to_value(look).unwrap_or_default(),
+        );
+    }
     Ok(verdict)
 }
 

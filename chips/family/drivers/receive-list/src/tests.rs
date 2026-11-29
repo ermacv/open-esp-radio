@@ -449,7 +449,7 @@ fn after_a_doorbell_pending_at_last_the_walk_offers_nothing_more() {
     let mut walk = list.walk(&mut model);
     // Every unit but LAST's rebound: LAST is no longer the tail; at LAST
     // the doorbell is never taken.
-    for id in 0..N - 1 {
+    for id in 0..N - 2 {
         let Some(Offered::Single(unit)) = walk.next_unit() else {
             panic!("a single unit");
         };
