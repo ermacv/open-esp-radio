@@ -5,7 +5,7 @@
 //! (`esp32s31-case-c-sender`), from which the host builds its four cases:
 //!
 //! - R1, singles: each lent for a spare, checked by its payload;
-//! - R2, chains: copied in place, checked by payload and length, their
+//! - R2, chains: joined into a long place, checked by payload and length, their
 //!   continuations' control words recorded by position;
 //! - R3, a stall: no serve for 100 ms, the walker's standing read, then the
 //!   exit by `serve`;
@@ -23,7 +23,7 @@ use crate::radio::{
 use crate::usb;
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::{
-    layouts::DmaWindow,
+    layouts::{DmaWindow, WifiRxDmaDescriptorControl},
     peripherals::usb_serial_jtag::ConsoleInterrupt,
     peripherals::watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD_MS, RwdtRegisters},
     peripherals::{
@@ -49,13 +49,17 @@ use oer_chips_esp32s31_radio_phy::{
     CalibrationThreshold, PhyCalibrationIdentity, PhyTargetObserver, RomShortDelay,
     phy_get_rf_cal_version,
 };
-use oer_chips_family_drivers_receive_list::{Anomaly, Offered};
+use oer_chips_family_drivers_receive_list::{
+    Anomaly, ChainFit, ChainUnit, Offered, Port, RebindBlocked, SingleUnit, Walk as Order,
+};
 use oer_chips_family_platform_executor::{Executor, InterruptExecutor};
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
 use oer_portable_clock::{Clock, Timer};
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_memory::arena::{Arena, Handle};
+use oer_portable_memory::{AffineSpscQueue, AffineSpscTrySendError};
+use oer_portable_receive_keeper::{self as keeper, Ends, Place};
 use oer_portable_settle::SettleCounter as _;
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
@@ -70,7 +74,7 @@ const FLOOR: usize = 64;
 const BUFFERS: usize = 32;
 const SPARES: usize = BUFFERS - RING;
 const BYTES: usize = BUFFERS * SIZE;
-/// The longest frame copied in place, its FCS and padding included.
+/// A long place: the longest frame joined, its FCS and padding included.
 const COPY: usize = 1_600;
 
 oer_portable_memory::arena! {
@@ -509,8 +513,12 @@ struct Service<'a> {
     sender: [u8; 6],
 }
 
-/// Serve the ring for `millis`: every single lent for a spare (copied in
-/// place when none is held), every chain copied in place, each checked.
+/// The long places a window's chains are joined into.
+const PLACES: usize = 2;
+
+/// Serve the ring for `millis` through the keeper: every single rebound for
+/// a spare, every chain joined into a long place, each checked as it comes
+/// down and its buffer or place sent back up.
 async fn window(
     service: &mut Service<'_>,
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
@@ -522,118 +530,48 @@ async fn window(
         .checked_add(Duration::from_millis(millis))
         .ok_or((phase::RECEIVE, 0))?;
     let mut counts = Counts::default();
+    let Service {
+        ring,
+        arena,
+        spares: kept,
+        station,
+        sender,
+    } = service;
+    let (arena, station, sender) = (*arena, *station, *sender);
+    // The three queues, on this one task: the keeper's ends and the probe's.
+    let mut store = [[0_u8; COPY]; PLACES];
+    let mut down_queue = AffineSpscQueue::<keeper::Down<'_, Handle<RingRx>, COPY>, RING>::new();
+    let mut spare_queue = AffineSpscQueue::<Handle<RingRx>, SPARES>::new();
+    let mut place_queue = AffineSpscQueue::<Place<'_, COPY>, PLACES>::new();
+    let (down_tx, down_rx) = down_queue.split();
+    let (spares_up, spares_rx) = spare_queue.split();
+    let (places_up, places_rx) = place_queue.split();
+    let mut ends = Ends {
+        down: down_tx,
+        spares: spares_rx,
+        places: places_rx,
+    };
+    while let Some(spare) = kept.pop() {
+        if let Err(AffineSpscTrySendError(spare)) = spares_up.try_send(spare) {
+            // A slot for every spare: not a case. Kept at rest.
+            let _ = kept.push(spare);
+            break;
+        }
+    }
+    for place in &mut store {
+        if places_up.try_send(place).is_err() {
+            break;
+        }
+    }
     while EmbassyClock.now() < end {
-        let Service {
-            ring,
-            arena,
-            spares,
-            station,
-            sender,
-        } = service;
-        let arena = *arena;
-        let station = *station;
-        let sender = *sender;
-        let tally = |seen: Seen, counts: &mut Counts| match seen {
-            Seen::Foreign => counts.foreign = counts.foreign.saturating_add(1),
-            Seen::Pattern { written } => {
-                counts.patterns = counts.patterns.saturating_add(1);
-                counts.pattern_written = u32::try_from(written).unwrap_or(u32::MAX);
-            }
-            Seen::Sender { bytes, length, .. } => {
-                counts.sender = counts.sender.saturating_add(1);
-                counts.mismatched = counts.mismatched.saturating_add(u32::from(!bytes));
-                counts.lengths = counts.lengths.saturating_add(u32::from(!length));
-            }
-        };
         let mut serving = ring.service(&cycles);
         let mut walk = serving.walk();
-        while let Some(unit) = walk.next_unit() {
-            match unit {
-                Offered::Single(single) => {
-                    counts.singles = counts.singles.saturating_add(1);
-                    let written = single.len();
-                    // The exchange is decided before a spare leaves its queue.
-                    let single = match single.exchange() {
-                        Ok(exchange) => match spares.pop() {
-                            Some(spare) => {
-                                let handle = exchange.rebind(spare);
-                                let seen = check(arena.bytes(&handle), written, station, sender);
-                                tally(seen, &mut counts);
-                                // Its spare's place: every buffer goes back.
-                                let _ = spares.push(handle);
-                                continue;
-                            }
-                            None => exchange.back(),
-                        },
-                        Err((_blocked, single)) => single,
-                    };
-                    let mut copy = [0_u8; COPY];
-                    match single.copy(&mut copy) {
-                        Ok(length) => {
-                            let seen =
-                                check(copy.get(..length).unwrap_or(&[]), written, station, sender);
-                            tally(seen, &mut counts);
-                        }
-                        // Longer than the copy's place: no frame of the sender.
-                        Err((_refused, single)) => {
-                            counts.foreign = counts.foreign.saturating_add(1);
-                            if single.discard().is_err() {
-                                break;
-                            }
-                        }
-                    }
-                }
-                Offered::Chain(chain) => {
-                    counts.chains = counts.chains.saturating_add(1);
-                    let count = chain.count() as u32;
-                    if let Some(record) = chains.as_deref_mut() {
-                        for (position, word) in chain.continuations().enumerate() {
-                            if let Some(word) = word {
-                                record.words.add(usize::from(position != 0), word.bits());
-                            }
-                        }
-                    }
-                    let written = chain.len();
-                    let mut copy = [0_u8; COPY];
-                    let copied = match chain.join(&mut copy) {
-                        Ok(copied) => copied,
-                        // Longer than the copy's place: no frame of the sender.
-                        Err((_refused, chain)) => {
-                            counts.foreign = counts.foreign.saturating_add(1);
-                            if chain.discard().is_err() {
-                                break;
-                            }
-                            continue;
-                        }
-                    };
-                    let seen = check(copy.get(..copied).unwrap_or(&[]), written, station, sender);
-                    if let (
-                        Seen::Sender {
-                            case,
-                            bytes,
-                            length,
-                        },
-                        Some(record),
-                    ) = (&seen, chains.as_deref_mut())
-                        && let Some(at) = CASES.iter().position(|each| each == case)
-                        && let Some(per) = record.cases.get_mut(at)
-                    {
-                        per.chains = per.chains.saturating_add(1);
-                        per.least = if per.chains == 1 {
-                            count
-                        } else {
-                            per.least.min(count)
-                        };
-                        per.most = per.most.max(count);
-                        let descriptors = expected_descriptors(*case) as u32;
-                        per.mismatched = per
-                            .mismatched
-                            .saturating_add(u32::from(!bytes || !length || count != descriptors));
-                    }
-                    tally(seen, &mut counts);
-                }
-            }
-        }
+        let served = ends.serve(&mut Recording {
+            walk: &mut walk,
+            record: chains.as_deref_mut(),
+            station,
+            sender,
+        });
         // The walk's end is the order's, taken here: the walker's anomaly is
         // counted for the probe's record.
         match walk.end() {
@@ -645,9 +583,228 @@ async fn window(
                 counts.doorbell_anomalies = counts.doorbell_anomalies.saturating_add(1);
             }
         }
+        counts.singles = counts.singles.saturating_add(served.rebound);
+        counts.chains = counts
+            .chains
+            .saturating_add(served.joined)
+            .saturating_add(served.longer);
+        // Longer than a place: no frame of the sender.
+        counts.foreign = counts.foreign.saturating_add(served.longer);
+        while let Ok(down) = down_rx.try_receive() {
+            match down {
+                keeper::Down::Rebound { buffer, len } => {
+                    tally(
+                        check(arena.bytes(&buffer), len, station, sender),
+                        &mut counts,
+                    );
+                    if let Err(AffineSpscTrySendError(buffer)) = spares_up.try_send(buffer) {
+                        // A slot for every spare: not a case. Kept at rest.
+                        let _ = kept.push(buffer);
+                    }
+                }
+                keeper::Down::Joined { place, len } => {
+                    tally(
+                        check(place.get(..len).unwrap_or(&[]), len, station, sender),
+                        &mut counts,
+                    );
+                    if places_up.try_send(place).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
         wait_micros(200).await;
     }
+    // Every spare back at rest.
+    while let Ok(spare) = ends.spares.try_receive() {
+        let _ = kept.push(spare);
+    }
     Ok(counts)
+}
+
+/// A frame's check, counted.
+fn tally(seen: Seen, counts: &mut Counts) {
+    match seen {
+        Seen::Foreign => counts.foreign = counts.foreign.saturating_add(1),
+        Seen::Pattern { written } => {
+            counts.patterns = counts.patterns.saturating_add(1);
+            counts.pattern_written = u32::try_from(written).unwrap_or(u32::MAX);
+        }
+        Seen::Sender { bytes, length, .. } => {
+            counts.sender = counts.sender.saturating_add(1);
+            counts.mismatched = counts.mismatched.saturating_add(u32::from(!bytes));
+            counts.lengths = counts.lengths.saturating_add(u32::from(!length));
+        }
+    }
+}
+
+impl ChainRecord {
+    /// A joined chain of `count` descriptors, checked as `seen`.
+    fn chain(&mut self, seen: &Seen, count: u32) {
+        let Seen::Sender {
+            case,
+            bytes,
+            length,
+        } = seen
+        else {
+            return;
+        };
+        let Some(per) = CASES
+            .iter()
+            .position(|each| each == case)
+            .and_then(|at| self.cases.get_mut(at))
+        else {
+            return;
+        };
+        per.chains = per.chains.saturating_add(1);
+        per.least = if per.chains == 1 {
+            count
+        } else {
+            per.least.min(count)
+        };
+        per.most = per.most.max(count);
+        let descriptors = expected_descriptors(*case) as u32;
+        per.mismatched = per
+            .mismatched
+            .saturating_add(u32::from(!bytes || !length || count != descriptors));
+    }
+}
+
+/// The order's walk as the keeper sees it, for the probe's record: each
+/// chain's continuation words as it is offered, and its descriptors against
+/// its case as it is joined, read from the place it was joined into.
+struct Recording<'r, 'w, P: Port<RING>> {
+    walk: &'r mut Order<'w, RING, P>,
+    record: Option<&'r mut ChainRecord>,
+    station: [u8; 6],
+    sender: [u8; 6],
+}
+
+/// A chain of a recorded walk.
+struct RecordingChain<'u, 'w, P: Port<RING>> {
+    chain: ChainUnit<'u, 'w, RING, P>,
+    record: Option<&'u mut ChainRecord>,
+    station: [u8; 6],
+    sender: [u8; 6],
+}
+
+/// A recorded chain inside the limits of its join.
+struct RecordingFit<'u, 'w, P: Port<RING>, const L: usize> {
+    fit: ChainFit<'u, 'w, RING, P, L>,
+    count: u32,
+    record: Option<&'u mut ChainRecord>,
+    station: [u8; 6],
+    sender: [u8; 6],
+}
+
+impl<'w, P> keeper::Walk for Recording<'_, 'w, P>
+where
+    P: Port<RING, Control = Option<WifiRxDmaDescriptorControl>>,
+{
+    type Buffer = P::Buffer;
+    type Blocked = RebindBlocked;
+    type Single<'u>
+        = SingleUnit<'u, 'w, RING, P>
+    where
+        Self: 'u;
+    type Chain<'u>
+        = RecordingChain<'u, 'w, P>
+    where
+        Self: 'u;
+
+    fn next_unit(
+        &mut self,
+    ) -> Option<keeper::Unit<SingleUnit<'_, 'w, RING, P>, RecordingChain<'_, 'w, P>>> {
+        match self.walk.next_unit()? {
+            Offered::Single(single) => Some(keeper::Unit::Single(single)),
+            Offered::Chain(chain) => {
+                if let Some(record) = self.record.as_deref_mut() {
+                    for (position, word) in chain.continuations().enumerate() {
+                        if let Some(word) = word {
+                            record.words.add(usize::from(position != 0), word.bits());
+                        }
+                    }
+                }
+                Some(keeper::Unit::Chain(RecordingChain {
+                    chain,
+                    record: self.record.as_deref_mut(),
+                    station: self.station,
+                    sender: self.sender,
+                }))
+            }
+        }
+    }
+}
+
+impl<'u, 'w, P: Port<RING>> keeper::Chain for RecordingChain<'u, 'w, P> {
+    type Blocked = RebindBlocked;
+    type Fit<const L: usize> = RecordingFit<'u, 'w, P, L>;
+
+    fn fit<const L: usize>(
+        self,
+    ) -> Result<RecordingFit<'u, 'w, P, L>, (keeper::FitRefused<RebindBlocked>, Self)> {
+        let count = u32::try_from(self.chain.count()).unwrap_or(u32::MAX);
+        let Self {
+            chain,
+            record,
+            station,
+            sender,
+        } = self;
+        match keeper::Chain::fit::<L>(chain) {
+            Ok(fit) => Ok(RecordingFit {
+                fit,
+                count,
+                record,
+                station,
+                sender,
+            }),
+            Err((refused, chain)) => Err((
+                refused,
+                RecordingChain {
+                    chain,
+                    record,
+                    station,
+                    sender,
+                },
+            )),
+        }
+    }
+
+    fn discard(self) -> Result<(), (RebindBlocked, Self)> {
+        let Self {
+            chain,
+            record,
+            station,
+            sender,
+        } = self;
+        keeper::Chain::discard(chain).map_err(|(blocked, chain)| {
+            (
+                blocked,
+                RecordingChain {
+                    chain,
+                    record,
+                    station,
+                    sender,
+                },
+            )
+        })
+    }
+}
+
+impl<P: Port<RING>, const L: usize> keeper::Fit<L> for RecordingFit<'_, '_, P, L> {
+    fn join(self, place: &mut [u8; L]) -> usize {
+        let len = keeper::Fit::join(self.fit, place);
+        if let Some(record) = self.record {
+            let seen = check(
+                place.get(..len).unwrap_or(&[]),
+                len,
+                self.station,
+                self.sender,
+            );
+            record.chain(&seen, self.count);
+        }
+        len
+    }
 }
 
 /// Wait `micros` on the executor's clock.

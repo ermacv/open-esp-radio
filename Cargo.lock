@@ -1494,6 +1494,10 @@ version = "0.1.0"
 [[package]]
 name = "oer-chips-family-drivers-receive-list"
 version = "0.1.0"
+dependencies = [
+ "oer-portable-memory",
+ "oer-portable-receive-keeper",
+]
 
 [[package]]
 name = "oer-chips-family-drivers-regi2c"
@@ -1863,6 +1867,7 @@ dependencies = [
  "oer-portable-embassy-time",
  "oer-portable-memory",
  "oer-portable-mmio",
+ "oer-portable-receive-keeper",
  "oer-portable-riscv",
  "oer-portable-settle",
  "oer-portable-sync",
@@ -2062,6 +2067,13 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
  "oer-tools-test-ui-cases",
+]
+
+[[package]]
+name = "oer-portable-receive-keeper"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-memory",
 ]
 
 [[package]]

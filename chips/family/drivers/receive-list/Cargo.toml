@@ -10,6 +10,10 @@ description = "The order of a receive list that ends at a zero link: what the wa
 readme = "README.md"
 
 [dependencies]
+oer-portable-receive-keeper = { workspace = true }
+
+[dev-dependencies]
+oer-portable-memory = { path = "../../../../portable/memory" }
 
 [lints]
 workspace = true

@@ -1,0 +1,283 @@
+//! The keeper of a receive walk: what is done with each unit a walk offers,
+//! and the queues the units, the spares and the long places cross on.
+//!
+//! A walk is a service of a receive list, given by its order (on the
+//! ESP32-S31, `oer-chips-family-drivers-receive-list`). The keeper sees a unit
+//! as a buffer's handle and a length, a chain as bytes to join; it reads no
+//! frame, knows no descriptor and names no chip. Its policy, unit by unit in
+//! the walk's order:
+//!
+//! - a single unit is rebound for a spare and its buffer goes down; with no
+//!   spare it is left, and the service stops;
+//! - a chain is joined into a long place, which goes down; a chain longer
+//!   than a place is discarded and counted; with no place it is left, and the
+//!   service stops.
+//!
+//! An entry keeps one order, so that nothing is taken from a queue before the
+//! step that could still refuse has answered: the slot down reserved; the
+//! unit asked for the proof of its exchange or its fit; the spare or the place
+//! taken; the walk's atom; the send.
+//!
+//! What the walk's hardware must not do is not the keeper's: the walk's end
+//! is its order's, taken by the order's caller after the keeper is done.
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::arithmetic_side_effects
+    )
+)]
+
+#[cfg(test)]
+extern crate std;
+
+use oer_portable_memory::{AffineSpscReceiver, AffineSpscSender};
+
+#[cfg(test)]
+mod tests;
+
+/// A unit a walk offers: one descriptor's frame, or a chain over several.
+pub enum Unit<S, C> {
+    /// A frame in one buffer.
+    Single(S),
+    /// A frame over several buffers.
+    Chain(C),
+}
+
+/// What the keeper needs of a walk: its units, in order.
+pub trait Walk {
+    /// A buffer's handle.
+    type Buffer;
+    /// Why a unit may not leave now: the walk's own reason, carried to the
+    /// keeper's report and never read.
+    type Blocked;
+    /// A single unit of this walk.
+    type Single<'u>: Single<Buffer = Self::Buffer, Blocked = Self::Blocked>
+    where
+        Self: 'u;
+    /// A chain of this walk.
+    type Chain<'u>: Chain<Blocked = Self::Blocked>
+    where
+        Self: 'u;
+
+    /// The next unit, or none. A unit let go stays in the walk, and the walk
+    /// offers nothing after it.
+    fn next_unit(&mut self) -> Option<Unit<Self::Single<'_>, Self::Chain<'_>>>;
+}
+
+/// A single unit.
+pub trait Single: Sized {
+    /// A buffer's handle.
+    type Buffer;
+    /// Why it may not leave now.
+    type Blocked;
+    /// The proof of its exchange.
+    type Exchange: Exchange<Buffer = Self::Buffer>;
+
+    /// Its frame's bytes.
+    fn frame_len(&self) -> usize;
+
+    /// Whether its buffer may leave for a spare: the proof, or what blocks it
+    /// with the unit back. Nothing changes while it answers.
+    ///
+    /// # Errors
+    ///
+    /// What blocks, with the unit.
+    fn exchange(self) -> Result<Self::Exchange, (Self::Blocked, Self)>;
+}
+
+/// A single unit inside the limits of its exchange.
+pub trait Exchange {
+    /// A buffer's handle.
+    type Buffer;
+
+    /// The unit's buffer out for `spare`.
+    fn rebind(self, spare: Self::Buffer) -> Self::Buffer;
+}
+
+/// Why a chain does not fit a long place.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FitRefused<K> {
+    /// Its frame is longer than a place.
+    Longer,
+    /// It may not leave now.
+    Blocked(K),
+}
+
+/// A chain.
+pub trait Chain: Sized {
+    /// Why it may not leave now.
+    type Blocked;
+    /// The proof that it may be joined into a place of `L` bytes.
+    type Fit<const L: usize>: Fit<L>;
+
+    /// Whether it may be joined into a place of `L` bytes: the proof, or what
+    /// refuses with the chain back. Nothing changes while it answers.
+    ///
+    /// # Errors
+    ///
+    /// What refuses, with the chain.
+    fn fit<const L: usize>(self) -> Result<Self::Fit<L>, (FitRefused<Self::Blocked>, Self)>;
+
+    /// Its buffers re-armed unread.
+    ///
+    /// # Errors
+    ///
+    /// What blocks, with the chain.
+    fn discard(self) -> Result<(), (Self::Blocked, Self)>;
+}
+
+/// A chain inside the limits of a join into a place of `L` bytes.
+pub trait Fit<const L: usize> {
+    /// The frame joined into `place`: its bytes.
+    fn join(self, place: &mut [u8; L]) -> usize;
+}
+
+/// A long place: `L` bytes a chain is joined into, lent by its owner.
+pub type Place<'p, const L: usize> = &'p mut [u8; L];
+
+/// What goes down: a frame with its bytes.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Down<'p, B, const L: usize> {
+    /// A single unit's buffer, rebound: its frame's bytes.
+    Rebound {
+        /// The buffer, CPU-held.
+        buffer: B,
+        /// Its frame's bytes.
+        len: usize,
+    },
+    /// A chain joined into a long place: its frame's first `len` bytes.
+    Joined {
+        /// The place.
+        place: Place<'p, L>,
+        /// Its frame's bytes.
+        len: usize,
+    },
+}
+
+/// The keeper's ends of its three queues, held in its owner's place.
+pub struct Ends<
+    'q,
+    'p,
+    B,
+    const L: usize,
+    const DOWN: usize,
+    const SPARES: usize,
+    const PLACES: usize,
+> {
+    /// Units down.
+    pub down: AffineSpscSender<'q, Down<'p, B, L>, DOWN>,
+    /// Spares up.
+    pub spares: AffineSpscReceiver<'q, B, SPARES>,
+    /// Long places up.
+    pub places: AffineSpscReceiver<'q, Place<'p, L>, PLACES>,
+}
+
+/// Why a service stopped.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Stop<K> {
+    /// The walk offered nothing more.
+    Walked,
+    /// The down queue was full; the next unit, if any, was not asked.
+    DownFull,
+    /// A single unit was left: no spare.
+    NoSpare,
+    /// A chain was left: no long place.
+    NoPlace,
+    /// A unit was left: the walk's reason.
+    Blocked(K),
+}
+
+/// A service's report.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Served<K> {
+    /// Single units rebound and sent down.
+    pub rebound: u32,
+    /// Chains joined and sent down.
+    pub joined: u32,
+    /// Chains longer than a place, discarded.
+    pub longer: u32,
+    /// Why it stopped.
+    pub stop: Stop<K>,
+}
+
+/// What became of one unit.
+enum Entry<K> {
+    Rebound,
+    Joined,
+    Longer,
+    Stopped(Stop<K>),
+}
+
+impl<B, const L: usize, const DOWN: usize, const SPARES: usize, const PLACES: usize>
+    Ends<'_, '_, B, L, DOWN, SPARES, PLACES>
+{
+    /// One service of `walk`: its units, in its order, until one is left or
+    /// the walk offers nothing more.
+    pub fn serve<W: Walk<Buffer = B>>(&mut self, walk: &mut W) -> Served<W::Blocked> {
+        let mut served = Served {
+            rebound: 0,
+            joined: 0,
+            longer: 0,
+            stop: Stop::Walked,
+        };
+        loop {
+            match self.entry(walk) {
+                Entry::Rebound => served.rebound = served.rebound.saturating_add(1),
+                Entry::Joined => served.joined = served.joined.saturating_add(1),
+                Entry::Longer => served.longer = served.longer.saturating_add(1),
+                Entry::Stopped(stop) => {
+                    served.stop = stop;
+                    return served;
+                }
+            }
+        }
+    }
+
+    /// One unit, in the entry's order.
+    fn entry<W: Walk<Buffer = B>>(&mut self, walk: &mut W) -> Entry<W::Blocked> {
+        let Ok(permit) = self.down.try_reserve() else {
+            return Entry::Stopped(Stop::DownFull);
+        };
+        let Some(unit) = walk.next_unit() else {
+            return Entry::Stopped(Stop::Walked);
+        };
+        match unit {
+            Unit::Single(single) => {
+                let len = single.frame_len();
+                let exchange = match single.exchange() {
+                    Ok(exchange) => exchange,
+                    Err((blocked, _left)) => return Entry::Stopped(Stop::Blocked(blocked)),
+                };
+                let Ok(spare) = self.spares.try_receive() else {
+                    return Entry::Stopped(Stop::NoSpare);
+                };
+                let buffer = exchange.rebind(spare);
+                permit.send(Down::Rebound { buffer, len });
+                Entry::Rebound
+            }
+            Unit::Chain(chain) => match chain.fit::<L>() {
+                Ok(fit) => {
+                    let Ok(place) = self.places.try_receive() else {
+                        return Entry::Stopped(Stop::NoPlace);
+                    };
+                    let len = fit.join(place);
+                    permit.send(Down::Joined { place, len });
+                    Entry::Joined
+                }
+                Err((FitRefused::Longer, chain)) => match chain.discard() {
+                    Ok(()) => Entry::Longer,
+                    Err((blocked, _left)) => Entry::Stopped(Stop::Blocked(blocked)),
+                },
+                Err((FitRefused::Blocked(blocked), _left)) => {
+                    Entry::Stopped(Stop::Blocked(blocked))
+                }
+            },
+        }
+    }
+}

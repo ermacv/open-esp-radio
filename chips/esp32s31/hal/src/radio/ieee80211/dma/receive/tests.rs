@@ -47,6 +47,9 @@ where
     }
 }
 
+/// The place a chain is joined into.
+const PLACE: usize = 4 * SIZE;
+
 /// A single unit's buffer out for `spare`, inside its limits.
 fn lend<B, K>(
     unit: SingleUnit<'_, '_, RING, Atoms<'_, B, BYTES, RING, ModelWalker, K>>,
@@ -633,10 +636,13 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
             // terminal descriptor's shows the unit is completed when
             // offered.
             assert!(table.ring[2].word0().rx_done(), "completed when offered");
-            let mut out = vec![0; chain.len()];
             let length = chain.len();
-            assert_eq!(chain.join(&mut out).ok(), Some(length));
-            Some(out)
+            let mut out = [0; PLACE];
+            let Ok(fit) = chain.fit::<PLACE>() else {
+                panic!("a chain fits the place");
+            };
+            assert_eq!(fit.join(&mut out), length);
+            Some(out[..length].to_vec())
         }
         _ => None,
     })
@@ -725,8 +731,10 @@ fn a_chain_s_continuation_length_field_is_not_read() {
     let served = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
         Some(Offered::Chain(chain)) => {
             let length = chain.len();
-            let mut out = vec![0; length];
-            assert!(chain.join(&mut out).is_ok());
+            let Ok(fit) = chain.fit::<PLACE>() else {
+                panic!("a chain fits the place");
+            };
+            assert_eq!(fit.join(&mut [0; PLACE]), length);
             Some(length)
         }
         _ => None,
@@ -869,8 +877,10 @@ fn a_chain_shows_its_continuations_words_as_the_walker_left_them() {
         Some(Offered::Chain(chain)) => {
             let words: Vec<_> = chain.continuations().flatten().collect();
             let count = chain.count();
-            let mut out = vec![0; chain.len()];
-            assert!(chain.join(&mut out).is_ok());
+            let Ok(fit) = chain.fit::<PLACE>() else {
+                panic!("a chain fits the place");
+            };
+            fit.join(&mut [0; PLACE]);
             Some((words, count))
         }
         _ => None,
@@ -901,6 +911,7 @@ fn serve_copying_or_anomaly<B: Brand<Window = DmaWindow> + 'static>(
 ) -> Result<usize, (RingAnomaly, usize)> {
     let clock = VirtualCounter::new(0, 5);
     let from = bench.ring.list.start().get();
+    let spares = &mut bench.spares;
     let served = serve(&mut bench.ring, &clock, |view| {
         let mut given = 0;
         while let Some(unit) = view.next_unit() {
@@ -908,13 +919,17 @@ fn serve_copying_or_anomaly<B: Brand<Window = DmaWindow> + 'static>(
                 drop(unit);
                 break;
             }
-            let mut copy = [0_u8; 4 * SIZE];
             match unit {
+                // Its buffer out for a spare, and back among the spares.
                 Offered::Single(single) => {
-                    assert!(single.copy(&mut copy).is_ok());
+                    let spare = spares.pop().unwrap();
+                    spares.push(lend(single, spare));
                 }
                 Offered::Chain(chain) => {
-                    assert!(chain.join(&mut copy).is_ok());
+                    let Ok(fit) = chain.fit::<PLACE>() else {
+                        panic!("a chain fits the place");
+                    };
+                    fit.join(&mut [0_u8; PLACE]);
                 }
             }
             given += 1;

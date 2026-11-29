@@ -17,17 +17,24 @@ type Ended = Result<(), Anomaly<(bool, Option<u16>)>>;
 #[derive(Debug, Default, PartialEq)]
 struct Served {
     rebound: Vec<u32>,
-    copied: Vec<u32>,
     joined: Vec<(u32, usize)>,
+    /// Every frame given, in the order given.
+    given: Vec<u32>,
 }
 
-/// How a service treats its units.
+/// How a service treats its units: every single for one of `spares` while
+/// they last, then stop; every chain joined.
 #[derive(Clone, Copy)]
 enum Keep {
-    /// Every single for one of `spares` while they last, then stop.
     Spares(usize),
-    /// Every single and chain copied.
-    Copy,
+}
+
+/// The longest chain the tests join.
+const PLACE: usize = 4096;
+
+/// A spare buffer.
+const fn spare(id: u32) -> Buffer {
+    Buffer { id, frame: None }
 }
 
 fn serial(buffer: &Buffer) -> u32 {
@@ -42,14 +49,11 @@ fn serve(
     next_spare: &mut u32,
 ) -> (Served, Ended) {
     let mut served = Served::default();
-    let mut spares = match keep {
-        Keep::Spares(spares) => spares,
-        Keep::Copy => 0,
-    };
+    let Keep::Spares(mut spares) = keep;
     let mut walk = list.walk(model);
     while let Some(unit) = walk.next_unit() {
-        match (unit, keep) {
-            (Offered::Single(single), Keep::Spares(_)) => {
+        match unit {
+            Offered::Single(single) => {
                 if spares == 0 {
                     break;
                 }
@@ -58,28 +62,19 @@ fn serve(
                 };
                 spares -= 1;
                 *next_spare += 1;
-                let out = exchange.rebind(Buffer {
-                    id: 1000 + *next_spare,
-                    frame: None,
-                });
+                let out = exchange.rebind(spare(1000 + *next_spare));
                 served.rebound.push(serial(&out));
+                served.given.push(serial(&out));
             }
-            (Offered::Single(single), Keep::Copy) => {
-                let mut place = [0_u8; 4096];
-                let Ok(copied) = single.copy(&mut place) else {
-                    break;
-                };
-                served
-                    .copied
-                    .push(u32::from(place[0]) * u32::from(copied > 0));
-            }
-            (Offered::Chain(chain), _) => {
-                let mut place = [0_u8; 4096];
+            Offered::Chain(chain) => {
+                let mut place = [0_u8; PLACE];
                 let count = chain.count();
-                let Ok(_) = chain.join(&mut place) else {
+                let Ok(fit) = chain.fit::<PLACE>() else {
                     break;
                 };
+                fit.join(&mut place);
                 served.joined.push((u32::from(place[0]), count));
+                served.given.push(u32::from(place[0]));
             }
         }
     }
@@ -188,13 +183,13 @@ fn a_chain_is_joined_and_its_descriptors_re_armed_in_order() {
     let mut spare = 0;
     let (chain, _) = model.air(600, Air::Addressed);
     let (single, _) = model.air(100, Air::Addressed);
-    let (served, ended) = serve(&mut list, &mut model, Keep::Copy, &mut spare);
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
     assert_eq!(ended, Ok(()));
     assert_eq!(
         served.joined,
         [(chain as u8 as u32, (FLOOR + 600).div_ceil(SIZE))]
     );
-    assert_eq!(served.copied, [single as u8 as u32]);
+    assert_eq!(served.rebound, [single]);
     assert_eq!(model.armed(), N);
     assert!(model.way_on_reaches_every_armed());
 }
@@ -205,7 +200,7 @@ fn the_first_frame_after_a_publication_is_a_chain_from_the_first_descriptor() {
     let mut list = ReceiveList::<N>::PUBLISHED;
     let mut spare = 0;
     model.air(700, Air::Addressed);
-    let (served, _) = serve(&mut list, &mut model, Keep::Copy, &mut spare);
+    let (served, _) = serve(&mut list, &mut model, Keep::Spares(0), &mut spare);
     assert_eq!(served.joined.len(), 1);
     assert_eq!(list.start().get(), (FLOOR + 700).div_ceil(SIZE));
 }
@@ -293,24 +288,22 @@ fn a_doorbell_that_leaves_next_zero_withholds_last() {
 }
 
 #[test]
-fn a_copy_into_a_place_too_short_gives_the_unit_back() {
+fn a_chain_longer_than_a_place_is_refused_with_the_unit_back() {
     let mut model = Model::<N>::published();
     let mut list = ReceiveList::<N>::PUBLISHED;
-    model.air(100, Air::Addressed);
+    model.air(600, Air::Addressed);
     let mut walk = list.walk(&mut model);
-    let Some(Offered::Single(single)) = walk.next_unit() else {
-        panic!("a single unit");
+    let Some(Offered::Chain(chain)) = walk.next_unit() else {
+        panic!("a chain");
     };
-    let mut short = [0_u8; 50];
-    let Err((refused, single)) = single.copy(&mut short) else {
+    let Err((refused, chain)) = chain.fit::<50>() else {
         panic!("refused");
     };
-    assert_eq!(refused, CopyRefused::Short { needed: 100 });
-    let mut place = [0_u8; 200];
-    assert_eq!(
-        single.copy(&mut place).map_err(|(refused, _)| refused),
-        Ok(100)
-    );
+    assert_eq!(refused, CopyRefused::Short { needed: 600 });
+    let Ok(fit) = chain.fit::<PLACE>() else {
+        panic!("fits");
+    };
+    assert_eq!(fit.join(&mut [0_u8; PLACE]), 600);
     assert_eq!(walk.end(), Ok(()));
 }
 
@@ -363,41 +356,45 @@ fn every_interleaving_of_frames_services_and_spares_keeps_the_way_on_whole() {
                         &mut spare,
                     );
                     assert_eq!(ended, Ok(()), "seed {seed}");
-                    given.extend(served.rebound);
+                    given.extend(served.given);
                 }
                 _ => {
-                    let (served, ended) = serve(&mut list, &mut model, Keep::Copy, &mut spare);
+                    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
                     assert_eq!(ended, Ok(()), "seed {seed}");
-                    given.extend(served.copied);
-                    given.extend(served.joined.iter().map(|(serial, _)| *serial));
+                    given.extend(served.given);
                 }
             }
             assert!(model.way_on_reaches_every_armed(), "seed {seed}");
         }
-        let (served, ended) = serve(&mut list, &mut model, Keep::Copy, &mut spare);
+        let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
         assert_eq!(ended, Ok(()), "seed {seed}");
         assert_eq!(model.armed(), N, "seed {seed}: every unit given at the end");
-        let _ = served;
-        let _ = given;
+        given.extend(served.given);
+        // Every frame stored was given once, in the order it was stored.
+        let stored: Vec<u32> = stored(&model)
+            .iter()
+            .map(|&each| u32::from(each as u8))
+            .collect();
+        let given: Vec<u32> = given.iter().map(|&each| u32::from(each as u8)).collect();
+        assert_eq!(given, stored, "seed {seed}");
     }
 }
 
 #[test]
-fn a_unit_discarded_or_given_back_from_its_exchange_keeps_the_list_whole() {
+fn a_chain_discarded_keeps_the_list_whole() {
     let mut model = Model::<N>::published();
     let mut list = ReceiveList::<N>::PUBLISHED;
     model.air(100, Air::Addressed);
-    let (chain, _) = model.air(600, Air::Addressed);
+    model.air(600, Air::Addressed);
     let (single, _) = model.air(100, Air::Addressed);
     let mut walk = list.walk(&mut model);
     let Some(Offered::Single(first)) = walk.next_unit() else {
         panic!("a single unit");
     };
-    // No spare: the exchange's unit back, then discarded.
     let Ok(exchange) = first.exchange() else {
         panic!("exchangeable");
     };
-    assert!(exchange.back().discard().is_ok());
+    exchange.rebind(spare(1000));
     let Some(Offered::Chain(long)) = walk.next_unit() else {
         panic!("a chain");
     };
@@ -405,13 +402,13 @@ fn a_unit_discarded_or_given_back_from_its_exchange_keeps_the_list_whole() {
     let Some(Offered::Single(last)) = walk.next_unit() else {
         panic!("a single unit");
     };
-    let mut place = [0_u8; 200];
-    assert!(last.copy(&mut place).is_ok());
-    assert_eq!(place[0], single as u8);
+    let Ok(exchange) = last.exchange() else {
+        panic!("exchangeable");
+    };
+    assert_eq!(serial(&exchange.rebind(spare(1001))), single);
     assert_eq!(walk.end(), Ok(()));
     assert_eq!(model.armed(), N);
     assert!(model.way_on_reaches_every_armed());
-    let _ = chain;
 }
 
 #[test]
@@ -428,18 +425,16 @@ fn after_a_doorbell_pending_at_last_the_walk_offers_nothing_more() {
         model.air(100, Air::Unacknowledged);
     }
     let mut walk = list.walk(&mut model);
-    // The first unit copied: LAST is no longer the tail.
-    let Some(Offered::Single(first)) = walk.next_unit() else {
-        panic!("a single unit");
-    };
-    let mut place = [0_u8; 200];
-    assert!(first.copy(&mut place).is_ok());
-    // Every unit but LAST's copied; at LAST the doorbell is never taken.
-    for _ in 1..N - 1 {
+    // Every unit but LAST's rebound: LAST is no longer the tail; at LAST
+    // the doorbell is never taken.
+    for id in 0..N - 1 {
         let Some(Offered::Single(unit)) = walk.next_unit() else {
             panic!("a single unit");
         };
-        assert!(unit.copy(&mut place).is_ok());
+        let Ok(exchange) = unit.exchange() else {
+            panic!("exchangeable");
+        };
+        exchange.rebind(spare(1000 + id as u32));
     }
     walk.port_for_tests().doorbell = Doorbell::Stuck;
     assert!(walk.next_unit().is_none());
@@ -480,7 +475,7 @@ fn the_end_rings_again_only_when_the_walker_stayed_short_of_the_tail() {
 }
 
 #[test]
-fn a_copy_or_a_join_takes_a_place_of_exactly_the_unit_s_bytes() {
+fn a_join_takes_a_place_of_exactly_the_chain_s_bytes() {
     let mut model = Model::<N>::published();
     let mut list = ReceiveList::<N>::PUBLISHED;
     model.air(100, Air::Addressed);
@@ -490,31 +485,28 @@ fn a_copy_or_a_join_takes_a_place_of_exactly_the_unit_s_bytes() {
     let Some(Offered::Single(single)) = walk.next_unit() else {
         panic!("a single unit");
     };
-    assert!(!single.is_empty());
-    let mut exact = [0_u8; 100];
-    assert_eq!(
-        single.copy(&mut exact).map_err(|(refused, _)| refused),
-        Ok(100)
-    );
+    assert_eq!((single.len(), single.is_empty()), (100, false));
+    let Ok(exchange) = single.exchange() else {
+        panic!("exchangeable");
+    };
+    exchange.rebind(spare(1000));
     let Some(Offered::Chain(chain)) = walk.next_unit() else {
         panic!("a chain");
     };
     assert_eq!((chain.len(), chain.is_empty()), (600, false));
-    let mut short = [0_u8; 599];
-    let Err((refused, chain)) = chain.join(&mut short) else {
+    let Err((refused, chain)) = chain.fit::<599>() else {
         panic!("refused");
     };
     assert_eq!(refused, CopyRefused::Short { needed: 600 });
-    let mut exact = [0_u8; 600];
-    assert_eq!(
-        chain.join(&mut exact).map_err(|(refused, _)| refused),
-        Ok(600)
-    );
+    let Ok(fit) = chain.fit::<600>() else {
+        panic!("fits");
+    };
+    assert_eq!(fit.join(&mut [0_u8; 600]), 600);
     let Some(Offered::Single(empty)) = walk.next_unit() else {
         panic!("a single unit");
     };
     assert!(empty.is_empty());
-    assert!(empty.discard().is_ok());
+    assert!(empty.exchange().is_ok());
     assert_eq!(walk.end(), Ok(()));
 }
 
@@ -534,10 +526,7 @@ fn a_walk_let_go_after_a_rebind_rings_for_it_and_the_walker_goes_on() {
         let Ok(exchange) = first.exchange() else {
             panic!("exchangeable");
         };
-        let _out = exchange.rebind(Buffer {
-            id: 1000,
-            frame: None,
-        });
+        let _out = exchange.rebind(spare(1000));
         // Let go without its end.
     }
     assert_eq!(model.rings, 1, "the destructor rang for the rebind");
@@ -562,7 +551,10 @@ fn a_doorbell_not_taken_in_a_walk_let_go_is_answered_by_the_next_walk_s_end() {
         let Some(Offered::Single(first)) = walk.next_unit() else {
             panic!("a single unit");
         };
-        assert!(first.copy(&mut [0_u8; 200]).is_ok());
+        let Ok(exchange) = first.exchange() else {
+            panic!("exchangeable");
+        };
+        exchange.rebind(spare(1000));
         // Let go without its end: the destructor rings and is not answered.
     }
     assert_eq!(model.rings, 1);
@@ -590,4 +582,113 @@ fn a_doorbell_not_taken_in_a_walk_let_go_is_answered_by_the_next_walk_s_end() {
         (served.rebound.len(), ended),
         (0, Err(Anomaly::DoorbellPending))
     );
+}
+
+#[test]
+fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a_spare() {
+    use oer_portable_memory::AffineSpscQueue;
+    use oer_portable_receive_keeper::{Down, Ends, Place, Stop};
+
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut store = [[0_u8; PLACE]; 2];
+    let mut down = AffineSpscQueue::<Down<'_, Buffer, PLACE>, N>::new();
+    let mut spares = AffineSpscQueue::<Buffer, N>::new();
+    let mut places = AffineSpscQueue::<Place<'_, PLACE>, 2>::new();
+    let (down_tx, down_rx) = down.split();
+    let (spares_tx, spares_rx) = spares.split();
+    let (places_tx, places_rx) = places.split();
+    for place in &mut store {
+        places_tx.try_send(place).unwrap();
+    }
+    spares_tx.try_send(spare(1000)).unwrap();
+    let mut ends = Ends {
+        down: down_tx,
+        spares: spares_rx,
+        places: places_rx,
+    };
+    let (a, _) = model.air(100, Air::Addressed);
+    let (b, _) = model.air(600, Air::Addressed);
+    let (c, _) = model.air(100, Air::Addressed);
+    let (d, _) = model.air(100, Air::Addressed);
+    // One spare: a rebound, b joined, c rebound needs a second spare.
+    let mut walk = list.walk(&mut model);
+    let served = ends.serve(&mut walk);
+    assert_eq!(walk.end(), Ok(()));
+    assert_eq!(
+        (served.rebound, served.joined, served.stop),
+        (1, 1, Stop::NoSpare)
+    );
+    let mut given = Vec::new();
+    let drain = |given: &mut Vec<u32>| {
+        while let Ok(down) = down_rx.try_receive() {
+            match down {
+                Down::Rebound { buffer, len } => {
+                    assert_eq!(len, 100);
+                    given.push(serial(&buffer));
+                    spares_tx.try_send(buffer).unwrap();
+                }
+                Down::Joined { place, len } => {
+                    assert_eq!(len, 600);
+                    given.push(u32::from(place[0]));
+                    places_tx.try_send(place).unwrap();
+                }
+            }
+        }
+    };
+    drain(&mut given);
+    // The spare returned: the walk goes on from c.
+    let mut walk = list.walk(&mut model);
+    let served = ends.serve(&mut walk);
+    assert_eq!(walk.end(), Ok(()));
+    assert_eq!(served.stop, Stop::NoSpare);
+    drain(&mut given);
+    let mut walk = list.walk(&mut model);
+    let served = ends.serve(&mut walk);
+    assert_eq!(walk.end(), Ok(()));
+    assert_eq!((served.rebound, served.stop), (1, Stop::Walked));
+    drain(&mut given);
+    assert_eq!(given, [a, b as u8 as u32, c, d]);
+    assert_eq!(model.armed(), N);
+    assert!(model.way_on_reaches_every_armed());
+}
+
+#[test]
+fn the_keeper_over_the_order_discards_a_chain_longer_than_its_places() {
+    use oer_portable_memory::AffineSpscQueue;
+    use oer_portable_receive_keeper::{Down, Ends, Place, Stop};
+
+    const SHORT: usize = 300;
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut store = [[0_u8; SHORT]; 1];
+    let mut down = AffineSpscQueue::<Down<'_, Buffer, SHORT>, N>::new();
+    let mut spares = AffineSpscQueue::<Buffer, N>::new();
+    let mut places = AffineSpscQueue::<Place<'_, SHORT>, 1>::new();
+    let (down_tx, down_rx) = down.split();
+    let (spares_tx, spares_rx) = spares.split();
+    let (places_tx, places_rx) = places.split();
+    places_tx.try_send(&mut store[0]).unwrap();
+    spares_tx.try_send(spare(1000)).unwrap();
+    let mut ends = Ends {
+        down: down_tx,
+        spares: spares_rx,
+        places: places_rx,
+    };
+    model.air(600, Air::Addressed);
+    let (after, _) = model.air(100, Air::Addressed);
+    let mut walk = list.walk(&mut model);
+    let served = ends.serve(&mut walk);
+    assert_eq!(walk.end(), Ok(()));
+    assert_eq!(
+        (served.longer, served.rebound, served.stop),
+        (1, 1, Stop::Walked)
+    );
+    // The chain's descriptors re-armed unread; the single after it given.
+    let Ok(Down::Rebound { buffer, .. }) = down_rx.try_receive() else {
+        panic!("the single");
+    };
+    assert_eq!(serial(&buffer), after);
+    assert_eq!(model.armed(), N);
+    assert!(model.way_on_reaches_every_armed());
 }

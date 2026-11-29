@@ -39,6 +39,8 @@ extern crate std;
 
 mod index;
 
+use oer_portable_receive_keeper::{FitRefused, Unit};
+
 pub use index::Index;
 
 #[cfg(test)]
@@ -119,7 +121,7 @@ pub enum RebindBlocked {
     NothingArmedAhead,
 }
 
-/// Why a copy or a join did not happen; the unit is given back unchanged.
+/// Why a chain does not fit a place; the unit is given back unchanged.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CopyRefused {
     /// The place is shorter than the unit's bytes.
@@ -204,7 +206,7 @@ impl<const N: usize, F: Copy> Exchangeable<N, F> {
 }
 
 /// A completed unit inside the limits of a re-arm in place, made only by the
-/// order after its copy, join or discard: the HAL's re-arm atom takes it by
+/// order after its join or discard: the HAL's re-arm atom takes it by
 /// value, once.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Rearmable<const N: usize> {
@@ -252,8 +254,6 @@ pub trait Port<const N: usize> {
     /// The unit's buffer out, `spare` armed in its descriptor with a zero
     /// link: the unit's buffer, CPU-held, its span the frame.
     fn rebind(&mut self, unit: Exchangeable<N, Self::Single>, spare: Self::Buffer) -> Self::Buffer;
-    /// A single unit's frame copied into `into`: the count copied.
-    fn copy_single(&self, unit: &Completed<N>, frame: Self::Single, into: &mut [u8]) -> usize;
     /// A chain's frame copied into `into`, in order: the count copied.
     fn copy_chain(&self, unit: &Completed<N>, last: Self::Last, into: &mut [u8]) -> usize;
     /// The unit's descriptors re-armed with their own buffers; its last link
@@ -463,6 +463,25 @@ pub struct ChainUnit<'v, 'w, const N: usize, P: Port<N>> {
     last: P::Last,
 }
 
+/// A chain inside the limits of a join into a place of `L` bytes
+/// ([`ChainUnit::fit`]).
+pub struct ChainFit<'v, 'w, const N: usize, P: Port<N>, const L: usize> {
+    walk: &'v mut Walk<'w, N, P>,
+    unit: Completed<N>,
+    last: P::Last,
+}
+
+impl<const N: usize, P: Port<N>, const L: usize> ChainFit<'_, '_, N, P, L> {
+    /// Its frame joined into `place` by one copy, its buffers re-armed in
+    /// place and linked behind the tail: the frame's bytes.
+    pub fn join(self, place: &mut [u8; L]) -> usize {
+        let copied = self.walk.port.copy_chain(&self.unit, self.last, place);
+        self.walk.port.rearm(Rearmable { unit: self.unit });
+        self.walk.linked(self.unit);
+        copied
+    }
+}
+
 impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
     /// The next completed unit, or `None`: none is left up to `LAST`, the
     /// unit at `LAST` waits for the walker to leave it, a unit before was let
@@ -654,55 +673,9 @@ impl<'v, 'w, const N: usize, P: Port<N>> SingleUnit<'v, 'w, N, P> {
             }),
         }
     }
-
-    /// Its frame copied into `place`, its buffer re-armed in place and linked
-    /// behind the tail: the bytes copied.
-    ///
-    /// # Errors
-    ///
-    /// [`CopyRefused`] with the unit, unchanged: `place` shorter than the
-    /// frame, or the unit may not be re-armed in place now.
-    pub fn copy(self, place: &mut [u8]) -> Result<usize, (CopyRefused, Self)> {
-        let needed = self.len();
-        if place.len() < needed {
-            return Err((CopyRefused::Short { needed }, self));
-        }
-        if let Some(blocked) = self.walk.cursor.blocks(self.unit.first) {
-            return Err((CopyRefused::Blocked(blocked), self));
-        }
-        let copied = self.walk.port.copy_single(&self.unit, self.frame, place);
-        self.walk.port.rearm(Rearmable { unit: self.unit });
-        self.walk.linked(self.unit);
-        Ok(copied)
-    }
-
-    /// Its buffer re-armed in place and linked behind the tail, its bytes not
-    /// read: for a caller with no place for it.
-    ///
-    /// # Errors
-    ///
-    /// [`RebindBlocked`] with the unit, unchanged.
-    pub fn discard(self) -> Result<(), (RebindBlocked, Self)> {
-        if let Some(blocked) = self.walk.cursor.blocks(self.unit.first) {
-            return Err((blocked, self));
-        }
-        self.walk.port.rearm(Rearmable { unit: self.unit });
-        self.walk.linked(self.unit);
-        Ok(())
-    }
 }
 
 impl<'v, 'w, const N: usize, P: Port<N>> Exchange<'v, 'w, N, P> {
-    /// The unit back, unchanged: for a caller that found no spare.
-    #[must_use]
-    pub fn back(self) -> SingleUnit<'v, 'w, N, P> {
-        SingleUnit {
-            walk: self.walk,
-            unit: self.exchangeable.unit,
-            frame: self.exchangeable.frame,
-        }
-    }
-
     /// The unit's buffer out for `spare`, linked behind the tail: the unit's
     /// buffer, CPU-held.
     pub fn rebind(self, spare: P::Buffer) -> P::Buffer {
@@ -741,25 +714,27 @@ impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
             .map(|offset| self.walk.port.control(self.unit.first.advance(offset)))
     }
 
-    /// Its frame joined into `place` by one copy, its buffers re-armed in
-    /// place and linked behind the tail: the bytes copied.
+    /// Whether it may be joined into a place of `L` bytes: the proof, whose
+    /// join cannot refuse, or what refuses with the unit back. Nothing changes
+    /// while it answers.
     ///
     /// # Errors
     ///
-    /// [`CopyRefused`] with the unit, unchanged: `place` shorter than the
-    /// frame, or the unit may not be re-armed in place now.
-    pub fn join(self, place: &mut [u8]) -> Result<usize, (CopyRefused, Self)> {
+    /// [`CopyRefused`] with the unit, unchanged: a place of `L` bytes is
+    /// shorter than the frame, or the unit may not be re-armed in place now.
+    pub fn fit<const L: usize>(self) -> Result<ChainFit<'v, 'w, N, P, L>, (CopyRefused, Self)> {
         let needed = self.len();
-        if place.len() < needed {
+        if L < needed {
             return Err((CopyRefused::Short { needed }, self));
         }
         if let Some(blocked) = self.walk.cursor.blocks(self.unit.last) {
             return Err((CopyRefused::Blocked(blocked), self));
         }
-        let copied = self.walk.port.copy_chain(&self.unit, self.last, place);
-        self.walk.port.rearm(Rearmable { unit: self.unit });
-        self.walk.linked(self.unit);
-        Ok(copied)
+        Ok(ChainFit {
+            walk: self.walk,
+            unit: self.unit,
+            last: self.last,
+        })
     }
 
     /// Its buffers re-armed in place and linked behind the tail, its bytes not
@@ -775,5 +750,80 @@ impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
         self.walk.port.rearm(Rearmable { unit: self.unit });
         self.walk.linked(self.unit);
         Ok(())
+    }
+}
+
+impl<'w, const N: usize, P: Port<N>> oer_portable_receive_keeper::Walk for Walk<'w, N, P> {
+    type Buffer = P::Buffer;
+    type Blocked = RebindBlocked;
+    type Single<'u>
+        = SingleUnit<'u, 'w, N, P>
+    where
+        Self: 'u;
+    type Chain<'u>
+        = ChainUnit<'u, 'w, N, P>
+    where
+        Self: 'u;
+
+    fn next_unit(&mut self) -> Option<Unit<SingleUnit<'_, 'w, N, P>, ChainUnit<'_, 'w, N, P>>> {
+        Walk::next_unit(self).map(|offered| match offered {
+            Offered::Single(single) => Unit::Single(single),
+            Offered::Chain(chain) => Unit::Chain(chain),
+        })
+    }
+}
+
+impl<'v, 'w, const N: usize, P: Port<N>> oer_portable_receive_keeper::Single
+    for SingleUnit<'v, 'w, N, P>
+{
+    type Buffer = P::Buffer;
+    type Blocked = RebindBlocked;
+    type Exchange = Exchange<'v, 'w, N, P>;
+
+    fn frame_len(&self) -> usize {
+        self.len()
+    }
+
+    fn exchange(self) -> Result<Exchange<'v, 'w, N, P>, (RebindBlocked, Self)> {
+        SingleUnit::exchange(self)
+    }
+}
+
+impl<const N: usize, P: Port<N>> oer_portable_receive_keeper::Exchange for Exchange<'_, '_, N, P> {
+    type Buffer = P::Buffer;
+
+    fn rebind(self, spare: P::Buffer) -> P::Buffer {
+        Exchange::rebind(self, spare)
+    }
+}
+
+impl<'v, 'w, const N: usize, P: Port<N>> oer_portable_receive_keeper::Chain
+    for ChainUnit<'v, 'w, N, P>
+{
+    type Blocked = RebindBlocked;
+    type Fit<const L: usize> = ChainFit<'v, 'w, N, P, L>;
+
+    fn fit<const L: usize>(
+        self,
+    ) -> Result<ChainFit<'v, 'w, N, P, L>, (FitRefused<RebindBlocked>, Self)> {
+        ChainUnit::fit::<L>(self).map_err(|(refused, chain)| {
+            let refused = match refused {
+                CopyRefused::Short { .. } => FitRefused::Longer,
+                CopyRefused::Blocked(blocked) => FitRefused::Blocked(blocked),
+            };
+            (refused, chain)
+        })
+    }
+
+    fn discard(self) -> Result<(), (RebindBlocked, Self)> {
+        ChainUnit::discard(self)
+    }
+}
+
+impl<const N: usize, P: Port<N>, const L: usize> oer_portable_receive_keeper::Fit<L>
+    for ChainFit<'_, '_, N, P, L>
+{
+    fn join(self, place: &mut [u8; L]) -> usize {
+        ChainFit::join(self, place)
     }
 }
