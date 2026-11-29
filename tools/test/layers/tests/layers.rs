@@ -7709,6 +7709,10 @@ const RECORD_WORD_CALLERS: &[&str] = &[
     "chips/esp32s31/hal/src/power/platform.rs",
     "chips/esp32s31/hal/src/radio/phy/power_words.rs",
     "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs",
+    // The radio pair's cold snapshot keeps the console's words as received
+    // (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
+    "hil/probes/esp32s31-case-c-sender/src/pair.rs",
+    "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/pair.rs",
 ];
 
 /// A call of `.record_word()`.

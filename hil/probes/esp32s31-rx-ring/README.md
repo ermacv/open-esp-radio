@@ -27,7 +27,7 @@ The cases, their thresholds and the verdict are
 
 | Request | What the probe does |
 |---|---|
-| `snapshot-cold` | before the bring-up: the reset cause, as the adoption read it, and the radio domain's power, clock and reset words (`RadioDomain::observe_power`: PMU, HP_SYS_CLKRST, and MODEM_SYSCON and MODEM_LPCON when the modem register bus reads open, unreadable otherwise) |
+| `snapshot-cold` | before the bring-up: the reset cause, as the adoption read it, the radio domain's power, clock and reset words (`RadioDomain::observe_power`: PMU, HP_SYS_CLKRST, and MODEM_SYSCON and MODEM_LPCON when the modem register bus reads open, unreadable otherwise), and the console's words as the HAL's `UsbPads::received` reads them (`USB_DEVICE.CONF0`, `HP_SYS_CLKRST.USB_DEVICE_CTRL0`, `CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`) |
 | `bring-up` | the PHY's registration, coexistence, power, the clocks, the PHY client, the tracking due, the MAC's cold start on the ring, the channel; then it reads its snapshot after the bring-up |
 | `snapshot-up` | the cold snapshot's words read again after the bring-up, the temperature code, the RF PLL's frequency block and the PHY's calibration results |
 | `receive-counters` | the MAC's receive counters, the walker's standing and every descriptor's control word, raw and as its fields read (armed, done with its `LENGTH`, other); no ring's state after a failed turn's stop |

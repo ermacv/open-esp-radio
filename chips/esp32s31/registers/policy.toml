@@ -2654,3 +2654,18 @@ value = "i8"
 arithmetic = "symmetric-saturation"
 description = "phy_txiq_set_reg clamps the signed coefficient to ±63, the most negative two's-complement endpoint excluded, before it stores the field."
 sources = ["ROM_REV0_PHY_IQ_COEFFICIENTS"]
+
+[[record-words]]
+register = "USB_DEVICE.CONF0"
+reason = "The radio pair's cold snapshot keeps the console's pad word as the ROM and the bootloader hand it over, after each kind of start."
+sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG", "HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129"]
+
+[[record-words]]
+register = "HP_SYS_CLKRST.USB_DEVICE_CTRL0"
+reason = "The radio pair's cold snapshot keeps the console's bus clock as the ROM and the bootloader hand it over, after each kind of start."
+sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE", "HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129"]
+
+[[record-words]]
+register = "CNNT_SYS.SYS_HP_USB_DEVICE_CTRL"
+reason = "The radio pair's cold snapshot keeps the console's PHY clock and reset as the ROM and the bootloader hand them over, after each kind of start."
+sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE", "HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129"]

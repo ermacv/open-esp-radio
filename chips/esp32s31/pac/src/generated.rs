@@ -58384,6 +58384,13 @@ pub mod cnnt_sys {
             pub const fn sys_usb_device_rst_en(self) -> super::super::dictionaries::Reset {
                 super::super::dictionaries::Reset::from_field(self.0 >> 31)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -105452,6 +105459,13 @@ pub mod hp_sys_clkrst {
             #[inline]
             pub const fn reg_usb_device_apb_clk_en(self) -> bool {
                 (self.0 & 0x00000001) != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -259458,6 +259472,13 @@ pub mod usb_serial_jtag {
             #[inline]
             pub const fn usb_phy_tx_edge_sel(self) -> bool {
                 (self.0 & 0x00010000) != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 

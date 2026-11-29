@@ -151,7 +151,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   back. What an owner does not own it does not take down: it opens it and
   leaves it, and the other user is named at the site with its `SOURCE:`. A block has one owner, which resets
   it once, when it takes it: no start resets a block, and no code resets a
-  block of another owner. A word that serves several blocks has one writing
+  block of another owner. A block an earlier stage hands over running,
+  with a user on it (the console with the host's session), is not reset
+  at its take: its owner compares every word it owns with the values it
+  wants, a constant; equal, it writes nothing; different, it runs its one
+  set-up, the reset first. No write is chosen by the difference found.
+  A word that serves several blocks has one writing
   context: its owner gives each block's owner an operation, and does in it
   what the word's other users need. A port holds state about its hardware
   only: no count or delay of a policy, no plan for later, nothing that
