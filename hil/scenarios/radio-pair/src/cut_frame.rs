@@ -252,15 +252,15 @@ fn observe_closed(
 
 /// The controls (`tasks/501`): one frame into the ring of six armed whole.
 /// The lengths in descriptors are `word_padded(64 + length) / 256`
-/// (`HW_RX_CHAIN_LAPS_20261117`): 400 takes two, 1 216 five (it ends before
-/// the tail), 1 472 six (it ends in the tail).
+/// (`HW_RX_CHAIN_LAPS_20261117`): 400 takes two, 1 150 five (it ends before
+/// the tail), 1 350 six (it ends in the tail), each inside its count.
 const CONTROLS: [(&str, Frame, u16); 6] = [
     ("c1", Frame::Broadcast, 400),
     ("c2", Frame::Addressed, 400),
-    ("c3", Frame::Broadcast, 1_216),
-    ("c4", Frame::Broadcast, 1_472),
-    ("c5", Frame::Addressed, 1_216),
-    ("c6", Frame::Addressed, 1_472),
+    ("c3", Frame::Broadcast, 1_150),
+    ("c4", Frame::Broadcast, 1_350),
+    ("c5", Frame::Addressed, 1_150),
+    ("c6", Frame::Addressed, 1_350),
 ];
 
 /// One control into `record`: the frame, the sender's answer, then the ring
@@ -466,6 +466,12 @@ mod tests {
             .map(|(_, _, length)| descriptors(*length))
             .collect();
         assert_eq!(lengths, [2, 2, 5, 6, 5, 6]);
+        // Each inside its count, not on its edge: 1 214 and 1 414 bytes.
+        let bytes: Vec<_> = CONTROLS
+            .iter()
+            .map(|(_, _, length)| 64 + usize::from(*length))
+            .collect();
+        assert!(bytes.iter().all(|bytes| bytes % 256 != 0));
     }
 
     #[test]
