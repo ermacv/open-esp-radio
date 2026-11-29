@@ -46,6 +46,7 @@ use crate::radio::ieee80211::dma::space::DmaSpace;
 use crate::radio::ieee80211::init::MacStopReset;
 use crate::radio::ieee80211::mac::MacCoreOpen;
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
+use crate::system::cycles::CycleCounter;
 use crate::system::memory::dma_address::PlacementProjection;
 use crate::system::memory::dma_static::Placed;
 
@@ -331,11 +332,11 @@ where
     /// takes the MAC core opened with its runtime stop held
     /// (`WifiMacHal::open_core`), before the one BASE. The walker is not
     /// started: the start it gives does ([`Self::enable_walker`]).
-    pub fn publish_cold(
-        place: &mut MaybeUninit<Self>,
+    pub fn publish_cold<'p, const LONGEST: usize>(
+        place: &'p mut MaybeUninit<Self>,
         parts: RxRingParts<B, BYTES, N, W>,
         core: MacCoreOpen,
-    ) -> (Occupied<'_, Self>, WalkerStart) {
+    ) -> (Occupied<'p, Self>, WalkerStart) {
         let () = Self::HEADER;
         let MacCoreOpen { .. } = core;
         let RxRingParts {
@@ -368,7 +369,7 @@ where
                 arena,
                 slots,
                 walker,
-                list: ReceiveList::PUBLISHED,
+                list: ReceiveList::published::<Atoms<'p, B, BYTES, N, W, CycleCounter>, LONGEST>(),
             },
         );
         (ring, WalkerStart { _private: () })
@@ -594,6 +595,7 @@ where
 {
     type Buffer = Handle<B>;
     type Control = Option<WifiRxDmaDescriptorControl>;
+    const BYTES_ABOVE_FLOOR: usize = B::SIZE - B::FLOOR;
     type Single = Span<B>;
     type Last = LastBytes<B>;
 

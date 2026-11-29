@@ -50,6 +50,11 @@ where
 /// The place a chain is joined into.
 const PLACE: usize = 4 * SIZE;
 
+/// The longest unit the bench's ring is sized for: every descriptor but
+/// the tail above the 64-octet floor. The bench's chains may be longer: the
+/// relation sizes a ring, it bounds no frame.
+const LONGEST: usize = (RING - 1) * (SIZE - 64);
+
 /// A single unit's buffer out for `spare`, inside its limits.
 fn lend<B, K>(
     unit: SingleUnit<'_, '_, RING, Atoms<'_, B, BYTES, RING, ModelWalker, K>>,
@@ -366,7 +371,7 @@ fn bench<B: Brand<Window = DmaWindow, Static = HostPlace<ArenaPlace<B, BYTES>>>>
         arena,
         ring,
     };
-    let (ring, start) = RxRing::publish_cold(place, parts, core_open());
+    let (ring, start) = RxRing::publish_cold::<LONGEST>(place, parts, core_open());
     Bench {
         ring,
         start: Some(start),
@@ -808,7 +813,7 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
         "the lent unit is out, every other buffer back"
     );
     drop(lent);
-    let (again, _start) = RxRing::publish_cold(place, parts, core_open());
+    let (again, _start) = RxRing::publish_cold::<LONGEST>(place, parts, core_open());
     let buffers: Vec<u32> = again
         .table
         .descriptors

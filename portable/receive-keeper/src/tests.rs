@@ -222,7 +222,7 @@ fn run(
         place_tx.try_send(place).unwrap();
     }
     let mut script = Script::new(units);
-    let mut ends = Ends {
+    let mut ends = Ends::<'_, '_, u32, L, L, 4, 4, 4> {
         down: down_tx,
         spares: spare_rx,
         places: place_rx,

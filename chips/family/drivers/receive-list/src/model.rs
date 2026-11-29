@@ -201,6 +201,7 @@ impl<const N: usize> Port<N> for Model<N> {
     type Control = (bool, Option<u16>);
     type Single = usize;
     type Last = usize;
+    const BYTES_ABOVE_FLOOR: usize = SIZE - FLOOR;
 
     fn cursor(&mut self) -> Raw {
         Raw {
