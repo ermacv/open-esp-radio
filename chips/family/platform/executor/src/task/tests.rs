@@ -26,14 +26,21 @@ fn pend(executor: u8) {
 
 /// The tests' binding: its one waker vtable and a pend each test thread
 /// counts.
-pub(crate) struct TestBinding;
+pub struct TestBinding;
 
 /// The tests' one waker vtable.
 static TEST_VTABLE: RawWakerVTable = waker_vtable::<TestBinding>();
 
 impl Wakes for TestBinding {
+    type LevelBytes = crate::level::tests::TestBytes;
     fn vtable() -> &'static RawWakerVTable {
         &TEST_VTABLE
+    }
+    fn level_hart() -> Result<oer_portable_riscv::OnHart<0>, usize> {
+        crate::level::tests::level_hart()
+    }
+    fn refuse_crossed_level_wake(current: usize) -> ! {
+        crate::level::tests::refuse_crossed(current)
     }
     // A host test runs one hart: every wake is on its executor's.
     fn admit_wake(_: SoftwareInterrupt) {}

@@ -59,7 +59,11 @@ pub struct Esp32s31 {
     _private: (),
 }
 #[cfg(target_arch = "riscv32")]
-oer_chips_family_platform_executor::bind!(Esp32s31, oer_chips_esp32s31_hal::system::platform::Port);
+oer_chips_family_platform_executor::bind!(
+    Esp32s31,
+    oer_chips_esp32s31_hal::system::platform::Port,
+    level bytes oer_chips_esp32s31_hal::system::platform::TaskBytes<0>
+);
 
 #[cfg(target_arch = "riscv32")]
 impl oer_chips_family_platform_runtime::adoption::Binding for Esp32s31 {

@@ -25,6 +25,9 @@ pub trait Binding: Sized + 'static {
     fn storage() -> &'static Storage<Self::Port>;
     /// The binding's one waker vtable.
     fn waker_vtable() -> &'static RawWakerVTable;
+    /// The bytes of a level task's line on hart 0, as the chip's controller
+    /// gives them.
+    type LevelBytes: oer_chips_family_platform_interrupt_table::TaskLineBytes<0> + Sync + 'static;
 }
 
 /// The blocks the executor owns, published once each: the counter latch
@@ -103,13 +106,14 @@ impl<B, O> TimeDriver<B, O> {
 /// ```ignore
 /// /// The ESP32-S31's executor binding.
 /// pub struct Esp32s31 { _private: () }
-/// oer_chips_family_platform_executor::bind!(Esp32s31, oer_chips_esp32s31_hal::system::platform::Port);
+/// oer_chips_family_platform_executor::bind!(Esp32s31, oer_chips_esp32s31_hal::system::platform::Port, level bytes oer_chips_esp32s31_hal::system::platform::TaskBytes<0>);
 /// ```
 #[macro_export]
 macro_rules! bind {
-    ($binding:ident, $port:ty) => {
+    ($binding:ident, $port:ty, level bytes $bytes:ty) => {
         impl $crate::Binding for $binding {
             type Port = $port;
+            type LevelBytes = $bytes;
             #[inline(always)]
             fn storage() -> &'static $crate::Storage<$port> {
                 // Every hart reads the lines and the counter latch.

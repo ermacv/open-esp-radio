@@ -537,7 +537,7 @@ pub struct InterruptGrant<
     /// 1's. Hart 0's are set when the root splits the partition, where its
     /// observer is published for hart 0's fatal path.
     config: Option<ClicObserver<C>>,
-    pending: P,
+    bytes: P,
 }
 
 pub use oer_chips_family_platform_port::ForeignHart;
@@ -549,7 +549,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptGrant<B
         bank: B,
         lines: Clic<C>,
         config: Option<ClicObserver<C>>,
-        pending: P,
+        bytes: P,
     ) -> Self {
         const {
             if B::HART != H {
@@ -560,7 +560,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptGrant<B
             bank,
             lines,
             config,
-            pending,
+            bytes,
         }
     }
 
@@ -601,7 +601,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptGrant<B
             bank,
             lines,
             mut config,
-            pending,
+            bytes,
         } = self;
         if let Some(config) = config.as_mut() {
             set_level_bits(config);
@@ -610,7 +610,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptGrant<B
             matrix: bank,
             clic: lines,
             _config: config,
-            pending,
+            bytes,
             hart,
         }
     }
@@ -620,7 +620,7 @@ impl<B: RouteBank, const H: u8, C: Placement> InterruptGrant<B, H, C> {
     /// The hart's pend lines, over the pending bytes the grant holds for
     /// its controller.
     pub(crate) const fn pend_lines(&self) -> PendLines<'static, H> {
-        PendLines::new(self.pending.pending)
+        PendLines::new(self.bytes.pending)
     }
 }
 
@@ -732,9 +732,8 @@ pub struct InterruptController<
     clic: Clic<C>,
     /// Hart 1's level-bits writer, retained once it set them.
     _config: Option<ClicObserver<C>>,
-    /// The hart's pending bytes, which the controller clears at a level
-    /// task's bind.
-    pending: P,
+    /// The hart's pending and enable bytes, which the controller stores.
+    bytes: P,
     /// The proof that the controller runs on hart `H`: the CLIC words
     /// reach the running hart's own controller.
     hart: OnHart<H>,
@@ -829,7 +828,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> Controller
 
     fn check(&self, line: Line, expected: LineExpectation) -> Result<(), LineObservation> {
         let index = line.ctrl;
-        let enabled = self.pending.enable_of(&self.clic, index) == LineEnable::Enabled;
+        let enabled = self.bytes.enable_of(&self.clic, index) == LineEnable::Enabled;
         let holds = match expected {
             LineExpectation::Disabled => !enabled,
             LineExpectation::Bound(control) => {
@@ -845,6 +844,60 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> Controller
     }
 }
 
+/// One task line's enable and pending bytes on hart `H`, its line fixed at
+/// the bind: what the router gives the line's holder
+/// ([`oer_chips_family_platform_interrupt_table::TaskLineBytes`]).
+pub struct TaskBytes<const H: u8> {
+    pending: &'static ClicPending<H>,
+    enables: &'static ClicEnables<H>,
+    index: Index<{ clic::ip::COUNT }>,
+}
+
+impl<const H: u8> oer_chips_family_platform_interrupt_table::TaskLineBytes<H> for TaskBytes<H>
+where
+    ClicPending<H>: Sync,
+    ClicEnables<H>: Sync,
+{
+    #[inline(always)]
+    fn enable(&self, hart: &OnHart<H>) {
+        self.enables.enable_line(self.index, hart);
+    }
+    #[inline(always)]
+    fn disable(&self, hart: &OnHart<H>) {
+        self.enables.disable_line(self.index, hart);
+    }
+    #[inline(always)]
+    fn clear(&self, hart: &OnHart<H>) {
+        self.pending.clear_line(self.index, hart);
+    }
+    #[inline(always)]
+    fn pend(&self, hart: &OnHart<H>) {
+        self.pending.pend_line(self.index, hart);
+    }
+}
+
+impl<B: RouteBank, const H: u8, C: Placement>
+    oer_chips_family_platform_interrupt_table::TaskController<H>
+    for InterruptController<B, H, C, HartLines<H>>
+where
+    ClicPending<H>: Sync,
+    ClicEnables<H>: Sync,
+{
+    type TaskBytes = TaskBytes<H>;
+
+    fn bind_task_line(&mut self, line: Line, control: Control) {
+        self.write_line(line, LineWrite::TaskLine(control));
+    }
+
+    fn task_bytes(&self, line: Line) -> TaskBytes<H> {
+        TaskBytes {
+            pending: self.bytes.pending,
+            enables: self.bytes.enables,
+            index: line.ctrl,
+        }
+    }
+}
+
 /// What a line write leaves: the line disabled, bound for its routed source
 /// at a control byte, or a level task's at a control byte.
 #[derive(Clone, Copy, Debug)]
@@ -852,6 +905,9 @@ enum LineWrite {
     Disable,
     Bind(Control),
     Task(Control),
+    /// A level task's line bound and left disabled: its enable is its
+    /// holder's.
+    TaskLine(Control),
 }
 
 /// The trigger of a bound line whose source is routed to it: level, its
@@ -973,6 +1029,16 @@ fn line_steps(write: LineWrite, enabled: bool) -> [Option<LineStep>; 4] {
             Some(LineStep::PendingClear),
             Some(LineStep::EnableOn),
         ],
+        LineWrite::TaskLine(control) => [
+            off,
+            Some(LineStep::AttributesAndLevel {
+                vectored: true,
+                trigger: TASK_TRIGGER,
+                control,
+            }),
+            Some(LineStep::PendingClear),
+            None,
+        ],
         LineWrite::Disable => [
             off,
             Some(LineStep::AttributesAndLevel {
@@ -1004,10 +1070,10 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptControl
     /// The line's bind or take-down ([`line_steps`]), each step one byte.
     fn write_line(&mut self, line: Line, write: LineWrite) {
         let index = line.ctrl;
-        let enabled = self.pending.enable_of(&self.clic, index) == LineEnable::Enabled;
+        let enabled = self.bytes.enable_of(&self.clic, index) == LineEnable::Enabled;
         for step in line_steps(write, enabled).into_iter().flatten() {
             match step {
-                LineStep::EnableOff => self.pending.disable(index, &self.hart),
+                LineStep::EnableOff => self.bytes.disable(index, &self.hart),
                 LineStep::AttributesAndLevel {
                     vectored,
                     trigger,
@@ -1020,8 +1086,8 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptControl
                         byte.set_ctl(control.bits());
                     });
                 }
-                LineStep::PendingClear => self.pending.clear(index, &self.hart),
-                LineStep::EnableOn => self.pending.enable(index, &self.hart),
+                LineStep::PendingClear => self.bytes.clear(index, &self.hart),
+                LineStep::EnableOn => self.bytes.enable(index, &self.hart),
             }
         }
     }

@@ -12,6 +12,19 @@ use task::{Extends, PollToken, Spawner, Tasks, Thread};
 /// What the module's `chip` items name, synthetic.
 pub trait ChipBinding: 'static {
     fn waker_vtable() -> &'static core::task::RawWakerVTable;
+    type LevelBytes: oer_chips_family_platform_interrupt_table::TaskLineBytes<0> + Sync + 'static;
+}
+
+/// A level line's bytes, synthetic.
+pub struct Bytes;
+impl oer_chips_family_platform_interrupt_table::TaskLineBytes<0> for Bytes {
+    fn enable(&self, _: &oer_portable_riscv::OnHart<0>) {}
+    fn disable(&self, _: &oer_portable_riscv::OnHart<0>) {}
+    fn clear(&self, _: &oer_portable_riscv::OnHart<0>) {}
+    fn pend(&self, _: &oer_portable_riscv::OnHart<0>) {}
+}
+mod level {
+    pub(crate) fn wake_level<W: crate::task::Wakes>(_: *const ()) {}
 }
 pub use ChipBinding as Binding;
 mod executor {
@@ -20,10 +33,14 @@ mod executor {
     }
     pub(crate) fn admit_wake<B: crate::Binding>(_: crate::SoftwareInterrupt) {}
     pub(crate) fn pend_task<B: crate::Binding>(_: crate::SoftwareInterrupt) {}
+    pub(crate) fn refuse_crossed_wake<B: crate::Binding>(_: u8, _: usize, _: usize) -> ! {
+        loop {}
+    }
 }
 
 pub struct Chip;
 impl ChipBinding for Chip {
+    type LevelBytes = Bytes;
     fn waker_vtable() -> &'static core::task::RawWakerVTable {
         const VTABLE: core::task::RawWakerVTable = core::task::RawWakerVTable::new(
             |data| core::task::RawWaker::new(data, &VTABLE),

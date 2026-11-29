@@ -595,6 +595,46 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
         })
     }
 
+    /// Bind level task `E`'s line as a task's and leave it disabled: its
+    /// attributes and level written and its pending byte cleared, by the
+    /// controller, which never names this line again (a line is written
+    /// only by the install, before any router exists, and by a bind, which
+    /// consumes its entry's token). The line's enable and pending bytes go
+    /// to the one holder of the proof.
+    pub fn bind_task_line<E: crate::TaskEntry + Entry<Table = T>>(
+        &mut self,
+        _token: E,
+    ) -> (crate::TaskBound<E>, C::TaskBytes)
+    where
+        C: crate::TaskController<H>,
+    {
+        const {
+            if !matches!(E::CLASS, crate::Class::LevelTask) {
+                panic!("a task line is a level task's")
+            }
+            if E::LEVEL < 1 || E::LEVEL as u16 > C::LEVEL_BITS.levels() {
+                panic!("the entry's level is no level of the controller's lines")
+            }
+            if E::HART != H {
+                panic!("the entry belongs to the router's hart")
+            }
+        };
+        let line = const {
+            match nth(C::LINES, E::LINE as usize) {
+                Some(line) => line,
+                None => panic!("the entry's line is no line of the controller"),
+            }
+        };
+        let control = const {
+            match C::LEVEL_BITS.control(E::LEVEL as u16) {
+                Ok(control) => control,
+                Err(_) => panic!("the entry's level is no level of the controller"),
+            }
+        };
+        self.controller.bind_task_line(line, control);
+        (crate::TaskBound::new(), self.controller.task_bytes(line))
+    }
+
     /// Prove that each of `P`'s sources is routed nowhere on this hart and
     /// that no entry of the table binds one: the router, their one writer,
     /// never routes them then. A driver that polls `P`'s events takes the
