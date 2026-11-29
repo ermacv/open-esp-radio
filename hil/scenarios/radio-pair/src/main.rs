@@ -95,16 +95,20 @@ const STEP: Duration = Duration::from_secs(5);
 /// start, the channel.
 const BRING_UP: Duration = Duration::from_secs(30);
 /// Case C's rounds: enough for the sender to outlast the receiver's
-/// schedule, by its fastest round, with half again as margin.
+/// schedule, at the round's counted length, with half again as margin.
 /// Evaluated at build time: an overflow does not build.
-const ROUNDS: u32 = RECEIVER_SCHEDULE_MS * 1_000 / 2 * 3 / FASTEST_ROUND_MICROS;
+const ROUNDS: u32 = RECEIVER_SCHEDULE_MS * 1_000 / 2 * 3 / COUNTED_ROUND_MICROS;
 /// How long the rounds may take: three times the receiver's schedule, which
-/// the rounds outlast by the margin at the fastest round.
+/// the rounds outlast by the margin at the counted round.
 const ROUNDS_TIMEOUT: Duration = Duration::from_millis(3 * RECEIVER_SCHEDULE_MS as u64);
-/// The fastest of case C's rounds, in microseconds: below the observed
-/// average (10 000 rounds in about 75 s, 7.5 ms, the stand run of
-/// `evidence/477`).
-const FASTEST_ROUND_MICROS: u32 = 7_000;
+/// The length of one of case C's rounds the count takes, in microseconds.
+/// It is below the observed average (`evidence/468`: 10 000 rounds in
+/// 78.08 s with 7 708 ACK timeouts; `evidence/477`: 74.91 s with 6 558),
+/// not the fastest round: a timeout costs about 2.75 ms, so a round with
+/// none takes about 5.7 ms. At that length the 16 435 rounds last about
+/// 93.7 s against the receiver's schedule of 76.7 s, which the margin
+/// covers.
+const COUNTED_ROUND_MICROS: u32 = 7_000;
 /// What a turn takes beside its two windows: its stop, cold start, RF's
 /// close and wake or power turn, and the request's way (the stand run of
 /// `evidence/477`: 453 ms a turn for 400 ms of windows).
@@ -711,11 +715,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_rounds_outlast_the_receiver_s_schedule_at_the_fastest_round_with_margin() {
-        let sending_micros = u64::from(ROUNDS) * u64::from(FASTEST_ROUND_MICROS);
+    fn the_rounds_outlast_the_receiver_s_schedule_at_the_counted_round_with_margin() {
+        let sending_micros = u64::from(ROUNDS) * u64::from(COUNTED_ROUND_MICROS);
         let schedule_micros = u64::from(RECEIVER_SCHEDULE_MS) * 1_000;
-        assert!(sending_micros >= schedule_micros * 3 / 2 - u64::from(FASTEST_ROUND_MICROS));
-        assert!(sending_micros < schedule_micros * 3 / 2 + u64::from(FASTEST_ROUND_MICROS));
+        assert!(sending_micros >= schedule_micros * 3 / 2 - u64::from(COUNTED_ROUND_MICROS));
+        assert!(sending_micros < schedule_micros * 3 / 2 + u64::from(COUNTED_ROUND_MICROS));
         assert!(ROUNDS_TIMEOUT.as_micros() > u128::from(sending_micros));
     }
 
