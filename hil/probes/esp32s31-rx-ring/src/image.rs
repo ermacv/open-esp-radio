@@ -34,7 +34,7 @@ use oer_chips_esp32s31_hal::{
     radio::ieee80211::{
         client::{WifiClocked, WifiClocksOn},
         dma::{
-            receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
+            receive::{Reload, RxDescriptors, RxRing, RxRingParts, RxTable},
             space::ChipDma,
         },
         init::MacColdStartConfig,
@@ -64,11 +64,13 @@ use oer_portable_settle::SettleCounter as _;
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 
-/// The ring: sixteen descriptors; the arena's other sixteen buffers
+/// The ring: six descriptors in this observation branch (`tasks/498`: 960
+/// bytes above the floors, so a frame of 1 500 octets is longer than the
+/// ring); sixteen on the merged tree; the arena's other sixteen buffers
 /// are the spares a lent unit is exchanged for. Each buffer is 256 octets
 /// with the 64-octet header below its floor: case C's 700- and 1 500-octet
 /// frames are chains of three and of seven descriptors.
-const RING: usize = 16;
+const RING: usize = 6;
 const SIZE: usize = 256;
 const FLOOR: usize = 64;
 const BUFFERS: usize = 32;
@@ -76,6 +78,9 @@ const SPARES: usize = BUFFERS - RING;
 const BYTES: usize = BUFFERS * SIZE;
 /// A long place: the longest frame joined, its FCS and padding included.
 const COPY: usize = 1_600;
+/// The longest unit the ring is sized for: every descriptor but the tail
+/// above its floor.
+const RING_LONGEST: usize = (RING - 1) * (SIZE - FLOOR);
 
 oer_portable_memory::arena! {
     /// The ring's buffers and the spares.
@@ -622,6 +627,137 @@ async fn window(
     Ok(counts)
 }
 
+/// The ring read raw, for the observation (`tasks/497`).
+fn observation(
+    ring: &mut oer_portable_memory::Occupied<'static, Ring>,
+    floor_of: usize,
+) -> service::Observation {
+    let raw = ring.observe_raw(floor_of);
+    service::Observation {
+        last: raw.last,
+        next: raw.next,
+        reload_pending: raw.reload_pending,
+        start: u8::try_from(raw.start).unwrap_or(u8::MAX),
+        tail: u8::try_from(raw.tail).unwrap_or(u8::MAX),
+        words: ring
+            .descriptor_controls()
+            .iter()
+            .map(|word| word.bits())
+            .collect(),
+        links: raw.links.iter().copied().collect(),
+        floor_of: u8::try_from(floor_of).unwrap_or(u8::MAX),
+        floor: raw.floor.iter().copied().collect(),
+    }
+}
+
+/// One service by the order and the keeper, for the observation: what came
+/// down, the keeper's report, the walk's end, and the ring read after.
+fn serve_once(
+    service: &mut Service<'_>,
+    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+    floor_of: u8,
+) -> service::Acted {
+    let Service {
+        ring,
+        arena,
+        spares: kept,
+        station,
+        sender,
+    } = service;
+    let (arena, station, sender) = (*arena, *station, *sender);
+    let mut store = [[0_u8; COPY]; PLACES];
+    let mut down_queue = AffineSpscQueue::<keeper::Down<'_, Handle<RingRx>, COPY>, RING>::new();
+    let mut spare_queue = AffineSpscQueue::<Handle<RingRx>, SPARES>::new();
+    let mut place_queue = AffineSpscQueue::<Place<'_, COPY>, PLACES>::new();
+    let (down_tx, down_rx) = down_queue.split();
+    let (spares_up, spares_rx) = spare_queue.split();
+    let (places_up, places_rx) = place_queue.split();
+    let mut ends = Ends::<'_, '_, Handle<RingRx>, COPY, COPY, RING, SPARES, PLACES> {
+        down: down_tx,
+        spares: spares_rx,
+        places: places_rx,
+    };
+    while let Some(spare) = kept.pop() {
+        if let Err(AffineSpscTrySendError(spare)) = spares_up.try_send(spare) {
+            let _ = kept.push(spare);
+            break;
+        }
+    }
+    for place in &mut store {
+        if places_up.try_send(place).is_err() {
+            break;
+        }
+    }
+    let (served, ended) = {
+        let mut serving = ring.service(&cycles);
+        let mut walk = serving.walk();
+        let served = ends.serve(&mut Recording {
+            walk: &mut walk,
+            record: None,
+            station,
+            sender,
+        });
+        let ended = match walk.end() {
+            Ok(()) => 0,
+            Err(Anomaly::Length { .. }) => 1,
+            Err(Anomaly::DoorbellPending) => 2,
+        };
+        (served, ended)
+    };
+    let mut given = heapless::Vec::<service::Given, { service::OBSERVED }>::new();
+    let mut note = |bytes: &[u8], len: usize, how: service::GivenAs| {
+        let check = match check(bytes, len, station, sender) {
+            Seen::Sender {
+                bytes: true,
+                length: true,
+                ..
+            } => service::Checked::SenderWhole,
+            Seen::Sender { .. } => service::Checked::SenderNotWhole,
+            Seen::Foreign | Seen::Pattern { .. } => service::Checked::Other,
+        };
+        let _ = given.push(service::Given {
+            how,
+            len: u32::try_from(len).unwrap_or(u32::MAX),
+            check,
+            kind: bytes.first().copied().unwrap_or(0),
+            from: bytes.get(15).copied().unwrap_or(0),
+        });
+    };
+    while let Ok(down) = down_rx.try_receive() {
+        match down {
+            keeper::Down::Rebound { buffer, len } => {
+                note(arena.bytes(&buffer), len, service::GivenAs::Rebound);
+                let _ = kept.push(buffer);
+            }
+            keeper::Down::Joined { place, len } => {
+                note(
+                    place.get(..len).unwrap_or(&[]),
+                    len,
+                    service::GivenAs::Joined,
+                );
+            }
+        }
+    }
+    while let Ok(spare) = ends.spares.try_receive() {
+        let _ = kept.push(spare);
+    }
+    service::Acted::Served {
+        given,
+        rebound: served.rebound,
+        joined: served.joined,
+        longer: served.longer,
+        stop: match served.stop {
+            keeper::Stop::Walked => 0,
+            keeper::Stop::DownFull => 1,
+            keeper::Stop::NoSpare => 2,
+            keeper::Stop::NoPlace => 3,
+            keeper::Stop::Blocked(_) => 4,
+        },
+        ended,
+        after: observation(ring, usize::from(floor_of)),
+    }
+}
+
 /// A frame's check, counted.
 fn tally(seen: Seen, counts: &mut Counts) {
     match seen {
@@ -860,6 +996,20 @@ pub(crate) enum Answer {
     HandedOver(service::HandedOver),
     TakenDown(service::TakenDown),
     Resetting(service::Resetting),
+    Looked(service::Looked),
+    Acted(service::Acted),
+}
+
+impl From<service::Looked> for Answer {
+    fn from(answer: service::Looked) -> Self {
+        Self::Looked(answer)
+    }
+}
+
+impl From<service::Acted> for Answer {
+    fn from(answer: service::Acted) -> Self {
+        Self::Acted(answer)
+    }
 }
 
 impl From<service::Resetting> for Answer {
@@ -964,6 +1114,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::HandedOver(answer) => frame.write(answer),
             Self::TakenDown(answer) => frame.write(answer),
             Self::Resetting(answer) => frame.write(answer),
+            Self::Looked(answer) => frame.write(answer),
+            Self::Acted(answer) => frame.write(answer),
         }
     }
 }
@@ -1419,6 +1571,8 @@ fn refuse(identity: Reply<'_>, request: ReceiverCommand, refusal: Refusal) {
         ReceiverCommand::PowerWords(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
+        ReceiverCommand::Look(_) => answer(identity, service::Looked::Refused(refusal)),
+        ReceiverCommand::Act(_) => answer(identity, service::Acted::Refused(refusal)),
     }
 }
 
@@ -1680,7 +1834,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             arena,
             ring: handles,
         };
-        let (ring, enabled) = begin::<_, BYTES, RING, COPY>(
+        let (ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST>(
             &mut access,
             &mut mac_irq,
             &mut power_irq,
@@ -2105,7 +2259,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 };
                 let (mut access, clocks_on) = clocked.into_running();
                 let parts = Parts { walker, ..parts };
-                let (mut ring, enabled) = begin::<_, BYTES, RING, COPY>(
+                let (mut ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST>(
                     &mut access,
                     turns.mac_irq,
                     turns.power_irq,
@@ -2255,6 +2409,44 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                             service::Stood::Standing(pair::standing_of(ring.standing())),
                         );
                     }
+                    ReceiverCommand::Look(request) => {
+                        answer(
+                            id,
+                            service::Looked::Looked(observation(
+                                ring,
+                                usize::from(request.floor_of),
+                            )),
+                        );
+                    }
+                    ReceiverCommand::Act(request) => match request.act {
+                        service::Acting::WayOut => {
+                            let acted = match ring.way_out_by_probe(&cycles) {
+                                Some((start, last, reload)) => service::Acted::WayOut {
+                                    start: u8::try_from(start).unwrap_or(u8::MAX),
+                                    last: u8::try_from(last).unwrap_or(u8::MAX),
+                                    reload_pending: reload == Reload::Pending,
+                                    after: observation(ring, usize::from(request.floor_of)),
+                                },
+                                None => service::Acted::Refused(Refusal::StepFailed),
+                            };
+                            answer(id, acted);
+                        }
+                        service::Acting::Serve => {
+                            let Some(sender) = sender else {
+                                answer(id, service::Acted::Refused(Refusal::NoSender));
+                                continue;
+                            };
+                            let mut service = Service {
+                                ring,
+                                arena,
+                                spares: &mut spares,
+                                station,
+                                sender,
+                            };
+                            let acted = serve_once(&mut service, cycles, request.floor_of);
+                            answer(id, acted);
+                        }
+                    },
                     // Answered above.
                     ReceiverCommand::SnapshotUp(_)
                     | ReceiverCommand::BringUp(_)

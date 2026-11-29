@@ -176,6 +176,18 @@ pub struct Standing {
     pub unchanged: bool,
 }
 
+/// The ring read raw ([`RxRing::observe_raw`]).
+#[derive(Clone, Copy, Debug)]
+pub struct RawObservation<const N: usize> {
+    pub last: u32,
+    pub next: u32,
+    pub reload_pending: bool,
+    pub start: usize,
+    pub tail: usize,
+    pub links: [u32; N],
+    pub floor: [u8; 64],
+}
+
 /// The doorbell's state: still pending, or accepted by the walker.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Reload {
@@ -483,6 +495,83 @@ where
             .ring
             .each_ref()
             .map(RxDescriptor::word0)
+    }
+
+    /// The ring read raw, for the observation of a frame cut at the zero link
+    /// (`tasks/497`; this branch is not merged): the cursor's two words, the
+    /// doorbell's state, every descriptor's link (its word 0 is
+    /// [`Self::descriptor_controls`]'), the order's start
+    /// and tail, and the first 64 bytes of descriptor `floor_of`'s buffer.
+    pub fn observe_raw(&mut self, floor_of: usize) -> RawObservation<N> {
+        let (last, next) = self.walker.cursor();
+        let reload_pending = self.walker.reload() == Reload::Pending;
+        let ring = &self.table.descriptors.ring;
+        RawObservation {
+            last,
+            next,
+            reload_pending,
+            start: self.list.start().get(),
+            tail: self.list.tail().get(),
+            links: ring.each_ref().map(RxDescriptor::next_address),
+            floor: self.floor_bytes(floor_of),
+        }
+    }
+
+    /// The first 64 bytes of descriptor `at`'s buffer.
+    fn floor_bytes(&self, at: usize) -> [u8; 64] {
+        let Some(lent) = self.slots.get(at) else {
+            return [0; 64];
+        };
+        #[allow(unsafe_code, reason = "the observation branch's read of a lent buffer")]
+        // SAFETY: an observation of this branch only: read while the walker
+        // stands, after the frame under observation, and before any write;
+        // a byte the walker writes meanwhile is seen as written or not, and
+        // nothing is decided by it.
+        let quiet = unsafe { Quiet::assume(lent, Span::FULL) };
+        self.arena
+            .inspect(&quiet, |handle| self.arena.floor(handle).copy())
+    }
+
+    /// The probe's own writes of the report's way out (`tasks/497`, this
+    /// branch only): the descriptors from the order's start to the one before
+    /// the cursor's `LAST` re-armed in place, the one before `LAST` its link
+    /// zero, `LAST`'s link to the start, the doorbell within its settle. The
+    /// order's state is left as it was. `None` when `LAST` is outside the
+    /// ring.
+    pub fn way_out_by_probe<K: SettleCounter + ?Sized>(
+        &mut self,
+        counter: &K,
+    ) -> Option<(usize, usize, Reload)> {
+        let (last, _) = self.walker.cursor();
+        let last = cursor_ring_index(last, self.table.base, N)?;
+        let start = self.list.start().get();
+        let ring = &self.table.descriptors.ring;
+        let before = (last + N - 1) % N;
+        let mut at = start;
+        while at != last {
+            if let Some(descriptor) = ring.get(at) {
+                descriptor.publish_word0(Self::ARMED);
+            }
+            at = (at + 1) % N;
+        }
+        self.walker.fence();
+        if let Some(descriptor) = ring.get(before) {
+            descriptor.publish_next(None);
+        }
+        if let (Some(descriptor), Some(first)) = (ring.get(last), self.table.links.get(start)) {
+            descriptor.publish_next(Some(*first));
+        }
+        self.walker.fence();
+        self.walker.ring();
+        self.walker.fence();
+        let walker = &mut self.walker;
+        let reload = match settle(Settle::new(RELOAD_SETTLE, counter), || {
+            (walker.reload() == Reload::Accepted).then_some(())
+        }) {
+            Ok(()) => Reload::Accepted,
+            Err(Unsettled) => Reload::Pending,
+        };
+        Some((start, last, reload))
     }
 
     /// One service of the ring: its order and its atoms, lent together

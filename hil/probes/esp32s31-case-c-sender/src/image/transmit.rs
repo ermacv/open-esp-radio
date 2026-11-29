@@ -282,8 +282,33 @@ const PROBE_SSID_LENGTH: u8 = {
     length as u8
 };
 
-/// One broadcast Probe Request from `station`, awaited: its completion's
-/// status.
+/// The byte at `offset` of a Probe Request's filling, `extra` octets past
+/// its shortest: Vendor Specific elements (IEEE 802.11-2020 9.4.2.25,
+/// element ID 221) of at most 255 octets each, none of one octet, their
+/// bodies each byte its offset's low byte.
+fn filling(offset: usize, extra: usize) -> u8 {
+    let (mut at, mut left) = (0_usize, extra);
+    while left > 0 {
+        let mut size = left.min(257);
+        if left.saturating_sub(size) == 1 {
+            size = size.saturating_sub(1);
+        }
+        if offset < at.saturating_add(size) {
+            return match offset.saturating_sub(at) {
+                0 => 221,
+                1 => u8::try_from(size.saturating_sub(2)).unwrap_or(u8::MAX),
+                _ => offset.to_le_bytes()[0],
+            };
+        }
+        at = at.saturating_add(size);
+        left = left.saturating_sub(size);
+    }
+    0
+}
+
+/// One broadcast Probe Request from `station` of `length` octets (its
+/// shortest, [`PROBE_LENGTH`], up to the slot's), awaited: its
+/// completion's status.
 ///
 /// IEEE 802.11-2020 9.3.3.9: Frame Control (type Management, subtype Probe
 /// Request), Duration, Address 1 and Address 3 the broadcast address,
@@ -295,7 +320,10 @@ pub(super) async fn probe_request(
     ordinary: &mut Descriptor,
     access: &mut RadioAccess,
     station: [u8; 6],
+    length: usize,
 ) -> Result<Ended, Failure> {
+    let length = length.max(PROBE_LENGTH).min(FRAME);
+    let extra = length.saturating_sub(PROBE_LENGTH);
     let mut frame = [0_u8; PROBE_LENGTH];
     frame[0] = 0x40;
     for (cell, byte) in frame[4..10].iter_mut().zip([0xff; 6]) {
@@ -316,10 +344,13 @@ pub(super) async fn probe_request(
     frame[PROBE_RATES] = 1;
     frame[PROBE_RATES + 1] = 1;
     frame[PROBE_RATES + 2] = 0x0c;
-    let lease = frames.lease_frame(ORDINARY_SLOT, PROBE_LENGTH, |offset| {
-        frame.get(offset).copied().unwrap_or(0)
+    let lease = frames.lease_frame(ORDINARY_SLOT, length, |offset| {
+        frame
+            .get(offset)
+            .copied()
+            .unwrap_or_else(|| filling(offset.saturating_sub(PROBE_LENGTH), extra))
     })?;
-    start(access, ordinary, lease, PROBE_LENGTH, frames.power, TIMEOUT)?;
+    start(access, ordinary, lease, length, frames.power, TIMEOUT)?;
     await_completion(access, ordinary).await
 }
 

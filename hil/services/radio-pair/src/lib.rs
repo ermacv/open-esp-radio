@@ -70,6 +70,10 @@ oer_protocols_hil_protocol::messages! {
     topic TakenDown = "radio-pair/taken-down";
     endpoint WarmReset = "radio-pair/warm-reset" => Resetting;
     topic Resetting = "radio-pair/resetting";
+    endpoint Look = "radio-pair/look" => Looked;
+    topic Looked = "radio-pair/looked";
+    endpoint Act = "radio-pair/act" => Acted;
+    topic Acted = "radio-pair/acted";
 }
 
 /// A page of the power and clock words the receiver kept at `which`.
@@ -621,8 +625,10 @@ pub enum To {
     /// receiver the host named ([`Target`]), which acknowledges each.
     Receiver { length: u16 },
     /// Broadcast Probe Requests of [`PROBE_SSID`]: management frames no
-    /// station acknowledges, and which no access point answers.
-    ProbeRequest,
+    /// station acknowledges, and which no access point answers; `length`
+    /// octets (without their FCS), the body filled out with Vendor
+    /// Specific elements past the shortest, up to [`SINGLE_LENGTHS`]'s end.
+    ProbeRequest { length: u16 },
 }
 
 /// The SSID of [`To::ProbeRequest`]: fixed, no access point's, never the
@@ -947,7 +953,115 @@ oer_protocols_hil_agent::service! {
         PowerWords(PowerWords) => command power_words,
         TakeDown(TakeDown) => command take_down,
         WarmReset(WarmReset) => command warm_reset,
+        Look(Look) => command look,
+        Act(Act) => command act,
     }
+}
+
+/// The ring as the receiver reads it, before any write (`tasks/497`): the
+/// cursor's two words raw, the doorbell's state, every descriptor's word 0
+/// whole and its link, the order's start and tail, and the first 64 bytes of
+/// the descriptor [`Look::floor_of`] names.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Observation {
+    pub last: u32,
+    pub next: u32,
+    pub reload_pending: bool,
+    pub start: u8,
+    pub tail: u8,
+    pub words: heapless::Vec<u32, OBSERVED>,
+    pub links: heapless::Vec<u32, OBSERVED>,
+    pub floor_of: u8,
+    pub floor: heapless::Vec<u8, 64>,
+}
+
+/// The descriptors an [`Observation`] reads at most.
+pub const OBSERVED: usize = 16;
+
+/// Read the ring; the first 64 bytes of descriptor `floor_of`'s buffer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Look {
+    pub floor_of: u8,
+}
+
+/// The answer to [`Look`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Looked {
+    Looked(Observation),
+    Refused(Refusal),
+}
+
+/// One act on the ring, then the ring read again (its first descriptor's
+/// floor, `floor_of`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Act {
+    pub act: Acting,
+    pub floor_of: u8,
+}
+
+/// What [`Act`] does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Acting {
+    /// One service by the order and the keeper.
+    Serve,
+    /// The probe's own writes of the report's way out: the descriptors from
+    /// the order's start to the one before `LAST` re-armed in place, the one
+    /// before `LAST` its link zero, `LAST`'s link to the start, the doorbell.
+    WayOut,
+}
+
+/// What one service sent down.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Given {
+    pub how: GivenAs,
+    pub len: u32,
+    pub check: Checked,
+    /// The frame's first byte (its Frame Control's first) and Address 2's
+    /// last.
+    pub kind: u8,
+    pub from: u8,
+}
+
+/// How a unit came down.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum GivenAs {
+    Rebound,
+    Joined,
+}
+
+/// The receiver's check of a frame that came down.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Checked {
+    /// The sender's frame to the station, whole by bytes and length.
+    SenderWhole,
+    /// The sender's, not whole.
+    SenderNotWhole,
+    /// Not the sender's frame to the station.
+    Other,
+}
+
+/// The answer to [`Act`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Acted {
+    Served {
+        given: heapless::Vec<Given, OBSERVED>,
+        rebound: u32,
+        joined: u32,
+        longer: u32,
+        /// The keeper's stop (`Stop` by name) and the walk's end (`Ok`, or
+        /// the anomaly by name).
+        stop: u8,
+        ended: u8,
+        after: Observation,
+    },
+    WayOut {
+        /// The order's start and the cursor's `LAST` it worked from.
+        start: u8,
+        last: u8,
+        reload_pending: bool,
+        after: Observation,
+    },
+    Refused(Refusal),
 }
 
 /// The largest request payload either image takes.

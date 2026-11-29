@@ -784,9 +784,15 @@ async fn worker(
                             )
                             .await
                         }
-                        service::To::ProbeRequest => {
-                            transmit::probe_request(&frames, &mut ordinary, &mut access, station)
-                                .await
+                        service::To::ProbeRequest { length } => {
+                            transmit::probe_request(
+                                &frames,
+                                &mut ordinary,
+                                &mut access,
+                                station,
+                                usize::from(length),
+                            )
+                            .await
                         }
                     };
                     match sent {

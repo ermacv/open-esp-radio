@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 10] = [
+const CASES: [Case; 11] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -86,6 +86,10 @@ const CASES: [Case; 10] = [
     Case {
         name: "warm-reset",
         run: take_down::warm_reset,
+    },
+    Case {
+        name: "cut-frame",
+        run: cut_frame::cut_frame,
     },
 ];
 
@@ -217,6 +221,7 @@ static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 /// run began after a power cycle (`tasks/473`).
 static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
+mod cut_frame;
 mod first_frame;
 mod ring_full;
 mod take_down;

@@ -1,0 +1,257 @@
+//! `cut-frame` (`tasks/497`, `tasks/498`; this branch is not merged): a frame
+//! longer than what is armed ahead of it, on the receiver's ring of six
+//! descriptors (960 bytes above the floors). Four states, each three times
+//! on a ring published anew. Before any write, and after each act, the
+//! receiver reads its ring raw ([`service::Observation`]); the case decides
+//! nothing by what it reads. Its tables are the record.
+
+use oer_hil_services_radio_pair::{
+    Act, Acted, Acting, Burst, Bursted, Look, Looked, SentOne, Single, To,
+};
+use oer_tools_hil_harness::{Cx, Failure};
+
+use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
+use crate::ring_full::burst_bound;
+use crate::{RECEIVER, SENDER, STEP, keep};
+
+/// Each observation's repeats, and the attempts a foreign frame may take.
+const REPEATS: usize = 3;
+const ATTEMPTS: usize = REPEATS + 3;
+/// The singles left unserved before the long frame, and their length.
+const SINGLES: u16 = 3;
+const SINGLE: u16 = 100;
+/// The ordinary frames after the first act.
+const ORDINARY: u16 = 3;
+
+/// One state of `tasks/498`'s table.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+struct State {
+    number: u8,
+    /// Singles completed and not served before the long frame.
+    singles: u16,
+    /// The long frame: broadcast or addressed (acknowledged), its octets.
+    broadcast: Frame,
+    length: u16,
+    /// The first act: one service, or the probe's way out.
+    act: Acting,
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+enum Frame {
+    Broadcast,
+    Addressed,
+}
+
+const STATES: [State; 4] = [
+    State {
+        number: 1,
+        singles: 0,
+        broadcast: Frame::Broadcast,
+        length: 1_500,
+        act: Acting::WayOut,
+    },
+    State {
+        number: 2,
+        singles: SINGLES,
+        broadcast: Frame::Broadcast,
+        length: 900,
+        act: Acting::Serve,
+    },
+    State {
+        number: 3,
+        singles: SINGLES,
+        broadcast: Frame::Addressed,
+        length: 900,
+        act: Acting::Serve,
+    },
+    State {
+        number: 4,
+        singles: 0,
+        broadcast: Frame::Addressed,
+        length: 1_500,
+        act: Acting::WayOut,
+    },
+];
+
+/// Whether a service gave a frame of another station than the sender (by
+/// Address 2's last octet).
+fn foreign(acted: &Acted, sender: [u8; 6]) -> bool {
+    match acted {
+        Acted::Served { given, .. } => given.iter().any(|each| each.from != sender[5]),
+        Acted::WayOut { .. } | Acted::Refused(_) => false,
+    }
+}
+
+/// One observation of `state`, and whether another station's frame fell into
+/// it.
+fn observe(
+    cx: &mut Cx<'_>,
+    state: State,
+    sender: [u8; 6],
+) -> Result<(serde_json::Value, bool), Failure> {
+    fresh_receiver(cx, sender)?;
+    let quiet: Looked = cx.device(RECEIVER)?.call(Look { floor_of: 0 }, STEP)?;
+    let singles: Option<Bursted> = if state.singles == 0 {
+        None
+    } else {
+        Some(cx.device(SENDER)?.call(
+            Burst {
+                to: To::Receiver { length: SINGLE },
+                frames: state.singles,
+                gap_micros: 0,
+            },
+            burst_bound(state.singles),
+        )?)
+    };
+    let long = match state.broadcast {
+        Frame::Broadcast => {
+            let sent: Bursted = cx.device(SENDER)?.call(
+                Burst {
+                    to: To::ProbeRequest {
+                        length: state.length,
+                    },
+                    frames: 1,
+                    gap_micros: 0,
+                },
+                burst_bound(1),
+            )?;
+            serde_json::to_value(sent)
+        }
+        Frame::Addressed => {
+            let sent: SentOne = cx.device(SENDER)?.call(
+                Single {
+                    length: state.length,
+                },
+                STEP,
+            )?;
+            serde_json::to_value(sent)
+        }
+    }
+    .unwrap_or_default();
+    let floor_of = u8::try_from(state.singles).unwrap_or(u8::MAX);
+    let before: Looked = cx.device(RECEIVER)?.call(Look { floor_of }, STEP)?;
+    let first: Acted = cx.device(RECEIVER)?.call(
+        Act {
+            act: state.act,
+            floor_of,
+        },
+        STEP,
+    )?;
+    let ordinary: Bursted = cx.device(SENDER)?.call(
+        Burst {
+            to: To::Receiver { length: SINGLE },
+            frames: ORDINARY,
+            gap_micros: 0,
+        },
+        burst_bound(ORDINARY),
+    )?;
+    let last: Acted = cx.device(RECEIVER)?.call(
+        Act {
+            act: Acting::Serve,
+            floor_of: 0,
+        },
+        STEP,
+    )?;
+    stop_receiver(cx)?;
+    let foreign = foreign(&first, sender) || foreign(&last, sender);
+    Ok((
+        serde_json::json!({
+            "state": state,
+            "quiet": quiet,
+            "singles": singles,
+            "long": long,
+            "before": before,
+            "first": first,
+            "ordinary": ordinary,
+            "last": last,
+            "foreign": foreign,
+        }),
+        foreign,
+    ))
+}
+
+pub(crate) fn cut_frame(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let station = fresh_receiver(cx, sender)?;
+    stop_receiver(cx)?;
+    target(cx, station)?;
+    let mut samples = Vec::new();
+    let mut short = Vec::new();
+    for state in STATES {
+        let mut complete = 0;
+        for _ in 0..ATTEMPTS {
+            if complete == REPEATS {
+                break;
+            }
+            let (sample, foreign) = observe(cx, state, sender)?;
+            if !foreign {
+                complete = complete.saturating_add(1);
+            }
+            samples.push(sample);
+        }
+        if complete < REPEATS {
+            short.push(format!("state {}: {complete} of {REPEATS}", state.number));
+        }
+    }
+    keep(cx, RECEIVER, "cut-frame", &samples);
+    if !short.is_empty() {
+        return Err(Failure::Incomplete(short.join("; ")));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oer_hil_services_radio_pair as service;
+
+    fn given(from: u8) -> service::Given {
+        service::Given {
+            how: service::GivenAs::Rebound,
+            len: 100,
+            check: service::Checked::SenderWhole,
+            kind: 0x08,
+            from,
+        }
+    }
+
+    fn served(from: &[u8]) -> Acted {
+        let observation = service::Observation {
+            last: 0,
+            next: 0,
+            reload_pending: false,
+            start: 0,
+            tail: 5,
+            words: Default::default(),
+            links: Default::default(),
+            floor_of: 0,
+            floor: Default::default(),
+        };
+        Acted::Served {
+            given: from.iter().map(|&each| given(each)).collect(),
+            rebound: 0,
+            joined: 0,
+            longer: 0,
+            stop: 0,
+            ended: 0,
+            after: observation,
+        }
+    }
+
+    #[test]
+    fn a_frame_of_another_station_marks_the_observation_for_a_repeat() {
+        let sender = [2, 0, 0, 0, 0, 7];
+        assert!(!foreign(&served(&[7, 7]), sender));
+        assert!(foreign(&served(&[7, 9]), sender));
+        assert!(!foreign(&Acted::Refused(service::Refusal::Down), sender));
+    }
+
+    #[test]
+    fn the_four_states_are_the_task_s_table() {
+        let lengths: Vec<_> = STATES
+            .iter()
+            .map(|state| (state.singles, state.length))
+            .collect();
+        assert_eq!(lengths, [(0, 1_500), (3, 900), (3, 900), (0, 1_500)]);
+    }
+}

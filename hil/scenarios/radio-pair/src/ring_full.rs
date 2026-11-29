@@ -66,7 +66,7 @@ pub(crate) fn ring_full(cx: &mut Cx<'_>) -> Result<(), Failure> {
         fresh_receiver(cx, sender)?;
         let probes: Bursted = cx.device(SENDER)?.call(
             Burst {
-                to: To::ProbeRequest,
+                to: To::ProbeRequest { length: 0 },
                 frames: PROBES,
                 gap_micros: 0,
             },
