@@ -1259,6 +1259,16 @@ pub mod instances {
         pub const HP_SYSREG: super::super::Interrupt = super::super::Interrupt::HP_SYSREG;
     }
 
+    /// The `CNNT_SYS` instance of [`CNNT_SYS`](super::cnnt_sys).
+    ///
+    /// SOURCE: ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE.
+    pub mod cnnt_sys {
+        /// The instance's base address.
+        pub const BASE: usize = 0x20359000;
+        /// The bytes of the instance's window.
+        pub const SIZE: usize = 0x6c;
+    }
+
     /// The `HP_SYS_CLKRST` instance of [`HP_SYS_CLKRST`](super::hp_sys_clkrst).
     ///
     /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L79, ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD.
@@ -58324,6 +58334,158 @@ pub mod clic {
     }
 }
 
+/// The `CNNT_SYS` block type.
+///
+/// The connectivity subsystem's system registers (ESP-IDF's CNNT_SYS_REG): the clocks and resets of the USB, SDMMC and Ethernet blocks. The USB Serial/JTAG's word is modeled.
+pub mod cnnt_sys {
+    /// The `SYS_HP_USB_DEVICE_CTRL` register.
+    ///
+    /// The USB Serial/JTAG's full-speed PHY clock and reset.
+    pub mod sys_hp_usb_device_ctrl {
+        /// The bits of the register's declared fields.
+        pub const FIELDS: u32 = 0xc0000000;
+        /// The register's width in bits.
+        pub const WIDTH: u32 = 32;
+
+        /// The register's byte offset in its block.
+        pub const OFFSET: usize = 0x34;
+
+        /// The reserved bits: never a field, kept by every read-modify-write and
+        /// stored at their reset value by a write from zero.
+        pub const RESERVED: u32 = 0x3fffffff;
+
+        /// Width of `SYS_USB_DEVICE_48M_CLK_EN` in bits.
+        pub const SYS_USB_DEVICE_48M_CLK_EN_WIDTH: u32 = 1;
+        /// Greatest unsigned image of `SYS_USB_DEVICE_48M_CLK_EN`.
+        pub const SYS_USB_DEVICE_48M_CLK_EN_MAX: u32 = 0x1;
+        /// Positioned bits of `SYS_USB_DEVICE_48M_CLK_EN`.
+        pub const SYS_USB_DEVICE_48M_CLK_EN_MASK: u32 = 0x40000000;
+
+        /// Width of `SYS_USB_DEVICE_RST_EN` in bits.
+        pub const SYS_USB_DEVICE_RST_EN_WIDTH: u32 = 1;
+        /// Greatest unsigned image of `SYS_USB_DEVICE_RST_EN`.
+        pub const SYS_USB_DEVICE_RST_EN_MAX: u32 = 0x1;
+        /// Positioned bits of `SYS_USB_DEVICE_RST_EN`.
+        pub const SYS_USB_DEVICE_RST_EN_MASK: u32 = 0x80000000;
+
+        /// One observation of the register.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct R(pub(super) u32);
+
+        impl R {
+            /// The USB Serial/JTAG's 48 MHz full-speed PHY clock: one enables it. The vendor's bus-clock enable writes it with HP_SYS_CLKRST.USB_DEVICE_CTRL0.REG_USB_DEVICE_APB_CLK_EN.
+            #[inline]
+            pub const fn sys_usb_device_48m_clk_en(self) -> bool {
+                (self.0 & 0x40000000) != 0
+            }
+
+            /// The USB Serial/JTAG's reset: one holds the block in reset.
+            #[inline]
+            pub const fn sys_usb_device_rst_en(self) -> super::super::dictionaries::Reset {
+                super::super::dictionaries::Reset::from_field(self.0 >> 31)
+            }
+        }
+
+        /// The register's value while it is changed.
+        pub struct W(pub(super) u32);
+
+        impl W {
+            /// The USB Serial/JTAG's 48 MHz full-speed PHY clock: one enables it. The vendor's bus-clock enable writes it with HP_SYS_CLKRST.USB_DEVICE_CTRL0.REG_USB_DEVICE_APB_CLK_EN.
+            #[inline]
+            pub const fn sys_usb_device_48m_clk_en(&self) -> bool {
+                (self.0 & 0x40000000) != 0
+            }
+
+            /// The USB Serial/JTAG's reset: one holds the block in reset.
+            #[inline]
+            pub const fn sys_usb_device_rst_en(&self) -> super::super::dictionaries::Reset {
+                super::super::dictionaries::Reset::from_field(self.0 >> 31)
+            }
+
+            /// Set `SYS_USB_DEVICE_48M_CLK_EN`.
+            #[inline]
+            pub fn set_sys_usb_device_48m_clk_en(&mut self, value: bool) -> &mut Self {
+                self.0 = (self.0 & 0xbfffffff) | (u32::from(value) << 30);
+                self
+            }
+
+            /// Set `SYS_USB_DEVICE_RST_EN`.
+            #[inline]
+            pub fn set_sys_usb_device_rst_en(
+                &mut self,
+                value: super::super::dictionaries::Reset,
+            ) -> &mut Self {
+                self.0 = (self.0 & 0x7fffffff) | (value.bits() << 31);
+                self
+            }
+        }
+    }
+
+    /// The `UsbSerialJtagPhyClockReset` part of `CNNT_SYS`.
+    ///
+    /// The block's 48 MHz full-speed PHY clock and its reset.
+    ///
+    /// SOURCE: ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE.
+    #[must_use = "dropping a register owner permanently loses its register authority"]
+    pub struct UsbSerialJtagPhyClockReset<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20359000>,
+    >(oer_portable_mmio::Block<P, UsbSerialJtagPhyClockResetWords>);
+
+    /// The words [`UsbSerialJtagPhyClockReset`] holds, as byte offsets from its instance's base.
+    pub struct UsbSerialJtagPhyClockResetWords;
+
+    impl oer_portable_mmio::Registers for UsbSerialJtagPhyClockResetWords {
+        type Sharing = oer_portable_mmio::sharing::Owned;
+        const WORDS: &'static [usize] = &[0x34];
+    }
+
+    impl oer_portable_mmio::Words for UsbSerialJtagPhyClockResetWords {
+        const OWNED: &'static [usize] = &[0x34];
+        const OBSERVED: &'static [usize] = &[];
+    }
+
+    /// The part's device registers, as the PAC root claims them.
+    pub type UsbSerialJtagPhyClockResetClaim = oer_portable_mmio::Block<
+        oer_portable_mmio::Fixed<0x20359000>,
+        UsbSerialJtagPhyClockResetWords,
+    >;
+
+    impl UsbSerialJtagPhyClockReset {
+        /// The owner of the part's device registers.
+        #[inline]
+        pub fn new(block: UsbSerialJtagPhyClockResetClaim) -> Self {
+            Self(block)
+        }
+    }
+
+    impl<'a> UsbSerialJtagPhyClockReset<oer_portable_mmio::Host<'a>> {
+        /// The part over host memory, for tests of its accessors.
+        pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+            oer_portable_mmio::Block::host(words).map(Self)
+        }
+    }
+
+    impl<P: oer_portable_mmio::Placement> UsbSerialJtagPhyClockReset<P> {
+        /// Read `SYS_HP_USB_DEVICE_CTRL`.
+        #[inline]
+        pub fn read_sys_hp_usb_device_ctrl(&self) -> sys_hp_usb_device_ctrl::R {
+            sys_hp_usb_device_ctrl::R(self.0.read::<0x34>())
+        }
+
+        /// Read `SYS_HP_USB_DEVICE_CTRL`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_sys_hp_usb_device_ctrl(
+            &mut self,
+            change: impl FnOnce(&mut sys_hp_usb_device_ctrl::W),
+        ) {
+            let mut value = sys_hp_usb_device_ctrl::W(self.0.read::<0x34>());
+            change(&mut value);
+            self.0.write::<0x34>(value.0);
+        }
+    }
+}
+
 /// The `COEX` block type.
 ///
 /// The coexistence block: its timer bank and external coexistence control. Known only from vendor binaries.
@@ -105286,7 +105448,7 @@ pub mod hp_sys_clkrst {
         pub struct R(pub(super) u32);
 
         impl R {
-            /// need_des
+            /// The USB Serial/JTAG's bus clock: one enables it. The vendor's bus-clock enable writes it with CNNT_SYS.SYS_HP_USB_DEVICE_CTRL.SYS_USB_DEVICE_48M_CLK_EN. SOURCE: ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE.
             #[inline]
             pub const fn reg_usb_device_apb_clk_en(self) -> bool {
                 (self.0 & 0x00000001) != 0
@@ -105297,7 +105459,7 @@ pub mod hp_sys_clkrst {
         pub struct W(pub(super) u32);
 
         impl W {
-            /// need_des
+            /// The USB Serial/JTAG's bus clock: one enables it. The vendor's bus-clock enable writes it with CNNT_SYS.SYS_HP_USB_DEVICE_CTRL.SYS_USB_DEVICE_48M_CLK_EN. SOURCE: ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE.
             #[inline]
             pub const fn reg_usb_device_apb_clk_en(&self) -> bool {
                 (self.0 & 0x00000001) != 0
@@ -110044,6 +110206,75 @@ pub mod hp_sys_clkrst {
         pub fn set_systimer_block_reset(&mut self, asserted: bool) {
             self.modify_systimer_ctrl0(|w| {
                 w.set_reg_systimer_rst_en(asserted);
+            });
+        }
+    }
+
+    /// The `UsbSerialJtagBusClock` part of `HP_SYS_CLKRST`.
+    ///
+    /// The block's bus clock; the vendor enables it with the block's PHY clock.
+    ///
+    /// SOURCE: ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE.
+    #[must_use = "dropping a register owner permanently loses its register authority"]
+    pub struct UsbSerialJtagBusClock<
+        P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20587000>,
+    >(oer_portable_mmio::Block<P, UsbSerialJtagBusClockWords>);
+
+    /// The words [`UsbSerialJtagBusClock`] holds, as byte offsets from its instance's base.
+    pub struct UsbSerialJtagBusClockWords;
+
+    impl oer_portable_mmio::Registers for UsbSerialJtagBusClockWords {
+        type Sharing = oer_portable_mmio::sharing::Owned;
+        const WORDS: &'static [usize] = &[0x144];
+    }
+
+    impl oer_portable_mmio::Words for UsbSerialJtagBusClockWords {
+        const OWNED: &'static [usize] = &[0x144];
+        const OBSERVED: &'static [usize] = &[];
+    }
+
+    /// The part's device registers, as the PAC root claims them.
+    pub type UsbSerialJtagBusClockClaim =
+        oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, UsbSerialJtagBusClockWords>;
+
+    impl UsbSerialJtagBusClock {
+        /// The owner of the part's device registers.
+        #[inline]
+        pub fn new(block: UsbSerialJtagBusClockClaim) -> Self {
+            Self(block)
+        }
+    }
+
+    impl<'a> UsbSerialJtagBusClock<oer_portable_mmio::Host<'a>> {
+        /// The part over host memory, for tests of its accessors.
+        pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+            oer_portable_mmio::Block::host(words).map(Self)
+        }
+    }
+
+    impl<P: oer_portable_mmio::Placement> UsbSerialJtagBusClock<P> {
+        /// Read `USB_DEVICE_CTRL0`.
+        #[inline]
+        pub fn read_usb_device_ctrl0(&self) -> usb_device_ctrl0::R {
+            usb_device_ctrl0::R(self.0.read::<0x144>())
+        }
+
+        /// Read `USB_DEVICE_CTRL0`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_usb_device_ctrl0(&mut self, change: impl FnOnce(&mut usb_device_ctrl0::W)) {
+            let mut value = usb_device_ctrl0::W(self.0.read::<0x144>());
+            change(&mut value);
+            self.0.write::<0x144>(value.0);
+        }
+
+        /// Open (`true`) or close the `bus` clock of `USB_DEVICE` (`HP_SYS_CLKRST.USB_DEVICE_CTRL0.REG_USB_DEVICE_APB_CLK_EN`); every other bit keeps the value read.
+        ///
+        /// SOURCE: ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG_LL_H_L339.
+        #[inline]
+        pub fn set_usb_device_bus_clock(&mut self, on: bool) {
+            self.modify_usb_device_ctrl0(|w| {
+                w.set_reg_usb_device_apb_clk_en(on);
             });
         }
     }
@@ -313728,7 +313959,7 @@ pub mod ownership {
         pub hp_sys_clkrst_systimer: super::hp_sys_clkrst::HpSysClkrstSystimer,
     }
 
-    /// The USB Serial/JTAG console: its data FIFO, interrupts and pads, written by the early writer before the console's driver exists and by the driver after.
+    /// The USB Serial/JTAG console: its data FIFO, interrupts and pads, its bus clock, its PHY clock and its reset, written by the early writer before the console's driver exists and by the driver after.
     pub struct UsbSerialJtagPeripherals {
         /// The `UsbSerialJtagTask` part.
         pub usb_serial_jtag_task: super::usb_serial_jtag::UsbSerialJtagTask,
@@ -313736,6 +313967,10 @@ pub mod ownership {
         pub usb_serial_jtag_irq: super::usb_serial_jtag::UsbSerialJtagIrq,
         /// The `UsbSerialJtagPads` part.
         pub usb_serial_jtag_pads: super::usb_serial_jtag::UsbSerialJtagPads,
+        /// The `UsbSerialJtagBusClock` part.
+        pub usb_serial_jtag_bus_clock: super::hp_sys_clkrst::UsbSerialJtagBusClock,
+        /// The `UsbSerialJtagPhyClockReset` part.
+        pub usb_serial_jtag_phy_clock_reset: super::cnnt_sys::UsbSerialJtagPhyClockReset,
     }
 
     /// Core control: each HP core's stall request and stall status, HP core 1's clocks and global reset and each core's software CPU reset, the HP core 1 boot address and the system reset trigger, written by the cores' owner and the fatal path.
@@ -314396,322 +314631,323 @@ pub mod ownership {
             (
                 super::hp_sys_clkrst::HpSysClkrstSystimerClaim,
                 super::usb_serial_jtag::UsbSerialJtagPadsClaim,
+                super::hp_sys_clkrst::UsbSerialJtagBusClockClaim,
+                super::cnnt_sys::UsbSerialJtagPhyClockResetClaim,
+            ),
+            (
                 super::pmu::PmuCpuStallClaim,
                 super::hp_system::HpSysCoreStallStatusClaim,
-            ),
-            (
                 super::hp_sys_clkrst::HpSysClkrstCoreClaim,
                 super::lp_aonclkrst::LpAonClkrstCoreResetClaim,
+            ),
+            (
                 super::lp_system_reg::LpSysCoreControlClaim,
                 super::hp_sys_clkrst::HpSysClkrstUart0Claim,
-            ),
-            (
                 super::efuse::EfuseClaim,
                 super::lp_aonclkrst::LpAonResetCauseClaim,
+            ),
+            (
                 super::timg::Timg0WdtClaim,
                 super::timg::Timg1WdtClaim,
-            ),
-            (
                 super::hp_sys_clkrst::HpSysClkrstTimg0Claim,
                 super::hp_sys_clkrst::HpSysClkrstTimg1Claim,
-                super::rtc_wdt::LpWdtClaim,
-                super::rtc_wdt::LpWdtSwdClaim,
             ),
             (
+                super::rtc_wdt::LpWdtClaim,
+                super::rtc_wdt::LpWdtSwdClaim,
                 super::timg::Timg0Timer0Claim,
                 super::timg::Timg0InterruptBankClaim,
-                super::timg::Timg1Timer0Claim,
-                super::timg::Timg1Timer1Claim,
             ),
+            (super::timg::Timg1Timer0Claim, super::timg::Timg1Timer1Claim),
+        ),
+        (
             (
                 super::systimer::SystimerClaim,
                 super::systimer::SystimerCounterClaim,
-            ),
-        ),
-        (
-            (
                 super::hp_system::FromCpu0Claim,
                 super::hp_system::FromCpu1Claim,
+            ),
+            (
                 super::hp_system::FromCpu2Claim,
                 super::hp_system::FromCpu3Claim,
+                super::clic::ClicPendingClaim,
+                super::clic::ClicPendingClaim,
             ),
             (
-                super::clic::ClicPendingClaim,
-                super::clic::ClicPendingClaim,
                 super::interrupt_core::InterruptCore0StatusClaim,
                 super::interrupt_core::InterruptCore1StatusClaim,
-            ),
-            (
                 super::wifi_bb::WifiPhyRateOracleWifiBbClaim,
                 super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxClaim,
+            ),
+            (
                 super::wifi_mac::WifiMacAntennaInitClaim,
                 super::modem_pwr::WifiMacAuxTsfControlClaim,
-            ),
-            (
                 super::wifi_mac::WifiMacBeaconIeCrcClaim,
                 super::wifi_mac::WifiMacBeamformingFeedbackTestClaim,
+            ),
+            (
                 super::wifi_mac::WifiMacBeamformingReportClaim,
                 super::wifi_mac::WifiMacBlockAckClaim,
-            ),
-            (
                 super::wifi_mac::WifiMacBssidPolicyClaim,
                 super::wifi_mac::WifiMacCoexInitClaim,
-                super::modem_pwr::WifiMacCoexRuntimeClaim,
-                super::wifi_mac::WifiMacColdHandshakeClaim,
             ),
             (
+                super::modem_pwr::WifiMacCoexRuntimeClaim,
+                super::wifi_mac::WifiMacColdHandshakeClaim,
                 super::wifi_mac::WifiMacControlClaim,
                 super::wifi_mac::WifiMacCoreEnableClaim,
+            ),
+            (
                 super::wifi_mac::WifiMacCryptoControlClaim,
                 super::wifi_mac::WifiMacCsiDumpClaim,
             ),
+        ),
+        (
             (
                 super::wifi_mac::WifiMacDiagnosticStatisticsClaim,
                 super::wifi_mac::WifiMacHeBufferStatusClaim,
-            ),
-        ),
-        (
-            (
                 super::wifi_mac::WifiMacHeColorCollisionClaim,
                 super::wifi_mac::WifiMacHeInitPrefixClaim,
+            ),
+            (
                 super::wifi_mac::WifiMacHeInitSuffixClaim,
                 super::wifi_mac::WifiMacHeMuEdcaTimerClaim,
-            ),
-            (
                 super::wifi_mac::WifiMacHeObssNarrowBandRuClaim,
                 super::wifi_mac::WifiMacHeTbDiagnosticsClaim,
+            ),
+            (
                 super::wifi_mac::WifiMacHeTbStatisticsClaim,
                 super::wifi_mac::WifiMacHeTriggerRxDiagnosticsClaim,
-            ),
-            (
                 super::wifi_mac::WifiMacInternalTxBlockAckClaim,
                 super::wifi_mac::WifiMacKeyTableClaim,
+            ),
+            (
                 super::wifi_mac::WifiMacLastRxBufferClaim,
                 super::modem_pwr::WifiMacRegdmaControlClaim,
-            ),
-            (
                 super::modem_pwr::WifiMacRtcTimerUpdateClaim,
                 super::wifi_mac::WifiMacRxBssidListClaim,
+            ),
+            (
                 super::wifi_mac::WifiMacRxCsiControlClaim,
                 super::wifi_mac::WifiMacRxCustomTypeClaim,
-            ),
-            (
                 super::wifi_mac::WifiMacRxEndStateClaim,
                 super::wifi_mac::WifiMacRxFilterClaim,
-                super::wifi_mac::WifiMacRxHangStatisticsClaim,
-                super::wifi_mac::WifiMacRxPowerSaveClaim,
             ),
             (
+                super::wifi_mac::WifiMacRxHangStatisticsClaim,
+                super::wifi_mac::WifiMacRxPowerSaveClaim,
                 super::wifi_mac::WifiMacRxRuntimeResultsClaim,
                 super::wifi_mac::WifiMacRxStatisticsClaim,
+            ),
+            (
                 super::wifi_mac::WifiMacStaBeaconFilterClaim,
                 super::modem_pwr::WifiMacStaTbttTargetClaim,
             ),
+        ),
+        (
             (
                 super::modem_pwr::WifiMacTsfLoadClaim,
                 super::modem_pwr::WifiMacTsfStatusClaim,
-            ),
-        ),
-        (
-            (
                 super::modem_pwr::WifiMacTsfTimerClaim,
                 super::wifi_mac::WifiMacTxrxCallbacksClaim,
+            ),
+            (
                 super::wifi_mac::WifiMacTxrxPrefixClaim,
                 super::wifi_mac::WifiMacTxrxSuffixClaim,
-            ),
-            (
                 super::wifi_mac::WifiMacTxCommonClaim,
                 super::wifi_mac::WifiMacTxCompletionClaim,
+            ),
+            (
                 super::wifi_mac::WifiMacTxPowerInitClaim,
                 super::wifi_mac::WifiMacTxQueueControlClaim,
-            ),
-            (
                 super::wifi_mac::WifiMacTxQueueVectorClaim,
                 super::wifi_mac::WifiMacTxStatisticsClaim,
+            ),
+            (
                 super::wifi_mac::WifiMacInterfaceAddressClaim,
                 super::wifi_mac::WifiMacRxDmaClaim,
-            ),
-            (
                 super::wifi_mac::WifiMacInterruptClaim,
                 super::modem_pwr::WifiMacPowerInterruptClaim,
+            ),
+            (
                 super::modem_pwr::WifiMacLocalTimeClaim,
                 super::pmu::PmuSleepStateClaim,
-            ),
-            (
                 super::pmu::PmuSleepControlClaim,
                 super::rtc_timer::RtcTimerWakeClaim,
-                super::pmu::PmuWakeStatusClaim,
-                super::modem_lpcon::ModemWakeStatusClaim,
             ),
             (
+                super::pmu::PmuWakeStatusClaim,
+                super::modem_lpcon::ModemWakeStatusClaim,
                 super::interrupt_core::InterruptCore1Claim,
                 super::lp_system_reg::LpWakeStubClaim,
+            ),
+            (
                 super::cache::CacheAccessCountersClaim,
                 super::cache::CacheGeometryClaim,
             ),
+        ),
+        (
             (
                 super::hp_sys_clkrst::HpSysClkrstRadioClaim,
                 super::pmu::PmuRadioClaim,
-            ),
-        ),
-        (
-            (
                 super::pmu::PmuActiveCkPowerClaim,
                 super::modem_syscon::ModemSysconClockResetClaim,
+            ),
+            (
                 super::modem_syscon::ModemSysconRadioClaim,
                 super::fe::PhyAgcOracleFeClaim,
-            ),
-            (
                 super::wifi_bb::PhyAgcOracleWifiBbClaim,
                 super::wifi_bb_brx::PhyAgcOracleWifiBbBrxClaim,
+            ),
+            (
                 super::wifi_bb::PhyAgcRecoveredGapsClaim,
                 super::fe::PhyBasebandConfigOracleFeClaim,
-            ),
-            (
                 super::wifi_mac::PhyBasebandConfigOracleWifiMacClaim,
                 super::wifi_bb::PhyBasebandConfigOracleWifiBbClaim,
+            ),
+            (
                 super::wifi_bb::PhyBbRecoveredGapsClaim,
                 super::wifi_bb_brx::PhyBrxRecoveredGapsClaim,
-            ),
-            (
                 super::bt_bb::PhyBtagcRecoveredClaim,
                 super::fe::PhyClockOracleFeClaim,
+            ),
+            (
                 super::wifi_bb::PhyClockOracleWifiBbClaim,
                 super::fe::PhyFectrlRecoveredClaim,
-            ),
-            (
                 super::fe::PhyAdcDumpRecoveredFeClaim,
                 super::bt_bb::PhyAdcDumpRecoveredBtBbClaim,
-                super::wifi_bb::PhyAdcDumpRecoveredWifiBbClaim,
-                super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpClaim,
             ),
             (
+                super::wifi_bb::PhyAdcDumpRecoveredWifiBbClaim,
+                super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpClaim,
                 super::fe::PhyFedataRecoveredClaim,
                 super::fe::PhyFedataWifiRecoveredClaim,
+            ),
+            (
                 super::fe::PhyFrequencyChannelOracleFeClaim,
                 super::wifi_mac::PhyFrequencyChannelOracleWifiMacClaim,
             ),
+        ),
+        (
             (
                 super::wifi_bb::PhyFrequencyChannelOracleWifiBbClaim,
                 super::fe::PhyIqEstimatorOracleClaim,
-            ),
-        ),
-        (
-            (
                 super::modem_lpcon::BluetoothLpTimerClockClaim,
                 super::modem_lpcon::CoexLpClockClaim,
+            ),
+            (
                 super::modem_lpcon::ModemLpconPowerClaim,
                 super::modem_lpcon::ModemLpconPhyTickClaim,
-            ),
-            (
                 super::lp_aonclkrst::LpAonRadioClockClaim,
                 super::lp_aonclkrst::LpAonClkrstClaim,
+            ),
+            (
                 super::lp_peri_clkrst::LpPericlkrstClaim,
                 super::tsens::LpTsensClaim,
-            ),
-            (
                 super::fe::PhyMemoryClaim,
                 super::wifi_bb::PhyNrxRecoveredGapsClaim,
+            ),
+            (
                 super::fe::PhyPbusClaim,
                 super::fe::PhyRxDcoOracleClaim,
-            ),
-            (
                 super::coex::CoexPolicyTimersClaim,
                 super::coex::PhyGrantProtectTimerClaim,
+            ),
+            (
                 super::coex::CoexExternalClaim,
                 super::fe::PhyFecoexRecoveredClaim,
-            ),
-            (
                 super::bt_mac::BleControllerAddressSlotsClaim,
                 super::ble_accelerator::BleHwAcceleratorClaim,
-                super::bt_mac::BleHwCteRingControlClaim,
-                super::bt_mac::BleHwResolvingListClaim,
             ),
             (
+                super::bt_mac::BleHwCteRingControlClaim,
+                super::bt_mac::BleHwResolvingListClaim,
                 super::bt_mac::BleHwRuntimeControlClaim,
                 super::bt_mac::BleIsoSchedulerNotifyClaim,
+            ),
+            (
                 super::bt_mac::BleHwPositionalWord1ff0Claim,
                 super::modem_etm::BleHwPositionalWord891cClaim,
             ),
+        ),
+        (
             (
                 super::bt_mac::BleScanBackoffClaim,
                 super::bt_mac::BleSyncPublicationClaim,
-            ),
-        ),
-        (
-            (
                 super::bt_mac::BluetoothControllerCoreClaim,
                 super::bt_mac::BluetoothResetIdleStatus0Claim,
+            ),
+            (
                 super::btdm::BtdmSchedulerTableClaim,
                 super::bt_mac::BtmacBlePhyInitClaim,
-            ),
-            (
                 super::bt_bb::BtV32CteClaim,
                 super::modem_pwr::BtdmRuntimeControlClaim,
+            ),
+            (
                 super::modem_pwr::BtdmLpTimerStatusClaim,
                 super::bt_mac::BluetoothInterruptBankClaim,
-            ),
-            (
                 super::bt_mac::BluetoothSchedulerInterruptRuntimeClaim,
                 super::bt_bb::BtV32BasebandClaim,
+            ),
+            (
                 super::bt_bb::BtV32BasebandRxInfoClaim,
                 super::wifi_mac::SharedRadioInitControlClaim,
-            ),
-            (
                 super::ieee802154::SharedBasebandResetIdleStatusClaim,
                 super::bt_bb::SharedBasebandTxTimingClaim,
+            ),
+            (
                 super::bt_bb::ZbbbRadioControlClaim,
                 super::modem_lpcon::ModemLpconChipClocksClaim,
-            ),
-            (
                 super::hp_sys_clkrst::HpSysClkrstPll160Claim,
                 super::hp_sys_clkrst::HpSysClkrstBootClockClaim,
-                super::lp_aonclkrst::LpAonClkrstCpllClaim,
-                super::pmu::PmuBootClockClaim,
             ),
             (
+                super::lp_aonclkrst::LpAonClkrstCpllClaim,
+                super::pmu::PmuBootClockClaim,
                 super::hp_alive_sys::HpAliveSysPllClockClaim,
                 super::spi_mem_c::Spi0FlashClaim,
+            ),
+            (
                 super::spi1_mem_c::Spi1FlashClaim,
                 super::spi_mem_s::Memspi2PsramClaim,
             ),
-            (
-                super::spi1_mem_s::Memspi3PsramClaim,
-                super::iomux_mspi_pin::IomuxMspiPsramPinsClaim,
-            ),
         ),
         (
             (
+                super::spi1_mem_s::Memspi3PsramClaim,
+                super::iomux_mspi_pin::IomuxMspiPsramPinsClaim,
                 super::lp_ana::LpAnaBrownoutClaim,
+            ),
+            (
                 super::i2c_ana_mst::I2cAnaMstClaim,
                 super::i2c_ana_mst_mem::PhyI2cCommandRamClaim,
+                super::bus_monitor::DebugModeStatusClaim,
             ),
             (
-                super::bus_monitor::DebugModeStatusClaim,
                 super::hp_sys_clkrst::CryptoClockClaim,
                 super::hp_sys_clkrst::AxiDmaClockClaim,
+                super::axi_dma::AxiDmaChannel0Claim,
             ),
             (
-                super::axi_dma::AxiDmaChannel0Claim,
                 super::aes::AesProgramClaim,
                 super::aes::AesInterruptClaim,
+                super::trng::TrngDivisionClaim,
             ),
             (
-                super::trng::TrngDivisionClaim,
                 super::usb_serial_jtag::UsbDeviceDivisionClaim,
                 super::timg::Timg1DivisionClaim,
-            ),
-            (
                 super::systimer::SystimerDivisionClaim,
-                super::clic::ClicDivisionClaim,
-                super::clic::ClicDivisionClaim,
             ),
             (
+                super::clic::ClicDivisionClaim,
+                super::clic::ClicDivisionClaim,
                 super::interrupt_core::InterruptCore0DivisionClaim,
+            ),
+            (
                 super::cache::CacheDivisionClaim,
                 super::modem_etm::ModemEtmDivisionClaim,
+                super::ieee802154::Ieee802154DivisionClaim,
             ),
-            (super::ieee802154::Ieee802154DivisionClaim,),
         ),
     );
 
@@ -314723,14 +314959,14 @@ pub mod ownership {
                 (claim_0, claim_1, claim_2, claim_4),
                 (claim_5, claim_8, claim_9, claim_10),
                 (claim_11, claim_12, claim_13, claim_14),
-                (claim_15, claim_17, claim_18, claim_19),
+                (claim_15, claim_16, claim_17, claim_19),
                 (claim_20, claim_21, claim_22, claim_23),
-                (claim_24, claim_25, claim_26, claim_28),
-                (claim_30, claim_31),
+                (claim_24, claim_25, claim_26, claim_27),
+                (claim_28, claim_30),
             ),
             (
-                (claim_35, claim_36, claim_37, claim_38),
-                (claim_40_0, claim_40_1, claim_44, claim_45),
+                (claim_32, claim_33, claim_37, claim_38),
+                (claim_39, claim_40, claim_42_0, claim_42_1),
                 (claim_46, claim_47, claim_48, claim_49),
                 (claim_50, claim_51, claim_52, claim_53),
                 (claim_54, claim_55, claim_56, claim_57),
@@ -314752,7 +314988,7 @@ pub mod ownership {
                 (claim_98, claim_99, claim_100, claim_101),
                 (claim_102, claim_103, claim_104, claim_105),
                 (claim_106, claim_107, claim_108, claim_109),
-                (claim_110, claim_111, claim_113, claim_114),
+                (claim_110, claim_111, claim_112, claim_113),
                 (claim_115, claim_116),
             ),
             (
@@ -314777,19 +315013,19 @@ pub mod ownership {
                 (claim_169, claim_170, claim_171, claim_172),
                 (claim_173, claim_174, claim_175, claim_176),
                 (claim_177, claim_178, claim_179, claim_180),
-                (claim_181, claim_182, claim_183, claim_189),
-                (claim_190, claim_191, claim_192, claim_193),
-                (claim_194, claim_196, claim_197, claim_198),
+                (claim_181, claim_182, claim_183, claim_184),
+                (claim_185, claim_191, claim_192, claim_193),
+                (claim_194, claim_195, claim_196, claim_198),
                 (claim_199, claim_200),
             ),
             (
                 (claim_201, claim_202, claim_203),
                 (claim_204, claim_205, claim_206),
                 (claim_207, claim_208, claim_209),
-                (division_0, division_1, division_2),
-                (division_3, division_4_0, division_4_1),
-                (division_5, division_6, division_7),
-                (division_8,),
+                (claim_210, claim_211, division_0),
+                (division_1, division_2, division_3),
+                (division_4_0, division_4_1, division_5),
+                (division_6, division_7, division_8),
             ),
         ) = claims;
         let owner_0 = super::lp_apm::LpApmFilter::new(claim_0);
@@ -314798,201 +315034,203 @@ pub mod ownership {
         let owner_4 = super::lp_peri_clkrst::LpPericlkrstRngInit::new(claim_4);
         let owner_5 = super::hp_sys_clkrst::HpSysClkrstSystimer::new(claim_5);
         let owner_8 = super::usb_serial_jtag::UsbSerialJtagPads::new(claim_8);
-        let owner_9 = super::pmu::PmuCpuStall::new(claim_9);
-        let owner_10 = super::hp_system::HpSysCoreStallStatus::new(claim_10);
-        let owner_11 = super::hp_sys_clkrst::HpSysClkrstCore::new(claim_11);
-        let owner_12 = super::lp_aonclkrst::LpAonClkrstCoreReset::new(claim_12);
-        let owner_13 = super::lp_system_reg::LpSysCoreControl::new(claim_13);
-        let owner_14 = super::hp_sys_clkrst::HpSysClkrstUart0::new(claim_14);
-        let owner_15 = super::efuse::Efuse::new(claim_15);
-        let owner_17 = super::lp_aonclkrst::LpAonResetCause::new(claim_17);
-        let owner_18 = super::timg::Timg0Wdt::new(claim_18);
-        let owner_19 = super::timg::Timg1Wdt::new(claim_19);
-        let owner_20 = super::hp_sys_clkrst::HpSysClkrstTimg0::new(claim_20);
-        let owner_21 = super::hp_sys_clkrst::HpSysClkrstTimg1::new(claim_21);
-        let owner_22 = super::rtc_wdt::LpWdt::new(claim_22);
-        let owner_23 = super::rtc_wdt::LpWdtSwd::new(claim_23);
-        let owner_24 = super::timg::Timg0Timer0::new(claim_24);
-        let owner_25 = super::timg::Timg0InterruptBank::new(claim_25);
-        let owner_26 = super::timg::Timg1Timer0::new(claim_26);
-        let owner_28 = super::timg::Timg1Timer1::new(claim_28);
-        let owner_30 = super::systimer::Systimer::new(claim_30);
-        let owner_31 = super::systimer::SystimerCounter::new(claim_31);
-        let owner_35 = super::hp_system::FromCpu0::new(claim_35);
-        let owner_36 = super::hp_system::FromCpu1::new(claim_36);
-        let owner_37 = super::hp_system::FromCpu2::new(claim_37);
-        let owner_38 = super::hp_system::FromCpu3::new(claim_38);
-        let owner_40_0 = super::clic::ClicPending::new(claim_40_0);
-        let owner_40_1 = super::clic::ClicPending::new(claim_40_1);
-        let owner_44 = super::interrupt_core::InterruptCore0Status::new(claim_44);
-        let owner_45 = super::interrupt_core::InterruptCore1Status::new(claim_45);
-        let owner_46 = super::wifi_bb::WifiPhyRateOracleWifiBb::new(claim_46);
-        let owner_47 = super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrx::new(claim_47);
-        let owner_48 = super::wifi_mac::WifiMacAntennaInit::new(claim_48);
-        let owner_49 = super::modem_pwr::WifiMacAuxTsfControl::new(claim_49);
-        let owner_50 = super::wifi_mac::WifiMacBeaconIeCrc::new(claim_50);
-        let owner_51 = super::wifi_mac::WifiMacBeamformingFeedbackTest::new(claim_51);
-        let owner_52 = super::wifi_mac::WifiMacBeamformingReport::new(claim_52);
-        let owner_53 = super::wifi_mac::WifiMacBlockAck::new(claim_53);
-        let owner_54 = super::wifi_mac::WifiMacBssidPolicy::new(claim_54);
-        let owner_55 = super::wifi_mac::WifiMacCoexInit::new(claim_55);
-        let owner_56 = super::modem_pwr::WifiMacCoexRuntime::new(claim_56);
-        let owner_57 = super::wifi_mac::WifiMacColdHandshake::new(claim_57);
-        let owner_58 = super::wifi_mac::WifiMacControl::new(claim_58);
-        let owner_59 = super::wifi_mac::WifiMacCoreEnable::new(claim_59);
-        let owner_60 = super::wifi_mac::WifiMacCryptoControl::new(claim_60);
-        let owner_61 = super::wifi_mac::WifiMacCsiDump::new(claim_61);
-        let owner_62 = super::wifi_mac::WifiMacDiagnosticStatistics::new(claim_62);
-        let owner_63 = super::wifi_mac::WifiMacHeBufferStatus::new(claim_63);
-        let owner_64 = super::wifi_mac::WifiMacHeColorCollision::new(claim_64);
-        let owner_65 = super::wifi_mac::WifiMacHeInitPrefix::new(claim_65);
-        let owner_66 = super::wifi_mac::WifiMacHeInitSuffix::new(claim_66);
-        let owner_67 = super::wifi_mac::WifiMacHeMuEdcaTimer::new(claim_67);
-        let owner_68 = super::wifi_mac::WifiMacHeObssNarrowBandRu::new(claim_68);
-        let owner_69 = super::wifi_mac::WifiMacHeTbDiagnostics::new(claim_69);
-        let owner_70 = super::wifi_mac::WifiMacHeTbStatistics::new(claim_70);
-        let owner_71 = super::wifi_mac::WifiMacHeTriggerRxDiagnostics::new(claim_71);
-        let owner_72 = super::wifi_mac::WifiMacInternalTxBlockAck::new(claim_72);
-        let owner_73 = super::wifi_mac::WifiMacKeyTable::new(claim_73);
-        let owner_74 = super::wifi_mac::WifiMacLastRxBuffer::new(claim_74);
-        let owner_75 = super::modem_pwr::WifiMacRegdmaControl::new(claim_75);
-        let owner_76 = super::modem_pwr::WifiMacRtcTimerUpdate::new(claim_76);
-        let owner_77 = super::wifi_mac::WifiMacRxBssidList::new(claim_77);
-        let owner_78 = super::wifi_mac::WifiMacRxCsiControl::new(claim_78);
-        let owner_79 = super::wifi_mac::WifiMacRxCustomType::new(claim_79);
-        let owner_80 = super::wifi_mac::WifiMacRxEndState::new(claim_80);
-        let owner_81 = super::wifi_mac::WifiMacRxFilter::new(claim_81);
-        let owner_82 = super::wifi_mac::WifiMacRxHangStatistics::new(claim_82);
-        let owner_83 = super::wifi_mac::WifiMacRxPowerSave::new(claim_83);
-        let owner_84 = super::wifi_mac::WifiMacRxRuntimeResults::new(claim_84);
-        let owner_85 = super::wifi_mac::WifiMacRxStatistics::new(claim_85);
-        let owner_86 = super::wifi_mac::WifiMacStaBeaconFilter::new(claim_86);
-        let owner_87 = super::modem_pwr::WifiMacStaTbttTarget::new(claim_87);
-        let owner_88 = super::modem_pwr::WifiMacTsfLoad::new(claim_88);
-        let owner_89 = super::modem_pwr::WifiMacTsfStatus::new(claim_89);
-        let owner_90 = super::modem_pwr::WifiMacTsfTimer::new(claim_90);
-        let owner_91 = super::wifi_mac::WifiMacTxrxCallbacks::new(claim_91);
-        let owner_92 = super::wifi_mac::WifiMacTxrxPrefix::new(claim_92);
-        let owner_93 = super::wifi_mac::WifiMacTxrxSuffix::new(claim_93);
-        let owner_94 = super::wifi_mac::WifiMacTxCommon::new(claim_94);
-        let owner_95 = super::wifi_mac::WifiMacTxCompletion::new(claim_95);
-        let owner_96 = super::wifi_mac::WifiMacTxPowerInit::new(claim_96);
-        let owner_97 = super::wifi_mac::WifiMacTxQueueControl::new(claim_97);
-        let owner_98 = super::wifi_mac::WifiMacTxQueueVector::new(claim_98);
-        let owner_99 = super::wifi_mac::WifiMacTxStatistics::new(claim_99);
-        let owner_100 = super::wifi_mac::WifiMacInterfaceAddress::new(claim_100);
-        let owner_101 = super::wifi_mac::WifiMacRxDma::new(claim_101);
-        let owner_102 = super::wifi_mac::WifiMacInterrupt::new(claim_102);
-        let owner_103 = super::modem_pwr::WifiMacPowerInterrupt::new(claim_103);
-        let owner_104 = super::modem_pwr::WifiMacLocalTime::new(claim_104);
-        let owner_105 = super::pmu::PmuSleepState::new(claim_105);
-        let owner_106 = super::pmu::PmuSleepControl::new(claim_106);
-        let owner_107 = super::rtc_timer::RtcTimerWake::new(claim_107);
-        let owner_108 = super::pmu::PmuWakeStatus::new(claim_108);
-        let owner_109 = super::modem_lpcon::ModemWakeStatus::new(claim_109);
-        let owner_110 = super::interrupt_core::InterruptCore1::new(claim_110);
-        let owner_111 = super::lp_system_reg::LpWakeStub::new(claim_111);
-        let owner_113 = super::cache::CacheAccessCounters::new(claim_113);
-        let owner_114 = super::cache::CacheGeometry::new(claim_114);
-        let owner_115 = super::hp_sys_clkrst::HpSysClkrstRadio::new(claim_115);
-        let owner_116 = super::pmu::PmuRadio::new(claim_116);
-        let owner_117 = super::pmu::PmuActiveCkPower::new(claim_117);
-        let owner_118 = super::modem_syscon::ModemSysconClockReset::new(claim_118);
-        let owner_119 = super::modem_syscon::ModemSysconRadio::new(claim_119);
-        let owner_120 = super::fe::PhyAgcOracleFe::new(claim_120);
-        let owner_121 = super::wifi_bb::PhyAgcOracleWifiBb::new(claim_121);
-        let owner_122 = super::wifi_bb_brx::PhyAgcOracleWifiBbBrx::new(claim_122);
-        let owner_123 = super::wifi_bb::PhyAgcRecoveredGaps::new(claim_123);
-        let owner_124 = super::fe::PhyBasebandConfigOracleFe::new(claim_124);
-        let owner_125 = super::wifi_mac::PhyBasebandConfigOracleWifiMac::new(claim_125);
-        let owner_126 = super::wifi_bb::PhyBasebandConfigOracleWifiBb::new(claim_126);
-        let owner_127 = super::wifi_bb::PhyBbRecoveredGaps::new(claim_127);
-        let owner_128 = super::wifi_bb_brx::PhyBrxRecoveredGaps::new(claim_128);
-        let owner_129 = super::bt_bb::PhyBtagcRecovered::new(claim_129);
-        let owner_130 = super::fe::PhyClockOracleFe::new(claim_130);
-        let owner_131 = super::wifi_bb::PhyClockOracleWifiBb::new(claim_131);
-        let owner_132 = super::fe::PhyFectrlRecovered::new(claim_132);
-        let owner_133 = super::fe::PhyAdcDumpRecoveredFe::new(claim_133);
-        let owner_134 = super::bt_bb::PhyAdcDumpRecoveredBtBb::new(claim_134);
-        let owner_135 = super::wifi_bb::PhyAdcDumpRecoveredWifiBb::new(claim_135);
-        let owner_136 = super::modem_datadump::PhyAdcDumpRecoveredModemDatadump::new(claim_136);
-        let owner_137 = super::fe::PhyFedataRecovered::new(claim_137);
-        let owner_138 = super::fe::PhyFedataWifiRecovered::new(claim_138);
-        let owner_139 = super::fe::PhyFrequencyChannelOracleFe::new(claim_139);
-        let owner_140 = super::wifi_mac::PhyFrequencyChannelOracleWifiMac::new(claim_140);
-        let owner_141 = super::wifi_bb::PhyFrequencyChannelOracleWifiBb::new(claim_141);
-        let owner_142 = super::fe::PhyIqEstimatorOracle::new(claim_142);
-        let owner_143 = super::modem_lpcon::BluetoothLpTimerClock::new(claim_143);
-        let owner_144 = super::modem_lpcon::CoexLpClock::new(claim_144);
-        let owner_145 = super::modem_lpcon::ModemLpconPower::new(claim_145);
-        let owner_146 = super::modem_lpcon::ModemLpconPhyTick::new(claim_146);
-        let owner_147 = super::lp_aonclkrst::LpAonRadioClock::new(claim_147);
-        let owner_148 = super::lp_aonclkrst::LpAonClkrst::new(claim_148);
-        let owner_149 = super::lp_peri_clkrst::LpPericlkrst::new(claim_149);
-        let owner_150 = super::tsens::LpTsens::new(claim_150);
-        let owner_151 = super::fe::PhyMemory::new(claim_151);
-        let owner_152 = super::wifi_bb::PhyNrxRecoveredGaps::new(claim_152);
-        let owner_153 = super::fe::PhyPbus::new(claim_153);
-        let owner_154 = super::fe::PhyRxDcoOracle::new(claim_154);
-        let owner_155 = super::coex::CoexPolicyTimers::new(claim_155);
-        let owner_156 = super::coex::PhyGrantProtectTimer::new(claim_156);
-        let owner_157 = super::coex::CoexExternal::new(claim_157);
-        let owner_158 = super::fe::PhyFecoexRecovered::new(claim_158);
-        let owner_159 = super::bt_mac::BleControllerAddressSlots::new(claim_159);
-        let owner_160 = super::ble_accelerator::BleHwAccelerator::new(claim_160);
-        let owner_161 = super::bt_mac::BleHwCteRingControl::new(claim_161);
-        let owner_162 = super::bt_mac::BleHwResolvingList::new(claim_162);
-        let owner_163 = super::bt_mac::BleHwRuntimeControl::new(claim_163);
-        let owner_164 = super::bt_mac::BleIsoSchedulerNotify::new(claim_164);
-        let owner_165 = super::bt_mac::BleHwPositionalWord1ff0::new(claim_165);
-        let owner_166 = super::modem_etm::BleHwPositionalWord891c::new(claim_166);
-        let owner_167 = super::bt_mac::BleScanBackoff::new(claim_167);
-        let owner_168 = super::bt_mac::BleSyncPublication::new(claim_168);
-        let owner_169 = super::bt_mac::BluetoothControllerCore::new(claim_169);
-        let owner_170 = super::bt_mac::BluetoothResetIdleStatus0::new(claim_170);
-        let owner_171 = super::btdm::BtdmSchedulerTable::new(claim_171);
-        let owner_172 = super::bt_mac::BtmacBlePhyInit::new(claim_172);
-        let owner_173 = super::bt_bb::BtV32Cte::new(claim_173);
-        let owner_174 = super::modem_pwr::BtdmRuntimeControl::new(claim_174);
-        let owner_175 = super::modem_pwr::BtdmLpTimerStatus::new(claim_175);
-        let owner_176 = super::bt_mac::BluetoothInterruptBank::new(claim_176);
-        let owner_177 = super::bt_mac::BluetoothSchedulerInterruptRuntime::new(claim_177);
-        let owner_178 = super::bt_bb::BtV32Baseband::new(claim_178);
-        let owner_179 = super::bt_bb::BtV32BasebandRxInfo::new(claim_179);
-        let owner_180 = super::wifi_mac::SharedRadioInitControl::new(claim_180);
-        let owner_181 = super::ieee802154::SharedBasebandResetIdleStatus::new(claim_181);
-        let owner_182 = super::bt_bb::SharedBasebandTxTiming::new(claim_182);
-        let owner_183 = super::bt_bb::ZbbbRadioControl::new(claim_183);
-        let owner_189 = super::modem_lpcon::ModemLpconChipClocks::new(claim_189);
-        let owner_190 = super::hp_sys_clkrst::HpSysClkrstPll160::new(claim_190);
-        let owner_191 = super::hp_sys_clkrst::HpSysClkrstBootClock::new(claim_191);
-        let owner_192 = super::lp_aonclkrst::LpAonClkrstCpll::new(claim_192);
-        let owner_193 = super::pmu::PmuBootClock::new(claim_193);
-        let owner_194 = super::hp_alive_sys::HpAliveSysPllClock::new(claim_194);
-        let owner_196 = super::spi_mem_c::Spi0Flash::new(claim_196);
-        let owner_197 = super::spi1_mem_c::Spi1Flash::new(claim_197);
-        let owner_198 = super::spi_mem_s::Memspi2Psram::new(claim_198);
-        let owner_199 = super::spi1_mem_s::Memspi3Psram::new(claim_199);
-        let owner_200 = super::iomux_mspi_pin::IomuxMspiPsramPins::new(claim_200);
-        let owner_201 = super::lp_ana::LpAnaBrownout::new(claim_201);
-        let owner_202 = super::i2c_ana_mst::I2cAnaMst::new(claim_202);
-        let owner_203 = super::i2c_ana_mst_mem::PhyI2cCommandRam::new(claim_203);
-        let owner_204 = super::bus_monitor::DebugModeStatus::new(claim_204);
-        let owner_205 = super::hp_sys_clkrst::CryptoClock::new(claim_205);
-        let owner_206 = super::hp_sys_clkrst::AxiDmaClock::new(claim_206);
-        let owner_207 = super::axi_dma::AxiDmaChannel0::new(claim_207);
-        let owner_208 = super::aes::AesProgram::new(claim_208);
-        let owner_209 = super::aes::AesInterrupt::new(claim_209);
-        let (owner_3, owner_16) = super::trng::trng_divide(division_0);
+        let owner_9 = super::hp_sys_clkrst::UsbSerialJtagBusClock::new(claim_9);
+        let owner_10 = super::cnnt_sys::UsbSerialJtagPhyClockReset::new(claim_10);
+        let owner_11 = super::pmu::PmuCpuStall::new(claim_11);
+        let owner_12 = super::hp_system::HpSysCoreStallStatus::new(claim_12);
+        let owner_13 = super::hp_sys_clkrst::HpSysClkrstCore::new(claim_13);
+        let owner_14 = super::lp_aonclkrst::LpAonClkrstCoreReset::new(claim_14);
+        let owner_15 = super::lp_system_reg::LpSysCoreControl::new(claim_15);
+        let owner_16 = super::hp_sys_clkrst::HpSysClkrstUart0::new(claim_16);
+        let owner_17 = super::efuse::Efuse::new(claim_17);
+        let owner_19 = super::lp_aonclkrst::LpAonResetCause::new(claim_19);
+        let owner_20 = super::timg::Timg0Wdt::new(claim_20);
+        let owner_21 = super::timg::Timg1Wdt::new(claim_21);
+        let owner_22 = super::hp_sys_clkrst::HpSysClkrstTimg0::new(claim_22);
+        let owner_23 = super::hp_sys_clkrst::HpSysClkrstTimg1::new(claim_23);
+        let owner_24 = super::rtc_wdt::LpWdt::new(claim_24);
+        let owner_25 = super::rtc_wdt::LpWdtSwd::new(claim_25);
+        let owner_26 = super::timg::Timg0Timer0::new(claim_26);
+        let owner_27 = super::timg::Timg0InterruptBank::new(claim_27);
+        let owner_28 = super::timg::Timg1Timer0::new(claim_28);
+        let owner_30 = super::timg::Timg1Timer1::new(claim_30);
+        let owner_32 = super::systimer::Systimer::new(claim_32);
+        let owner_33 = super::systimer::SystimerCounter::new(claim_33);
+        let owner_37 = super::hp_system::FromCpu0::new(claim_37);
+        let owner_38 = super::hp_system::FromCpu1::new(claim_38);
+        let owner_39 = super::hp_system::FromCpu2::new(claim_39);
+        let owner_40 = super::hp_system::FromCpu3::new(claim_40);
+        let owner_42_0 = super::clic::ClicPending::new(claim_42_0);
+        let owner_42_1 = super::clic::ClicPending::new(claim_42_1);
+        let owner_46 = super::interrupt_core::InterruptCore0Status::new(claim_46);
+        let owner_47 = super::interrupt_core::InterruptCore1Status::new(claim_47);
+        let owner_48 = super::wifi_bb::WifiPhyRateOracleWifiBb::new(claim_48);
+        let owner_49 = super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrx::new(claim_49);
+        let owner_50 = super::wifi_mac::WifiMacAntennaInit::new(claim_50);
+        let owner_51 = super::modem_pwr::WifiMacAuxTsfControl::new(claim_51);
+        let owner_52 = super::wifi_mac::WifiMacBeaconIeCrc::new(claim_52);
+        let owner_53 = super::wifi_mac::WifiMacBeamformingFeedbackTest::new(claim_53);
+        let owner_54 = super::wifi_mac::WifiMacBeamformingReport::new(claim_54);
+        let owner_55 = super::wifi_mac::WifiMacBlockAck::new(claim_55);
+        let owner_56 = super::wifi_mac::WifiMacBssidPolicy::new(claim_56);
+        let owner_57 = super::wifi_mac::WifiMacCoexInit::new(claim_57);
+        let owner_58 = super::modem_pwr::WifiMacCoexRuntime::new(claim_58);
+        let owner_59 = super::wifi_mac::WifiMacColdHandshake::new(claim_59);
+        let owner_60 = super::wifi_mac::WifiMacControl::new(claim_60);
+        let owner_61 = super::wifi_mac::WifiMacCoreEnable::new(claim_61);
+        let owner_62 = super::wifi_mac::WifiMacCryptoControl::new(claim_62);
+        let owner_63 = super::wifi_mac::WifiMacCsiDump::new(claim_63);
+        let owner_64 = super::wifi_mac::WifiMacDiagnosticStatistics::new(claim_64);
+        let owner_65 = super::wifi_mac::WifiMacHeBufferStatus::new(claim_65);
+        let owner_66 = super::wifi_mac::WifiMacHeColorCollision::new(claim_66);
+        let owner_67 = super::wifi_mac::WifiMacHeInitPrefix::new(claim_67);
+        let owner_68 = super::wifi_mac::WifiMacHeInitSuffix::new(claim_68);
+        let owner_69 = super::wifi_mac::WifiMacHeMuEdcaTimer::new(claim_69);
+        let owner_70 = super::wifi_mac::WifiMacHeObssNarrowBandRu::new(claim_70);
+        let owner_71 = super::wifi_mac::WifiMacHeTbDiagnostics::new(claim_71);
+        let owner_72 = super::wifi_mac::WifiMacHeTbStatistics::new(claim_72);
+        let owner_73 = super::wifi_mac::WifiMacHeTriggerRxDiagnostics::new(claim_73);
+        let owner_74 = super::wifi_mac::WifiMacInternalTxBlockAck::new(claim_74);
+        let owner_75 = super::wifi_mac::WifiMacKeyTable::new(claim_75);
+        let owner_76 = super::wifi_mac::WifiMacLastRxBuffer::new(claim_76);
+        let owner_77 = super::modem_pwr::WifiMacRegdmaControl::new(claim_77);
+        let owner_78 = super::modem_pwr::WifiMacRtcTimerUpdate::new(claim_78);
+        let owner_79 = super::wifi_mac::WifiMacRxBssidList::new(claim_79);
+        let owner_80 = super::wifi_mac::WifiMacRxCsiControl::new(claim_80);
+        let owner_81 = super::wifi_mac::WifiMacRxCustomType::new(claim_81);
+        let owner_82 = super::wifi_mac::WifiMacRxEndState::new(claim_82);
+        let owner_83 = super::wifi_mac::WifiMacRxFilter::new(claim_83);
+        let owner_84 = super::wifi_mac::WifiMacRxHangStatistics::new(claim_84);
+        let owner_85 = super::wifi_mac::WifiMacRxPowerSave::new(claim_85);
+        let owner_86 = super::wifi_mac::WifiMacRxRuntimeResults::new(claim_86);
+        let owner_87 = super::wifi_mac::WifiMacRxStatistics::new(claim_87);
+        let owner_88 = super::wifi_mac::WifiMacStaBeaconFilter::new(claim_88);
+        let owner_89 = super::modem_pwr::WifiMacStaTbttTarget::new(claim_89);
+        let owner_90 = super::modem_pwr::WifiMacTsfLoad::new(claim_90);
+        let owner_91 = super::modem_pwr::WifiMacTsfStatus::new(claim_91);
+        let owner_92 = super::modem_pwr::WifiMacTsfTimer::new(claim_92);
+        let owner_93 = super::wifi_mac::WifiMacTxrxCallbacks::new(claim_93);
+        let owner_94 = super::wifi_mac::WifiMacTxrxPrefix::new(claim_94);
+        let owner_95 = super::wifi_mac::WifiMacTxrxSuffix::new(claim_95);
+        let owner_96 = super::wifi_mac::WifiMacTxCommon::new(claim_96);
+        let owner_97 = super::wifi_mac::WifiMacTxCompletion::new(claim_97);
+        let owner_98 = super::wifi_mac::WifiMacTxPowerInit::new(claim_98);
+        let owner_99 = super::wifi_mac::WifiMacTxQueueControl::new(claim_99);
+        let owner_100 = super::wifi_mac::WifiMacTxQueueVector::new(claim_100);
+        let owner_101 = super::wifi_mac::WifiMacTxStatistics::new(claim_101);
+        let owner_102 = super::wifi_mac::WifiMacInterfaceAddress::new(claim_102);
+        let owner_103 = super::wifi_mac::WifiMacRxDma::new(claim_103);
+        let owner_104 = super::wifi_mac::WifiMacInterrupt::new(claim_104);
+        let owner_105 = super::modem_pwr::WifiMacPowerInterrupt::new(claim_105);
+        let owner_106 = super::modem_pwr::WifiMacLocalTime::new(claim_106);
+        let owner_107 = super::pmu::PmuSleepState::new(claim_107);
+        let owner_108 = super::pmu::PmuSleepControl::new(claim_108);
+        let owner_109 = super::rtc_timer::RtcTimerWake::new(claim_109);
+        let owner_110 = super::pmu::PmuWakeStatus::new(claim_110);
+        let owner_111 = super::modem_lpcon::ModemWakeStatus::new(claim_111);
+        let owner_112 = super::interrupt_core::InterruptCore1::new(claim_112);
+        let owner_113 = super::lp_system_reg::LpWakeStub::new(claim_113);
+        let owner_115 = super::cache::CacheAccessCounters::new(claim_115);
+        let owner_116 = super::cache::CacheGeometry::new(claim_116);
+        let owner_117 = super::hp_sys_clkrst::HpSysClkrstRadio::new(claim_117);
+        let owner_118 = super::pmu::PmuRadio::new(claim_118);
+        let owner_119 = super::pmu::PmuActiveCkPower::new(claim_119);
+        let owner_120 = super::modem_syscon::ModemSysconClockReset::new(claim_120);
+        let owner_121 = super::modem_syscon::ModemSysconRadio::new(claim_121);
+        let owner_122 = super::fe::PhyAgcOracleFe::new(claim_122);
+        let owner_123 = super::wifi_bb::PhyAgcOracleWifiBb::new(claim_123);
+        let owner_124 = super::wifi_bb_brx::PhyAgcOracleWifiBbBrx::new(claim_124);
+        let owner_125 = super::wifi_bb::PhyAgcRecoveredGaps::new(claim_125);
+        let owner_126 = super::fe::PhyBasebandConfigOracleFe::new(claim_126);
+        let owner_127 = super::wifi_mac::PhyBasebandConfigOracleWifiMac::new(claim_127);
+        let owner_128 = super::wifi_bb::PhyBasebandConfigOracleWifiBb::new(claim_128);
+        let owner_129 = super::wifi_bb::PhyBbRecoveredGaps::new(claim_129);
+        let owner_130 = super::wifi_bb_brx::PhyBrxRecoveredGaps::new(claim_130);
+        let owner_131 = super::bt_bb::PhyBtagcRecovered::new(claim_131);
+        let owner_132 = super::fe::PhyClockOracleFe::new(claim_132);
+        let owner_133 = super::wifi_bb::PhyClockOracleWifiBb::new(claim_133);
+        let owner_134 = super::fe::PhyFectrlRecovered::new(claim_134);
+        let owner_135 = super::fe::PhyAdcDumpRecoveredFe::new(claim_135);
+        let owner_136 = super::bt_bb::PhyAdcDumpRecoveredBtBb::new(claim_136);
+        let owner_137 = super::wifi_bb::PhyAdcDumpRecoveredWifiBb::new(claim_137);
+        let owner_138 = super::modem_datadump::PhyAdcDumpRecoveredModemDatadump::new(claim_138);
+        let owner_139 = super::fe::PhyFedataRecovered::new(claim_139);
+        let owner_140 = super::fe::PhyFedataWifiRecovered::new(claim_140);
+        let owner_141 = super::fe::PhyFrequencyChannelOracleFe::new(claim_141);
+        let owner_142 = super::wifi_mac::PhyFrequencyChannelOracleWifiMac::new(claim_142);
+        let owner_143 = super::wifi_bb::PhyFrequencyChannelOracleWifiBb::new(claim_143);
+        let owner_144 = super::fe::PhyIqEstimatorOracle::new(claim_144);
+        let owner_145 = super::modem_lpcon::BluetoothLpTimerClock::new(claim_145);
+        let owner_146 = super::modem_lpcon::CoexLpClock::new(claim_146);
+        let owner_147 = super::modem_lpcon::ModemLpconPower::new(claim_147);
+        let owner_148 = super::modem_lpcon::ModemLpconPhyTick::new(claim_148);
+        let owner_149 = super::lp_aonclkrst::LpAonRadioClock::new(claim_149);
+        let owner_150 = super::lp_aonclkrst::LpAonClkrst::new(claim_150);
+        let owner_151 = super::lp_peri_clkrst::LpPericlkrst::new(claim_151);
+        let owner_152 = super::tsens::LpTsens::new(claim_152);
+        let owner_153 = super::fe::PhyMemory::new(claim_153);
+        let owner_154 = super::wifi_bb::PhyNrxRecoveredGaps::new(claim_154);
+        let owner_155 = super::fe::PhyPbus::new(claim_155);
+        let owner_156 = super::fe::PhyRxDcoOracle::new(claim_156);
+        let owner_157 = super::coex::CoexPolicyTimers::new(claim_157);
+        let owner_158 = super::coex::PhyGrantProtectTimer::new(claim_158);
+        let owner_159 = super::coex::CoexExternal::new(claim_159);
+        let owner_160 = super::fe::PhyFecoexRecovered::new(claim_160);
+        let owner_161 = super::bt_mac::BleControllerAddressSlots::new(claim_161);
+        let owner_162 = super::ble_accelerator::BleHwAccelerator::new(claim_162);
+        let owner_163 = super::bt_mac::BleHwCteRingControl::new(claim_163);
+        let owner_164 = super::bt_mac::BleHwResolvingList::new(claim_164);
+        let owner_165 = super::bt_mac::BleHwRuntimeControl::new(claim_165);
+        let owner_166 = super::bt_mac::BleIsoSchedulerNotify::new(claim_166);
+        let owner_167 = super::bt_mac::BleHwPositionalWord1ff0::new(claim_167);
+        let owner_168 = super::modem_etm::BleHwPositionalWord891c::new(claim_168);
+        let owner_169 = super::bt_mac::BleScanBackoff::new(claim_169);
+        let owner_170 = super::bt_mac::BleSyncPublication::new(claim_170);
+        let owner_171 = super::bt_mac::BluetoothControllerCore::new(claim_171);
+        let owner_172 = super::bt_mac::BluetoothResetIdleStatus0::new(claim_172);
+        let owner_173 = super::btdm::BtdmSchedulerTable::new(claim_173);
+        let owner_174 = super::bt_mac::BtmacBlePhyInit::new(claim_174);
+        let owner_175 = super::bt_bb::BtV32Cte::new(claim_175);
+        let owner_176 = super::modem_pwr::BtdmRuntimeControl::new(claim_176);
+        let owner_177 = super::modem_pwr::BtdmLpTimerStatus::new(claim_177);
+        let owner_178 = super::bt_mac::BluetoothInterruptBank::new(claim_178);
+        let owner_179 = super::bt_mac::BluetoothSchedulerInterruptRuntime::new(claim_179);
+        let owner_180 = super::bt_bb::BtV32Baseband::new(claim_180);
+        let owner_181 = super::bt_bb::BtV32BasebandRxInfo::new(claim_181);
+        let owner_182 = super::wifi_mac::SharedRadioInitControl::new(claim_182);
+        let owner_183 = super::ieee802154::SharedBasebandResetIdleStatus::new(claim_183);
+        let owner_184 = super::bt_bb::SharedBasebandTxTiming::new(claim_184);
+        let owner_185 = super::bt_bb::ZbbbRadioControl::new(claim_185);
+        let owner_191 = super::modem_lpcon::ModemLpconChipClocks::new(claim_191);
+        let owner_192 = super::hp_sys_clkrst::HpSysClkrstPll160::new(claim_192);
+        let owner_193 = super::hp_sys_clkrst::HpSysClkrstBootClock::new(claim_193);
+        let owner_194 = super::lp_aonclkrst::LpAonClkrstCpll::new(claim_194);
+        let owner_195 = super::pmu::PmuBootClock::new(claim_195);
+        let owner_196 = super::hp_alive_sys::HpAliveSysPllClock::new(claim_196);
+        let owner_198 = super::spi_mem_c::Spi0Flash::new(claim_198);
+        let owner_199 = super::spi1_mem_c::Spi1Flash::new(claim_199);
+        let owner_200 = super::spi_mem_s::Memspi2Psram::new(claim_200);
+        let owner_201 = super::spi1_mem_s::Memspi3Psram::new(claim_201);
+        let owner_202 = super::iomux_mspi_pin::IomuxMspiPsramPins::new(claim_202);
+        let owner_203 = super::lp_ana::LpAnaBrownout::new(claim_203);
+        let owner_204 = super::i2c_ana_mst::I2cAnaMst::new(claim_204);
+        let owner_205 = super::i2c_ana_mst_mem::PhyI2cCommandRam::new(claim_205);
+        let owner_206 = super::bus_monitor::DebugModeStatus::new(claim_206);
+        let owner_207 = super::hp_sys_clkrst::CryptoClock::new(claim_207);
+        let owner_208 = super::hp_sys_clkrst::AxiDmaClock::new(claim_208);
+        let owner_209 = super::axi_dma::AxiDmaChannel0::new(claim_209);
+        let owner_210 = super::aes::AesProgram::new(claim_210);
+        let owner_211 = super::aes::AesInterrupt::new(claim_211);
+        let (owner_3, owner_18) = super::trng::trng_divide(division_0);
         let (owner_6, owner_7) = super::usb_serial_jtag::usb_device_divide(division_1);
-        let (owner_27, owner_29) = super::timg::timg1_divide(division_2);
-        let (owner_32, owner_33, owner_34) = super::systimer::systimer_divide(division_3);
-        let (owner_39_0, owner_41_0) = super::clic::clic_divide(division_4_0);
-        let (owner_39_1, owner_41_1) = super::clic::clic_divide(division_4_1);
-        let (owner_42, owner_43) = super::interrupt_core::interrupt_core0_divide(division_5);
-        let (owner_112, owner_195) = super::cache::cache_divide(division_6);
-        let (owner_184, owner_185, owner_186) = super::modem_etm::modem_etm_divide(division_7);
-        let (owner_187, owner_188) = super::ieee802154::ieee802154_divide(division_8);
+        let (owner_29, owner_31) = super::timg::timg1_divide(division_2);
+        let (owner_34, owner_35, owner_36) = super::systimer::systimer_divide(division_3);
+        let (owner_41_0, owner_43_0) = super::clic::clic_divide(division_4_0);
+        let (owner_41_1, owner_43_1) = super::clic::clic_divide(division_4_1);
+        let (owner_44, owner_45) = super::interrupt_core::interrupt_core0_divide(division_5);
+        let (owner_114, owner_197) = super::cache::cache_divide(division_6);
+        let (owner_186, owner_187, owner_188) = super::modem_etm::modem_etm_divide(division_7);
+        let (owner_189, owner_190) = super::ieee802154::ieee802154_divide(division_8);
         Partitions {
             soc: SocPeripherals {
                 lp_apm_filter: owner_0,
@@ -315006,289 +315244,291 @@ pub mod ownership {
                 usb_serial_jtag_task: owner_6,
                 usb_serial_jtag_irq: owner_7,
                 usb_serial_jtag_pads: owner_8,
+                usb_serial_jtag_bus_clock: owner_9,
+                usb_serial_jtag_phy_clock_reset: owner_10,
             },
             core_control: CoreControlPeripherals {
-                pmu_cpu_stall: owner_9,
-                hp_sys_core_stall_status: owner_10,
-                hp_sys_clkrst_core: owner_11,
-                lp_aon_clkrst_core_reset: owner_12,
-                lp_sys_core_control: owner_13,
+                pmu_cpu_stall: owner_11,
+                hp_sys_core_stall_status: owner_12,
+                hp_sys_clkrst_core: owner_13,
+                lp_aon_clkrst_core_reset: owner_14,
+                lp_sys_core_control: owner_15,
             },
             uart0_clock: Uart0ClockPeripherals {
-                hp_sys_clkrst_uart0: owner_14,
+                hp_sys_clkrst_uart0: owner_16,
             },
-            efuse: EfusePeripherals { efuse: owner_15 },
-            entropy: EntropyPeripherals { trng: owner_16 },
+            efuse: EfusePeripherals { efuse: owner_17 },
+            entropy: EntropyPeripherals { trng: owner_18 },
             reset_cause: ResetCausePeripherals {
-                lp_aon_reset_cause: owner_17,
+                lp_aon_reset_cause: owner_19,
             },
             watchdog: WatchdogPeripherals {
-                timg0_wdt: owner_18,
-                timg1_wdt: owner_19,
-                hp_sys_clkrst_timg0: owner_20,
-                hp_sys_clkrst_timg1: owner_21,
-                lp_wdt: owner_22,
-                lp_wdt_swd: owner_23,
+                timg0_wdt: owner_20,
+                timg1_wdt: owner_21,
+                hp_sys_clkrst_timg0: owner_22,
+                hp_sys_clkrst_timg1: owner_23,
+                lp_wdt: owner_24,
+                lp_wdt_swd: owner_25,
             },
             timer_group0: TimerGroup0Peripherals {
-                timg0_timer0: owner_24,
-                timg0_interrupt_bank: owner_25,
+                timg0_timer0: owner_26,
+                timg0_interrupt_bank: owner_27,
             },
             timer_group1: TimerGroup1Peripherals {
-                timg1_timer0: owner_26,
-                timg1_interrupt_bank: owner_27,
-                timg1_timer1: owner_28,
-                timg1_timer1_interrupt: owner_29,
+                timg1_timer0: owner_28,
+                timg1_interrupt_bank: owner_29,
+                timg1_timer1: owner_30,
+                timg1_timer1_interrupt: owner_31,
             },
             system_timer: SystemTimerPeripherals {
-                systimer: owner_30,
-                systimer_counter: owner_31,
-                systimer_alarm0: owner_32,
-                systimer_alarm1: owner_33,
-                systimer_alarm2: owner_34,
+                systimer: owner_32,
+                systimer_counter: owner_33,
+                systimer_alarm0: owner_34,
+                systimer_alarm1: owner_35,
+                systimer_alarm2: owner_36,
             },
             software_interrupt_0: SoftwareInterrupt0Peripherals {
-                from_cpu0: owner_35,
+                from_cpu0: owner_37,
             },
             software_interrupt_1: SoftwareInterrupt1Peripherals {
-                from_cpu1: owner_36,
+                from_cpu1: owner_38,
             },
             software_interrupt_2: SoftwareInterrupt2Peripherals {
-                from_cpu2: owner_37,
+                from_cpu2: owner_39,
             },
             software_interrupt_3: SoftwareInterrupt3Peripherals {
-                from_cpu3: owner_38,
+                from_cpu3: owner_40,
             },
             interrupt_matrix: InterruptMatrixPeripherals {
-                clic: [owner_39_0, owner_39_1],
-                clic_pending: (owner_40_0, owner_40_1),
-                clic_observer: [owner_41_0, owner_41_1],
-                interrupt_core0: owner_42,
-                interrupt_core0_observer: owner_43,
-                interrupt_core0_status: owner_44,
-                interrupt_core1_status: owner_45,
+                clic: [owner_41_0, owner_41_1],
+                clic_pending: (owner_42_0, owner_42_1),
+                clic_observer: [owner_43_0, owner_43_1],
+                interrupt_core0: owner_44,
+                interrupt_core0_observer: owner_45,
+                interrupt_core0_status: owner_46,
+                interrupt_core1_status: owner_47,
             },
             wifi_mac: WifiMacPeripherals {
-                wifi_phy_rate_oracle_wifi_bb: owner_46,
-                wifi_phy_rate_oracle_wifi_bb_brx: owner_47,
-                wifi_mac_antenna_init: owner_48,
-                wifi_mac_aux_tsf_control: owner_49,
-                wifi_mac_beacon_ie_crc: owner_50,
-                wifi_mac_beamforming_feedback_test: owner_51,
-                wifi_mac_beamforming_report: owner_52,
-                wifi_mac_block_ack: owner_53,
-                wifi_mac_bssid_policy: owner_54,
-                wifi_mac_coex_init: owner_55,
-                wifi_mac_coex_runtime: owner_56,
-                wifi_mac_cold_handshake: owner_57,
-                wifi_mac_control: owner_58,
-                wifi_mac_core_enable: owner_59,
-                wifi_mac_crypto_control: owner_60,
-                wifi_mac_csi_dump: owner_61,
-                wifi_mac_diagnostic_statistics: owner_62,
-                wifi_mac_he_buffer_status: owner_63,
-                wifi_mac_he_color_collision: owner_64,
-                wifi_mac_he_init_prefix: owner_65,
-                wifi_mac_he_init_suffix: owner_66,
-                wifi_mac_he_mu_edca_timer: owner_67,
-                wifi_mac_he_obss_narrow_band_ru: owner_68,
-                wifi_mac_he_tb_diagnostics: owner_69,
-                wifi_mac_he_tb_statistics: owner_70,
-                wifi_mac_he_trigger_rx_diagnostics: owner_71,
-                wifi_mac_internal_tx_block_ack: owner_72,
-                wifi_mac_key_table: owner_73,
-                wifi_mac_last_rx_buffer: owner_74,
-                wifi_mac_regdma_control: owner_75,
-                wifi_mac_rtc_timer_update: owner_76,
-                wifi_mac_rx_bssid_list: owner_77,
-                wifi_mac_rx_csi_control: owner_78,
-                wifi_mac_rx_custom_type: owner_79,
-                wifi_mac_rx_end_state: owner_80,
-                wifi_mac_rx_filter: owner_81,
-                wifi_mac_rx_hang_statistics: owner_82,
-                wifi_mac_rx_power_save: owner_83,
-                wifi_mac_rx_runtime_results: owner_84,
-                wifi_mac_rx_statistics: owner_85,
-                wifi_mac_sta_beacon_filter: owner_86,
-                wifi_mac_sta_tbtt_target: owner_87,
-                wifi_mac_tsf_load: owner_88,
-                wifi_mac_tsf_status: owner_89,
-                wifi_mac_tsf_timer: owner_90,
-                wifi_mac_txrx_callbacks: owner_91,
-                wifi_mac_txrx_prefix: owner_92,
-                wifi_mac_txrx_suffix: owner_93,
-                wifi_mac_tx_common: owner_94,
-                wifi_mac_tx_completion: owner_95,
-                wifi_mac_tx_power_init: owner_96,
-                wifi_mac_tx_queue_control: owner_97,
-                wifi_mac_tx_queue_vector: owner_98,
-                wifi_mac_tx_statistics: owner_99,
+                wifi_phy_rate_oracle_wifi_bb: owner_48,
+                wifi_phy_rate_oracle_wifi_bb_brx: owner_49,
+                wifi_mac_antenna_init: owner_50,
+                wifi_mac_aux_tsf_control: owner_51,
+                wifi_mac_beacon_ie_crc: owner_52,
+                wifi_mac_beamforming_feedback_test: owner_53,
+                wifi_mac_beamforming_report: owner_54,
+                wifi_mac_block_ack: owner_55,
+                wifi_mac_bssid_policy: owner_56,
+                wifi_mac_coex_init: owner_57,
+                wifi_mac_coex_runtime: owner_58,
+                wifi_mac_cold_handshake: owner_59,
+                wifi_mac_control: owner_60,
+                wifi_mac_core_enable: owner_61,
+                wifi_mac_crypto_control: owner_62,
+                wifi_mac_csi_dump: owner_63,
+                wifi_mac_diagnostic_statistics: owner_64,
+                wifi_mac_he_buffer_status: owner_65,
+                wifi_mac_he_color_collision: owner_66,
+                wifi_mac_he_init_prefix: owner_67,
+                wifi_mac_he_init_suffix: owner_68,
+                wifi_mac_he_mu_edca_timer: owner_69,
+                wifi_mac_he_obss_narrow_band_ru: owner_70,
+                wifi_mac_he_tb_diagnostics: owner_71,
+                wifi_mac_he_tb_statistics: owner_72,
+                wifi_mac_he_trigger_rx_diagnostics: owner_73,
+                wifi_mac_internal_tx_block_ack: owner_74,
+                wifi_mac_key_table: owner_75,
+                wifi_mac_last_rx_buffer: owner_76,
+                wifi_mac_regdma_control: owner_77,
+                wifi_mac_rtc_timer_update: owner_78,
+                wifi_mac_rx_bssid_list: owner_79,
+                wifi_mac_rx_csi_control: owner_80,
+                wifi_mac_rx_custom_type: owner_81,
+                wifi_mac_rx_end_state: owner_82,
+                wifi_mac_rx_filter: owner_83,
+                wifi_mac_rx_hang_statistics: owner_84,
+                wifi_mac_rx_power_save: owner_85,
+                wifi_mac_rx_runtime_results: owner_86,
+                wifi_mac_rx_statistics: owner_87,
+                wifi_mac_sta_beacon_filter: owner_88,
+                wifi_mac_sta_tbtt_target: owner_89,
+                wifi_mac_tsf_load: owner_90,
+                wifi_mac_tsf_status: owner_91,
+                wifi_mac_tsf_timer: owner_92,
+                wifi_mac_txrx_callbacks: owner_93,
+                wifi_mac_txrx_prefix: owner_94,
+                wifi_mac_txrx_suffix: owner_95,
+                wifi_mac_tx_common: owner_96,
+                wifi_mac_tx_completion: owner_97,
+                wifi_mac_tx_power_init: owner_98,
+                wifi_mac_tx_queue_control: owner_99,
+                wifi_mac_tx_queue_vector: owner_100,
+                wifi_mac_tx_statistics: owner_101,
             },
             wifi_mac_interface: WifiMacInterfacePeripherals {
-                wifi_mac_interface_address: owner_100,
+                wifi_mac_interface_address: owner_102,
             },
             wifi_rx_dma: WifiRxDmaPeripherals {
-                wifi_mac_rx_dma: owner_101,
+                wifi_mac_rx_dma: owner_103,
             },
             wifi_interrupts: WifiInterruptPeripherals {
-                wifi_mac_interrupt: owner_102,
-                wifi_mac_power_interrupt: owner_103,
+                wifi_mac_interrupt: owner_104,
+                wifi_mac_power_interrupt: owner_105,
             },
             mac_local_time: MacLocalTimePeripherals {
-                wifi_mac_local_time: owner_104,
+                wifi_mac_local_time: owner_106,
             },
             sleep: SleepPeripherals {
-                pmu_sleep_state: owner_105,
-                pmu_sleep_control: owner_106,
-                rtc_timer_wake: owner_107,
+                pmu_sleep_state: owner_107,
+                pmu_sleep_control: owner_108,
+                rtc_timer_wake: owner_109,
             },
             pmu_wake: PmuWakePeripherals {
-                pmu_wake_status: owner_108,
-                modem_wake_status: owner_109,
+                pmu_wake_status: owner_110,
+                modem_wake_status: owner_111,
             },
             secondary_launch: SecondaryLaunchPeripherals {
-                interrupt_core1: owner_110,
-                lp_wake_stub: owner_111,
-                cache_bus_observer: owner_112,
+                interrupt_core1: owner_112,
+                lp_wake_stub: owner_113,
+                cache_bus_observer: owner_114,
             },
             cache_counters: CacheCounterPeripherals {
-                cache_access_counters: owner_113,
-                cache_geometry: owner_114,
+                cache_access_counters: owner_115,
+                cache_geometry: owner_116,
             },
             radio_phy: RadioPhyPeripherals {
-                hp_sys_clkrst_radio: owner_115,
-                pmu_radio: owner_116,
-                pmu_active_ck_power: owner_117,
-                modem_syscon_clock_reset: owner_118,
-                modem_syscon_radio: owner_119,
-                phy_agc_oracle_fe: owner_120,
-                phy_agc_oracle_wifi_bb: owner_121,
-                phy_agc_oracle_wifi_bb_brx: owner_122,
-                phy_agc_recovered_gaps: owner_123,
-                phy_baseband_config_oracle_fe: owner_124,
-                phy_baseband_config_oracle_wifi_mac: owner_125,
-                phy_baseband_config_oracle_wifi_bb: owner_126,
-                phy_bb_recovered_gaps: owner_127,
-                phy_brx_recovered_gaps: owner_128,
-                phy_btagc_recovered: owner_129,
-                phy_clock_oracle_fe: owner_130,
-                phy_clock_oracle_wifi_bb: owner_131,
-                phy_fectrl_recovered: owner_132,
-                phy_adc_dump_recovered_fe: owner_133,
-                phy_adc_dump_recovered_bt_bb: owner_134,
-                phy_adc_dump_recovered_wifi_bb: owner_135,
-                phy_adc_dump_recovered_modem_datadump: owner_136,
-                phy_fedata_recovered: owner_137,
-                phy_fedata_wifi_recovered: owner_138,
-                phy_frequency_channel_oracle_fe: owner_139,
-                phy_frequency_channel_oracle_wifi_mac: owner_140,
-                phy_frequency_channel_oracle_wifi_bb: owner_141,
-                phy_iq_estimator_oracle: owner_142,
-                bluetooth_lp_timer_clock: owner_143,
-                coex_lp_clock: owner_144,
-                modem_lpcon_power: owner_145,
-                modem_lpcon_phy_tick: owner_146,
-                lp_aon_radio_clock: owner_147,
-                lp_aon_clkrst: owner_148,
-                lp_periclkrst: owner_149,
-                lp_tsens: owner_150,
-                phy_memory: owner_151,
-                phy_nrx_recovered_gaps: owner_152,
-                phy_pbus: owner_153,
-                phy_rx_dco_oracle: owner_154,
+                hp_sys_clkrst_radio: owner_117,
+                pmu_radio: owner_118,
+                pmu_active_ck_power: owner_119,
+                modem_syscon_clock_reset: owner_120,
+                modem_syscon_radio: owner_121,
+                phy_agc_oracle_fe: owner_122,
+                phy_agc_oracle_wifi_bb: owner_123,
+                phy_agc_oracle_wifi_bb_brx: owner_124,
+                phy_agc_recovered_gaps: owner_125,
+                phy_baseband_config_oracle_fe: owner_126,
+                phy_baseband_config_oracle_wifi_mac: owner_127,
+                phy_baseband_config_oracle_wifi_bb: owner_128,
+                phy_bb_recovered_gaps: owner_129,
+                phy_brx_recovered_gaps: owner_130,
+                phy_btagc_recovered: owner_131,
+                phy_clock_oracle_fe: owner_132,
+                phy_clock_oracle_wifi_bb: owner_133,
+                phy_fectrl_recovered: owner_134,
+                phy_adc_dump_recovered_fe: owner_135,
+                phy_adc_dump_recovered_bt_bb: owner_136,
+                phy_adc_dump_recovered_wifi_bb: owner_137,
+                phy_adc_dump_recovered_modem_datadump: owner_138,
+                phy_fedata_recovered: owner_139,
+                phy_fedata_wifi_recovered: owner_140,
+                phy_frequency_channel_oracle_fe: owner_141,
+                phy_frequency_channel_oracle_wifi_mac: owner_142,
+                phy_frequency_channel_oracle_wifi_bb: owner_143,
+                phy_iq_estimator_oracle: owner_144,
+                bluetooth_lp_timer_clock: owner_145,
+                coex_lp_clock: owner_146,
+                modem_lpcon_power: owner_147,
+                modem_lpcon_phy_tick: owner_148,
+                lp_aon_radio_clock: owner_149,
+                lp_aon_clkrst: owner_150,
+                lp_periclkrst: owner_151,
+                lp_tsens: owner_152,
+                phy_memory: owner_153,
+                phy_nrx_recovered_gaps: owner_154,
+                phy_pbus: owner_155,
+                phy_rx_dco_oracle: owner_156,
             },
             coexistence: CoexistencePeripherals {
-                coex_policy_timers: owner_155,
-                phy_grant_protect_timer: owner_156,
-                coex_external: owner_157,
-                phy_fecoex_recovered: owner_158,
+                coex_policy_timers: owner_157,
+                phy_grant_protect_timer: owner_158,
+                coex_external: owner_159,
+                phy_fecoex_recovered: owner_160,
             },
             bluetooth: BluetoothControllerPeripherals {
-                ble_controller_address_slots: owner_159,
-                ble_hw_accelerator: owner_160,
-                ble_hw_cte_ring_control: owner_161,
-                ble_hw_resolving_list: owner_162,
-                ble_hw_runtime_control: owner_163,
-                ble_iso_scheduler_notify: owner_164,
-                ble_hw_positional_word1ff0: owner_165,
-                ble_hw_positional_word891c: owner_166,
-                ble_scan_backoff: owner_167,
-                ble_sync_publication: owner_168,
-                bluetooth_controller_core: owner_169,
-                bluetooth_reset_idle_status0: owner_170,
-                btdm_scheduler_table: owner_171,
-                btmac_ble_phy_init: owner_172,
-                bt_v32_cte: owner_173,
+                ble_controller_address_slots: owner_161,
+                ble_hw_accelerator: owner_162,
+                ble_hw_cte_ring_control: owner_163,
+                ble_hw_resolving_list: owner_164,
+                ble_hw_runtime_control: owner_165,
+                ble_iso_scheduler_notify: owner_166,
+                ble_hw_positional_word1ff0: owner_167,
+                ble_hw_positional_word891c: owner_168,
+                ble_scan_backoff: owner_169,
+                ble_sync_publication: owner_170,
+                bluetooth_controller_core: owner_171,
+                bluetooth_reset_idle_status0: owner_172,
+                btdm_scheduler_table: owner_173,
+                btmac_ble_phy_init: owner_174,
+                bt_v32_cte: owner_175,
             },
             bluetooth_modem_lp_timer: BluetoothModemLpTimerPeripherals {
-                btdm_runtime_control: owner_174,
-                btdm_lp_timer_status: owner_175,
+                btdm_runtime_control: owner_176,
+                btdm_lp_timer_status: owner_177,
             },
             bluetooth_interrupts: BluetoothInterruptPeripherals {
-                bluetooth_interrupt_bank: owner_176,
-                bluetooth_scheduler_interrupt_runtime: owner_177,
+                bluetooth_interrupt_bank: owner_178,
+                bluetooth_scheduler_interrupt_runtime: owner_179,
             },
             shared_radio: SharedRadioPeripherals {
-                bt_v32_baseband: owner_178,
-                bt_v32_baseband_rx_info: owner_179,
-                shared_radio_init_control: owner_180,
-                shared_baseband_reset_idle_status: owner_181,
-                shared_baseband_tx_timing: owner_182,
-                zbbb_radio_control: owner_183,
+                bt_v32_baseband: owner_180,
+                bt_v32_baseband_rx_info: owner_181,
+                shared_radio_init_control: owner_182,
+                shared_baseband_reset_idle_status: owner_183,
+                shared_baseband_tx_timing: owner_184,
+                zbbb_radio_control: owner_185,
             },
             modem_etm: ModemEtmPeripherals {
-                modem_etm_ieee802154: owner_184,
-                modem_etm_bluetooth_phy: owner_185,
-                modem_etm_bluetooth: owner_186,
+                modem_etm_ieee802154: owner_186,
+                modem_etm_bluetooth_phy: owner_187,
+                modem_etm_bluetooth: owner_188,
             },
             ieee802154: Ieee802154Peripherals {
-                ieee802154_mac_task: owner_187,
-                ieee802154_mac_irq: owner_188,
+                ieee802154_mac_task: owner_189,
+                ieee802154_mac_irq: owner_190,
             },
             chip_clocks: ChipClockPeripherals {
-                modem_lpcon_chip_clocks: owner_189,
-                hp_sys_clkrst_pll160: owner_190,
+                modem_lpcon_chip_clocks: owner_191,
+                hp_sys_clkrst_pll160: owner_192,
             },
             boot: BootPeripherals {
-                hp_sys_clkrst_boot_clock: owner_191,
-                lp_aon_clkrst_cpll: owner_192,
-                pmu_boot_clock: owner_193,
-                hp_alive_sys_pll_clock: owner_194,
-                cache_boot: owner_195,
-                spi0_flash: owner_196,
-                spi1_flash: owner_197,
-                memspi2_psram: owner_198,
-                memspi3_psram: owner_199,
-                iomux_mspi_psram_pins: owner_200,
-                lp_ana_brownout: owner_201,
+                hp_sys_clkrst_boot_clock: owner_193,
+                lp_aon_clkrst_cpll: owner_194,
+                pmu_boot_clock: owner_195,
+                hp_alive_sys_pll_clock: owner_196,
+                cache_boot: owner_197,
+                spi0_flash: owner_198,
+                spi1_flash: owner_199,
+                memspi2_psram: owner_200,
+                memspi3_psram: owner_201,
+                iomux_mspi_psram_pins: owner_202,
+                lp_ana_brownout: owner_203,
             },
             analog_bus: AnalogBusPeripherals {
-                i2c_ana_mst: owner_202,
-                phy_i2c_command_ram: owner_203,
+                i2c_ana_mst: owner_204,
+                phy_i2c_command_ram: owner_205,
             },
             debug: DebugPeripherals {
-                debug_mode_status: owner_204,
+                debug_mode_status: owner_206,
             },
             crypto_clock: CryptoClockPeripherals {
-                crypto_clock: owner_205,
+                crypto_clock: owner_207,
             },
             axi_dma: AxiDmaPeripherals {
-                axi_dma_clock: owner_206,
-                axi_dma_channel0: owner_207,
+                axi_dma_clock: owner_208,
+                axi_dma_channel0: owner_209,
             },
             aes: AesPeripherals {
-                aes_program: owner_208,
-                aes_interrupt: owner_209,
+                aes_program: owner_210,
+                aes_interrupt: owner_211,
             },
         }
     }
 
     // Each hart reaches its own copy of a hart-local block at one address, so
     // each hart's context is checked alone: every other block with that hart's copies.
-    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(0x20706c00, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504400, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504800, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (0x20715000, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (0x20800000, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20109000, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20818000, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (0x20109800, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (0x2010a000, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20589000, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (0x20500000, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20501000, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20503000, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20584000, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (0x20702000, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (0x2010f800, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (0x2010fc00, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (0x2d002000, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (0x20348000, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x20814000, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
+    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(0x20706c00, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504400, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504800, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (0x20359000, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (0x20715000, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (0x20800000, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20109000, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20818000, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (0x20109800, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (0x2010a000, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20589000, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (0x20500000, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20501000, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20503000, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20584000, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (0x20702000, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (0x2010f800, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (0x2010fc00, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (0x2d002000, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (0x20348000, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x20814000, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
 panic!("no two claimed blocks of hart 0's context list the same word or byte")
 };
-    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(0x20706c00, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504400, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504800, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (0x20715000, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (0x20800000, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20109000, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20818000, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (0x20109800, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (0x2010a000, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20589000, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (0x20500000, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20501000, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20503000, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20584000, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (0x20702000, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (0x2010f800, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (0x2010fc00, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (0x2d002000, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (0x20348000, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x20814000, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
+    const _: () = if !oer_portable_mmio::check::disjoint_blocks(&[(0x20706c00, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::lp_apm::LpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504400, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_apm::HpApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20504800, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::WORDS, <super::hp_mem_apm::HpMemApmFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstRngInitWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstSystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbSerialJtagPadsWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::UsbSerialJtagBusClockWords as oer_portable_mmio::Registers>::BYTES), (0x20359000, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::cnnt_sys::UsbSerialJtagPhyClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuCpuStallWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::WORDS, <super::hp_system::HpSysCoreStallStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCoreResetWords as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpSysCoreControlWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstUart0Words as oer_portable_mmio::Registers>::BYTES), (0x20715000, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::WORDS, <super::efuse::EfuseWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonResetCauseWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1WdtWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg0Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstTimg1Words as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtWords as oer_portable_mmio::Registers>::BYTES), (0x20801000, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_wdt::LpWdtSwdWords as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20580000, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg0InterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer0Words as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Timer1Words as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerWords as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerCounterWords as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu0Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu1Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu2Words as oer_portable_mmio::Registers>::BYTES), (0x20586000, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::WORDS, <super::hp_system::FromCpu3Words as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1StatusWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::WifiPhyRateOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::WifiPhyRateOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacAntennaInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacAuxTsfControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeaconIeCrcWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingFeedbackTestWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBeamformingReportWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacBssidPolicyWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoexInitWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacCoexRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacColdHandshakeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCoreEnableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCryptoControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacCsiDumpWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacDiagnosticStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeBufferStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeColorCollisionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeInitSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeMuEdcaTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeObssNarrowBandRuWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTbStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacHeTriggerRxDiagnosticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInternalTxBlockAckWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacKeyTableWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacLastRxBufferWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRegdmaControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacRtcTimerUpdateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxBssidListWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCsiControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxCustomTypeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxEndStateWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxFilterWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxHangStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxPowerSaveWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxRuntimeResultsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacStaBeaconFilterWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacStaTbttTargetWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfLoadWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacTsfTimerWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxCallbacksWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxPrefixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxrxSuffixWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCommonWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxCompletionWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxPowerInitWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueControlWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxQueueVectorWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacTxStatisticsWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterfaceAddressWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacRxDmaWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::WifiMacInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::WifiMacInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacPowerInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::WifiMacLocalTimeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepStateWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuSleepControlWords as oer_portable_mmio::Registers>::BYTES), (0x20800000, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::WORDS, <super::rtc_timer::RtcTimerWakeWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemWakeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20585800, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore1Words as oer_portable_mmio::Registers>::BYTES), (0x20700000, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::WORDS, <super::lp_system_reg::LpWakeStubWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheAccessCountersWords as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheGeometryWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuActiveCkPowerWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconClockResetWords as oer_portable_mmio::Registers>::BYTES), (0x20109c00, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::WORDS, <super::modem_syscon::ModemSysconRadioWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAgcOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyAgcOracleWifiBbBrxWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAgcRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyBasebandConfigOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyBasebandConfigOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBasebandConfigOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyBbRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20108000, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb_brx::PhyBrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyBtagcRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyClockOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyClockOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFectrlRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyAdcDumpRecoveredFeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::PhyAdcDumpRecoveredBtBbWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyAdcDumpRecoveredWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20109000, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::WORDS, <super::modem_datadump::PhyAdcDumpRecoveredModemDatadumpWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFedataWifiRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFrequencyChannelOracleFeWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::PhyFrequencyChannelOracleWifiMacWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyFrequencyChannelOracleWifiBbWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyIqEstimatorOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::BluetoothLpTimerClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::CoexLpClockWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPowerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconPhyTickWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonRadioClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20710000, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::WORDS, <super::lp_peri_clkrst::LpPericlkrstWords as oer_portable_mmio::Registers>::BYTES), (0x20818000, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::WORDS, <super::tsens::LpTsensWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyMemoryWords as oer_portable_mmio::Registers>::BYTES), (0x20107000, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_bb::PhyNrxRecoveredGapsWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyPbusWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyRxDcoOracleWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexPolicyTimersWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::WORDS, <super::coex::PhyGrantProtectTimerWords as oer_portable_mmio::Registers>::BYTES), (0x2010f400, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::WORDS, <super::coex::CoexExternalWords as oer_portable_mmio::Registers>::BYTES), (0x20100000, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::WORDS, <super::fe::PhyFecoexRecoveredWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleControllerAddressSlotsWords as oer_portable_mmio::Registers>::BYTES), (0x20109800, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::WORDS, <super::ble_accelerator::BleHwAcceleratorWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwCteRingControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwResolvingListWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleIsoSchedulerNotifyWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleHwPositionalWord1ff0Words as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::BleHwPositionalWord891cWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleScanBackoffWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BleSyncPublicationWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothControllerCoreWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothResetIdleStatus0Words as oer_portable_mmio::Registers>::BYTES), (0x2010a000, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::WORDS, <super::btdm::BtdmSchedulerTableWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BtmacBlePhyInitWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32CteWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmRuntimeControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010d000, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::WORDS, <super::modem_pwr::BtdmLpTimerStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothInterruptBankWords as oer_portable_mmio::Registers>::BYTES), (0x20101000, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::WORDS, <super::bt_mac::BluetoothSchedulerInterruptRuntimeWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::BtV32BasebandRxInfoWords as oer_portable_mmio::Registers>::BYTES), (0x20104000, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::WORDS, <super::wifi_mac::SharedRadioInitControlWords as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::SharedBasebandResetIdleStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::SharedBasebandTxTimingWords as oer_portable_mmio::Registers>::BYTES), (0x20102000, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::WORDS, <super::bt_bb::ZbbbRadioControlWords as oer_portable_mmio::Registers>::BYTES), (0x2010f000, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::WORDS, <super::modem_lpcon::ModemLpconChipClocksWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstPll160Words as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::HpSysClkrstBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20701000, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::WORDS, <super::lp_aonclkrst::LpAonClkrstCpllWords as oer_portable_mmio::Registers>::BYTES), (0x20704000, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::WORDS, <super::pmu::PmuBootClockWords as oer_portable_mmio::Registers>::BYTES), (0x20589000, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_alive_sys::HpAliveSysPllClockWords as oer_portable_mmio::Registers>::BYTES), (0x20500000, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_c::Spi0FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20501000, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_c::Spi1FlashWords as oer_portable_mmio::Registers>::BYTES), (0x20502000, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi_mem_s::Memspi2PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20503000, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::WORDS, <super::spi1_mem_s::Memspi3PsramWords as oer_portable_mmio::Registers>::BYTES), (0x20584000, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::WORDS, <super::iomux_mspi_pin::IomuxMspiPsramPinsWords as oer_portable_mmio::Registers>::BYTES), (0x20702000, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::WORDS, <super::lp_ana::LpAnaBrownoutWords as oer_portable_mmio::Registers>::BYTES), (0x2010f800, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst::I2cAnaMstWords as oer_portable_mmio::Registers>::BYTES), (0x2010fc00, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::WORDS, <super::i2c_ana_mst_mem::PhyI2cCommandRamWords as oer_portable_mmio::Registers>::BYTES), (0x2d002000, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::WORDS, <super::bus_monitor::DebugModeStatusWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::CryptoClockWords as oer_portable_mmio::Registers>::BYTES), (0x20587000, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::WORDS, <super::hp_sys_clkrst::AxiDmaClockWords as oer_portable_mmio::Registers>::BYTES), (0x20348000, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::WORDS, <super::axi_dma::AxiDmaChannel0Words as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesProgramWords as oer_portable_mmio::Registers>::BYTES), (0x20508000, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::WORDS, <super::aes::AesInterruptWords as oer_portable_mmio::Registers>::BYTES), (0x20814000, <super::trng::TrngDivision as oer_portable_mmio::Registers>::WORDS, <super::trng::TrngDivision as oer_portable_mmio::Registers>::BYTES), (0x20391000, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::WORDS, <super::usb_serial_jtag::UsbDeviceDivision as oer_portable_mmio::Registers>::BYTES), (0x20581000, <super::timg::Timg1Division as oer_portable_mmio::Registers>::WORDS, <super::timg::Timg1Division as oer_portable_mmio::Registers>::BYTES), (0x20399000, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::WORDS, <super::systimer::SystimerDivision as oer_portable_mmio::Registers>::BYTES), (0x20585000, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::WORDS, <super::interrupt_core::InterruptCore0Division as oer_portable_mmio::Registers>::BYTES), (0x2c000000, <super::cache::CacheDivision as oer_portable_mmio::Registers>::WORDS, <super::cache::CacheDivision as oer_portable_mmio::Registers>::BYTES), (0x20108800, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::WORDS, <super::modem_etm::ModemEtmDivision as oer_portable_mmio::Registers>::BYTES), (0x20103000, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::WORDS, <super::ieee802154::Ieee802154Division as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicPendingWords as oer_portable_mmio::Registers>::BYTES), (0x10800000, <super::clic::ClicDivision as oer_portable_mmio::Registers>::WORDS, <super::clic::ClicDivision as oer_portable_mmio::Registers>::BYTES)]) {
 panic!("no two claimed blocks of hart 1's context list the same word or byte")
 };
 }

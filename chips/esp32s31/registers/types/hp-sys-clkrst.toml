@@ -3062,7 +3062,7 @@ reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 name = "REG_USB_DEVICE_APB_CLK_EN"
 bits = "0"
 class = "plain"
-description = "need_des"
+description = "The USB Serial/JTAG's bus clock: one enables it. The vendor's bus-clock enable writes it with CNNT_SYS.SYS_HP_USB_DEVICE_CTRL.SYS_USB_DEVICE_48M_CLK_EN. SOURCE: ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE."
 
 [[registers]]
 name = "LEDC_CTRL0"

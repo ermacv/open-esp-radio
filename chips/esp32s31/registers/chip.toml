@@ -28,6 +28,7 @@ types = [
     "types/btdm.toml",
     "types/cache.toml",
     "types/clic.toml",
+    "types/cnnt-sys.toml",
     "types/coex.toml",
     "types/cpll.toml",
     "types/dig-reg.toml",
@@ -584,6 +585,13 @@ type = "HP_SYSTEM"
 base = 0x20586000
 extent = { size = 0x33c }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L78", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+
+[[instances]]
+name = "CNNT_SYS"
+type = "CNNT_SYS"
+base = 0x20359000
+extent = { size = 0x6c }
+sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE"]
 
 [[instances]]
 name = "HP_SYS_CLKRST"
