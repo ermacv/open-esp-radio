@@ -31,7 +31,7 @@
 )]
 
 use core::{
-    cell::{Cell, UnsafeCell},
+    cell::Cell,
     future::Future,
     marker::PhantomData,
     mem::MaybeUninit,
@@ -43,96 +43,14 @@ use oer_chips_family_platform_interrupt_table::{
     Here, Router, TaskController, TaskEntry, TaskLineBytes,
 };
 use oer_portable_clock::{Clock, Timer};
-use oer_portable_memory::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
+use oer_portable_memory::WakingSpscReceiver;
 use oer_portable_riscv::OnHart;
 use oer_portable_time::{Duration, Instant};
 
 use crate::task::{PollBoundary, Wakes};
 
-/// A level task's stage: what exists in its place now. The future of a
-/// running task lies beside the stage, in the place's own storage: it is
-/// written there from its start and dropped there, never moved, so that a
-/// future of tens of kilobytes crosses no stack frame. `Running` is exactly
-/// when that storage holds it.
-enum Stage<S, O> {
-    Empty,
-    Start(S),
-    Running,
-    Ended(O),
-}
-
-/// The slot of a task line's two bytes, which the bind writes once and the
-/// level waker and the line's holder read: one type for every level entry of
-/// a binding, so that the one vtable's level kind is one arm.
-pub struct LevelWake<W> {
-    bytes: UnsafeCell<MaybeUninit<W>>,
-}
-
-// SAFETY: the slot is written once, by the bind, which consumes the entry's
-// token, before the line is first enabled and before any waker of the task
-// exists (a waker is made only by the level's poll, which runs only after a
-// start, which takes the `TaskLine` the bind gave); it is never written
-// again. Every other access reads it, from any context, and `W: Sync`.
-unsafe impl<W: Sync> Sync for LevelWake<W> {}
-
-impl<W> LevelWake<W> {
-    const fn new() -> Self {
-        Self {
-            bytes: UnsafeCell::new(MaybeUninit::uninit()),
-        }
-    }
-
-    /// The line's bytes.
-    ///
-    /// # Safety
-    ///
-    /// The bind wrote the slot.
-    unsafe fn bytes(&self) -> &W {
-        // SAFETY: the caller's contract; the slot is never written after it.
-        unsafe { (*self.bytes.get()).assume_init_ref() }
-    }
-}
-
-/// The end's one-slot hand-over: the poll sends, the owner receives.
-type End = WakingSpscQueue<(), 1>;
-
-/// A level task's static place: its stage, its line's bytes and the
-/// hand-over of its end. Declared once an entry by [`level_task!`](crate::level_task).
-pub struct LevelPlace<S, F, O, W> {
-    stage: UnsafeCell<Stage<S, O>>,
-    future: UnsafeCell<MaybeUninit<F>>,
-    wake: LevelWake<W>,
-    end: UnsafeCell<End>,
-    sender: UnsafeCell<MaybeUninit<WakingSpscSender<'static, (), 1>>>,
-}
-
-// SAFETY: the stage is entered by the entry while the line is enabled and by
-// the owner while it is disabled, never both: the owner runs strictly below
-// the entry on its hart and enables the line last in a start and disables it
-// first in a retirement. `S` and `O` cross between the two (`Send`); `F` is
-// made, polled and dropped by the entry alone. The end's queue is split once
-// by the bind (the token) into a sender the entry alone uses and a receiver
-// the owner alone holds; the wake slot is [`LevelWake`]'s.
-unsafe impl<S: Send, F, O: Send, W: Sync> Sync for LevelPlace<S, F, O, W> {}
-
-impl<S, F, O, W> Default for LevelPlace<S, F, O, W> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<S, F, O, W> LevelPlace<S, F, O, W> {
-    /// The empty place.
-    pub const fn new() -> Self {
-        Self {
-            stage: UnsafeCell::new(Stage::Empty),
-            future: UnsafeCell::new(MaybeUninit::uninit()),
-            wake: LevelWake::new(),
-            end: UnsafeCell::new(WakingSpscQueue::new()),
-            sender: UnsafeCell::new(MaybeUninit::uninit()),
-        }
-    }
-}
+pub use oer_portable_memory::LevelPlace;
+use oer_portable_memory::LevelStage as Stage;
 
 /// The place of level task `H`.
 pub type PlaceOf<H> = LevelPlace<
@@ -207,9 +125,9 @@ where
     // image; the line is disabled and no waker of the task exists, so no
     // other access to the wake slot, the end or the sender runs now.
     let end = unsafe {
-        (*place.wake.bytes.get()).write(bytes);
-        let (sender, receiver) = (*place.end.get()).split();
-        (*place.sender.get()).write(sender);
+        (*place.bytes()).write(bytes);
+        let (sender, receiver) = (*place.end()).split();
+        (*place.sender()).write(sender);
         receiver
     };
     (
@@ -232,9 +150,9 @@ impl<H: LevelHost> TaskLine<H> {
         // SAFETY: the line is disabled (the bind left it so, a retirement
         // leaves it so), so no entry runs or will run until the enable below;
         // the owner is the stage's one context now.
-        unsafe { *place.stage.get() = Stage::Start(start) };
+        unsafe { *place.stage() = Stage::Start(start) };
         // SAFETY: the bind wrote the slot (`TaskLine` exists only after it).
-        let bytes = unsafe { place.wake.bytes() };
+        let bytes = unsafe { (*place.bytes()).assume_init_ref() };
         bytes.enable(hart);
         bytes.pend(hart);
         Running {
@@ -263,13 +181,13 @@ impl<H: LevelHost> Running<H> {
     {
         let place = H::place();
         // SAFETY: the bind wrote the slot.
-        let bytes = unsafe { place.wake.bytes() };
+        let bytes = unsafe { (*place.bytes()).assume_init_ref() };
         bytes.disable(hart);
         bytes.clear(hart);
         // SAFETY: the line is disabled from the store above and the owner
         // runs below the entry on its hart, so no entry runs; `Ended` proves
         // the poll left the stage `Ended`.
-        let stage = unsafe { core::mem::replace(&mut *place.stage.get(), Stage::Empty) };
+        let stage = unsafe { core::mem::replace(&mut *place.stage(), Stage::Empty) };
         let output = match stage {
             Stage::Ended(output) => output,
             // Only the poll makes `Ended`, after it wrote this stage.
@@ -298,24 +216,24 @@ pub fn enter<H: LevelHost>(_here: Here<'_, H::Entry>) {
     // SAFETY: the entry runs only while the line is enabled, when the owner
     // does not touch the stage (module docs); the witness proves this is the
     // entry's call.
-    let stage = unsafe { &mut *place.stage.get() };
+    let stage = unsafe { &mut *place.stage() };
     if let Stage::Start(_) = stage {
         start_in_place::<H>(place);
     }
     if !matches!(stage, Stage::Running) {
         return;
     }
-    let waker = level_waker::<H::Binding>(&place.wake);
+    let waker = level_waker::<H::Binding>(place.bytes());
     let mut context = Context::from_waker(&waker);
     // SAFETY: the stage is `Running`, so the storage holds the future, which
     // lies in the static place and is never moved: it is made there and
     // dropped there.
-    let future = unsafe { Pin::new_unchecked((*place.future.get()).assume_init_mut()) };
+    let future = unsafe { Pin::new_unchecked((*place.future()).assume_init_mut()) };
     if let Poll::Ready(output) = poll_level(PollBoundary, future, &mut context) {
         drop_in_place::<H>(place);
         *stage = Stage::Ended(output);
         // SAFETY: the bind wrote the sender, which only the entry uses.
-        let sender = unsafe { (*place.sender.get()).assume_init_mut() };
+        let sender = unsafe { (*place.sender()).assume_init_mut() };
         // One end a start, and a retirement receives it before the next
         // start: a slot found taken already says that the task ended.
         if let Some(permit) = sender.try_reserve() {
@@ -330,10 +248,10 @@ pub fn enter<H: LevelHost>(_here: Here<'_, H::Entry>) {
 #[inline(never)]
 fn start_in_place<H: LevelHost>(place: &'static PlaceOf<H>) {
     // SAFETY: the entry's call (`enter`), the stage the entry's.
-    let stage = unsafe { &mut *place.stage.get() };
+    let stage = unsafe { &mut *place.stage() };
     if let Stage::Start(start) = core::mem::replace(stage, Stage::Running) {
         // SAFETY: the storage holds no future: the stage was `Start`.
-        unsafe { (*place.future.get()).as_mut_ptr().write(H::make(start)) };
+        unsafe { (*place.future()).as_mut_ptr().write(H::make(start)) };
     }
 }
 
@@ -343,7 +261,7 @@ fn start_in_place<H: LevelHost>(place: &'static PlaceOf<H>) {
 fn drop_in_place<H: LevelHost>(place: &'static PlaceOf<H>) {
     // SAFETY: the entry's call after the future returned; the stage is still
     // `Running`, so the storage holds it, and it is not touched again.
-    unsafe { (*place.future.get()).assume_init_drop() };
+    unsafe { (*place.future()).assume_init_drop() };
 }
 
 /// The boundary between a level's entry and its task: one poll of the
@@ -360,8 +278,8 @@ fn poll_level<F: Future>(
 
 /// The level waker of the task whose wake slot is `wake`: its data the
 /// slot's address, its vtable the binding's one.
-fn level_waker<W: Wakes>(wake: &'static LevelWake<W::LevelBytes>) -> Waker {
-    let data = core::ptr::from_ref(wake).cast::<()>();
+fn level_waker<W: Wakes>(slot: *mut MaybeUninit<W::LevelBytes>) -> Waker {
+    let data = slot.cast_const().cast::<()>();
     // SAFETY: the binding's one vtable keeps the `RawWaker` contract for
     // this data: clone copies the address, drop does nothing, and wake
     // reads the `'static` slot ([`wake_level`]).
@@ -370,7 +288,7 @@ fn level_waker<W: Wakes>(wake: &'static LevelWake<W::LevelBytes>) -> Waker {
 
 /// The level kind of the one vtable's wake: pend the line whose wake slot
 /// `data` is, on its hart. A wake on another hart takes the crossed-wake
-/// fault (step 17's inbox removes it).
+/// fault, as an executor's waker does.
 pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
     // SAFETY: `data` is the address of a `'static` wake slot: only
     // `level_waker` makes a waker of this kind. The slot is written by the
@@ -379,7 +297,7 @@ pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
     // takes the `TaskLine` the bind gave; nothing writes the slot again
     // (`retire` gives back the `TaskLine`, not the token). So the slot is
     // written and no write runs beside this read.
-    let bytes = unsafe { (*data.cast::<LevelWake<W::LevelBytes>>()).bytes() };
+    let bytes = unsafe { (*data.cast::<MaybeUninit<W::LevelBytes>>()).assume_init_ref() };
     match W::level_hart() {
         Ok(hart) => bytes.pend(&hart),
         Err(current) => W::refuse_crossed_level_wake(current),
@@ -406,7 +324,7 @@ pub fn pend_from_handler<H: LevelHost, R: oer_chips_family_platform_interrupt_ta
     // SAFETY: as `wake_level`'s: the handler pends only after the task's
     // driver armed its alarm, which runs only after a start, which takes the
     // `TaskLine` the bind gave; the slot is never written again.
-    let bytes = unsafe { H::place().wake.bytes() };
+    let bytes = unsafe { (*H::place().bytes()).assume_init_ref() };
     bytes.pend(&hart);
 }
 

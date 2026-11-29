@@ -232,8 +232,6 @@ invalid-hart = "HW_PANIC_SOURCE: chips/esp32s31/facts/chip.toml [interrupts], SO
 "hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot"] }
 "hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::main:reset-method:reset:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
 "hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::main:reset-method:reset:2" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
-"hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::main:reset-method:reset:3" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
-"hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::main:reset-method:reset:4" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
 "hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::fail:terminal-entry:fail:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot"] }
 "hil/probes/esp32s31-case-c-sender/src/image.rs:crate::image::fail:terminal-reference:boot_failure:1" = { owner = "hil/probes/esp32s31-case-c-sender", classes = ["configuration-boot"] }
 
@@ -245,8 +243,6 @@ invalid-hart = "HW_PANIC_SOURCE: chips/esp32s31/facts/chip.toml [interrupts], SO
 "hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["configuration-boot"] }
 "hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::main:reset-method:reset:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
 "hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::main:reset-method:reset:2" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
-"hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::main:reset-method:reset:3" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
-"hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::main:reset-method:reset:4" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["configuration-boot", "software-invariant", "unexpected-hardware"] }
 "hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::fail:terminal-entry:fail:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["configuration-boot"] }
 "hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::fail:terminal-reference:boot_failure:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["configuration-boot"] }
 "hil/probes/esp32s31-rx-ring/src/image.rs:crate::image::warm_reset:terminal-entry:warm_reset:1" = { owner = "hil/probes/esp32s31-rx-ring", classes = ["requested-reset"] }

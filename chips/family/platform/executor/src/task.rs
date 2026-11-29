@@ -112,7 +112,7 @@ pub trait Wakes: 'static {
     fn level_hart() -> Result<oer_portable_riscv::OnHart<0>, usize>;
     /// A level waker woken on hart `current`, not its task's: the
     /// crossed-wake fault, as an executor's waker takes it.
-    fn refuse_crossed_level_wake(current: usize) -> !;
+    fn refuse_crossed_level_wake(current: usize);
     /// Admit a wake of a task of `executor` on the running hart: a wake on
     /// another hart than the executor's records and resets.
     fn admit_wake(executor: SoftwareInterrupt);
@@ -733,8 +733,8 @@ impl<B: crate::Binding> Wakes for B {
             Err(usize::MAX)
         }
     }
-    fn refuse_crossed_level_wake(current: usize) -> ! {
-        crate::executor::refuse_crossed_wake::<B>(LEVEL_TASK, 0, current)
+    fn refuse_crossed_level_wake(current: usize) {
+        crate::executor::refuse_crossed_wake::<B>(LEVEL_TASK, 0, current);
     }
     fn admit_wake(executor: SoftwareInterrupt) {
         crate::executor::admit_wake::<B>(executor);

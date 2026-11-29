@@ -38,7 +38,7 @@ pub(crate) fn level_hart() -> Result<OnHart<0>, usize> {
     }
 }
 
-pub(crate) fn refuse_crossed(current: usize) -> ! {
+pub(crate) fn refuse_crossed(current: usize) {
     panic!("a level wake on hart {current}: the crossed-wake fault")
 }
 

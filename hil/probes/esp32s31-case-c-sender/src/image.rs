@@ -490,7 +490,7 @@ impl oer_hil_agent::serve::Answer for Answer {
 pub(crate) struct Owner {
     commands: crate::radio::Commands<SenderCommand, Answer, RadioNotify>,
     /// The radio level's task, running: its retirement is the owner's.
-    #[expect(dead_code, reason = "the end command and the retirement come with 10b")]
+    #[expect(dead_code, reason = "the retirement's, which the end command takes")]
     radio: Running<RadioLevel>,
 }
 

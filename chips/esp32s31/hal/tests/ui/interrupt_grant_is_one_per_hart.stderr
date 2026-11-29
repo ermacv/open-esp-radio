@@ -10,7 +10,7 @@ error[E0624]: associated function `new` is private
    | |         bank: B,
    | |         lines: Clic<C>,
    | |         config: Option<ClicObserver<C>>,
-   | |         pending: P,
+   | |         bytes: P,
    | |     ) -> Self {
    | |_____________- private associated function defined here
 

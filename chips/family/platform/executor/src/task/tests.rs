@@ -39,8 +39,8 @@ impl Wakes for TestBinding {
     fn level_hart() -> Result<oer_portable_riscv::OnHart<0>, usize> {
         crate::level::tests::level_hart()
     }
-    fn refuse_crossed_level_wake(current: usize) -> ! {
-        crate::level::tests::refuse_crossed(current)
+    fn refuse_crossed_level_wake(current: usize) {
+        crate::level::tests::refuse_crossed(current);
     }
     // A host test runs one hart: every wake is on its executor's.
     fn admit_wake(_: SoftwareInterrupt) {}

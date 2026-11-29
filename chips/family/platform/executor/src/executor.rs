@@ -659,14 +659,15 @@ pub(crate) fn admit_wake<B: Binding>(swi: SoftwareInterrupt) {
 
 /// A waker of `executor`'s, whose hart is `owner`, woken on hart `current`:
 /// the crossed-wake fault, recorded and reset. A level waker takes it too,
-/// with `executor` [`u8::MAX`]. Step 17's inbox removes it.
-pub(crate) fn refuse_crossed_wake<B: Binding>(executor: u8, owner: usize, current: usize) -> ! {
+/// with `executor` [`u8::MAX`]. A hart's inbox for wakes from the other
+/// hart removes it.
+pub(crate) fn refuse_crossed_wake<B: Binding>(executor: u8, owner: usize, current: usize) {
     crate::Fault::WakerCrossedHarts {
         executor,
         owner,
         current,
     }
-    .reset::<PortOf<B>>()
+    .reset::<PortOf<B>>();
 }
 
 /// Pend executor `swi` for a task its ready mask holds. In the executor's

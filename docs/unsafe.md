@@ -165,8 +165,8 @@ end's one-slot hand-over, split once by the bind. The binding's one waker
 vtable has a level kind: a waker's word at or above `0x400` is a wake slot's
 address, which the kind dereferences and whose line it pends. The waker's
 only callers in the pair are the PHY interpreter's four self-wakes
-(`radio/phy/src/executor/step.rs`, `executor/rx.rs`), which leave with steps
-11 and 19; when the last leaves, whether a level's task needs a waker is
+(`radio/phy/src/executor/step.rs`, `executor/rx.rs`), which leave with the
+interpreter; when the last leaves, whether a level's task needs a waker is
 asked again.
 
 `oer-chips-family-platform-interrupt-table` owns the Espressif interrupt matrix contract,
