@@ -250,6 +250,103 @@ fn observe_closed(
     Ok(was_busy)
 }
 
+/// The controls (`tasks/501`): one frame into the ring of six armed whole.
+/// The lengths in descriptors are `word_padded(64 + length) / 256`
+/// (`HW_RX_CHAIN_LAPS_20261117`): 400 takes two, 1 216 five (it ends before
+/// the tail), 1 472 six (it ends in the tail).
+const CONTROLS: [(&str, Frame, u16); 6] = [
+    ("c1", Frame::Broadcast, 400),
+    ("c2", Frame::Addressed, 400),
+    ("c3", Frame::Broadcast, 1_216),
+    ("c4", Frame::Broadcast, 1_472),
+    ("c5", Frame::Addressed, 1_216),
+    ("c6", Frame::Addressed, 1_472),
+];
+
+/// One control into `record`: the frame, the sender's answer, then the ring
+/// read six times, a buffer each; whether the ring was not quiet before it.
+fn observe_control(
+    cx: &mut Cx<'_>,
+    frame: Frame,
+    length: u16,
+    sender: [u8; 6],
+    record: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<bool, Failure> {
+    let mut put = |key: &str, value: serde_json::Value| {
+        record.insert(key.to_owned(), value);
+    };
+    put("frame", serde_json::to_value(frame).unwrap_or_default());
+    put("length", serde_json::Value::from(length));
+    fresh_receiver(cx, sender)?;
+    let quiet: Looked = cx.device(RECEIVER)?.call(Look { floor_of: 0 }, STEP)?;
+    let was_busy = not_quiet(&quiet);
+    put("quiet", serde_json::to_value(&quiet).unwrap_or_default());
+    let sent = match frame {
+        Frame::Addressed => {
+            let ended: SentOne = cx.device(SENDER)?.call(Single { length }, STEP)?;
+            serde_json::to_value(ended)
+        }
+        Frame::Broadcast => {
+            let ended: Bursted = cx.device(SENDER)?.call(
+                Burst {
+                    to: To::ProbeRequest { length },
+                    frames: 1,
+                    gap_micros: 0,
+                },
+                burst_bound(1),
+            )?;
+            serde_json::to_value(ended)
+        }
+    };
+    put("sent", sent.unwrap_or_default());
+    let mut looks = Vec::new();
+    for floor_of in 0..6_u8 {
+        let looked: Looked = cx.device(RECEIVER)?.call(Look { floor_of }, STEP)?;
+        looks.push(serde_json::to_value(&looked).unwrap_or_default());
+        put("looks", serde_json::Value::Array(looks.clone()));
+    }
+    stop_receiver(cx)?;
+    put("foreign", serde_json::Value::Bool(was_busy));
+    Ok(was_busy)
+}
+
+/// `cut-control` (`tasks/501`): the six controls, three counted each.
+pub(crate) fn cut_control(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let station = fresh_receiver(cx, sender)?;
+    stop_receiver(cx)?;
+    target(cx, station)?;
+    let mut short = Vec::new();
+    for (name, frame, length) in CONTROLS {
+        let (mut complete, mut attempt) = (0, 0_u32);
+        for _ in 0..ATTEMPTS {
+            if complete == REPEATS {
+                break;
+            }
+            let mut record = serde_json::Map::new();
+            let observed = observe_control(cx, frame, length, sender, &mut record);
+            attempt = attempt.saturating_add(1);
+            keep(
+                cx,
+                RECEIVER,
+                &format!("cut-control/{name}-{attempt}"),
+                &record,
+            );
+            if !observed? {
+                complete = complete.saturating_add(1);
+            }
+        }
+        if complete < REPEATS {
+            short.push(format!("{name}: {complete} of {REPEATS}"));
+        }
+    }
+    if short.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Incomplete(short.join("; ")))
+    }
+}
+
 pub(crate) fn cut_frame(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let station = fresh_receiver(cx, sender)?;
@@ -358,6 +455,17 @@ mod tests {
         assert!(!foreign(&served(&[7, 7]), sender));
         assert!(foreign(&served(&[7, 9]), sender));
         assert!(!foreign(&Acted::Refused(service::Refusal::Down), sender));
+    }
+
+    #[test]
+    fn the_controls_end_before_the_tail_or_in_it() {
+        // Descriptors of 256 bytes, the 64-byte header below the floor.
+        let descriptors = |length: u16| ((64 + usize::from(length)).div_ceil(4) * 4).div_ceil(256);
+        let lengths: Vec<_> = CONTROLS
+            .iter()
+            .map(|(_, _, length)| descriptors(*length))
+            .collect();
+        assert_eq!(lengths, [2, 2, 5, 6, 5, 6]);
     }
 
     #[test]
