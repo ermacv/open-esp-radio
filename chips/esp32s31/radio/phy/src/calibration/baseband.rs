@@ -1002,8 +1002,9 @@ impl PhyBbInitTransition {
                 action => PhyBbInitLocalStep::External(PhyBbInitAction::TxIq(action)),
             },
             PhyBbInitStep::TxCfr(transition) => match transition.action() {
-                // The vendor runs the Bluetooth gain step for any radio; whether Wi-Fi
-                // needs its result is not established. SOURCE: HW_S31_BLUETOOTH_GAIN_STEP_20261129.
+                // The vendor runs this step in the PHY's common calibration,
+                // whichever radio enabled the PHY; whether Wi-Fi needs what it
+                // leaves is not established. SOURCE: HW_S31_BLUETOOTH_GAIN_STEP_20261129.
                 PhyTxCfrAction::Complete(_) => {
                     self.step = PhyBbInitStep::BluetoothTxGain(
                         // Nested in the registration's force-TX/RX pair.
