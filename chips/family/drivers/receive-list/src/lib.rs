@@ -599,7 +599,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
             if self.list.tail == last && count != N {
                 return None;
             }
-            if count == N {
+            if count == N && self.list.tail == last {
                 // The one unit spans the whole list, its last descriptor the
                 // tail: nothing can be linked behind it, and the walker stores
                 // nothing more (`HW_RX_WHOLE_LIST_CHAIN_STOPS_20261129`). It

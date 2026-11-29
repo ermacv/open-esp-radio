@@ -98,72 +98,89 @@ fn ways(cx: &mut Cx<'_>, name: &str, times: usize, frames: Frames) -> Result<(),
     stop_receiver(cx)?;
     target(cx, station)?;
     fresh_receiver(cx, sender)?;
-    let (mut samples, mut refuted) = (Vec::new(), Vec::new());
+    let mut refuted = Vec::new();
     for time in 0..times {
-        let long = broadcast(cx)?;
-        let (out, sent, given) = match frames {
-            Frames::After => {
-                let out = window(cx, WINDOW_MS)?;
-                let sent: Bursted = cx.device(SENDER)?.call(
-                    Burst {
-                        to: To::Receiver { length: LENGTH },
-                        frames: AFTER,
-                        gap_micros: 0,
-                    },
-                    burst_bound(AFTER),
-                )?;
-                let given = window(cx, WINDOW_MS)?;
-                (Some(out), sent, given)
-            }
-            Frames::Through => {
-                let posted = cx.device(SENDER)?.post(Burst {
-                    to: To::Receiver { length: LENGTH },
-                    frames: THROUGH,
-                    gap_micros: 0,
-                })?;
-                let given = window(cx, THROUGH_MS)?;
-                let sent: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(THROUGH))?;
-                (None, sent, given)
-            }
-        };
-        let verdict = (|| -> Result<(), String> {
-            let Bursted::Sent { acknowledged, .. } = sent else {
-                return Err(format!("the sender: {sent:?}"));
-            };
-            match &out {
-                Some(out) => {
-                    left(counted(out)?)?;
-                    if acknowledged != AFTER {
-                        return Err(format!("{acknowledged} of {AFTER} acknowledged"));
-                    }
-                    received(counted(&given)?, acknowledged)
-                }
-                None => {
-                    let counts = counted(&given)?;
-                    left(counts)?;
-                    received(counts, acknowledged)
-                }
-            }
-        })();
-        samples.push(serde_json::json!({
-            "time": time,
-            "long": long,
-            "out": out,
-            "sent": sent,
-            "given": given,
-            "verdict": verdict.as_ref().err(),
-        }));
-        if let Err(reason) = verdict {
+        let mut record = serde_json::Map::new();
+        let stepped = once(cx, frames, &mut record);
+        // Kept as soon as it is made, a failed step's included.
+        keep(cx, RECEIVER, &format!("{name}/{time}"), &record);
+        if let Err(reason) = stepped? {
             refuted.push(format!("time {time}: {reason}"));
         }
     }
     stop_receiver(cx)?;
-    keep(cx, RECEIVER, name, &samples);
     if refuted.is_empty() {
         Ok(())
     } else {
         Err(Failure::Fail(refuted.join("; ")))
     }
+}
+
+/// One state made and left, its steps into `record` as they are made: the
+/// verdict, or the step that failed.
+fn once(
+    cx: &mut Cx<'_>,
+    frames: Frames,
+    record: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<Result<(), String>, Failure> {
+    let mut put = |key: &str, value: serde_json::Value| {
+        record.insert(key.to_owned(), value);
+    };
+    let long = broadcast(cx)?;
+    put("long", serde_json::to_value(long).unwrap_or_default());
+    let (out, sent, given) = match frames {
+        Frames::After => {
+            let out = window(cx, WINDOW_MS)?;
+            put("out", serde_json::to_value(&out).unwrap_or_default());
+            let sent: Bursted = cx.device(SENDER)?.call(
+                Burst {
+                    to: To::Receiver { length: LENGTH },
+                    frames: AFTER,
+                    gap_micros: 0,
+                },
+                burst_bound(AFTER),
+            )?;
+            put("sent", serde_json::to_value(sent).unwrap_or_default());
+            (Some(out), sent, window(cx, WINDOW_MS)?)
+        }
+        Frames::Through => {
+            let posted = cx.device(SENDER)?.post(Burst {
+                to: To::Receiver { length: LENGTH },
+                frames: THROUGH,
+                gap_micros: 0,
+            })?;
+            let given = window(cx, THROUGH_MS)?;
+            put("given", serde_json::to_value(&given).unwrap_or_default());
+            let sent: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(THROUGH))?;
+            put("sent", serde_json::to_value(sent).unwrap_or_default());
+            (None, sent, given)
+        }
+    };
+    put("given", serde_json::to_value(&given).unwrap_or_default());
+    let verdict = (|| -> Result<(), String> {
+        let Bursted::Sent { acknowledged, .. } = sent else {
+            return Err(format!("the sender: {sent:?}"));
+        };
+        match &out {
+            Some(out) => {
+                left(counted(out)?)?;
+                if acknowledged != AFTER {
+                    return Err(format!("{acknowledged} of {AFTER} acknowledged"));
+                }
+                received(counted(&given)?, acknowledged)
+            }
+            None => {
+                let counts = counted(&given)?;
+                left(counts)?;
+                received(counts, acknowledged)
+            }
+        }
+    })();
+    put(
+        "verdict",
+        serde_json::to_value(verdict.as_ref().err()).unwrap_or_default(),
+    );
+    Ok(verdict)
 }
 
 /// The standing case: three times in one life of the ring.
