@@ -39,6 +39,8 @@ extern crate std;
 
 mod index;
 
+use core::marker::PhantomData;
+
 use oer_portable_receive_keeper::{FitRefused, Unit};
 
 pub use index::Index;
@@ -303,6 +305,37 @@ impl<const N: usize> Cursor<N> {
     }
 }
 
+/// The geometry of a list's buffers.
+pub trait Geometry {
+    /// The bytes a descriptor's buffer holds above its floor.
+    const BYTES_ABOVE_FLOOR: usize;
+}
+
+/// The cold publication's list for a geometry and the longest unit, made at
+/// monomorphization.
+struct Publication<G, const N: usize, const LONGEST: usize>(PhantomData<G>);
+
+impl<G: Geometry, const N: usize, const LONGEST: usize> Publication<G, N, LONGEST> {
+    const LIST: ReceiveList<N> = {
+        let (Some(start), Some(tail)) = (Index::checked(0), Index::checked(N.wrapping_sub(1)))
+        else {
+            panic!("a receive list has two descriptors at least")
+        };
+        if N < 2 {
+            panic!("a receive list has two descriptors at least")
+        }
+        match N.wrapping_sub(1).checked_mul(G::BYTES_ABOVE_FLOOR) {
+            Some(holds) if holds >= LONGEST => {}
+            _ => panic!("the ring holds the longest unit in its descriptors but the tail"),
+        }
+        ReceiveList {
+            start,
+            tail,
+            last_ring: Rung::Accepted,
+        }
+    };
+}
+
 /// The order's state between services: the oldest descriptor not consumed,
 /// the tail (the descriptor whose link is zero), and how the walker answered
 /// the last doorbell.
@@ -324,26 +357,47 @@ impl<const N: usize> ReceiveList<N> {
     /// descriptor armed in ring order, the first one the walker's start
     /// (`HW_RX_BASE_HEAD_20261122`), the last one's link zero.
     ///
+    /// The list is sized for the longest unit the image admits, `LONGEST`
+    /// bytes: one chain over every descriptor but the tail holds it,
+    /// `(N − 1) × G::BYTES_ABOVE_FLOOR ≥ LONGEST`, checked at
+    /// monomorphization. It sizes the ring for what the image admits and
+    /// proves nothing about the air: a peer may send a longer frame.
+    ///
+    /// ```
+    /// # use oer_chips_family_drivers_receive_list::*;
+    /// struct Ring;
+    /// impl Geometry for Ring {
+    ///     const BYTES_ABOVE_FLOOR: usize = 192;
+    /// }
+    /// // 15 × 192 = 2 880 bytes for a unit of 1 600.
+    /// let _list = ReceiveList::<16>::published::<Ring, 1_600>();
+    /// ```
+    ///
+    /// A unit longer than the ring holds is refused:
+    ///
+    /// ```compile_fail,E0080
+    /// # use oer_chips_family_drivers_receive_list::*;
+    /// struct Ring;
+    /// impl Geometry for Ring {
+    ///     const BYTES_ABOVE_FLOOR: usize = 192;
+    /// }
+    /// let _list = ReceiveList::<16>::published::<Ring, 2_881>();
+    /// ```
+    ///
     /// A list has two descriptors at least:
     ///
     /// ```compile_fail,E0080
-    /// use oer_chips_family_drivers_receive_list::ReceiveList;
-    /// let _one = ReceiveList::<1>::PUBLISHED;
+    /// # use oer_chips_family_drivers_receive_list::*;
+    /// struct Ring;
+    /// impl Geometry for Ring {
+    ///     const BYTES_ABOVE_FLOOR: usize = 192;
+    /// }
+    /// let _one = ReceiveList::<1>::published::<Ring, 0>();
     /// ```
-    pub const PUBLISHED: Self = {
-        let (Some(start), Some(tail)) = (Index::checked(0), Index::checked(N.wrapping_sub(1)))
-        else {
-            panic!("a receive list has two descriptors at least")
-        };
-        if N < 2 {
-            panic!("a receive list has two descriptors at least")
-        }
-        Self {
-            start,
-            tail,
-            last_ring: Rung::Accepted,
-        }
-    };
+    #[must_use]
+    pub const fn published<G: Geometry, const LONGEST: usize>() -> Self {
+        Publication::<G, N, LONGEST>::LIST
+    }
 
     /// The oldest descriptor not consumed.
     #[must_use]

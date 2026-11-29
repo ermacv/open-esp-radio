@@ -160,12 +160,56 @@ pub enum Down<'p, B, const L: usize> {
     },
 }
 
-/// The keeper's ends of its three queues, held in its owner's place.
+/// The keeper's ends of its three queues, held in its owner's place, for
+/// units of `LONGEST` bytes at most: a long place of `L` bytes holds the
+/// longest, checked at monomorphization.
+///
+/// ```compile_fail,E0080
+/// use oer_portable_memory::AffineSpscQueue;
+/// use oer_portable_receive_keeper::{Down, Ends, Place, Unit, Walk};
+/// # struct Empty;
+/// # impl Walk for Empty {
+/// #     type Buffer = u32;
+/// #     type Blocked = ();
+/// #     type Single<'u> = Never;
+/// #     type Chain<'u> = Never;
+/// #     fn next_unit(&mut self) -> Option<Unit<Never, Never>> { None }
+/// # }
+/// # enum Never {}
+/// # impl oer_portable_receive_keeper::Single for Never {
+/// #     type Buffer = u32; type Blocked = (); type Exchange = Never;
+/// #     fn frame_len(&self) -> usize { match *self {} }
+/// #     fn exchange(self) -> Result<Never, ((), Self)> { match self {} }
+/// # }
+/// # impl oer_portable_receive_keeper::Exchange for Never {
+/// #     type Buffer = u32;
+/// #     fn rebind(self, _: u32) -> u32 { match self {} }
+/// # }
+/// # impl oer_portable_receive_keeper::Chain for Never {
+/// #     type Blocked = (); type Fit<const L: usize> = Never;
+/// #     fn fit<const L: usize>(self) -> Result<Never, (oer_portable_receive_keeper::FitRefused<()>, Self)> { match self {} }
+/// #     fn discard(self) -> Result<(), ((), Self)> { match self {} }
+/// # }
+/// # impl<const L: usize> oer_portable_receive_keeper::Fit<L> for Never {
+/// #     fn join(self, _: &mut [u8; L]) -> usize { match self {} }
+/// # }
+/// let mut down = AffineSpscQueue::<Down<'_, u32, 1_500>, 4>::new();
+/// let mut spares = AffineSpscQueue::<u32, 4>::new();
+/// let mut places = AffineSpscQueue::<Place<'_, 1_500>, 2>::new();
+/// let mut ends = Ends::<'_, '_, u32, 1_500, 1_600, 4, 4, 2> {
+///     down: down.split().0,
+///     spares: spares.split().1,
+///     places: places.split().1,
+/// };
+/// // A place of 1 500 bytes for units of 1 600: refused.
+/// let _ = ends.serve(&mut Empty);
+/// ```
 pub struct Ends<
     'q,
     'p,
     B,
     const L: usize,
+    const LONGEST: usize,
     const DOWN: usize,
     const SPARES: usize,
     const PLACES: usize,
@@ -214,12 +258,23 @@ enum Entry<K> {
     Stopped(Stop<K>),
 }
 
-impl<B, const L: usize, const DOWN: usize, const SPARES: usize, const PLACES: usize>
-    Ends<'_, '_, B, L, DOWN, SPARES, PLACES>
+impl<
+    B,
+    const L: usize,
+    const LONGEST: usize,
+    const DOWN: usize,
+    const SPARES: usize,
+    const PLACES: usize,
+> Ends<'_, '_, B, L, LONGEST, DOWN, SPARES, PLACES>
 {
     /// One service of `walk`: its units, in its order, until one is left or
     /// the walk offers nothing more.
     pub fn serve<W: Walk<Buffer = B>>(&mut self, walk: &mut W) -> Served<W::Blocked> {
+        const {
+            if L < LONGEST {
+                panic!("a long place holds the longest unit");
+            }
+        }
         let mut served = Served {
             rebound: 0,
             joined: 0,

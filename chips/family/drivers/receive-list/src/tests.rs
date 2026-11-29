@@ -94,7 +94,7 @@ fn stored(model: &Model<N>) -> Vec<u32> {
 #[test]
 fn completed_singles_are_exchanged_in_order_and_the_list_stays_whole() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     for _ in 0..5 {
         model.air(100, Air::Addressed);
@@ -114,7 +114,7 @@ fn completed_singles_are_exchanged_in_order_and_the_list_stays_whole() {
 #[test]
 fn without_a_spare_the_units_stay_and_a_returned_spare_takes_them_in_order() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     for _ in 0..3 {
         model.air(100, Air::Addressed);
@@ -130,7 +130,7 @@ fn without_a_spare_the_units_stay_and_a_returned_spare_takes_them_in_order() {
 #[test]
 fn a_list_left_full_drops_nothing_and_acknowledges_nothing_after() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     for _ in 0..12 {
         model.air(100, Air::Addressed);
@@ -146,7 +146,7 @@ fn a_list_left_full_drops_nothing_and_acknowledges_nothing_after() {
 #[test]
 fn the_unit_at_last_with_next_zero_is_withheld_until_the_walker_leaves_it() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     // The whole list written, the tail by a group frame: NEXT zero at LAST.
     for _ in 0..N {
@@ -164,7 +164,7 @@ fn the_unit_at_last_with_next_zero_is_withheld_until_the_walker_leaves_it() {
 #[test]
 fn last_still_the_tail_waits_without_a_doorbell() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     for _ in 0..N {
         model.air(100, Air::Unacknowledged);
@@ -179,7 +179,7 @@ fn last_still_the_tail_waits_without_a_doorbell() {
 #[test]
 fn a_chain_is_joined_and_its_descriptors_re_armed_in_order() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     let (chain, _) = model.air(600, Air::Addressed);
     let (single, _) = model.air(100, Air::Addressed);
@@ -197,7 +197,7 @@ fn a_chain_is_joined_and_its_descriptors_re_armed_in_order() {
 #[test]
 fn the_first_frame_after_a_publication_is_a_chain_from_the_first_descriptor() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     model.air(700, Air::Addressed);
     let (served, _) = serve(&mut list, &mut model, Keep::Spares(0), &mut spare);
@@ -208,7 +208,7 @@ fn the_first_frame_after_a_publication_is_a_chain_from_the_first_descriptor() {
 #[test]
 fn a_walk_let_go_mid_way_keeps_the_rest_for_the_next_service() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     for _ in 0..4 {
         model.air(100, Air::Addressed);
@@ -222,7 +222,7 @@ fn a_walk_let_go_mid_way_keeps_the_rest_for_the_next_service() {
 #[test]
 fn a_list_written_whole_before_its_first_service_is_given_whole_and_goes_on() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     for _ in 0..N - 1 {
         model.air(100, Air::Addressed);
@@ -241,7 +241,7 @@ fn a_list_written_whole_before_its_first_service_is_given_whole_and_goes_on() {
 #[test]
 fn a_length_the_walker_must_not_write_stops_the_walk_as_an_anomaly() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     model.air(100, Air::Addressed);
     model.air(100, Air::Addressed);
@@ -260,7 +260,7 @@ fn a_length_the_walker_must_not_write_stops_the_walk_as_an_anomaly() {
 #[test]
 fn a_doorbell_the_walker_does_not_take_is_an_anomaly_and_what_was_re_armed_stays_linked() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     model.air(100, Air::Addressed);
     model.doorbell = Doorbell::Stuck;
@@ -273,7 +273,7 @@ fn a_doorbell_the_walker_does_not_take_is_an_anomaly_and_what_was_re_armed_stays
 #[test]
 fn a_doorbell_that_leaves_next_zero_withholds_last() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     for _ in 0..N {
         model.air(100, Air::Unacknowledged);
@@ -290,7 +290,7 @@ fn a_doorbell_that_leaves_next_zero_withholds_last() {
 #[test]
 fn a_chain_longer_than_a_place_is_refused_with_the_unit_back() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     model.air(600, Air::Addressed);
     let mut walk = list.walk(&mut model);
     let Some(Offered::Chain(chain)) = walk.next_unit() else {
@@ -330,7 +330,7 @@ fn every_interleaving_of_frames_services_and_spares_keeps_the_way_on_whole() {
     // A deterministic walk over short sequences of the three events.
     for seed in 0..400_u32 {
         let mut model = Model::<N>::published();
-        let mut list = ReceiveList::<N>::PUBLISHED;
+        let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
         let mut spare = 0;
         let mut given = Vec::new();
         let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
@@ -383,7 +383,7 @@ fn every_interleaving_of_frames_services_and_spares_keeps_the_way_on_whole() {
 #[test]
 fn a_chain_discarded_keeps_the_list_whole() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     model.air(100, Air::Addressed);
     model.air(600, Air::Addressed);
     let (single, _) = model.air(100, Air::Addressed);
@@ -413,14 +413,14 @@ fn a_chain_discarded_keeps_the_list_whole() {
 
 #[test]
 fn a_list_of_two_descriptors_is_published() {
-    let list = ReceiveList::<2>::PUBLISHED;
+    let list = ReceiveList::<2>::published::<Model<2>, 0>();
     assert_eq!((list.start().get(), list.tail().get()), (0, 1));
 }
 
 #[test]
 fn after_a_doorbell_pending_at_last_the_walk_offers_nothing_more() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     for _ in 0..N {
         model.air(100, Air::Unacknowledged);
     }
@@ -447,7 +447,7 @@ fn after_a_doorbell_pending_at_last_the_walk_offers_nothing_more() {
 #[test]
 fn the_end_rings_again_only_when_the_walker_stayed_short_of_the_tail() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut spare = 0;
     // The tail written: the walker stands at LAST with NEXT zero.
     for _ in 0..N {
@@ -464,7 +464,7 @@ fn the_end_rings_again_only_when_the_walker_stayed_short_of_the_tail() {
     assert_eq!(model.air(100, Air::Unacknowledged).1, Fate::Stored);
     // Nothing re-armed: no doorbell.
     let mut idle = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let (served, ended) = serve(&mut list, &mut idle, Keep::Spares(1), &mut spare);
     assert_eq!((served.rebound.len(), ended, idle.rings), (0, Ok(()), 0));
     // Re-armed with the walker going on, LAST short of the tail: rung once.
@@ -477,7 +477,7 @@ fn the_end_rings_again_only_when_the_walker_stayed_short_of_the_tail() {
 #[test]
 fn a_join_takes_a_place_of_exactly_the_chain_s_bytes() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     model.air(100, Air::Addressed);
     model.air(600, Air::Addressed);
     model.air(0, Air::Addressed);
@@ -513,7 +513,7 @@ fn a_join_takes_a_place_of_exactly_the_chain_s_bytes() {
 #[test]
 fn a_walk_let_go_after_a_rebind_rings_for_it_and_the_walker_goes_on() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     // The tail written: the walker stands at LAST with NEXT zero.
     for _ in 0..N {
         model.air(100, Air::Unacknowledged);
@@ -542,7 +542,7 @@ fn a_walk_let_go_after_a_rebind_rings_for_it_and_the_walker_goes_on() {
 #[test]
 fn a_doorbell_not_taken_in_a_walk_let_go_is_answered_by_the_next_walk_s_end() {
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     model.air(100, Air::Addressed);
     model.air(100, Air::Addressed);
     model.doorbell = Doorbell::Stuck;
@@ -569,7 +569,7 @@ fn a_doorbell_not_taken_in_a_walk_let_go_is_answered_by_the_next_walk_s_end() {
     assert_eq!(model.rings, 1, "nothing re-armed, nothing rung");
     // A doorbell not taken by an end is kept the same way.
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     model.air(100, Air::Addressed);
     model.air(100, Air::Addressed);
     model.doorbell = Doorbell::Stuck;
@@ -590,7 +590,7 @@ fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a
     use oer_portable_receive_keeper::{Down, Ends, Place, Stop};
 
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut store = [[0_u8; PLACE]; 2];
     let mut down = AffineSpscQueue::<Down<'_, Buffer, PLACE>, N>::new();
     let mut spares = AffineSpscQueue::<Buffer, N>::new();
@@ -602,7 +602,7 @@ fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a
         places_tx.try_send(place).unwrap();
     }
     spares_tx.try_send(spare(1000)).unwrap();
-    let mut ends = Ends {
+    let mut ends = Ends::<'_, '_, Buffer, PLACE, PLACE, N, N, 2> {
         down: down_tx,
         spares: spares_rx,
         places: places_rx,
@@ -660,7 +660,7 @@ fn the_keeper_over_the_order_discards_a_chain_longer_than_its_places() {
 
     const SHORT: usize = 300;
     let mut model = Model::<N>::published();
-    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
     let mut store = [[0_u8; SHORT]; 1];
     let mut down = AffineSpscQueue::<Down<'_, Buffer, SHORT>, N>::new();
     let mut spares = AffineSpscQueue::<Buffer, N>::new();
@@ -670,7 +670,7 @@ fn the_keeper_over_the_order_discards_a_chain_longer_than_its_places() {
     let (places_tx, places_rx) = places.split();
     places_tx.try_send(&mut store[0]).unwrap();
     spares_tx.try_send(spare(1000)).unwrap();
-    let mut ends = Ends {
+    let mut ends = Ends::<'_, '_, Buffer, SHORT, SHORT, N, N, 1> {
         down: down_tx,
         spares: spares_rx,
         places: places_rx,

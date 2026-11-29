@@ -45,6 +45,8 @@ use oer_portable_time::Duration;
 /// octets with the 64-octet header below its floor. The MAC's start takes
 /// it; the sender serves no frame of it, and the counters report its state.
 const RING: usize = 8;
+/// The longest unit the sender serves of its ring: none.
+const SERVED: usize = 0;
 const SIZE: usize = 256;
 const BUFFERS: usize = RING;
 const BYTES: usize = BUFFERS * SIZE;
@@ -657,7 +659,7 @@ async fn worker(
             arena,
             ring,
         };
-        let (ring, enabled) = begin(
+        let (ring, enabled) = begin::<_, BYTES, RING, SERVED>(
             &mut access,
             &mut mac_irq,
             &mut power_irq,

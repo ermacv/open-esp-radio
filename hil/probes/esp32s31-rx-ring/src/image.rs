@@ -546,7 +546,7 @@ async fn window(
     let (down_tx, down_rx) = down_queue.split();
     let (spares_up, spares_rx) = spare_queue.split();
     let (places_up, places_rx) = place_queue.split();
-    let mut ends = Ends {
+    let mut ends = Ends::<'_, '_, Handle<RingRx>, COPY, COPY, RING, SPARES, PLACES> {
         down: down_tx,
         spares: spares_rx,
         places: places_rx,
@@ -1680,7 +1680,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             arena,
             ring: handles,
         };
-        let (ring, enabled) = begin(
+        let (ring, enabled) = begin::<_, BYTES, RING, COPY>(
             &mut access,
             &mut mac_irq,
             &mut power_irq,
@@ -2105,7 +2105,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 };
                 let (mut access, clocks_on) = clocked.into_running();
                 let parts = Parts { walker, ..parts };
-                let (mut ring, enabled) = begin(
+                let (mut ring, enabled) = begin::<_, BYTES, RING, COPY>(
                     &mut access,
                     turns.mac_irq,
                     turns.power_irq,

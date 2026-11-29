@@ -549,12 +549,13 @@ fn open_epoch(mac_irq: &mut MacInterruptRegisters, power_irq: &mut MacPowerInter
 
 /// The receive ring's start over a prepared MAC (S7 to S10): the core
 /// opened by the preparation's proof, the cold publication, the open
-/// receive and the epoch, the walker, the MAC's receive.
+/// receive and the epoch, the walker, the MAC's receive. The ring is sized
+/// for units of `LONGEST` bytes.
 #[allow(
     clippy::too_many_arguments,
     reason = "each is one owner the start takes or borrows"
 )]
-pub(crate) fn begin<'p, B, const BYTES: usize, const N: usize>(
+pub(crate) fn begin<'p, B, const BYTES: usize, const N: usize, const LONGEST: usize>(
     access: &mut RadioAccess,
     mac_irq: &mut MacInterruptRegisters,
     power_irq: &mut MacPowerInterruptRegisters,
@@ -569,7 +570,7 @@ where
     B: Brand<Window = DmaWindow>,
 {
     let core = access.wifi_mac_hal().open_core(prepared);
-    let (mut ring, start) = RxRing::publish_cold(place, parts, core);
+    let (mut ring, start) = RxRing::publish_cold::<LONGEST>(place, parts, core);
     access.wifi_mac_hal().configure_open_promiscuous_receive();
     station_policy(access);
     open_epoch(mac_irq, power_irq);
