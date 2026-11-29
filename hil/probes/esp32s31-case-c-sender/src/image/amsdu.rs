@@ -42,14 +42,15 @@ pub(super) fn at(round: u32, case: crate::case_c::Case) -> impl Fn(Failure) -> R
 pub(super) async fn series(
     parts: AmsduParts<'_>,
     access: &mut RadioAccess,
+    timer: &impl Timer,
 ) -> Result<heapless::Vec<service::CaseEnds, { service::CASES }>, RoundStop> {
     #[cfg(feature = "ccmp")]
     {
-        super::ccmp::series(parts, access).await
+        super::ccmp::series(parts, access, timer).await
     }
     #[cfg(not(feature = "ccmp"))]
     {
-        rounds(parts, access).await
+        rounds(parts, access, timer).await
     }
 }
 
@@ -58,6 +59,7 @@ pub(super) async fn series(
 async fn rounds(
     parts: AmsduParts<'_>,
     access: &mut RadioAccess,
+    timer: &impl Timer,
 ) -> Result<heapless::Vec<service::CaseEnds, { service::CASES }>, RoundStop> {
     let AmsduParts {
         frames,
@@ -80,7 +82,9 @@ async fn rounds(
                 })
                 .map_err(&stop)?;
             start(access, ordinary, lease, length, frames.power, TIMEOUT).map_err(&stop)?;
-            let ended = await_completion(access, ordinary).await.map_err(&stop)?;
+            let ended = await_completion(access, ordinary, timer)
+                .await
+                .map_err(&stop)?;
             let at = CASES.iter().position(|each| *each == case);
             if let Some(cell) = at
                 .and_then(|at| ends.get_mut(at))

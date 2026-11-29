@@ -130,7 +130,7 @@ impl<S, F, O, W> LevelPlace<S, F, O, W> {
 /// entry, its binding, its start, future and output, and its place.
 pub trait LevelHost: Sized + 'static {
     /// The task's entry.
-    type Entry: TaskEntry<Host = Self>;
+    type Entry: TaskEntry;
     /// The chip binding whose one vtable the task's waker is.
     type Binding: Wakes;
     /// What a start hands the task: it crosses from the owner to the entry.
@@ -176,18 +176,22 @@ pub struct Ended<H> {
 
 /// Bind level task `H`'s line: the router binds it disabled and gives its
 /// bytes, which go to the place's wake slot, once (the token); the end's
-/// hand-over is split once.
+/// hand-over is split once. With the line, the proof of the bind, from
+/// which the task's pends are made.
 pub fn bind<H, C, const HART: u8, T>(
     router: &mut Router<C, HART, T>,
     token: H::Entry,
-) -> TaskLine<H>
+) -> (
+    TaskLine<H>,
+    oer_chips_family_platform_interrupt_table::TaskBound<H::Entry>,
+)
 where
     H: LevelHost,
     H::Entry: oer_chips_family_platform_interrupt_table::Entry<Table = T>,
     C: TaskController<HART, TaskBytes = <H::Binding as Wakes>::LevelBytes>,
     T: oer_chips_family_platform_interrupt_table::Table,
 {
-    let (_bound, bytes) = router.bind_task_line(token);
+    let (bound, bytes) = router.bind_task_line(token);
     let place = H::place();
     // SAFETY: the bind consumed the entry's token, so this runs once an
     // image; the line is disabled and no waker of the task exists, so no
@@ -198,10 +202,13 @@ where
         (*place.sender.get()).write(sender);
         receiver
     };
-    TaskLine {
-        end,
-        _host: PhantomData,
-    }
+    (
+        TaskLine {
+            end,
+            _host: PhantomData,
+        },
+        bound,
+    )
 }
 
 impl<H: LevelHost> TaskLine<H> {
@@ -341,6 +348,68 @@ pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
     match W::level_hart() {
         Ok(hart) => bytes.pend(&hart),
         Err(current) => W::refuse_crossed_level_wake(current),
+    }
+}
+
+/// Pend level task `H`'s line from the handler of entry `R`, strictly above
+/// it on its hart (checked at build): the raise its witness proves. A timer
+/// of the task is such a handler: its alarm is armed only by the task's
+/// driver, which runs only after a start, so the line's bytes are written.
+pub fn pend_from_handler<H: LevelHost, R: oer_chips_family_platform_interrupt_table::Entry>(
+    here: &Here<'_, R>,
+) {
+    const {
+        if R::HART != 0 || <H::Entry as oer_chips_family_platform_interrupt_table::Entry>::HART != 0
+        {
+            panic!("a level task and its raising handler share hart 0")
+        }
+        if R::LEVEL <= <H::Entry as oer_chips_family_platform_interrupt_table::Entry>::LEVEL {
+            panic!("a pending handler sits above its level task")
+        }
+    };
+    let hart = here.on_hart::<0>();
+    // SAFETY: as `wake_level`'s: the handler pends only after the task's
+    // driver armed its alarm, which runs only after a start, which takes the
+    // `TaskLine` the bind gave; the slot is never written again.
+    let bytes = unsafe { H::place().wake.bytes() };
+    bytes.pend(&hart);
+}
+
+/// The notify of a hand-over's end that level task `T` waits on: a pend of
+/// its line through its [`Pend`](oer_chips_family_platform_interrupt_table::Pend),
+/// whose type names the raisers; it stores no waker, so a task's
+/// registration does nothing. A notify on another hart than 0 takes the
+/// crossed-wake fault.
+pub struct LevelNotify<B, T, R, X, L> {
+    pend: oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>,
+    _binding: PhantomData<fn() -> B>,
+}
+
+impl<B, T, R, X, L> LevelNotify<B, T, R, X, L> {
+    /// The notify through `pend`.
+    pub const fn new(pend: oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>) -> Self {
+        Self {
+            pend,
+            _binding: PhantomData,
+        }
+    }
+}
+
+impl<B, T, R, X, L> oer_portable_memory::QueueNotify for LevelNotify<B, T, R, X, L>
+where
+    B: Wakes,
+    T: oer_chips_family_platform_interrupt_table::Entry,
+    R: oer_chips_family_platform_interrupt_table::Entry,
+    X: oer_chips_family_platform_interrupt_table::Entry,
+    L: oer_chips_family_platform_interrupt_table::PendLine<0>,
+    oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>: Sync,
+{
+    fn register(&self, _cx: &mut Context<'_>) {}
+    fn notify(&self) {
+        match B::level_hart() {
+            Ok(hart) => self.pend.from_task(&hart),
+            Err(current) => B::refuse_crossed_level_wake(current),
+        }
     }
 }
 

@@ -898,7 +898,7 @@ macro_rules! __interrupt_handler {
             $(#[$attribute])*
             extern "C" fn __handler() {
                 #[allow(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
-                $crate::__private::task_vector::<$token>();
+                $crate::__private::task_vector::<$token, $handler>();
             }
         }
     };
@@ -951,9 +951,7 @@ macro_rules! __executor_entry {
         }
     };
     (Task, $token:ident, $handler:path) => {
-        impl $crate::TaskEntry for $token {
-            type Host = $handler;
-        }
+        impl $crate::TaskEntry for $token {}
     };
     ($class:ident, $token:ident, $handler:path) => {};
 }
@@ -1013,8 +1011,8 @@ pub mod __private {
     /// and never panics. Root Clippy policy forbids every call but the
     /// table macro's vector (`disallowed-methods`).
     #[inline(always)]
-    pub fn task_vector<E: crate::TaskEntry>() {
-        <E::Host as crate::TaskHost<E>>::enter(crate::Here::new());
+    pub fn task_vector<E: crate::TaskEntry, H: crate::TaskHost<E>>() {
+        H::enter(crate::Here::new());
     }
 
     #[inline(always)]

@@ -32,6 +32,7 @@ type Ends = [u32; 4];
 pub(super) async fn series(
     parts: AmsduParts<'_>,
     access: &mut RadioAccess,
+    timer: &impl Timer,
 ) -> Result<heapless::Vec<service::CaseEnds, { service::CASES }>, RoundStop> {
     let AmsduParts {
         frames,
@@ -58,7 +59,9 @@ pub(super) async fn series(
             TIMEOUT,
         )
         .map_err(&stop)?;
-        await_completion(access, ordinary).await.map_err(&stop)?;
+        await_completion(access, ordinary, timer)
+            .await
+            .map_err(&stop)?;
     }
     let association = CcmpAssociation::new(Spp::NotNegotiated);
     let key = Ccmp128Key::new(&TEMPORAL_KEY);
@@ -94,7 +97,9 @@ pub(super) async fn series(
                 })
                 .map_err(&stop)?;
             start(access, ordinary, lease, length, frames.power, TIMEOUT).map_err(&stop)?;
-            let ended = await_completion(access, ordinary).await.map_err(&stop)?;
+            let ended = await_completion(access, ordinary, timer)
+                .await
+                .map_err(&stop)?;
             if let Some(cell) = ends.get_mut(at).and_then(|row| {
                 row.get_mut(match ended.status {
                     0 => 0,

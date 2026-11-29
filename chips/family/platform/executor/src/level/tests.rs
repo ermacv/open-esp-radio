@@ -164,7 +164,7 @@ fn bound() -> (
         )
         .expect("a fresh fake installs");
         let tokens = Interrupts::take().expect("the tests take the tokens once");
-        (bind::<TestLevel, _, 0, _>(&mut router, tokens.task), log)
+        (bind::<TestLevel, _, 0, _>(&mut router, tokens.task).0, log)
     });
     let read = log.lock().unwrap().len();
     let model = Line {

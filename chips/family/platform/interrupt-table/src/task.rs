@@ -25,12 +25,9 @@ pub trait TaskHost<E>: 'static {
     fn enter(here: Here<'_, E>);
 }
 
-/// A level task's entry, declared `TaskPart => Host, …, Task`: its token
-/// names its host.
-pub trait TaskEntry: Entry<Part = TaskPart> {
-    /// The host its vector enters.
-    type Host: TaskHost<Self>;
-}
+/// A level task's entry, declared `TaskPart => Host, …, Task`: its vector
+/// enters `Host` ([`TaskHost`]), which the declaration names.
+pub trait TaskEntry: Entry<Part = TaskPart> {}
 
 /// The proof that the router bound `E`'s line as a task's: its attributes
 /// and level written, its pending byte cleared, the line left disabled.
