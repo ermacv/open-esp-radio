@@ -14,7 +14,6 @@ pub mod values;
 pub use super::coex::timer_bank::CoexGrantTimerRegisters;
 pub use clock_device::ModemClockDevice;
 pub use ownership::{ForeignWifiMacWords, SharedRadioRegisters};
-pub use shared_clock::*;
 pub use syscon::*;
 
 const fn field_byte<const WIDTH: u32>(value: oer_chips_esp32s31_pac::Bits<WIDTH>) -> u8 {

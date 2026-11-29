@@ -10,18 +10,18 @@
 //! (the modem PLL source, the analog-I2C master, coexistence), which come
 //! once on and once off: so a clock is held or free, with no count.
 //!
-//! What each gate's edge does: a clock's hold reads its gate before
-//! opening it, and its release writes that back. So a gate the boot
-//! left open (the 160 MHz reference feeds the console's PLL chain) stays
-//! open, and a stop leaves the gate as its start found it.
+//! What each gate's edge does: a clock's hold opens its gate, and its
+//! release writes a known value. Nothing is read first and kept.
 //!
-//! - **160 MHz reference**: its parent BBPLL is the bootstrap's and stays
-//!   powered.
+//! - **160 MHz reference**: not the radio's. Its parent BBPLL is the
+//!   bootstrap's, and the console's PLL chain hangs on the gate: a hold
+//!   opens it, and a release writes nothing.
 //! - **Analog-I2C master, coexistence**: the root's clock links of
 //!   `I2C_ANA_MST` (`master`) and `COEX` (`function`), through their
-//!   generated controls. The analog-I2C master's first hold also selects
-//!   its 160 MHz source (`MODEM_SYSCON.CLK_CONF.CLK_I2C_MST_SEL_160M`), and
-//!   its last release writes back the source it found.
+//!   generated controls; the radio's at run time. A release closes them.
+//!   The analog-I2C master's hold also selects its 160 MHz source
+//!   (`MODEM_SYSCON.CLK_CONF.CLK_I2C_MST_SEL_160M`), and its release writes
+//!   the select's reset value.
 //! - **Wi-Fi power**: opened first by Wi-Fi's power-up and closed last by
 //!   its power-down ([`Self::open_wifi_power`], [`Self::close_wifi_power`]).
 //!
@@ -51,8 +51,6 @@ pub(crate) enum PlatformClock {
 /// The analog-I2C master's source select, which its device holds with its
 /// gate: in `MODEM_SYSCON`, lent by the modem's registers.
 pub(crate) trait I2cMasterSource {
-    /// The select as it is.
-    fn i2c_master_source(&self) -> ClkI2cMstSel160m;
     /// Write the select.
     fn set_i2c_master_source(&mut self, source: ClkI2cMstSel160m);
 }
@@ -62,7 +60,7 @@ pub(crate) trait I2cMasterSource {
 pub(crate) trait PlatformGates {
     /// Hold `clock`: its gate opens.
     fn acquire(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource);
-    /// Release `clock`: what its hold found is written back.
+    /// Release `clock`: its gate's known value at rest.
     fn release(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource);
 }
 
@@ -75,26 +73,12 @@ impl<P: Placement, Q: Placement> PlatformGates for PlatformClocks<P, Q> {
     }
 }
 
-/// What a clock's hold found, for its release.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Found {
-    /// The gate: open or closed.
-    Gate { open: bool },
-    /// The analog-I2C master's gate and its source select.
-    I2cMaster {
-        open: bool,
-        source: ClkI2cMstSel160m,
-    },
-}
-
-/// A platform clock: free, or held with what its hold found.
+/// A platform clock: free, or held.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum ClockState {
     #[default]
     Free,
-    Held {
-        found: Found,
-    },
+    Held,
 }
 
 /// Each platform clock's state.
@@ -164,53 +148,45 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
 }
 
 impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
-    /// Hold `clock`: read its gate (and the analog-I2C master's source),
-    /// then open it. A clock held already changes nothing.
+    /// Hold `clock`: open its gate (and select the analog-I2C master's
+    /// source). A clock held already changes nothing.
     pub(crate) fn acquire(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource) {
-        let state = *self.clocks.of(clock);
-        let next = match state {
-            ClockState::Free => {
-                let open = self.gate_open(clock);
-                let found = match clock {
-                    PlatformClock::AnalogI2cMaster => Found::I2cMaster {
-                        open,
-                        source: source.i2c_master_source(),
-                    },
-                    PlatformClock::Pll160m | PlatformClock::ModemCoexistence => {
-                        Found::Gate { open }
-                    }
-                };
-                self.set_gate(clock, true);
-                if let PlatformClock::AnalogI2cMaster = clock {
-                    // SOURCE: ESP-IDF 4d80c1b2
-                    // `esp_hal_regi2c/esp32s31/include/hal/regi2c_ctrl_ll.h:66-69`
-                    // (`regi2c_ctrl_ll_master_configure_clock`).
-                    source.set_i2c_master_source(ClkI2cMstSel160m::I2cMst160m);
-                }
-                ClockState::Held { found }
-            }
-            held @ ClockState::Held { .. } => held,
-        };
-        *self.clocks.of(clock) = next;
+        if let ClockState::Held = *self.clocks.of(clock) {
+            return;
+        }
+        self.set_gate(clock, true);
+        if let PlatformClock::AnalogI2cMaster = clock {
+            // SOURCE: ESP-IDF 4d80c1b2
+            // `esp_hal_regi2c/esp32s31/include/hal/regi2c_ctrl_ll.h:66-69`
+            // (`regi2c_ctrl_ll_master_configure_clock`).
+            source.set_i2c_master_source(ClkI2cMstSel160m::I2cMst160m);
+        }
+        *self.clocks.of(clock) = ClockState::Held;
     }
 
-    /// Release `clock`: write back what its hold found, the source before
-    /// the gate. A free clock changes nothing.
+    /// Release `clock`: the source before the gate. The analog-I2C master's
+    /// select goes to its reset value and its gate closes; coexistence's
+    /// gate closes. The 160 MHz reference's gate is not the radio's to
+    /// close: nothing is written. A free clock changes nothing.
     pub(crate) fn release(&mut self, clock: PlatformClock, source: &mut impl I2cMasterSource) {
-        let ClockState::Held { found } = *self.clocks.of(clock) else {
+        if let ClockState::Free = *self.clocks.of(clock) {
             return;
-        };
-        let open = match found {
-            Found::Gate { open } => open,
-            Found::I2cMaster {
-                open,
-                source: found,
-            } => {
-                source.set_i2c_master_source(found);
-                open
+        }
+        match clock {
+            // Not the radio's: the console's PLL chain hangs on this gate.
+            // SOURCE: HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128: closing this
+            // gate alone lost the USB Serial JTAG console, and opening it
+            // again a few hundred microseconds later did not bring it back.
+            // Its owner is the PLL chain's.
+            PlatformClock::Pll160m => {}
+            PlatformClock::AnalogI2cMaster => {
+                // SOURCE: S31_ESP_PACS_SVD and the IDF header (the select's
+                // reset value 0, `ClkI2cMstSel160m::Default`).
+                source.set_i2c_master_source(ClkI2cMstSel160m::Default);
+                self.set_gate(clock, false);
             }
-        };
-        self.set_gate(clock, open);
+            PlatformClock::ModemCoexistence => self.set_gate(clock, false),
+        }
         *self.clocks.of(clock) = ClockState::Free;
     }
 
@@ -227,7 +203,9 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
         self.lpcon.set_modem_pwr_wifi_power_clock(false);
     }
 
-    /// Whether `clock`'s gate reads open: what its first hold finds.
+    /// Whether `clock`'s gate reads open: a test's and a diagnostic's
+    /// reading; no edge reads it.
+    #[cfg(test)]
     pub(crate) fn gate_open(&self, clock: PlatformClock) -> bool {
         match clock {
             PlatformClock::Pll160m => self.pll_f160m.read_ref_160m_ctrl0().reg_ref_160m_clk_en(),

@@ -1,7 +1,7 @@
 //! The platform words' gates, each held or free.
 use super::{I2cMasterSource, PlatformClock, PlatformClocks};
+use oer_chips_esp32s31_pac::modem_lpcon::ModemLpconChipClocks;
 use oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m;
-use oer_chips_esp32s31_pac::{hp_sys_clkrst::HpSysClkrstPll160, modem_lpcon::ModemLpconChipClocks};
 use std::{vec, vec::Vec};
 
 /// `MODEM_LPCON` up to `CLK_CONF` and `HP_SYS_CLKRST` up to `REF_160M_CTRL0`.
@@ -19,20 +19,22 @@ const ALL: [PlatformClock; 3] = [
 struct Source(ClkI2cMstSel160m);
 
 impl I2cMasterSource for Source {
-    fn i2c_master_source(&self) -> ClkI2cMstSel160m {
-        self.0
-    }
     fn set_i2c_master_source(&mut self, source: ClkI2cMstSel160m) {
         self.0 = source;
     }
 }
 
+/// The radio's own gates: a hold opens a closed gate, a release closes it,
+/// every other bit of the word as it was.
 #[test]
-fn a_hold_opens_a_closed_gate_and_its_release_closes_it_keeping_every_other_bit() {
+fn a_hold_opens_the_radio_s_gate_and_its_release_closes_it_keeping_every_other_bit() {
     let (mut lpcon, mut clkrst) = memory();
     let mut clocks = PlatformClocks::host(&mut lpcon, &mut clkrst).expect("memory holds the words");
     let mut source = Source(ClkI2cMstSel160m::Default);
-    for clock in ALL {
+    for clock in [
+        PlatformClock::AnalogI2cMaster,
+        PlatformClock::ModemCoexistence,
+    ] {
         assert!(!clocks.gate_open(clock));
         clocks.acquire(clock, &mut source);
         assert!(clocks.gate_open(clock), "{clock:?}: the hold opens");
@@ -49,26 +51,22 @@ fn a_hold_opens_a_closed_gate_and_its_release_closes_it_keeping_every_other_bit(
             "{clock:?}: a free clock stays free"
         );
     }
-    assert_eq!(source.0, ClkI2cMstSel160m::Default, "the source as found");
     drop(clocks);
-    let clkrst = HpSysClkrstPll160::host(&mut clkrst).expect("memory holds the word");
-    assert_eq!(
-        clkrst.read_ref_160m_ctrl0().record_word(),
-        0xa5a5_a400,
-        "every other bit of the word keeps its value"
-    );
     let lpcon = ModemLpconChipClocks::host(&mut lpcon).expect("memory holds the word");
     assert_eq!(lpcon.read_clk_conf().record_word(), 0xa5a5_a5a0);
 }
 
-/// A gate the boot left open stays open after the release, and the
-/// analog-I2C master's source is selected while held and written back as
-/// found.
+/// Whatever the boot left (every gate open, the source selected), a
+/// release writes the radio's gates closed and the source's reset value.
+/// Nothing found is given back.
 #[test]
-fn a_gate_found_open_stays_open_and_the_source_goes_back_as_found() {
+fn a_release_writes_the_known_values_whatever_the_boot_left() {
     let (mut lpcon, mut clkrst) = memory();
     let mut clocks = PlatformClocks::host(&mut lpcon, &mut clkrst).expect("memory holds the words");
-    let mut source = Source(ClkI2cMstSel160m::Default);
+    for clock in ALL {
+        clocks.set_gate(clock, true);
+    }
+    let mut source = Source(ClkI2cMstSel160m::I2cMst160m);
     for clock in ALL {
         clocks.acquire(clock, &mut source);
     }
@@ -77,16 +75,40 @@ fn a_gate_found_open_stays_open_and_the_source_goes_back_as_found() {
         ClkI2cMstSel160m::I2cMst160m,
         "the hold selects 160 MHz"
     );
-    // A second epoch starts with every gate open, as the boot leaves two.
     for clock in ALL {
         clocks.release(clock, &mut source);
-        clocks.set_gate(clock, true);
     }
-    assert_eq!(source.0, ClkI2cMstSel160m::Default);
-    for clock in ALL {
-        clocks.acquire(clock, &mut source);
-        clocks.release(clock, &mut source);
-        assert!(clocks.gate_open(clock), "{clock:?}: found open, left open");
+    assert!(!clocks.gate_open(PlatformClock::AnalogI2cMaster));
+    assert!(!clocks.gate_open(PlatformClock::ModemCoexistence));
+    assert_eq!(
+        source.0,
+        ClkI2cMstSel160m::Default,
+        "the select's reset value"
+    );
+}
+
+/// The 160 MHz reference's gate is not the radio's: a hold opens it, and
+/// no release writes it, whatever was there.
+#[test]
+fn the_160_mhz_gate_is_opened_and_never_written_at_a_release() {
+    for before in [false, true] {
+        let (mut lpcon, mut clkrst) = memory();
+        let mut source = Source(ClkI2cMstSel160m::Default);
+        {
+            let mut clocks =
+                PlatformClocks::host(&mut lpcon, &mut clkrst).expect("memory holds the words");
+            clocks.set_gate(PlatformClock::Pll160m, before);
+            clocks.acquire(PlatformClock::Pll160m, &mut source);
+            assert!(clocks.gate_open(PlatformClock::Pll160m), "the hold opens");
+        }
+        let held = clkrst.clone();
+        {
+            let mut clocks =
+                PlatformClocks::host(&mut lpcon, &mut clkrst).expect("memory holds the words");
+            clocks.clocks.pll160m = super::ClockState::Held;
+            clocks.release(PlatformClock::Pll160m, &mut source);
+        }
+        assert_eq!(clkrst, held, "the release writes nothing");
     }
 }
 

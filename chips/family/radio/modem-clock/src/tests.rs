@@ -150,10 +150,19 @@ const IEEE802154_EDGES: [Fixture; 7] = [
     Fixture::Ieee802154ApbAndMac,
 ];
 
-type Clocks = ModemClocks<Module, u8>;
+type Clocks = ModemClocks<Module>;
 
 fn edges(set: DependencySet<Fixture>) -> Vec<Fixture> {
     set.low_bit_first().collect()
+}
+
+/// The edges of a release, and whether it was the last.
+fn released(released: Released<Fixture>) -> (Vec<Fixture>, Option<bool>) {
+    match released {
+        Released::NotHeld => (Vec::new(), None),
+        Released::Held { edges: set } => (edges(set), Some(false)),
+        Released::Last { edges: set } => (edges(set), Some(true)),
+    }
 }
 
 fn none_on(clocks: &Clocks) -> bool {
@@ -176,7 +185,7 @@ fn the_fixture_tables_are_in_index_order() {
 fn one_module_acquires_and_releases_its_set_lowest_device_first() {
     let mut clocks = Clocks::new();
     assert_eq!(
-        edges(clocks.acquire(Module::Ieee802154, || 0)),
+        edges(clocks.acquire(Module::Ieee802154, || ())),
         IEEE802154_EDGES
     );
     assert!(clocks.holds(Module::Ieee802154));
@@ -184,7 +193,7 @@ fn one_module_acquires_and_releases_its_set_lowest_device_first() {
         assert!(clocks.on(dependency));
     }
     assert_eq!(
-        edges(clocks.release(Module::Ieee802154).0),
+        released(clocks.release(Module::Ieee802154)).0,
         IEEE802154_EDGES
     );
     assert!(!clocks.holds(Module::Ieee802154));
@@ -194,10 +203,10 @@ fn one_module_acquires_and_releases_its_set_lowest_device_first() {
 #[test]
 fn a_second_module_enables_only_its_missing_dependencies() {
     let mut clocks = Clocks::new();
-    clocks.acquire(Module::Wifi, || 0);
+    clocks.acquire(Module::Wifi, || ());
     // Coexistence, the PLL source and the 80x1 clock are already on for Wi-Fi.
     assert_eq!(
-        edges(clocks.acquire(Module::Bluetooth, || 0)),
+        edges(clocks.acquire(Module::Bluetooth, || ())),
         [
             Fixture::Etm,
             Fixture::BtMac,
@@ -208,7 +217,7 @@ fn a_second_module_enables_only_its_missing_dependencies() {
     );
     // Leaving Wi-Fi keeps every dependency Bluetooth still uses.
     assert_eq!(
-        edges(clocks.release(Module::Wifi).0),
+        released(clocks.release(Module::Wifi)).0,
         [
             Fixture::WifiApb,
             Fixture::WifiBb44m,
@@ -227,35 +236,40 @@ fn a_second_module_enables_only_its_missing_dependencies() {
 #[test]
 fn a_dependency_two_held_modules_list_has_no_edge_at_a_third_lister() {
     let mut clocks = Clocks::new();
-    clocks.acquire(Module::Wifi, || 0);
-    clocks.acquire(Module::Bluetooth, || 0);
+    clocks.acquire(Module::Wifi, || ());
+    clocks.acquire(Module::Bluetooth, || ());
     let shared = [
         Fixture::Pll160AndModemSource,
         Fixture::Coexistence,
         Fixture::WifiBb80x1,
     ];
-    let held = edges(clocks.acquire(Module::Ieee802154, || 0));
-    let (released, last) = clocks.release(Module::Ieee802154);
+    let held = edges(clocks.acquire(Module::Ieee802154, || ()));
+    let (out, last) = released(clocks.release(Module::Ieee802154));
     for dependency in shared {
         assert!(!held.contains(&dependency), "{dependency:?} at the hold");
-        assert!(
-            !edges(released).contains(&dependency),
-            "{dependency:?} at the release"
-        );
+        assert!(!out.contains(&dependency), "{dependency:?} at the release");
         assert!(clocks.on(dependency));
     }
-    assert_eq!(edges(released), [Fixture::Ieee802154ApbAndMac]);
-    assert_eq!(last, None);
+    assert_eq!(out, [Fixture::Ieee802154ApbAndMac]);
+    assert_eq!(last, Some(false));
 }
 
 #[test]
 fn the_analog_i2c_master_edge_follows_its_last_lister() {
     let mut clocks = Clocks::new();
-    assert!(edges(clocks.acquire(Module::Phy, || 0)).contains(&Fixture::AnalogI2cMaster));
+    assert!(edges(clocks.acquire(Module::Phy, || ())).contains(&Fixture::AnalogI2cMaster));
     // The PHY lists the master already: a second lister has no edge.
-    assert!(edges(clocks.acquire(Module::AnalogI2cMaster, || 0)).is_empty());
-    assert!(edges(clocks.release(Module::AnalogI2cMaster).0).is_empty());
-    assert!(edges(clocks.release(Module::Phy).0).contains(&Fixture::AnalogI2cMaster));
+    assert!(edges(clocks.acquire(Module::AnalogI2cMaster, || ())).is_empty());
+    assert!(
+        released(clocks.release(Module::AnalogI2cMaster))
+            .0
+            .is_empty()
+    );
+    assert!(
+        released(clocks.release(Module::Phy))
+            .0
+            .contains(&Fixture::AnalogI2cMaster)
+    );
     assert!(none_on(&clocks));
 }
 
@@ -263,25 +277,14 @@ fn the_analog_i2c_master_edge_follows_its_last_lister() {
 fn a_held_module_held_again_and_a_free_one_released_change_nothing() {
     let mut clocks = Clocks::new();
     let mut publications = 0;
-    let first = clocks.acquire(Module::Phy, || {
-        publications += 1;
-        4
-    });
+    let first = clocks.acquire(Module::Phy, || publications += 1);
     assert!(!edges(first).is_empty());
-    assert!(
-        edges(clocks.acquire(Module::Phy, || {
-            publications += 1;
-            7
-        }))
-        .is_empty()
-    );
+    assert!(edges(clocks.acquire(Module::Phy, || publications += 1)).is_empty());
     assert_eq!(publications, 1);
-    assert_eq!(clocks.release(Module::Wifi), (DependencySet::EMPTY, None));
+    assert_eq!(clocks.release(Module::Wifi), Released::NotHeld);
     assert!(clocks.holds(Module::Phy));
-    let (edges_out, last) = clocks.release(Module::Phy);
-    assert_eq!(edges_out, first);
-    assert_eq!(last, Some(4));
-    assert_eq!(clocks.release(Module::Phy), (DependencySet::EMPTY, None));
+    assert_eq!(clocks.release(Module::Phy), Released::Last { edges: first });
+    assert_eq!(clocks.release(Module::Phy), Released::NotHeld);
     assert!(none_on(&clocks));
 }
 
@@ -303,29 +306,36 @@ fn a_set_shows_its_members_lowest_device_first() {
     assert_eq!(std::format!("{set:?}"), "{ModemAdcCommonFe, WifiMac}");
 }
 
-/// The first hold of anything publishes, and the last release of
-/// everything gives back what the publication found; a release with
-/// modules left gives nothing.
+/// The first hold of anything publishes, and only the last release of
+/// everything is the last; the next epoch publishes again.
 #[test]
-fn the_power_state_is_published_at_the_first_hold_and_given_back_at_the_last() {
+fn the_power_state_is_published_at_the_first_hold_and_withdrawn_at_the_last() {
     let mut clocks = Clocks::new();
     let mut publications = 0;
-    clocks.acquire(Module::Phy, || {
-        publications += 1;
-        5
-    });
-    clocks.acquire(Module::Wifi, || {
-        publications += 1;
-        9
-    });
+    clocks.acquire(Module::Phy, || publications += 1);
+    clocks.acquire(Module::Wifi, || publications += 1);
     assert_eq!(publications, 1, "a second holder does not publish again");
-    assert_eq!(clocks.release(Module::Phy).1, None);
-    assert_eq!(clocks.release(Module::Wifi).1, Some(5));
+    assert_eq!(released(clocks.release(Module::Phy)).1, Some(false));
+    assert_eq!(released(clocks.release(Module::Wifi)).1, Some(true));
     assert!(none_on(&clocks));
-    clocks.acquire(Module::Wifi, || 6);
+    clocks.acquire(Module::Wifi, || publications += 1);
+    assert_eq!(publications, 2, "the next epoch publishes again");
+    assert_eq!(released(clocks.release(Module::Wifi)).1, Some(true));
+}
+
+#[test]
+fn a_release_shows_what_it_did() {
+    let edges = DependencySet::of(&[Fixture::WifiMac]);
     assert_eq!(
-        clocks.release(Module::Wifi).1,
-        Some(6),
-        "the next epoch's own"
+        std::format!("{:?}", Released::<Fixture>::NotHeld),
+        "NotHeld"
+    );
+    assert_eq!(
+        std::format!("{:?}", Released::Held { edges }),
+        "Held { edges: {WifiMac} }"
+    );
+    assert_eq!(
+        std::format!("{:?}", Released::Last { edges }),
+        "Last { edges: {WifiMac} }"
     );
 }

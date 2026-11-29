@@ -32,7 +32,8 @@
 //!
 //! The modem's power state (the chip's ICG code and maps) is the edge of
 //! "any holder": the set leaving empty publishes it, and the set reaching
-//! empty writes back what that publication found.
+//! empty withdraws it, writing known idle values. Nothing found before is
+//! kept.
 //!
 //! The accounting cannot refuse: the set has a place for every module. This
 //! crate performs no MMIO.
@@ -228,62 +229,73 @@ pub trait ModemClockModule: Copy + Eq + fmt::Debug + 'static {
     fn dependencies(self) -> DependencySet<Self::Dependency>;
 }
 
-/// The held modules, a place for each, never empty, and what the
-/// publication of the modem's power state found when the set left empty.
-#[derive(Clone, Copy)]
-struct Held<B> {
-    modules: u32,
-    found: B,
-}
-
 /// The modules each of a chip's radio modules holds, and the edge of "any
-/// holder".
-///
-/// While any module is held, the accounting keeps what the first hold's
-/// publication of the modem's power state found (`B`), for the last
-/// release to write back.
-pub struct ModemClocks<M, B> {
-    held: Holding<B>,
+/// holder": a bit a module, the set empty when none is held.
+pub struct ModemClocks<M> {
+    modules: u32,
     _module: PhantomData<fn() -> M>,
 }
 
-/// No module held, or the held ones and what the publication found.
-#[derive(Clone, Copy)]
-enum Holding<B> {
-    Idle,
-    Held(Held<B>),
+/// What a release did.
+#[derive(Eq, PartialEq)]
+pub enum Released<D> {
+    /// The module was not held: nothing changed.
+    NotHeld,
+    /// Released, other modules still held: the dependencies whose release
+    /// edge is due.
+    Held { edges: DependencySet<D> },
+    /// Released, the last held module: its due edges, then the withdrawal
+    /// of the modem's power state.
+    Last { edges: DependencySet<D> },
 }
 
-impl<M: ModemClockModule, B: Copy> Default for ModemClocks<M, B> {
+impl<D> Clone for Released<D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<D> Copy for Released<D> {}
+
+impl<D: ModemClockDependency> fmt::Debug for Released<D> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotHeld => formatter.write_str("NotHeld"),
+            Self::Held { edges } => formatter
+                .debug_struct("Held")
+                .field("edges", edges)
+                .finish(),
+            Self::Last { edges } => formatter
+                .debug_struct("Last")
+                .field("edges", edges)
+                .finish(),
+        }
+    }
+}
+
+impl<M: ModemClockModule> Default for ModemClocks<M> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<M: ModemClockModule, B: Copy> ModemClocks<M, B> {
+impl<M: ModemClockModule> ModemClocks<M> {
     /// No module held.
     pub const fn new() -> Self {
         Self {
-            held: Holding::Idle,
+            modules: 0,
             _module: PhantomData,
-        }
-    }
-
-    const fn modules(&self) -> u32 {
-        match self.held {
-            Holding::Idle => 0,
-            Holding::Held(Held { modules, .. }) => modules,
         }
     }
 
     /// Whether `module` is held.
     pub fn holds(&self, module: M) -> bool {
-        self.modules() & module.index().bit() != 0
+        self.modules & module.index().bit() != 0
     }
 
     /// Whether a held module lists `dependency`: whether its edge is on.
     pub fn on(&self, dependency: M::Dependency) -> bool {
-        self.listed_by(self.modules()).contains(dependency)
+        self.listed_by(self.modules).contains(dependency)
     }
 
     /// The dependencies the modules of `modules` list.
@@ -298,49 +310,32 @@ impl<M: ModemClockModule, B: Copy> ModemClocks<M, B> {
 
     /// Hold `module`: the dependencies whose acquire edge is due, those it
     /// lists that no other held module lists. The first hold of anything
-    /// publishes the modem's power state first (`publish`, which returns what
-    /// it found). A module already held changes nothing and has no edge.
-    pub fn acquire(
-        &mut self,
-        module: M,
-        publish: impl FnOnce() -> B,
-    ) -> DependencySet<M::Dependency> {
-        let bit = module.index().bit();
-        let (modules, found) = match self.held {
-            Holding::Held(Held { modules, found }) => (modules, found),
-            Holding::Idle => (0, publish()),
-        };
-        let edges = module.dependencies().without(self.listed_by(modules));
-        self.held = Holding::Held(Held {
-            modules: modules | bit,
-            found,
-        });
+    /// publishes the modem's power state first (`publish`). A module
+    /// already held changes nothing and has no edge.
+    pub fn acquire(&mut self, module: M, publish: impl FnOnce()) -> DependencySet<M::Dependency> {
+        if self.modules == 0 {
+            publish();
+        }
+        let edges = module.dependencies().without(self.listed_by(self.modules));
+        self.modules |= module.index().bit();
         edges
     }
 
     /// Release `module`: the dependencies whose release edge is due, those
-    /// it lists that no module still held lists, and, when it was the last
-    /// held module, what the first hold's publication found, to write back.
-    /// A module not held changes nothing and has no edge.
-    pub fn release(&mut self, module: M) -> (DependencySet<M::Dependency>, Option<B>) {
+    /// it lists that no module still held lists, and whether it was the
+    /// last held module.
+    pub fn release(&mut self, module: M) -> Released<M::Dependency> {
         let bit = module.index().bit();
-        let Holding::Held(Held { modules, found }) = self.held else {
-            return (DependencySet::EMPTY, None);
-        };
-        if modules & bit == 0 {
-            return (DependencySet::EMPTY, None);
+        if self.modules & bit == 0 {
+            return Released::NotHeld;
         }
-        let rest = modules & !bit;
+        let rest = self.modules & !bit;
         let edges = module.dependencies().without(self.listed_by(rest));
+        self.modules = rest;
         if rest == 0 {
-            self.held = Holding::Idle;
-            (edges, Some(found))
+            Released::Last { edges }
         } else {
-            self.held = Holding::Held(Held {
-                modules: rest,
-                found,
-            });
-            (edges, None)
+            Released::Held { edges }
         }
     }
 }

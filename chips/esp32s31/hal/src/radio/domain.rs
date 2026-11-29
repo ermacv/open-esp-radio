@@ -249,32 +249,22 @@ impl RadioDomain {
     }
 
     /// Wi-Fi's power-up, its own three things: its power gate opens first,
-    /// its low-power clock is selected after reading what it was, and its
-    /// baseband and MAC are reset, as the block's owner does when it takes
-    /// it. What it found is the power-down's.
-    pub(crate) fn power_up_wifi(
-        &mut self,
-        _owner: &WifiRadioRegisters,
-    ) -> crate::radio::modem::shared_clock::WifiLowPowerFound {
+    /// its low-power clock is selected, and its baseband and MAC are reset,
+    /// as the block's owner does when it takes it.
+    pub(crate) fn power_up_wifi(&mut self, _owner: &WifiRadioRegisters) {
         let registers = &mut self.state_mut().registers;
         registers.platform.open_wifi_power();
-        let found = registers.radio_phy.wifi_low_power_found();
         oer_chips_family_radio_power::clocks::select_wifi_low_power_clock(&mut registers.radio_phy);
         // SOURCE: ESP_RADIO_7F914782_S31_WIFI_CLOCKS: the Wi-Fi path pulses
         // the baseband and MAC reset pair together.
         registers.radio_phy.pulse_wifi_baseband_and_mac_reset();
-        found
     }
 
-    /// Wi-Fi's power-down: its low-power clock goes back to what its
-    /// power-up found, and its power gate closes last.
-    pub(crate) fn power_down_wifi(
-        &mut self,
-        _owner: &WifiRadioRegisters,
-        found: crate::radio::modem::shared_clock::WifiLowPowerFound,
-    ) {
+    /// Wi-Fi's power-down: its low-power clock deselected to its reset
+    /// values, and its power gate closes last.
+    pub(crate) fn power_down_wifi(&mut self, _owner: &WifiRadioRegisters) {
         let registers = &mut self.state_mut().registers;
-        registers.radio_phy.restore_wifi_low_power(found);
+        registers.radio_phy.deselect_wifi_low_power_clock();
         registers.platform.close_wifi_power();
     }
 

@@ -26,7 +26,6 @@ use crate::{
         mac::{WifiMacColdHal, WifiMacHal},
         station_wake::StationWakeState,
     },
-    radio::modem::shared_clock::WifiLowPowerFound,
     system::owner::RadioAccess,
     system::root::WifiPartition,
 };
@@ -46,12 +45,10 @@ pub struct WifiCold {
     registers: WifiClientRegisters,
 }
 
-/// Wi-Fi client powered up; its module clocks are off. It keeps what its
-/// power-up found of its low-power clock, for its power-down.
+/// Wi-Fi client powered up; its module clocks are off.
 #[must_use = "the powered Wi-Fi client is powered down to become cold again"]
 pub struct WifiPowered {
     registers: WifiClientRegisters,
-    low_power: WifiLowPowerFound,
 }
 
 /// Wi-Fi client with its module clocks enabled.
@@ -90,12 +87,9 @@ pub struct MacFirstReset {
 /// fn requires_clone<T: Clone>() {}
 /// requires_clone::<WifiClocksOn>();
 /// ```
-///
-/// It carries what Wi-Fi's power-up found of its low-power clock, for the
-/// power-down after the clocks' release.
 #[must_use = "the proof returns to its clocked Wi-Fi client"]
 pub struct WifiClocksOn {
-    low_power: WifiLowPowerFound,
+    _private: (),
 }
 
 impl WifiCold {
@@ -122,25 +116,24 @@ impl WifiCold {
     }
 
     /// Power Wi-Fi up, after the PHY's registration: its power gate opens
-    /// first, its low-power clock is selected after reading what it was,
-    /// and its baseband and MAC are reset, as at every power-up. Nothing
+    /// first, its low-power clock is selected, and its baseband and MAC are
+    /// reset, as at every power-up. Nothing
     /// else: every field the radio's modules share is the modem clock
     /// accounting's. This cannot refuse.
     pub fn power_up(self, radio: &mut RadioDomain) -> WifiPowered {
-        let low_power = radio.power_up_wifi(&self.registers.mac);
+        radio.power_up_wifi(&self.registers.mac);
         WifiPowered {
             registers: self.registers,
-            low_power,
         }
     }
 }
 
 impl WifiPowered {
     /// Power Wi-Fi down, outside coexistence (`coex`): its low-power clock
-    /// goes back to what its power-up found, and its power gate closes
-    /// last. This cannot refuse.
+    /// is deselected to its reset values, and its power gate closes last.
+    /// This cannot refuse.
     pub fn power_down(self, radio: &mut RadioDomain, _coex: &CoexAbsent<WifiMember>) -> WifiCold {
-        radio.power_down_wifi(&self.registers.mac, self.low_power);
+        radio.power_down_wifi(&self.registers.mac);
         WifiCold {
             registers: self.registers,
         }
@@ -156,9 +149,7 @@ impl WifiPowered {
             WifiClocked {
                 registers: self.registers,
                 station_wake: StationWakeState::default(),
-                clocks: WifiClocksOn {
-                    low_power: self.low_power,
-                },
+                clocks: WifiClocksOn { _private: () },
             },
             MacFirstReset { _private: () },
         )
@@ -174,9 +165,7 @@ impl WifiClocked {
         Self {
             registers: cold.registers,
             station_wake: StationWakeState::default(),
-            clocks: WifiClocksOn {
-                low_power: WifiLowPowerFound::for_host_test(),
-            },
+            clocks: WifiClocksOn { _private: () },
         }
     }
 
@@ -250,10 +239,9 @@ impl WifiClocked {
     /// task owner into this value; its hold is the release's.
     pub fn release_clocks(mut self, radio: &mut RadioDomain) -> WifiPowered {
         radio.release_wifi_clocks(&self.registers.mac);
-        let WifiClocksOn { low_power } = self.clocks;
+        let WifiClocksOn { _private: () } = self.clocks;
         WifiPowered {
             registers: self.registers,
-            low_power,
         }
     }
 }

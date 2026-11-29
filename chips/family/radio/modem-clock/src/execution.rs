@@ -1,6 +1,6 @@
 //! Performing the accounting's edges over a chip's register port.
 
-use super::{ModemClockDependency, ModemClockModule, ModemClocks};
+use super::{ModemClockDependency, ModemClockModule, ModemClocks, Released};
 
 /// The chip profile binds a dependency to one physical action.
 pub enum Action<Device, Clock> {
@@ -18,16 +18,14 @@ pub enum Action<Device, Clock> {
 pub trait RegisterPort<D: ModemClockDependency> {
     type Device;
     type Clock;
-    /// What the power state's publication found, for its write-back.
-    type PowerState: Copy;
 
     fn action(dependency: D) -> Action<Self::Device, Self::Clock>;
     /// Publish the active modem state and its clock maps before the first
-    /// gate of anything opens: what it found.
-    fn publish_power_state(&mut self) -> Self::PowerState;
-    /// Write back what the publication found, after the last gate of
-    /// everything closed.
-    fn withdraw_power_state(&mut self, found: Self::PowerState);
+    /// gate of anything opens.
+    fn publish_power_state(&mut self);
+    /// Withdraw it after the last gate of everything closed: known idle
+    /// values, nothing kept from before the publication.
+    fn withdraw_power_state(&mut self);
     fn enable_device(&mut self, device: Self::Device);
     fn disable_device(&mut self, device: Self::Device);
     fn acquire_clock(&mut self, clock: Self::Clock);
@@ -37,7 +35,7 @@ pub trait RegisterPort<D: ModemClockDependency> {
 /// Hold `module`, publishing the power state at the first hold of
 /// anything, and perform each due edge, lowest device first.
 pub fn acquire<M: ModemClockModule, P: RegisterPort<M::Dependency>>(
-    clocks: &mut ModemClocks<M, P::PowerState>,
+    clocks: &mut ModemClocks<M>,
     module: M,
     port: &mut P,
 ) {
@@ -56,13 +54,17 @@ pub fn acquire<M: ModemClockModule, P: RegisterPort<M::Dependency>>(
 
 /// Release `module` and perform each due edge, lowest device first: a
 /// device closes before its source. The last release of everything then
-/// writes the power state back.
+/// withdraws the power state.
 pub fn release<M: ModemClockModule, P: RegisterPort<M::Dependency>>(
-    clocks: &mut ModemClocks<M, P::PowerState>,
+    clocks: &mut ModemClocks<M>,
     module: M,
     port: &mut P,
 ) {
-    let (edges, last) = clocks.release(module);
+    let (edges, last) = match clocks.release(module) {
+        Released::NotHeld => return,
+        Released::Held { edges } => (edges, false),
+        Released::Last { edges } => (edges, true),
+    };
     for dependency in edges.low_bit_first() {
         match P::action(dependency) {
             Action::Device(device) => port.disable_device(device),
@@ -73,8 +75,8 @@ pub fn release<M: ModemClockModule, P: RegisterPort<M::Dependency>>(
             }
         }
     }
-    if let Some(found) = last {
-        port.withdraw_power_state(found);
+    if last {
+        port.withdraw_power_state();
     }
 }
 

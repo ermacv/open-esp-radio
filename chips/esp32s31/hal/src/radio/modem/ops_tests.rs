@@ -807,29 +807,13 @@ golden!(
 );
 
 golden!(
-    restore_modem_register_bus_clock_disabled,
+    disable_modem_register_bus_clock,
     HpSysClkrstRadio,
     hp_sys_clkrst,
     |b| {
-        ops::restore_modem_register_bus_clock(
-            &mut b,
-            oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn::Disabled,
-        );
+        ops::disable_modem_register_bus_clock(&mut b);
     },
     [(0, &[]), (u32::MAX, &[(0x0040, 0xfffffffe)])]
-);
-
-golden!(
-    restore_modem_register_bus_clock_enabled,
-    HpSysClkrstRadio,
-    hp_sys_clkrst,
-    |b| {
-        ops::restore_modem_register_bus_clock(
-            &mut b,
-            oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn::Enabled,
-        );
-    },
-    [(0, &[(0x0040, 0x00000001)]), (u32::MAX, &[])]
 );
 
 golden!(

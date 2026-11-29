@@ -21,16 +21,17 @@ const IEEE802154_EDGES: [Dependency; 7] = [
 
 fn acquire(clocks: &mut ModemClocks, module: ModemClockModule) -> Vec<Dependency> {
     clocks
-        .acquire(
-            Module(module),
-            crate::radio::modem::power_state::ModemPowerFound::for_test,
-        )
+        .acquire(Module(module), || ())
         .low_bit_first()
         .collect()
 }
 
 fn release(clocks: &mut ModemClocks, module: ModemClockModule) -> Vec<Dependency> {
-    clocks.release(Module(module)).0.low_bit_first().collect()
+    use oer_chips_family_radio_modem_clock::Released;
+    match clocks.release(Module(module)) {
+        Released::NotHeld => Vec::new(),
+        Released::Held { edges } | Released::Last { edges } => edges.low_bit_first().collect(),
+    }
 }
 
 #[test]
