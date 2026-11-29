@@ -1010,6 +1010,14 @@ pub enum Acting {
     /// The probe's closing of the ring (`tasks/500`): the last descriptor's
     /// link set to the first, nothing else, no doorbell.
     Close,
+    /// The probe's rejoin of the last descriptor behind the one before it
+    /// (`tasks/502`): it re-armed in place, its link zero, the one before's
+    /// link to it, the doorbell.
+    RejoinLast,
+    /// The probe's republication (`tasks/502`): every descriptor re-armed in
+    /// place and linked as published, BASE written to the first, the
+    /// doorbell.
+    Republish,
     /// The probe's own writes of the report's way out: the descriptors from
     /// the order's start to the one before `LAST` re-armed in place, the one
     /// before `LAST` its link zero, `LAST`'s link to the start, the doorbell.
@@ -1061,6 +1069,11 @@ pub enum Acted {
         after: Observation,
     },
     Closed {
+        after: Observation,
+    },
+    /// After [`Acting::RejoinLast`] or [`Acting::Republish`].
+    Rung {
+        reload_pending: bool,
         after: Observation,
     },
     WayOut {

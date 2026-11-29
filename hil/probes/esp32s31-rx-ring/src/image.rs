@@ -2426,6 +2426,26 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         );
                     }
                     ReceiverCommand::Act(request) => match request.act {
+                        service::Acting::RejoinLast => {
+                            let reload = ring.rejoin_by_probe(RING - 1, RING - 2, &cycles);
+                            answer(
+                                id,
+                                service::Acted::Rung {
+                                    reload_pending: reload == Reload::Pending,
+                                    after: observation(ring, usize::from(request.floor_of)),
+                                },
+                            );
+                        }
+                        service::Acting::Republish => {
+                            let reload = ring.republish_by_probe(&cycles);
+                            answer(
+                                id,
+                                service::Acted::Rung {
+                                    reload_pending: reload == Reload::Pending,
+                                    after: observation(ring, usize::from(request.floor_of)),
+                                },
+                            );
+                        }
                         service::Acting::Close => {
                             ring.close_by_probe();
                             answer(

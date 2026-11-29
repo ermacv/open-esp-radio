@@ -80,7 +80,9 @@ const STATES: [State; 4] = [
 fn foreign(acted: &Acted, sender: [u8; 6]) -> bool {
     match acted {
         Acted::Served { given, .. } => given.iter().any(|each| each.from != sender[5]),
-        Acted::WayOut { .. } | Acted::Closed { .. } | Acted::Refused(_) => false,
+        Acted::WayOut { .. } | Acted::Closed { .. } | Acted::Rung { .. } | Acted::Refused(_) => {
+            false
+        }
     }
 }
 
@@ -347,6 +349,159 @@ pub(crate) fn cut_control(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
 }
 
+/// The ways out of the tail written whole (`tasks/502`).
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+enum Way {
+    /// The state alone: three addressed frames after it.
+    W0,
+    /// The probe's way out, three frames, then the last descriptor rejoined
+    /// and six frames.
+    W1,
+    /// The probe's republication with BASE, then nine frames in three groups.
+    W2,
+}
+
+/// The long broadcast that ends in the tail of the ring of six.
+const TAIL_WRITTEN: u16 = 1_350;
+
+/// The ring read six times, a buffer each, under `key` in `record`.
+fn looks(
+    cx: &mut Cx<'_>,
+    key: &str,
+    record: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<(), Failure> {
+    let mut read = Vec::new();
+    for floor_of in 0..6_u8 {
+        let looked: Looked = cx.device(RECEIVER)?.call(Look { floor_of }, STEP)?;
+        read.push(serde_json::to_value(&looked).unwrap_or_default());
+        record.insert(key.to_owned(), serde_json::Value::Array(read.clone()));
+    }
+    Ok(())
+}
+
+/// `frames` addressed singles of 100 octets, each awaited alone, under `key`.
+fn singles(
+    cx: &mut Cx<'_>,
+    frames: u16,
+    key: &str,
+    record: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<(), Failure> {
+    let mut sent = Vec::new();
+    for _ in 0..frames {
+        let ended: SentOne = cx.device(SENDER)?.call(Single { length: SINGLE }, STEP)?;
+        sent.push(serde_json::to_value(ended).unwrap_or_default());
+        record.insert(key.to_owned(), serde_json::Value::Array(sent.clone()));
+    }
+    Ok(())
+}
+
+/// One act of the probe under `key`.
+fn act(
+    cx: &mut Cx<'_>,
+    act: Acting,
+    key: &str,
+    record: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<(), Failure> {
+    let acted: Acted = cx.device(RECEIVER)?.call(Act { act, floor_of: 0 }, STEP)?;
+    record.insert(
+        key.to_owned(),
+        serde_json::to_value(&acted).unwrap_or_default(),
+    );
+    Ok(())
+}
+
+/// One observation of `way` into `record`; whether the ring was not quiet
+/// before the long frame.
+fn observe_way(
+    cx: &mut Cx<'_>,
+    way: Way,
+    sender: [u8; 6],
+    record: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<bool, Failure> {
+    record.insert(
+        "way".to_owned(),
+        serde_json::to_value(way).unwrap_or_default(),
+    );
+    fresh_receiver(cx, sender)?;
+    let quiet: Looked = cx.device(RECEIVER)?.call(Look { floor_of: 0 }, STEP)?;
+    let was_busy = not_quiet(&quiet);
+    record.insert(
+        "quiet".to_owned(),
+        serde_json::to_value(&quiet).unwrap_or_default(),
+    );
+    let long: Bursted = cx.device(SENDER)?.call(
+        Burst {
+            to: To::ProbeRequest {
+                length: TAIL_WRITTEN,
+            },
+            frames: 1,
+            gap_micros: 0,
+        },
+        burst_bound(1),
+    )?;
+    record.insert(
+        "long".to_owned(),
+        serde_json::to_value(long).unwrap_or_default(),
+    );
+    looks(cx, "after-long", record)?;
+    match way {
+        Way::W0 => {
+            singles(cx, 3, "sent", record)?;
+            looks(cx, "after-sent", record)?;
+        }
+        Way::W1 => {
+            act(cx, Acting::WayOut, "way-out", record)?;
+            singles(cx, 3, "sent", record)?;
+            looks(cx, "after-sent", record)?;
+            act(cx, Acting::RejoinLast, "rejoin", record)?;
+            singles(cx, 6, "sent-again", record)?;
+            looks(cx, "after-sent-again", record)?;
+        }
+        Way::W2 => {
+            act(cx, Acting::Republish, "republish", record)?;
+            for group in 1..=3 {
+                singles(cx, 3, &format!("sent-{group}"), record)?;
+                looks(cx, &format!("after-sent-{group}"), record)?;
+            }
+        }
+    }
+    stop_receiver(cx)?;
+    record.insert("foreign".to_owned(), serde_json::Value::Bool(was_busy));
+    Ok(was_busy)
+}
+
+/// `cut-way` (`tasks/502`): the three ways, three counted each.
+pub(crate) fn cut_way(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let station = fresh_receiver(cx, sender)?;
+    stop_receiver(cx)?;
+    target(cx, station)?;
+    let mut short = Vec::new();
+    for (name, way) in [("w0", Way::W0), ("w1", Way::W1), ("w2", Way::W2)] {
+        let (mut complete, mut attempt) = (0, 0_u32);
+        for _ in 0..ATTEMPTS {
+            if complete == REPEATS {
+                break;
+            }
+            let mut record = serde_json::Map::new();
+            let observed = observe_way(cx, way, sender, &mut record);
+            attempt = attempt.saturating_add(1);
+            keep(cx, RECEIVER, &format!("cut-way/{name}-{attempt}"), &record);
+            if !observed? {
+                complete = complete.saturating_add(1);
+            }
+        }
+        if complete < REPEATS {
+            short.push(format!("{name}: {complete} of {REPEATS}"));
+        }
+    }
+    if short.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Incomplete(short.join("; ")))
+    }
+}
+
 pub(crate) fn cut_frame(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let station = fresh_receiver(cx, sender)?;
@@ -455,6 +610,13 @@ mod tests {
         assert!(!foreign(&served(&[7, 7]), sender));
         assert!(foreign(&served(&[7, 9]), sender));
         assert!(!foreign(&Acted::Refused(service::Refusal::Down), sender));
+    }
+
+    #[test]
+    fn the_long_broadcast_of_the_ways_ends_in_the_tail() {
+        let bytes = (64 + usize::from(TAIL_WRITTEN)).div_ceil(4) * 4;
+        assert_eq!(bytes.div_ceil(256), 6);
+        assert_ne!(bytes % 256, 0);
     }
 
     #[test]

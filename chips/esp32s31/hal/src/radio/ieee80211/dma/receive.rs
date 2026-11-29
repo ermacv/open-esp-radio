@@ -542,6 +542,57 @@ where
         })
     }
 
+    /// The probe's rejoin of descriptor `at` behind `behind` (`tasks/502`,
+    /// this branch only): `at` re-armed in place, its link zero, `behind`'s
+    /// link to it, the doorbell within its settle.
+    pub fn rejoin_by_probe<K: SettleCounter + ?Sized>(
+        &mut self,
+        at: usize,
+        behind: usize,
+        counter: &K,
+    ) -> Reload {
+        let ring = &self.table.descriptors.ring;
+        if let Some(descriptor) = ring.get(at) {
+            descriptor.publish_word0(Self::ARMED);
+            descriptor.publish_next(None);
+        }
+        self.walker.fence();
+        if let (Some(descriptor), Some(link)) = (ring.get(behind), self.table.links.get(at)) {
+            descriptor.publish_next(Some(*link));
+        }
+        self.ring_and_settle(counter)
+    }
+
+    /// The probe's republication (`tasks/502`, this branch only): every
+    /// descriptor re-armed in place with its own buffer and linked as a cold
+    /// publication links them, BASE written to the ring's head, the doorbell
+    /// within its settle.
+    pub fn republish_by_probe<K: SettleCounter + ?Sized>(&mut self, counter: &K) -> Reload {
+        let ring = &self.table.descriptors.ring;
+        let mut next = self.table.links.iter().skip(1);
+        for descriptor in ring {
+            descriptor.publish_word0(Self::ARMED);
+            descriptor.publish_next(next.next().copied());
+        }
+        self.walker.fence();
+        self.walker.write_base(self.table.head);
+        self.ring_and_settle(counter)
+    }
+
+    /// The doorbell rung and waited for within its settle.
+    fn ring_and_settle<K: SettleCounter + ?Sized>(&mut self, counter: &K) -> Reload {
+        self.walker.fence();
+        self.walker.ring();
+        self.walker.fence();
+        let walker = &mut self.walker;
+        match settle(Settle::new(RELOAD_SETTLE, counter), || {
+            (walker.reload() == Reload::Accepted).then_some(())
+        }) {
+            Ok(()) => Reload::Accepted,
+            Err(Unsettled) => Reload::Pending,
+        }
+    }
+
     /// The probe's closing of the ring (`tasks/500`, this branch only): the
     /// last descriptor's link set to the first; nothing else written, no
     /// doorbell.
