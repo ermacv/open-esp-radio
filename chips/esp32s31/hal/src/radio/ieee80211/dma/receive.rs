@@ -36,8 +36,8 @@ use oer_portable_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle}
 use oer_portable_time::Duration;
 
 use oer_chips_family_drivers_receive_list::{
-    Completed, Exchangeable, Index, LeftRaw, Port, Raw, RawNext, Rearmable, ReceiveList, Rung,
-    Walk, Word,
+    Completed, Exchangeable, Geometry, Index, LeftRaw, Port, Raw, RawNext, Rearmable, ReceiveList,
+    Rung, Walk, Word,
 };
 
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
@@ -46,7 +46,6 @@ use crate::radio::ieee80211::dma::space::DmaSpace;
 use crate::radio::ieee80211::init::MacStopReset;
 use crate::radio::ieee80211::mac::MacCoreOpen;
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
-use crate::system::cycles::CycleCounter;
 use crate::system::memory::dma_address::PlacementProjection;
 use crate::system::memory::dma_static::Placed;
 
@@ -306,6 +305,13 @@ where
     list: ReceiveList<N>,
 }
 
+/// The ring's buffers' geometry, for the order's sizing.
+impl<B: Brand<Window = DmaWindow>, const BYTES: usize, const N: usize, W> Geometry
+    for RxRing<B, BYTES, N, W>
+{
+    const BYTES_ABOVE_FLOOR: usize = B::SIZE - B::FLOOR;
+}
+
 impl<B, const BYTES: usize, const N: usize, W> RxRing<B, BYTES, N, W>
 where
     B: Brand<Window = DmaWindow>,
@@ -332,11 +338,11 @@ where
     /// takes the MAC core opened with its runtime stop held
     /// (`WifiMacHal::open_core`), before the one BASE. The walker is not
     /// started: the start it gives does ([`Self::enable_walker`]).
-    pub fn publish_cold<'p, const LONGEST: usize>(
-        place: &'p mut MaybeUninit<Self>,
+    pub fn publish_cold<const LONGEST: usize>(
+        place: &mut MaybeUninit<Self>,
         parts: RxRingParts<B, BYTES, N, W>,
         core: MacCoreOpen,
-    ) -> (Occupied<'p, Self>, WalkerStart) {
+    ) -> (Occupied<'_, Self>, WalkerStart) {
         let () = Self::HEADER;
         let MacCoreOpen { .. } = core;
         let RxRingParts {
@@ -369,7 +375,7 @@ where
                 arena,
                 slots,
                 walker,
-                list: ReceiveList::published::<Atoms<'p, B, BYTES, N, W, CycleCounter>, LONGEST>(),
+                list: ReceiveList::published::<Self, LONGEST>(),
             },
         );
         (ring, WalkerStart { _private: () })
@@ -595,7 +601,6 @@ where
 {
     type Buffer = Handle<B>;
     type Control = Option<WifiRxDmaDescriptorControl>;
-    const BYTES_ABOVE_FLOOR: usize = B::SIZE - B::FLOOR;
     type Single = Span<B>;
     type Last = LastBytes<B>;
 

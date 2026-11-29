@@ -22,7 +22,9 @@
 
 use std::vec::Vec;
 
-use crate::{Completed, Exchangeable, Index, LeftRaw, Port, Raw, RawNext, Rearmable, Rung, Word};
+use crate::{
+    Completed, Exchangeable, Geometry, Index, LeftRaw, Port, Raw, RawNext, Rearmable, Rung, Word,
+};
 
 /// A buffer's identity: the frame it last held, if any.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -196,12 +198,15 @@ impl<const N: usize> Model<N> {
     }
 }
 
+impl<const N: usize> Geometry for Model<N> {
+    const BYTES_ABOVE_FLOOR: usize = SIZE - FLOOR;
+}
+
 impl<const N: usize> Port<N> for Model<N> {
     type Buffer = Buffer;
     type Control = (bool, Option<u16>);
     type Single = usize;
     type Last = usize;
-    const BYTES_ABOVE_FLOOR: usize = SIZE - FLOOR;
 
     fn cursor(&mut self) -> Raw {
         Raw {

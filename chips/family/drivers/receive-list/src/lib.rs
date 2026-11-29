@@ -236,8 +236,6 @@ pub trait Port<const N: usize> {
     type Single: Copy;
     /// A chain's last buffer's bytes, checked.
     type Last: Copy;
-    /// The bytes a descriptor's buffer holds above its floor.
-    const BYTES_ABOVE_FLOOR: usize;
 
     /// The walker's cursor.
     fn cursor(&mut self) -> Raw;
@@ -307,11 +305,17 @@ impl<const N: usize> Cursor<N> {
     }
 }
 
-/// The cold publication's list for a port and the longest unit, made at
-/// monomorphization.
-struct Publication<P, const N: usize, const LONGEST: usize>(PhantomData<P>);
+/// The geometry of a list's buffers.
+pub trait Geometry {
+    /// The bytes a descriptor's buffer holds above its floor.
+    const BYTES_ABOVE_FLOOR: usize;
+}
 
-impl<P: Port<N>, const N: usize, const LONGEST: usize> Publication<P, N, LONGEST> {
+/// The cold publication's list for a geometry and the longest unit, made at
+/// monomorphization.
+struct Publication<G, const N: usize, const LONGEST: usize>(PhantomData<G>);
+
+impl<G: Geometry, const N: usize, const LONGEST: usize> Publication<G, N, LONGEST> {
     const LIST: ReceiveList<N> = {
         let (Some(start), Some(tail)) = (Index::checked(0), Index::checked(N.wrapping_sub(1)))
         else {
@@ -320,7 +324,7 @@ impl<P: Port<N>, const N: usize, const LONGEST: usize> Publication<P, N, LONGEST
         if N < 2 {
             panic!("a receive list has two descriptors at least")
         }
-        match N.wrapping_sub(1).checked_mul(P::BYTES_ABOVE_FLOOR) {
+        match N.wrapping_sub(1).checked_mul(G::BYTES_ABOVE_FLOOR) {
             Some(holds) if holds >= LONGEST => {}
             _ => panic!("the ring holds the longest unit in its descriptors but the tail"),
         }
@@ -355,30 +359,16 @@ impl<const N: usize> ReceiveList<N> {
     ///
     /// The list is sized for the longest unit the image admits, `LONGEST`
     /// bytes: one chain over every descriptor but the tail holds it,
-    /// `(N − 1) × P::BYTES_ABOVE_FLOOR ≥ LONGEST`, checked at
+    /// `(N − 1) × G::BYTES_ABOVE_FLOOR ≥ LONGEST`, checked at
     /// monomorphization. It sizes the ring for what the image admits and
     /// proves nothing about the air: a peer may send a longer frame.
     ///
     /// ```
     /// # use oer_chips_family_drivers_receive_list::*;
-    /// # struct Ring;
-    /// # impl<const N: usize> Port<N> for Ring {
-    /// #     type Buffer = (); type Control = (); type Single = (); type Last = ();
-    /// #     const BYTES_ABOVE_FLOOR: usize = 192;
-    /// #     fn cursor(&mut self) -> Raw { unimplemented!() }
-    /// #     fn word(&self, _: Index<N>) -> Word { unimplemented!() }
-    /// #     fn control(&self, _: Index<N>) {}
-    /// #     fn single(&self, _: u16) -> Option<()> { None }
-    /// #     fn single_len(&self, _: ()) -> usize { 0 }
-    /// #     fn chain_last(&self, _: u16) -> Option<()> { None }
-    /// #     fn chain_len(&self, _: usize, _: ()) -> usize { 0 }
-    /// #     fn rebind(&mut self, _: Exchangeable<N, ()>, _: ()) {}
-    /// #     fn copy_chain(&self, _: &Completed<N>, _: (), _: &mut [u8]) -> usize { 0 }
-    /// #     fn rearm(&mut self, _: Rearmable<N>) {}
-    /// #     fn link(&mut self, _: Index<N>, _: Index<N>) {}
-    /// #     fn ring(&mut self) -> Rung { Rung::Accepted }
-    /// #     fn ring_until_left(&mut self) -> LeftRaw { LeftRaw::Stayed }
-    /// # }
+    /// struct Ring;
+    /// impl Geometry for Ring {
+    ///     const BYTES_ABOVE_FLOOR: usize = 192;
+    /// }
     /// // 15 × 192 = 2 880 bytes for a unit of 1 600.
     /// let _list = ReceiveList::<16>::published::<Ring, 1_600>();
     /// ```
@@ -387,24 +377,10 @@ impl<const N: usize> ReceiveList<N> {
     ///
     /// ```compile_fail,E0080
     /// # use oer_chips_family_drivers_receive_list::*;
-    /// # struct Ring;
-    /// # impl<const N: usize> Port<N> for Ring {
-    /// #     type Buffer = (); type Control = (); type Single = (); type Last = ();
-    /// #     const BYTES_ABOVE_FLOOR: usize = 192;
-    /// #     fn cursor(&mut self) -> Raw { unimplemented!() }
-    /// #     fn word(&self, _: Index<N>) -> Word { unimplemented!() }
-    /// #     fn control(&self, _: Index<N>) {}
-    /// #     fn single(&self, _: u16) -> Option<()> { None }
-    /// #     fn single_len(&self, _: ()) -> usize { 0 }
-    /// #     fn chain_last(&self, _: u16) -> Option<()> { None }
-    /// #     fn chain_len(&self, _: usize, _: ()) -> usize { 0 }
-    /// #     fn rebind(&mut self, _: Exchangeable<N, ()>, _: ()) {}
-    /// #     fn copy_chain(&self, _: &Completed<N>, _: (), _: &mut [u8]) -> usize { 0 }
-    /// #     fn rearm(&mut self, _: Rearmable<N>) {}
-    /// #     fn link(&mut self, _: Index<N>, _: Index<N>) {}
-    /// #     fn ring(&mut self) -> Rung { Rung::Accepted }
-    /// #     fn ring_until_left(&mut self) -> LeftRaw { LeftRaw::Stayed }
-    /// # }
+    /// struct Ring;
+    /// impl Geometry for Ring {
+    ///     const BYTES_ABOVE_FLOOR: usize = 192;
+    /// }
     /// let _list = ReceiveList::<16>::published::<Ring, 2_881>();
     /// ```
     ///
@@ -412,29 +388,15 @@ impl<const N: usize> ReceiveList<N> {
     ///
     /// ```compile_fail,E0080
     /// # use oer_chips_family_drivers_receive_list::*;
-    /// # struct Ring;
-    /// # impl<const N: usize> Port<N> for Ring {
-    /// #     type Buffer = (); type Control = (); type Single = (); type Last = ();
-    /// #     const BYTES_ABOVE_FLOOR: usize = 192;
-    /// #     fn cursor(&mut self) -> Raw { unimplemented!() }
-    /// #     fn word(&self, _: Index<N>) -> Word { unimplemented!() }
-    /// #     fn control(&self, _: Index<N>) {}
-    /// #     fn single(&self, _: u16) -> Option<()> { None }
-    /// #     fn single_len(&self, _: ()) -> usize { 0 }
-    /// #     fn chain_last(&self, _: u16) -> Option<()> { None }
-    /// #     fn chain_len(&self, _: usize, _: ()) -> usize { 0 }
-    /// #     fn rebind(&mut self, _: Exchangeable<N, ()>, _: ()) {}
-    /// #     fn copy_chain(&self, _: &Completed<N>, _: (), _: &mut [u8]) -> usize { 0 }
-    /// #     fn rearm(&mut self, _: Rearmable<N>) {}
-    /// #     fn link(&mut self, _: Index<N>, _: Index<N>) {}
-    /// #     fn ring(&mut self) -> Rung { Rung::Accepted }
-    /// #     fn ring_until_left(&mut self) -> LeftRaw { LeftRaw::Stayed }
-    /// # }
+    /// struct Ring;
+    /// impl Geometry for Ring {
+    ///     const BYTES_ABOVE_FLOOR: usize = 192;
+    /// }
     /// let _one = ReceiveList::<1>::published::<Ring, 0>();
     /// ```
     #[must_use]
-    pub const fn published<P: Port<N>, const LONGEST: usize>() -> Self {
-        Publication::<P, N, LONGEST>::LIST
+    pub const fn published<G: Geometry, const LONGEST: usize>() -> Self {
+        Publication::<G, N, LONGEST>::LIST
     }
 
     /// The oldest descriptor not consumed.
