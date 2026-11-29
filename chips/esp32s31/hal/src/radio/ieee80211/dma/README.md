@@ -56,27 +56,25 @@ the walker's registers. `publish_cold` arms and links the ring and writes
 BASE = d0, its head, in its place (`HW_RX_BASE_HEAD_20261122`): no
 descriptor is outside the rotation, so the first frame is the ring's first
 unit; `enable_walker` starts the walker.
-`serve(clock, f)` lends `f` the completed units up to the `LAST` it read,
-in the ring's order: a single unit is exchanged for a spare (`lend`), a
-chain or a single is copied out through its `Frame` reader and re-armed in
-place (`copy_in_place`), or a unit is dropped and stays, ending the view.
-Each re-armed descriptor is linked behind the tail as it is armed; after
-`f` the ring rings the doorbell once if anything was re-armed, and again
-when NEXT stayed zero short of the tail, each wait within `RELOAD_SETTLE`.
-The walker writes the tail too, with frames nobody acknowledges
-(`HW_RX_UNACKNOWLEDGED_TAIL_WRITTEN_20261127`), and then stands at LAST with
-NEXT zero; re-arming LAST as the tail would erase its one way on
-(`HW_RX_WHOLE_SERVICE_STANDS_20261127`). LAST's unit is given only after a
-cursor read of this service showed NEXT off zero: a service that reads NEXT
-zero gives it last, and reaching it the unit waits while LAST is still the
-tail; otherwise the view rings the doorbell, reads the cursor within the
-same settle and gives the unit once NEXT has left zero
-(`HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`). A unit not given waits for the
-next service, with no anomaly. The caller sees one view. The
-tests' model walker follows the links as those records do.
-A length the walker must not write and a doorbell it does not accept are
-its anomalies (`RingAnomaly`): the view stops at the first, `serve` returns
-it with `f`'s result, and the keeper raises the one indication. A unit's header is read from the
+The ring's order is `oer-chips-family-drivers-receive-list`'s: the ring holds
+its state (`ReceiveList`: the oldest descriptor not consumed and the tail) and
+lends it with its atoms for one service (`service(clock).walk()`). The walk
+reads the cursor once and offers the completed units up to that `LAST`, in
+the ring's order; a single unit answers whether it may be exchanged for a
+spare (`exchange`, the proof the rebind atom takes, or what blocks it), or is
+copied into a place (`copy`, refused with the unit back when the place is
+short), a chain is joined (`join`), a unit is discarded (`discard`), or let
+go and stays, ending the walk. The walker writes the tail too, with frames
+nobody acknowledges (`HW_RX_UNACKNOWLEDGED_TAIL_WRITTEN_20261127`), and then
+stands at LAST with NEXT zero; LAST's unit is given only after a cursor read
+of the service showed NEXT off zero (`HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`).
+The walk's end rings the doorbell for what was re-armed, and again when NEXT
+stayed zero short of the tail, each wait within `RELOAD_SETTLE`; a length the
+walker must not write and a doorbell it does not accept are its anomalies,
+which the walk's end answers to the order's caller. The HAL's atoms decide
+nothing: each does the write it names, and the rebind and the re-arm take the
+order's proofs of their limits.
+A unit's header is read from the
 floor of the `Handle` its holder has (`Arena::floor`), by the PAC's
 layouts; bytes 48 to 52 of the prefix, which the MAC writes late, hold no
 field of `WifiRxControlPrefix`.

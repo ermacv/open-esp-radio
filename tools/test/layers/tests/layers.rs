@@ -163,6 +163,7 @@ fn the_boundary_is_named_by_package_or_domain() {
 
 // The metadata-derived Espressif value/algorithm crates in docs/architecture.md.
 const ESPRESSIF_SANS_IO: &[&str] = &[
+    "chips/family/drivers/receive-list",
     "chips/family/drivers/regi2c",
     "chips/family/registers/analog-i2c",
     "chips/family/boot",
@@ -856,6 +857,7 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/pac", Role::Pac),
     ("chips/esp32s31/hal", Role::Hal),
     ("chips/family/registers/analog-i2c", Role::Facts),
+    ("chips/family/drivers/receive-list", Role::HardwareDriver),
     ("chips/family/drivers/regi2c", Role::HardwareDriver),
     ("chips/family/boot", Role::HardwareDriver),
     ("chips/family/radio/coex", Role::HardwareDriver),
@@ -4725,8 +4727,7 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 382, WIFI_DMA),
-    ("radio/ieee80211/dma/ring_index.rs", 72, WIFI_DMA),
-    ("radio/ieee80211/dma/receive.rs", 1103, RX_RING_ATOMS),
+    ("radio/ieee80211/dma/receive.rs", 840, RX_RING_ATOMS),
     ("radio/ieee80211/dma/space.rs", 97, WIFI_DMA),
     ("radio/ieee80211/dma/tx_ampdu_storage.rs", 1375, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 556, WIFI_DMA),

@@ -1,0 +1,415 @@
+//! The order in every order of events, against the walker that follows links
+//! ([`crate::model`]).
+
+use std::vec::Vec;
+
+use crate::model::{Air, Buffer, Doorbell, FLOOR, Fate, Model, SIZE};
+use crate::{
+    Anomaly, CopyRefused, Cursor, Index, Next, Offered, Raw, RawNext, RebindBlocked, ReceiveList,
+};
+
+const N: usize = 8;
+
+/// A walk's end over the model.
+type Ended = Result<(), Anomaly<(bool, Option<u16>)>>;
+
+/// What one service gave.
+#[derive(Debug, Default, PartialEq)]
+struct Served {
+    rebound: Vec<u32>,
+    copied: Vec<u32>,
+    joined: Vec<(u32, usize)>,
+}
+
+/// How a service treats its units.
+#[derive(Clone, Copy)]
+enum Keep {
+    /// Every single for one of `spares` while they last, then stop.
+    Spares(usize),
+    /// Every single and chain copied.
+    Copy,
+}
+
+fn serial(buffer: &Buffer) -> u32 {
+    buffer.frame.map_or(0, |frame| frame.serial)
+}
+
+/// One service: the units as `keep` says, then the doorbell.
+fn serve(
+    list: &mut ReceiveList<N>,
+    model: &mut Model<N>,
+    keep: Keep,
+    next_spare: &mut u32,
+) -> (Served, Ended) {
+    let mut served = Served::default();
+    let mut spares = match keep {
+        Keep::Spares(spares) => spares,
+        Keep::Copy => 0,
+    };
+    let mut walk = list.walk(model);
+    while let Some(unit) = walk.next_unit() {
+        match (unit, keep) {
+            (Offered::Single(single), Keep::Spares(_)) => {
+                if spares == 0 {
+                    break;
+                }
+                let Ok(exchange) = single.exchange() else {
+                    break;
+                };
+                spares -= 1;
+                *next_spare += 1;
+                let out = exchange.rebind(Buffer {
+                    id: 1000 + *next_spare,
+                    frame: None,
+                });
+                served.rebound.push(serial(&out));
+            }
+            (Offered::Single(single), Keep::Copy) => {
+                let mut place = [0_u8; 4096];
+                let Ok(copied) = single.copy(&mut place) else {
+                    break;
+                };
+                served
+                    .copied
+                    .push(u32::from(place[0]) * u32::from(copied > 0));
+            }
+            (Offered::Chain(chain), _) => {
+                let mut place = [0_u8; 4096];
+                let count = chain.count();
+                let Ok(_) = chain.join(&mut place) else {
+                    break;
+                };
+                served.joined.push((u32::from(place[0]), count));
+            }
+        }
+    }
+    let ended = walk.end();
+    (served, ended)
+}
+
+fn stored(model: &Model<N>) -> Vec<u32> {
+    model
+        .fates
+        .iter()
+        .filter(|(_, fate)| *fate == Fate::Stored)
+        .map(|(serial, _)| *serial)
+        .collect()
+}
+
+#[test]
+fn completed_singles_are_exchanged_in_order_and_the_list_stays_whole() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    for _ in 0..5 {
+        model.air(100, Air::Addressed);
+    }
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(8), &mut spare);
+    assert_eq!(ended, Ok(()));
+    assert_eq!(served.rebound, [1, 2, 3, 4, 5]);
+    assert_eq!(model.armed(), N);
+    assert!(model.way_on_reaches_every_armed());
+    for _ in 0..20 {
+        assert_eq!(model.air(100, Air::Addressed).1, Fate::Stored);
+        let (served, ended) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
+        assert_eq!((served.rebound.len(), ended), (1, Ok(())));
+    }
+}
+
+#[test]
+fn without_a_spare_the_units_stay_and_a_returned_spare_takes_them_in_order() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    for _ in 0..3 {
+        model.air(100, Air::Addressed);
+    }
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(0), &mut spare);
+    assert_eq!((served, ended), (Served::default(), Ok(())));
+    let (served, _) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
+    assert_eq!(served.rebound, [1]);
+    let (served, _) = serve(&mut list, &mut model, Keep::Spares(8), &mut spare);
+    assert_eq!(served.rebound, [2, 3]);
+}
+
+#[test]
+fn a_list_left_full_drops_nothing_and_acknowledges_nothing_after() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    for _ in 0..12 {
+        model.air(100, Air::Addressed);
+    }
+    // N − 1 stored: the tail refuses an addressed frame.
+    assert_eq!(stored(&model).len(), N - 1);
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(16), &mut spare);
+    assert_eq!(ended, Ok(()));
+    assert_eq!(served.rebound, (1..=7).collect::<Vec<_>>());
+    assert_eq!(model.air(100, Air::Addressed).1, Fate::Stored);
+}
+
+#[test]
+fn the_unit_at_last_with_next_zero_is_withheld_until_the_walker_leaves_it() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    // The whole list written, the tail by a group frame: NEXT zero at LAST.
+    for _ in 0..N {
+        model.air(100, Air::Unacknowledged);
+    }
+    assert_eq!(stored(&model).len(), N);
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(16), &mut spare);
+    assert_eq!(ended, Ok(()));
+    // Every unit given: LAST's after the doorbell sent the walker on.
+    assert_eq!(served.rebound, (1..=8).collect::<Vec<_>>());
+    assert!(model.way_on_reaches_every_armed());
+    assert_eq!(model.air(100, Air::Addressed).1, Fate::Stored);
+}
+
+#[test]
+fn last_still_the_tail_waits_without_a_doorbell() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    for _ in 0..N {
+        model.air(100, Air::Unacknowledged);
+    }
+    // No spare for the first unit: nothing is re-armed, so LAST stays the
+    // tail with nothing behind it.
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(0), &mut spare);
+    assert_eq!((served.rebound.len(), ended), (0, Ok(())));
+    assert_eq!(model.rings, 0);
+}
+
+#[test]
+fn a_chain_is_joined_and_its_descriptors_re_armed_in_order() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    let (chain, _) = model.air(600, Air::Addressed);
+    let (single, _) = model.air(100, Air::Addressed);
+    let (served, ended) = serve(&mut list, &mut model, Keep::Copy, &mut spare);
+    assert_eq!(ended, Ok(()));
+    assert_eq!(
+        served.joined,
+        [(chain as u8 as u32, (FLOOR + 600).div_ceil(SIZE))]
+    );
+    assert_eq!(served.copied, [single as u8 as u32]);
+    assert_eq!(model.armed(), N);
+    assert!(model.way_on_reaches_every_armed());
+}
+
+#[test]
+fn the_first_frame_after_a_publication_is_a_chain_from_the_first_descriptor() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    model.air(700, Air::Addressed);
+    let (served, _) = serve(&mut list, &mut model, Keep::Copy, &mut spare);
+    assert_eq!(served.joined.len(), 1);
+    assert_eq!(list.start().get(), (FLOOR + 700).div_ceil(SIZE));
+}
+
+#[test]
+fn a_walk_let_go_mid_way_keeps_the_rest_for_the_next_service() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    for _ in 0..4 {
+        model.air(100, Air::Addressed);
+    }
+    let (served, _) = serve(&mut list, &mut model, Keep::Spares(2), &mut spare);
+    assert_eq!(served.rebound, [1, 2]);
+    let (served, _) = serve(&mut list, &mut model, Keep::Spares(2), &mut spare);
+    assert_eq!(served.rebound, [3, 4]);
+}
+
+#[test]
+fn a_list_written_whole_before_its_first_service_is_given_whole_and_goes_on() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    for _ in 0..N - 1 {
+        model.air(100, Air::Addressed);
+    }
+    model.air(100, Air::Unacknowledged);
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+    assert_eq!((served.rebound.len(), ended), (N, Ok(())));
+    for _ in 0..3 * N {
+        assert_eq!(model.air(100, Air::Addressed).1, Fate::Stored);
+        let (served, _) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
+        assert_eq!(served.rebound.len(), 1);
+        assert!(model.way_on_reaches_every_armed());
+    }
+}
+
+#[test]
+fn a_length_the_walker_must_not_write_stops_the_walk_as_an_anomaly() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    model.air(100, Air::Addressed);
+    model.air(100, Air::Addressed);
+    // A single unit's LENGTH below the floor.
+    model.corrupt_length(1, 10);
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(4), &mut spare);
+    assert_eq!(served.rebound, [1]);
+    assert_eq!(
+        ended,
+        Err(Anomaly::Length {
+            word: (false, Some(10))
+        })
+    );
+}
+
+#[test]
+fn a_doorbell_the_walker_does_not_take_is_an_anomaly_and_what_was_re_armed_stays_linked() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    model.air(100, Air::Addressed);
+    model.doorbell = Doorbell::Stuck;
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(4), &mut spare);
+    assert_eq!(served.rebound, [1]);
+    assert_eq!(ended, Err(Anomaly::DoorbellPending));
+    assert_eq!(list.tail().get(), 0);
+}
+
+#[test]
+fn a_doorbell_that_leaves_next_zero_withholds_last() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    for _ in 0..N {
+        model.air(100, Air::Unacknowledged);
+    }
+    model.doorbell = Doorbell::Inert;
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(16), &mut spare);
+    assert_eq!(ended, Ok(()));
+    assert_eq!(served.rebound, (1..=7).collect::<Vec<_>>());
+    model.doorbell = Doorbell::Taken;
+    let (served, _) = serve(&mut list, &mut model, Keep::Spares(16), &mut spare);
+    assert_eq!(served.rebound, [8]);
+}
+
+#[test]
+fn a_copy_into_a_place_too_short_gives_the_unit_back() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    model.air(100, Air::Addressed);
+    let mut walk = list.walk(&mut model);
+    let Some(Offered::Single(single)) = walk.next_unit() else {
+        panic!("a single unit");
+    };
+    let mut short = [0_u8; 50];
+    let Err((refused, single)) = single.copy(&mut short) else {
+        panic!("refused");
+    };
+    assert_eq!(refused, CopyRefused::Short { needed: 100 });
+    let mut place = [0_u8; 200];
+    assert_eq!(
+        single.copy(&mut place).map_err(|(refused, _)| refused),
+        Ok(100)
+    );
+    assert_eq!(walk.end(), Ok(()));
+}
+
+#[test]
+fn a_rebind_is_blocked_at_next_and_at_last_with_nothing_armed_ahead() {
+    let at = |index| Index::<N>::checked(index).unwrap();
+    let zero = Cursor::<N>::placed(Raw {
+        last: Some(3),
+        next: RawNext::Zero,
+    });
+    assert_eq!(zero.blocks(at(3)), Some(RebindBlocked::NothingArmedAhead));
+    assert_eq!(zero.blocks(at(2)), None);
+    let moving = Cursor::<N>::placed(Raw {
+        last: Some(3),
+        next: RawNext::At(4),
+    });
+    assert_eq!(moving.next, Next::At(at(4)));
+    assert_eq!(moving.blocks(at(4)), Some(RebindBlocked::AtNext));
+    assert_eq!(moving.blocks(at(3)), None);
+}
+
+#[test]
+fn every_interleaving_of_frames_services_and_spares_keeps_the_way_on_whole() {
+    // A deterministic walk over short sequences of the three events.
+    for seed in 0..400_u32 {
+        let mut model = Model::<N>::published();
+        let mut list = ReceiveList::<N>::PUBLISHED;
+        let mut spare = 0;
+        let mut given = Vec::new();
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+        for _ in 0..60 {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            match state % 7 {
+                0 | 1 => {
+                    model.air(100, Air::Addressed);
+                }
+                2 => {
+                    model.air(100, Air::Unacknowledged);
+                }
+                3 => {
+                    model.air(500, Air::Addressed);
+                }
+                4 => {
+                    let (served, ended) = serve(
+                        &mut list,
+                        &mut model,
+                        Keep::Spares((state % 3) as usize),
+                        &mut spare,
+                    );
+                    assert_eq!(ended, Ok(()), "seed {seed}");
+                    given.extend(served.rebound);
+                }
+                _ => {
+                    let (served, ended) = serve(&mut list, &mut model, Keep::Copy, &mut spare);
+                    assert_eq!(ended, Ok(()), "seed {seed}");
+                    given.extend(served.copied);
+                    given.extend(served.joined.iter().map(|(serial, _)| *serial));
+                }
+            }
+            assert!(model.way_on_reaches_every_armed(), "seed {seed}");
+        }
+        let (served, ended) = serve(&mut list, &mut model, Keep::Copy, &mut spare);
+        assert_eq!(ended, Ok(()), "seed {seed}");
+        assert_eq!(model.armed(), N, "seed {seed}: every unit given at the end");
+        let _ = served;
+        let _ = given;
+    }
+}
+
+#[test]
+fn a_unit_discarded_or_given_back_from_its_exchange_keeps_the_list_whole() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    model.air(100, Air::Addressed);
+    let (chain, _) = model.air(600, Air::Addressed);
+    let (single, _) = model.air(100, Air::Addressed);
+    let mut walk = list.walk(&mut model);
+    let Some(Offered::Single(first)) = walk.next_unit() else {
+        panic!("a single unit");
+    };
+    // No spare: the exchange's unit back, then discarded.
+    let Ok(exchange) = first.exchange() else {
+        panic!("exchangeable");
+    };
+    assert!(exchange.back().discard().is_ok());
+    let Some(Offered::Chain(long)) = walk.next_unit() else {
+        panic!("a chain");
+    };
+    assert!(long.discard().is_ok());
+    let Some(Offered::Single(last)) = walk.next_unit() else {
+        panic!("a single unit");
+    };
+    let mut place = [0_u8; 200];
+    assert!(last.copy(&mut place).is_ok());
+    assert_eq!(place[0], single as u8);
+    assert_eq!(walk.end(), Ok(()));
+    assert_eq!(model.armed(), N);
+    assert!(model.way_on_reaches_every_armed());
+    let _ = chain;
+}

@@ -1,0 +1,718 @@
+//! The order of a receive list that ends at a zero link.
+//!
+//! The walker of such a list writes the descriptors it is given by their
+//! links, in ring order, and stops at a link that is zero. This crate decides
+//! everything about that order and nothing about what is done with a frame:
+//! which units the walker completed since the last service, whether a unit is
+//! one descriptor or a chain, when the unit at the walker's `LAST` may be
+//! given, the tail that re-armed descriptors are linked behind, when the
+//! doorbell is rung, and which lengths the walker must not write. It reads and
+//! writes the hardware only through a [`Port`] of the chip HAL's atoms.
+//!
+//! The order's state between services is two positions ([`ReceiveList`]):
+//! the oldest descriptor not consumed, and the tail. A service is a
+//! [`Walk`]: it reads the walker's cursor once, offers the completed units in
+//! order ([`Walk::next_unit`]), and ends by ringing the doorbell for what was
+//! re-armed ([`Walk::end`]). A unit is consumed by an exchange for a spare, a
+//! copy, or a join; a unit let go stays completed, and the walk offers nothing
+//! after it.
+//!
+//! An exchange's limits are a value: the unit answers whether its buffer may
+//! leave ([`SingleUnit::exchange`]), changing nothing, with the proof the
+//! HAL's atom takes, or with the value that names what blocks it.
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation
+    )
+)]
+
+#[cfg(test)]
+extern crate std;
+
+mod index;
+
+pub use index::Index;
+
+#[cfg(test)]
+mod model;
+#[cfg(test)]
+mod tests;
+
+/// What a descriptor's control word says, as the walker left it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Word {
+    /// Not completed: armed, or a chain's continuation (which reads as armed).
+    Armed,
+    /// Completed, with the walker's `LENGTH`.
+    Done {
+        /// The bytes the walker wrote in this descriptor's buffer.
+        length: u16,
+    },
+}
+
+/// Where the walker's `NEXT` points.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Next<const N: usize> {
+    /// `NEXT` zero: the walker stands at `LAST`, its one way on `LAST`'s link.
+    Zero,
+    /// A descriptor of the list.
+    At(Index<N>),
+    /// An address outside the list.
+    Elsewhere,
+}
+
+/// The walker's cursor, read once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Cursor<const N: usize> {
+    /// The last descriptor it completed, `None` outside the list.
+    pub last: Option<Index<N>>,
+    /// Where it goes on.
+    pub next: Next<N>,
+}
+
+/// A rung doorbell, after its named settle.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Rung {
+    /// The walker took it.
+    Accepted,
+    /// Still pending past the settle.
+    Pending,
+}
+
+/// A cursor as the port reads it, before it is placed in a list of `N`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Raw {
+    /// `LAST`'s position, if it is a descriptor of the list.
+    pub last: Option<usize>,
+    /// `NEXT`: zero, a descriptor's position, or an address outside.
+    pub next: RawNext,
+}
+
+/// [`Raw`]'s `NEXT`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RawNext {
+    /// Zero.
+    Zero,
+    /// A descriptor's position.
+    At(usize),
+    /// Another address.
+    Elsewhere,
+}
+
+/// Why a unit's buffer may not leave for a spare, or the unit not be re-armed
+/// in place: the limits of `HW_RX_REBIND_BEFORE_LAST_20261118` and
+/// `HW_RX_REBIND_AT_LAST_20261118`, as this service's cursor shows them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RebindBlocked {
+    /// The unit is the descriptor `NEXT` names.
+    AtNext,
+    /// The unit is at `LAST` with `NEXT` zero: no armed descriptor is ahead of
+    /// the walker, and `LAST`'s link is its one way on.
+    NothingArmedAhead,
+}
+
+/// Why a copy or a join did not happen; the unit is given back unchanged.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CopyRefused {
+    /// The place is shorter than the unit's bytes.
+    Short {
+        /// The unit's bytes.
+        needed: usize,
+    },
+    /// The unit may not be re-armed in place now.
+    Blocked(RebindBlocked),
+}
+
+/// What the walker did that it must not; the walk offers nothing after it.
+/// The order's caller raises the one indication and keeps the observed word
+/// in the diagnostic record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Anomaly<C> {
+    /// A completed descriptor's `LENGTH` the walker must not write: a single
+    /// unit's outside the floor and the buffer, a chain's last one zero or
+    /// past the buffer. Its control word.
+    Length {
+        /// The control word as the walker left it.
+        word: C,
+    },
+    /// The doorbell still pending past its settle: what was re-armed is
+    /// linked, and the walker did not take it.
+    DoorbellPending,
+}
+
+/// A completed unit's place in the list, made only by the order from a
+/// cursor read of the service it belongs to: its descriptors lie from
+/// [`Self::first`] to [`Self::last`], at or before that service's `LAST`, and
+/// none of them is re-armed before the order consumes the unit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Completed<const N: usize> {
+    first: Index<N>,
+    last: Index<N>,
+    count: usize,
+}
+
+impl<const N: usize> Completed<N> {
+    /// Its first descriptor.
+    #[must_use]
+    pub const fn first(&self) -> Index<N> {
+        self.first
+    }
+
+    /// Its last descriptor.
+    #[must_use]
+    pub const fn last(&self) -> Index<N> {
+        self.last
+    }
+
+    /// Its descriptors' count.
+    #[must_use]
+    pub const fn count(&self) -> usize {
+        self.count
+    }
+}
+
+/// A single unit inside the limits of a rebind, made only by
+/// [`SingleUnit::exchange`]: the HAL's rebind atom takes it, so a rebind
+/// outside the limits is not a call that can be written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Exchangeable<const N: usize, F> {
+    unit: Completed<N>,
+    frame: F,
+}
+
+impl<const N: usize, F: Copy> Exchangeable<N, F> {
+    /// The unit's place.
+    #[must_use]
+    pub const fn unit(&self) -> Completed<N> {
+        self.unit
+    }
+
+    /// The unit's frame, as the port made it from the walker's `LENGTH`.
+    #[must_use]
+    pub const fn frame(&self) -> F {
+        self.frame
+    }
+}
+
+/// A completed unit inside the limits of a re-arm in place, made only by the
+/// order after its copy or join: the HAL's re-arm atom takes it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Rearmable<const N: usize> {
+    unit: Completed<N>,
+}
+
+impl<const N: usize> Rearmable<N> {
+    /// The unit's place.
+    #[must_use]
+    pub const fn unit(&self) -> Completed<N> {
+        self.unit
+    }
+}
+
+/// The chip HAL's atoms of a receive list of `N` descriptors.
+///
+/// Every atom does what it says and answers at once, but the doorbell's two,
+/// which wait their named settle. An atom given its proof cannot refuse.
+pub trait Port<const N: usize> {
+    /// A buffer's handle.
+    type Buffer;
+    /// A descriptor's control word, for the diagnostic record.
+    type Control: Copy;
+    /// A single unit's frame: its bytes above the floor, checked.
+    type Single: Copy;
+    /// A chain's last buffer's bytes, checked.
+    type Last: Copy;
+
+    /// The walker's cursor.
+    fn cursor(&mut self) -> Raw;
+    /// The descriptor's control word, as completed or not.
+    fn word(&self, at: Index<N>) -> Word;
+    /// The descriptor's control word, raw.
+    fn control(&self, at: Index<N>) -> Self::Control;
+    /// A single unit's frame from its `LENGTH`, or `None` when the walker
+    /// must not write that length.
+    fn single(&self, length: u16) -> Option<Self::Single>;
+    /// A single unit's frame's bytes.
+    fn single_len(&self, frame: Self::Single) -> usize;
+    /// A chain's last buffer's bytes from its `LENGTH`, or `None` when the
+    /// walker must not write that length.
+    fn chain_last(&self, length: u16) -> Option<Self::Last>;
+    /// A chain's frame's bytes: its `count` descriptors, `last` its last's.
+    fn chain_len(&self, count: usize, last: Self::Last) -> usize;
+    /// The unit's buffer out, `spare` armed in its descriptor with a zero
+    /// link: the unit's buffer, CPU-held, its span the frame.
+    fn rebind(&mut self, unit: &Exchangeable<N, Self::Single>, spare: Self::Buffer)
+    -> Self::Buffer;
+    /// A single unit's frame copied into `into`: the count copied.
+    fn copy_single(&self, unit: &Completed<N>, frame: Self::Single, into: &mut [u8]) -> usize;
+    /// A chain's frame copied into `into`, in order: the count copied.
+    fn copy_chain(&self, unit: &Completed<N>, last: Self::Last, into: &mut [u8]) -> usize;
+    /// The unit's descriptors re-armed with their own buffers; its last link
+    /// zero, the links between them the walker's own path.
+    fn rearm(&mut self, unit: &Rearmable<N>);
+    /// The tail's link set to `first`.
+    fn link(&mut self, tail: Index<N>, first: Index<N>);
+    /// The doorbell rung and waited for within its settle.
+    fn ring(&mut self) -> Rung;
+    /// The doorbell rung, and waited for within its settle until it is taken
+    /// and the walker's `NEXT` left zero.
+    fn ring_until_left(&mut self) -> LeftRaw;
+}
+
+/// [`Port::ring_until_left`]'s answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LeftRaw {
+    /// Taken, and `NEXT` left zero: the cursor read then.
+    Moved(Raw),
+    /// Taken, and `NEXT` stayed zero.
+    Stayed,
+    /// Still pending past the settle.
+    Pending,
+}
+
+impl<const N: usize> Cursor<N> {
+    /// The raw cursor placed in a list of `N`.
+    #[must_use]
+    pub fn placed(raw: Raw) -> Self {
+        Self {
+            last: raw.last.and_then(Index::checked),
+            next: match raw.next {
+                RawNext::Zero => Next::Zero,
+                RawNext::At(at) => Index::checked(at).map_or(Next::Elsewhere, Next::At),
+                RawNext::Elsewhere => Next::Elsewhere,
+            },
+        }
+    }
+
+    /// What blocks a rebind or a re-arm in place at `at`, if anything.
+    fn blocks(&self, at: Index<N>) -> Option<RebindBlocked> {
+        match (self.next, self.last) {
+            (Next::At(next), _) if next == at => Some(RebindBlocked::AtNext),
+            (Next::Zero, Some(last)) if last == at => Some(RebindBlocked::NothingArmedAhead),
+            _ => None,
+        }
+    }
+}
+
+/// The order's state between services: the oldest descriptor not consumed,
+/// and the tail (the descriptor whose link is zero).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReceiveList<const N: usize> {
+    start: Index<N>,
+    tail: Index<N>,
+}
+
+impl<const N: usize> ReceiveList<N> {
+    /// The order of a list as its cold publication leaves it: every
+    /// descriptor armed in ring order, the first one the walker's start
+    /// (`HW_RX_BASE_HEAD_20261122`), the last one's link zero.
+    pub const PUBLISHED: Self = {
+        let (Some(start), Some(tail)) = (Index::checked(0), Index::checked(N.wrapping_sub(1)))
+        else {
+            panic!("a receive list has two descriptors at least")
+        };
+        if N < 2 {
+            panic!("a receive list has two descriptors at least")
+        }
+        Self { start, tail }
+    };
+
+    /// The oldest descriptor not consumed.
+    #[must_use]
+    pub const fn start(&self) -> Index<N> {
+        self.start
+    }
+
+    /// The tail.
+    #[must_use]
+    pub const fn tail(&self) -> Index<N> {
+        self.tail
+    }
+
+    /// A service over `port`: the cursor read once.
+    pub fn walk<'w, P: Port<N>>(&'w mut self, port: &'w mut P) -> Walk<'w, N, P> {
+        let cursor = Cursor::placed(port.cursor());
+        let at_last = if cursor.next == Next::Zero {
+            AtLast::Withheld
+        } else {
+            AtLast::Given
+        };
+        let remaining = self.completed(cursor.last, at_last);
+        Walk {
+            list: self,
+            port,
+            cursor,
+            remaining,
+            yielded: 0,
+            rearmed: 0,
+            rung: 0,
+            at_last,
+            anomaly: None,
+        }
+    }
+
+    /// Descriptors completed from `start` to `LAST` inclusive. `LAST` one
+    /// before `start` is none completed, or the whole list when the walker
+    /// is exhausted (`NEXT` zero): with the tail written no armed descriptor
+    /// is left.
+    fn completed(&self, last: Option<Index<N>>, at_last: AtLast) -> usize {
+        let Some(last) = last else {
+            return 0;
+        };
+        let distance = self.start.distance_to(last).saturating_add(1);
+        match (distance == N, at_last) {
+            (true, AtLast::Given) => 0,
+            _ => distance,
+        }
+    }
+}
+
+/// The unit at the `LAST` read at a service's start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AtLast {
+    /// Given as any other: this service read `NEXT` off zero.
+    Given,
+    /// This service read `NEXT` zero: given only after a cursor read of this
+    /// service showed `NEXT` off zero (`HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`).
+    Withheld,
+}
+
+/// One service of the list: the units the walker completed, in order, up to
+/// the `LAST` read at its start.
+#[must_use = "a walk ends with the doorbell for what it re-armed"]
+pub struct Walk<'w, const N: usize, P: Port<N>> {
+    list: &'w mut ReceiveList<N>,
+    port: &'w mut P,
+    cursor: Cursor<N>,
+    /// Completed descriptors from `start` not yet offered.
+    remaining: usize,
+    /// Descriptors offered since the service began.
+    yielded: usize,
+    /// Descriptors re-armed since the service began.
+    rearmed: usize,
+    /// Descriptors re-armed when the walk last rang the doorbell itself.
+    rung: usize,
+    at_last: AtLast,
+    /// What the walker did that it must not; the walk offers nothing after.
+    anomaly: Option<Anomaly<P::Control>>,
+}
+
+/// A completed unit offered by a walk.
+pub enum Offered<'v, 'w, const N: usize, P: Port<N>> {
+    /// One descriptor.
+    Single(SingleUnit<'v, 'w, N, P>),
+    /// Several, which are joined by a copy.
+    Chain(ChainUnit<'v, 'w, N, P>),
+}
+
+/// A completed unit of one descriptor. Let go, it stays completed in the list
+/// and the walk offers nothing after it.
+pub struct SingleUnit<'v, 'w, const N: usize, P: Port<N>> {
+    walk: &'v mut Walk<'w, N, P>,
+    unit: Completed<N>,
+    frame: P::Single,
+}
+
+/// A single unit that may leave for a spare ([`SingleUnit::exchange`]).
+pub struct Exchange<'v, 'w, const N: usize, P: Port<N>> {
+    walk: &'v mut Walk<'w, N, P>,
+    exchangeable: Exchangeable<N, P::Single>,
+}
+
+/// A completed unit of several descriptors. Let go, it stays completed in the
+/// list and the walk offers nothing after it.
+pub struct ChainUnit<'v, 'w, const N: usize, P: Port<N>> {
+    walk: &'v mut Walk<'w, N, P>,
+    unit: Completed<N>,
+    last: P::Last,
+}
+
+impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
+    /// The next completed unit, or `None`: none is left up to `LAST`, the
+    /// unit at `LAST` waits for the walker to leave it, a unit before was let
+    /// go and stays, or the walk stopped at an [`Anomaly`].
+    pub fn next_unit(&mut self) -> Option<Offered<'_, 'w, N, P>> {
+        if self.anomaly.is_some() || self.yielded != self.rearmed {
+            return None;
+        }
+        let head = self.list.start;
+        let offset = (0..self.remaining)
+            .find(|offset| matches!(self.port.word(head.advance(*offset)), Word::Done { .. }))?;
+        let count = offset.saturating_add(1);
+        let last = head.advance(offset);
+        if self.at_last == AtLast::Withheld && count == self.remaining {
+            // The unit at LAST, NEXT read zero: LAST's link is the walker's
+            // one way on, and re-arming LAST as the tail would erase it. With
+            // LAST still the tail nothing is linked behind it, and the unit
+            // waits; otherwise the doorbell sends the walker on at LAST's
+            // link (`HW_RX_REBIND_AT_LAST_20261118`: an armed descriptor
+            // ahead of the walker).
+            if self.list.tail == last {
+                return None;
+            }
+            self.rung = self.rearmed;
+            match self.port.ring_until_left() {
+                LeftRaw::Moved(raw) => {
+                    self.cursor = Cursor::placed(raw);
+                    self.at_last = AtLast::Given;
+                }
+                LeftRaw::Stayed => return None,
+                LeftRaw::Pending => {
+                    self.anomaly = Some(Anomaly::DoorbellPending);
+                    return None;
+                }
+            }
+        }
+        let Word::Done { length } = self.port.word(last) else {
+            return None;
+        };
+        let unit = Completed {
+            first: head,
+            last,
+            count,
+        };
+        let offered = if count == 1 {
+            match self.port.single(length) {
+                Some(frame) => Offer::Single(frame),
+                None => Offer::Wrong,
+            }
+        } else {
+            match self.port.chain_last(length) {
+                Some(bytes) => Offer::Chain(bytes),
+                None => Offer::Wrong,
+            }
+        };
+        self.yielded = self.yielded.saturating_add(count);
+        self.remaining = self.remaining.saturating_sub(count);
+        match offered {
+            Offer::Single(frame) => Some(Offered::Single(SingleUnit {
+                walk: self,
+                unit,
+                frame,
+            })),
+            Offer::Chain(last) => Some(Offered::Chain(ChainUnit {
+                walk: self,
+                unit,
+                last,
+            })),
+            Offer::Wrong => {
+                self.anomaly = Some(Anomaly::Length {
+                    word: self.port.control(last),
+                });
+                None
+            }
+        }
+    }
+
+    /// The service's end: the doorbell rung if anything was re-armed since
+    /// the walk last rang it, and once more when the walker settled with
+    /// `NEXT` zero and `LAST` short of the tail
+    /// (`HW_RX_EXHAUSTED_TAIL_APPEND_EXIT_20261119`,
+    /// `HW_RX_STALL_UNDER_LOAD_EXIT_20261119`).
+    ///
+    /// # Errors
+    ///
+    /// The walker's [`Anomaly`]: the doorbell not taken, or the length at
+    /// which the walk stopped. What was re-armed is linked and, but for the
+    /// first anomaly, rung.
+    pub fn end(self) -> Result<(), Anomaly<P::Control>> {
+        let rung = if self.rearmed == self.rung {
+            Rung::Accepted
+        } else {
+            match self.port.ring() {
+                Rung::Pending => Rung::Pending,
+                Rung::Accepted => {
+                    let cursor = Cursor::<N>::placed(self.port.cursor());
+                    if cursor.next == Next::Zero && cursor.last != Some(self.list.tail) {
+                        self.port.ring()
+                    } else {
+                        Rung::Accepted
+                    }
+                }
+            }
+        };
+        match (rung, self.anomaly) {
+            (Rung::Pending, _) => Err(Anomaly::DoorbellPending),
+            (Rung::Accepted, Some(anomaly)) => Err(anomaly),
+            (Rung::Accepted, None) => Ok(()),
+        }
+    }
+
+    /// Link the re-armed `unit` behind the tail: the old tail's link names
+    /// its first descriptor, and its last is the tail.
+    fn linked(&mut self, unit: Completed<N>) {
+        self.port.link(self.list.tail, unit.first);
+        self.list.tail = unit.last;
+        self.list.start = unit.last.advance(1);
+        self.rearmed = self.rearmed.saturating_add(unit.count);
+    }
+}
+
+/// What a walk found at a completed descriptor.
+enum Offer<S, L> {
+    Single(S),
+    Chain(L),
+    Wrong,
+}
+
+impl<'v, 'w, const N: usize, P: Port<N>> SingleUnit<'v, 'w, N, P> {
+    /// The frame's bytes above the floor.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.walk.port.single_len(self.frame)
+    }
+
+    /// Whether the frame has no byte above the floor.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether its buffer may leave for a spare: the proof of the rebind, or
+    /// what blocks it with the unit back. Nothing changes while it answers.
+    ///
+    /// # Errors
+    ///
+    /// [`RebindBlocked`] with the unit, unchanged.
+    pub fn exchange(self) -> Result<Exchange<'v, 'w, N, P>, (RebindBlocked, Self)> {
+        match self.walk.cursor.blocks(self.unit.first) {
+            Some(blocked) => Err((blocked, self)),
+            None => Ok(Exchange {
+                walk: self.walk,
+                exchangeable: Exchangeable {
+                    unit: self.unit,
+                    frame: self.frame,
+                },
+            }),
+        }
+    }
+
+    /// Its frame copied into `place`, its buffer re-armed in place and linked
+    /// behind the tail: the bytes copied.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyRefused`] with the unit, unchanged: `place` shorter than the
+    /// frame, or the unit may not be re-armed in place now.
+    pub fn copy(self, place: &mut [u8]) -> Result<usize, (CopyRefused, Self)> {
+        let needed = self.len();
+        if place.len() < needed {
+            return Err((CopyRefused::Short { needed }, self));
+        }
+        if let Some(blocked) = self.walk.cursor.blocks(self.unit.first) {
+            return Err((CopyRefused::Blocked(blocked), self));
+        }
+        let copied = self.walk.port.copy_single(&self.unit, self.frame, place);
+        self.walk.port.rearm(&Rearmable { unit: self.unit });
+        self.walk.linked(self.unit);
+        Ok(copied)
+    }
+
+    /// Its buffer re-armed in place and linked behind the tail, its bytes not
+    /// read: for a caller with no place for it.
+    ///
+    /// # Errors
+    ///
+    /// [`RebindBlocked`] with the unit, unchanged.
+    pub fn discard(self) -> Result<(), (RebindBlocked, Self)> {
+        if let Some(blocked) = self.walk.cursor.blocks(self.unit.first) {
+            return Err((blocked, self));
+        }
+        self.walk.port.rearm(&Rearmable { unit: self.unit });
+        self.walk.linked(self.unit);
+        Ok(())
+    }
+}
+
+impl<'v, 'w, const N: usize, P: Port<N>> Exchange<'v, 'w, N, P> {
+    /// The unit back, unchanged: for a caller that found no spare.
+    #[must_use]
+    pub fn back(self) -> SingleUnit<'v, 'w, N, P> {
+        SingleUnit {
+            walk: self.walk,
+            unit: self.exchangeable.unit,
+            frame: self.exchangeable.frame,
+        }
+    }
+
+    /// The unit's buffer out for `spare`, linked behind the tail: the unit's
+    /// buffer, CPU-held.
+    pub fn rebind(self, spare: P::Buffer) -> P::Buffer {
+        let buffer = self.walk.port.rebind(&self.exchangeable, spare);
+        self.walk.linked(self.exchangeable.unit);
+        buffer
+    }
+}
+
+impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
+    /// Its descriptors' count, its last one's included.
+    #[must_use]
+    pub const fn count(&self) -> usize {
+        self.unit.count
+    }
+
+    /// The frame's bytes: what the walker wrote, less the first buffer's
+    /// header.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.walk.port.chain_len(self.unit.count, self.last)
+    }
+
+    /// Whether the frame has no byte.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The control word of each of its descriptors but the last, in order,
+    /// as the walker left it: an observation for the diagnostic record; the
+    /// order decides nothing by it.
+    pub fn continuations(&self) -> impl Iterator<Item = P::Control> + '_ {
+        (0..self.unit.count.saturating_sub(1))
+            .map(|offset| self.walk.port.control(self.unit.first.advance(offset)))
+    }
+
+    /// Its frame joined into `place` by one copy, its buffers re-armed in
+    /// place and linked behind the tail: the bytes copied.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyRefused`] with the unit, unchanged: `place` shorter than the
+    /// frame, or the unit may not be re-armed in place now.
+    pub fn join(self, place: &mut [u8]) -> Result<usize, (CopyRefused, Self)> {
+        let needed = self.len();
+        if place.len() < needed {
+            return Err((CopyRefused::Short { needed }, self));
+        }
+        if let Some(blocked) = self.walk.cursor.blocks(self.unit.last) {
+            return Err((CopyRefused::Blocked(blocked), self));
+        }
+        let copied = self.walk.port.copy_chain(&self.unit, self.last, place);
+        self.walk.port.rearm(&Rearmable { unit: self.unit });
+        self.walk.linked(self.unit);
+        Ok(copied)
+    }
+
+    /// Its buffers re-armed in place and linked behind the tail, its bytes not
+    /// read: for a caller with no place for it.
+    ///
+    /// # Errors
+    ///
+    /// [`RebindBlocked`] with the unit, unchanged.
+    pub fn discard(self) -> Result<(), (RebindBlocked, Self)> {
+        if let Some(blocked) = self.walk.cursor.blocks(self.unit.last) {
+            return Err((blocked, self));
+        }
+        self.walk.port.rearm(&Rearmable { unit: self.unit });
+        self.walk.linked(self.unit);
+        Ok(())
+    }
+}

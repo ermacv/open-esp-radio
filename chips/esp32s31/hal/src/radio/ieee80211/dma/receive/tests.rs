@@ -19,10 +19,48 @@ use oer_portable_memory::zeroed::ZeroedStatic;
 use oer_portable_settle::SettleCounter;
 use oer_portable_time_virtual::VirtualCounter;
 
+use oer_chips_family_drivers_receive_list::{Anomaly, Offered, SingleUnit, Walk};
+
 use super::{
-    Reload, RingAnomaly, RxDescriptors, RxRing, RxRingParts, RxTable, Unit, Walker, WalkerEnabled,
-    WalkerStart,
+    Atoms, Reload, RxDescriptors, RxRing, RxRingParts, RxTable, Walker, WalkerEnabled, WalkerStart,
 };
+
+/// The walker's anomaly as the ring's order reports it.
+type RingAnomaly = Anomaly<Option<crate::layouts::WifiRxDmaDescriptorControl>>;
+
+/// One service with the old view's shape: `f` walks, then the walk ends.
+fn serve<B, K, R>(
+    ring: &mut RxRing<B, BYTES, RING, ModelWalker>,
+    counter: &K,
+    f: impl FnOnce(&mut Walk<'_, RING, Atoms<'_, B, BYTES, RING, ModelWalker, K>>) -> R,
+) -> Result<R, (RingAnomaly, R)>
+where
+    B: Brand<Window = DmaWindow>,
+    K: SettleCounter + ?Sized,
+{
+    let mut service = ring.service(counter);
+    let mut walk = service.walk();
+    let result = f(&mut walk);
+    match walk.end() {
+        Ok(()) => Ok(result),
+        Err(anomaly) => Err((anomaly, result)),
+    }
+}
+
+/// A single unit's buffer out for `spare`, inside its limits.
+fn lend<B, K>(
+    unit: SingleUnit<'_, '_, RING, Atoms<'_, B, BYTES, RING, ModelWalker, K>>,
+    spare: Handle<B>,
+) -> Handle<B>
+where
+    B: Brand<Window = DmaWindow>,
+    K: SettleCounter + ?Sized,
+{
+    match unit.exchange() {
+        Ok(exchange) => exchange.rebind(spare),
+        Err((blocked, _)) => panic!("{blocked:?}"),
+    }
+}
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor};
 use crate::radio::ieee80211::dma::descriptor::rx_landed_word;
 use crate::radio::ieee80211::dma::space::{HOST_ARENA_BASE, HostDma};
@@ -460,18 +498,16 @@ fn a_single_unit_is_exchanged_for_a_spare_linked_behind_the_tail_and_rung_once()
     bench.cursor(Some(0), Some(1));
     let spare = bench.spares.pop().unwrap();
     let clock = VirtualCounter::new(0, 0);
-    let lent = bench
-        .ring
-        .serve(&clock, |view| match view.next_unit() {
-            Some(Unit::Single(unit)) => {
-                assert_eq!(unit.written(), 114);
-                Some(unit.lend(spare))
-            }
-            _ => None,
-        })
-        .ok()
-        .unwrap()
-        .unwrap();
+    let lent = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
+        Some(Offered::Single(unit)) => {
+            assert_eq!(unit.len() + 64, 114);
+            Some(lend(unit, spare))
+        }
+        _ => None,
+    })
+    .ok()
+    .unwrap()
+    .unwrap();
     let ring = &bench.ring;
     assert_eq!(
         ring.arena.bytes(&lent),
@@ -514,8 +550,8 @@ fn an_exhausted_ring_is_rung_after_one_exchange_and_again_when_next_stayed_zero(
     bench.cursor(Some(RING - 1), None);
     let spare = bench.spares.pop().unwrap();
     let clock = VirtualCounter::new(0, 0);
-    let served = bench.ring.serve(&clock, |view| match view.next_unit() {
-        Some(Unit::Single(unit)) => Some(unit.lend(spare)),
+    let served = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
+        Some(Offered::Single(unit)) => Some(lend(unit, spare)),
         _ => None,
     });
     assert!(served.ok().unwrap().is_some(), "the first unit, of four");
@@ -532,41 +568,41 @@ fn the_view_ends_at_last_and_after_a_dropped_unit() {
     bench.cursor(Some(0), Some(1));
     let spare = bench.spares.pop().unwrap();
     let clock = VirtualCounter::new(0, 0);
-    let beyond = bench
-        .ring
-        .serve(&clock, |view| {
-            let lent = match view.next_unit() {
-                Some(Unit::Single(unit)) => Some(unit.lend(spare)),
-                _ => None,
-            };
-            (lent.is_some(), view.next_unit().is_some())
-        })
-        .ok()
-        .unwrap();
+    let beyond = serve(&mut bench.ring, &clock, |view| {
+        let lent = match view.next_unit() {
+            Some(Offered::Single(unit)) => Some(lend(unit, spare)),
+            _ => None,
+        };
+        (lent.is_some(), view.next_unit().is_some())
+    })
+    .ok()
+    .unwrap();
     assert_eq!(beyond, (true, false), "the unit at LAST, and none after it");
     // Next service: LAST at 1, the walker on 2; descriptor 2 completed too
     // but beyond LAST. The unit at 1 is dropped.
     bench.complete(2, 80, true);
     bench.cursor(Some(1), Some(2));
     let rung = bench.ring.walker.rings;
-    let units = bench
-        .ring
-        .serve(&clock, |view| {
-            let mut units = 0;
-            while let Some(unit) = view.next_unit() {
-                units += 1;
-                drop(unit);
-            }
-            units
-        })
-        .ok()
-        .unwrap();
+    let units = serve(&mut bench.ring, &clock, |view| {
+        let mut units = 0;
+        while let Some(unit) = view.next_unit() {
+            units += 1;
+            drop(unit);
+        }
+        units
+    })
+    .ok()
+    .unwrap();
     assert_eq!(units, 1, "the dropped unit ends the view");
     assert_eq!(
         bench.ring.walker.rings, rung,
         "nothing re-armed, nothing rung"
     );
-    assert_eq!(bench.ring.start.get(), 1, "the dropped unit stays first");
+    assert_eq!(
+        bench.ring.list.start().get(),
+        1,
+        "the dropped unit stays first"
+    );
 }
 
 brand!(chain);
@@ -590,26 +626,23 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
     let expected: Vec<u8> = [first, second, third].concat();
     let table: &'static RxDescriptors<RING> = bench.ring.table.descriptors;
     let clock = VirtualCounter::new(0, 0);
-    let copied = bench
-        .ring
-        .serve(&clock, |view| match view.next_unit() {
-            Some(Unit::Chain(chain)) => Some(chain.copy_in_place(|frame| {
-                // A completed continuation's word reads as an armed one
-                // (its length is the capacity, `RX_DONE` clear): the
-                // terminal descriptor's shows the copy precedes the re-arm.
-                assert!(
-                    table.ring[2].word0().rx_done(),
-                    "not re-armed during the copy"
-                );
-                let mut out = vec![0; frame.len()];
-                assert_eq!(frame.copy_to(&mut out), frame.len());
-                out
-            })),
-            _ => None,
-        })
-        .ok()
-        .unwrap()
-        .unwrap();
+    let copied = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
+        Some(Offered::Chain(chain)) => {
+            // A completed continuation's word reads as an armed one
+            // (its length is the capacity, `RX_DONE` clear): the
+            // terminal descriptor's shows the unit is completed when
+            // offered.
+            assert!(table.ring[2].word0().rx_done(), "completed when offered");
+            let mut out = vec![0; chain.len()];
+            let length = chain.len();
+            assert_eq!(chain.join(&mut out).ok(), Some(length));
+            Some(out)
+        }
+        _ => None,
+    })
+    .ok()
+    .unwrap()
+    .unwrap();
     assert_eq!(copied, expected, "the frame's bytes, in order");
     assert_eq!(copied.len(), (SIZE - 64) + SIZE + 40);
     for index in 0..3 {
@@ -648,8 +681,8 @@ fn lend_first<B: Brand<Window = DmaWindow> + 'static>(
     clock: &impl SettleCounter,
 ) -> Result<Option<Handle<B>>, (RingAnomaly, Option<Handle<B>>)> {
     let spare = bench.spares.pop().unwrap();
-    bench.ring.serve(clock, |view| match view.next_unit() {
-        Some(Unit::Single(unit)) => Some(unit.lend(spare)),
+    serve(&mut bench.ring, clock, |view| match view.next_unit() {
+        Some(Offered::Single(unit)) => Some(lend(unit, spare)),
         _ => None,
     })
 }
@@ -668,7 +701,7 @@ fn a_length_past_the_buffer_or_below_the_floor_stops_the_view_as_an_anomaly() {
         let clock = VirtualCounter::new(0, 0);
         let served = lend_first(&mut bench, &clock);
         assert!(
-            matches!(served, Err((RingAnomaly::Length { word: seen }, None)) if seen == word),
+            matches!(served, Err((RingAnomaly::Length { word: Some(seen) }, None)) if seen == word),
             "{case}: the anomaly, no unit"
         );
         assert_eq!(bench.ring.walker.rings, 0, "{case}: nothing re-armed");
@@ -677,7 +710,7 @@ fn a_length_past_the_buffer_or_below_the_floor_stops_the_view_as_an_anomaly() {
             word,
             "{case}: the descriptor as the walker left it"
         );
-        assert_eq!(bench.ring.start.get(), 0, "{case}");
+        assert_eq!(bench.ring.list.start().get(), 0, "{case}");
     }
 }
 
@@ -689,8 +722,13 @@ fn a_chain_s_continuation_length_field_is_not_read() {
     bench.complete(1, 40, true);
     bench.cursor(Some(1), Some(2));
     let clock = VirtualCounter::new(0, 0);
-    let served = bench.ring.serve(&clock, |view| match view.next_unit() {
-        Some(Unit::Chain(chain)) => Some(chain.copy_in_place(|frame| frame.len())),
+    let served = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
+        Some(Offered::Chain(chain)) => {
+            let length = chain.len();
+            let mut out = vec![0; length];
+            assert!(chain.join(&mut out).is_ok());
+            Some(length)
+        }
         _ => None,
     });
     assert!(
@@ -698,7 +736,7 @@ fn a_chain_s_continuation_length_field_is_not_read() {
         "the continuation's bytes are SIZE whatever its field holds"
     );
     assert_eq!(bench.ring.walker.rings, 1);
-    assert_eq!(bench.ring.start.get(), 2);
+    assert_eq!(bench.ring.list.start().get(), 2);
 }
 
 brand!(stuck);
@@ -735,15 +773,13 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
     bench.cursor(Some(0), Some(1));
     let spare = bench.spares.pop().unwrap();
     let clock = VirtualCounter::new(0, 0);
-    let lent = bench
-        .ring
-        .serve(&clock, |view| match view.next_unit() {
-            Some(Unit::Single(unit)) => Some(unit.lend(spare)),
-            _ => None,
-        })
-        .ok()
-        .flatten()
-        .unwrap();
+    let lent = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
+        Some(Offered::Single(unit)) => Some(lend(unit, spare)),
+        _ => None,
+    })
+    .ok()
+    .flatten()
+    .unwrap();
     let edge = bench.ring.stop_walker(enabled);
     assert!(!bench.ring.walker.enabled, "the walker's edge");
     let crate::radio::ieee80211::dma::receive::WalkerEdge { .. } = edge;
@@ -777,7 +813,7 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
         [7, 1, 2, 3].map(|buffer| ARENA_BASE + (buffer * SIZE) as u32),
         "the second publication arms the buffers the release gave back"
     );
-    assert_eq!(again.start.get(), 0, "a cold start from the head");
+    assert_eq!(again.list.start().get(), 0, "a cold start from the head");
     assert!(!again.walker.enabled, "the walker is started apart");
 }
 
@@ -829,20 +865,19 @@ fn a_chain_shows_its_continuations_words_as_the_walker_left_them() {
     let first = bench.ring.table.descriptors.ring[0].word0();
     let middle = bench.ring.table.descriptors.ring[1].word0();
     let clock = VirtualCounter::new(0, 0);
-    let seen = bench
-        .ring
-        .serve(&clock, |view| match view.next_unit() {
-            Some(Unit::Chain(chain)) => {
-                let words: Vec<_> = chain.continuation_words().collect();
-                let count = chain.count();
-                let _ = chain.copy_in_place(|frame| frame.len());
-                Some((words, count))
-            }
-            _ => None,
-        })
-        .ok()
-        .flatten()
-        .unwrap();
+    let seen = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
+        Some(Offered::Chain(chain)) => {
+            let words: Vec<_> = chain.continuations().flatten().collect();
+            let count = chain.count();
+            let mut out = vec![0; chain.len()];
+            assert!(chain.join(&mut out).is_ok());
+            Some((words, count))
+        }
+        _ => None,
+    })
+    .ok()
+    .flatten()
+    .unwrap();
     assert_eq!(seen, (vec![first, middle], 3));
 }
 
@@ -865,8 +900,8 @@ fn serve_copying_or_anomaly<B: Brand<Window = DmaWindow> + 'static>(
     take: Option<usize>,
 ) -> Result<usize, (RingAnomaly, usize)> {
     let clock = VirtualCounter::new(0, 5);
-    let from = bench.ring.start.get();
-    let served = bench.ring.serve(&clock, |view| {
+    let from = bench.ring.list.start().get();
+    let served = serve(&mut bench.ring, &clock, |view| {
         let mut given = 0;
         while let Some(unit) = view.next_unit() {
             if take == Some(given) {
@@ -875,18 +910,18 @@ fn serve_copying_or_anomaly<B: Brand<Window = DmaWindow> + 'static>(
             }
             let mut copy = [0_u8; 4 * SIZE];
             match unit {
-                Unit::Single(single) => {
-                    single.copy_in_place(|frame| frame.copy_to(&mut copy));
+                Offered::Single(single) => {
+                    assert!(single.copy(&mut copy).is_ok());
                 }
-                Unit::Chain(chain) => {
-                    chain.copy_in_place(|frame| frame.copy_to(&mut copy));
+                Offered::Chain(chain) => {
+                    assert!(chain.join(&mut copy).is_ok());
                 }
             }
             given += 1;
         }
         given
     });
-    let to = bench.ring.start.get();
+    let to = bench.ring.list.start().get();
     let given = match served {
         Ok(given) | Err((_, given)) => given,
     };

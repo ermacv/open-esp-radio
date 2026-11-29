@@ -38,6 +38,7 @@ oer-chips-esp32s31-pac = { path = "../pac" }
 oer-chips-family-radio-coex = { path = "../../family/radio/coex" }
 oer-chips-family-radio-modem-clock = { path = "../../family/radio/modem-clock" }
 oer-protocols-radio-coex = { path = "../../../protocols/radio/coex" }
+oer-chips-family-drivers-receive-list = { path = "../../family/drivers/receive-list" }
 oer-chips-family-drivers-usb-serial-jtag = { path = "../../family/drivers/usb-serial-jtag" }
 # The HAL implements the family platform contracts and selects its chip.
 oer-chips-family-platform-port = { path = "../../family/platform/port", features = ["esp32s31"] }

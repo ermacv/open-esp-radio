@@ -1,0 +1,15 @@
+[package]
+name = "oer-chips-family-drivers-receive-list"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "The order of a receive list that ends at a zero link: what the walker completed, the tail, the doorbell and the limits of an exchange, over a port of the chip HAL's atoms"
+readme = "README.md"
+
+[dependencies]
+
+[lints]
+workspace = true
