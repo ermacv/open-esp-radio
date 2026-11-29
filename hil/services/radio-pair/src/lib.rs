@@ -621,8 +621,10 @@ pub enum To {
     /// receiver the host named ([`Target`]), which acknowledges each.
     Receiver { length: u16 },
     /// Broadcast Probe Requests of [`PROBE_SSID`]: management frames no
-    /// station acknowledges, and which no access point answers.
-    ProbeRequest,
+    /// station acknowledges, and which no access point answers; `length`
+    /// octets (without their FCS), the body filled out with Vendor
+    /// Specific elements past the shortest, up to [`SINGLE_LENGTHS`]'s end.
+    ProbeRequest { length: u16 },
 }
 
 /// The SSID of [`To::ProbeRequest`]: fixed, no access point's, never the

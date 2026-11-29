@@ -395,7 +395,11 @@ impl<const N: usize> ReceiveList<N> {
     /// bytes: one chain over every descriptor but the tail holds it,
     /// `(N − 1) × G::BYTES_ABOVE_FLOOR ≥ LONGEST`, checked at
     /// monomorphization. It sizes the ring for what the image admits and
-    /// proves nothing about the air: a peer may send a longer frame.
+    /// proves nothing about the air: a peer may send a longer frame. One
+    /// longer than what is armed ahead of it is not stored
+    /// (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`); one that spans the whole
+    /// list is offered and its consumption publishes the list anew
+    /// ([`WholeList`]).
     ///
     /// ```
     /// # use oer_chips_family_drivers_receive_list::*;
