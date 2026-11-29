@@ -267,6 +267,10 @@ fn every_request_fits_the_images_payload_bound() {
         encoded_length(&WarmReset {
             kind: WarmResetKind::Watchdog,
         }),
+        encoded_length(&ConsoleCycle {
+            means: ConsoleMeans::Pad,
+        }),
+        encoded_length(&ConsoleRecord),
         encoded_length(&Burst {
             to: To::Receiver { length: u16::MAX },
             frames: u16::MAX,
@@ -286,8 +290,9 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // and their four answers: the two snapshots share their page.
     assert_eq!(shared.len(), 9);
     // Each side's own: the sender four endpoints and four answers, the
-    // receiver eight and seven (the hand-over's, the take-down's and the
-    // warm reset's among them; the power words answer with the page).
+    // receiver ten and nine (the hand-over's, the take-down's, the warm
+    // reset's and the console's two among them; the power words answer
+    // with the page).
     assert_eq!(sender.len(), 9 + 8);
-    assert_eq!(receiver.len(), 9 + 15);
+    assert_eq!(receiver.len(), 9 + 19);
 }

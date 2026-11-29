@@ -70,6 +70,10 @@ oer_protocols_hil_protocol::messages! {
     topic TakenDown = "radio-pair/taken-down";
     endpoint WarmReset = "radio-pair/warm-reset" => Resetting;
     topic Resetting = "radio-pair/resetting";
+    endpoint ConsoleCycle = "radio-pair/console-cycle" => ConsoleCycling;
+    topic ConsoleCycling = "radio-pair/console-cycling";
+    endpoint ConsoleRecord = "radio-pair/console-record" => ConsoleRecorded;
+    topic ConsoleRecorded = "radio-pair/console-recorded";
 }
 
 /// A page of the power and clock words the receiver kept at `which`.
@@ -907,6 +911,50 @@ pub enum Resetting {
     Refused(Refusal),
 }
 
+/// Close the 160 MHz reference's gate under the console and open it again,
+/// with the radio down, after `means` (`tasks/479`). The answer comes
+/// first; the console is cut after it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ConsoleCycle {
+    pub means: ConsoleMeans,
+}
+
+/// What is done around the gate's cycle.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ConsoleMeans {
+    /// Nothing: the gate closed and opened alone.
+    Nothing,
+    /// The USB Serial/JTAG pad disabled before the gate closes and enabled
+    /// after it opens (`USB_SERIAL_JTAG.CONF0.USB_PAD_ENABLE`), as the
+    /// vendor's sleep path does.
+    Pad,
+}
+
+/// The answer to [`ConsoleCycle`]: the cycle comes after it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ConsoleCycling {
+    Cycling,
+    Refused(Refusal),
+}
+
+/// What the probe kept of its last console cycle.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ConsoleRecord;
+
+/// The answer to [`ConsoleRecord`]: the means run and the cycles between
+/// its steps (the pad off, the gate closed, the gate open, the pad on).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ConsoleRecorded {
+    Recorded {
+        means: ConsoleMeans,
+        pad_off_to_gate_closed: u32,
+        gate_closed_to_open: u32,
+        gate_open_to_pad_on: u32,
+    },
+    /// No cycle since the boot.
+    None,
+}
+
 oer_protocols_hil_agent::service! {
     /// The sender's requests: the radio's and its own. The cold snapshot is
     /// the radio's owner's own reading, answered at once; the rest are the
@@ -940,6 +988,8 @@ oer_protocols_hil_agent::service! {
         PowerWords(PowerWords) => command power_words,
         TakeDown(TakeDown) => command take_down,
         WarmReset(WarmReset) => command warm_reset,
+        ConsoleCycle(ConsoleCycle) => command console_cycle,
+        ConsoleRecord(ConsoleRecord) => command console_record,
     }
 }
 

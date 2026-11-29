@@ -9675,14 +9675,14 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "clippy::disallowed_methods",
-        1,
-        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
+        2,
+        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest / the probe cycles the console's 160 MHz gate and pad behind their owners to learn what brings the console back",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "unsafe_code",
-        1,
-        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
+        2,
+        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest / the probe cycles the console's 160 MHz gate and pad behind their owners to learn what brings the console back",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/main.rs",

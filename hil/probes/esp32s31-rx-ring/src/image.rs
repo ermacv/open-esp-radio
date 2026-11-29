@@ -676,6 +676,20 @@ pub(crate) enum Answer {
     HandedOver(service::HandedOver),
     TakenDown(service::TakenDown),
     Resetting(service::Resetting),
+    ConsoleCycling(service::ConsoleCycling),
+    ConsoleRecorded(service::ConsoleRecorded),
+}
+
+impl From<service::ConsoleCycling> for Answer {
+    fn from(answer: service::ConsoleCycling) -> Self {
+        Self::ConsoleCycling(answer)
+    }
+}
+
+impl From<service::ConsoleRecorded> for Answer {
+    fn from(answer: service::ConsoleRecorded) -> Self {
+        Self::ConsoleRecorded(answer)
+    }
 }
 
 impl From<service::Resetting> for Answer {
@@ -780,6 +794,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::HandedOver(answer) => frame.write(answer),
             Self::TakenDown(answer) => frame.write(answer),
             Self::Resetting(answer) => frame.write(answer),
+            Self::ConsoleCycling(answer) => frame.write(answer),
+            Self::ConsoleRecorded(answer) => frame.write(answer),
         }
     }
 }
@@ -1232,6 +1248,10 @@ fn refuse(identity: Reply<'_>, request: ReceiverCommand, refusal: Refusal) {
         ReceiverCommand::HandOver(_) => answer(identity, service::HandedOver::Refused(refusal)),
         ReceiverCommand::TakeDown(_) => answer(identity, service::TakenDown::Refused(refusal)),
         ReceiverCommand::WarmReset(_) => answer(identity, service::Resetting::Refused(refusal)),
+        ReceiverCommand::ConsoleCycle(_) => {
+            answer(identity, service::ConsoleCycling::Refused(refusal));
+        }
+        ReceiverCommand::ConsoleRecord(_) => answer(identity, service::ConsoleRecorded::None),
         ReceiverCommand::PowerWords(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
@@ -1434,10 +1454,20 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         identity,
         reset,
     } = session;
+    // The last console cycle (`tasks/479`), kept for the host's question on
+    // the reopened console.
+    let mut console = service::ConsoleRecorded::None;
     let bring = loop {
         let (request, id) = inbox.next().await;
         match request {
             ReceiverCommand::BringUp(_) => break id,
+            ReceiverCommand::ConsoleCycle(request) => {
+                answer(id, service::ConsoleCycling::Cycling);
+                // The answer leaves the console before it is cut.
+                wait_micros(20_000).await;
+                console = console_cycle(request.means, cycles).await;
+            }
+            ReceiverCommand::ConsoleRecord(_) => answer(id, console),
             ReceiverCommand::PowerWords(request) => match (taken_down, request.which) {
                 (Some(words), service::PowerPoint::TakenDown) => {
                     answer(id, pair::page(words, request.page));
@@ -2080,7 +2110,9 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::HandOver(_)
                     | ReceiverCommand::PowerWords(_)
                     | ReceiverCommand::TakeDown(_)
-                    | ReceiverCommand::WarmReset(_) => {}
+                    | ReceiverCommand::WarmReset(_)
+                    | ReceiverCommand::ConsoleCycle(_)
+                    | ReceiverCommand::ConsoleRecord(_) => {}
                 }
             }
         }
@@ -2178,6 +2210,84 @@ fn warm_reset(kind: service::WarmResetKind) -> ! {
             core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         },
     }
+}
+
+/// How long the pad stays off around the gate's cycle, so that the host
+/// sees the device leave; and how long the gate stays closed.
+const PAD_OFF_MICROS: u64 = 100_000;
+const GATE_CLOSED_MICROS: u64 = 1_000;
+
+/// Close the 160 MHz reference's gate under the console and open it again,
+/// the radio down, after `means` (`tasks/479`): for `Pad`, the USB
+/// Serial/JTAG pad off before the gate closes and on after it opens, as the
+/// vendor's sleep path does. The cycles between the steps.
+async fn console_cycle(
+    means: service::ConsoleMeans,
+    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+) -> service::ConsoleRecorded {
+    let (mut gate, mut pads) = console_words();
+    let pad = matches!(means, service::ConsoleMeans::Pad);
+    let began = cycles.sample();
+    if pad {
+        pads.modify_conf0(|w| {
+            w.set_usb_pad_enable(false);
+        });
+        wait_micros(PAD_OFF_MICROS).await;
+    }
+    let closed = cycles.sample();
+    gate.modify_ref_160m_ctrl0(|w| {
+        w.set_reg_ref_160m_clk_en(false);
+    });
+    wait_micros(GATE_CLOSED_MICROS).await;
+    gate.modify_ref_160m_ctrl0(|w| {
+        w.set_reg_ref_160m_clk_en(true);
+    });
+    let opened = cycles.sample();
+    if pad {
+        wait_micros(PAD_OFF_MICROS).await;
+        pads.modify_conf0(|w| {
+            w.set_usb_pad_enable(true);
+        });
+    }
+    let ended = cycles.sample();
+    service::ConsoleRecorded::Recorded {
+        means,
+        pad_off_to_gate_closed: closed.wrapping_sub(began),
+        gate_closed_to_open: opened.wrapping_sub(closed),
+        gate_open_to_pad_on: ended.wrapping_sub(opened),
+    }
+}
+
+/// The 160 MHz reference's gate word and the USB Serial/JTAG pads' word,
+/// taken by the probe for the console's cycle: a probe's means, outside
+/// every owner's contract.
+fn console_words() -> (
+    oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstPll160,
+    oer_chips_esp32s31_pac::usb_serial_jtag::UsbSerialJtagPads,
+) {
+    #[allow(
+        unsafe_code,
+        reason = "the probe cycles the console's 160 MHz gate and pad behind their owners to learn what brings the console back"
+    )]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the probe cycles the console's 160 MHz gate and pad behind their owners to learn what brings the console back"
+    )]
+    // SAFETY: the gate's word is the radio domain's platform clocks' and
+    // the pads' word the console's. The probe writes them with the radio
+    // down (no hold of the gate), on this one task, while the console has
+    // nothing in flight: its answer left 20 ms before. The blocks are
+    // volatile accesses at fixed addresses with no reference to memory.
+    let (gate, pads) = unsafe {
+        oer_portable_mmio::assume_owned::<(
+            oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstPll160Claim,
+            oer_chips_esp32s31_pac::usb_serial_jtag::UsbSerialJtagPadsClaim,
+        )>()
+    };
+    (
+        oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstPll160::new(gate),
+        oer_chips_esp32s31_pac::usb_serial_jtag::UsbSerialJtagPads::new(pads),
+    )
 }
 
 /// The receiver's ring, while the bring-up's radio runs.
