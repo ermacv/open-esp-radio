@@ -119,6 +119,7 @@ members = [
     "chips/esp32s31/radio/phy",
     "chips/family/radio/coex",
     "chips/family/drivers/efuse",
+    "chips/family/drivers/receive-list",
     "chips/family/drivers/usb-serial-jtag",
     "chips/family/drivers/system-timer",
     "chips/family/drivers/watchdog",
@@ -282,6 +283,7 @@ default-members = [
     "chips/esp32s31/radio/phy",
     "chips/family/radio/coex",
     "chips/family/drivers/efuse",
+    "chips/family/drivers/receive-list",
     "chips/family/drivers/usb-serial-jtag",
     "chips/family/drivers/system-timer",
     "chips/family/drivers/watchdog",
@@ -324,6 +326,7 @@ publish = false
 # The firmware packages' shared dependencies.
 static_cell = "2.1.1"
 oer-chips-family-platform-layout = { path = "chips/family/platform/layout" }
+oer-chips-family-drivers-receive-list = { path = "chips/family/drivers/receive-list" }
 oer-chips-family-drivers-usb-serial-jtag = { path = "chips/family/drivers/usb-serial-jtag" }
 oer-chips-esp32s31-platform-layout = { path = "chips/esp32s31/platform/layout" }
 # The HIL agent images' shared dependencies.

@@ -34,7 +34,7 @@ use oer_chips_esp32s31_hal::{
     radio::ieee80211::{
         client::{WifiClocked, WifiClocksOn},
         dma::{
-            receive::{RingAnomaly, RxDescriptors, RxRing, RxRingParts, RxTable, Unit},
+            receive::{RxDescriptors, RxRing, RxRingParts, RxTable},
             space::ChipDma,
         },
         init::MacColdStartConfig,
@@ -49,6 +49,7 @@ use oer_chips_esp32s31_radio_phy::{
     CalibrationThreshold, PhyCalibrationIdentity, PhyTargetObserver, RomShortDelay,
     phy_get_rf_cal_version,
 };
+use oer_chips_family_drivers_receive_list::{Anomaly, Offered};
 use oer_chips_family_platform_executor::{Executor, InterruptExecutor};
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
 use oer_portable_clock::{Clock, Timer};
@@ -532,94 +533,116 @@ async fn window(
         let arena = *arena;
         let station = *station;
         let sender = *sender;
-        let served = ring.serve(&cycles, |view| {
-            let tally = |seen: Seen, counts: &mut Counts| match seen {
-                Seen::Foreign => counts.foreign = counts.foreign.saturating_add(1),
-                Seen::Pattern { written } => {
-                    counts.patterns = counts.patterns.saturating_add(1);
-                    counts.pattern_written = u32::try_from(written).unwrap_or(u32::MAX);
-                }
-                Seen::Sender { bytes, length, .. } => {
-                    counts.sender = counts.sender.saturating_add(1);
-                    counts.mismatched = counts.mismatched.saturating_add(u32::from(!bytes));
-                    counts.lengths = counts.lengths.saturating_add(u32::from(!length));
-                }
-            };
-            while let Some(unit) = view.next_unit() {
-                match unit {
-                    Unit::Single(single) => {
-                        counts.singles = counts.singles.saturating_add(1);
-                        let written = single.written().saturating_sub(FLOOR);
-                        match spares.pop() {
+        let tally = |seen: Seen, counts: &mut Counts| match seen {
+            Seen::Foreign => counts.foreign = counts.foreign.saturating_add(1),
+            Seen::Pattern { written } => {
+                counts.patterns = counts.patterns.saturating_add(1);
+                counts.pattern_written = u32::try_from(written).unwrap_or(u32::MAX);
+            }
+            Seen::Sender { bytes, length, .. } => {
+                counts.sender = counts.sender.saturating_add(1);
+                counts.mismatched = counts.mismatched.saturating_add(u32::from(!bytes));
+                counts.lengths = counts.lengths.saturating_add(u32::from(!length));
+            }
+        };
+        let mut serving = ring.service(&cycles);
+        let mut walk = serving.walk();
+        while let Some(unit) = walk.next_unit() {
+            match unit {
+                Offered::Single(single) => {
+                    counts.singles = counts.singles.saturating_add(1);
+                    let written = single.len();
+                    // The exchange is decided before a spare leaves its queue.
+                    let single = match single.exchange() {
+                        Ok(exchange) => match spares.pop() {
                             Some(spare) => {
-                                let handle = single.lend(spare);
+                                let handle = exchange.rebind(spare);
                                 let seen = check(arena.bytes(&handle), written, station, sender);
                                 tally(seen, &mut counts);
                                 // Its spare's place: every buffer goes back.
                                 let _ = spares.push(handle);
+                                continue;
                             }
-                            None => {
-                                let mut copy = [0_u8; COPY];
-                                let length = single.copy_in_place(|frame| frame.copy_to(&mut copy));
-                                let seen = check(
-                                    copy.get(..length).unwrap_or(&[]),
-                                    written,
-                                    station,
-                                    sender,
-                                );
-                                tally(seen, &mut counts);
+                            None => exchange.back(),
+                        },
+                        Err((_blocked, single)) => single,
+                    };
+                    let mut copy = [0_u8; COPY];
+                    match single.copy(&mut copy) {
+                        Ok(length) => {
+                            let seen =
+                                check(copy.get(..length).unwrap_or(&[]), written, station, sender);
+                            tally(seen, &mut counts);
+                        }
+                        // Longer than the copy's place: no frame of the sender.
+                        Err((_refused, single)) => {
+                            counts.foreign = counts.foreign.saturating_add(1);
+                            if single.discard().is_err() {
+                                break;
                             }
                         }
                     }
-                    Unit::Chain(chain) => {
-                        counts.chains = counts.chains.saturating_add(1);
-                        let count = chain.count() as u32;
-                        if let Some(record) = chains.as_deref_mut() {
-                            for (position, word) in chain.continuation_words().enumerate() {
+                }
+                Offered::Chain(chain) => {
+                    counts.chains = counts.chains.saturating_add(1);
+                    let count = chain.count() as u32;
+                    if let Some(record) = chains.as_deref_mut() {
+                        for (position, word) in chain.continuations().enumerate() {
+                            if let Some(word) = word {
                                 record.words.add(usize::from(position != 0), word.bits());
                             }
                         }
-                        let mut copy = [0_u8; COPY];
-                        let (copied, written) =
-                            chain.copy_in_place(|frame| (frame.copy_to(&mut copy), frame.len()));
-                        let seen =
-                            check(copy.get(..copied).unwrap_or(&[]), written, station, sender);
-                        if let (
-                            Seen::Sender {
-                                case,
-                                bytes,
-                                length,
-                            },
-                            Some(record),
-                        ) = (&seen, chains.as_deref_mut())
-                            && let Some(at) = CASES.iter().position(|each| each == case)
-                            && let Some(per) = record.cases.get_mut(at)
-                        {
-                            per.chains = per.chains.saturating_add(1);
-                            per.least = if per.chains == 1 {
-                                count
-                            } else {
-                                per.least.min(count)
-                            };
-                            per.most = per.most.max(count);
-                            let descriptors = expected_descriptors(*case) as u32;
-                            per.mismatched = per.mismatched.saturating_add(u32::from(
-                                !bytes || !length || count != descriptors,
-                            ));
-                        }
-                        tally(seen, &mut counts);
                     }
+                    let written = chain.len();
+                    let mut copy = [0_u8; COPY];
+                    let copied = match chain.join(&mut copy) {
+                        Ok(copied) => copied,
+                        // Longer than the copy's place: no frame of the sender.
+                        Err((_refused, chain)) => {
+                            counts.foreign = counts.foreign.saturating_add(1);
+                            if chain.discard().is_err() {
+                                break;
+                            }
+                            continue;
+                        }
+                    };
+                    let seen = check(copy.get(..copied).unwrap_or(&[]), written, station, sender);
+                    if let (
+                        Seen::Sender {
+                            case,
+                            bytes,
+                            length,
+                        },
+                        Some(record),
+                    ) = (&seen, chains.as_deref_mut())
+                        && let Some(at) = CASES.iter().position(|each| each == case)
+                        && let Some(per) = record.cases.get_mut(at)
+                    {
+                        per.chains = per.chains.saturating_add(1);
+                        per.least = if per.chains == 1 {
+                            count
+                        } else {
+                            per.least.min(count)
+                        };
+                        per.most = per.most.max(count);
+                        let descriptors = expected_descriptors(*case) as u32;
+                        per.mismatched = per
+                            .mismatched
+                            .saturating_add(u32::from(!bytes || !length || count != descriptors));
+                    }
+                    tally(seen, &mut counts);
                 }
             }
-        });
-        if let Err((anomaly, ())) = served {
-            match anomaly {
-                RingAnomaly::Length { .. } => {
-                    counts.length_anomalies = counts.length_anomalies.saturating_add(1);
-                }
-                RingAnomaly::DoorbellPending => {
-                    counts.doorbell_anomalies = counts.doorbell_anomalies.saturating_add(1);
-                }
+        }
+        // The walk's end is the order's, taken here: the walker's anomaly is
+        // counted for the probe's record.
+        match walk.end() {
+            Ok(()) => {}
+            Err(Anomaly::Length { .. }) => {
+                counts.length_anomalies = counts.length_anomalies.saturating_add(1);
+            }
+            Err(Anomaly::DoorbellPending) => {
+                counts.doorbell_anomalies = counts.doorbell_anomalies.saturating_add(1);
             }
         }
         wait_micros(200).await;

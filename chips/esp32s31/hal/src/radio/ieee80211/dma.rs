@@ -8,7 +8,6 @@ pub mod descriptor;
 #[cfg(test)]
 mod descriptor_publish_tests;
 pub mod receive;
-pub mod ring_index;
 pub mod space;
 pub mod tx_ampdu_storage;
 pub mod tx_storage;

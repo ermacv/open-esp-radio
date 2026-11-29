@@ -18,43 +18,15 @@
 //! at its start after a publication; after a service and after it ran out
 //! it continues at `LAST.next` (`HW_RX_BASE_HEAD_20261122`).
 //!
-//! [`RxRing::serve`] gives its caller (the keeper) a view of the units the
-//! walker completed, in the ring's order up to `LAST` inclusive, read once
-//! at its start. Each unit is consumed by one of [`Single::lend`] (its
-//! buffer out, a spare armed in its descriptor: `HW_RX_REBIND_BEFORE_LAST_20261118`,
-//! `HW_RX_REBIND_AT_LAST_20261118`) or `copy_in_place` (its frame copied
-//! out through a [`Frame`] reader, the same buffers re-armed:
-//! `HW_RX_CHAIN_LAPS_20261117`), or dropped: it stays completed in the ring
-//! and the view yields nothing after it, so the ring's order is the order of
-//! its re-arming. Each re-armed descriptor is linked behind the accepted
-//! tail as it is armed; after the view, `serve` rings the reload doorbell if
-//! anything was re-armed, and once more when the walker settled with NEXT
-//! zero and LAST short of the new tail
-//! (`HW_RX_EXHAUSTED_TAIL_APPEND_EXIT_20261119`,
-//! `HW_RX_STALL_UNDER_LOAD_EXIT_20261119`). The caller never names a
-//! descriptor.
-//!
-//! The walker writes the tail too, the descriptor whose link is zero, with
-//! frames nobody acknowledges (`HW_RX_UNACKNOWLEDGED_TAIL_WRITTEN_20261127`;
-//! an addressed frame is not written there,
-//! `HW_RX_ADDRESSED_TAIL_REFUSED_20261127`). It then stands at LAST, the
-//! tail, with NEXT zero: LAST's link is its one way on, and re-arming LAST
-//! as the new tail would erase it (`HW_RX_WHOLE_SERVICE_STANDS_20261127`).
-//! LAST's unit is given only after a cursor read of this service showed NEXT
-//! off zero. A service that reads NEXT zero gives the units before LAST's
-//! first; reaching LAST's unit, with LAST still the tail (nothing linked
-//! behind it) the unit waits, and otherwise the view rings the doorbell,
-//! reads the cursor inside its settle and gives the unit once NEXT has left
-//! zero (`HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`). A unit not given stays
-//! for the next service, with no anomaly: the ring's `start` names it, and
-//! nothing else is kept between services.
-//!
-//! A unit's slots and descriptors are looked up once, where the view finds
-//! it, and carried by reference: nothing after that looks anything up. A
-//! length the walker must not write (a single unit's outside the floor and
-//! the buffer, a chain's last one empty or past the buffer) and a doorbell the walker does not accept are the
-//! hardware's anomalies ([`RingAnomaly`]): the view stops at the first, and
-//! `serve` returns it to the keeper, which raises the one indication.
+//! The ring's order (which units the walker completed, the tail, `LAST`
+//! withheld, the doorbell, the lengths the walker must not write) is
+//! `oer-chips-family-drivers-receive-list`'s: the ring holds its state
+//! ([`ReceiveList`]) and lends it with its atoms, which implement the order's
+//! [`Port`], for one service ([`RxRing::service`]). An atom decides nothing:
+//! each does the write it names, and the exchange and the re-arm take the
+//! order's proof of their limits (`Exchangeable`, `Rearmable`), made from a
+//! cursor read of the service (`HW_RX_REBIND_BEFORE_LAST_20261118`,
+//! `HW_RX_REBIND_AT_LAST_20261118`, `HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`).
 
 use core::mem::{MaybeUninit, replace};
 
@@ -63,9 +35,13 @@ use oer_portable_memory::arena::{Arena, Brand, Handle, Lent, Quiet, Released, Sp
 use oer_portable_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
 use oer_portable_time::Duration;
 
+use oer_chips_family_drivers_receive_list::{
+    Completed, Exchangeable, Index, LeftRaw, Port, Raw, RawNext, Rearmable, ReceiveList, Rung,
+    Walk, Word,
+};
+
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
 use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, cursor_ring_index, rx_armed_word};
-use crate::radio::ieee80211::dma::ring_index::RingIndex;
 use crate::radio::ieee80211::dma::space::DmaSpace;
 use crate::radio::ieee80211::init::MacStopReset;
 use crate::radio::ieee80211::mac::MacCoreOpen;
@@ -207,20 +183,6 @@ pub enum Reload {
     Accepted,
 }
 
-/// What the walker did that it must not: the keeper raises the one
-/// indication, the stop takes the ring down; the observed word goes to the
-/// backend's diagnostic record.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RingAnomaly {
-    /// A completed descriptor's `LENGTH` the walker must not write: a
-    /// single unit's outside `[FLOOR, SIZE]`, a chain's last one zero or
-    /// past `SIZE`. The unit is neither lent nor copied; its control word.
-    Length { word: WifiRxDmaDescriptorControl },
-    /// The doorbell still pending past [`RELOAD_SETTLE`]: what was re-armed
-    /// is linked, the walker did not take it.
-    DoorbellPending,
-}
-
 /// Why a table was not placed: it has no DMA address in the space.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Unplaced;
@@ -329,12 +291,6 @@ pub struct WalkerEdge {
     pub(crate) _private: (),
 }
 
-/// The accepted tail: the descriptor whose link is zero.
-struct Tail<const N: usize> {
-    index: RingIndex<N>,
-    descriptor: &'static RxDescriptor,
-}
-
 /// The receive ring: its descriptors and their addresses, the buffers lent
 /// in them, the arena they come from and the walker's registers.
 pub struct RxRing<B, const BYTES: usize, const N: usize, W>
@@ -345,9 +301,8 @@ where
     arena: Arena<B, BYTES>,
     slots: [Lent<B>; N],
     walker: W,
-    /// The oldest descriptor not yet consumed, in the ring's order.
-    start: RingIndex<N>,
-    tail: Tail<N>,
+    /// The ring's order: the oldest descriptor not consumed and the tail.
+    list: ReceiveList<N>,
 }
 
 impl<B, const BYTES: usize, const N: usize, W> RxRing<B, BYTES, N, W>
@@ -362,13 +317,7 @@ where
         None => panic!("a receive buffer's size fits a descriptor's size field"),
     };
 
-    /// The ring's first and last positions; a ring has two descriptors at
-    /// least and its floor is the unit's header.
-    const HEAD: RingIndex<N> = match RingIndex::checked(0) {
-        Some(head) if N >= 2 => head,
-        _ => panic!("a receive ring has two descriptors at least"),
-    };
-    const LAST: RingIndex<N> = Self::HEAD.previous();
+    /// The ring's floor is the unit's header.
     const HEADER: () = if B::FLOOR
         != crate::layouts::WifiRxControlPrefix::SIZE + crate::layouts::WifiRxControlTail::SIZE
     {
@@ -396,8 +345,6 @@ where
             ring,
         } = parts;
         let descriptors = table.descriptors;
-        // The accepted tail is the ring's last descriptor (`N >= 2`).
-        let last = &descriptors.ring[Self::LAST.get()];
         walker.initialize_prefix();
         walker.configure_window();
         let mut descriptor = descriptors.ring.iter();
@@ -421,11 +368,7 @@ where
                 arena,
                 slots,
                 walker,
-                start: Self::HEAD,
-                tail: Tail {
-                    index: Self::LAST,
-                    descriptor: last,
-                },
+                list: ReceiveList::PUBLISHED,
             },
         );
         (ring, WalkerStart { _private: () })
@@ -500,7 +443,13 @@ where
     pub fn standing(&mut self) -> Standing {
         let base = self.table.base;
         let (last, next) = self.walker.cursor();
-        let tail = self.tail.descriptor.word0();
+        let tail = self.list.tail();
+        let tail_done = self
+            .table
+            .descriptors
+            .ring
+            .get(tail.get())
+            .is_some_and(|descriptor| descriptor.word0().rx_done());
         let again = self.walker.cursor();
         Standing {
             last: cursor_ring_index(last, base, N),
@@ -511,8 +460,8 @@ where
                     None => NextAt::Elsewhere,
                 },
             },
-            tail: self.tail.index.get(),
-            tail_done: tail.rx_done(),
+            tail: tail.get(),
+            tail_done,
             unchanged: again == (last, next),
         }
     }
@@ -529,177 +478,72 @@ where
             .map(RxDescriptor::word0)
     }
 
-    /// Serve the completed units: `f` gets the view, in the ring's order up
-    /// to `LAST` as read at the start; after it, the doorbell is rung if
-    /// anything was re-armed since the view last rang it, and once more when
-    /// the walker settled with NEXT zero and LAST short of the tail, each
-    /// wait bounded by [`RELOAD_SETTLE`] on `counter`. LAST's unit is given
-    /// only after a cursor read of this service showed NEXT off zero (the
-    /// module's documentation); the caller sees one view.
-    ///
-    /// # Errors
-    ///
-    /// A [`RingAnomaly`] with `f`'s result: the doorbell not accepted, or the
-    /// length at which the view stopped. What was re-armed is linked and, but
-    /// for the first anomaly, rung.
-    pub fn serve<K: SettleCounter + ?Sized, R>(
-        &mut self,
-        counter: &K,
-        f: impl FnOnce(&mut Completed<'_, B, BYTES, N, W, K>) -> R,
-    ) -> Result<R, (RingAnomaly, R)> {
-        let (last, next) = self.walker.cursor();
-        let last = cursor_ring_index(last, self.table.base, N);
-        let remaining = self.completed(last, next == 0);
-        let at_last = if next == 0 {
-            AtLast::Withheld
-        } else {
-            AtLast::Given
-        };
-        let mut view = Completed {
-            ring: self,
-            counter,
-            remaining,
-            yielded: 0,
-            rearmed: 0,
-            rung: 0,
-            last: at_last,
-            anomaly: None,
-        };
-        let result = f(&mut view);
-        let (rearmed, rung, anomaly) = (view.rearmed, view.rung, view.anomaly);
-        let rung = if rearmed == rung {
-            Ok(())
-        } else {
-            self.ring_doorbell(Settle::new(RELOAD_SETTLE, counter))
-        };
-        match (rung, anomaly) {
-            (Err(Unsettled), _) => Err((RingAnomaly::DoorbellPending, result)),
-            (Ok(()), Some(anomaly)) => Err((anomaly, result)),
-            (Ok(()), None) => Ok(result),
+    /// One service of the ring: its order and its atoms, lent together
+    /// ([`Service::walk`]); the doorbell's settles count on `counter`.
+    pub fn service<'r, K: SettleCounter + ?Sized>(
+        &'r mut self,
+        counter: &'r K,
+    ) -> Service<'r, B, BYTES, N, W, K> {
+        let RxRing {
+            table,
+            arena,
+            slots,
+            walker,
+            list,
+        } = self;
+        Service {
+            list,
+            atoms: Atoms {
+                descriptors: &table.descriptors.ring,
+                links: &table.links,
+                base: table.base,
+                arena: *arena,
+                slots,
+                walker,
+                counter,
+            },
         }
-    }
-
-    /// Descriptors completed from `start` up to `LAST` inclusive. `LAST`
-    /// one before `start` is none completed, or the whole ring when the
-    /// walker is exhausted (NEXT zero): with the tail written no armed
-    /// descriptor is left.
-    fn completed(&self, last: Option<usize>, exhausted: bool) -> usize {
-        let Some(last) = last.and_then(RingIndex::<N>::checked) else {
-            return 0;
-        };
-        let distance = self.start.distance_to(last) + 1;
-        match (distance == N, exhausted) {
-            (true, false) => 0,
-            _ => distance,
-        }
-    }
-
-    /// Ring the doorbell, wait for its acceptance, and ring once more when
-    /// the walker settled with NEXT zero and LAST short of the tail.
-    fn ring_doorbell<K: SettleCounter + ?Sized>(
-        &mut self,
-        within: Settle<'_, K>,
-    ) -> Result<(), Unsettled> {
-        let tail = self.tail.index.get();
-        let base = self.table.base;
-        let walker = &mut self.walker;
-        walker.fence();
-        walker.ring();
-        walker.fence();
-        settle(within, || {
-            (walker.reload() == Reload::Accepted).then_some(())
-        })?;
-        let (last, next) = walker.cursor();
-        if next == 0 && cursor_ring_index(last, base, N) != Some(tail) {
-            walker.fence();
-            walker.ring();
-            walker.fence();
-            settle(within, || {
-                (walker.reload() == Reload::Accepted).then_some(())
-            })?;
-        }
-        Ok(())
     }
 }
 
-/// The completed units of one service ([`RxRing::serve`]), in the ring's
-/// order up to the `LAST` read at its start.
-pub struct Completed<'r, B, const BYTES: usize, const N: usize, W, K: ?Sized>
+/// A service of the ring: its order's state and its atoms.
+pub struct Service<'r, B, const BYTES: usize, const N: usize, W, K: ?Sized>
 where
     B: Brand<Window = DmaWindow>,
 {
-    ring: &'r mut RxRing<B, BYTES, N, W>,
-    /// The doorbell's settle counter.
+    list: &'r mut ReceiveList<N>,
+    atoms: Atoms<'r, B, BYTES, N, W, K>,
+}
+
+impl<'r, B, const BYTES: usize, const N: usize, W, K> Service<'r, B, BYTES, N, W, K>
+where
+    B: Brand<Window = DmaWindow>,
+    W: Walker,
+    K: SettleCounter + ?Sized,
+{
+    /// The order's walk over the atoms: the cursor read once.
+    pub fn walk(&mut self) -> Walk<'_, N, Atoms<'r, B, BYTES, N, W, K>> {
+        self.list.walk(&mut self.atoms)
+    }
+}
+
+/// The ring's atoms, lent to its order for one service.
+pub struct Atoms<'r, B, const BYTES: usize, const N: usize, W, K: ?Sized>
+where
+    B: Brand<Window = DmaWindow>,
+{
+    descriptors: &'static [RxDescriptor; N],
+    links: &'r [DmaRef<WifiRxDmaDescriptor>; N],
+    base: u32,
+    arena: Arena<B, BYTES>,
+    slots: &'r mut [Lent<B>; N],
+    walker: &'r mut W,
     counter: &'r K,
-    /// Completed descriptors from the ring's `start` not yet yielded.
-    remaining: usize,
-    /// Descriptors yielded since the service began.
-    yielded: usize,
-    /// Descriptors re-armed since the service began.
-    rearmed: usize,
-    /// Descriptors re-armed when the view last rang the doorbell itself.
-    rung: usize,
-    /// Whether the unit at `LAST` waits for the walker to leave it.
-    last: AtLast,
-    /// The anomaly the view stopped at.
-    anomaly: Option<RingAnomaly>,
-}
-
-/// The unit at the `LAST` read at a service's start.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum AtLast {
-    /// Given as any other: this service read NEXT off zero.
-    Given,
-    /// This service read NEXT zero: the unit is given only after a cursor
-    /// read of this service showed NEXT off zero.
-    Withheld,
-}
-
-/// One completed unit: one descriptor, or a chain of several, which is only
-/// copied.
-pub enum Unit<'v, B, const BYTES: usize, const N: usize, W>
-where
-    B: Brand<Window = DmaWindow>,
-{
-    Single(Single<'v, B, BYTES, N, W>),
-    Chain(Chain<'v, B, BYTES, N, W>),
-}
-
-/// What re-arming links: the walker's fence, the tail, the ring's start and
-/// the service's count.
-struct Linker<'v, const N: usize, W> {
-    walker: &'v mut W,
-    start: &'v mut RingIndex<N>,
-    tail: &'v mut Tail<N>,
-    rearmed: &'v mut usize,
-}
-
-impl<const N: usize, W: Walker> Linker<'_, N, W> {
-    /// Link the re-armed run of `count` from `first` to `last` behind the
-    /// accepted tail: the old tail's link names `first`, and `last` is the
-    /// tail.
-    fn link(
-        self,
-        first: DmaRef<WifiRxDmaDescriptor>,
-        last: RingIndex<N>,
-        descriptor: &'static RxDescriptor,
-        count: usize,
-    ) {
-        self.walker.fence();
-        self.tail.descriptor.publish_next(Some(first));
-        self.walker.fence();
-        *self.tail = Tail {
-            index: last,
-            descriptor,
-        };
-        *self.start = last.advance(1);
-        *self.rearmed += count;
-    }
 }
 
 /// The bytes a chain's last buffer holds: below the floor only, or past it
 /// too.
-enum LastBytes<B: Brand> {
+pub enum LastBytes<B: Brand> {
     /// `n <= FLOOR` bytes, all below the floor; the empty span above it.
     Floor(usize, Span<B>),
     /// The floor's bytes and the span above it.
@@ -714,313 +558,205 @@ impl<B: Brand> Clone for LastBytes<B> {
 
 impl<B: Brand> Copy for LastBytes<B> {}
 
-impl<'r, B, const BYTES: usize, const N: usize, W, K> Completed<'r, B, BYTES, N, W, K>
+impl<B, const BYTES: usize, const N: usize, W, K> Atoms<'_, B, BYTES, N, W, K>
 where
     B: Brand<Window = DmaWindow>,
     W: Walker,
     K: SettleCounter + ?Sized,
 {
-    /// The next completed unit, or `None`: none is left up to `LAST`, the
-    /// next one is not complete at `LAST`, a unit before it was dropped and
-    /// stays in the ring (what follows it waits for it), or the view stopped
-    /// at a [`RingAnomaly`].
-    pub fn next_unit(&mut self) -> Option<Unit<'_, B, BYTES, N, W>> {
-        let Completed {
-            ring,
-            counter,
-            remaining,
-            yielded,
-            rearmed,
-            rung,
-            last: at_last,
-            anomaly,
-        } = self;
-        if anomaly.is_some() || *yielded != *rearmed {
-            return None;
-        }
-        let RxRing {
-            table: RxTable {
-                descriptors, links, ..
-            },
-            arena,
-            slots,
-            walker,
-            start,
-            tail,
-            ..
-        } = &mut **ring;
-        let head = *start;
-        let descriptors: &'static [RxDescriptor; N] = &descriptors.ring;
-        // The run from `head`, wrapping once: `a` from `head` to the ring's
-        // end, `b` from its start. A continuation's `LENGTH` is not read: its
-        // bytes are `SIZE` (`HW_RX_CHAIN_LAPS_20261117`), and no record names
-        // what the walker leaves in that field.
-        // A `RingIndex<N>` is below `N`, so `split_at_checked` at it never
-        // fails; the language cannot see that, and its `None` is not a case.
-        let (descriptors_b, descriptors_a) = descriptors.split_at_checked(head.get())?;
-        let count = descriptors_a
-            .iter()
-            .chain(descriptors_b)
-            .take(*remaining)
-            .position(|descriptor| descriptor.word0().rx_done())?
-            + 1;
-        let a = descriptors_a.len().min(count);
-        let (run_a, _) = descriptors_a.split_at_checked(a)?;
-        let (run_b, _) = descriptors_b.split_at_checked(count - a)?;
-        let (_, links_a) = links.split_at_checked(head.get())?;
-        let (slots_b, slots_a) = slots.split_at_mut_checked(head.get())?;
-        let (slots_a, _) = slots_a.split_at_mut_checked(a)?;
-        let (slots_b, _) = slots_b.split_at_mut_checked(count - a)?;
-        if *at_last == AtLast::Withheld && count == *remaining {
-            // The unit at LAST, NEXT read zero: LAST's link is the walker's
-            // one way on, and re-arming LAST as the tail would erase it.
-            // LAST's unit is given only after a cursor read of this service
-            // showed NEXT off zero (`HW_RX_REBIND_AT_LAST_20261118`: an armed
-            // descriptor ahead of the walker). With LAST still the tail
-            // nothing is linked behind it, and the unit waits; otherwise the
-            // doorbell sends the walker on at LAST's link, and the cursor is
-            // read within its settle.
-            if tail.index == head.advance(count - 1) {
-                return None;
-            }
-            walker.fence();
-            walker.ring();
-            walker.fence();
-            *rung = *rearmed;
-            let left = settle(Settle::new(RELOAD_SETTLE, *counter), || {
-                (walker.reload() == Reload::Accepted && walker.cursor().1 != 0).then_some(())
-            });
-            match left {
-                Ok(()) => *at_last = AtLast::Given,
-                Err(Unsettled) => {
-                    if walker.reload() == Reload::Pending {
-                        *anomaly = Some(RingAnomaly::DoorbellPending);
-                    }
-                    return None;
-                }
-            }
-        }
-        let last_descriptor = run_b.last().or(run_a.last())?;
-        let head_link = *links_a.first()?;
-        let last = head.advance(count - 1);
-        let mut stop = |word: WifiRxDmaDescriptorControl| {
-            *anomaly = Some(RingAnomaly::Length { word });
-            None
-        };
-        let word = last_descriptor.word0();
-        let length = usize::from(word.length());
-        let linker = Linker {
-            walker,
-            start,
-            tail,
-            rearmed,
-        };
-        let unit = if count == 1 {
-            let [slot] = slots_a else {
-                return None;
-            };
-            let Some(span) = length
-                .checked_sub(B::FLOOR)
-                .and_then(|bytes| Span::new(B::FLOOR, bytes))
-            else {
-                return stop(word);
-            };
-            Unit::Single(Single {
-                slot,
-                descriptor: last_descriptor,
-                link: head_link,
-                index: head,
-                span,
-                arena: *arena,
-                linker,
-            })
-        } else {
-            let last_bytes = match (length, Span::new(B::FLOOR, 0)) {
-                (0, _) | (_, None) => return stop(word),
-                (length, Some(empty)) if length <= B::FLOOR => LastBytes::Floor(length, empty),
-                (length, Some(_)) => match Span::new(B::FLOOR, length - B::FLOOR) {
-                    Some(span) => LastBytes::Beyond(span),
-                    None => return stop(word),
-                },
-            };
-            Unit::Chain(Chain {
-                slots: (slots_a, slots_b),
-                descriptors: (run_a, run_b),
-                head_link,
-                last,
-                last_descriptor,
-                count,
-                last_bytes,
-                arena: *arena,
-                linker,
-            })
-        };
-        *yielded += count;
-        *remaining -= count;
-        Some(unit)
+    /// The unit's run: its slots from `first` to the ring's end, then from
+    /// its start; `None` is not a case (an `Index<N>` is below `N` and a
+    /// unit's count is at most `N`), the language cannot see that.
+    fn run(&self, unit: &Completed<N>) -> Option<(&[Lent<B>], &[Lent<B>])> {
+        let (b, a) = self.slots.split_at_checked(unit.first().get())?;
+        let in_a = a.len().min(unit.count());
+        let (run_a, _) = a.split_at_checked(in_a)?;
+        let (run_b, _) = b.split_at_checked(unit.count().saturating_sub(in_a))?;
+        Some((run_a, run_b))
+    }
+
+    fn doorbell(&mut self) -> Result<(), Unsettled> {
+        let walker = &mut *self.walker;
+        walker.fence();
+        walker.ring();
+        walker.fence();
+        settle(Settle::new(RELOAD_SETTLE, self.counter), || {
+            (walker.reload() == Reload::Accepted).then_some(())
+        })
     }
 }
 
-/// A completed unit of one descriptor.
-pub struct Single<'v, B, const BYTES: usize, const N: usize, W>
-where
-    B: Brand<Window = DmaWindow>,
-{
-    slot: &'v mut Lent<B>,
-    descriptor: &'static RxDescriptor,
-    link: DmaRef<WifiRxDmaDescriptor>,
-    index: RingIndex<N>,
-    /// The frame: from the floor to the walker's `LENGTH`, checked.
-    span: Span<B>,
-    arena: Arena<B, BYTES>,
-    linker: Linker<'v, N, W>,
-}
-
-/// A completed unit of `count` descriptors, in the ring's order.
-pub struct Chain<'v, B, const BYTES: usize, const N: usize, W>
-where
-    B: Brand<Window = DmaWindow>,
-{
-    slots: (&'v mut [Lent<B>], &'v mut [Lent<B>]),
-    descriptors: (&'static [RxDescriptor], &'static [RxDescriptor]),
-    head_link: DmaRef<WifiRxDmaDescriptor>,
-    last: RingIndex<N>,
-    last_descriptor: &'static RxDescriptor,
-    count: usize,
-    last_bytes: LastBytes<B>,
-    arena: Arena<B, BYTES>,
-    linker: Linker<'v, N, W>,
-}
-
-impl<B, const BYTES: usize, const N: usize, W> Single<'_, B, BYTES, N, W>
+impl<B, const BYTES: usize, const N: usize, W, K> Port<N> for Atoms<'_, B, BYTES, N, W, K>
 where
     B: Brand<Window = DmaWindow>,
     W: Walker,
+    K: SettleCounter + ?Sized,
 {
-    /// The bytes the walker wrote in the unit's buffer, its header included:
-    /// what the keeper decides by.
-    pub fn written(&self) -> usize {
-        B::FLOOR + self.span.len()
+    type Buffer = Handle<B>;
+    type Control = Option<WifiRxDmaDescriptorControl>;
+    type Single = Span<B>;
+    type Last = LastBytes<B>;
+
+    fn cursor(&mut self) -> Raw {
+        let (last, next) = self.walker.cursor();
+        Raw {
+            last: cursor_ring_index(last, self.base, N),
+            next: match next {
+                0 => RawNext::Zero,
+                next => {
+                    cursor_ring_index(next, self.base, N).map_or(RawNext::Elsewhere, RawNext::At)
+                }
+            },
+        }
     }
 
-    /// The unit's buffer out, `spare` armed in its descriptor and linked
-    /// behind the tail: the exchange of the rebind records. The handle's span
-    /// is the frame; its holder reads the header from the floor
-    /// ([`Arena::floor`]).
-    pub fn lend(self, spare: Handle<B>) -> Handle<B> {
-        let Single {
-            slot,
-            descriptor,
-            link,
-            index,
-            span,
-            arena,
-            linker,
-        } = self;
-        let (spare, buffer) = arena.lend(spare);
-        let unit = replace(slot, spare);
+    fn word(&self, at: Index<N>) -> Word {
+        match self.descriptors.get(at.get()).map(RxDescriptor::word0) {
+            Some(word) if word.rx_done() => Word::Done {
+                length: word.length(),
+            },
+            _ => Word::Armed,
+        }
+    }
+
+    fn control(&self, at: Index<N>) -> Self::Control {
+        self.descriptors.get(at.get()).map(RxDescriptor::word0)
+    }
+
+    fn single(&self, length: u16) -> Option<Span<B>> {
+        usize::from(length)
+            .checked_sub(B::FLOOR)
+            .and_then(|bytes| Span::new(B::FLOOR, bytes))
+    }
+
+    fn single_len(&self, frame: Span<B>) -> usize {
+        frame.len()
+    }
+
+    fn chain_last(&self, length: u16) -> Option<LastBytes<B>> {
+        let length = usize::from(length);
+        let empty = Span::new(B::FLOOR, 0)?;
+        match length {
+            0 => None,
+            length if length <= B::FLOOR => Some(LastBytes::Floor(length, empty)),
+            length => Span::new(B::FLOOR, length.saturating_sub(B::FLOOR)).map(LastBytes::Beyond),
+        }
+    }
+
+    fn chain_len(&self, count: usize, last: LastBytes<B>) -> usize {
+        let middle = count.saturating_sub(2).saturating_mul(B::SIZE);
+        let last = match last {
+            LastBytes::Floor(bytes, _) => bytes,
+            LastBytes::Beyond(span) => B::FLOOR.saturating_add(span.len()),
+        };
+        Span::<B>::FULL
+            .len()
+            .saturating_add(middle)
+            .saturating_add(last)
+    }
+
+    fn rebind(&mut self, unit: Exchangeable<N, Span<B>>, spare: Handle<B>) -> Handle<B> {
+        let at = unit.unit().first().get();
+        let (Some(slot), Some(descriptor)) = (self.slots.get_mut(at), self.descriptors.get(at))
+        else {
+            // Not a case: an `Index<N>` is below `N`. Nothing exchanged.
+            return spare;
+        };
+        let (spare, buffer) = self.arena.lend(spare);
+        let lent = replace(slot, spare);
         descriptor.publish_owned(RxRing::<B, BYTES, N, W>::ARMED, buffer, None);
-        linker.link(link, index, descriptor, 1);
         #[allow(
             unsafe_code,
             reason = "the receive ring's release proof: a completed unit"
         )]
-        // SAFETY: the descriptor lies at or before the `LAST` the walker
-        // reported at this service's start (`serve`), so the walker completed
-        // it and moved on, and its descriptor now holds the spare: the walker
-        // does not write this buffer again (`HW_RX_REBIND_BEFORE_LAST_20261118`,
-        // `HW_RX_REBIND_AT_LAST_20261118`). The latter's condition holds: a
-        // rebind at LAST has an armed descriptor ahead of the walker, because
-        // LAST's unit is given only after a cursor read of this service
-        // showed NEXT off zero (`Completed::next_unit`,
-        // `HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`).
-        // The span begins at the floor: the header's late bytes 48 to 52 lie
-        // under no span (`HW_RX_HEADER_LATE_WRITE_20261118`).
-        let released = unsafe { Released::assume(unit, span) };
-        arena.reclaim(released)
+        // SAFETY: `unit` is made only by the order's exchange
+        // (`oer-chips-family-drivers-receive-list`), from a cursor read of this
+        // service: the descriptor lies at or before the `LAST` the walker
+        // reported then, and is neither the descriptor `NEXT` names nor `LAST`
+        // with `NEXT` zero. So the walker completed it and moved on, and its
+        // descriptor now holds the spare: the walker does not write this
+        // buffer again (`HW_RX_REBIND_BEFORE_LAST_20261118`,
+        // `HW_RX_REBIND_AT_LAST_20261118`). The span begins at the floor: the
+        // header's late bytes 48 to 52 lie under no span
+        // (`HW_RX_HEADER_LATE_WRITE_20261118`).
+        let released = unsafe { Released::assume(lent, unit.frame()) };
+        self.arena.reclaim(released)
     }
 
-    /// The unit's frame copied out by `f` through its reader; the same buffer
-    /// re-armed and linked behind the tail after `f` returns.
-    pub fn copy_in_place<R>(self, f: impl FnOnce(&Frame<'_, B, BYTES>) -> R) -> R {
-        let Single {
-            slot,
-            descriptor,
-            link,
-            index,
-            span,
-            arena,
-            linker,
-        } = self;
-        let frame = Frame {
-            arena: &arena,
-            lents: (core::slice::from_ref(&*slot), &[]),
-            first: span,
+    fn copy_single(&self, unit: &Completed<N>, frame: Span<B>, into: &mut [u8]) -> usize {
+        let Some((lents, _)) = self.run(unit) else {
+            return 0;
+        };
+        Frame {
+            arena: &self.arena,
+            lents: (lents, &[]),
+            first: frame,
             last: None,
             count: 1,
-        };
-        let result = f(&frame);
-        descriptor.publish_next(None);
-        descriptor.publish_word0(RxRing::<B, BYTES, N, W>::ARMED);
-        linker.link(link, index, descriptor, 1);
-        result
-    }
-}
-
-impl<B, const BYTES: usize, const N: usize, W> Chain<'_, B, BYTES, N, W>
-where
-    B: Brand<Window = DmaWindow>,
-    W: Walker,
-{
-    /// The chain's descriptors, its last one's included.
-    pub fn count(&self) -> usize {
-        self.count
-    }
-
-    /// The control word of each of the chain's descriptors but its last, in
-    /// the chain's order, as the walker left it: an observation for the
-    /// record of what a continuation's `LENGTH` holds
-    /// (`HW_RX_CHAIN_CONTINUATION_WORD_20261120`); the view decides nothing
-    /// by it.
-    pub fn continuation_words(&self) -> impl Iterator<Item = WifiRxDmaDescriptorControl> + '_ {
-        self.descriptors
-            .0
-            .iter()
-            .chain(self.descriptors.1)
-            .take(self.count.saturating_sub(1))
-            .map(RxDescriptor::word0)
-    }
-
-    /// The chain's frame copied out by `f` through its reader; its buffers
-    /// re-armed in place, in order, and linked behind the tail after `f`
-    /// returns. Its descriptors' links to each other are the walker's own
-    /// path and stay; the last one's becomes zero.
-    pub fn copy_in_place<R>(self, f: impl FnOnce(&Frame<'_, B, BYTES>) -> R) -> R {
-        let Chain {
-            slots,
-            descriptors,
-            head_link,
-            last,
-            last_descriptor,
-            count,
-            last_bytes,
-            arena,
-            linker,
-        } = self;
-        let frame = Frame {
-            arena: &arena,
-            lents: (&*slots.0, &*slots.1),
-            first: Span::FULL,
-            last: Some(last_bytes),
-            count,
-        };
-        let result = f(&frame);
-        last_descriptor.publish_next(None);
-        for descriptor in descriptors.0.iter().chain(descriptors.1) {
-            descriptor.publish_word0(RxRing::<B, BYTES, N, W>::ARMED);
         }
-        linker.link(head_link, last, last_descriptor, count);
-        result
+        .copy_to(into)
+    }
+
+    fn copy_chain(&self, unit: &Completed<N>, last: LastBytes<B>, into: &mut [u8]) -> usize {
+        let Some(lents) = self.run(unit) else {
+            return 0;
+        };
+        Frame {
+            arena: &self.arena,
+            lents,
+            first: Span::FULL,
+            last: Some(last),
+            count: unit.count(),
+        }
+        .copy_to(into)
+    }
+
+    fn rearm(&mut self, unit: Rearmable<N>) {
+        let unit = unit.unit();
+        // The run's links to each other are the walker's own path and stay;
+        // the last one's becomes zero.
+        if let Some(last) = self.descriptors.get(unit.last().get()) {
+            last.publish_next(None);
+        }
+        for offset in 0..unit.count() {
+            if let Some(descriptor) = self.descriptors.get(unit.first().advance(offset).get()) {
+                descriptor.publish_word0(RxRing::<B, BYTES, N, W>::ARMED);
+            }
+        }
+    }
+
+    fn link(&mut self, tail: Index<N>, first: Index<N>) {
+        let (Some(tail), Some(first)) = (
+            self.descriptors.get(tail.get()),
+            self.links.get(first.get()),
+        ) else {
+            return;
+        };
+        self.walker.fence();
+        tail.publish_next(Some(*first));
+        self.walker.fence();
+    }
+
+    fn ring(&mut self) -> Rung {
+        match self.doorbell() {
+            Ok(()) => Rung::Accepted,
+            Err(Unsettled) => Rung::Pending,
+        }
+    }
+
+    fn ring_until_left(&mut self) -> LeftRaw {
+        let walker = &mut *self.walker;
+        walker.fence();
+        walker.ring();
+        walker.fence();
+        let left = settle(Settle::new(RELOAD_SETTLE, self.counter), || {
+            (walker.reload() == Reload::Accepted && walker.cursor().1 != 0).then_some(())
+        });
+        match left {
+            Ok(()) => LeftRaw::Moved(self.cursor()),
+            Err(Unsettled) if self.walker.reload() == Reload::Pending => LeftRaw::Pending,
+            Err(Unsettled) => LeftRaw::Stayed,
+        }
     }
 }
 
@@ -1080,12 +816,13 @@ where
                 unsafe_code,
                 reason = "the receive ring's borrowed release: a completed unit"
             )]
-            // SAFETY: the unit's descriptors lie at or before the `LAST` the
-            // walker reported at this service's start, and none is re-armed
-            // before the copy ends (`copy_in_place` re-arms after `f`
-            // returns, and this reader lives only inside `f`): the walker
-            // completed them and does not write their buffers meanwhile
-            // (`HW_RX_CHAIN_LAPS_20261117`).
+            // SAFETY: a `Frame` is made only by the copy atoms, over a unit
+            // the order made from a cursor read of this service
+            // (`Completed`): its descriptors lie at or before the `LAST` the
+            // walker reported then, and the order re-arms none of them before
+            // the copy returns (its re-arm is the next atom it calls): the
+            // walker completed them and does not write their buffers
+            // meanwhile (`HW_RX_CHAIN_LAPS_20261117`).
             let quiet = unsafe { Quiet::assume(lent, span) };
             copied = self.arena.inspect(&quiet, |handle| {
                 let floor: [u8; 64] = self.arena.floor(handle).copy();
