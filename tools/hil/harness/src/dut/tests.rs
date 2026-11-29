@@ -165,3 +165,70 @@ fn a_restart_no_console_answers_is_refused_at_the_bound() {
     assert!(dut.link().is_none());
     assert_eq!(board.resets.get(), 0);
 }
+
+/// After the console's pad was cycled the device enumerates again on the
+/// same boot: the first console closes, the device is away from USB, and
+/// the reopened console answers the running boot.
+#[test]
+fn a_reopened_console_continues_on_the_running_boot() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = board.connect().unwrap();
+    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
+        .with_hello(HELLO)
+        .with_reopens(5, std::time::Duration::ZERO);
+    board.closing_links.set(1);
+    board.absent.set(1);
+    let reopened = dut.reopen_console();
+    assert_eq!(
+        reopened.map(|(boot, reopenings)| (boot.boot_id, reopenings)),
+        Ok((100, 2))
+    );
+    assert_eq!(board.resets.get(), 0, "no reset of the board");
+    assert_eq!(
+        dut.link()
+            .and_then(oer_tools_hil_link::Link::running_boot_id),
+        Some(100)
+    );
+}
+
+/// Another boot on the reopened console is a restart, not a reopening.
+#[test]
+fn a_reopened_console_on_another_boot_is_refused_as_a_restart() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = board.connect().unwrap();
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
+        .with_hello(HELLO)
+        .with_reopens(5, std::time::Duration::ZERO);
+    board.boots.set(101);
+    let refused = dut.reopen_console();
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|reason| reason.contains("the device restarted")),
+        "{refused:?}"
+    );
+}
+
+/// A console that never answers again: the bound refuses with the last
+/// cause.
+#[test]
+fn a_console_that_does_not_come_back_is_refused_at_the_bound() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = board.connect().unwrap();
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
+        .with_hello(HELLO)
+        .with_reopens(3, std::time::Duration::ZERO);
+    board.absent.set(5);
+    let refused = dut.reopen_console();
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|reason| reason.contains("within 3 reopenings")),
+        "{refused:?}"
+    );
+    assert!(dut.link().is_none());
+}
