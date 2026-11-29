@@ -69,16 +69,16 @@ error[E0277]: `*const ()` cannot be sent between threads safely
    |     |
    |     required by a bound introduced by this call
    |
-   = help: within `UsbPads<P>`, the trait `Send` is not implemented for `*const ()`
+   = help: within `UsbPads<P, Fixed<542666752>, Fixed<540381184>>`, the trait `Send` is not implemented for `*const ()`
 note: required because it appears within the type `PhantomData<*const ()>`
   --> $RUST/core/src/marker.rs
    |
    | pub struct PhantomData<T: PointeeSized>;
    |            ^^^^^^^^^^^
-note: required because it appears within the type `UsbPads<P>`
+note: required because it appears within the type `UsbPads<P, Fixed<542666752>, Fixed<540381184>>`
   --> src/peripherals/usb_serial_jtag.rs
    |
-   | pub struct UsbPads<P: Placement = UsbSerialJtagPlacement>(UsbSerialJtagPads<P>, ThisHart);
+   | pub struct UsbPads<
    |            ^^^^^^^
 note: required by a bound in `other_hart`
   --> tests/ui/usb_console_parts_stay_on_their_hart.rs:5:18
@@ -104,10 +104,10 @@ note: required because it appears within the type `oer_chips_esp32s31_pac::gener
        |
        |     pub struct UsbSerialJtagPads<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20391000>>(
        |                ^^^^^^^^^^^^^^^^^
-note: required because it appears within the type `UsbPads<P>`
+note: required because it appears within the type `UsbPads<P, Fixed<542666752>, Fixed<540381184>>`
       --> src/peripherals/usb_serial_jtag.rs
        |
-       | pub struct UsbPads<P: Placement = UsbSerialJtagPlacement>(UsbSerialJtagPads<P>, ThisHart);
+       | pub struct UsbPads<
        |            ^^^^^^^
 note: required by a bound in `other_hart`
       --> tests/ui/usb_console_parts_stay_on_their_hart.rs:5:18

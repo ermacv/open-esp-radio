@@ -1,0 +1,35 @@
+# A block type of the curated ESP32-S31 register model, written from the
+# vendor header's definitions of the words the HAL owns.
+schema = 3
+
+[type]
+name = "CNNT_SYS"
+description = "The connectivity subsystem's system registers (ESP-IDF's CNNT_SYS_REG): the clocks and resets of the USB, SDMMC and Ethernet blocks. The USB Serial/JTAG's word is modeled."
+sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE"]
+
+[review]
+sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE"]
+provenance = "imported"
+accuracy = "exact"
+completeness = "partial"
+naming = "vendor"
+
+[[registers]]
+name = "SYS_HP_USB_DEVICE_CTRL"
+offset = 0x34
+description = "The USB Serial/JTAG's full-speed PHY clock and reset."
+reset = { value = 0x40000000 }
+reserved = { mask = 0x3fffffff, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE"] }
+
+[[registers.fields]]
+name = "SYS_USB_DEVICE_48M_CLK_EN"
+bits = "30"
+class = "plain"
+description = "The USB Serial/JTAG's 48 MHz full-speed PHY clock: one enables it. The vendor's bus-clock enable writes it with HP_SYS_CLKRST.USB_DEVICE_CTRL0.REG_USB_DEVICE_APB_CLK_EN."
+
+[[registers.fields]]
+name = "SYS_USB_DEVICE_RST_EN"
+bits = "31"
+class = "plain"
+description = "The USB Serial/JTAG's reset: one holds the block in reset."
+values = { dictionary = "RESET" }

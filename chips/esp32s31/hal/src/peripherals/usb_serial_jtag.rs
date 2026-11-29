@@ -23,6 +23,8 @@
 use core::marker::PhantomData;
 
 use oer_chips_esp32s31_pac::{
+    cnnt_sys::UsbSerialJtagPhyClockReset,
+    hp_sys_clkrst::UsbSerialJtagBusClock,
     instances,
     ownership::UsbSerialJtagPeripherals,
     usb_serial_jtag::{UsbSerialJtagIrq, UsbSerialJtagPads, UsbSerialJtagTask},
@@ -39,20 +41,42 @@ mod tests;
 /// Where the device's USB Serial/JTAG block lies.
 pub type UsbSerialJtagPlacement = Fixed<{ instances::usb_device::BASE }>;
 
+/// Where the block's bus clock lies (`HP_SYS_CLKRST`).
+pub type UsbBusClockPlacement = Fixed<{ instances::hp_sys_clkrst::BASE }>;
+
+/// Where the block's PHY clock and reset lie (`CNNT_SYS`).
+pub type UsbPhyClockResetPlacement = Fixed<{ instances::cnnt_sys::BASE }>;
+
+/// The block's clocks and reset: its bus clock, its 48 MHz full-speed PHY
+/// clock and its reset. They are held with the pads, so that no other
+/// owner writes them; nothing here writes them yet. The bootloader hands
+/// the block over running, and the console's owner is what will read them
+/// at its take and set them up and take them down.
+pub struct UsbClocks<B: Placement = UsbBusClockPlacement, C: Placement = UsbPhyClockResetPlacement>
+{
+    bus: UsbSerialJtagBusClock<B>,
+    phy: UsbSerialJtagPhyClockReset<C>,
+}
+
 /// The console's parts as the root installs them: they may reach any hart's
 /// early record or fatal note, so they are `Send`; the driver's parts made
 /// from them stay on its hart.
-pub struct ConsoleRegisters<P: Placement = UsbSerialJtagPlacement> {
+pub struct ConsoleRegisters<
+    P: Placement = UsbSerialJtagPlacement,
+    B: Placement = UsbBusClockPlacement,
+    C: Placement = UsbPhyClockResetPlacement,
+> {
     task: Endpoint<P>,
     irq: UsbSerialJtagIrq<P>,
     pads: UsbSerialJtagPads<P>,
+    clocks: UsbClocks<B, C>,
 }
 
 /// The task's registers of the block, which the early and fatal writers
 /// borrow.
 pub struct Endpoint<P: Placement = UsbSerialJtagPlacement>(UsbSerialJtagTask<P>);
 
-impl<P: Placement> Console for ConsoleRegisters<P> {
+impl<P: Placement, B: Placement, C: Placement> Console for ConsoleRegisters<P, B, C> {
     type Endpoint = Endpoint<P>;
 
     fn endpoint(&mut self) -> &mut Endpoint<P> {
@@ -67,11 +91,17 @@ impl ConsoleRegisters {
             usb_serial_jtag_task,
             usb_serial_jtag_irq,
             usb_serial_jtag_pads,
+            usb_serial_jtag_bus_clock,
+            usb_serial_jtag_phy_clock_reset,
         } = peripherals;
         Self {
             task: Endpoint(usb_serial_jtag_task),
             irq: usb_serial_jtag_irq,
             pads: usb_serial_jtag_pads,
+            clocks: UsbClocks {
+                bus: usb_serial_jtag_bus_clock,
+                phy: usb_serial_jtag_phy_clock_reset,
+            },
         }
     }
 }
@@ -99,14 +129,45 @@ impl<P: Placement> InterruptSource for UsbInterrupt<P> {
     const SOURCE: u16 = <UsbSerialJtagIrq<P> as InterruptSource>::SOURCE;
 }
 
-/// The console's pads, which stay on their hart.
-pub struct UsbPads<P: Placement = UsbSerialJtagPlacement>(UsbSerialJtagPads<P>, ThisHart);
+/// The console's pads, with the block's clocks and reset, which stay on
+/// their hart.
+pub struct UsbPads<
+    P: Placement = UsbSerialJtagPlacement,
+    B: Placement = UsbBusClockPlacement,
+    C: Placement = UsbPhyClockResetPlacement,
+> {
+    pads: UsbSerialJtagPads<P>,
+    clocks: UsbClocks<B, C>,
+    hart: ThisHart,
+}
 
-impl<P: Placement> UsbPads<P> {
+/// The block's words as the bootloader handed them over: its pads'
+/// configuration, its bus clock, its PHY clock and its reset. Nothing of
+/// ours writes the clocks and the reset, and only [`UsbPads::disconnect`]
+/// the pads, so they read as received until then.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UsbReceived {
+    pub pads: oer_chips_esp32s31_pac::usb_serial_jtag::conf0::R,
+    pub bus_clock: oer_chips_esp32s31_pac::hp_sys_clkrst::usb_device_ctrl0::R,
+    pub phy_clock_reset: oer_chips_esp32s31_pac::cnnt_sys::sys_hp_usb_device_ctrl::R,
+}
+
+impl<P: Placement, B: Placement, C: Placement> UsbPads<P, B, C> {
+    /// The block's words as received ([`UsbReceived`]); it writes nothing.
+    #[must_use]
+    pub fn received(&self) -> UsbReceived {
+        UsbReceived {
+            pads: self.pads.read_conf0(),
+            bus_clock: self.clocks.bus.read_usb_device_ctrl0(),
+            phy_clock_reset: self.clocks.phy.read_sys_hp_usb_device_ctrl(),
+        }
+    }
+
     /// Takes the USB Serial/JTAG off its pads and drops its pull-ups: the
-    /// host sees the device leave USB.
+    /// host sees the device leave USB. The block's clocks and reset are left
+    /// as they are.
     pub fn disconnect(self) {
-        let mut pads = self.0;
+        let Self { mut pads, .. } = self;
         pads.modify_conf0(|pads| {
             pads.set_pad_pull_override(true)
                 .set_dp_pullup(false)
@@ -117,14 +178,23 @@ impl<P: Placement> UsbPads<P> {
 }
 
 /// The driver's endpoint, interrupt and pads of the console's parts.
-fn parts<P: Placement>(
-    registers: ConsoleRegisters<P>,
-) -> (UsbEndpoint<P>, UsbInterrupt<P>, UsbPads<P>) {
-    let ConsoleRegisters { task, irq, pads } = registers;
+fn parts<P: Placement, B: Placement, C: Placement>(
+    registers: ConsoleRegisters<P, B, C>,
+) -> (UsbEndpoint<P>, UsbInterrupt<P>, UsbPads<P, B, C>) {
+    let ConsoleRegisters {
+        task,
+        irq,
+        pads,
+        clocks,
+    } = registers;
     (
         UsbEndpoint(task, PhantomData),
         UsbInterrupt(irq),
-        UsbPads(pads, PhantomData),
+        UsbPads {
+            pads,
+            clocks,
+            hart: PhantomData,
+        },
     )
 }
 
@@ -285,19 +355,31 @@ pub fn fatal_note(note: &Note<'_>) -> FatalNote {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl<'a> ConsoleRegisters<oer_portable_mmio::Host<'a>> {
-    /// The console's parts over host memory from the block's base: one
+impl<'a>
+    ConsoleRegisters<
+        oer_portable_mmio::Host<'a>,
+        oer_portable_mmio::Host<'a>,
+        oer_portable_mmio::Host<'a>,
+    >
+{
+    /// The console's parts over host memory from each block's base: one
     /// memory for the task's and the handler's divided words, one for the
-    /// pads.
+    /// pads, one for the bus clock's block and one for the PHY clock's.
     pub fn host(
         words: &'a mut [u32],
         pads: &'a mut [u32],
+        bus: &'a mut [u32],
+        phy: &'a mut [u32],
     ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
         let (task, irq) = oer_chips_esp32s31_pac::usb_serial_jtag::usb_device_host(words)?;
         Ok(Self {
             task: Endpoint(task),
             irq,
             pads: UsbSerialJtagPads::host(pads)?,
+            clocks: UsbClocks {
+                bus: UsbSerialJtagBusClock::host(bus)?,
+                phy: UsbSerialJtagPhyClockReset::host(phy)?,
+            },
         })
     }
 }
