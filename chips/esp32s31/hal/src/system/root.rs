@@ -56,11 +56,17 @@ use crate::{
     },
 };
 
-/// Each hart's CLIC pending bytes, in the static place every context of
-/// that hart stores them from: claimed with the root, once.
+/// Each hart's CLIC pending and enable bytes, in the static place every
+/// context of that hart stores them from: claimed with the root, once.
 type PendingPlace = (
-    oer_chips_esp32s31_pac::clic::ClicPending<0>,
-    oer_chips_esp32s31_pac::clic::ClicPending<1>,
+    (
+        oer_chips_esp32s31_pac::clic::ClicPending<0>,
+        oer_chips_esp32s31_pac::clic::ClicPending<1>,
+    ),
+    (
+        oer_chips_esp32s31_pac::clic::ClicEnables<0>,
+        oer_chips_esp32s31_pac::clic::ClicEnables<1>,
+    ),
 );
 
 static PENDING: static_cell::StaticCell<PendingPlace> = static_cell::StaticCell::new();
@@ -226,6 +232,7 @@ impl Root {
             clic: [clic0, clic1],
             clic_observer: [clic_observer0, clic_observer1],
             clic_pending,
+            clic_enables,
             interrupt_core0,
             interrupt_core0_observer,
             interrupt_core0_status,
@@ -234,11 +241,13 @@ impl Root {
         // Each hart's pending bytes in their static place, which every
         // context of that hart reaches: hart 0's to its grant and to its
         // pend lines, hart 1's to the launch permit (both, for hart 1).
-        let (pending0, pending1) = &*self.pending.write(clic_pending);
+        let ((pending0, pending1), (enables0, enables1)) =
+            &*self.pending.write((clic_pending, clic_enables));
         let interrupt_matrix = crate::system::platform::interrupt_controller::MatrixParts {
             clic: clic0,
             clic_observer: clic_observer0,
             clic_pending: pending0,
+            clic_enables: enables0,
             interrupt_core0,
             interrupt_core0_observer,
             interrupt_core0_status,
@@ -287,6 +296,7 @@ impl Root {
                     clic1,
                     clic_observer1,
                     pending1,
+                    enables1,
                 ),
                 wifi_interrupts: WifiInterruptBanks::new(wifi_interrupts),
                 radio: RadioHardware::new(RadioPartitions::compose(RadioParts {

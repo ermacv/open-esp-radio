@@ -19,7 +19,11 @@
 //! control: SOURCE `ESP_IDF_4D59230D_S31_CLIC` lines 113-160 and
 //! `HW_S31_CLIC_LINE_BYTES_20261119`), each changed by its own byte access,
 //! so a change of one never writes another, and the attribute byte keeps
-//! its privilege mode. A source
+//! its privilege mode. The pending and the enable bytes are each hart's
+//! shared blocks of stored images (`ClicPending`, `ClicEnables`, in their
+//! static places): the controller clears a pending byte and enables or
+//! disables a line by storing the line's whole byte, and reads the enable
+//! byte back through the CLIC's part that observes it. A source
 //! and a line are the controller's own values ([`Source`], [`Line`]), made
 //! for each of the bank's sources and the CLIC's lines in a constant, so no
 //! write converts a number or refuses one.
@@ -34,7 +38,7 @@
 use core::marker::PhantomData;
 
 use oer_chips_esp32s31_pac::{
-    clic::{self, Clic, ClicObserver, ClicPending},
+    clic::{self, Clic, ClicEnables, ClicObserver, ClicPending},
     instances,
     interrupt_core::{self, InterruptCore0, InterruptCore0Observer, InterruptCore1},
 };
@@ -122,6 +126,8 @@ pub(crate) struct MatrixParts {
     pub(crate) clic_observer: ClicObserver,
     /// Hart 0's pending bytes, in their static place.
     pub(crate) clic_pending: &'static ClicPending<0>,
+    /// Hart 0's enable bytes, in their static place.
+    pub(crate) clic_enables: &'static ClicEnables<0>,
     pub(crate) interrupt_core0: InterruptCore0,
     pub(crate) interrupt_core0_observer: InterruptCore0Observer,
     pub(crate) interrupt_core0_status: oer_chips_esp32s31_pac::interrupt_core::InterruptCore0Status,
@@ -191,6 +197,7 @@ impl InterruptBlocks {
             clic,
             mut clic_observer,
             clic_pending,
+            clic_enables,
             interrupt_core0,
             interrupt_core0_observer,
             ..
@@ -210,7 +217,7 @@ impl InterruptBlocks {
                 Hart0Routes::new(interrupt_core0),
                 clic,
                 None,
-                HartPending::new(clic_pending),
+                HartLines::new(clic_pending, clic_enables),
             ),
         }
     }
@@ -374,44 +381,142 @@ macro_rules! route_bank {
 route_bank!(Hart0Routes, InterruptCore0, 0);
 route_bank!(Hart1Routes, InterruptCore1, 1);
 
-/// Hart `H`'s CLIC pending bytes in their static place: the HAL's holder
-/// of the PAC's owner.
-pub struct HartPending<const H: u8>(&'static ClicPending<H>);
+/// Hart `H`'s CLIC pending and enable bytes in their static places: the
+/// HAL's holder of the PAC's two owners.
+pub struct HartLines<const H: u8> {
+    pending: &'static ClicPending<H>,
+    enables: &'static ClicEnables<H>,
+}
 
-impl<const H: u8> HartPending<H> {
-    /// Hold the hart's pending bytes in their static place.
-    pub(crate) const fn new(bytes: &'static ClicPending<H>) -> Self {
-        Self(bytes)
+impl<const H: u8> HartLines<H> {
+    /// Hold the hart's pending and enable bytes in their static places.
+    pub(crate) const fn new(
+        pending: &'static ClicPending<H>,
+        enables: &'static ClicEnables<H>,
+    ) -> Self {
+        Self { pending, enables }
     }
 }
 
-/// A hart's pending bytes, as its controller stores them: [`HartPending`]
-/// on the chip, or a host test's owned over its memory. Sealed: only a
-/// hart's pending bytes are.
-pub trait PendingBytes<const H: u8>: pending::Sealed {
+/// A hart's pending and enable bytes, as its controller stores them:
+/// [`HartLines`] on the chip, or a host test's two owners over their memory.
+/// Sealed: only a hart's line bytes are.
+pub trait LineStores<const H: u8>: line_stores::Sealed {
     #[doc(hidden)]
     fn clear(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>);
+    #[doc(hidden)]
+    fn enable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>);
+    #[doc(hidden)]
+    fn disable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>);
+    /// What line `index`'s enable byte reads. On the chip the CLIC's parts
+    /// observe the byte these stores write, so the read is `clic`'s.
+    #[doc(hidden)]
+    fn enable_of<C: Placement>(
+        &self,
+        clic: &Clic<C>,
+        index: Index<{ clic::ip::COUNT }>,
+    ) -> LineEnable;
 }
 
-mod pending {
+/// What a line's enable byte reads.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LineEnable {
+    Enabled,
+    Disabled,
+}
+
+impl LineEnable {
+    const fn of(enabled: bool) -> Self {
+        if enabled {
+            Self::Enabled
+        } else {
+            Self::Disabled
+        }
+    }
+}
+
+mod line_stores {
     pub trait Sealed {}
-    impl<const H: u8> Sealed for super::HartPending<H> {}
-    #[cfg(test)]
-    impl<const H: u8, P: oer_portable_mmio::Placement> Sealed for super::ClicPending<H, P> {}
+    impl<const H: u8> Sealed for super::HartLines<H> {}
 }
 
-impl<const H: u8> PendingBytes<H> for HartPending<H> {
+impl<const H: u8> LineStores<H> for HartLines<H> {
     #[inline(always)]
     fn clear(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
-        self.0.clear_line(index, hart);
+        self.pending.clear_line(index, hart);
+    }
+    #[inline(always)]
+    fn enable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
+        self.enables.enable_line(index, hart);
+    }
+    #[inline(always)]
+    fn disable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
+        self.enables.disable_line(index, hart);
+    }
+    #[inline(always)]
+    fn enable_of<C: Placement>(
+        &self,
+        clic: &Clic<C>,
+        index: Index<{ clic::ip::COUNT }>,
+    ) -> LineEnable {
+        LineEnable::of(clic.read_ie(index).ie())
+    }
+}
+
+/// A host test's line bytes: the PAC's two owners over their own memory,
+/// and the enable bytes as they stand, which the chip reads through the
+/// CLIC's observing parts and a host block, alone over its memory, cannot.
+#[cfg(test)]
+pub(crate) struct HostLines<'a, const H: u8> {
+    pub(crate) pending: ClicPending<H, oer_portable_mmio::Host<'a>>,
+    pub(crate) enables: ClicEnables<H, oer_portable_mmio::Host<'a>>,
+    pub(crate) enabled: core::cell::Cell<u64>,
+}
+
+#[cfg(test)]
+impl<'a, const H: u8> HostLines<'a, H> {
+    /// The holder over `pending` and `enables`, every line's enable as
+    /// `enables` holds it.
+    pub(crate) fn host(
+        pending: &'a mut [u32],
+        enables: &'a mut [u32],
+    ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+        let first = clic::ie::OFFSET / 4;
+        let enabled = (0..clic::ie::COUNT).fold(0_u64, |bits, line| {
+            let byte = enables.get(first + line).map_or(0, |word| (word >> 8) & 1);
+            bits | (u64::from(byte) << line)
+        });
+        Ok(Self {
+            pending: ClicPending::host(pending)?,
+            enables: ClicEnables::host(enables)?,
+            enabled: core::cell::Cell::new(enabled),
+        })
     }
 }
 
 #[cfg(test)]
-impl<const H: u8, P: Placement> PendingBytes<H> for ClicPending<H, P> {
-    #[inline(always)]
+impl<const H: u8> line_stores::Sealed for HostLines<'_, H> {}
+
+#[cfg(test)]
+impl<const H: u8> LineStores<H> for HostLines<'_, H> {
     fn clear(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
-        self.clear_line(index, hart);
+        self.pending.clear_line(index, hart);
+    }
+    fn enable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
+        self.enables.enable_line(index, hart);
+        self.enabled.set(self.enabled.get() | (1 << index.get()));
+    }
+    fn disable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
+        self.enables.disable_line(index, hart);
+        self.enabled.set(self.enabled.get() & !(1 << index.get()));
+    }
+    fn enable_of<C: Placement>(
+        &self,
+        _clic: &Clic<C>,
+        index: Index<{ clic::ip::COUNT }>,
+    ) -> LineEnable {
+        LineEnable::of(self.enabled.get() & (1 << index.get()) != 0)
     }
 }
 
@@ -424,7 +529,7 @@ pub struct InterruptGrant<
     B: RouteBank,
     const H: u8,
     C: Placement = Fixed<{ instances::clic::BASE }>,
-    P: PendingBytes<H> = HartPending<H>,
+    P: LineStores<H> = HartLines<H>,
 > {
     bank: B,
     lines: Clic<C>,
@@ -437,7 +542,7 @@ pub struct InterruptGrant<
 
 pub use oer_chips_family_platform_port::ForeignHart;
 
-impl<B: RouteBank, const H: u8, C: Placement, P: PendingBytes<H>> InterruptGrant<B, H, C, P> {
+impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptGrant<B, H, C, P> {
     /// The root's pairing of a hart's bank with that hart's CLIC parts and
     /// pending bytes.
     pub(crate) const fn new(
@@ -515,7 +620,7 @@ impl<B: RouteBank, const H: u8, C: Placement> InterruptGrant<B, H, C> {
     /// The hart's pend lines, over the pending bytes the grant holds for
     /// its controller.
     pub(crate) const fn pend_lines(&self) -> PendLines<'static, H> {
-        PendLines::new(self.pending.0)
+        PendLines::new(self.pending.pending)
     }
 }
 
@@ -621,7 +726,7 @@ pub struct InterruptController<
     B: RouteBank = Hart0Routes,
     const H: u8 = 0,
     C: Placement = Fixed<{ instances::clic::BASE }>,
-    P: PendingBytes<H> = HartPending<H>,
+    P: LineStores<H> = HartLines<H>,
 > {
     matrix: B,
     clic: Clic<C>,
@@ -644,10 +749,10 @@ pub type Hart0Grant = InterruptGrant<Hart0Routes, 0>;
 pub type Hart1Grant<
     M = Fixed<{ instances::interrupt_core1::BASE }>,
     K = Fixed<{ instances::clic::BASE }>,
-    G = HartPending<1>,
+    G = HartLines<1>,
 > = InterruptGrant<Hart1Routes<M>, 1, K, G>;
 
-impl<B: RouteBank, const H: u8, C: Placement, P: PendingBytes<H>> Controller
+impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> Controller
     for InterruptController<B, H, C, P>
 {
     type Source = Source;
@@ -724,7 +829,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: PendingBytes<H>> Controller
 
     fn check(&self, line: Line, expected: LineExpectation) -> Result<(), LineObservation> {
         let index = line.ctrl;
-        let enabled = self.clic.read_ie(index).ie();
+        let enabled = self.pending.enable_of(&self.clic, index) == LineEnable::Enabled;
         let holds = match expected {
             LineExpectation::Disabled => !enabled,
             LineExpectation::Bound(control) => {
@@ -881,7 +986,7 @@ fn line_steps(write: LineWrite, enabled: bool) -> [Option<LineStep>; 4] {
     }
 }
 
-impl<B: RouteBank, const H: u8, C: Placement, P: PendingBytes<H>> InterruptController<B, H, C, P> {
+impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptController<B, H, C, P> {
     /// Whether the line's attributes are vectored with `trigger` and its
     /// level byte is `control`'s.
     fn holds(
@@ -899,12 +1004,10 @@ impl<B: RouteBank, const H: u8, C: Placement, P: PendingBytes<H>> InterruptContr
     /// The line's bind or take-down ([`line_steps`]), each step one byte.
     fn write_line(&mut self, line: Line, write: LineWrite) {
         let index = line.ctrl;
-        let enabled = self.clic.read_ie(index).ie();
+        let enabled = self.pending.enable_of(&self.clic, index) == LineEnable::Enabled;
         for step in line_steps(write, enabled).into_iter().flatten() {
             match step {
-                LineStep::EnableOff => self.clic.modify_ie(index, |byte| {
-                    byte.set_ie(false);
-                }),
+                LineStep::EnableOff => self.pending.disable(index, &self.hart),
                 LineStep::AttributesAndLevel {
                     vectored,
                     trigger,
@@ -918,9 +1021,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: PendingBytes<H>> InterruptContr
                     });
                 }
                 LineStep::PendingClear => self.pending.clear(index, &self.hart),
-                LineStep::EnableOn => self.clic.modify_ie(index, |byte| {
-                    byte.set_ie(true);
-                }),
+                LineStep::EnableOn => self.pending.enable(index, &self.hart),
             }
         }
     }

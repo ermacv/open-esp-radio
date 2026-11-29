@@ -361,9 +361,9 @@ description = "The interrupt matrix route and pending words and the CLIC configu
 [[partitions.parts]]
 name = "Clic"
 instance = "CLIC"
-registers = ["IE%s", "ATTR%s", "CTL%s", "INT_INFO"]
-observes = ["INT_CONFIG", "IP%s"]
-description = "Each hart's element is that hart's own CLIC: the router owns its line writes and reads its implemented geometry, the configuration whose sole writer is that hart's ClicObserver, and the pending bytes that hart's ClicPending stores."
+registers = ["ATTR%s", "CTL%s", "INT_INFO"]
+observes = ["INT_CONFIG", "IP%s", "IE%s"]
+description = "Each hart's element is that hart's own CLIC: the router owns its lines' attribute and control writes and reads its implemented geometry, the configuration whose sole writer is that hart's ClicObserver, the pending bytes that hart's ClicPending stores and the enable bytes that hart's ClicEnables stores."
 sources = ["ESP_IDF_4D59230D_S31_CLIC"]
 
 [[partitions.parts]]
@@ -373,6 +373,15 @@ registers = ["IP%s"]
 shared = true
 hart-proof = "oer_portable_riscv::OnHart"
 description = "Each hart's copy is that hart's own CLIC pending bytes, one a line: every context of that hart stores a line's whole byte, pended or cleared, through `&self` with that hart's proof, and reads none. A level task's raisers pend its line and the router clears it at its bind; the router and the fatal path read the bytes as observers."
+sources = ["ESP_IDF_4D59230D_S31_CLIC", "HW_S31_CLIC_LINE_BYTES_20261119"]
+
+[[partitions.parts]]
+name = "ClicEnables"
+instance = "CLIC"
+registers = ["IE%s"]
+shared = true
+hart-proof = "oer_portable_riscv::OnHart"
+description = "Each hart's copy is that hart's own CLIC enable bytes, one a line: a line's whole byte is stored, enabled or disabled, through `&self` with that hart's proof, and read by none of its writers. The router enables and disables the lines it binds; its checks and the fatal path read the bytes through the CLIC's parts that observe them."
 sources = ["ESP_IDF_4D59230D_S31_CLIC", "HW_S31_CLIC_LINE_BYTES_20261119"]
 
 [[partitions.parts]]
@@ -1657,6 +1666,27 @@ register = "CLIC.IP%s"
 value = 0x00
 whole-word = true
 sources = ["HW_S31_LEVEL_TASK_WAKE_20261119", "HW_S31_CLIC_PENDING_PER_HART_20261119", "ESP_IDF_4D59230D_S31_CLIC", "HW_S31_CLIC_LINE_BYTES_20261119"]
+
+# A line's enable byte stored whole as 0x01, the line enabled. Run 241 stored
+# the IE byte with MIE cleared and the line disabled: the store changed its
+# own byte and no other byte of the line's word, and the stored-back byte
+# restored it. Bits 7:1, unassigned in the header, are written zero, as the
+# pending byte's images write them; the header names only bit 0.
+[[fixed-register-images]]
+name = "enable_line"
+register = "CLIC.IE%s"
+value = 0x01
+whole-word = true
+sources = ["HW_S31_CLIC_LINE_BYTES_20261119", "ESP_IDF_4D59230D_S31_CLIC"]
+
+# The same byte stored whole as 0x00, the line disabled. Bits 7:1 are written
+# zero as by the enable.
+[[fixed-register-images]]
+name = "disable_line"
+register = "CLIC.IE%s"
+value = 0x00
+whole-word = true
+sources = ["HW_S31_CLIC_LINE_BYTES_20261119", "ESP_IDF_4D59230D_S31_CLIC"]
 
 [[fixed-register-images]]
 name = "configure_timg0_timer0_stopped"

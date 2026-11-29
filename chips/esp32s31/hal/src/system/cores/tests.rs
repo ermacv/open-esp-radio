@@ -434,6 +434,8 @@ mod launch {
         /// Hart 1's pending bytes, apart: a host block borrows its memory
         /// alone.
         pending: Vec<u32>,
+        /// Hart 1's enable bytes, apart as the pending bytes are.
+        enables: Vec<u32>,
     }
 
     impl Permit {
@@ -445,6 +447,7 @@ mod launch {
                 cache: vec![0; instances::cache::SIZE / 4],
                 clic: vec![0; instances::clic::SIZE / 4],
                 pending: vec![0; instances::clic::SIZE / 4],
+                enables: vec![0; instances::clic::SIZE / 4],
             };
             let mut bank = InterruptCore1::host(&mut permit.routes).expect("host bank");
             for &source in connected {
@@ -462,7 +465,7 @@ mod launch {
             Host<'_>,
             Host<'_>,
             Host<'_>,
-            oer_chips_esp32s31_pac::clic::ClicPending<1, Host<'_>>,
+            crate::system::platform::interrupt_controller::HostLines<'_, 1>,
         > {
             LaunchPermit::host(
                 &mut self.routes,
@@ -470,6 +473,7 @@ mod launch {
                 &mut self.cache,
                 &mut self.clic,
                 &mut self.pending,
+                &mut self.enables,
             )
             .expect("host memory holds the permit")
         }
