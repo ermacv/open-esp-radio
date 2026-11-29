@@ -8,10 +8,9 @@
 //! kept. A console that does not come back, before the reopening's Hello or
 //! after it, is that try's outcome and is recovered by a reset of the board
 //! before the next. The results are the case's measures; its verdict is that
-//! every try ended in one of its outcomes. The case also keeps the table of
-//! the console's words as received at each start the run saw.
+//! every try ended in one of its outcomes, each kept when it is made, as is
+//! each row of the console's words as received at a start.
 
-use std::sync::PoisonError;
 use std::time::Duration;
 
 use oer_hil_services_radio_pair::{
@@ -20,7 +19,7 @@ use oer_hil_services_radio_pair::{
 };
 use oer_tools_hil_harness::{Cx, Failure};
 
-use crate::{CONSOLE_RECEIVED, RECEIVER, STEP, Snapshot, console_received, keep, snapshot};
+use crate::{RECEIVER, STEP, Snapshot, console_received, keep, snapshot};
 
 /// The tries of each means.
 const TRIES: u32 = 3;
@@ -54,7 +53,7 @@ fn recover(cx: &mut Cx<'_>) -> Result<(), Failure> {
     // next try (`HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128`).
     cx.device(RECEIVER)?.reset()?;
     let readings = snapshot(cx, RECEIVER, Snapshot::Cold)?;
-    console_received(RECEIVER, "the harness's reset", &readings);
+    console_received(cx, RECEIVER, "the harness's reset", &readings);
     Ok(())
 }
 
@@ -102,7 +101,6 @@ fn one(cx: &mut Cx<'_>, means: ConsoleMeans) -> Result<Outcome, Failure> {
 
 pub(crate) fn console_cycle(cx: &mut Cx<'_>) -> Result<(), Failure> {
     recover(cx)?;
-    let mut samples = Vec::new();
     for means in [
         ConsoleMeans::Nothing,
         ConsoleMeans::Pad,
@@ -110,16 +108,12 @@ pub(crate) fn console_cycle(cx: &mut Cx<'_>) -> Result<(), Failure> {
         ConsoleMeans::PadClockReset,
         ConsoleMeans::Rewrite,
     ] {
-        for _ in 0..TRIES {
+        for attempt in 1..=TRIES {
+            // Kept at once: a later try that ends the case loses nothing.
             let outcome = one(cx, means)?;
-            samples.push(serde_json::json!({ "means": means, "outcome": outcome }));
+            let sample = serde_json::json!({ "means": means, "try": attempt, "outcome": outcome });
+            keep(cx, RECEIVER, "console-cycle", &sample);
         }
     }
-    keep(cx, RECEIVER, "console-cycle", &samples);
-    let received = CONSOLE_RECEIVED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    keep(cx, RECEIVER, "console-received", &received);
     Ok(())
 }

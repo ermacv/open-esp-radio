@@ -83,14 +83,15 @@ const CASES: [Case; 11] = [
         name: "take-down",
         run: take_down::take_down,
     },
-    Case {
-        name: "warm-reset",
-        run: take_down::warm_reset,
-    },
-    // The radio down: after every case of the radio.
+    // The radio down: after every case of the radio, and before the
+    // watchdog's reset, after which the LAB's reset failed (`tasks/484`).
     Case {
         name: "console-cycle",
         run: console_cycle::console_cycle,
+    },
+    Case {
+        name: "warm-reset",
+        run: take_down::warm_reset,
     },
 ];
 
@@ -222,13 +223,10 @@ static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 /// run began after a power cycle (`tasks/473`).
 static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
-/// The console's words as received at each start the run saw, one row a
-/// start (`tasks/479`): the case `console-cycle` keeps the table.
-static CONSOLE_RECEIVED: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
-
-/// Adds the row of `start` on `role` from its cold snapshot `readings`: the
+/// Keeps the row of `start` on `role` from its cold snapshot `readings` at
+/// once, as the measure `console-received` (`tasks/479`, `tasks/484`): the
 /// reset cause and the console's words, the 160 MHz gate among them.
-fn console_received(role: &str, start: &str, readings: &[service::Reading]) {
+fn console_received(cx: &mut Cx<'_>, role: &str, start: &str, readings: &[service::Reading]) {
     use service::Item;
     let word = |item: Item| {
         readings
@@ -245,10 +243,7 @@ fn console_received(role: &str, start: &str, readings: &[service::Reading]) {
         "cnnt_sys_hp_usb_device_ctrl": word(Item::CnntSysHpUsbDeviceCtrl),
         "hp_sys_clkrst_ref_160m_ctrl0": word(Item::HpSysClkrstRef160mCtrl0),
     });
-    CONSOLE_RECEIVED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(row);
+    keep(cx, role, "console-received", &row);
 }
 
 mod console_cycle;
@@ -336,7 +331,12 @@ fn cold_snapshots(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for role in [RECEIVER, SENDER] {
         let readings = snapshot(cx, role, Snapshot::Cold)?;
         keep(cx, role, "snapshot-cold", &readings);
-        console_received(role, "first boot of the run", &readings);
+        console_received(
+            cx,
+            role,
+            "the harness's reset at the run's start",
+            &readings,
+        );
         if role == RECEIVER {
             *FIRST_COLD.lock().unwrap_or_else(PoisonError::into_inner) = Some(readings);
         }

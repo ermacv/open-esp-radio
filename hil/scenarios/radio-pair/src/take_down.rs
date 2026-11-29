@@ -377,7 +377,7 @@ fn reset_once(
     }
     receiver.follow_restart()?;
     let warm = snapshot(cx, RECEIVER, Snapshot::Cold)?;
-    crate::console_received(RECEIVER, &format!("{kind:?}"), &warm);
+    crate::console_received(cx, RECEIVER, &format!("{kind:?}"), &warm);
     let differs = cold.map(|cold| differ(&warm, cold));
     let next = again(cx, sender)?;
     let sample = serde_json::json!({
@@ -403,23 +403,51 @@ pub(crate) fn warm_reset(cx: &mut Cx<'_>) -> Result<(), Failure> {
     target(cx, receiver)?;
     keep(cx, RECEIVER, "warm-reset-first-registration", &first);
     let cold = first_cold();
-    let (mut samples, mut failed) = (Vec::new(), Vec::new());
+    let mut failed = Vec::new();
     let kinds = (0..SOFTWARE_RESETS)
         .map(|_| WarmResetKind::Software)
         .chain([WarmResetKind::Watchdog]);
     for kind in kinds {
         let (sample, verdict) = reset_once(cx, kind, cold.as_deref(), sender)?;
-        samples.push(sample);
+        // Kept at once, each reset's own measure.
+        keep(cx, RECEIVER, "warm-reset", &sample);
         if let Err(reason) = verdict {
             failed.push(reason);
         }
     }
-    keep(cx, RECEIVER, "warm-reset", &samples);
+    reset_after_watchdog(cx);
     if failed.is_empty() {
         Ok(())
     } else {
         Err(Failure::Fail(failed.join("; ")))
     }
+}
+
+/// The run's last act (`tasks/484`): the harness's reset after the
+/// watchdog's, kept as the measure `reset-after-watchdog` (the reset cause
+/// of the boot it found, or the text of its failure), never the case's
+/// verdict; its cold snapshot is a row of the console's words as received.
+fn reset_after_watchdog(cx: &mut Cx<'_>) {
+    let reset = cx
+        .device(RECEIVER)
+        .and_then(|device| device.reset().map(drop));
+    let outcome = match reset.and_then(|()| snapshot(cx, RECEIVER, Snapshot::Cold)) {
+        Ok(readings) => {
+            crate::console_received(
+                cx,
+                RECEIVER,
+                "the harness's reset after the watchdog",
+                &readings,
+            );
+            let cause = readings
+                .iter()
+                .find(|reading| reading.item == service::Item::ResetCause)
+                .map(|reading| reading.value);
+            serde_json::json!({ "Ok": cause })
+        }
+        Err(failure) => serde_json::json!({ "Err": format!("{failure:?}") }),
+    };
+    keep(cx, RECEIVER, "reset-after-watchdog", &outcome);
 }
 
 #[cfg(test)]
