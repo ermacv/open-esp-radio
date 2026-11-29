@@ -304,11 +304,19 @@ impl<const N: usize> Cursor<N> {
 }
 
 /// The order's state between services: the oldest descriptor not consumed,
-/// and the tail (the descriptor whose link is zero).
+/// the tail (the descriptor whose link is zero), and how the walker answered
+/// the last doorbell.
+///
+/// A doorbell the walker did not take is the list's anomaly until the list is
+/// published anew: every walk after it offers nothing, and its end answers
+/// [`Anomaly::DoorbellPending`]. So a walk let go without its end, whose
+/// destructor rang and was not answered, leaves what it saw to the next
+/// walk's end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReceiveList<const N: usize> {
     start: Index<N>,
     tail: Index<N>,
+    last_ring: Rung,
 }
 
 impl<const N: usize> ReceiveList<N> {
@@ -330,7 +338,11 @@ impl<const N: usize> ReceiveList<N> {
         if N < 2 {
             panic!("a receive list has two descriptors at least")
         }
-        Self { start, tail }
+        Self {
+            start,
+            tail,
+            last_ring: Rung::Accepted,
+        }
     };
 
     /// The oldest descriptor not consumed.
@@ -353,7 +365,10 @@ impl<const N: usize> ReceiveList<N> {
         } else {
             AtLast::Given
         };
-        let remaining = self.completed(cursor.last, at_last);
+        let (remaining, anomaly) = match self.last_ring {
+            Rung::Accepted => (self.completed(cursor.last, at_last), None),
+            Rung::Pending => (0, Some(Anomaly::DoorbellPending)),
+        };
         Walk {
             list: self,
             port,
@@ -363,7 +378,7 @@ impl<const N: usize> ReceiveList<N> {
             rearmed: 0,
             rung: 0,
             at_last,
-            anomaly: None,
+            anomaly,
         }
     }
 
@@ -479,6 +494,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                 }
                 LeftRaw::Stayed => return None,
                 LeftRaw::Pending => {
+                    self.list.last_ring = Rung::Pending;
                     self.anomaly = Some(Anomaly::DoorbellPending);
                     return None;
                 }
@@ -537,8 +553,8 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
     /// which the walk stopped. What was re-armed is linked and, but for the
     /// first anomaly, rung.
     pub fn end(mut self) -> Result<(), Anomaly<P::Control>> {
-        let rung = self.close();
-        match (rung, self.anomaly) {
+        self.close();
+        match (self.list.last_ring, self.anomaly) {
             (Rung::Pending, _) => Err(Anomaly::DoorbellPending),
             (Rung::Accepted, Some(anomaly)) => Err(anomaly),
             (Rung::Accepted, None) => Ok(()),
@@ -553,8 +569,17 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
 
     /// The doorbell for what was re-armed since the walk last rang it, and
     /// once more when the walker settled with `NEXT` zero and `LAST` short of
-    /// the tail; after it nothing is left to ring.
-    fn close(&mut self) -> Rung {
+    /// the tail; after it nothing is left to ring. A doorbell not taken is
+    /// kept by the list, for this walk's end or, when the walk is let go, the
+    /// next one's.
+    fn close(&mut self) {
+        if self.ring_for_rearmed() == Rung::Pending {
+            self.list.last_ring = Rung::Pending;
+        }
+    }
+
+    /// The doorbells of [`Walk::close`], before the list keeps their answer.
+    fn ring_for_rearmed(&mut self) -> Rung {
         if self.rearmed == self.rung {
             return Rung::Accepted;
         }
@@ -584,14 +609,10 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
 
 impl<const N: usize, P: Port<N>> Drop for Walk<'_, N, P> {
     /// The last resort of a walk let go without its end: the doorbell for
-    /// what it re-armed and did not ring. What the walker answers is not
-    /// asked of a destructor; the next walk reads the cursor anew.
+    /// what it re-armed and did not ring. A doorbell not taken is kept by the
+    /// list, and the next walk's end answers it.
     fn drop(&mut self) {
-        // A destructor asks nothing of the walker: its answer is the next
-        // walk's cursor.
-        match self.close() {
-            Rung::Accepted | Rung::Pending => {}
-        }
+        self.close();
     }
 }
 

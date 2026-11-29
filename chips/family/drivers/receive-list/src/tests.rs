@@ -549,3 +549,45 @@ fn a_walk_let_go_after_a_rebind_rings_for_it_and_the_walker_goes_on() {
     assert_eq!((served.rebound.len(), ended), (1, Ok(())));
     assert_eq!(model.rings, 2);
 }
+
+#[test]
+fn a_doorbell_not_taken_in_a_walk_let_go_is_answered_by_the_next_walk_s_end() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    model.air(100, Air::Addressed);
+    model.air(100, Air::Addressed);
+    model.doorbell = Doorbell::Stuck;
+    {
+        let mut walk = list.walk(&mut model);
+        let Some(Offered::Single(first)) = walk.next_unit() else {
+            panic!("a single unit");
+        };
+        assert!(first.copy(&mut [0_u8; 200]).is_ok());
+        // Let go without its end: the destructor rings and is not answered.
+    }
+    assert_eq!(model.rings, 1);
+    // The walker took the doorbell again; the list still answers what the
+    // destructor saw, and offers nothing until it is published anew.
+    model.doorbell = Doorbell::Taken;
+    for _ in 0..2 {
+        let mut walk = list.walk(&mut model);
+        assert!(walk.next_unit().is_none());
+        assert_eq!(walk.end(), Err(Anomaly::DoorbellPending));
+    }
+    assert_eq!(model.rings, 1, "nothing re-armed, nothing rung");
+    // A doorbell not taken by an end is kept the same way.
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    model.air(100, Air::Addressed);
+    model.air(100, Air::Addressed);
+    model.doorbell = Doorbell::Stuck;
+    let mut spare = 0;
+    let (_, ended) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
+    assert_eq!(ended, Err(Anomaly::DoorbellPending));
+    model.doorbell = Doorbell::Taken;
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
+    assert_eq!(
+        (served.rebound.len(), ended),
+        (0, Err(Anomaly::DoorbellPending))
+    );
+}
