@@ -5,7 +5,7 @@ use std::vec::Vec;
 
 use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
-    clic::{self, Clic, ClicObserver, ClicPending},
+    clic::{self, Clic, ClicEnables, ClicObserver, ClicPending},
     instances,
     interrupt_core::{self, InterruptCore0, InterruptCore0Observer},
 };
@@ -21,15 +21,18 @@ use super::{
 };
 
 /// Hart 0's controller over host memory.
-type Ours<'a> = InterruptController<Hart0Routes<Host<'a>>, 0, Host<'a>, ClicPending<0, Host<'a>>>;
+type Ours<'a> = InterruptController<Hart0Routes<Host<'a>>, 0, Host<'a>, super::HostLines<'a, 0>>;
 
 /// Host memory of hart 0's bank, of the CLIC and of the controller's
-/// pending bytes: a host block borrows its memory alone, so the pending
-/// bytes the controller stores lie apart from the CLIC the router reads.
+/// pending and enable bytes: a host block borrows its memory alone, so the
+/// pending and enable bytes the controller stores lie apart from the CLIC
+/// the router reads. [`Memory::settle`] carries the stored enable bytes into
+/// the CLIC, as the hardware's one byte has them.
 struct Memory {
     matrix: Vec<u32>,
     clic: Vec<u32>,
     pending: Vec<u32>,
+    enables: Vec<u32>,
 }
 
 impl Memory {
@@ -39,6 +42,7 @@ impl Memory {
             matrix: vec![word; instances::interrupt_core0::SIZE / 4],
             clic: vec![word; instances::clic::SIZE / 4],
             pending: vec![word; instances::clic::SIZE / 4],
+            enables: vec![word; instances::clic::SIZE / 4],
         }
     }
 
@@ -53,9 +57,43 @@ impl Memory {
                 .expect("the memory holds the CLIC")
                 .0,
             None,
-            ClicPending::host(&mut self.pending).expect("the memory holds the pending bytes"),
+            super::HostLines::host(&mut self.pending, &mut self.enables)
+                .expect("the memory holds the pending and enable bytes"),
         )
         .into_controller_with(OnHart::host())
+    }
+
+    /// The enable bytes the controller stored, carried into the CLIC the
+    /// router reads: on the chip the two are one byte.
+    fn settle(&mut self) {
+        let first = clic::ie::OFFSET / 4;
+        for word in first..first + usize::from(LINES.count) {
+            self.clic[word] = (self.clic[word] & !0x0000_ff00) | (self.enables[word] & 0x0000_ff00);
+        }
+    }
+
+    /// Whether line `number`'s enable byte the controller stores reads
+    /// set.
+    fn stored_enabled(&mut self, number: u8) -> bool {
+        clic::clic_host(&mut self.enables)
+            .expect("the memory holds the enable bytes")
+            .0
+            .read_ie(line(number))
+            .ie()
+    }
+
+    /// Enable or disable line `number` as another writer leaves it, in the
+    /// CLIC the router reads and in the enable bytes the controller stores.
+    fn set_enabled(&mut self, number: u8, enabled: bool) {
+        for words in [&mut self.clic, &mut self.enables] {
+            let bytes =
+                ClicEnables::<0, _>::host(words).expect("the memory holds the enable bytes");
+            if enabled {
+                bytes.enable_line(line(number), &OnHart::host());
+            } else {
+                bytes.disable_line(line(number), &OnHart::host());
+            }
+        }
     }
 
     /// Whether line `number`'s pending byte the controller stores reads
@@ -211,7 +249,8 @@ fn verification_rechecks_mnlbits_after_installation() {
         Hart0Routes::new(matrix),
         clic,
         None,
-        ClicPending::<0, _>::host(&mut memory.pending).expect("pending bytes"),
+        super::HostLines::<0>::host(&mut memory.pending, &mut memory.enables)
+            .expect("pending and enable bytes"),
     )
     .into_controller_with(OnHart::host());
     let router =
@@ -245,15 +284,13 @@ fn set_line(
     (pending, enabled, vectored, trigger, control): (bool, bool, bool, clic::attr::Trig, u8),
 ) {
     memory.set_pending(number, pending);
+    memory.set_enabled(number, enabled);
     let mut clic = memory.clic();
     clic.modify_attr(line(number), |byte| {
         byte.set_shv(vectored).set_trig(trigger);
     });
     clic.modify_ctl(line(number), |byte| {
         byte.set_ctl(control);
-    });
-    clic.modify_ie(line(number), |byte| {
-        byte.set_ie(enabled);
     });
 }
 
@@ -401,13 +438,14 @@ fn a_bound_and_a_disabled_line_check_as_written_and_keep_their_pending_byte_and_
     );
     assert_eq!(attributes.mode().get(), 3, "the privilege mode stays");
     drop(clic);
-    let mut controller = memory.controller();
-    controller.disable(clic_line(30));
+    memory.controller().disable(clic_line(30));
+    memory.settle();
     assert_eq!(
-        controller.check(clic_line(30), LineExpectation::Disabled),
+        memory
+            .controller()
+            .check(clic_line(30), LineExpectation::Disabled),
         Ok(())
     );
-    drop(controller);
     let clic = memory.clic();
     assert!(
         !clic.read_ie(line(30)).ie()
@@ -492,6 +530,7 @@ fn the_router_silences_boot_leftovers_then_binds_a_line_on_its_level() {
             controller.bind(line, Control::level::<1, LEVEL_BITS>());
         }
     }
+    memory.settle();
     {
         let mut router = Router::<_, 0, _>::install(memory.controller(), InterruptTable)
             .expect("a host controller installs");
@@ -499,9 +538,11 @@ fn the_router_silences_boot_leftovers_then_binds_a_line_on_its_level() {
         let _bound = router
             .bind(tokens.wake, WakeIrq)
             .expect("the wake entry is the table's");
-        assert_eq!(router.verify(), Ok(()));
     }
-
+    // The router's own check of the lines it bound reads the CLIC: the
+    // stored enable bytes are in it once settled, and the lines are checked
+    // one by one below, as `verify` checks them.
+    memory.settle();
     let controller = memory.controller();
     for (&source, number) in Ours::SOURCES.iter().zip(0u16..) {
         let expected = (number == WakeIrq::SOURCE).then_some(20);
@@ -565,6 +606,7 @@ fn each_banks_controller_names_its_own_hart() {
     let mut bank = vec![0; instances::interrupt_core1::SIZE / 4];
     let mut clic_words = vec![0; instances::clic::SIZE / 4];
     let mut pending_words = vec![0; instances::clic::SIZE / 4];
+    let mut enable_words = vec![0; instances::clic::SIZE / 4];
     let (lines, config) = clic::clic_host(&mut clic_words).expect("CLIC");
     // Only hart 1's proof builds hart 1's controller: another hart's does
     // not type-check (`tests/ui/interrupt_grant_is_one_per_hart.rs`).
@@ -572,7 +614,8 @@ fn each_banks_controller_names_its_own_hart() {
         Hart1Routes::new(interrupt_core::InterruptCore1::host(&mut bank).expect("hart 1's bank")),
         lines,
         Some(config),
-        ClicPending::<1, _>::host(&mut pending_words).expect("pending bytes"),
+        super::HostLines::<1>::host(&mut pending_words, &mut enable_words)
+            .expect("pending and enable bytes"),
     )
     .into_controller_with(OnHart::<1>::host());
     assert_eq!(controller.hart(), 1);
@@ -584,21 +627,17 @@ fn a_bound_line_with_any_one_of_its_four_facts_wrong_is_no_binding() {
     let expected = LineExpectation::Bound(level);
     // Each fact of the binding undone alone, with the bytes it leaves in
     // their order: level byte 0x5f, attributes 0x01 (vectored), enable 1.
-    type Undo = fn(&mut clic::Clic<oer_portable_mmio::Host<'_>>);
+    type Undo = fn(&mut Memory);
     let cases: [(&str, Undo, u32); 4] = [
         (
             "enable",
-            |clic| {
-                clic.modify_ie(line(20), |byte| {
-                    byte.set_ie(false);
-                });
-            },
+            |memory| memory.set_enabled(20, false),
             0x5f01_0000,
         ),
         (
             "vectoring",
-            |clic| {
-                clic.modify_attr(line(20), |byte| {
+            |memory| {
+                memory.clic().modify_attr(line(20), |byte| {
                     byte.set_shv(false);
                 });
             },
@@ -606,8 +645,8 @@ fn a_bound_line_with_any_one_of_its_four_facts_wrong_is_no_binding() {
         ),
         (
             "trigger",
-            |clic| {
-                clic.modify_attr(line(20), |byte| {
+            |memory| {
+                memory.clic().modify_attr(line(20), |byte| {
                     byte.set_trig(clic::attr::Trig::PositiveEdge);
                 });
             },
@@ -615,8 +654,8 @@ fn a_bound_line_with_any_one_of_its_four_facts_wrong_is_no_binding() {
         ),
         (
             "level",
-            |clic| {
-                clic.modify_ctl(line(20), |byte| {
+            |memory| {
+                memory.clic().modify_ctl(line(20), |byte| {
                     byte.set_ctl(Control::level::<1, LEVEL_BITS>().bits());
                 });
             },
@@ -625,11 +664,14 @@ fn a_bound_line_with_any_one_of_its_four_facts_wrong_is_no_binding() {
     ];
     for (fact, undo, word) in cases {
         let mut memory = Memory::filled(0);
-        let mut controller = memory.controller();
-        controller.bind(clic_line(20), level);
-        assert_eq!(controller.check(clic_line(20), expected), Ok(()), "{fact}");
-        drop(controller);
-        undo(&mut memory.clic());
+        memory.controller().bind(clic_line(20), level);
+        memory.settle();
+        assert_eq!(
+            memory.controller().check(clic_line(20), expected),
+            Ok(()),
+            "{fact}"
+        );
+        undo(&mut memory);
         let controller = memory.controller();
         assert_eq!(
             controller.check(clic_line(20), expected),
@@ -790,4 +832,37 @@ fn a_line_s_handle_pends_its_own_line_s_byte_and_no_other() {
     let lines = clic::clic_host(&mut memory).expect("the CLIC").0;
     assert!(lines.read_ip(line(34)).ip(), "the line's own byte");
     assert!(!lines.read_ip(line(33)).ip() && !lines.read_ip(line(35)).ip());
+}
+
+/// The controller enables and disables a line by the whole stored images of
+/// its enable byte, `0x01` and `0x00`, in that line's byte alone: not its
+/// neighbours' and not the other three bytes of its word.
+#[test]
+fn a_bind_and_a_disable_store_the_enable_images_in_their_line_s_byte_alone() {
+    let mut memory = Memory::filled(0);
+    // Every enable byte 0xa4: bit 0 clear, the other bits set.
+    memory.enables.fill(0xa4a4_a4a4);
+    let before = memory.enables.clone();
+    let changed = |memory: &Memory| {
+        memory
+            .enables
+            .iter()
+            .zip(&before)
+            .flat_map(|(after, before)| after.to_le_bytes().into_iter().zip(before.to_le_bytes()))
+            .filter(|(after, before)| after != before)
+            .map(|(after, _)| after)
+            .collect::<Vec<_>>()
+    };
+    memory
+        .controller()
+        .bind(clic_line(20), Control::level::<3, LEVEL_BITS>());
+    assert_eq!(changed(&memory), [0x01], "one byte, to the enabled image");
+    assert!(memory.stored_enabled(20) && !memory.stored_enabled(21));
+    memory.controller().disable(clic_line(20));
+    assert_eq!(
+        changed(&memory),
+        [0x00],
+        "the same byte, to the disabled image"
+    );
+    assert!(!memory.stored_enabled(20));
 }

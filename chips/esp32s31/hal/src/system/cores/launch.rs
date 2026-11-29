@@ -14,7 +14,7 @@
 use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
     cache::CacheBusObserver,
-    clic::{Clic, ClicObserver, ClicPending},
+    clic::{Clic, ClicEnables, ClicObserver, ClicPending},
     instances, interrupt_core,
     lp_system_reg::LpWakeStub,
     ownership::SecondaryLaunchPeripherals,
@@ -31,7 +31,7 @@ use super::{CoresError, Hart, SecondaryHart, operate};
 use crate::{
     peripherals::reset_cause::{ResetCause, ResetCauses},
     system::platform::{
-        Hart1Grant, Hart1Routes, HartPending, InterruptGrant, PendingBytes, RouteBank,
+        Hart1Grant, Hart1Routes, HartLines, InterruptGrant, LineStores, RouteBank,
         core_control::CoreControlRegisters,
     },
 };
@@ -44,7 +44,7 @@ pub struct LaunchPermit<
     L: Placement = Fixed<{ instances::lp_sys::BASE }>,
     C: Placement = Fixed<{ instances::cache::BASE }>,
     K: Placement = Fixed<{ instances::clic::BASE }>,
-    G: PendingBytes<1> = HartPending<1>,
+    G: LineStores<1> = HartLines<1>,
 > {
     interrupts: InterruptGrant<Hart1Routes<M>, 1, K, G>,
     wake_stub: LpWakeStub<L>,
@@ -59,6 +59,7 @@ impl LaunchPermit {
         clic: Clic,
         clic_observer: ClicObserver,
         clic_pending: &'static ClicPending<1>,
+        clic_enables: &'static ClicEnables<1>,
     ) -> Self {
         let SecondaryLaunchPeripherals {
             interrupt_core1,
@@ -70,7 +71,7 @@ impl LaunchPermit {
                 Hart1Routes::new(interrupt_core1),
                 clic,
                 Some(clic_observer),
-                HartPending::new(clic_pending),
+                HartLines::new(clic_pending, clic_enables),
             ),
             wake_stub: lp_wake_stub,
             buses: cache_bus_observer,
@@ -90,7 +91,7 @@ impl LaunchPermit {
 pub struct Released<
     M: Placement = Fixed<{ instances::interrupt_core1::BASE }>,
     K: Placement = Fixed<{ instances::clic::BASE }>,
-    G: PendingBytes<1> = HartPending<1>,
+    G: LineStores<1> = HartLines<1>,
 > {
     hart: SecondaryHart,
     /// Unwritten since the release, until the hart's controller routes.
@@ -99,7 +100,7 @@ pub struct Released<
     first: Option<u16>,
 }
 
-impl<M: Placement, K: Placement, G: PendingBytes<1>> Released<M, K, G> {
+impl<M: Placement, K: Placement, G: LineStores<1>> Released<M, K, G> {
     /// The released hart.
     pub const fn hart(&self) -> SecondaryHart {
         self.hart
@@ -193,7 +194,7 @@ pub(super) fn start_with<
     L: Placement,
     C: Placement,
     K: Placement,
-    G: PendingBytes<1>,
+    G: LineStores<1>,
 >(
     cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>>,
     permit: LaunchPermit<M, L, C, K, G>,
@@ -269,7 +270,7 @@ pub(super) fn retire_with<
     T: Placement,
     M: Placement,
     K: Placement,
-    G: PendingBytes<1>,
+    G: LineStores<1>,
 >(
     cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>>,
     released: &mut Released<M, K, G>,
@@ -288,7 +289,7 @@ impl<'a>
         oer_portable_mmio::Host<'a>,
         oer_portable_mmio::Host<'a>,
         oer_portable_mmio::Host<'a>,
-        ClicPending<1, oer_portable_mmio::Host<'a>>,
+        crate::system::platform::interrupt_controller::HostLines<'a, 1>,
     >
 {
     /// The permit over host memory: hart 1's route bank, LP_SYS, the cache,
@@ -300,6 +301,7 @@ impl<'a>
         cache: &'a mut [u32],
         clic: &'a mut [u32],
         pending: &'a mut [u32],
+        enables: &'a mut [u32],
     ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
         let (buses, _cache_boot) = oer_chips_esp32s31_pac::cache::cache_host(cache)?;
         let (lines, config) = oer_chips_esp32s31_pac::clic::clic_host(clic)?;
@@ -308,7 +310,7 @@ impl<'a>
                 Hart1Routes::new(interrupt_core::InterruptCore1::host(routes)?),
                 lines,
                 Some(config),
-                ClicPending::host(pending)?,
+                crate::system::platform::interrupt_controller::HostLines::host(pending, enables)?,
             ),
             wake_stub: LpWakeStub::host(lp_sys)?,
             buses,

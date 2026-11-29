@@ -1,7 +1,7 @@
 use oer_chips_esp32s31_hal::{
     system::cores::Released,
     system::platform::{
-        Hart1Controller, Hart1Grant, Hart1Routes, HartPending, InterruptController, InterruptGrant,
+        Hart1Controller, Hart1Grant, Hart1Routes, HartLines, InterruptController, InterruptGrant,
     },
 };
 use oer_chips_family_platform_interrupt_table::{NoBindings, Router};
@@ -23,7 +23,7 @@ pub fn hand_over(released: &mut Released) {
 pub fn forge(
     bank: Hart1Routes,
     clic: oer_chips_esp32s31_pac::clic::Clic,
-    pending: HartPending<1>,
+    pending: HartLines<1>,
 ) -> Hart1Grant {
     InterruptGrant::new(bank, clic, None, pending) // ui-error: E0624
 }
