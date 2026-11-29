@@ -9673,6 +9673,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the hand-over's outcome is one answer by value or the hand-over's two cycle marks; its place is sized for the answer",
     ),
     (
+        "hil/probes/esp32s31-rx-ring/src/image.rs",
+        "clippy::disallowed_methods",
+        1,
+        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/image.rs",
+        "unsafe_code",
+        1,
+        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
+    ),
+    (
         "hil/probes/esp32s31-rx-ring/src/main.rs",
         "clippy::cast_possible_truncation",
         1,

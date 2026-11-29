@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 8] = [
+const CASES: [Case; 10] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -79,6 +79,14 @@ const CASES: [Case; 8] = [
         name: "ring-full",
         run: ring_full::ring_full,
     },
+    Case {
+        name: "take-down",
+        run: take_down::take_down,
+    },
+    Case {
+        name: "warm-reset",
+        run: take_down::warm_reset,
+    },
 ];
 
 /// One step that answers at once.
@@ -86,10 +94,32 @@ const STEP: Duration = Duration::from_secs(5);
 /// The bring-up: the PHY's registration and calibration, the MAC's cold
 /// start, the channel.
 const BRING_UP: Duration = Duration::from_secs(30);
-/// Case C's rounds, and how long they may take: about 75 s, past R6's end
-/// (about 65 s); R1 to R6 take their counts inside their own windows.
-const ROUNDS: u32 = 10_000;
-const ROUNDS_TIMEOUT: Duration = Duration::from_secs(300);
+/// Case C's rounds: enough for the sender to outlast the receiver's
+/// schedule, at the round's counted length, with half again as margin.
+/// Evaluated at build time: an overflow does not build.
+const ROUNDS: u32 = RECEIVER_SCHEDULE_MS * 1_000 / 2 * 3 / COUNTED_ROUND_MICROS;
+/// How long the rounds may take: three times the receiver's schedule, which
+/// the rounds outlast by the margin at the counted round.
+const ROUNDS_TIMEOUT: Duration = Duration::from_millis(3 * RECEIVER_SCHEDULE_MS as u64);
+/// The length of one of case C's rounds the count takes, in microseconds.
+/// It is below the observed average (`evidence/468`: 10 000 rounds in
+/// 78.08 s with 7 708 ACK timeouts; `evidence/477`: 74.91 s with 6 558),
+/// not the fastest round: a timeout costs about 2.75 ms, so a round with
+/// none takes about 5.7 ms. At that length the 16 435 rounds last about
+/// 93.7 s against the receiver's schedule of 76.7 s, which the margin
+/// covers.
+const COUNTED_ROUND_MICROS: u32 = 7_000;
+/// What a turn takes beside its two windows: its stop, cold start, RF's
+/// close and wake or power turn, and the request's way (the stand run of
+/// `evidence/477`: 453 ms a turn for 400 ms of windows).
+const TURN_OVERHEAD_MS: u32 = 60;
+/// The receiver's schedule after the rounds' post, in milliseconds: R1 and
+/// R2's window, R3's stall and window, and R4 to R7's turns.
+const RECEIVER_SCHEDULE_MS: u32 = WINDOW_MS
+    + STALL_MS
+    + EXIT_MS
+    + (TURNS + TURNS + TRACKED_TURNS + POWER_TURNS) * (2 * TURN_MS + TURN_OVERHEAD_MS);
+
 /// The receiver's windows (`tasks/277`, `281`).
 const WINDOW_MS: u32 = 2_000;
 const STALL_MS: u32 = 100;
@@ -182,8 +212,14 @@ struct Addresses {
 
 static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 
+/// The receiver's cold snapshot of the run's first boot, which the
+/// `take-down` case keeps its image beside: a true cold one only when the
+/// run began after a power cycle (`tasks/473`).
+static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
+
 mod first_frame;
 mod ring_full;
+mod take_down;
 
 fn main() -> ExitCode {
     oer_tools_hil_harness::main(&SCENARIO, &CASES)
@@ -265,6 +301,9 @@ fn cold_snapshots(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for role in [RECEIVER, SENDER] {
         let readings = snapshot(cx, role, Snapshot::Cold)?;
         keep(cx, role, "snapshot-cold", &readings);
+        if role == RECEIVER {
+            *FIRST_COLD.lock().unwrap_or_else(PoisonError::into_inner) = Some(readings);
+        }
     }
     Ok(())
 }
@@ -574,6 +613,23 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
     keep(cx, SENDER, "rounds", &sent);
     counters(cx, SENDER, "counters-rounds")?;
     keep(cx, RECEIVER, "steps", &timeline.steps);
+    // The sender must outlast the receiver's last step: a turn after the
+    // rounds' end hears nothing, and that says nothing of the radio.
+    let last_step = timeline.steps.last().map_or(0, |(_, _, ended)| *ended);
+    if let Sent::Sent { micros, .. } = &sent {
+        let ended = u64::from(*micros / 1_000);
+        if ended < last_step {
+            return Err(Failure::Incomplete(format!(
+                "the sender's rounds ended at {ended} ms, before the receiver's last step at {last_step} ms ({} rounds too few); failures noted: {}",
+                ROUNDS,
+                if failed.is_empty() {
+                    "none".to_owned()
+                } else {
+                    failed.join("; ")
+                }
+            )));
+        }
+    }
     match &sent {
         Sent::Sent { .. } => {}
         Sent::Failed(stopped) => {
@@ -657,6 +713,15 @@ fn stop(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rounds_outlast_the_receiver_s_schedule_at_the_counted_round_with_margin() {
+        let sending_micros = u64::from(ROUNDS) * u64::from(COUNTED_ROUND_MICROS);
+        let schedule_micros = u64::from(RECEIVER_SCHEDULE_MS) * 1_000;
+        assert!(sending_micros >= schedule_micros * 3 / 2 - u64::from(COUNTED_ROUND_MICROS));
+        assert!(sending_micros < schedule_micros * 3 / 2 + u64::from(COUNTED_ROUND_MICROS));
+        assert!(ROUNDS_TIMEOUT.as_micros() > u128::from(sending_micros));
+    }
 
     #[test]
     fn a_failure_s_moment_names_the_receiver_s_step_that_ran_then() {
