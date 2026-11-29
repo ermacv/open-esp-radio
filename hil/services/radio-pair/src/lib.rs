@@ -970,6 +970,9 @@ pub struct Observation {
     pub start: u8,
     pub tail: u8,
     pub words: heapless::Vec<u32, OBSERVED>,
+    /// The descriptors whose word 0 shows `RX_DONE`, by the layout's
+    /// accessor.
+    pub completed: u8,
     pub links: heapless::Vec<u32, OBSERVED>,
     pub floor_of: u8,
     pub floor: heapless::Vec<u8, 64>,

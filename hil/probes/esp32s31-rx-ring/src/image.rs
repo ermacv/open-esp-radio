@@ -644,6 +644,13 @@ fn observation(
             .iter()
             .map(|word| word.bits())
             .collect(),
+        completed: u8::try_from(
+            ring.descriptor_controls()
+                .iter()
+                .filter(|word| word.rx_done())
+                .count(),
+        )
+        .unwrap_or(u8::MAX),
         links: raw.links.iter().copied().collect(),
         floor_of: u8::try_from(floor_of).unwrap_or(u8::MAX),
         floor: raw.floor.iter().copied().collect(),

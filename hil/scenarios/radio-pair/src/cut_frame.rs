@@ -16,7 +16,7 @@ use crate::{RECEIVER, SENDER, STEP, keep};
 
 /// Each observation's repeats, and the attempts a foreign frame may take.
 const REPEATS: usize = 3;
-const ATTEMPTS: usize = REPEATS + 3;
+const ATTEMPTS: usize = 8;
 /// The singles left unserved before the long frame, and their length.
 const SINGLES: u16 = 3;
 const SINGLE: u16 = 100;
@@ -82,15 +82,32 @@ fn foreign(acted: &Acted, sender: [u8; 6]) -> bool {
     }
 }
 
-/// One observation of `state`, and whether another station's frame fell into
-/// it.
+/// Whether the ring read before the sender's frames had a completed
+/// descriptor: another station's frame.
+fn not_quiet(looked: &Looked) -> bool {
+    match looked {
+        Looked::Looked(observation) => observation.completed != 0,
+        Looked::Refused(_) => true,
+    }
+}
+
+/// One observation of `state` into `record`, step by step, so that a step's
+/// failure leaves what was read before it; whether another station's frame
+/// fell into it.
 fn observe(
     cx: &mut Cx<'_>,
     state: State,
     sender: [u8; 6],
-) -> Result<(serde_json::Value, bool), Failure> {
+    record: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<bool, Failure> {
+    let mut put = |key: &str, value: serde_json::Value| {
+        record.insert(key.to_owned(), value);
+    };
+    put("state", serde_json::to_value(state).unwrap_or_default());
     fresh_receiver(cx, sender)?;
     let quiet: Looked = cx.device(RECEIVER)?.call(Look { floor_of: 0 }, STEP)?;
+    let was_busy = not_quiet(&quiet);
+    put("quiet", serde_json::to_value(&quiet).unwrap_or_default());
     let singles: Option<Bursted> = if state.singles == 0 {
         None
     } else {
@@ -103,6 +120,7 @@ fn observe(
             burst_bound(state.singles),
         )?)
     };
+    put("singles", serde_json::to_value(singles).unwrap_or_default());
     let long = match state.broadcast {
         Frame::Broadcast => {
             let sent: Bursted = cx.device(SENDER)?.call(
@@ -128,8 +146,10 @@ fn observe(
         }
     }
     .unwrap_or_default();
+    put("long", long);
     let floor_of = u8::try_from(state.singles).unwrap_or(u8::MAX);
     let before: Looked = cx.device(RECEIVER)?.call(Look { floor_of }, STEP)?;
+    put("before", serde_json::to_value(&before).unwrap_or_default());
     let first: Acted = cx.device(RECEIVER)?.call(
         Act {
             act: state.act,
@@ -137,6 +157,7 @@ fn observe(
         },
         STEP,
     )?;
+    put("first", serde_json::to_value(&first).unwrap_or_default());
     let ordinary: Bursted = cx.device(SENDER)?.call(
         Burst {
             to: To::Receiver { length: SINGLE },
@@ -145,6 +166,10 @@ fn observe(
         },
         burst_bound(ORDINARY),
     )?;
+    put(
+        "ordinary",
+        serde_json::to_value(ordinary).unwrap_or_default(),
+    );
     let last: Acted = cx.device(RECEIVER)?.call(
         Act {
             act: Acting::Serve,
@@ -152,22 +177,11 @@ fn observe(
         },
         STEP,
     )?;
+    put("last", serde_json::to_value(&last).unwrap_or_default());
     stop_receiver(cx)?;
-    let foreign = foreign(&first, sender) || foreign(&last, sender);
-    Ok((
-        serde_json::json!({
-            "state": state,
-            "quiet": quiet,
-            "singles": singles,
-            "long": long,
-            "before": before,
-            "first": first,
-            "ordinary": ordinary,
-            "last": last,
-            "foreign": foreign,
-        }),
-        foreign,
-    ))
+    let foreign = was_busy || foreign(&first, sender) || foreign(&last, sender);
+    put("foreign", serde_json::Value::Bool(foreign));
+    Ok(foreign)
 }
 
 pub(crate) fn cut_frame(cx: &mut Cx<'_>) -> Result<(), Failure> {
@@ -175,25 +189,31 @@ pub(crate) fn cut_frame(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let station = fresh_receiver(cx, sender)?;
     stop_receiver(cx)?;
     target(cx, station)?;
-    let mut samples = Vec::new();
     let mut short = Vec::new();
     for state in STATES {
-        let mut complete = 0;
+        let (mut complete, mut attempt) = (0, 0_u32);
         for _ in 0..ATTEMPTS {
             if complete == REPEATS {
                 break;
             }
-            let (sample, foreign) = observe(cx, state, sender)?;
-            if !foreign {
+            let mut record = serde_json::Map::new();
+            let observed = observe(cx, state, sender, &mut record);
+            attempt = attempt.saturating_add(1);
+            // Kept as soon as it is made, whatever it ended in.
+            keep(
+                cx,
+                RECEIVER,
+                &format!("cut-frame/{}-{attempt}", state.number),
+                &record,
+            );
+            if !observed? {
                 complete = complete.saturating_add(1);
             }
-            samples.push(sample);
         }
         if complete < REPEATS {
             short.push(format!("state {}: {complete} of {REPEATS}", state.number));
         }
     }
-    keep(cx, RECEIVER, "cut-frame", &samples);
     if !short.is_empty() {
         return Err(Failure::Incomplete(short.join("; ")));
     }
@@ -215,18 +235,23 @@ mod tests {
         }
     }
 
-    fn served(from: &[u8]) -> Acted {
-        let observation = service::Observation {
+    fn observation(completed: u8) -> service::Observation {
+        service::Observation {
             last: 0,
             next: 0,
             reload_pending: false,
             start: 0,
             tail: 5,
             words: Default::default(),
+            completed,
             links: Default::default(),
             floor_of: 0,
             floor: Default::default(),
-        };
+        }
+    }
+
+    fn served(from: &[u8]) -> Acted {
+        let observation = observation(0);
         Acted::Served {
             given: from.iter().map(|&each| given(each)).collect(),
             rebound: 0,
@@ -253,5 +278,12 @@ mod tests {
             .map(|state| (state.singles, state.length))
             .collect();
         assert_eq!(lengths, [(0, 1_500), (3, 900), (3, 900), (0, 1_500)]);
+    }
+
+    #[test]
+    fn a_completed_word_before_the_sender_s_frames_is_another_station_s() {
+        assert!(!not_quiet(&Looked::Looked(observation(0))));
+        assert!(not_quiet(&Looked::Looked(observation(1))));
+        assert!(not_quiet(&Looked::Refused(service::Refusal::Down)));
     }
 }
