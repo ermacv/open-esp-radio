@@ -331,6 +331,7 @@ struct Counts {
     doorbell_anomalies: u32,
     patterns: u32,
     pattern_written: u32,
+    sender_rssi: service::Rssi,
 }
 
 impl Counts {
@@ -347,6 +348,7 @@ impl Counts {
             doorbell_anomalies: self.doorbell_anomalies,
             patterns: self.patterns,
             pattern_written: self.pattern_written,
+            sender_rssi: self.sender_rssi,
         }
     }
 }
@@ -550,6 +552,23 @@ async fn window(
                             Some(spare) => {
                                 let handle = single.lend(spare);
                                 let seen = check(arena.bytes(&handle), written, station, sender);
+                                // The measurement of step 8: the sender's
+                                // frames' RSSI, from the header at the floor.
+                                if matches!(seen, Seen::Sender { .. } | Seen::Pattern { .. }) {
+                                    let floor: [u8; 64] = arena.floor(&handle).copy();
+                                    if let Some(prefix) = floor.first_chunk::<{
+                                        oer_chips_esp32s31_hal::layouts::WifiRxControlPrefix::SIZE
+                                    }>() {
+                                        let dbm = i8::from_le_bytes([
+                                            oer_chips_esp32s31_hal::layouts::WifiRxControlPrefix::new(
+                                                prefix,
+                                            )
+                                            .rssi()
+                                            .value(),
+                                        ]);
+                                        counts.sender_rssi = counts.sender_rssi.with(dbm);
+                                    }
+                                }
                                 tally(seen, &mut counts);
                                 // Its spare's place: every buffer goes back.
                                 let _ = spares.push(handle);

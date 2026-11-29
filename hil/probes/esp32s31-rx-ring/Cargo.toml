@@ -32,6 +32,7 @@ oer-chips-esp32s31-hal = { path = "../../../chips/esp32s31/hal" }
 oer-chips-esp32s31-pac = { path = "../../../chips/esp32s31/pac" }
 oer-portable-mmio = { path = "../../../portable/mmio" }
 oer-chips-esp32s31-radio-phy = { path = "../../../chips/esp32s31/radio/phy" }
+oer-chips-family-radio-phy = { path = "../../../chips/family/radio/phy" }
 oer-portable-cooperate = { path = "../../../portable/cooperate" }
 oer-protocols-ieee80211-contracts-port = { path = "../../../protocols/ieee80211/contracts/port" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
@@ -46,6 +47,12 @@ oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
 
 [build-dependencies]
 oer-chips-esp32s31-platform-layout = { workspace = true, features = ["build"] }
+
+[features]
+# The measurement of step 8: one role's build without the vendor's
+# Bluetooth gain step; the other role's name is accepted and does nothing.
+receiver-without-bt-gain = ["oer-chips-esp32s31-radio-phy/without-bluetooth-tx-gain"]
+sender-without-bt-gain = []
 
 [lints]
 workspace = true

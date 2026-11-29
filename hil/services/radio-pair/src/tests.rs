@@ -95,6 +95,12 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         doorbell_anomalies: u32::MAX,
         patterns: u32::MAX,
         pattern_written: u32::MAX,
+        sender_rssi: Rssi {
+            frames: u32::MAX,
+            sum: i32::MIN,
+            least: i8::MIN,
+            most: i8::MAX,
+        },
     };
     let chain = ChainCase {
         tag: u32::MAX,
@@ -290,4 +296,18 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // warm reset's among them; the power words answer with the page).
     assert_eq!(sender.len(), 9 + 8);
     assert_eq!(receiver.len(), 9 + 15);
+}
+
+#[test]
+fn rssi_keeps_the_count_the_sum_and_the_bounds() {
+    let rssi = Rssi::default().with(-40).with(-55).with(-47);
+    assert_eq!(
+        rssi,
+        Rssi {
+            frames: 3,
+            sum: -142,
+            least: -55,
+            most: -40
+        }
+    );
 }

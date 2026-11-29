@@ -296,6 +296,26 @@ fn complete_parent_enters_or_skips_the_guarded_calibration_prefix() {
 
 #[test]
 fn complete_parent_enters_the_recovered_bluetooth_gain_parent() {
+    let (mut transition, mut transition_state) = after_tx_cfr();
+    // The measurement of step 8: without the step the parent goes on to
+    // the PBus memory.
+    #[cfg(feature = "without-bluetooth-tx-gain")]
+    assert!(matches!(
+        transition.step_local(&mut transition_state).unwrap(),
+        super::PhyBbInitLocalStep::External(super::PhyBbInitAction::PbusMemory(_))
+    ));
+    #[cfg(not(feature = "without-bluetooth-tx-gain"))]
+    assert!(matches!(
+        transition.step_local(&mut transition_state).unwrap(),
+        super::PhyBbInitLocalStep::External(super::PhyBbInitAction::BluetoothTxGain(
+            crate::calibration::bluetooth::PhyBluetoothTxGainInitAction::Rfpll(_)
+        ))
+    ));
+}
+
+/// The parent with its TX-CFR child completed: the state change after it is
+/// made.
+fn after_tx_cfr() -> (super::PhyBbInitTransition, crate::state::PhyState) {
     let mut transition_state = crate::state::PhyState::default();
     let mut transition = super::PhyBbInitTransition::new();
     transition.step = super::PhyBbInitStep::TxCfr(PhyTxCfrTransition::new());
@@ -325,12 +345,7 @@ fn complete_parent_enters_the_recovered_bluetooth_gain_parent() {
         transition.step_local(&mut transition_state).unwrap(),
         super::PhyBbInitLocalStep::StateAdvanced
     );
-    assert!(matches!(
-        transition.step_local(&mut transition_state).unwrap(),
-        super::PhyBbInitLocalStep::External(super::PhyBbInitAction::BluetoothTxGain(
-            crate::calibration::bluetooth::PhyBluetoothTxGainInitAction::Rfpll(_)
-        ))
-    ));
+    (transition, transition_state)
 }
 
 #[test]

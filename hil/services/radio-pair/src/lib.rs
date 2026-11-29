@@ -266,6 +266,17 @@ pub enum Item {
     WifiIndexDc,
     WifiFineDc,
     WifiSharedIndexDc,
+    /// The measurement of step 8: analog bytes the vendor's Bluetooth gain
+    /// step writes, read back after the bring-up. `txrf.tx_capacitor_low`.
+    TxCapacitorLow,
+    /// `bbtop.byte_1c_opaque` (the Bluetooth TX-power control's `Low0`).
+    BbtopByte1c,
+    /// `bbtop.byte_1d_opaque` (`Low1`).
+    BbtopByte1d,
+    /// `bbtop.bluetooth_tx_power_high_0`.
+    BluetoothTxPowerHigh0,
+    /// `bbtop.bluetooth_tx_power_high_1`.
+    BluetoothTxPowerHigh1,
 }
 
 /// Bring the radio up: the PHY's registration, coexistence, power, clocks,
@@ -729,6 +740,40 @@ pub struct Counts {
     /// The last such unit's bytes after its header, its frame rounded up to
     /// a word.
     pub pattern_written: u32,
+    /// The measurement of step 8: the RSSI of the sender's frames whose
+    /// header was read (the singles lent for a spare).
+    pub sender_rssi: Rssi,
+}
+
+/// RSSI in dBm over a window's frames: the RX-control prefix's signed byte.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Rssi {
+    pub frames: u32,
+    /// The sum of the frames' RSSI, for the mean.
+    pub sum: i32,
+    pub least: i8,
+    pub most: i8,
+}
+
+impl Rssi {
+    /// `self` with one more frame of `dbm`.
+    #[must_use]
+    pub const fn with(self, dbm: i8) -> Self {
+        let (least, most) = if self.frames == 0 {
+            (dbm, dbm)
+        } else {
+            (
+                if dbm < self.least { dbm } else { self.least },
+                if dbm > self.most { dbm } else { self.most },
+            )
+        };
+        Self {
+            frames: self.frames.saturating_add(1),
+            sum: self.sum.saturating_add(dbm as i32),
+            least,
+            most,
+        }
+    }
 }
 
 /// One case's chains in a window.

@@ -1002,6 +1002,18 @@ impl PhyBbInitTransition {
                 action => PhyBbInitLocalStep::External(PhyBbInitAction::TxIq(action)),
             },
             PhyBbInitStep::TxCfr(transition) => match transition.action() {
+                // The measurement of step 8: the registration without the
+                // vendor's Bluetooth gain step (`measure/482-no-bt-gain`).
+                #[cfg(feature = "without-bluetooth-tx-gain")]
+                PhyTxCfrAction::Complete(_) => {
+                    self.step = PhyBbInitStep::PbusMemory(
+                        crate::analog::pbus::memory::PhyPbusMemoryTransition::new(
+                            state.pbus_memory_parameters(),
+                        ),
+                    );
+                    PhyBbInitLocalStep::StateAdvanced
+                }
+                #[cfg(not(feature = "without-bluetooth-tx-gain"))]
                 PhyTxCfrAction::Complete(_) => {
                     self.step = PhyBbInitStep::BluetoothTxGain(
                         // Nested in the registration's force-TX/RX pair.

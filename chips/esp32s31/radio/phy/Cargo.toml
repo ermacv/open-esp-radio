@@ -9,6 +9,9 @@ description = "Allocation-free Rust ESP32-S31 PHY state machines"
 
 [features]
 radio-health = []
+# The measurement of step 8: the registration skips the vendor's Bluetooth
+# gain step (a branch not for merge).
+without-bluetooth-tx-gain = []
 
 [dependencies]
 oer-portable-clock = { path = "../../../../portable/clock" }

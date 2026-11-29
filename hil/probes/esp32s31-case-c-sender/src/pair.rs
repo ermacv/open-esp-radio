@@ -213,10 +213,71 @@ pub(crate) fn up(
             }
         }
     }
+    {
+        let mut hardware = open.hardware();
+        for (item, value) in analog_bytes(&mut hardware) {
+            push(&mut readings, item, 0, value);
+        }
+    }
     if let Some(snapshot) = calibration {
         calibration_readings(&mut readings, &snapshot);
     }
     readings
+}
+
+/// The measurement of step 8: the analog bytes the vendor's Bluetooth gain
+/// step writes, each read back once over the analog-I²C master; a read the
+/// master refuses or does not finish within its bound is unreadable.
+fn analog_bytes(
+    hardware: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+) -> [(Item, Value); 5] {
+    use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c;
+    let addresses = [
+        (
+            Item::TxCapacitorLow,
+            analog_i2c::txrf::tx_capacitor_low::ADDRESS,
+        ),
+        (
+            Item::BbtopByte1c,
+            analog_i2c::bbtop::byte_1c_opaque::ADDRESS,
+        ),
+        (
+            Item::BbtopByte1d,
+            analog_i2c::bbtop::byte_1d_opaque::ADDRESS,
+        ),
+        (
+            Item::BluetoothTxPowerHigh0,
+            analog_i2c::bbtop::bluetooth_tx_power_high_0::ADDRESS,
+        ),
+        (
+            Item::BluetoothTxPowerHigh1,
+            analog_i2c::bbtop::bluetooth_tx_power_high_1::ADDRESS,
+        ),
+    ];
+    addresses.map(|(item, address)| (item, analog_byte(hardware, address)))
+}
+
+/// One analog byte: the read started, then up to `TRIES` samples of its host.
+fn analog_byte(
+    hardware: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    address: oer_chips_esp32s31_hal::radio::phy::i2c::Address,
+) -> Value {
+    use oer_chips_family_radio_phy::serial::{AnalogBus, PhyI2cAccessError};
+    const TRIES: u32 = 100_000;
+    let mut bus = AnalogBus::new(oer_chips_esp32s31_hal::radio::phy::i2c::serial_port(
+        hardware,
+    ));
+    if bus.try_start_read(address).is_err() {
+        return Value::Unreadable;
+    }
+    for _ in 0..TRIES {
+        match bus.try_finish_read(address) {
+            Ok(byte) => return Value::Word(u32::from(byte)),
+            Err(PhyI2cAccessError::Busy) => {}
+            Err(PhyI2cAccessError::UnroutedAddress) => return Value::Unreadable,
+        }
+    }
+    Value::Unreadable
 }
 
 fn push<const N: usize>(
