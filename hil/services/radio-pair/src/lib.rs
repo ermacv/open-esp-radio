@@ -70,6 +70,75 @@ oer_protocols_hil_protocol::messages! {
     topic TakenDown = "radio-pair/taken-down";
     endpoint WarmReset = "radio-pair/warm-reset" => Resetting;
     topic Resetting = "radio-pair/resetting";
+    endpoint Operate = "radio-pair/operate" => Operated;
+    topic Operated = "radio-pair/operated";
+}
+
+/// The most operations one [`Operate`] answers.
+pub const OPERATIONS: usize = 8;
+
+/// `count` of one PHY operation with the ring up: back to back when
+/// `period_millis` is zero, otherwise one every `period_millis`, the ring
+/// served between two. A measurement of the PHY's operations at their pace.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Operate {
+    pub op: Op,
+    pub count: u8,
+    pub period_millis: u16,
+}
+
+/// The PHY operation [`Operate`] runs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Op {
+    /// A tracking pass at the vendor's threshold.
+    Track,
+    /// A tracking pass at the diagnostic threshold zero: the common and the
+    /// transmit branches due.
+    TrackTransmit,
+    /// The channel selected, between the stand's busy channel and channel 1.
+    Channel,
+    /// RF closed and woken.
+    CloseWake,
+}
+
+/// The L1 cache's counts over an operation: instruction bus 0 and data
+/// bus 0, each its hits, misses and reads of the next level.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct CacheCounts {
+    pub ibus_hits: u32,
+    pub ibus_misses: u32,
+    pub ibus_next_reads: u32,
+    pub dbus_hits: u32,
+    pub dbus_misses: u32,
+    pub dbus_next_reads: u32,
+}
+
+/// One operation of an [`Operate`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Operation {
+    /// The operation's time, in microseconds, by the cycle counter.
+    pub micros: u32,
+    /// Its second part's time, when it has one (RF's wake after its
+    /// close), in microseconds; zero otherwise.
+    pub second_micros: u32,
+    /// From the ring's last service before the operation to its first after
+    /// it, in microseconds. Back to back, the page's streak.
+    pub unserved_micros: u32,
+    /// A tracking pass's conversions, ready or not.
+    pub conversions: u32,
+    pub cache: CacheCounts,
+}
+
+/// The answer to [`Operate`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Operated {
+    Done {
+        operations: heapless::Vec<Operation, OPERATIONS>,
+        /// The sender's frames given over the call.
+        frames: u32,
+    },
+    Failed(Failure),
+    Refused(Refusal),
 }
 
 /// A page of the power and clock words the receiver kept at `which`.
@@ -295,6 +364,8 @@ pub enum BroughtUp {
         /// run's length, over which [`TakeDownKind::LetGoRegistration`]
         /// sweeps its moments.
         register_polls: u32,
+        /// The cache's counts over the bring-up.
+        cache: CacheCounts,
     },
     Failed(Failure),
     Refused(Refusal),
@@ -949,6 +1020,7 @@ oer_protocols_hil_agent::service! {
         PowerWords(PowerWords) => command power_words,
         TakeDown(TakeDown) => command take_down,
         WarmReset(WarmReset) => command warm_reset,
+        Operate(Operate) => command operate,
     }
 }
 

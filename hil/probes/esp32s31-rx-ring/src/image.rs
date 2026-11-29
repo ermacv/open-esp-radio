@@ -22,6 +22,7 @@ use crate::radio::{
 };
 use crate::usb;
 use core::mem::MaybeUninit;
+use oer_chips_esp32s31_hal::peripherals::cache_counters::{Bus, CacheCounters, Snapshot};
 use oer_chips_esp32s31_hal::{
     layouts::{DmaWindow, WifiRxDmaDescriptorControl},
     peripherals::usb_serial_jtag::ConsoleInterrupt,
@@ -116,7 +117,7 @@ oer_chips_family_platform_interrupt_table::interrupt_table! {
 
 oer_chips_family_platform_executor::tasks! {
     pub RadioTasks: InterruptExecutor<Esp32s31, 2> {
-        session(parts: SessionParts, work: crate::radio::Work<ReceiverCommand, Outcome>, reset: u32) = session_task;
+        session(parts: SessionParts, work: crate::radio::Work<ReceiverCommand, Outcome>, reset: u32, cache: CacheCounters) = session_task;
     }
 }
 oer_chips_family_platform_executor::tasks! {
@@ -151,6 +152,7 @@ fn main(
             runtime_entropy,
             runtime_watchdogs,
             runtime_cycles,
+            runtime_cache,
         ),
         _psram,
         mut adopted,
@@ -178,6 +180,7 @@ fn main(
                 hardware.entropy,
                 hardware.watchdogs,
                 hardware.cycles,
+                hardware.cache_counters,
             )
         },
     ) {
@@ -292,7 +295,19 @@ fn main(
             cycles_per_micro,
         },
     };
-    if RadioTasks::session(&radio_executor, parts, work, u32::from(reset_cause.code())).is_err() {
+    // The L1 cache's counts of hart 0's fetches and data, for the PHY's
+    // operations' measurement.
+    let mut cache = runtime_cache;
+    cache.start(Bus::Ibus0.set().union(Bus::Dbus0.set()));
+    if RadioTasks::session(
+        &radio_executor,
+        parts,
+        work,
+        u32::from(reset_cause.code()),
+        cache,
+    )
+    .is_err()
+    {
         fail(name!("session-task"; 32));
     }
     let (mut router, hart) = match adopted.enable_interrupts() {
@@ -536,6 +551,7 @@ async fn window(
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
     millis: u32,
     mut chains: Option<&mut ChainRecord>,
+    stamps: &mut Stamps,
 ) -> Result<Counts, Failure> {
     let end = EmbassyClock
         .now()
@@ -576,6 +592,9 @@ async fn window(
         }
     }
     while EmbassyClock.now() < end {
+        let now = cycles.sample();
+        stamps.first.get_or_insert(now);
+        stamps.last = now;
         let mut serving = ring.service(&cycles);
         let mut walk = serving.walk();
         let served = ends.serve(&mut Recording {
@@ -632,6 +651,36 @@ async fn window(
         let _ = kept.push(spare);
     }
     Ok(counts)
+}
+
+/// The cycle counter at a window's first and last service of the ring.
+#[derive(Default)]
+struct Stamps {
+    first: Option<u32>,
+    last: u32,
+}
+
+/// The cache's counts between two snapshots of hart 0's buses.
+fn cache_delta(before: &Snapshot, after: &Snapshot) -> service::CacheCounts {
+    service::CacheCounts {
+        ibus_hits: after.ibus0.hits.wrapping_sub(before.ibus0.hits),
+        ibus_misses: after.ibus0.misses.wrapping_sub(before.ibus0.misses),
+        ibus_next_reads: after
+            .ibus0
+            .next_level_reads
+            .wrapping_sub(before.ibus0.next_level_reads),
+        dbus_hits: after.dbus0.hits.wrapping_sub(before.dbus0.hits),
+        dbus_misses: after.dbus0.misses.wrapping_sub(before.dbus0.misses),
+        dbus_next_reads: after
+            .dbus0
+            .next_level_reads
+            .wrapping_sub(before.dbus0.next_level_reads),
+    }
+}
+
+/// The microseconds of `cycles` at `per_micro` cycles a microsecond.
+fn micros_of(cycles: u32, per_micro: u32) -> u32 {
+    cycles.checked_div(per_micro).unwrap_or(0)
 }
 
 /// A frame's check, counted.
@@ -872,6 +921,13 @@ pub(crate) enum Answer {
     HandedOver(service::HandedOver),
     TakenDown(service::TakenDown),
     Resetting(service::Resetting),
+    Operated(service::Operated),
+}
+
+impl From<service::Operated> for Answer {
+    fn from(answer: service::Operated) -> Self {
+        Self::Operated(answer)
+    }
 }
 
 impl From<service::Resetting> for Answer {
@@ -976,6 +1032,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::HandedOver(answer) => frame.write(answer),
             Self::TakenDown(answer) => frame.write(answer),
             Self::Resetting(answer) => frame.write(answer),
+            Self::Operated(answer) => frame.write(answer),
         }
     }
 }
@@ -1099,9 +1156,10 @@ fn session_future(
     parts: SessionParts,
     inbox: crate::radio::Work<ReceiverCommand, Outcome>,
     reset: u32,
+    cache: CacheCounters,
 ) -> SessionRun {
     async move {
-        match worker(parts, inbox, reset).await {
+        match worker(parts, inbox, reset, cache).await {
             Ok(never) => match never {},
             Err(Ended::Console) => fail(name!("console"; 32)),
         }
@@ -1112,11 +1170,14 @@ async fn session_task(
     parts: SessionParts,
     inbox: crate::radio::Work<ReceiverCommand, Outcome>,
     reset: u32,
+    cache: CacheCounters,
 ) {
     let Some(place) = SESSION.try_take() else {
         fail(name!("session-place"; 32));
     };
-    place.future(|| session_future(parts, inbox, reset)).await;
+    place
+        .future(|| session_future(parts, inbox, reset, cache))
+        .await;
 }
 
 /// The first `N` items of `items`, or `None` when it has fewer.
@@ -1428,6 +1489,7 @@ fn refuse(identity: Reply<'_>, request: ReceiverCommand, refusal: Refusal) {
         ReceiverCommand::HandOver(_) => answer(identity, service::HandedOver::Refused(refusal)),
         ReceiverCommand::TakeDown(_) => answer(identity, service::TakenDown::Refused(refusal)),
         ReceiverCommand::WarmReset(_) => answer(identity, service::Resetting::Refused(refusal)),
+        ReceiverCommand::Operate(_) => answer(identity, service::Operated::Refused(refusal)),
         ReceiverCommand::PowerWords(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
@@ -1453,6 +1515,7 @@ async fn worker(
     parts: SessionParts,
     mut inbox: crate::radio::Work<ReceiverCommand, Outcome>,
     reset: u32,
+    cache: CacheCounters,
 ) -> Result<core::convert::Infallible, Ended> {
     let identity = parts.identity;
     let cycles = parts.cycles;
@@ -1497,6 +1560,7 @@ async fn worker(
                 cycles,
                 identity,
                 reset,
+                cache: &cache,
             },
             resting,
         )
@@ -1532,6 +1596,7 @@ struct Session<'a, 't, 'i> {
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
     identity: oer_chips_esp32s31_radio_phy::PhyCalibrationIdentity,
     reset: u32,
+    cache: &'a CacheCounters,
 }
 
 /// What rests between two registrations' lives: the bring-up's parts and
@@ -1629,6 +1694,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         cycles,
         identity,
         reset,
+        cache,
     } = session;
     let bring = loop {
         let (request, id) = inbox.next().await;
@@ -1652,6 +1718,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         place,
     } = resting;
     let (ap, seed) = (rest.ap, rest.seed);
+    let bring_cache;
     let up = async {
         let brought = apart!(bring_up(timer, radio, right, memory, rest, platform))?;
         let Brought {
@@ -1728,7 +1795,12 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         mut power_irq,
         station,
         mut held,
-    ) = match up.await {
+    ) = match {
+        let before = cache.snapshot();
+        let up = up.await;
+        bring_cache = cache_delta(&before, &cache.snapshot());
+        up
+    } {
         Ok(up) => up,
         Err((phase, index)) => {
             answer(
@@ -1746,6 +1818,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             register_micros,
             waits,
             register_polls,
+            cache: bring_cache,
         },
     );
     let up = pair::up(reset, &mut open, identity);
@@ -1942,6 +2015,200 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     },
                 });
             }
+            ReceiverCommand::Operate(request) => {
+                let Some(sender) = sender else {
+                    answer(id, service::Operated::Refused(Refusal::NoSender));
+                    continue;
+                };
+                let (mut ring, enabled, mut open) =
+                    match core::mem::replace(&mut receiving, Receiving::Stopped) {
+                        Receiving::Up {
+                            ring,
+                            enabled,
+                            open,
+                            steps: Steps::Open,
+                        } => (ring, enabled, open),
+                        held => {
+                            let refusal = match held {
+                                Receiving::Up { .. } => Refusal::StepFailed,
+                                Receiving::Stopped => Refusal::Down,
+                            };
+                            receiving = held;
+                            answer(id, service::Operated::Refused(refusal));
+                            continue;
+                        }
+                    };
+                let per_micro = oer_portable_settle::SettleLimit::new(Duration::from_micros(1))
+                    .map_or(1, |micro| cycles.cycles(micro));
+                let pace = request.period_millis;
+                let count = usize::from(request.count).min(service::OPERATIONS);
+                let mut operations =
+                    heapless::Vec::<service::Operation, { service::OPERATIONS }>::new();
+                let mut frames = 0_u32;
+                // A window before the first: the ring's last service before it.
+                let mut stamps = Stamps::default();
+                let opened = {
+                    let mut service = Service {
+                        ring: &mut ring,
+                        arena,
+                        spares: &mut spares,
+                        station,
+                        sender,
+                    };
+                    window(
+                        &mut service,
+                        cycles,
+                        u32::from(pace).max(1),
+                        None,
+                        &mut stamps,
+                    )
+                    .await
+                };
+                if let Ok(counts) = &opened {
+                    frames = frames.saturating_add(counts.patterns);
+                }
+                let mut failed = opened.err();
+                let mut last = stamps.last;
+                let mut served = 0;
+                for index in 0..count {
+                    if failed.is_some() {
+                        break;
+                    }
+                    let before = cache.snapshot();
+                    let began = cycles.sample();
+                    let done: Result<(RfOpen<'_, '_>, u32, u32), Failure> =
+                        match request.op {
+                            service::Op::Track => {
+                                let mut tally = ConversionTally::default();
+                                let tracked = crate::radio::track(open, platform, &mut tally).await;
+                                let conversions = tally.conversions();
+                                tracked.map(|open| {
+                                    (
+                                        open,
+                                        0,
+                                        conversions.ready.saturating_add(conversions.not_ready),
+                                    )
+                                })
+                            }
+                            service::Op::TrackTransmit => track_now(open, timer, platform)
+                                .await
+                                .map(|(open, _, conversions)| {
+                                    (
+                                        open,
+                                        0,
+                                        conversions.ready.saturating_add(conversions.not_ready),
+                                    )
+                                }),
+                            service::Op::CloseWake => close_and_wake(open, timer, platform)
+                                .await
+                                .map(|(open, _close, wake, _words)| (open, wake, 0)),
+                            service::Op::Channel => match turns.access.take() {
+                                Some((access, clocks_on)) => {
+                                    let mut clocked = WifiClocked::from_running(access, clocks_on);
+                                    let channel = if index % 2 == 0 {
+                                        1
+                                    } else {
+                                        u16::from(crate::radio::CHANNEL)
+                                    };
+                                    let mut observer =
+                                        oer_chips_esp32s31_radio_phy::NoopPhyTargetObserver;
+                                    let selected =
+                                        apart!(oer_chips_esp32s31_radio_phy::select_channel(
+                                            open,
+                                            &mut clocked,
+                                            platform,
+                                            channel,
+                                            crate::radio::CBW,
+                                            &mut observer,
+                                        ));
+                                    turns.access = Some(clocked.into_running());
+                                    selected
+                                        .map(|open| (open, 0, 0))
+                                        .map_err(|_| (phase::CHANNEL, 1))
+                                }
+                                None => Err((phase::CHANNEL, 0)),
+                            },
+                        };
+                    let ended = cycles.sample();
+                    let after = cache.snapshot();
+                    let (next, second_micros, conversions) = match done {
+                        Ok(done) => done,
+                        Err((phase, index)) => {
+                            // RF's guard went with the failed operation: the
+                            // radio stays down for this boot.
+                            answer(
+                                id,
+                                service::Operated::Failed(service::Failure { phase, index }),
+                            );
+                            return Err(Down);
+                        }
+                    };
+                    open = next;
+                    let _ = operations.push(service::Operation {
+                        micros: micros_of(ended.wrapping_sub(began), per_micro),
+                        second_micros,
+                        unserved_micros: 0,
+                        conversions,
+                        cache: cache_delta(&before, &after),
+                    });
+                    // At its pace, the ring served after each operation;
+                    // back to back, after the page's last.
+                    if pace > 0 || index.saturating_add(1) == count {
+                        let mut stamps = Stamps::default();
+                        let windowed = {
+                            let mut service = Service {
+                                ring: &mut ring,
+                                arena,
+                                spares: &mut spares,
+                                station,
+                                sender,
+                            };
+                            window(
+                                &mut service,
+                                cycles,
+                                u32::from(pace).max(1),
+                                None,
+                                &mut stamps,
+                            )
+                            .await
+                        };
+                        match windowed {
+                            Ok(counts) => frames = frames.saturating_add(counts.patterns),
+                            Err(failure) => failed = Some(failure),
+                        }
+                        let first = stamps.first.unwrap_or(stamps.last);
+                        let unserved = micros_of(first.wrapping_sub(last), per_micro);
+                        for operation in operations.iter_mut().skip(served) {
+                            operation.unserved_micros = unserved;
+                        }
+                        served = operations.len();
+                        last = stamps.last;
+                    }
+                }
+                match failed {
+                    Some((phase, index)) => {
+                        receiving = Receiving::Up {
+                            ring,
+                            enabled,
+                            open,
+                            steps: Steps::Failed,
+                        };
+                        answer(
+                            id,
+                            service::Operated::Failed(service::Failure { phase, index }),
+                        );
+                    }
+                    None => {
+                        receiving = Receiving::Up {
+                            ring,
+                            enabled,
+                            open,
+                            steps: Steps::Open,
+                        };
+                        answer(id, service::Operated::Done { operations, frames });
+                    }
+                }
+            }
             ReceiverCommand::Turn(request) => {
                 let Some(sender) = sender else {
                     answer(id, service::Turned::Refused(Refusal::NoSender));
@@ -1988,7 +2255,14 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         station,
                         sender,
                     };
-                    window(&mut service, cycles, request.millis, None).await
+                    window(
+                        &mut service,
+                        cycles,
+                        request.millis,
+                        None,
+                        &mut Stamps::default(),
+                    )
+                    .await
                 };
                 let before = match before {
                     Ok(before) => before,
@@ -2135,7 +2409,14 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         station,
                         sender,
                     };
-                    window(&mut service, cycles, request.millis, None).await
+                    window(
+                        &mut service,
+                        cycles,
+                        request.millis,
+                        None,
+                        &mut Stamps::default(),
+                    )
+                    .await
                 };
                 let after = match after {
                     Ok(after) => after,
@@ -2214,7 +2495,15 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                             service::Record::Chains => Some(&mut record),
                             service::Record::Counts => None,
                         };
-                        match window(&mut service, cycles, request.millis, chains).await {
+                        match window(
+                            &mut service,
+                            cycles,
+                            request.millis,
+                            chains,
+                            &mut Stamps::default(),
+                        )
+                        .await
+                        {
                             Ok(counts) => answer(
                                 id,
                                 service::Windowed::Counted {
@@ -2276,7 +2565,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::HandOver(_)
                     | ReceiverCommand::PowerWords(_)
                     | ReceiverCommand::TakeDown(_)
-                    | ReceiverCommand::WarmReset(_) => {}
+                    | ReceiverCommand::WarmReset(_)
+                    | ReceiverCommand::Operate(_) => {}
                 }
             }
         }

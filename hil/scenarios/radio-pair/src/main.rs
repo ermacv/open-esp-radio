@@ -105,11 +105,18 @@ const SMALL_RING: [Case; 3] = [
     },
 ];
 
+/// The PHY's operations at their pace, for the receiver built with
+/// `phy-pace`.
+const PACE: [Case; 1] = [Case {
+    name: "phy-pace",
+    run: pace::phy_pace,
+}];
+
 /// One step that answers at once.
-const STEP: Duration = Duration::from_secs(5);
+pub(crate) const STEP: Duration = Duration::from_secs(5);
 /// The bring-up: the PHY's registration and calibration, the MAC's cold
 /// start, the channel.
-const BRING_UP: Duration = Duration::from_secs(30);
+pub(crate) const BRING_UP: Duration = Duration::from_secs(30);
 /// Case C's rounds: enough for the sender to outlast the receiver's
 /// schedule, at the round's counted length, with half again as margin.
 /// Evaluated at build time: an overflow does not build.
@@ -234,6 +241,7 @@ static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
 mod first_frame;
+mod pace;
 mod ring_full;
 mod take_down;
 mod whole_list;
@@ -244,6 +252,7 @@ fn main() -> ExitCode {
         &[
             oer_tools_hil_harness::Group::for_role(RECEIVER, &[], &CASES),
             oer_tools_hil_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
+            oer_tools_hil_harness::Group::for_role(RECEIVER, &["phy-pace"], &PACE),
         ],
     )
 }

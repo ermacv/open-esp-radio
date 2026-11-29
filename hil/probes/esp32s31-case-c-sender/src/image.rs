@@ -727,6 +727,7 @@ async fn worker(
             register_micros,
             waits,
             register_polls,
+            cache: service::CacheCounts::default(),
         },
     );
     let up = pair::up(reset, &mut open, identity);

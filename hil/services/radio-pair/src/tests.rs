@@ -175,6 +175,32 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
                 pwdet_ready: poll,
             },
         },
+        cache: CacheCounts {
+            ibus_hits: u32::MAX,
+            ibus_misses: u32::MAX,
+            ibus_next_reads: u32::MAX,
+            dbus_hits: u32::MAX,
+            dbus_misses: u32::MAX,
+            dbus_next_reads: u32::MAX,
+        },
+    };
+    let full = Operation {
+        micros: u32::MAX,
+        second_micros: u32::MAX,
+        unserved_micros: u32::MAX,
+        conversions: u32::MAX,
+        cache: CacheCounts {
+            ibus_hits: u32::MAX,
+            ibus_misses: u32::MAX,
+            ibus_next_reads: u32::MAX,
+            dbus_hits: u32::MAX,
+            dbus_misses: u32::MAX,
+            dbus_next_reads: u32::MAX,
+        },
+    };
+    let operated = Operated::Done {
+        operations: core::iter::repeat_n(full, OPERATIONS).collect(),
+        frames: u32::MAX,
     };
     let hang = HangCounters {
         rx: u8::MAX,
@@ -213,6 +239,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         ("turned", encoded_length(&turned)),
         ("tracked", encoded_length(&tracked)),
         ("brought up", encoded_length(&up)),
+        ("operated", encoded_length(&operated)),
         (
             "taken down",
             encoded_length(&TakenDown::Down {
@@ -261,6 +288,11 @@ fn every_request_fits_the_images_payload_bound() {
             kind: TurnKind::CloseAndWake,
         }),
         encoded_length(&HandOver),
+        encoded_length(&Operate {
+            op: Op::TrackTransmit,
+            count: u8::MAX,
+            period_millis: u16::MAX,
+        }),
         encoded_length(&TakeDown {
             kind: TakeDownKind::LetGoRegistration { polls: u32::MAX },
         }),
@@ -289,5 +321,5 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // receiver eight and seven (the hand-over's, the take-down's and the
     // warm reset's among them; the power words answer with the page).
     assert_eq!(sender.len(), 9 + 8);
-    assert_eq!(receiver.len(), 9 + 15);
+    assert_eq!(receiver.len(), 9 + 17);
 }
