@@ -1,5 +1,6 @@
 //! The ESP32-S31 table through the chip-neutral accounting: each module has
-//! its vendor dependency edges, lowest first, at its counts' boundaries.
+//! its vendor dependency edges, lowest first, where no other held module
+//! lists them.
 
 use std::vec::Vec;
 
@@ -18,30 +19,29 @@ const IEEE802154_EDGES: [Dependency; 7] = [
     Dependency(crate::power::clock::ChipDependency::Ieee802154ApbAndMac),
 ];
 
-fn acquire(
-    counts: &mut ModemClockCounts,
-    dependencies: DependencySet<Dependency>,
-) -> Vec<Dependency> {
-    counts
+fn acquire(clocks: &mut ModemClocks, module: ModemClockModule) -> Vec<Dependency> {
+    clocks
         .acquire(
-            dependencies,
+            Module(module),
             crate::radio::modem::power_state::ModemPowerFound::for_test,
         )
         .low_bit_first()
         .collect()
 }
 
-fn release(
-    counts: &mut ModemClockCounts,
-    dependencies: DependencySet<Dependency>,
-) -> Vec<Dependency> {
-    counts.release(dependencies).0.low_bit_first().collect()
+fn release(clocks: &mut ModemClocks, module: ModemClockModule) -> Vec<Dependency> {
+    clocks.release(Module(module)).0.low_bit_first().collect()
 }
 
 #[test]
-fn the_table_is_in_index_order() {
+fn the_tables_are_in_index_order() {
+    use oer_chips_family_radio_modem_clock::ModemClockModule as _;
     for (position, dependency) in Dependency::LOW_BIT_FIRST.iter().enumerate() {
         assert_eq!(dependency.index().get(), position);
+    }
+    for (position, module) in Module::ALL.iter().enumerate() {
+        assert_eq!(module.index().get(), position);
+        assert_eq!(module.dependencies(), set(module.0));
     }
 }
 
@@ -55,13 +55,13 @@ fn set(module: ModemClockModule) -> DependencySet<Dependency> {
 
 #[test]
 fn the_ieee802154_set_is_acquired_and_released_low_bit_first() {
-    let mut counts = ModemClockCounts::new();
+    let mut clocks = ModemClocks::new();
     assert_eq!(
-        acquire(&mut counts, set(ModemClockModule::Ieee802154)),
+        acquire(&mut clocks, ModemClockModule::Ieee802154),
         IEEE802154_EDGES
     );
     assert_eq!(
-        release(&mut counts, set(ModemClockModule::Ieee802154)),
+        release(&mut clocks, ModemClockModule::Ieee802154),
         IEEE802154_EDGES
     );
 }
@@ -69,11 +69,11 @@ fn the_ieee802154_set_is_acquired_and_released_low_bit_first() {
 #[test]
 fn a_second_module_enables_only_its_missing_dependencies() {
     use ChipDependency as D;
-    let mut counts = ModemClockCounts::new();
-    acquire(&mut counts, set(ModemClockModule::Wifi));
+    let mut clocks = ModemClocks::new();
+    acquire(&mut clocks, ModemClockModule::Wifi);
     // Coexistence, the PLL source and the 80x1 clock are already on for Wi-Fi.
     assert_eq!(
-        acquire(&mut counts, set(ModemClockModule::Bluetooth)),
+        acquire(&mut clocks, ModemClockModule::Bluetooth),
         chip(&[
             D::Etm,
             D::BtMac,
@@ -84,11 +84,11 @@ fn a_second_module_enables_only_its_missing_dependencies() {
     );
     // Leaving Wi-Fi keeps every dependency Bluetooth still uses.
     assert_eq!(
-        release(&mut counts, set(ModemClockModule::Wifi)),
+        release(&mut clocks, ModemClockModule::Wifi),
         chip(&[D::WifiApb, D::WifiBb44m, D::WifiMac, D::WifiBb])
     );
     assert_eq!(
-        release(&mut counts, set(ModemClockModule::Bluetooth)),
+        release(&mut clocks, ModemClockModule::Bluetooth),
         chip(&[
             D::Pll160AndModemSource,
             D::Coexistence,
@@ -103,32 +103,23 @@ fn a_second_module_enables_only_its_missing_dependencies() {
 }
 
 #[test]
-fn the_analog_i2c_master_edge_follows_every_module_request() {
+fn the_analog_i2c_master_edge_follows_its_last_lister() {
     let analog = Dependency(ChipDependency::AnalogI2cMaster);
-    let mut counts = ModemClockCounts::new();
-    assert!(acquire(&mut counts, set(ModemClockModule::Phy)).contains(&analog));
-    // The platform owner counts analog-I2C references, so each request
-    // reaches it even while the dependency is already enabled.
-    assert_eq!(
-        acquire(&mut counts, set(ModemClockModule::AnalogI2cMaster)),
-        [analog]
-    );
-    assert_eq!(
-        release(&mut counts, set(ModemClockModule::AnalogI2cMaster)),
-        [analog]
-    );
-    assert!(release(&mut counts, set(ModemClockModule::Phy)).contains(&analog));
+    let mut clocks = ModemClocks::new();
+    assert!(acquire(&mut clocks, ModemClockModule::Phy).contains(&analog));
+    // The PHY lists the master already: a second lister has no edge.
+    assert!(acquire(&mut clocks, ModemClockModule::AnalogI2cMaster).is_empty());
+    assert!(release(&mut clocks, ModemClockModule::AnalogI2cMaster).is_empty());
+    assert!(release(&mut clocks, ModemClockModule::Phy).contains(&analog));
 }
 
-/// The build's bound counts the modules the radio holds: the PHY's,
-/// calibration's and Wi-Fi's; the shared PLL source and 80x1 clock have all
-/// three, the PHY's own front-end clocks one.
+/// The PHY's module held twice has the first hold's edges alone, and its
+/// release once has them all: the accounting keeps which modules are held.
 #[test]
-fn the_held_modules_bound_each_dependency_s_holders() {
-    assert_eq!(holders(ChipDependency::Pll160AndModemSource), 3);
-    assert_eq!(holders(ChipDependency::WifiBb80x1), 3);
-    assert_eq!(holders(ChipDependency::ModemPrivateFe), 1);
-    assert_eq!(holders(ChipDependency::Ieee802154ApbAndMac), 0);
-    assert!(held(ChipDependency::Coexistence));
-    assert!(!held(ChipDependency::BtMac));
+fn a_module_held_twice_is_held_once() {
+    let mut clocks = ModemClocks::new();
+    let first = acquire(&mut clocks, ModemClockModule::Phy);
+    assert!(acquire(&mut clocks, ModemClockModule::Phy).is_empty());
+    assert_eq!(release(&mut clocks, ModemClockModule::Phy), first);
+    assert!(release(&mut clocks, ModemClockModule::Phy).is_empty());
 }

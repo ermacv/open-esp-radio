@@ -550,11 +550,9 @@ impl WifiPartition {
 pub struct ProtocolPartitions {
     pub wifi: WifiPartition,
     pub wifi_coex: CoexAbsent<WifiMember>,
-    /// The right to the PHY's one state place.
+    /// The right to the PHY's one state place, and to hold the PHY's
+    /// modem clocks.
     pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
-    /// The PHY module's modem clocks, not held: the one token their enable
-    /// takes.
-    pub phy_module: crate::radio::domain::PhyModuleFree<crate::radio::domain::ChipPhy>,
 }
 
 /// Why a split cannot become the neutral root again.
@@ -614,7 +612,6 @@ impl RadioHardware {
                 wifi,
                 wifi_coex: CoexAbsent::issued(),
                 phy: crate::radio::domain::PhyStateRight::issued(),
-                phy_module: crate::radio::domain::PhyModuleFree::issued(),
             },
         )
     }
@@ -652,10 +649,8 @@ impl RadioHardware {
             wifi,
             wifi_coex: _,
             phy: right,
-            phy_module,
         } = partitions;
         right.returned();
-        phy_module.returned();
         Ok(Self::returned(
             RadioPartitions {
                 shared: registers,

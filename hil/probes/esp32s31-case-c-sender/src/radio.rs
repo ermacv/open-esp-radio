@@ -348,9 +348,8 @@ pub(crate) async fn bring_up<'p>(
         wifi,
         wifi_coex: coex,
         phy: right,
-        phy_module,
     } = partitions;
-    let (mut phy, cold) = PhyPlace::new(right, phy_module, memory).fill();
+    let (mut phy, cold) = PhyPlace::new(right, memory).fill();
     let _before = timer.tally().take();
     let began = timer.now();
     let open = register(&mut radio, &mut phy, cold, timer, platform, identity).await?;

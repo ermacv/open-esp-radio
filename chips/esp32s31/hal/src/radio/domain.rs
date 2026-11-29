@@ -12,16 +12,14 @@
 //! field the radio's modules share is the modem clock accounting's, written
 //! only at its first hold and its last release.
 //!
-//! Modem clocks are counted per dependency by the modem clock accounting
-//! inside the domain. Each module's hold is one token: the PHY's
-//! ([`PhyModuleHeld`], made from the split's one [`PhyModuleFree`]), its
-//! calibration's ([`CalibrationClocks`], which borrows the PHY's hold for its
-//! length) and Wi-Fi's (`WifiClocksOn`, made from the one Wi-Fi partition).
-//! An enable takes its module's token and a release gives it back, so
-//! neither can refuse, and a module leaving never disables a clock another
-//! still holds. Wi-Fi's hold is nested inside the PHY's only by its callers'
-//! order: the PHY's hold moves through its operations by value, which no
-//! borrow can follow. The domain's own platform clocks
+//! Modem clocks are the modem clock accounting's inside the domain: it keeps
+//! which modules are held and derives each dependency's edge from that, so
+//! a module leaving never disables a clock another still holds, a second
+//! hold of a module and a release of one not held change nothing, and
+//! neither can refuse. The authority to hold and release the PHY's and its
+//! calibration's modules is the PHY's one right ([`PhyStateRight`]), which
+//! the PHY's handle keeps for its life; Wi-Fi's is its partition's owner.
+//! The domain's own platform clocks
 //! ([`crate::power::platform`]) give the upstream 160 MHz source, the
 //! analog-I2C master clock and coexistence's clock.
 //!
@@ -30,7 +28,7 @@
 
 use crate::radio::ieee80211::registers::WifiRadioRegisters;
 
-use crate::power::clock::{ModemClockCounts, ModemClockModule, ModemExecution};
+use crate::power::clock::{ModemClockModule, ModemClocks, ModemExecution, Module};
 pub use crate::power::radio::{RadioClient, RadioMember, WifiMember};
 #[cfg(test)]
 use crate::radio::coex::PhyGrantProtectError;
@@ -47,100 +45,8 @@ pub use lent::{PhyHardware, PhyLoan};
 struct SharedRadioState {
     registers: SharedRadioRegisters,
     phy: PhyRouteState,
-    clocks: ModemClockCounts,
+    clocks: ModemClocks,
     phy_grant_protected: bool,
-}
-
-/// The PHY module's modem clocks, not held: the split makes it once,
-/// beside [`PhyStateRight`], and the reunion takes it back. Only
-/// [`RadioDomain::enable_phy_clocks`] takes it.
-///
-/// ```compile_fail,E0451
-/// use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyModuleFree};
-/// let _forged = PhyModuleFree::<ChipPhy> { _sealed: core::marker::PhantomData };
-/// ```
-///
-/// One token makes one hold: a second enable needs a second token, and the
-/// token moved into the first.
-///
-/// ```compile_fail,E0382
-/// use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyModuleFree, RadioDomain};
-/// fn twice(radio: &mut RadioDomain, free: PhyModuleFree<ChipPhy>) {
-///     let _first = radio.enable_phy_clocks(free);
-///     let _second = radio.enable_phy_clocks(free);
-/// }
-/// ```
-#[must_use = "the PHY module's clocks are enabled from this token, and the reunion takes it back"]
-#[derive(Debug)]
-pub struct PhyModuleFree<P> {
-    _sealed: core::marker::PhantomData<P>,
-}
-
-/// The PHY module's modem clocks, held: `PERIPH_PHY_MODULE` from the first
-/// `esp_phy_enable` until the last `esp_phy_disable`. Made only by
-/// [`RadioDomain::enable_phy_clocks`] and taken only by
-/// [`RadioDomain::release_phy_clocks`].
-///
-/// ```compile_fail,E0451
-/// use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyModuleHeld};
-/// let _forged = PhyModuleHeld::<ChipPhy> { _sealed: core::marker::PhantomData };
-/// ```
-#[must_use = "the PHY module's clocks stay on until their release takes this hold"]
-#[derive(Debug)]
-pub struct PhyModuleHeld<P> {
-    _sealed: core::marker::PhantomData<P>,
-}
-
-/// The PHY calibration module's modem clocks, held:
-/// `PERIPH_PHY_CALIBRATION_MODULE`, only while a registration or a wake
-/// runs. It borrows the PHY's hold exclusively for its length, so two are
-/// never alive at once and none outlives the PHY's.
-///
-/// ```compile_fail,E0499
-/// use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyModuleHeld, RadioDomain};
-/// fn twice(radio: &mut RadioDomain, phy: &mut PhyModuleHeld<ChipPhy>) {
-///     let first = radio.enable_calibration_clocks(phy);
-///     let second = radio.enable_calibration_clocks(phy);
-///     radio.release_calibration_clocks(first);
-///     radio.release_calibration_clocks(second);
-/// }
-/// ```
-#[must_use = "calibration's clocks stay on until their release takes this hold"]
-#[derive(Debug)]
-pub struct CalibrationClocks<'phy, P> {
-    _phy: core::marker::PhantomData<&'phy mut PhyModuleHeld<P>>,
-}
-
-impl PhyModuleHeld<ChipPhy> {
-    /// A hold over a host-test domain, without MMIO and without counting
-    /// the clocks.
-    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "riscv32")))]
-    #[doc(hidden)]
-    pub const fn for_host_test() -> Self {
-        Self {
-            _sealed: core::marker::PhantomData,
-        }
-    }
-}
-
-impl PhyModuleFree<ChipPhy> {
-    /// A token over a host-test domain, as a release would give it back,
-    /// without MMIO.
-    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "riscv32")))]
-    #[doc(hidden)]
-    pub const fn for_host_test() -> Self {
-        Self::issued()
-    }
-
-    pub(crate) const fn issued() -> Self {
-        Self {
-            _sealed: core::marker::PhantomData,
-        }
-    }
-
-    pub(crate) const fn returned(self) {
-        let Self { _sealed: _ } = self;
-    }
 }
 
 /// The right to the PHY's one state place.
@@ -206,7 +112,7 @@ impl RadioDomain {
             state: SharedRadioState {
                 registers,
                 phy,
-                clocks: ModemClockCounts::new(),
+                clocks: ModemClocks::new(),
                 phy_grant_protected: false,
             },
         }
@@ -371,41 +277,32 @@ impl RadioDomain {
         (state.registers.radio_phy_mut(), &mut state.phy)
     }
 
-    /// Enable the PHY module's modem clocks: `PERIPH_PHY_MODULE`'s
+    /// Hold the PHY module's modem clocks: `PERIPH_PHY_MODULE`'s
     /// `modem_clock_module_enable`, from the first `esp_phy_enable`. The
     /// monotonic modem ICG maps are ORed in, then only dependencies no other
     /// module holds are switched on. The upstream 160 MHz source and the
-    /// analog-I2C master clock are the domain's platform clocks.
-    pub fn enable_phy_clocks(&mut self, free: PhyModuleFree<ChipPhy>) -> PhyModuleHeld<ChipPhy> {
-        let PhyModuleFree { _sealed } = free;
+    /// analog-I2C master clock are the domain's platform clocks. A hold of a
+    /// module held already changes nothing.
+    pub fn enable_phy_clocks(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
         self.acquire_module(ModemClockModule::Phy);
-        PhyModuleHeld { _sealed }
     }
 
     /// Release the PHY module's modem clocks, at the last `esp_phy_disable`:
-    /// only dependencies no other module holds are switched off.
-    pub fn release_phy_clocks(&mut self, held: PhyModuleHeld<ChipPhy>) -> PhyModuleFree<ChipPhy> {
-        let PhyModuleHeld { _sealed } = held;
+    /// only dependencies no other module holds are switched off. A module
+    /// not held changes nothing.
+    pub fn release_phy_clocks(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
         self.release_module(ModemClockModule::Phy);
-        PhyModuleFree { _sealed }
     }
 
-    /// Enable the PHY calibration module's modem clocks for one registration
+    /// Hold the PHY calibration module's modem clocks for one registration
     /// or wake: ESP-IDF's `phy_module_enable`.
-    pub fn enable_calibration_clocks<'phy>(
-        &mut self,
-        _phy: &'phy mut PhyModuleHeld<ChipPhy>,
-    ) -> CalibrationClocks<'phy, ChipPhy> {
+    pub fn enable_calibration_clocks(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
         self.acquire_module(ModemClockModule::PhyCalibration);
-        CalibrationClocks {
-            _phy: core::marker::PhantomData,
-        }
     }
 
     /// Release the PHY calibration module's modem clocks after its
     /// registration or wake, whatever its outcome.
-    pub fn release_calibration_clocks(&mut self, clocks: CalibrationClocks<'_, ChipPhy>) {
-        let CalibrationClocks { _phy } = clocks;
+    pub fn release_calibration_clocks(&mut self, _phy: &mut PhyStateRight<ChipPhy>) {
         self.release_module(ModemClockModule::PhyCalibration);
     }
 
@@ -425,7 +322,7 @@ impl RadioDomain {
         let state = self.state_mut();
         oer_chips_family_radio_modem_clock::execution::acquire(
             &mut state.clocks,
-            crate::power::clock::module_dependencies(module),
+            Module(module),
             &mut ModemExecution {
                 port: &mut state.registers.radio_phy,
                 platform: &mut state.registers.platform,
@@ -437,7 +334,7 @@ impl RadioDomain {
         let state = self.state_mut();
         oer_chips_family_radio_modem_clock::execution::release(
             &mut state.clocks,
-            crate::power::clock::module_dependencies(module),
+            Module(module),
             &mut ModemExecution {
                 port: &mut state.registers.radio_phy,
                 platform: &mut state.registers.platform,
@@ -445,13 +342,19 @@ impl RadioDomain {
         );
     }
 
-    /// The holders of each modem clock dependency `module` lists, for a
-    /// test of the accounting.
+    /// Whether `module` is held, for a test of the accounting.
     #[cfg(test)]
-    pub(crate) fn module_holders(&self, module: ModemClockModule) -> std::vec::Vec<u8> {
+    pub(crate) fn module_held(&self, module: ModemClockModule) -> bool {
+        self.state().clocks.holds(Module(module))
+    }
+
+    /// Whether each modem clock dependency `module` lists is on, for a test
+    /// of the accounting.
+    #[cfg(test)]
+    pub(crate) fn module_dependencies_on(&self, module: ModemClockModule) -> std::vec::Vec<bool> {
         crate::power::clock::module_dependencies(module)
             .low_bit_first()
-            .map(|dependency| self.state().clocks.holders(dependency))
+            .map(|dependency| self.state().clocks.on(dependency))
             .collect()
     }
 

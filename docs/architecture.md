@@ -1186,11 +1186,12 @@ written only by the modem clock accounting, at its first hold and its last
 release, the modem's bus clock, ICG code and maps being its edge of "any
 holder". HAL keeps the clock-word claim, register atoms and PHY custody. S31 modem clock
 tables live in `knowledge::modem_clock`, with a HAL newtype implementing the
-family dependency contract. `oer-chips-family-radio-modem-clock` counts each
-dependency's holders and its `execution` orders the upstream-source and device
-edges; none can refuse. A module's hold is one token (the PHY's
-`PhyModuleHeld`, from the split's one `PhyModuleFree`; calibration's, which
-borrows it; Wi-Fi's `WifiClocksOn`), so the build bounds every count. The
+family dependency and module contracts. `oer-chips-family-radio-modem-clock`
+keeps which modules are held and derives each dependency's edge from that,
+and its `execution` orders the upstream-source and device edges; none can
+refuse, and a second hold of a module or a release of one not held changes
+nothing. The PHY's right (`PhyStateRight`) is the authority over the PHY's
+and calibration's holds, Wi-Fi's partition over Wi-Fi's. The
 family `oer-chips-family-radio-power` keeps the registration's epoch and Wi-Fi's
 low-power clock choice. The S31 HAL binding retains
 affine public proofs and clock guards and lends its register atoms to those

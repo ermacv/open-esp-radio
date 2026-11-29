@@ -1,4 +1,4 @@
-//! The platform words' gates and their holders.
+//! The platform words' gates, each held or free.
 use super::{I2cMasterSource, PlatformClock, PlatformClocks};
 use oer_chips_esp32s31_pac::modem_syscon::clk_conf::ClkI2cMstSel160m;
 use oer_chips_esp32s31_pac::{hp_sys_clkrst::HpSysClkrstPll160, modem_lpcon::ModemLpconChipClocks};
@@ -28,19 +28,26 @@ impl I2cMasterSource for Source {
 }
 
 #[test]
-fn the_first_hold_opens_a_closed_gate_and_the_last_closes_it_keeping_every_other_bit() {
+fn a_hold_opens_a_closed_gate_and_its_release_closes_it_keeping_every_other_bit() {
     let (mut lpcon, mut clkrst) = memory();
     let mut clocks = PlatformClocks::host(&mut lpcon, &mut clkrst).expect("memory holds the words");
     let mut source = Source(ClkI2cMstSel160m::Default);
     for clock in ALL {
         assert!(!clocks.gate_open(clock));
         clocks.acquire(clock, &mut source);
-        assert!(clocks.gate_open(clock), "{clock:?}: the first hold opens");
+        assert!(clocks.gate_open(clock), "{clock:?}: the hold opens");
         clocks.acquire(clock, &mut source);
+        assert!(
+            clocks.gate_open(clock),
+            "{clock:?}: a held clock stays held"
+        );
         clocks.release(clock, &mut source);
-        assert!(clocks.gate_open(clock), "{clock:?}: a hold is left");
+        assert!(!clocks.gate_open(clock), "{clock:?}: the release closes");
         clocks.release(clock, &mut source);
-        assert!(!clocks.gate_open(clock), "{clock:?}: the last hold closes");
+        assert!(
+            !clocks.gate_open(clock),
+            "{clock:?}: a free clock stays free"
+        );
     }
     assert_eq!(source.0, ClkI2cMstSel160m::Default, "the source as found");
     drop(clocks);
@@ -54,7 +61,7 @@ fn the_first_hold_opens_a_closed_gate_and_the_last_closes_it_keeping_every_other
     assert_eq!(lpcon.read_clk_conf().record_word(), 0xa5a5_a5a0);
 }
 
-/// A gate the boot left open stays open after the last release, and the
+/// A gate the boot left open stays open after the release, and the
 /// analog-I2C master's source is selected while held and written back as
 /// found.
 #[test]
@@ -68,7 +75,7 @@ fn a_gate_found_open_stays_open_and_the_source_goes_back_as_found() {
     assert_eq!(
         source.0,
         ClkI2cMstSel160m::I2cMst160m,
-        "the first hold selects 160 MHz"
+        "the hold selects 160 MHz"
     );
     // A second epoch starts with every gate open, as the boot leaves two.
     for clock in ALL {
