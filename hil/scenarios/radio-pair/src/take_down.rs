@@ -388,15 +388,33 @@ fn reset_once(
         "console": console,
         "next": next,
     });
-    let verdict = match (console.is_empty(), next) {
-        (true, Ok(_)) => Ok(()),
-        (false, _) => Err(format!(
-            "{kind:?}: the console's words: {}",
-            console.join(", ")
-        )),
-        (true, Err(reason)) => Err(format!("{kind:?}: next: {reason}")),
-    };
+    let verdict = warm_verdict(
+        kind,
+        &console,
+        next.as_ref().map(drop).map_err(String::as_str),
+    );
     Ok((sample, verdict))
+}
+
+/// A warm reset's verdict: the console's words not as received and the
+/// next bring-up's failure, each named when it is there.
+fn warm_verdict(
+    kind: WarmResetKind,
+    console: &[String],
+    next: Result<(), &str>,
+) -> Result<(), String> {
+    let mut reasons = Vec::new();
+    if !console.is_empty() {
+        reasons.push(format!("the console's words: {}", console.join(", ")));
+    }
+    if let Err(reason) = next {
+        reasons.push(format!("next: {reason}"));
+    }
+    if reasons.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{kind:?}: {}", reasons.join("; ")))
+    }
 }
 
 /// `warm-reset`: three software resets and one by the watchdog with the
@@ -432,6 +450,24 @@ pub(crate) fn warm_reset(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_warm_reset_names_both_of_its_failures() {
+        let console = vec![String::from("UsbSerialJtagConf0 None, not 0x4200")];
+        let both = warm_verdict(WarmResetKind::Watchdog, &console, Err("no traffic"));
+        assert_eq!(
+            both,
+            Err(String::from(
+                "Watchdog: the console's words: UsbSerialJtagConf0 None, not 0x4200; next: no traffic"
+            ))
+        );
+        assert_eq!(
+            warm_verdict(WarmResetKind::Software, &[], Err("no traffic")),
+            Err(String::from("Software: next: no traffic"))
+        );
+        assert!(warm_verdict(WarmResetKind::Software, &console, Ok(())).is_err());
+        assert_eq!(warm_verdict(WarmResetKind::Software, &[], Ok(())), Ok(()));
+    }
 
     fn down(close_control: Written) -> TakenDown {
         TakenDown::Down {

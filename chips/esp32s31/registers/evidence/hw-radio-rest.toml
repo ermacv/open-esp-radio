@@ -16,7 +16,7 @@ description = "SOURCE: stand s31-a rev0, run radio-pair-1795902918304273628, `--
 
 [[sources]]
 id = "HW_S31_REF160M_SHORT_CLOSURE_CONSOLE_20261129"
-description = "SOURCE: stand s31-a rev0, the measurement of tasks/479 (tree 70328b1b6, evidence/479-repeat/radio-pair-1795947294504822987.json, SHA-256 f83c8f90b408adfcb4456a72b1b5cd8ef7b29853693434d252a869e1ff256c7b; again evidence/485/radio-pair-1795947885446660795.json, SHA-256 760d3c7f0d234ac976b4989343bab3a173fab46bcf18aebe591831bd624c8db4). With the radio down and nothing in flight on the console (its last answer had left 20 ms before), HP_SYS_CLKRST.REF_160M_CTRL0.REG_REF_160M_CLK_EN was closed for about 1 ms (323 093 to 323 935 cycles at 320 cycles per microsecond) and opened again, nothing else written. In three tries of three in each run the console answered on the same boot, with no reopening of the host's link."
+description = "SOURCE: stand s31-a rev0, the console measurement (tree 70328b1b6, evidence/479-repeat/radio-pair-1795947294504822987.json, SHA-256 f83c8f90b408adfcb4456a72b1b5cd8ef7b29853693434d252a869e1ff256c7b; again evidence/485/radio-pair-1795947885446660795.json, SHA-256 760d3c7f0d234ac976b4989343bab3a173fab46bcf18aebe591831bd624c8db4). With the radio down and nothing in flight on the console (its last answer had left 20 ms before), HP_SYS_CLKRST.REF_160M_CTRL0.REG_REF_160M_CLK_EN was closed for about 1 ms (323 093 to 323 935 cycles at 320 cycles per microsecond) and opened again, nothing else written. In three tries of three in each run the console answered on the same boot, with no reopening of the host's link."
 
 [[sources]]
 id = "HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129"
