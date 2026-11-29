@@ -982,6 +982,57 @@ fn a_ring_written_whole_is_given_whole_in_one_service_and_goes_on() {
     assert_eq!(serve_copying(&mut bench, None), 1);
 }
 
+brand!(whole_list);
+/// One frame nobody acknowledges over every descriptor, its last the tail:
+/// the walker stands with NEXT zero, nothing can be linked behind the tail,
+/// and the order's republication atom re-arms every descriptor in place,
+/// links them as published, writes BASE to the head and rings; the walker
+/// takes BASE at the zero link and the next frame lands at d0.
+#[test]
+fn the_whole_list_chain_is_republished_and_the_walker_starts_at_the_head() {
+    let mut bench = bench::<whole_list::Rx>();
+    bench.follow_links();
+    let _enabled = bench.enable();
+    assert_eq!(
+        bench.links().arrive(Air::Unacknowledged, RING, 40),
+        Landed::Written
+    );
+    assert_eq!(
+        (bench.links().last, bench.links().next),
+        (Some(RING - 1), None)
+    );
+    let rings = bench.ring.walker.rings;
+    assert_eq!(serve_copying(&mut bench, None), 1, "the one chain");
+    assert_eq!(bench.ring.walker.rings, rings + 1, "one doorbell");
+    assert_eq!(
+        bench.ring.walker.base,
+        Some(bench.descriptor_address(0)),
+        "BASE written to the head"
+    );
+    assert_eq!(bench.links().next, Some(0), "the walker at the head");
+    for index in 0..RING {
+        let descriptor = &bench.ring.table.descriptors.ring[index];
+        assert_eq!(descriptor.word0(), bench.arm_word());
+        let next = (index + 1 < RING).then(|| bench.descriptor_address(index + 1));
+        assert_eq!(
+            descriptor.next_address(),
+            next.unwrap_or(0),
+            "linked as published"
+        );
+    }
+    assert_eq!(
+        (bench.ring.list.start().get(), bench.ring.list.tail().get()),
+        (0, RING - 1)
+    );
+    assert_eq!(
+        bench.links().arrive(Air::Addressed, 1, 80),
+        Landed::Written,
+        "the next frame lands at d0"
+    );
+    assert_eq!(bench.links().last, Some(0));
+    assert_eq!(serve_copying(&mut bench, None), 1);
+}
+
 brand!(addressed_tail);
 /// An addressed frame is not written into the descriptor whose link is
 /// zero: the walker stops before the tail, and the ring goes on.

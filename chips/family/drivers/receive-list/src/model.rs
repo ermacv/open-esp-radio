@@ -16,14 +16,20 @@
 //!   with something linked behind `LAST` (`HW_RX_WHOLE_SERVICE_STANDS_20261127`,
 //!   `HW_RX_EXHAUSTED_TAIL_APPEND_EXIT_20261119`).
 //!
-//! What it does not model: timing, a frame longer than the list's armed
-//! descriptors up to the tail (it is lost here; the hardware's answer is not
-//! on record), BASE on a running walker, the MAC's own drops.
+//! - A frame longer than the descriptors armed ahead of it is not stored and
+//!   leaves the list as it was: no `RX_DONE`, the cursor unmoved, an addressed
+//!   one not acknowledged (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`).
+//! - Standing at a zero link, the walker takes BASE at a doorbell
+//!   (`HW_RX_BASE_HEAD_20261122`): the republication sends it to the head.
+//!
+//! What it does not model: timing, BASE on a running walker, the MAC's own
+//! drops, a frame under the No Ack policy.
 
 use std::vec::Vec;
 
 use crate::{
-    Completed, Exchangeable, Geometry, Index, LeftRaw, Port, Raw, RawNext, Rearmable, Rung, Word,
+    Completed, Exchangeable, Geometry, Index, LeftRaw, Port, Raw, RawNext, Rearmable, Rung,
+    WholeList, Word,
 };
 
 /// A buffer's identity: the frame it last held, if any.
@@ -301,6 +307,34 @@ impl<const N: usize> Port<N> for Model<N> {
             self.next = self.last.and_then(|last| self.descriptors[last].link);
         }
         Rung::Accepted
+    }
+
+    fn republish(&mut self, list: WholeList<N>) -> Rung {
+        assert_eq!(list.unit().count(), N, "a republication spans the list");
+        for (index, descriptor) in self.descriptors.iter_mut().enumerate() {
+            descriptor.armed = true;
+            descriptor.done = None;
+            descriptor.buffer.frame = None;
+            descriptor.link = (index + 1 < N).then_some(index + 1);
+        }
+        self.rings += 1;
+        match self.doorbell {
+            Doorbell::Stuck => Rung::Pending,
+            Doorbell::Inert => Rung::Accepted,
+            Doorbell::InertOnce => {
+                self.doorbell = Doorbell::Taken;
+                Rung::Accepted
+            }
+            Doorbell::Taken => {
+                // BASE is taken at a doorbell while the walker stands at a
+                // zero link (`HW_RX_BASE_HEAD_20261122`).
+                if self.next.is_none() {
+                    self.last = None;
+                    self.next = Some(0);
+                }
+                Rung::Accepted
+            }
+        }
     }
 
     fn ring_until_left(&mut self) -> LeftRaw {

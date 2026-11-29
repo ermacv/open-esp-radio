@@ -207,6 +207,35 @@ impl<const N: usize, F: Copy> Exchangeable<N, F> {
     }
 }
 
+/// The one completed unit that spans the whole list, made only by the order
+/// from one cursor read of a service: `NEXT` zero, `LAST` the tail, and the
+/// unit from `start` ending at `LAST` with as many descriptors as the list.
+/// Nothing can be linked behind the tail and the walker stores nothing more,
+/// so the HAL's republication atom takes it by value: the list published
+/// anew in place (`HW_RX_WHOLE_LIST_CHAIN_STOPS_20261129`,
+/// `HW_RX_REPUBLISHED_RESTARTS_20261129`).
+#[derive(Debug, Eq, PartialEq)]
+pub struct WholeList<const N: usize> {
+    unit: Completed<N>,
+}
+
+impl<const N: usize> WholeList<N> {
+    /// The unit.
+    #[must_use]
+    pub const fn unit(&self) -> &Completed<N> {
+        &self.unit
+    }
+}
+
+/// How far a chain reaches.
+#[derive(Debug, Eq, PartialEq)]
+enum Reach<const N: usize> {
+    /// Part of the list: consumed by its re-arm behind the tail.
+    Part,
+    /// The whole list: consumed by the list's republication.
+    WholeList(WholeList<N>),
+}
+
 /// A completed unit inside the limits of a re-arm in place, made only by the
 /// order after its join or discard: the HAL's re-arm atom takes it by
 /// value, once.
@@ -268,6 +297,11 @@ pub trait Port<const N: usize> {
     /// The doorbell rung, and waited for within its settle until it is taken
     /// and the walker's `NEXT` left zero.
     fn ring_until_left(&mut self) -> LeftRaw;
+    /// The list published anew in place: every descriptor re-armed with its
+    /// own buffer and linked as a cold publication links them, the walker's
+    /// start written to the head, the doorbell rung within its settle. No
+    /// buffer leaves the list.
+    fn republish(&mut self, list: WholeList<N>) -> Rung;
 }
 
 /// [`Port::ring_until_left`]'s answer.
@@ -515,6 +549,7 @@ pub struct ChainUnit<'v, 'w, const N: usize, P: Port<N>> {
     walk: &'v mut Walk<'w, N, P>,
     unit: Completed<N>,
     last: P::Last,
+    reach: Reach<N>,
 }
 
 /// A chain inside the limits of a join into a place of `L` bytes
@@ -523,15 +558,16 @@ pub struct ChainFit<'v, 'w, const N: usize, P: Port<N>, const L: usize> {
     walk: &'v mut Walk<'w, N, P>,
     unit: Completed<N>,
     last: P::Last,
+    reach: Reach<N>,
 }
 
 impl<const N: usize, P: Port<N>, const L: usize> ChainFit<'_, '_, N, P, L> {
-    /// Its frame joined into `place` by one copy, its buffers re-armed in
-    /// place and linked behind the tail: the frame's bytes.
+    /// Its frame joined into `place` by one copy, then its buffers re-armed
+    /// in place and linked behind the tail, or, for the unit that spans the
+    /// whole list, the list published anew: the frame's bytes.
     pub fn join(self, place: &mut [u8; L]) -> usize {
         let copied = self.walk.port.copy_chain(&self.unit, self.last, place);
-        self.walk.port.rearm(Rearmable { unit: self.unit });
-        self.walk.linked(self.unit);
+        self.walk.consumed(self.unit, self.reach);
         copied
     }
 }
@@ -556,8 +592,26 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
             // waits; otherwise the doorbell sends the walker on at LAST's
             // link (`HW_RX_REBIND_AT_LAST_20261118`: an armed descriptor
             // ahead of the walker).
-            if self.list.tail == last {
+            if self.list.tail == last && count != N {
                 return None;
+            }
+            if count == N {
+                // The one unit spans the whole list, its last descriptor the
+                // tail: nothing can be linked behind it, and the walker stores
+                // nothing more (`HW_RX_WHOLE_LIST_CHAIN_STOPS_20261129`). It
+                // is offered as it is; its consumption republishes the list.
+                return self.offer(
+                    head,
+                    last,
+                    count,
+                    Reach::WholeList(WholeList {
+                        unit: Completed {
+                            first: head,
+                            last,
+                            count,
+                        },
+                    }),
+                );
             }
             self.rung = self.rearmed;
             match self.port.ring_until_left() {
@@ -573,6 +627,18 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                 }
             }
         }
+        self.offer(head, last, count, Reach::Part)
+    }
+
+    /// The unit from `head` to `last`, of `count` descriptors, offered by its
+    /// last word's length.
+    fn offer(
+        &mut self,
+        head: Index<N>,
+        last: Index<N>,
+        count: usize,
+        reach: Reach<N>,
+    ) -> Option<Offered<'_, 'w, N, P>> {
         let Word::Done { length } = self.port.word(last) else {
             return None;
         };
@@ -604,6 +670,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                 walk: self,
                 unit,
                 last,
+                reach,
             })),
             Offer::Wrong => {
                 self.anomaly = Some(Anomaly::Length {
@@ -665,6 +732,36 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                     self.port.ring()
                 } else {
                     Rung::Accepted
+                }
+            }
+        }
+    }
+
+    /// A chain consumed: re-armed in place and linked behind the tail, or, for
+    /// the unit that spans the whole list, the list published anew. After the
+    /// republication the list is as its cold publication leaves it, the
+    /// doorbell's answer is kept as every other is, and the walk offers
+    /// nothing more: the cursor it read is the old list's.
+    fn consumed(&mut self, unit: Completed<N>, reach: Reach<N>) {
+        match reach {
+            Reach::Part => {
+                self.port.rearm(Rearmable { unit });
+                self.linked(unit);
+            }
+            Reach::WholeList(list) => {
+                let rung = self.port.republish(list);
+                if let (Some(start), Some(tail)) =
+                    (Index::checked(0), Index::checked(N.wrapping_sub(1)))
+                {
+                    self.list.start = start;
+                    self.list.tail = tail;
+                }
+                self.rearmed = self.rearmed.saturating_add(unit.count);
+                self.rung = self.rearmed;
+                self.remaining = 0;
+                if rung == Rung::Pending {
+                    self.list.last_ring = Rung::Pending;
+                    self.anomaly = Some(Anomaly::DoorbellPending);
                 }
             }
         }
@@ -781,13 +878,15 @@ impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
         if L < needed {
             return Err((CopyRefused::Short { needed }, self));
         }
-        if let Some(blocked) = self.walk.cursor.blocks(self.unit.last) {
+        if let (Reach::Part, Some(blocked)) = (&self.reach, self.walk.cursor.blocks(self.unit.last))
+        {
             return Err((CopyRefused::Blocked(blocked), self));
         }
         Ok(ChainFit {
             walk: self.walk,
             unit: self.unit,
             last: self.last,
+            reach: self.reach,
         })
     }
 
@@ -798,11 +897,11 @@ impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
     ///
     /// [`RebindBlocked`] with the unit, unchanged.
     pub fn discard(self) -> Result<(), (RebindBlocked, Self)> {
-        if let Some(blocked) = self.walk.cursor.blocks(self.unit.last) {
+        if let (Reach::Part, Some(blocked)) = (&self.reach, self.walk.cursor.blocks(self.unit.last))
+        {
             return Err((blocked, self));
         }
-        self.walk.port.rearm(Rearmable { unit: self.unit });
-        self.walk.linked(self.unit);
+        self.walk.consumed(self.unit, self.reach);
         Ok(())
     }
 }
