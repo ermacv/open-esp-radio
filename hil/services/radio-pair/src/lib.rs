@@ -270,6 +270,13 @@ pub enum Item {
     WifiIndexDc,
     WifiFineDc,
     WifiSharedIndexDc,
+    /// `USB_DEVICE.CONF0`, the console's pads, as the cold snapshot reads it
+    /// (`tasks/479`).
+    UsbSerialJtagConf0,
+    /// `HP_SYS_CLKRST.USB_DEVICE_CTRL0`, the console's bus clock.
+    HpSysClkrstUsbDeviceCtrl0,
+    /// `CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`, the console's PHY clock and reset.
+    CnntSysHpUsbDeviceCtrl,
 }
 
 /// Bring the radio up: the PHY's registration, coexistence, power, clocks,
@@ -928,7 +935,36 @@ pub enum ConsoleMeans {
     /// after it opens (`USB_SERIAL_JTAG.CONF0.USB_PAD_ENABLE`), as the
     /// vendor's sleep path does.
     Pad,
+    /// The block's bus clock and 48 MHz PHY clock off before the gate
+    /// closes; after it opens both on and the block's reset pulsed, as the
+    /// vendor's `usb_serial_jtag_ll_enable_bus_clock` and
+    /// `usb_serial_jtag_ll_reset_register` do.
+    ClockReset,
+    /// Both: the pad off, then the clocks off; after the gate the clocks on,
+    /// the reset pulsed, then the pad on.
+    PadClockReset,
 }
+
+/// The cycle's steps, shared by the probe that runs them and the host that
+/// waits past them before it opens the console again (`tasks/483`): the
+/// answer's lead before the console is cut, the pad's time off on each
+/// side of the gate, and the gate's time closed.
+pub const CONSOLE_ANSWER_LEAD_MICROS: u64 = 20_000;
+pub const CONSOLE_PAD_OFF_MICROS: u64 = 100_000;
+pub const CONSOLE_GATE_CLOSED_MICROS: u64 = 1_000;
+
+/// The bound of the whole cycle the host waits before it reopens: above
+/// the longest means' steps (the answer's lead, the pad's time off twice
+/// and the gate's), with room for the writes between them.
+pub const CONSOLE_CYCLE_BOUND_MICROS: u64 = 500_000;
+
+const _: () = {
+    if CONSOLE_ANSWER_LEAD_MICROS + 2 * CONSOLE_PAD_OFF_MICROS + CONSOLE_GATE_CLOSED_MICROS
+        >= CONSOLE_CYCLE_BOUND_MICROS
+    {
+        panic!("the console cycle's steps exceed the bound the host waits");
+    }
+};
 
 /// The answer to [`ConsoleCycle`]: the cycle comes after it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -942,7 +978,8 @@ pub enum ConsoleCycling {
 pub struct ConsoleRecord;
 
 /// The answer to [`ConsoleRecord`]: the means run and the cycles between
-/// its steps (the pad off, the gate closed, the gate open, the pad on).
+/// its steps (the means' set-down begun, the gate closed, the gate open,
+/// the means' set-up ended).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum ConsoleRecorded {
     Recorded {

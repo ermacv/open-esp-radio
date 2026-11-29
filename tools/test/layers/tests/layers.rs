@@ -7709,6 +7709,10 @@ const RECORD_WORD_CALLERS: &[&str] = &[
     "chips/esp32s31/hal/src/power/platform.rs",
     "chips/esp32s31/hal/src/radio/phy/power_words.rs",
     "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs",
+    // The measurement of `tasks/479`: the cold snapshot keeps the
+    // console's words as received.
+    "hil/probes/esp32s31-case-c-sender/src/pair.rs",
+    "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/pair.rs",
 ];
 
 /// A call of `.record_word()`.
@@ -9676,13 +9680,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "clippy::disallowed_methods",
         2,
-        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest / the probe cycles the console's 160 MHz gate and pad behind their owners to learn what brings the console back",
+        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest / the probe cycles the console's 160 MHz gate, pad, clocks and reset behind their owners to learn what brings the console back",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "unsafe_code",
         2,
-        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest / the probe cycles the console's 160 MHz gate and pad behind their owners to learn what brings the console back",
+        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest / the probe cycles the console's 160 MHz gate, pad, clocks and reset behind their owners to learn what brings the console back",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/main.rs",

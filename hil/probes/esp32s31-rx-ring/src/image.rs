@@ -229,8 +229,7 @@ fn main(
     // The probe reads no previous boot's panic or exception record: its
     // diagnostic hook keeps its own (`diagnostic::report_previous`).
     // The pads stay held by `main`, which never returns, so that nothing
-    // switches them off.
-    let _pads = pads;
+    // switches them off: `pads` lives to the end of `main`.
     // The adopted rate's cycles of one microsecond, for the hand-over's
     // answer.
     let Some(micro) =
@@ -245,7 +244,12 @@ fn main(
         cold: {
             let observed = parts.radio.observe_power();
             let platform = parts.radio.observe_platform_clocks(&observed.1);
-            pair::cold(u32::from(reset_cause.code()), observed, platform)
+            pair::cold(
+                u32::from(reset_cause.code()),
+                observed,
+                platform,
+                pads.received(),
+            )
         },
     };
     let Some(handover) = RADIO.try_take() else {
@@ -1464,7 +1468,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             ReceiverCommand::ConsoleCycle(request) => {
                 answer(id, service::ConsoleCycling::Cycling);
                 // The answer leaves the console before it is cut.
-                wait_micros(20_000).await;
+                wait_micros(service::CONSOLE_ANSWER_LEAD_MICROS).await;
                 console = console_cycle(request.means, cycles).await;
             }
             ReceiverCommand::ConsoleRecord(_) => answer(id, console),
@@ -2212,40 +2216,69 @@ fn warm_reset(kind: service::WarmResetKind) -> ! {
     }
 }
 
-/// How long the pad stays off around the gate's cycle, so that the host
-/// sees the device leave; and how long the gate stays closed.
-const PAD_OFF_MICROS: u64 = 100_000;
-const GATE_CLOSED_MICROS: u64 = 1_000;
-
 /// Close the 160 MHz reference's gate under the console and open it again,
-/// the radio down, after `means` (`tasks/479`): for `Pad`, the USB
-/// Serial/JTAG pad off before the gate closes and on after it opens, as the
-/// vendor's sleep path does. The cycles between the steps.
+/// the radio down, after `means` (`tasks/479`):
+/// - `Pad`: the USB Serial/JTAG pad off before the gate closes and on after
+///   it opens, as the vendor's sleep path does;
+/// - `ClockReset`: the block's bus clock and 48 MHz PHY clock off before the
+///   gate; after it both on and the block's reset pulsed
+///   (`usb_serial_jtag_ll_enable_bus_clock`, `usb_serial_jtag_ll_reset_register`);
+/// - `PadClockReset`: both, the pad outermost.
+///
+/// The cycles between the steps.
 async fn console_cycle(
     means: service::ConsoleMeans,
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
 ) -> service::ConsoleRecorded {
-    let (mut gate, mut pads) = console_words();
-    let pad = matches!(means, service::ConsoleMeans::Pad);
+    use oer_chips_esp32s31_pac::dictionaries::Reset;
+    let mut words = console_words();
+    let (pad, clocks) = match means {
+        service::ConsoleMeans::Nothing => (false, false),
+        service::ConsoleMeans::Pad => (true, false),
+        service::ConsoleMeans::ClockReset => (false, true),
+        service::ConsoleMeans::PadClockReset => (true, true),
+    };
     let began = cycles.sample();
     if pad {
-        pads.modify_conf0(|w| {
+        words.pads.modify_conf0(|w| {
             w.set_usb_pad_enable(false);
         });
-        wait_micros(PAD_OFF_MICROS).await;
+        wait_micros(service::CONSOLE_PAD_OFF_MICROS).await;
+    }
+    if clocks {
+        words.bus.modify_usb_device_ctrl0(|w| {
+            w.set_reg_usb_device_apb_clk_en(false);
+        });
+        words.phy.modify_sys_hp_usb_device_ctrl(|w| {
+            w.set_sys_usb_device_48m_clk_en(false);
+        });
     }
     let closed = cycles.sample();
-    gate.modify_ref_160m_ctrl0(|w| {
+    words.gate.modify_ref_160m_ctrl0(|w| {
         w.set_reg_ref_160m_clk_en(false);
     });
-    wait_micros(GATE_CLOSED_MICROS).await;
-    gate.modify_ref_160m_ctrl0(|w| {
+    wait_micros(service::CONSOLE_GATE_CLOSED_MICROS).await;
+    words.gate.modify_ref_160m_ctrl0(|w| {
         w.set_reg_ref_160m_clk_en(true);
     });
     let opened = cycles.sample();
+    if clocks {
+        words.bus.modify_usb_device_ctrl0(|w| {
+            w.set_reg_usb_device_apb_clk_en(true);
+        });
+        words.phy.modify_sys_hp_usb_device_ctrl(|w| {
+            w.set_sys_usb_device_48m_clk_en(true);
+        });
+        words.phy.modify_sys_hp_usb_device_ctrl(|w| {
+            w.set_sys_usb_device_rst_en(Reset::Asserted);
+        });
+        words.phy.modify_sys_hp_usb_device_ctrl(|w| {
+            w.set_sys_usb_device_rst_en(Reset::Released);
+        });
+    }
     if pad {
-        wait_micros(PAD_OFF_MICROS).await;
-        pads.modify_conf0(|w| {
+        wait_micros(service::CONSOLE_PAD_OFF_MICROS).await;
+        words.pads.modify_conf0(|w| {
             w.set_usb_pad_enable(true);
         });
     }
@@ -2258,36 +2291,47 @@ async fn console_cycle(
     }
 }
 
-/// The 160 MHz reference's gate word and the USB Serial/JTAG pads' word,
-/// taken by the probe for the console's cycle: a probe's means, outside
-/// every owner's contract.
-fn console_words() -> (
-    oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstPll160,
-    oer_chips_esp32s31_pac::usb_serial_jtag::UsbSerialJtagPads,
-) {
+/// The words the console's cycle writes, taken by the probe.
+struct ConsoleWords {
+    gate: oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstPll160,
+    pads: oer_chips_esp32s31_pac::usb_serial_jtag::UsbSerialJtagPads,
+    bus: oer_chips_esp32s31_pac::hp_sys_clkrst::UsbSerialJtagBusClock,
+    phy: oer_chips_esp32s31_pac::cnnt_sys::UsbSerialJtagPhyClockReset,
+}
+
+/// The 160 MHz reference's gate word and the USB Serial/JTAG block's pads,
+/// bus clock, PHY clock and reset, taken by the probe for the console's
+/// cycle: a probe's means, outside every owner's contract.
+fn console_words() -> ConsoleWords {
     #[allow(
         unsafe_code,
-        reason = "the probe cycles the console's 160 MHz gate and pad behind their owners to learn what brings the console back"
+        reason = "the probe cycles the console's 160 MHz gate, pad, clocks and reset behind their owners to learn what brings the console back"
     )]
     #[allow(
         clippy::disallowed_methods,
-        reason = "the probe cycles the console's 160 MHz gate and pad behind their owners to learn what brings the console back"
+        reason = "the probe cycles the console's 160 MHz gate, pad, clocks and reset behind their owners to learn what brings the console back"
     )]
-    // SAFETY: the gate's word is the radio domain's platform clocks' and
-    // the pads' word the console's. The probe writes them with the radio
+    // SAFETY: the gate's word is the radio domain's platform clocks'; the
+    // pads', the bus clock's and the PHY clock's are the console's, which
+    // the HAL holds in `main`'s pads and never writes but at a disconnect,
+    // which this probe never makes. The probe writes them with the radio
     // down (no hold of the gate), on this one task, while the console has
-    // nothing in flight: its answer left 20 ms before. The blocks are
-    // volatile accesses at fixed addresses with no reference to memory.
-    let (gate, pads) = unsafe {
+    // nothing in flight: its answer left before. The blocks are volatile
+    // accesses at fixed addresses with no reference to memory.
+    let (gate, pads, bus, phy) = unsafe {
         oer_portable_mmio::assume_owned::<(
             oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstPll160Claim,
             oer_chips_esp32s31_pac::usb_serial_jtag::UsbSerialJtagPadsClaim,
+            oer_chips_esp32s31_pac::hp_sys_clkrst::UsbSerialJtagBusClockClaim,
+            oer_chips_esp32s31_pac::cnnt_sys::UsbSerialJtagPhyClockResetClaim,
         )>()
     };
-    (
-        oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstPll160::new(gate),
-        oer_chips_esp32s31_pac::usb_serial_jtag::UsbSerialJtagPads::new(pads),
-    )
+    ConsoleWords {
+        gate: oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstPll160::new(gate),
+        pads: oer_chips_esp32s31_pac::usb_serial_jtag::UsbSerialJtagPads::new(pads),
+        bus: oer_chips_esp32s31_pac::hp_sys_clkrst::UsbSerialJtagBusClock::new(bus),
+        phy: oer_chips_esp32s31_pac::cnnt_sys::UsbSerialJtagPhyClockReset::new(phy),
+    }
 }
 
 /// The receiver's ring, while the bring-up's radio runs.

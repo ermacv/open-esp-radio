@@ -377,6 +377,7 @@ fn reset_once(
     }
     receiver.follow_restart()?;
     let warm = snapshot(cx, RECEIVER, Snapshot::Cold)?;
+    crate::console_received(RECEIVER, &format!("{kind:?}"), &warm);
     let differs = cold.map(|cold| differ(&warm, cold));
     let next = again(cx, sender)?;
     let sample = serde_json::json!({
