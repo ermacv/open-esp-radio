@@ -378,17 +378,25 @@ fn reset_once(
     receiver.follow_restart()?;
     let warm = snapshot(cx, RECEIVER, Snapshot::Cold)?;
     let differs = cold.map(|cold| differ(&warm, cold));
+    // The console's words come back as the ROM and the bootloader hand
+    // them over (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
+    let console = crate::console_not_as_reset(&warm);
     let next = again(cx, sender)?;
     let sample = serde_json::json!({
         "kind": kind,
         "differ": differs,
+        "console": console,
         "next": next,
     });
-    Ok((
-        sample,
-        next.map(|_| ())
-            .map_err(|reason| format!("{kind:?}: next: {reason}")),
-    ))
+    let verdict = match (console.is_empty(), next) {
+        (true, Ok(_)) => Ok(()),
+        (false, _) => Err(format!(
+            "{kind:?}: the console's words: {}",
+            console.join(", ")
+        )),
+        (true, Err(reason)) => Err(format!("{kind:?}: next: {reason}")),
+    };
+    Ok((sample, verdict))
 }
 
 /// `warm-reset`: three software resets and one by the watchdog with the

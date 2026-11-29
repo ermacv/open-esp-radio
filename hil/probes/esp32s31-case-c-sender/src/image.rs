@@ -203,15 +203,19 @@ fn main(
         Err(error) => fail(error.reason()),
     };
     // The pads stay held by `main`, which never returns, so that nothing
-    // switches them off.
-    let _pads = pads;
+    // switches them off: `pads` lives to the end of `main`.
     // The owner's cold snapshot, read before the radio's parts go to the
     // radio level's task.
     let observing = Observing {
         cold: {
             let observed = parts.radio.observe_power();
             let platform = parts.radio.observe_platform_clocks(&observed.1);
-            pair::cold(u32::from(reset_cause.code()), observed, platform)
+            pair::cold(
+                u32::from(reset_cause.code()),
+                observed,
+                platform,
+                pads.received(),
+            )
         },
     };
     let Some(handover) = RADIO.try_take() else {

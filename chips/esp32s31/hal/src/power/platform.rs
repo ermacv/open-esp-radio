@@ -173,11 +173,12 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
             return;
         }
         match clock {
-            // Not the radio's: the console's PLL chain hangs on this gate.
-            // SOURCE: HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128: closing this
-            // gate alone lost the USB Serial JTAG console, and opening it
-            // again a few hundred microseconds later did not bring it back.
-            // Its owner is the PLL chain's.
+            // Not the radio's to close. SOURCE:
+            // HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128: in a power turn
+            // that closed this gate among its writes, the USB Serial JTAG
+            // console went down and the gate's opening did not bring it
+            // back; which write took it down is not established. Its owner
+            // is the PLL chain's.
             PlatformClock::Pll160m => {}
             PlatformClock::AnalogI2cMaster => {
                 // SOURCE: S31_ESP_PACS_SVD and the IDF header (the select's

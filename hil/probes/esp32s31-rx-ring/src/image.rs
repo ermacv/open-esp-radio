@@ -229,8 +229,7 @@ fn main(
     // The probe reads no previous boot's panic or exception record: its
     // diagnostic hook keeps its own (`diagnostic::report_previous`).
     // The pads stay held by `main`, which never returns, so that nothing
-    // switches them off.
-    let _pads = pads;
+    // switches them off: `pads` lives to the end of `main`.
     // The adopted rate's cycles of one microsecond, for the hand-over's
     // answer.
     let Some(micro) =
@@ -245,7 +244,12 @@ fn main(
         cold: {
             let observed = parts.radio.observe_power();
             let platform = parts.radio.observe_platform_clocks(&observed.1);
-            pair::cold(u32::from(reset_cause.code()), observed, platform)
+            pair::cold(
+                u32::from(reset_cause.code()),
+                observed,
+                platform,
+                pads.received(),
+            )
         },
     };
     let Some(handover) = RADIO.try_take() else {

@@ -12,6 +12,7 @@ use oer_hil_services_radio_pair as service;
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
 use crate::radio::RfOpen;
+use oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::UsbReceived;
 use oer_chips_esp32s31_hal::power::ChipClockWords;
 use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
 
@@ -46,10 +47,37 @@ pub(crate) fn page(readings: &[Reading], page: u8) -> SnapshotPage {
     }
 }
 
-/// The snapshot before the bring-up: the reset cause, and the radio's and
-/// the platform clocks' power, clock and reset words as the previous run
-/// left them.
+/// The snapshot before the bring-up: the reset cause, the radio's and the
+/// platform clocks' power, clock and reset words as the previous run left
+/// them, and the console's words as received.
 pub(crate) fn cold(
+    reset_cause: u32,
+    observed: (RadioPowerWords, ModemBus<'_>),
+    platform: ChipClockWords,
+    console: UsbReceived,
+) -> Readings {
+    let mut readings = cause_and_power(reset_cause, observed, platform);
+    // The console's words as the bootloader handed them over: nothing of
+    // ours writes them before (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
+    for (item, word) in [
+        (Item::UsbSerialJtagConf0, console.pads.record_word()),
+        (
+            Item::HpSysClkrstUsbDeviceCtrl0,
+            console.bus_clock.record_word(),
+        ),
+        (
+            Item::CnntSysHpUsbDeviceCtrl,
+            console.phy_clock_reset.record_word(),
+        ),
+    ] {
+        push(&mut readings, item, 0, Value::Word(word));
+    }
+    readings
+}
+
+/// The reset cause and the power, clock and reset words: the head of the
+/// cold snapshot and of the snapshot after the bring-up.
+fn cause_and_power(
     reset_cause: u32,
     observed: (RadioPowerWords, ModemBus<'_>),
     platform: ChipClockWords,
@@ -146,7 +174,7 @@ fn power<const N: usize>(
     }
 }
 
-/// The snapshot after the bring-up: the cold snapshot's words again, the
+/// The snapshot after the bring-up: the cold snapshot's power words again, the
 /// temperature code, the RF PLL's frequency block and the PHY's calibration
 /// results the registered state holds now, the first two read over the
 /// PHY's registers lent from `radio`.
@@ -160,7 +188,7 @@ pub(crate) fn up(
         let radio = open.radio();
         let observed = radio.observe_power();
         let platform = radio.observe_platform_clocks(&observed.1);
-        cold(reset_cause, observed, platform)
+        cause_and_power(reset_cause, observed, platform)
     };
     let (temperature, frequency) = {
         let mut hardware = open.hardware();

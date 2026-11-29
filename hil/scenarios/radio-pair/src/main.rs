@@ -165,7 +165,7 @@ fn differ(of: &[service::Reading], against: &[service::Reading]) -> Vec<serde_js
 fn power_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
     use service::PowerPoint;
     let cold = snapshot(cx, RECEIVER, Snapshot::Cold)?;
-    let mut at = |cx: &mut Cx<'_>, which, name| {
+    let at = |cx: &mut Cx<'_>, which, name| {
         let words = snapshot(cx, RECEIVER, Snapshot::Power(which))?;
         keep(cx, RECEIVER, name, &words);
         Ok::<_, Failure>(words)
@@ -298,14 +298,53 @@ fn counters(cx: &mut Cx<'_>, role: &str, name: &str) -> Result<(), Failure> {
 
 /// What the previous run left: each board's snapshot before its bring-up.
 fn cold_snapshots(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut changed = Vec::new();
     for role in [RECEIVER, SENDER] {
         let readings = snapshot(cx, role, Snapshot::Cold)?;
         keep(cx, role, "snapshot-cold", &readings);
+        changed.extend(
+            console_not_as_reset(&readings)
+                .into_iter()
+                .map(|word| format!("{role}: {word}")),
+        );
         if role == RECEIVER {
             *FIRST_COLD.lock().unwrap_or_else(PoisonError::into_inner) = Some(readings);
         }
     }
-    Ok(())
+    if changed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(format!(
+            "the console's words as received are not their reset values: {}",
+            changed.join("; ")
+        )))
+    }
+}
+
+/// The console's words and the values the ROM and the bootloader hand them
+/// over with, each its register's reset value in the model.
+/// SOURCE: HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129.
+const CONSOLE_AS_RECEIVED: [(service::Item, u32); 4] = [
+    (service::Item::UsbSerialJtagConf0, 0x4200),
+    (service::Item::HpSysClkrstUsbDeviceCtrl0, 0x1),
+    (service::Item::CnntSysHpUsbDeviceCtrl, 0x4000_0000),
+    (service::Item::HpSysClkrstRef160mCtrl0, 0x102),
+];
+
+/// The console's words in `readings` that are not as received, each with
+/// what it read: none when all four hold their values.
+pub(crate) fn console_not_as_reset(readings: &[service::Reading]) -> Vec<String> {
+    CONSOLE_AS_RECEIVED
+        .iter()
+        .filter_map(|(item, expected)| {
+            let read = readings
+                .iter()
+                .find(|reading| reading.item == *item)
+                .map(|reading| reading.value);
+            (read != Some(service::Value::Word(*expected)))
+                .then(|| format!("{item:?} {read:?}, not {expected:#x}"))
+        })
+        .collect()
 }
 
 /// Both boards up and receiving, then their snapshots and counters after it.
@@ -713,6 +752,51 @@ fn stop(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn word(item: service::Item, value: u32) -> service::Reading {
+        service::Reading {
+            item,
+            index: 0,
+            value: service::Value::Word(value),
+        }
+    }
+
+    /// The console's words as received in the runs of
+    /// `HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`, beside another word.
+    fn received() -> Vec<service::Reading> {
+        vec![
+            word(service::Item::ResetCause, 0x17),
+            word(service::Item::HpSysClkrstRef160mCtrl0, 0x102),
+            word(service::Item::UsbSerialJtagConf0, 0x4200),
+            word(service::Item::HpSysClkrstUsbDeviceCtrl0, 0x1),
+            word(service::Item::CnntSysHpUsbDeviceCtrl, 0x4000_0000),
+        ]
+    }
+
+    #[test]
+    fn the_console_s_words_as_received_pass_whatever_the_other_words() {
+        let mut readings = received();
+        readings[0] = word(service::Item::ResetCause, 3);
+        assert!(console_not_as_reset(&readings).is_empty());
+    }
+
+    #[test]
+    fn a_console_word_that_changed_or_is_missing_is_named() {
+        let mut readings = received();
+        readings[2] = word(service::Item::UsbSerialJtagConf0, 0x200);
+        readings.retain(|reading| reading.item != service::Item::CnntSysHpUsbDeviceCtrl);
+        let named = console_not_as_reset(&readings);
+        assert_eq!(named.len(), 2, "{named:?}");
+        assert!(named[0].starts_with("UsbSerialJtagConf0"), "{named:?}");
+        assert!(named[1].starts_with("CnntSysHpUsbDeviceCtrl"), "{named:?}");
+    }
+
+    #[test]
+    fn an_unreadable_console_word_is_named() {
+        let mut readings = received();
+        readings[3].value = service::Value::Unreadable;
+        assert_eq!(console_not_as_reset(&readings).len(), 1);
+    }
 
     #[test]
     fn the_rounds_outlast_the_receiver_s_schedule_at_the_counted_round_with_margin() {

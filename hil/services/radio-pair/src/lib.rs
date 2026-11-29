@@ -266,6 +266,13 @@ pub enum Item {
     WifiIndexDc,
     WifiFineDc,
     WifiSharedIndexDc,
+    /// `USB_DEVICE.CONF0`, the console's pads, as the cold snapshot reads it
+    /// (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
+    UsbSerialJtagConf0,
+    /// `HP_SYS_CLKRST.USB_DEVICE_CTRL0`, the console's bus clock.
+    HpSysClkrstUsbDeviceCtrl0,
+    /// `CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`, the console's PHY clock and reset.
+    CnntSysHpUsbDeviceCtrl,
 }
 
 /// Bring the radio up: the PHY's registration, coexistence, power, clocks,
