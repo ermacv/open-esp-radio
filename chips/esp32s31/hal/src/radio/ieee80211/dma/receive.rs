@@ -655,7 +655,7 @@ where
             .saturating_add(last)
     }
 
-    fn rebind(&mut self, unit: &Exchangeable<N, Span<B>>, spare: Handle<B>) -> Handle<B> {
+    fn rebind(&mut self, unit: Exchangeable<N, Span<B>>, spare: Handle<B>) -> Handle<B> {
         let at = unit.unit().first().get();
         let (Some(slot), Some(descriptor)) = (self.slots.get_mut(at), self.descriptors.get(at))
         else {
@@ -711,7 +711,7 @@ where
         .copy_to(into)
     }
 
-    fn rearm(&mut self, unit: &Rearmable<N>) {
+    fn rearm(&mut self, unit: Rearmable<N>) {
         let unit = unit.unit();
         // The run's links to each other are the walker's own path and stay;
         // the last one's becomes zero.

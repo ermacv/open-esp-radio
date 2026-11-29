@@ -242,7 +242,7 @@ impl<const N: usize> Port<N> for Model<N> {
         (SIZE - FLOOR) + (count - 2) * SIZE + last
     }
 
-    fn rebind(&mut self, unit: &Exchangeable<N, usize>, spare: Buffer) -> Buffer {
+    fn rebind(&mut self, unit: Exchangeable<N, usize>, spare: Buffer) -> Buffer {
         let descriptor = &mut self.descriptors[unit.unit().first().get()];
         assert!(descriptor.done.is_some(), "a rebind of a completed unit");
         let out = descriptor.buffer;
@@ -275,7 +275,7 @@ impl<const N: usize> Port<N> for Model<N> {
         bytes
     }
 
-    fn rearm(&mut self, unit: &Rearmable<N>) {
+    fn rearm(&mut self, unit: Rearmable<N>) {
         let unit = unit.unit();
         for offset in 0..unit.count() {
             let descriptor = &mut self.descriptors[unit.first().advance(offset).get()];

@@ -180,9 +180,10 @@ impl<const N: usize> Completed<N> {
 }
 
 /// A single unit inside the limits of a rebind, made only by
-/// [`SingleUnit::exchange`]: the HAL's rebind atom takes it, so a rebind
-/// outside the limits is not a call that can be written.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// [`SingleUnit::exchange`]: the HAL's rebind atom takes it by value, so a
+/// rebind outside the limits is not a call that can be written, and one proof
+/// serves one rebind of one moment of one service.
+#[derive(Debug, Eq, PartialEq)]
 pub struct Exchangeable<const N: usize, F> {
     unit: Completed<N>,
     frame: F,
@@ -203,8 +204,9 @@ impl<const N: usize, F: Copy> Exchangeable<N, F> {
 }
 
 /// A completed unit inside the limits of a re-arm in place, made only by the
-/// order after its copy or join: the HAL's re-arm atom takes it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// order after its copy, join or discard: the HAL's re-arm atom takes it by
+/// value, once.
+#[derive(Debug, Eq, PartialEq)]
 pub struct Rearmable<const N: usize> {
     unit: Completed<N>,
 }
@@ -249,15 +251,14 @@ pub trait Port<const N: usize> {
     fn chain_len(&self, count: usize, last: Self::Last) -> usize;
     /// The unit's buffer out, `spare` armed in its descriptor with a zero
     /// link: the unit's buffer, CPU-held, its span the frame.
-    fn rebind(&mut self, unit: &Exchangeable<N, Self::Single>, spare: Self::Buffer)
-    -> Self::Buffer;
+    fn rebind(&mut self, unit: Exchangeable<N, Self::Single>, spare: Self::Buffer) -> Self::Buffer;
     /// A single unit's frame copied into `into`: the count copied.
     fn copy_single(&self, unit: &Completed<N>, frame: Self::Single, into: &mut [u8]) -> usize;
     /// A chain's frame copied into `into`, in order: the count copied.
     fn copy_chain(&self, unit: &Completed<N>, last: Self::Last, into: &mut [u8]) -> usize;
     /// The unit's descriptors re-armed with their own buffers; its last link
     /// zero, the links between them the walker's own path.
-    fn rearm(&mut self, unit: &Rearmable<N>);
+    fn rearm(&mut self, unit: Rearmable<N>);
     /// The tail's link set to `first`.
     fn link(&mut self, tail: Index<N>, first: Index<N>);
     /// The doorbell rung and waited for within its settle.
@@ -394,6 +395,11 @@ enum AtLast {
 
 /// One service of the list: the units the walker completed, in order, up to
 /// the `LAST` read at its start.
+///
+/// A walk is a guard: let go without [`Walk::end`], its destructor rings the
+/// doorbell for what it re-armed and did not ring, within the doorbell's
+/// settles, so what was linked is never left unrung. `end` is the call that
+/// answers.
 #[must_use = "a walk ends with the doorbell for what it re-armed"]
 pub struct Walk<'w, const N: usize, P: Port<N>> {
     list: &'w mut ReceiveList<N>,
@@ -530,22 +536,8 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
     /// The walker's [`Anomaly`]: the doorbell not taken, or the length at
     /// which the walk stopped. What was re-armed is linked and, but for the
     /// first anomaly, rung.
-    pub fn end(self) -> Result<(), Anomaly<P::Control>> {
-        let rung = if self.rearmed == self.rung {
-            Rung::Accepted
-        } else {
-            match self.port.ring() {
-                Rung::Pending => Rung::Pending,
-                Rung::Accepted => {
-                    let cursor = Cursor::<N>::placed(self.port.cursor());
-                    if cursor.next == Next::Zero && cursor.last != Some(self.list.tail) {
-                        self.port.ring()
-                    } else {
-                        Rung::Accepted
-                    }
-                }
-            }
-        };
+    pub fn end(mut self) -> Result<(), Anomaly<P::Control>> {
+        let rung = self.close();
         match (rung, self.anomaly) {
             (Rung::Pending, _) => Err(Anomaly::DoorbellPending),
             (Rung::Accepted, Some(anomaly)) => Err(anomaly),
@@ -559,6 +551,27 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
         self.port
     }
 
+    /// The doorbell for what was re-armed since the walk last rang it, and
+    /// once more when the walker settled with `NEXT` zero and `LAST` short of
+    /// the tail; after it nothing is left to ring.
+    fn close(&mut self) -> Rung {
+        if self.rearmed == self.rung {
+            return Rung::Accepted;
+        }
+        self.rung = self.rearmed;
+        match self.port.ring() {
+            Rung::Pending => Rung::Pending,
+            Rung::Accepted => {
+                let cursor = Cursor::<N>::placed(self.port.cursor());
+                if cursor.next == Next::Zero && cursor.last != Some(self.list.tail) {
+                    self.port.ring()
+                } else {
+                    Rung::Accepted
+                }
+            }
+        }
+    }
+
     /// Link the re-armed `unit` behind the tail: the old tail's link names
     /// its first descriptor, and its last is the tail.
     fn linked(&mut self, unit: Completed<N>) {
@@ -566,6 +579,19 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
         self.list.tail = unit.last;
         self.list.start = unit.last.advance(1);
         self.rearmed = self.rearmed.saturating_add(unit.count);
+    }
+}
+
+impl<const N: usize, P: Port<N>> Drop for Walk<'_, N, P> {
+    /// The last resort of a walk let go without its end: the doorbell for
+    /// what it re-armed and did not ring. What the walker answers is not
+    /// asked of a destructor; the next walk reads the cursor anew.
+    fn drop(&mut self) {
+        // A destructor asks nothing of the walker: its answer is the next
+        // walk's cursor.
+        match self.close() {
+            Rung::Accepted | Rung::Pending => {}
+        }
     }
 }
 
@@ -624,7 +650,7 @@ impl<'v, 'w, const N: usize, P: Port<N>> SingleUnit<'v, 'w, N, P> {
             return Err((CopyRefused::Blocked(blocked), self));
         }
         let copied = self.walk.port.copy_single(&self.unit, self.frame, place);
-        self.walk.port.rearm(&Rearmable { unit: self.unit });
+        self.walk.port.rearm(Rearmable { unit: self.unit });
         self.walk.linked(self.unit);
         Ok(copied)
     }
@@ -639,7 +665,7 @@ impl<'v, 'w, const N: usize, P: Port<N>> SingleUnit<'v, 'w, N, P> {
         if let Some(blocked) = self.walk.cursor.blocks(self.unit.first) {
             return Err((blocked, self));
         }
-        self.walk.port.rearm(&Rearmable { unit: self.unit });
+        self.walk.port.rearm(Rearmable { unit: self.unit });
         self.walk.linked(self.unit);
         Ok(())
     }
@@ -659,8 +685,9 @@ impl<'v, 'w, const N: usize, P: Port<N>> Exchange<'v, 'w, N, P> {
     /// The unit's buffer out for `spare`, linked behind the tail: the unit's
     /// buffer, CPU-held.
     pub fn rebind(self, spare: P::Buffer) -> P::Buffer {
-        let buffer = self.walk.port.rebind(&self.exchangeable, spare);
-        self.walk.linked(self.exchangeable.unit);
+        let unit = self.exchangeable.unit;
+        let buffer = self.walk.port.rebind(self.exchangeable, spare);
+        self.walk.linked(unit);
         buffer
     }
 }
@@ -709,7 +736,7 @@ impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
             return Err((CopyRefused::Blocked(blocked), self));
         }
         let copied = self.walk.port.copy_chain(&self.unit, self.last, place);
-        self.walk.port.rearm(&Rearmable { unit: self.unit });
+        self.walk.port.rearm(Rearmable { unit: self.unit });
         self.walk.linked(self.unit);
         Ok(copied)
     }
@@ -724,7 +751,7 @@ impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
         if let Some(blocked) = self.walk.cursor.blocks(self.unit.last) {
             return Err((blocked, self));
         }
-        self.walk.port.rearm(&Rearmable { unit: self.unit });
+        self.walk.port.rearm(Rearmable { unit: self.unit });
         self.walk.linked(self.unit);
         Ok(())
     }

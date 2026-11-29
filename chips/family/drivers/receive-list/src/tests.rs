@@ -517,3 +517,35 @@ fn a_copy_or_a_join_takes_a_place_of_exactly_the_unit_s_bytes() {
     assert!(empty.discard().is_ok());
     assert_eq!(walk.end(), Ok(()));
 }
+
+#[test]
+fn a_walk_let_go_after_a_rebind_rings_for_it_and_the_walker_goes_on() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    // The tail written: the walker stands at LAST with NEXT zero.
+    for _ in 0..N {
+        model.air(100, Air::Unacknowledged);
+    }
+    {
+        let mut walk = list.walk(&mut model);
+        let Some(Offered::Single(first)) = walk.next_unit() else {
+            panic!("a single unit");
+        };
+        let Ok(exchange) = first.exchange() else {
+            panic!("exchangeable");
+        };
+        let _out = exchange.rebind(Buffer {
+            id: 1000,
+            frame: None,
+        });
+        // Let go without its end.
+    }
+    assert_eq!(model.rings, 1, "the destructor rang for the rebind");
+    assert!(model.way_on_reaches_every_armed());
+    assert_eq!(model.air(100, Air::Unacknowledged).1, Fate::Stored);
+    // A walk ended does not ring again when it is dropped.
+    let mut spare = 0;
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
+    assert_eq!((served.rebound.len(), ended), (1, Ok(())));
+    assert_eq!(model.rings, 2);
+}

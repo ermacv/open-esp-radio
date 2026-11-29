@@ -289,7 +289,12 @@ and retention contracts.
   `portable/memory`'s and builds in a crate that forbids `unsafe`, where a
   hand-written `unsafe impl Brand` does not (`tests/ui/arena_under_forbid.rs`);
 The HAL's receive ring (`radio::ieee80211::dma::receive`) makes three
-release proofs:
+release proofs. The limits of the first two are decided by the ring's
+order, `oer-chips-family-drivers-receive-list`, a crate that forbids
+`unsafe`: only it makes the values the atoms take (`Completed`, the unit's
+place from a cursor read of the service; `Exchangeable`, the rebind's
+limits; `Rearmable`, the re-arm's), their constructors private to it, and
+`Exchangeable` and `Rearmable` are spent by the one call that takes them.
 
 - `Released::assume` when a completed single unit is exchanged for a spare
   (`HW_RX_REBIND_BEFORE_LAST_20261118`, `HW_RX_REBIND_AT_LAST_20261118`);
