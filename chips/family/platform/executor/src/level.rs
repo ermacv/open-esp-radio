@@ -49,11 +49,15 @@ use oer_portable_time::{Duration, Instant};
 
 use crate::task::{PollBoundary, Wakes};
 
-/// A level task's stage: what exists in its place now.
-enum Stage<S, F, O> {
+/// A level task's stage: what exists in its place now. The future of a
+/// running task lies beside the stage, in the place's own storage: it is
+/// written there from its start and dropped there, never moved, so that a
+/// future of tens of kilobytes crosses no stack frame. `Running` is exactly
+/// when that storage holds it.
+enum Stage<S, O> {
     Empty,
     Start(S),
-    Running(F),
+    Running,
     Ended(O),
 }
 
@@ -95,7 +99,8 @@ type End = WakingSpscQueue<(), 1>;
 /// A level task's static place: its stage, its line's bytes and the
 /// hand-over of its end. Declared once an entry by [`level_task!`](crate::level_task).
 pub struct LevelPlace<S, F, O, W> {
-    stage: UnsafeCell<Stage<S, F, O>>,
+    stage: UnsafeCell<Stage<S, O>>,
+    future: UnsafeCell<MaybeUninit<F>>,
     wake: LevelWake<W>,
     end: UnsafeCell<End>,
     sender: UnsafeCell<MaybeUninit<WakingSpscSender<'static, (), 1>>>,
@@ -110,21 +115,32 @@ pub struct LevelPlace<S, F, O, W> {
 // the owner alone holds; the wake slot is [`LevelWake`]'s.
 unsafe impl<S: Send, F, O: Send, W: Sync> Sync for LevelPlace<S, F, O, W> {}
 
+impl<S, F, O, W> Default for LevelPlace<S, F, O, W> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<S, F, O, W> LevelPlace<S, F, O, W> {
     /// The empty place.
-    #[allow(
-        clippy::new_without_default,
-        reason = "the place is a static, built in a const context"
-    )]
     pub const fn new() -> Self {
         Self {
             stage: UnsafeCell::new(Stage::Empty),
+            future: UnsafeCell::new(MaybeUninit::uninit()),
             wake: LevelWake::new(),
             end: UnsafeCell::new(WakingSpscQueue::new()),
             sender: UnsafeCell::new(MaybeUninit::uninit()),
         }
     }
 }
+
+/// The place of level task `H`.
+pub type PlaceOf<H> = LevelPlace<
+    <H as LevelHost>::Start,
+    <H as LevelHost>::Future,
+    <H as LevelHost>::Output,
+    <<H as LevelHost>::Binding as Wakes>::LevelBytes,
+>;
 
 /// A level task's host, declared by [`level_task!`](crate::level_task): its
 /// entry, its binding, its start, future and output, and its place.
@@ -140,13 +156,7 @@ pub trait LevelHost: Sized + 'static {
     /// What the task returns: it crosses from the entry to the owner.
     type Output: Send + 'static;
     /// The task's place.
-    #[allow(clippy::type_complexity, reason = "the place names its four parts")]
-    fn place() -> &'static LevelPlace<
-        Self::Start,
-        Self::Future,
-        Self::Output,
-        <Self::Binding as Wakes>::LevelBytes,
-    >;
+    fn place() -> &'static PlaceOf<Self>;
     /// The task's future from its start.
     fn make(start: Self::Start) -> Self::Future;
 }
@@ -263,7 +273,7 @@ impl<H: LevelHost> Running<H> {
         let output = match stage {
             Stage::Ended(output) => output,
             // Only the poll makes `Ended`, after it wrote this stage.
-            Stage::Empty | Stage::Start(_) | Stage::Running(_) => {
+            Stage::Empty | Stage::Start(_) | Stage::Running => {
                 // SAFETY: unreachable by `Ended`'s one constructor; written
                 // as the language's limit of a proof by value.
                 unsafe { core::hint::unreachable_unchecked() }
@@ -289,26 +299,51 @@ pub fn enter<H: LevelHost>(_here: Here<'_, H::Entry>) {
     // does not touch the stage (module docs); the witness proves this is the
     // entry's call.
     let stage = unsafe { &mut *place.stage.get() };
-    if let Stage::Start(_) = stage
-        && let Stage::Start(start) = core::mem::replace(stage, Stage::Empty)
-    {
-        *stage = Stage::Running(H::make(start));
+    if let Stage::Start(_) = stage {
+        start_in_place::<H>(place);
     }
-    let Stage::Running(future) = stage else {
+    if !matches!(stage, Stage::Running) {
         return;
-    };
+    }
     let waker = level_waker::<H::Binding>(&place.wake);
     let mut context = Context::from_waker(&waker);
-    // SAFETY: the future lies in the static place and is never moved: it is
-    // made there and dropped there.
-    let future = unsafe { Pin::new_unchecked(future) };
+    // SAFETY: the stage is `Running`, so the storage holds the future, which
+    // lies in the static place and is never moved: it is made there and
+    // dropped there.
+    let future = unsafe { Pin::new_unchecked((*place.future.get()).assume_init_mut()) };
     if let Poll::Ready(output) = poll_level(PollBoundary, future, &mut context) {
+        drop_in_place::<H>(place);
         *stage = Stage::Ended(output);
         // SAFETY: the bind wrote the sender, which only the entry uses.
-        let sender = unsafe { (*place.sender.get()).assume_init_ref() };
-        // One slot, one end a start: a retirement received the last one.
-        let _sent = sender.try_send(());
+        let sender = unsafe { (*place.sender.get()).assume_init_mut() };
+        // One end a start, and a retirement receives it before the next
+        // start: a slot found taken already says that the task ended.
+        if let Some(permit) = sender.try_reserve() {
+            permit.send(());
+        }
     }
+}
+
+/// The task's future made in its place from its start: the stage `Running`.
+/// Never inlined, so that the future's making, which may assemble it in this
+/// frame before it is written, is the task's code, as `poll_task`'s is.
+#[inline(never)]
+fn start_in_place<H: LevelHost>(place: &'static PlaceOf<H>) {
+    // SAFETY: the entry's call (`enter`), the stage the entry's.
+    let stage = unsafe { &mut *place.stage.get() };
+    if let Stage::Start(start) = core::mem::replace(stage, Stage::Running) {
+        // SAFETY: the storage holds no future: the stage was `Start`.
+        unsafe { (*place.future.get()).as_mut_ptr().write(H::make(start)) };
+    }
+}
+
+/// The task's future dropped in its place, after its end. Never inlined: a
+/// large future's state-dependent drop stays out of the entry's frame.
+#[inline(never)]
+fn drop_in_place<H: LevelHost>(place: &'static PlaceOf<H>) {
+    // SAFETY: the entry's call after the future returned; the stage is still
+    // `Running`, so the storage holds it, and it is not touched again.
+    unsafe { (*place.future.get()).assume_init_drop() };
 }
 
 /// The boundary between a level's entry and its task: one poll of the
@@ -537,12 +572,7 @@ macro_rules! level_task {
             type Start = $start;
             type Future = $future;
             type Output = $output;
-            fn place() -> &'static $crate::level::LevelPlace<
-                $start,
-                $future,
-                $output,
-                <$binding as $crate::task::Wakes>::LevelBytes,
-            > {
+            fn place() -> &'static $crate::level::PlaceOf<Self> {
                 static PLACE: $crate::level::LevelPlace<
                     $start,
                     $future,

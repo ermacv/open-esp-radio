@@ -402,14 +402,15 @@ the application's grid is `app_wake` P1, `radio_executor` P2, `keeper` P3,
 `radio` P4 and `profile` P5. In the built tree the application entry's table
 has entries at P1 only; P2 to P5 are levels of the grid with no entry of the
 entry's. A probe image declares its own contexts and entries (the level-wake
-probe has one at each of P1 to P4).
+probe has one at each of P1 to P4; the pair's probes have their radio's level
+task at P2 and its timer's handler at P4).
 
 | Context | Runs | Rule |
 | --- | --- | --- |
 | P5 (`profile`) | no entry in a built image | above every other level, so that what samples there sees what it interrupts |
-| P4 (`radio`), boot hart | no entry of the application entry's; a probe's hardware handler (the level-wake probe's, above its level task) | a radio's interrupt handler only latches status and posts events |
-| P3 (`keeper`), boot hart | a level task, in an image whose table declares one (the level-wake probe's): the level's one task, on a software line of its own | runs to its end on each entry; strict code as a hardware handler; no entry with a source on its level and hart |
-| P2 (`radio_executor`), boot hart | no entry of the application entry's; a probe's interrupt-mode executor (the level-wake probe's, on `FROM_CPU2`) | cooperative admission between hardware atoms; long waits use timers |
+| P4 (`radio`), boot hart | no entry of the application entry's; a probe's hardware handler above its level task (the level-wake probe's; the pair's TIMG0 T0 alarm, line 18) | a radio's interrupt handler only latches status and posts events |
+| P3 (`keeper`), boot hart | a level task, in an image whose table declares one (the level-wake probe's): the level's one task, on a software line of its own | its entry strict up to its poll; no entry with a source on its level and hart |
+| P2 (`radio_executor`), boot hart | no entry of the application entry's; a probe's interrupt-mode executor (the level-wake probe's, on `FROM_CPU2`) or level task (the pair's radio task, line 17, waiting on TIMG0 T0) | an executor: cooperative admission between hardware atoms, long waits on timers; a level task: one task, which gives the CPU up only by waiting on its event or its timer |
 | P1 / thread, boot hart | the application executor's wake (line 40) and alarm (line 41), and the console (line 42, `console`): the library's service tasks and the application | tasks of one executor never preempt each other and share no lock: they talk only in single-producer queues of that executor |
 | hart 1, images that declare it | the image's hart-1 main on its own PSRAM task stack, with its SRAM interrupt stack and the common exception path installed; its own router and an interrupt-mode executor on `FROM_CPU1` (hart 1's line 16, P2) with its tasks, and that executor's SYSTIMER alarm on hart 1's line 17 (P3): in boot-smoke the exchange's server, the AES engine and the liveness responder, on alarm 1. The entry's task group (`oer`, `group`) runs a thread-mode executor on `FROM_CPU1` instead (hart 1's lines 40 and 41, P1) with the group's networks and the image's future, on alarm 2 | its sources route only to hart 1's bank; it reaches the boot hart's tasks only by raising their executor's signal (`FromPeerHart`); its timers come through an alarm grant, and the boot hart's writer executor programs its comparator; no `critical-section` and no SYSTIMER register write on hart 1 but its own alarm's acknowledgement |
 
@@ -460,9 +461,21 @@ probe has one at each of P1 to P4).
   entry's lists one; one task a level and hart, never on an executor's
   level, and no entry with a source on its level of its hart. Hardware
   reaches a level's task only through a handler above it, which pends it.
-  The image checks read both tables: a task's code is strict as a hardware
-  handler's, and its level is one level of its hart's interrupt stack
-  bound.
+  The image checks read both tables: a task's entry is strict up to its
+  poll, as an executor's is, and its level is one level of its hart's
+  interrupt stack bound.
+- A level's task of the `Task` form (`TaskPart => Host, …, Task`) is one
+  `async fn` in a static place of its host (`oer-chips-family-platform-executor`'s
+  `level`): the router binds its line disabled and gives its enable and
+  pending bytes to the one holder of its `TaskLine`, who starts it (the
+  start into the place, the line enabled and pended) and retires it with
+  the proof of its end (`Ended`: the line disabled, its pending byte
+  cleared, the output taken). The entry polls the future under its poll
+  boundary with the level waker (the binding's one vtable, its data the
+  place's wake slot); its code beyond the poll is task code, which may lie
+  in PSRAM, its hot path in SRAM by `#[hot]`. Its timer is a hardware timer
+  of its own whose handler, a `Hardware` entry above it, pends its line;
+  a wait records its deadline and the task's driver arms the alarm.
 - A level's task between the handlers and the application (a `LevelTask`
   entry, or an interrupt-mode executor's task) talks to its owner alone.
   The owner runs on the application's level (in the pair's probes, an

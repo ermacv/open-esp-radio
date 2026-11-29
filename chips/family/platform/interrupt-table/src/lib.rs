@@ -897,7 +897,6 @@ macro_rules! __interrupt_handler {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
             extern "C" fn __handler() {
-                #[allow(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
                 $crate::__private::task_vector::<$token, $handler>();
             }
         }

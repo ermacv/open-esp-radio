@@ -1,5 +1,5 @@
 //! Interrupt classes: where each entry's class may sit, and what code of the
-//! `Hardware` class, and of a level task, does that the class forbids. The
+//! `Hardware` class does that the class forbids. The
 //! class is the image's declaration in its tables
 //! (`oer_chips_family_platform_interrupt_table::Class`, and the level task
 //! table for a task), never a level number or a handler's name.
@@ -24,11 +24,17 @@ pub(super) fn context_class(table: &[TableEntry], core: u32, level: u32) -> Clas
 }
 
 /// Whether a level of `class` runs strict code throughout, checked for the
-/// hardware class's breaches: a hardware handlers' level and a level task's.
-/// An executor's level is strict only up to its polls, and the exception
-/// (no class) is checked as its own path.
+/// hardware class's breaches: a hardware handlers' level. An executor's
+/// level and a level task's are strict only up to their polls, and the
+/// exception (no class) is checked as its own path.
 pub(super) fn strict_throughout(class: Option<Class>) -> bool {
-    matches!(class, Some(Class::Hardware | Class::LevelTask))
+    matches!(class, Some(Class::Hardware))
+}
+
+/// Whether a level of `class` polls tasks: its code beyond its task polls is
+/// task code, which may lie in PSRAM, its hot path in SRAM by `#[hot]`.
+pub(super) fn polls_tasks(class: Option<Class>) -> bool {
+    matches!(class, Some(Class::Executor | Class::LevelTask))
 }
 
 /// The entries of `class` the build holds on `level` of `core`.

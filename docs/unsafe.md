@@ -156,6 +156,19 @@ Below it are, by directory (`/` ends a domain), for the S31 workspace:
 | The host's operating-system bindings | `tools/os/process`, `tools/os/serial` |
 | Bootstrap and probe images | `chips/esp32s31/platform/bootstrap/`, `hil/probes/` |
 
+`oer-chips-family-platform-executor`'s `level` module holds a level task's
+place: its stage (start, future, output, one sum), which its line's entry
+enters while the line is enabled and its owner, strictly below it on its hart,
+while it is disabled; the line's bytes in a wake slot that the bind writes
+once, before the line is first enabled, and nothing writes again; and the
+end's one-slot hand-over, split once by the bind. The binding's one waker
+vtable has a level kind: a waker's word at or above `0x400` is a wake slot's
+address, which the kind dereferences and whose line it pends. The waker's
+only callers in the pair are the PHY interpreter's four self-wakes
+(`radio/phy/src/executor/step.rs`, `executor/rx.rs`), which leave with steps
+11 and 19; when the last leaves, whether a level's task needs a waker is
+asked again.
+
 `oer-chips-family-platform-interrupt-table` owns the Espressif interrupt matrix contract,
 vector ABI and platform-runtime symbols. It holds no CLIC line encoding: a
 chip's controller binds, disables and checks a line. Its narrow unsafe
