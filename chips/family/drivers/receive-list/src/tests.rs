@@ -652,3 +652,43 @@ fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a
     assert_eq!(model.armed(), N);
     assert!(model.way_on_reaches_every_armed());
 }
+
+#[test]
+fn the_keeper_over_the_order_discards_a_chain_longer_than_its_places() {
+    use oer_portable_memory::AffineSpscQueue;
+    use oer_portable_receive_keeper::{Down, Ends, Place, Stop};
+
+    const SHORT: usize = 300;
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut store = [[0_u8; SHORT]; 1];
+    let mut down = AffineSpscQueue::<Down<'_, Buffer, SHORT>, N>::new();
+    let mut spares = AffineSpscQueue::<Buffer, N>::new();
+    let mut places = AffineSpscQueue::<Place<'_, SHORT>, 1>::new();
+    let (down_tx, down_rx) = down.split();
+    let (spares_tx, spares_rx) = spares.split();
+    let (places_tx, places_rx) = places.split();
+    places_tx.try_send(&mut store[0]).unwrap();
+    spares_tx.try_send(spare(1000)).unwrap();
+    let mut ends = Ends {
+        down: down_tx,
+        spares: spares_rx,
+        places: places_rx,
+    };
+    model.air(600, Air::Addressed);
+    let (after, _) = model.air(100, Air::Addressed);
+    let mut walk = list.walk(&mut model);
+    let served = ends.serve(&mut walk);
+    assert_eq!(walk.end(), Ok(()));
+    assert_eq!(
+        (served.longer, served.rebound, served.stop),
+        (1, 1, Stop::Walked)
+    );
+    // The chain's descriptors re-armed unread; the single after it given.
+    let Ok(Down::Rebound { buffer, .. }) = down_rx.try_receive() else {
+        panic!("the single");
+    };
+    assert_eq!(serial(&buffer), after);
+    assert_eq!(model.armed(), N);
+    assert!(model.way_on_reaches_every_armed());
+}
