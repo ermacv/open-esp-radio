@@ -89,6 +89,22 @@ const CASES: [Case; 10] = [
     },
 ];
 
+/// The cases for the receiver built with `small-ring`: its ring of six.
+const SMALL_RING: [Case; 3] = [
+    Case {
+        name: "whole-list",
+        run: whole_list::whole_list,
+    },
+    Case {
+        name: "whole-list-thirty",
+        run: whole_list::whole_list_thirty,
+    },
+    Case {
+        name: "whole-list-through",
+        run: whole_list::whole_list_through,
+    },
+];
+
 /// One step that answers at once.
 const STEP: Duration = Duration::from_secs(5);
 /// The bring-up: the PHY's registration and calibration, the MAC's cold
@@ -220,9 +236,16 @@ static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 mod first_frame;
 mod ring_full;
 mod take_down;
+mod whole_list;
 
 fn main() -> ExitCode {
-    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
+    oer_tools_hil_harness::main(
+        &SCENARIO,
+        &[
+            oer_tools_hil_harness::Group::for_role(RECEIVER, &[], &CASES),
+            oer_tools_hil_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
+        ],
+    )
 }
 
 /// Which snapshot of a boot.

@@ -9,8 +9,14 @@ board its peer's. Every step is a request the device acknowledges
 (`oer-hil-services-radio-pair`); the cases and the verdict are this
 program's.
 
+The pair's whole run is two invocations. The first builds the receiver with
+its ring of sixteen and runs every case of the table below. The second builds
+it with `small-ring` (its ring of six) and runs the cases of the second table.
+Each run holds only the cases of its build.
+
 ```console
 cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b
+cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b --features receiver=small-ring
 ```
 
 | Case | Steps | Pass |
@@ -25,6 +31,17 @@ cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b
 | `ring-full` | five fresh boots of the receiver (up to eight), each: the ring written whole, its tail too, by 32 of the sender's broadcast Probe Requests back to back (an SSID no access point has); the counters; then a 500 ms window under 200 Data frames to the receiver | every boot that wrote the tail (LAST the last descriptor, NEXT zero, its word completed): the window gives the sender's frames, as many as the receiver acknowledged, and no anomaly; a boot that did not write it is repeated, and fewer than five is incomplete (`tasks/444`) |
 | `take-down` | fresh boots of both boards, the receiver up and traffic; then on the receiver, each followed by the power words after it, a bring-up again in the same boot, `expect` and the window of `ring-full` under 200 Data frames: 10 take-downs from RF open, 10 from RF closed, 10 after a registration made to fail (the analog-I²C master's gate closed after its first poll) and 10 after a registration let go, at moments spread over the last healthy registration's polls (`tasks/467`, `tasks/473`) | the close's analog control made from RF open and from RF closed, missed after the registration made to fail, only reported after a registration let go; in every kind the power words after the take-down equal the first take-down's, the one image kept in the run's file (an unreadable word differs), and the next bring-up gives every frame the receiver acknowledged. The image may differ from the run's first cold snapshot (a true cold one when the run began after a power cycle) only in `tasks/474`'s named set: `ANA_PERI_PWR_CTRL` zero, the AGC update mode's bits of `WIFI_BB_CFG`, the modem's bus clock and the analog-I²C master's gate off; anything else fails. Every registration's polls and time are a record |
 | `warm-reset` | fresh boots of both boards, the receiver up; three software resets (the fatal path's `SYS_SW_RST`) and one by the watchdog with the radio up, each followed to its new boot (the harness reopens the console through the USB re-enumeration), its cold snapshot read, then a bring-up and traffic (`tasks/468`, `tasks/475`) | every reset followed to a new boot, the console's four words at their reset values in its cold snapshot, and every bring-up after it given its frames; the new boot's cold words against the run's first cold are a record |
+
+The cases of the receiver built with `small-ring`: the sender's broadcast
+Probe Request of 1 350 octets is one chain over all six descriptors, its last
+the tail, and the walker stands at the zero link
+(`HW_RX_WHOLE_LIST_CHAIN_STOPS_20261129`).
+
+| Case | Steps | Pass |
+|---|---|---|
+| `whole-list` | one life of the ring, three times: the broadcast; a 100 ms window (the order and the keeper as the product serves: the chain given, the list published anew); three Data frames of 100 octets to the receiver; a 100 ms window | each time the chain is given with no anomaly, all three frames are acknowledged, and each is given whole |
+| `whole-list-thirty` | as `whole-list`, thirty times in one life of the ring | as `whole-list`, every time |
+| `whole-list-through` | ten times in one life of the ring: the broadcast; then 60 Data frames of 100 octets to the receiver, without a pause, through a 400 ms window | each time the chain is given with no anomaly, and every frame the sender saw acknowledged is given whole |
 
 `first-frame` is the regression case of a first frame that began outside
 the ring and ended in it (`tasks/358`); it runs last, since it boots both
