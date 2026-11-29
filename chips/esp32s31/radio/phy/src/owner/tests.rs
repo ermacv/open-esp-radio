@@ -1,7 +1,6 @@
 use super::*;
 use crate::{PhyConfig, PhyState};
-use core::mem::MaybeUninit;
-use oer_portable_memory::Occupied;
+use oer_chips_esp32s31_hal::radio::domain::Written;
 
 fn at(micros: u64) -> Instant {
     Instant::from_micros(micros)
@@ -39,146 +38,239 @@ fn an_instant_before_the_last_pass_waits_for_the_period() {
     );
 }
 
-type Radio = oer_chips_esp32s31_hal::radio::domain::RadioDomain;
-
-/// A test's own memory for a split's domain.
-fn domain_place() -> &'static mut MaybeUninit<Radio> {
-    std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()))
+/// A guard over a test's core, counting its stops.
+fn open(stops: &core::cell::Cell<u8>) -> RfOpen<Counted<'_>> {
+    RfOpen(Core::new(Counted {
+        stops,
+        state: PhyState::new(PhyConfig::esp32s31_default()),
+    }))
 }
 
-/// The one right of a fresh split, with what the reunion takes back.
-fn split() -> (
-    Occupied<'static, Radio>,
-    oer_chips_esp32s31_hal::system::root::ProtocolPartitions,
-) {
-    oer_chips_esp32s31_hal::system::root::RadioHardware::for_host_test().split(domain_place())
+/// A transition, as `close` makes it: the core moves, nothing stops.
+fn closed(open: RfOpen<Counted<'_>>) -> RfClosed<Counted<'_>> {
+    let RfOpen(core) = open;
+    RfClosed(core)
 }
 
-/// The proof a completed registration gives, from the fill's: a host test
-/// holds no module, the domain's MMIO being the target's.
-fn registered(cold: RfCold<ChipPhy>) -> RfOpen<ChipPhy> {
-    cold.spend();
-    RfOpen::made()
+/// A transition, as `wake` makes it.
+fn woken(closed: RfClosed<Counted<'_>>) -> RfOpen<Counted<'_>> {
+    let RfClosed(core) = closed;
+    RfOpen(core)
 }
 
-/// The proof a completed close gives, from the open one's.
-fn closed(open: RfOpen<ChipPhy>) -> RfClosed<ChipPhy> {
-    open.spend();
-    RfClosed::made()
+/// An operation that fails, as a close whose edge misses its bound: the
+/// core it took is dropped.
+fn failed_close(open: RfOpen<Counted<'_>>) -> Result<RfClosed<Counted<'_>>, ()> {
+    let RfOpen(_core) = open;
+    Err(())
 }
 
-/// The proof a completed wake gives, from the closed one's.
-fn woken(closed: RfClosed<ChipPhy>) -> RfOpen<ChipPhy> {
-    closed.spend();
-    RfOpen::made()
+#[test]
+fn a_guard_let_go_takes_the_phy_down_once() {
+    let stops = core::cell::Cell::new(0);
+    let guard = open(&stops);
+    assert_eq!(stops.get(), 0);
+    drop(guard);
+    assert_eq!(stops.get(), 1);
+    let closed = closed(open(&stops));
+    drop(closed);
+    assert_eq!(stops.get(), 2, "from RF closed too");
 }
 
-/// A place from a fresh split's right.
-fn place(
-    partitions: oer_chips_esp32s31_hal::system::root::ProtocolPartitions,
-    memory: &mut MaybeUninit<PhyState>,
-) -> PhyPlace<'_, ChipPhy> {
-    PhyPlace::new(partitions.phy, memory)
+#[test]
+fn a_transition_takes_nothing_down() {
+    let stops = core::cell::Cell::new(0);
+    let guard = woken(closed(woken(closed(open(&stops)))));
+    assert_eq!(stops.get(), 0);
+    drop(guard);
+    assert_eq!(stops.get(), 1);
+}
+
+#[test]
+fn a_failure_inside_an_operation_takes_the_phy_down_once() {
+    let stops = core::cell::Cell::new(0);
+    assert!(failed_close(open(&stops)).is_err());
+    assert_eq!(stops.get(), 1);
 }
 
 #[test]
 fn the_last_pass_outlives_rf_closed() {
-    let (_radio, partitions) = split();
-    let mut memory = MaybeUninit::uninit();
-    let (mut phy, cold) = place(partitions, &mut memory).fill();
-    phy.state_mut().mark_tracked(at(7));
-    let closed = closed(registered(cold));
-    assert_eq!(phy.state(&closed).tracked_at(), Some(at(7)));
+    let stops = core::cell::Cell::new(0);
+    let mut guard = open(&stops);
+    guard.0.parts().state_mut().mark_tracked(at(7));
+    let closed = closed(guard);
+    assert_eq!(closed.state().tracked_at(), Some(at(7)));
     let open = woken(closed);
-    assert_eq!(phy.state(&open).tracked_at(), Some(at(7)));
+    assert_eq!(open.state().tracked_at(), Some(at(7)));
 }
 
 #[test]
 fn the_calibration_cache_is_the_live_state_s() {
-    let (_radio, partitions) = split();
-    let mut memory = MaybeUninit::uninit();
-    let (mut phy, cold) = place(partitions, &mut memory).fill();
-    let open = registered(cold);
+    let stops = core::cell::Cell::new(0);
+    let mut open = open(&stops);
     let identity = crate::PhyCalibrationIdentity {
         rf_cal_version: 7,
         base_mac_address: [1, 2, 3, 4, 5, 6],
         mac_extension: 0x0908,
     };
-    let before = *phy.calibration_cache(&open, identity).snapshot();
+    let before = *open.calibration_cache(identity).snapshot();
     // A later write to the registered state is in the next capture: the
     // reading is of the state as it is, not of the registration's end.
-    phy.state_mut().apply_rc_calibration(45);
-    let after = phy.calibration_cache(&open, identity);
+    open.0.parts().state_mut().apply_rc_calibration(45);
+    let after = open.calibration_cache(identity);
     assert!(after.matches(identity));
     assert_ne!(*after.snapshot(), before);
     assert_eq!(
         after.snapshot(),
-        phy.state(&open).calibration_cache(identity).snapshot()
+        open.state().calibration_cache(identity).snapshot()
     );
 }
 
 #[test]
-fn a_failed_operation_s_right_empties_the_place_for_the_next_fill() {
-    let (mut radio, partitions) = split();
-    let mut memory = MaybeUninit::uninit();
-    let (mut phy, cold) = place(partitions, &mut memory).fill();
-    phy.state_mut().mark_tracked(at(3));
-    // A failed registration consumed the proof: the right to empty the
-    // place is what is left.
-    let vacate = registered(cold).fail();
-    let (phy, cold) = phy.vacate(&mut radio, vacate).fill();
+fn a_threshold_reaches_the_registered_state() {
+    let stops = core::cell::Cell::new(0);
+    let mut open = open(&stops);
+    open.set_calibration_threshold(crate::CalibrationThreshold::Diagnostic(0));
     assert_eq!(
-        phy.state(&registered(cold)).tracked_at(),
-        None,
-        "the next fill's state is new"
-    );
-}
-
-#[test]
-fn a_place_filled_and_not_registered_empties_with_its_cold_proof() {
-    let (_radio, partitions) = split();
-    let mut memory = MaybeUninit::uninit();
-    let (mut phy, cold) = place(partitions, &mut memory).fill();
-    phy.state_mut().mark_tracked(at(9));
-    let (phy, cold) = phy.empty(cold).fill();
-    assert_eq!(phy.state(&registered(cold)).tracked_at(), None);
-}
-
-#[test]
-fn a_threshold_needs_a_registration_and_reaches_the_state() {
-    let (_radio, partitions) = split();
-    let mut memory = MaybeUninit::uninit();
-    let (mut phy, cold) = place(partitions, &mut memory).fill();
-    let open = registered(cold);
-    phy.set_calibration_threshold(&open, crate::CalibrationThreshold::Diagnostic(0));
-    assert_eq!(
-        phy.state(&open)
+        open.state()
             .temperature_tracking_debug()
             .calibration_threshold_override(),
         Some(0)
     );
 }
 
+/// What the slot owed, as the take-down writes it back.
+#[derive(Debug, PartialEq)]
+enum Wrote {
+    TxDc,
+    TxIq,
+    RxDco(oer_chips_esp32s31_hal::radio::phy::rx_dco::RxDcoControlField),
+    Read(oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister),
+    Write(
+        oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
+        u8,
+    ),
+}
+
+/// A record of the writes; each high register reads `byte`, and an analog
+/// access from `fail_at` on misses its bound.
+struct Record {
+    wrote: std::vec::Vec<Wrote>,
+    byte: u8,
+    fail_at: usize,
+}
+
+impl Record {
+    fn new(byte: u8, fail_at: usize) -> Self {
+        Self {
+            wrote: std::vec::Vec::new(),
+            byte,
+            fail_at,
+        }
+    }
+
+    fn analog(&mut self, wrote: Wrote) -> Result<(), ()> {
+        let missed = self.wrote.len() >= self.fail_at;
+        self.wrote.push(wrote);
+        if missed { Err(()) } else { Ok(()) }
+    }
+}
+
+impl WriteBackPort for Record {
+    type Error = ();
+    fn txdc(&mut self, _fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxDcPwdetFields) {
+        self.wrote.push(Wrote::TxDc);
+    }
+    fn txiq(
+        &mut self,
+        _fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxIqToneControlFields,
+    ) {
+        self.wrote.push(Wrote::TxIq);
+    }
+    fn rx_dco(&mut self, field: oer_chips_esp32s31_hal::radio::phy::rx_dco::RxDcoControlField) {
+        self.wrote.push(Wrote::RxDco(field));
+    }
+    fn read(
+        &mut self,
+        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
+    ) -> Result<u8, ()> {
+        self.analog(Wrote::Read(register)).map(|()| self.byte)
+    }
+    fn write(
+        &mut self,
+        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
+        value: u8,
+    ) -> Result<(), ()> {
+        self.analog(Wrote::Write(register, value))
+    }
+}
+
 #[test]
-fn the_right_goes_back_to_the_reunion_and_the_next_split_hands_it_out_again() {
-    let (radio, partitions) = split();
-    let oer_chips_esp32s31_hal::system::root::ProtocolPartitions {
-        wifi,
-        wifi_coex,
-        phy: right,
-    } = partitions;
-    let mut memory = MaybeUninit::uninit();
-    let (phy, cold) = PhyPlace::new(right, &mut memory).fill();
-    let right = phy.empty(cold).into_right();
-    let hardware = oer_chips_esp32s31_hal::system::root::RadioHardware::reunite(
-        radio,
-        oer_chips_esp32s31_hal::system::root::ProtocolPartitions {
-            wifi,
-            wifi_coex,
-            phy: right,
-        },
-    )
-    .unwrap_or_else(|_| panic!("an idle split reunites"));
-    let (_radio, partitions) = hardware.split(domain_place());
-    let _place = place(partitions, &mut memory);
+fn what_was_owed_is_written_back_newest_rx_dco_first() {
+    use oer_chips_esp32s31_hal::radio::domain::Owed;
+    use oer_chips_esp32s31_hal::radio::phy::rx_dco::RxDcoControlField;
+    let (first, second) = (
+        RxDcoControlField::for_host_test(1),
+        RxDcoControlField::for_host_test(2),
+    );
+    let cases = [
+        (Owed::Nothing, std::vec![]),
+        (Owed::TxDcPwdet(Default::default()), std::vec![Wrote::TxDc]),
+        (
+            Owed::TxIqToneControl(Default::default()),
+            std::vec![Wrote::TxIq],
+        ),
+        (
+            Owed::RxDcoControl(first, None),
+            std::vec![Wrote::RxDco(first)],
+        ),
+        (
+            Owed::RxDcoControl(second, Some(first)),
+            std::vec![Wrote::RxDco(second), Wrote::RxDco(first)],
+        ),
+    ];
+    for (owed, expected) in cases {
+        let mut record = Record::new(0, usize::MAX);
+        assert_eq!(write_back(&mut record, owed), Written::NotNeeded);
+        assert_eq!(record.wrote, expected);
+    }
+}
+
+/// The Bluetooth control's low byte goes to both low registers and its
+/// high field into each high register's other lanes as read; a miss is
+/// recorded and every register is still attempted (a high register whose
+/// read missed has no byte to merge, so it is not written).
+#[test]
+fn the_bluetooth_control_is_written_back_whole_and_a_miss_is_recorded() {
+    use oer_chips_esp32s31_hal::radio::domain::Owed;
+    use oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister as Register;
+    let high = oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
+        .value_in(0xff);
+    let owed = Owed::BluetoothTxPowerControl { low: 0x5a, high };
+    let byte = 0x00;
+    let mut record = Record::new(byte, usize::MAX);
+    assert_eq!(write_back(&mut record, owed), Written::Made);
+    assert_eq!(
+        record.wrote,
+        [
+            Wrote::Write(Register::Low0, 0x5a),
+            Wrote::Write(Register::Low1, 0x5a),
+            Wrote::Read(Register::High0),
+            Wrote::Write(Register::High0, high.apply(byte)),
+            Wrote::Read(Register::High1),
+            Wrote::Write(Register::High1, high.apply(byte)),
+        ]
+    );
+    let mut missed = Record::new(byte, 1);
+    assert_eq!(write_back(&mut missed, owed), Written::Missed);
+    assert_eq!(
+        missed.wrote,
+        [
+            Wrote::Write(Register::Low0, 0x5a),
+            Wrote::Write(Register::Low1, 0x5a),
+            Wrote::Read(Register::High0),
+            Wrote::Read(Register::High1),
+        ],
+        "every register is still attempted"
+    );
 }

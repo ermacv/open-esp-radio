@@ -28,8 +28,9 @@ impl Default for RxDcoControlField {
 
 impl RxDcoControlField {
     /// Construct one distinguishable capture for a host test.
-    #[cfg(test)]
-    pub(crate) const fn for_host_test(value: u32) -> Self {
+    #[cfg(all(any(test, feature = "test-support"), not(target_arch = "riscv32")))]
+    #[doc(hidden)]
+    pub const fn for_host_test(value: u32) -> Self {
         match Bits::new(value) {
             Ok(field) => Self(field),
             Err(_) => panic!("a host test's capture fits the two-bit field"),
@@ -54,6 +55,16 @@ pub(crate) fn restore<P: Placement>(rx_dco: &mut PhyRxDcoOracle<P>, field: RxDco
     rx_dco.modify_control(|w| {
         w.set_bits_22_23_opaque(field.0);
     });
+}
+
+/// Write back one RX-DCO control field a calibration saved: the PHY's
+/// take-down's atom for what the restore slot owed.
+#[cfg(target_arch = "riscv32")]
+pub fn write_back_control(registers: &mut impl SharedPhyAccess, field: RxDcoControlField) {
+    restore(
+        &mut crate::phy_blocks_mut(registers).phy_rx_dco_oracle,
+        field,
+    );
 }
 
 /// Retain and clear the RX-DCO calibration-control field.

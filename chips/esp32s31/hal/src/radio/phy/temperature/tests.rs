@@ -94,7 +94,7 @@ fn cold_prefix_precedes_the_linked_override_resource_acquire() {
     let mut expected = std::vec![(start, Edge::ColdReadout)];
     expected.extend(expected_acquire(start));
     assert_eq!(port.edges, expected);
-    assert!(resources.blocks_release());
+    assert!(!matches!(resources, Restore::TemperatureIdle));
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn close_releases_sensor_then_clock_then_the_last_sar_i2c_reference() {
         .expect("first acquire");
     port.edges.clear();
     let close = clock.now();
-    assert_eq!(resources.release_with(&mut port), Ok(()));
+    resources.release_with(&mut port);
     assert_eq!(
         port.edges,
         [
@@ -116,7 +116,7 @@ fn close_releases_sensor_then_clock_then_the_last_sar_i2c_reference() {
             (close, Edge::SarPower(false)),
         ]
     );
-    assert!(!resources.blocks_release());
+    assert!(matches!(resources, Restore::TemperatureIdle));
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn wake_reacquires_in_source_order_after_the_full_named_reset_settle() {
     resources
         .acquire_with(&mut port, || settle(&clock), Acquisition::Cold)
         .expect("cold acquire");
-    resources.release_with(&mut port).expect("RF close");
+    resources.release_with(&mut port);
     port.edges.clear();
     let start = clock.now();
     resources
@@ -146,7 +146,7 @@ fn repeated_close_and_wake_cycles_do_not_retain_an_unreleased_power_reference() 
         resources
             .acquire_with(&mut port, || settle(&clock), Acquisition::Warm)
             .expect("cycle acquire");
-        resources.release_with(&mut port).expect("cycle release");
+        resources.release_with(&mut port);
         let mut expected = expected_acquire(start);
         expected.extend([
             (clock.now(), Edge::SensorPower(false)),
@@ -154,7 +154,7 @@ fn repeated_close_and_wake_cycles_do_not_retain_an_unreleased_power_reference() 
             (clock.now(), Edge::SarPower(false)),
         ]);
         assert_eq!(port.edges, expected);
-        assert!(!resources.blocks_release());
+        assert!(matches!(resources, Restore::TemperatureIdle));
         port.edges.clear();
     }
 }
@@ -164,11 +164,9 @@ fn duplicate_acquire_and_unowned_release_do_not_write_hardware() {
     let clock = VirtualClock::new();
     let mut port = Port::new(&clock);
     let mut resources = Restore::TemperatureIdle;
-    assert_eq!(
-        resources.release_with(&mut port),
-        Err(TemperaturePowerError::NotAcquired)
-    );
+    resources.release_with(&mut port);
     assert!(port.edges.is_empty());
+    assert!(matches!(resources, Restore::TemperatureIdle));
     resources
         .acquire_with(&mut port, || settle(&clock), Acquisition::Warm)
         .expect("acquire");
@@ -183,7 +181,7 @@ fn duplicate_acquire_and_unowned_release_do_not_write_hardware() {
 }
 
 #[test]
-fn root_release_requires_the_temperature_resources_to_have_been_released() {
+fn the_temperature_resources_are_held_until_released() {
     let clock = VirtualClock::new();
     let mut port = Port::new(&clock);
     let mut route = crate::radio::phy::restore::PhyRouteState::for_host_test();
@@ -191,18 +189,9 @@ fn root_release_requires_the_temperature_resources_to_have_been_released() {
         .resources_mut()
         .acquire_with(&mut port, || settle(&clock), Acquisition::Warm)
         .expect("acquire");
-    assert_eq!(
-        crate::system::root::check_phy_restore_complete(&route),
-        Err(crate::system::root::RadioPhyReleaseError::TemperatureResourcesHeld)
-    );
-    route
-        .resources_mut()
-        .release_with(&mut port)
-        .expect("release");
-    assert_eq!(
-        crate::system::root::check_phy_restore_complete(&route),
-        Ok(())
-    );
+    assert!(matches!(route.resources_mut(), Restore::Empty));
+    route.resources_mut().release_with(&mut port);
+    assert!(matches!(route.resources_mut(), Restore::TemperatureIdle));
 }
 
 #[test]
@@ -217,33 +206,24 @@ fn a_pending_calibration_cannot_lose_its_resource_or_saved_restore_fields() {
     let fields = crate::radio::phy::rx_dco::RxDcoControlField::for_host_test(2);
     route.prepare_rx_dco_with(|| fields).expect("prepare");
     port.edges.clear();
-    assert_eq!(
-        route.resources_mut().release_with(&mut port),
-        Err(TemperaturePowerError::RestorePending)
-    );
+    route.resources_mut().release_with(&mut port);
     assert_eq!(
         route
             .resources_mut()
             .acquire_with(&mut port, || (), Acquisition::Warm),
         Err(TemperaturePowerError::AlreadyAcquired)
     );
-    assert_eq!(
-        crate::system::root::check_phy_restore_complete(&route),
-        Err(crate::system::root::RadioPhyReleaseError::RxDcoControlRestorePending)
-    );
+    assert!(matches!(
+        route.resources_mut(),
+        Restore::RxDcoControlOne(saved) if *saved == fields
+    ));
     assert!(port.edges.is_empty());
     route
         .restore_rx_dco_with(|saved| assert_eq!(saved, fields))
         .expect("restore");
-    assert!(route.temperature_blocks_release());
-    route
-        .resources_mut()
-        .release_with(&mut port)
-        .expect("release after restore");
-    assert_eq!(
-        crate::system::root::check_phy_restore_complete(&route),
-        Ok(())
-    );
+    assert!(matches!(route.resources_mut(), Restore::Empty));
+    route.resources_mut().release_with(&mut port);
+    assert!(matches!(route.resources_mut(), Restore::TemperatureIdle));
 }
 
 #[test]

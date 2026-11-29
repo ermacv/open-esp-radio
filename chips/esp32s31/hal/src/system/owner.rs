@@ -415,6 +415,7 @@ impl RadioAccess {
         &'hal mut self,
         platform: &'hal mut P,
         radio: &'hal mut RadioDomain,
+        _phy: &'hal mut crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     ) -> channel::RadioChannelHal<'hal, P> {
         let (phy, restore) = radio.phy_parts_mut();
         channel::RadioChannelHal::from_leased(platform, &mut self.registers, phy, restore)

@@ -1,65 +1,9 @@
-use super::{RadioHardware, RadioPhyReleaseError};
-use crate::{
-    radio::domain::{RadioDomain, RadioDomainReleaseError},
-    radio::phy::restore::PhyRouteState,
-};
-
-#[derive(Clone, Copy)]
-enum Restore {
-    TxDcPwdet,
-    TxIqToneControl,
-    RxDcoControl,
-    BluetoothTxPowerControl,
-}
-
-impl Restore {
-    const ALL: [Self; 4] = [
-        Self::TxDcPwdet,
-        Self::TxIqToneControl,
-        Self::RxDcoControl,
-        Self::BluetoothTxPowerControl,
-    ];
-
-    const fn error(self) -> RadioPhyReleaseError {
-        match self {
-            Self::TxDcPwdet => RadioPhyReleaseError::TxDcPwdetRestorePending,
-            Self::TxIqToneControl => RadioPhyReleaseError::TxIqToneControlRestorePending,
-            Self::RxDcoControl => RadioPhyReleaseError::RxDcoControlRestorePending,
-            Self::BluetoothTxPowerControl => {
-                RadioPhyReleaseError::BluetoothTxPowerControlRestorePending
-            }
-        }
-    }
-
-    fn occupy(self, slot: &mut PhyRouteState) {
-        match self {
-            Self::TxDcPwdet => slot.occupy_txdc_for_test(),
-            Self::TxIqToneControl => slot.occupy_txiq_for_test(),
-            Self::RxDcoControl => slot.occupy_rx_dco_for_test(),
-            Self::BluetoothTxPowerControl => slot.occupy_bluetooth_tx_power_control_for_test(),
-        }
-    }
-}
+use super::RadioHardware;
+use crate::radio::domain::RadioDomain;
 
 /// Begin one registration in `shared`.
 fn register(shared: &mut RadioDomain) -> crate::system::owner::PhyRegistrationEpoch {
     shared.begin_registration_for_host_test().epoch()
-}
-
-#[test]
-fn every_pending_restore_blocks_the_reunion() {
-    for restore in Restore::ALL {
-        let (mut shared, partitions) =
-            RadioHardware::for_host_test().split(crate::system::root::host_place());
-        restore.occupy(shared.phy_state_mut_for_test());
-        let Err(failure) = RadioHardware::reunite(shared, partitions) else {
-            panic!("the split reunited over a pending restore");
-        };
-        assert_eq!(
-            failure.error(),
-            super::ReunionError::Shared(RadioDomainReleaseError::Restore(restore.error()))
-        );
-    }
 }
 
 #[test]
@@ -69,8 +13,7 @@ fn a_split_reunites_and_retires_the_registration() {
     let first = register(&mut shared);
     let second = register(&mut shared);
     assert_ne!(first, second);
-    let hardware = RadioHardware::reunite(shared, partitions)
-        .unwrap_or_else(|_| panic!("an idle split reunites"));
+    let hardware = RadioHardware::reunite(shared, partitions);
 
     // Returning to the neutral root retires the registration.
     let (mut shared, _partitions) = hardware.split(crate::system::root::host_place());

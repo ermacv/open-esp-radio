@@ -36,6 +36,7 @@ pub use crate::radio::coex::participation::{CoexAbsent, Coexisting};
 use crate::radio::coex::{CoexEventId, CoexPti, CoexPtiTable};
 #[cfg(test)]
 use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
+pub use crate::radio::phy::restore::Owed;
 use crate::{radio::phy::restore::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
 mod lent;
@@ -47,6 +48,30 @@ struct SharedRadioState {
     phy: PhyRouteState,
     clocks: ModemClocks,
     phy_grant_protected: bool,
+    last_phy_take_down: Option<PhyTakeDown>,
+}
+
+/// A bounded analog write of the PHY's take-down: not needed, made, or
+/// missed its bound and recorded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Written {
+    /// Not needed from the state the take-down found.
+    NotNeeded,
+    /// Made.
+    Made,
+    /// Its bound passed: the take-down went on.
+    Missed,
+}
+
+/// What the PHY's last take-down's bounded writes did: a diagnostic record
+/// of the domain, which the take-down's destructor has nobody to return
+/// to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PhyTakeDown {
+    /// The close's write of the RF close control.
+    pub close_control: Written,
+    /// The Bluetooth TX-power control's restore.
+    pub bluetooth_restore: Written,
 }
 
 /// The right to the PHY's one state place.
@@ -114,52 +139,60 @@ impl RadioDomain {
                 phy,
                 clocks: ModemClocks::new(),
                 phy_grant_protected: false,
+                last_phy_take_down: None,
             },
         }
     }
 
-    /// What keeps the domain from giving its parts back, or nothing. This
-    /// changes nothing.
-    ///
-    /// # Errors
-    ///
-    /// The grant-protect request is still held, or a PHY calibration still owns a restore
-    /// obligation.
-    pub(crate) fn releasable(&self) -> Result<(), RadioDomainReleaseError> {
-        let state = &self.state;
-        if state.phy_grant_protected {
-            return Err(RadioDomainReleaseError::PhyGrantProtectHeld);
-        }
-        if let Err(error) = crate::system::root::check_phy_restore_complete(&state.phy) {
-            return Err(RadioDomainReleaseError::Restore(error));
-        }
-        Ok(())
-    }
-
-    /// The parts, from a domain [`Self::releasable`] found holding nothing.
+    /// The parts. Nothing keeps them: the PHY's right, which the reunion
+    /// takes beside them, comes back only from the PHY's take-down, which
+    /// ended every restore obligation and the grant-protect request
+    /// ([`Self::end_phy_obligations`]).
     pub(crate) fn into_released_parts(self) -> (SharedRadioRegisters, PhyRouteState) {
         (self.state.registers, self.state.phy)
     }
 
-    /// The parts, or the unchanged domain with what keeps it.
-    #[cfg(test)]
-    #[allow(
-        clippy::type_complexity,
-        clippy::result_large_err,
-        reason = "a test's view of the release and its refusal"
-    )]
-    pub(crate) fn into_parts(
-        self,
-    ) -> Result<(SharedRadioRegisters, PhyRouteState), (Self, RadioDomainReleaseError)> {
-        match self.releasable() {
-            Ok(()) => Ok(self.into_released_parts()),
-            Err(error) => Err((self, error)),
+    /// End the PHY's obligations, its take-down's part in this domain: the
+    /// grant-protect request is withdrawn where it is programmed, and the
+    /// restore slot answers what must be restored, with the saved fields,
+    /// and holds none after it. The caller writes it back. No wait and no
+    /// refusal.
+    pub fn end_phy_obligations(&mut self, _phy: &mut PhyStateRight<ChipPhy>) -> Owed {
+        let SharedRadioState {
+            registers,
+            phy,
+            phy_grant_protected,
+            ..
+        } = &mut self.state;
+        if *phy_grant_protected {
+            crate::radio::coex::PhyGrantProtect::new(
+                crate::radio::modem::CoexGrantTimerRegisters::new(
+                    &mut registers.coexistence.phy_grant_protect_timer,
+                ),
+                CoexPtiTable::VENDOR.pti(crate::radio::coex::PHY_GRANT_PROTECT_EVENT),
+                phy_grant_protected,
+            )
+            .withdraw();
         }
+        phy.take_owed()
     }
 
+    /// Record what the PHY's take-down's bounded writes did, as the last
+    /// take-down's.
+    pub fn record_phy_take_down(&mut self, _phy: &mut PhyStateRight<ChipPhy>, record: PhyTakeDown) {
+        self.state.last_phy_take_down = Some(record);
+    }
+
+    /// What the PHY's last take-down's bounded writes did; absent before
+    /// the first take-down. Writes nothing.
+    pub const fn last_phy_take_down(&self) -> Option<PhyTakeDown> {
+        self.state.last_phy_take_down
+    }
+
+    /// The parts, for a test of the reunion's parts.
     #[cfg(test)]
-    pub(crate) fn phy_state_mut_for_test(&mut self) -> &mut PhyRouteState {
-        &mut self.state.phy
+    pub(crate) fn into_parts(self) -> (SharedRadioRegisters, PhyRouteState) {
+        self.into_released_parts()
     }
 
     /// Begin a synthetic registration for a hermetic host ownership model.
@@ -189,15 +222,6 @@ impl RadioDomain {
     pub fn hold_phy_grant_protect_for_host_test(&mut self) {
         self.state.phy_grant_protected = true;
     }
-}
-
-/// Why the radio domain cannot give its parts back.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RadioDomainReleaseError {
-    /// The PHY grant-protect request is still programmed.
-    PhyGrantProtectHeld,
-    /// A PHY calibration still owns a restore obligation.
-    Restore(crate::system::root::RadioPhyReleaseError),
 }
 
 impl RadioDomain {

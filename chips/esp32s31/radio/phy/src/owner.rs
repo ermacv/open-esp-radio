@@ -1,347 +1,223 @@
-//! The PHY's one owner: its state's place, the handle of the filled place
-//! and the proofs of RF.
+//! The PHY's one owner: RF's life as two guards over one core.
 //!
-//! Its owner makes the place of the PHY's state ([`PhyPlace`]) from the one
-//! right the radio's split hands out ([`PhyStateRight`]) and memory of its
-//! own, and fills it at once: [`PhyPlace::fill`] gives the handle
-//! ([`PhyHandle`]) and the proof that RF is cold ([`RfCold`]). The handle
-//! stays with the owner for good; what an operation takes is a proof. A
-//! registration is lent the handle and takes `RfCold`, and gives
-//! [`RfOpen`]; the close takes `RfOpen` and gives [`RfClosed`]; the wake
-//! takes `RfClosed` and gives `RfOpen`; the channel and a tracking pass take
-//! `RfOpen` and give it back. No proof is `Copy` nor `Clone`, and only the
-//! operations' ends and the fill make them.
+//! The PHY's parts rest in its owner's frame: the one right the radio's
+//! split hands out ([`PhyStateRight`]) and the memory of its state. A
+//! registration borrows them with the radio's domain and gives the guard
+//! that RF is open, [`RfOpen`]; the close takes it and gives [`RfClosed`],
+//! the wake the reverse; the channel and a tracking pass take `RfOpen` and
+//! give it back. Both guards hold one core whose destructor is the PHY's
+//! take-down. The core is made before the registration's first write, so
+//! every way out of the PHY's life (a failure, an operation let go, the
+//! guard let go at the owner's end) takes the PHY down once, in the reverse
+//! of its set-up, and no path of failure is written. A transition moves the
+//! core and takes nothing down. While a guard lives the radio's domain and
+//! the right are reached only through it, so the reunion, which takes the
+//! right back, does not compile then.
 //!
-//! Every right, place, handle and proof carries the PHY's brand `P`, so a
-//! proof of one PHY cannot serve another's handle.
-//!
-//! The right is also the authority to hold the PHY's and its calibration's
-//! modem clocks: the handle keeps it for its life, a registration and a
-//! wake hold the PHY's module, a close releases it. The radio's accounting
-//! keeps which modules are held, so a hold of a held module and a release
-//! of one not held change nothing, and neither can refuse.
+//! The guards are the owner's alone: none is `Copy` nor `Clone`, and only
+//! the operations make them.
 //!
 //! ```compile_fail,E0277
+//! use oer_chips_esp32s31_radio_phy::owner::{Parts, RfOpen};
 //! fn requires_clone<T: Clone>() {}
-//! requires_clone::<oer_chips_esp32s31_radio_phy::owner::RfOpen<oer_chips_esp32s31_hal::radio::domain::ChipPhy>>();
-//! ```
-//!
-//! ```compile_fail,E0277
-//! fn requires_clone<T: Clone>() {}
-//! requires_clone::<oer_chips_esp32s31_radio_phy::owner::RfClosed<oer_chips_esp32s31_hal::radio::domain::ChipPhy>>();
-//! ```
-//!
-//! ```compile_fail,E0451
-//! use oer_chips_esp32s31_hal::radio::domain::ChipPhy;
-//! let _forged = oer_chips_esp32s31_radio_phy::owner::RfOpen::<ChipPhy> {
-//!     _brand: core::marker::PhantomData,
-//! };
-//! ```
-//!
-//! One right makes one place: a second place needs a second right, and the
-//! right moves into the first.
-//!
-//! ```compile_fail,E0382
-//! use core::mem::MaybeUninit;
-//! use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
-//! use oer_chips_esp32s31_radio_phy::owner::PhyPlace;
-//! fn two(right: PhyStateRight<ChipPhy>) {
-//!     let (mut first, mut second) = (MaybeUninit::uninit(), MaybeUninit::uninit());
-//!     let _first = PhyPlace::new(right, &mut first);
-//!     let _second = PhyPlace::new(right, &mut second);
+//! fn check<S: Parts>() {
+//!     requires_clone::<RfOpen<S>>();
 //! }
 //! ```
 //!
-//! The handle's state is read only with a proof of a registration: a
-//! reference to `RfOpen` or `RfClosed`. A filled place not yet registered
-//! has a state nothing reads.
-//!
-//! ```compile_fail,E0277
-//! use oer_chips_esp32s31_hal::radio::domain::ChipPhy;
-//! use oer_chips_esp32s31_radio_phy::owner::{PhyHandle, RfCold};
-//! fn read(handle: &PhyHandle<'_, ChipPhy>, cold: &RfCold<ChipPhy>) {
-//!     let _state = handle.state(cold);
-//! }
-//! ```
-//!
-//! A filled place becomes empty again in two ways: before any register was
-//! written, with `RfCold` ([`PhyHandle::empty`]), and after a failed
-//! operation, with the one right it leaves ([`Vacate`],
-//! [`PhyHandle::vacate`]). A failed operation returns its leaf cause and has
-//! consumed its proof; the owner can vacate the place, and nothing more.
-//! The vacate is lent the radio and releases the PHY's and calibration's
-//! modules, which the failure may have left held. So an empty place holds
-//! none, and the reunion takes the place's right back
-//! ([`PhyPlace::into_right`]).
-//!
-//! The reunion's parts come only from an empty place: a filled one, a
-//! handle, gives none.
-//!
-//! ```compile_fail,E0599
-//! use oer_chips_esp32s31_hal::radio::domain::ChipPhy;
-//! use oer_chips_esp32s31_radio_phy::owner::PhyHandle;
-//! fn reunite_filled(handle: PhyHandle<'_, ChipPhy>) {
-//!     let _right = handle.into_right();
-//! }
-//! ```
-//!
-//! ```compile_fail,E0451
-//! use oer_chips_esp32s31_hal::radio::domain::ChipPhy;
-//! let _forged = oer_chips_esp32s31_radio_phy::owner::RfCold::<ChipPhy> {
-//!     _brand: core::marker::PhantomData,
-//! };
-//! ```
-//!
-//! A proof let go leaves the handle and nothing to call; the handle let go
-//! loses the place: Rust has no type that cannot be dropped, and
-//! `#[must_use]` only warns.
+//! A guard is never forgotten (`mem::forget`): its destructor is the PHY's
+//! stop.
 
-use core::mem::MaybeUninit;
-
-use oer_portable_memory::Occupied;
 use oer_portable_time::{Duration, Instant};
 
-use oer_chips_esp32s31_hal::radio::domain::RadioDomain;
 pub use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight};
 
-use crate::{PhyConfig, PhyState};
+use crate::PhyState;
 
-/// The PHY's one place: the right the radio's split handed out and the
-/// memory it names. Only an empty place exists as a value; a filled one is
-/// inside its [`PhyHandle`].
-#[must_use = "the place is the owner's to fill, or its right for the reunion"]
-pub struct PhyPlace<'s, P> {
-    memory: &'s mut MaybeUninit<PhyState>,
-    right: PhyStateRight<P>,
+/// What a core holds and how it stops: the target's parts of the PHY, or a
+/// test's.
+pub trait Parts {
+    /// The take-down: no wait but the bounded settles of its writes, and
+    /// no refusal.
+    fn stop(&mut self);
+    /// The registered state.
+    fn state(&self) -> &PhyState;
+    /// The registered state, for an operation of this crate.
+    fn state_mut(&mut self) -> &mut PhyState;
 }
 
-impl<'s, P> PhyPlace<'s, P> {
-    /// The place, from the split's one right and the owner's memory.
-    pub const fn new(right: PhyStateRight<P>, memory: &'s mut MaybeUninit<PhyState>) -> Self {
-        Self { memory, right }
+/// The core of RF's guards: the parts the registration borrowed, whose
+/// destructor is the PHY's take-down. Made only by this crate.
+pub(crate) struct Core<S: Parts> {
+    parts: S,
+}
+
+impl<S: Parts> Core<S> {
+    /// The core over `parts`, made before the registration's first write.
+    #[cfg(any(target_arch = "riscv32", test))]
+    pub(crate) const fn new(parts: S) -> Self {
+        Self { parts }
     }
 
-    /// The right back, for the radio's reunion. The memory is the owner's
-    /// again.
-    pub fn into_right(self) -> PhyStateRight<P> {
-        let Self { memory: _, right } = self;
-        right
-    }
-
-    /// Fill the place with a state nothing has registered: the handle and
-    /// the proof that RF is cold. This writes no register and cannot refuse.
-    pub fn fill(self) -> (PhyHandle<'s, P>, RfCold<P>) {
-        let Self { memory, right } = self;
-        (
-            PhyHandle {
-                state: Occupied::fill(memory, PhyState::new(PhyConfig::esp32s31_default())),
-                right,
-            },
-            RfCold::made(),
-        )
+    /// The parts, for an operation of this crate.
+    #[cfg(any(target_arch = "riscv32", test))]
+    pub(crate) fn parts(&mut self) -> &mut S {
+        &mut self.parts
     }
 }
 
-/// The handle of the PHY's filled place, with the right to it: made once by
-/// the fill and held by the owner; an operation is lent it.
+impl<S: Parts> Drop for Core<S> {
+    fn drop(&mut self) {
+        self.parts.stop();
+    }
+}
+
+/// The guard that RF is open: made by a registration's and a wake's end,
+/// and given back by the channel and a tracking pass, with the PHY module's
+/// clocks held. Letting it go takes the PHY down.
 ///
-/// ```compile_fail,E0277
-/// fn requires_clone<T: Clone>() {}
-/// requires_clone::<oer_chips_esp32s31_radio_phy::owner::PhyHandle<'static, oer_chips_esp32s31_hal::radio::domain::ChipPhy>>();
+/// ```compile_fail,E0423
+/// use oer_chips_esp32s31_radio_phy::owner::{Parts, RfOpen};
+/// fn forge<S: Parts>(parts: S) -> RfOpen<S> {
+///     RfOpen(parts)
+/// }
 /// ```
-#[must_use = "the place stays filled until the handle empties or vacates it"]
-pub struct PhyHandle<'s, P> {
-    state: Occupied<'s, PhyState>,
-    right: PhyStateRight<P>,
+#[must_use = "letting the guard go takes the PHY down"]
+pub struct RfOpen<S: Parts>(pub(crate) Core<S>);
+
+/// The guard that RF is closed while the registration stays: made by a
+/// close's end, with the PHY module's clocks released. Letting it go takes
+/// the PHY down.
+#[must_use = "letting the guard go takes the PHY down"]
+pub struct RfClosed<S: Parts>(pub(crate) Core<S>);
+
+macro_rules! registered_guard {
+    ($guard:ident) => {
+        impl<S: Parts> $guard<S> {
+            /// The registered state.
+            pub fn state(&self) -> &PhyState {
+                self.0.parts.state()
+            }
+
+            /// Capture the registered state's current calibration as a
+            /// cache for a later cold registration: the final-state handoff.
+            pub fn calibration_cache(
+                &self,
+                identity: crate::PhyCalibrationIdentity,
+            ) -> crate::PhyCalibrationCache {
+                self.state().calibration_cache(identity)
+            }
+
+            /// Select the calibration tracking's thermal threshold for the
+            /// next passes of this registration.
+            pub fn set_calibration_threshold(&mut self, threshold: crate::CalibrationThreshold) {
+                self.0
+                    .parts
+                    .state_mut()
+                    .set_calibration_threshold(threshold);
+            }
+        }
+    };
 }
 
-impl<'s, P> PhyHandle<'s, P> {
-    /// Empty the place, nothing having been written since the fill: the
-    /// inverse of [`PhyPlace::fill`].
-    pub fn empty(self, cold: RfCold<P>) -> PhyPlace<'s, P> {
-        let RfCold { _brand } = cold;
-        self.into_place()
-    }
+registered_guard!(RfOpen);
+registered_guard!(RfClosed);
 
-    fn into_place(self) -> PhyPlace<'s, P> {
-        let Self { state, right } = self;
-        let (_state, memory) = state.vacate();
-        PhyPlace { memory, right }
-    }
+/// The parts of a test's core: a count of its stops and a state.
+#[cfg(test)]
+pub(crate) struct Counted<'a> {
+    pub(crate) stops: &'a core::cell::Cell<u8>,
+    pub(crate) state: PhyState,
+}
 
-    /// The right, for an operation of this crate to hold and release the
-    /// PHY's modules.
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) fn right_mut(&mut self) -> &mut PhyStateRight<P> {
-        &mut self.right
+#[cfg(test)]
+impl Parts for Counted<'_> {
+    fn stop(&mut self) {
+        self.stops.set(self.stops.get().saturating_add(1));
     }
-
-    /// The registered state, read with a proof of the registration.
-    pub fn state(&self, _registered: &impl Registration<P>) -> &PhyState {
+    fn state(&self) -> &PhyState {
         &self.state
     }
-
-    /// Capture the registered state's current calibration as a cache for a
-    /// later cold registration: the final-state handoff. RF may be open or
-    /// closed; the state stays registered in both.
-    pub fn calibration_cache(
-        &self,
-        registered: &impl Registration<P>,
-        identity: crate::PhyCalibrationIdentity,
-    ) -> crate::PhyCalibrationCache {
-        self.state(registered).calibration_cache(identity)
-    }
-
-    /// Select the calibration tracking's thermal threshold for the next
-    /// passes of this registration.
-    pub fn set_calibration_threshold(
-        &mut self,
-        _registered: &impl Registration<P>,
-        threshold: crate::CalibrationThreshold,
-    ) {
-        self.state.set_calibration_threshold(threshold);
-    }
-
-    /// The registered state, for an operation of this crate that took its
-    /// proof.
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) fn registered_state(&self) -> &PhyState {
-        &self.state
-    }
-
-    /// The state, for an operation of this crate lent the handle with its
-    /// proof.
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) fn state_mut(&mut self) -> &mut PhyState {
+    fn state_mut(&mut self) -> &mut PhyState {
         &mut self.state
     }
 }
 
-impl<'s> PhyHandle<'s, ChipPhy> {
-    /// Empty the place, with the right a failed operation left: the PHY's
-    /// and calibration's modules are released, wherever the failure left
-    /// them (the same total release a close makes), and the place is the
-    /// owner's for the next fill.
-    pub fn vacate(
-        mut self,
-        radio: &mut RadioDomain,
-        failed: Vacate<ChipPhy>,
-    ) -> PhyPlace<'s, ChipPhy> {
-        let Vacate { _brand } = failed;
-        radio.release_calibration_clocks(&mut self.right);
-        radio.release_phy_clocks(&mut self.right);
-        self.into_place()
-    }
+/// The writes that give back what the restore slot owed: the HAL's atoms
+/// on the target, a record in a test.
+#[cfg(any(target_arch = "riscv32", test))]
+pub(crate) trait WriteBackPort {
+    type Error;
+    fn txdc(&mut self, fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxDcPwdetFields);
+    fn txiq(&mut self, fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxIqToneControlFields);
+    fn rx_dco(&mut self, field: oer_chips_esp32s31_hal::radio::phy::rx_dco::RxDcoControlField);
+    fn read(
+        &mut self,
+        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
+    ) -> Result<u8, Self::Error>;
+    fn write(
+        &mut self,
+        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
+        value: u8,
+    ) -> Result<(), Self::Error>;
 }
 
-mod sealed {
-    pub trait Registration<P> {}
-}
-
-/// A proof of a registration: `RfOpen` or `RfClosed`, never `RfCold`.
-pub trait Registration<P>: sealed::Registration<P> {}
-impl<P> sealed::Registration<P> for RfOpen<P> {}
-impl<P> Registration<P> for RfOpen<P> {}
-impl<P> sealed::Registration<P> for RfClosed<P> {}
-impl<P> Registration<P> for RfClosed<P> {}
-
-/// Proof that RF is cold: the place is filled and no register is written.
-/// Made by the fill.
-#[derive(Debug)]
-#[must_use = "only a registration or the place's emptying takes this proof"]
-pub struct RfCold<P> {
-    _brand: core::marker::PhantomData<P>,
-}
-
-/// The one right a failed operation leaves its owner: to empty the place.
-#[derive(Debug)]
-#[must_use = "the place stays filled until this right empties it"]
-pub struct Vacate<P> {
-    _brand: core::marker::PhantomData<P>,
-}
-
-/// Proof that RF is open: made by a registration's and a wake's end, with
-/// the PHY module's clocks held.
-#[derive(Debug)]
-#[must_use = "RF stays open until a close takes this proof"]
-pub struct RfOpen<P> {
-    _brand: core::marker::PhantomData<P>,
-}
-
-/// Proof that RF is closed while the registration stays: made by a close's
-/// end, with the PHY module's clocks released.
-#[derive(Debug)]
-#[must_use = "RF stays closed until a wake takes this proof"]
-pub struct RfClosed<P> {
-    _brand: core::marker::PhantomData<P>,
-}
-
-impl<P> RfCold<P> {
-    const fn made() -> Self {
-        Self {
-            _brand: core::marker::PhantomData,
+/// Write back what the restore slot owed (the take-down's step after it
+/// asked): register fields as they were saved, the newest RX-DCO capture
+/// first; the Bluetooth TX-power control's low byte to both low registers
+/// and its high field into each high register as it reads, every register
+/// attempted (one whose read missed has no byte to merge and is not
+/// written). The answer is the analog writes' outcome.
+#[cfg(any(target_arch = "riscv32", test))]
+pub(crate) fn write_back(
+    port: &mut impl WriteBackPort,
+    owed: oer_chips_esp32s31_hal::radio::domain::Owed,
+) -> oer_chips_esp32s31_hal::radio::domain::Written {
+    use oer_chips_esp32s31_hal::radio::domain::Owed;
+    use oer_chips_esp32s31_hal::radio::domain::Written;
+    use oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister as Register;
+    match owed {
+        Owed::Nothing => Written::NotNeeded,
+        Owed::TxDcPwdet(fields) => {
+            port.txdc(fields);
+            Written::NotNeeded
+        }
+        Owed::TxIqToneControl(fields) => {
+            port.txiq(fields);
+            Written::NotNeeded
+        }
+        Owed::RxDcoControl(newest, older) => {
+            port.rx_dco(newest);
+            if let Some(older) = older {
+                port.rx_dco(older);
+            }
+            Written::NotNeeded
+        }
+        Owed::BluetoothTxPowerControl { low, high } => {
+            let written = [
+                port.write(Register::Low0, low),
+                port.write(Register::Low1, low),
+                high_into(port, Register::High0, high),
+                high_into(port, Register::High1, high),
+            ];
+            if written.iter().all(Result::is_ok) {
+                Written::Made
+            } else {
+                Written::Missed
+            }
         }
     }
 }
 
-impl<P> Vacate<P> {
-    /// The right a failure leaves.
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) const fn left() -> Self {
-        Self {
-            _brand: core::marker::PhantomData,
-        }
-    }
-}
-
-impl<P> RfOpen<P> {
-    /// RF open, at a registration's or a wake's end.
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) const fn made() -> Self {
-        Self {
-            _brand: core::marker::PhantomData,
-        }
-    }
-
-    /// A failed operation consumed this proof: the right to empty the place
-    /// is what is left.
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) fn fail(self) -> Vacate<P> {
-        self.spend();
-        Vacate::left()
-    }
-
-    /// The open proof, spent by the close.
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) fn spend(self) {
-        let Self { _brand } = self;
-    }
-}
-
-impl<P> RfClosed<P> {
-    /// RF closed, at a close's end.
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) const fn made() -> Self {
-        Self {
-            _brand: core::marker::PhantomData,
-        }
-    }
-}
-
-impl<P> RfCold<P> {
-    /// The cold proof, spent by the registration.
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) fn spend(self) {
-        let Self { _brand } = self;
-    }
-}
-
-impl<P> RfClosed<P> {
-    /// The closed proof, spent by the wake.
-    #[cfg(any(target_arch = "riscv32", test))]
-    pub(crate) fn spend(self) {
-        let Self { _brand } = self;
-    }
+/// Write `high` into `register`'s field, keeping its other lanes as read.
+#[cfg(any(target_arch = "riscv32", test))]
+fn high_into<P: WriteBackPort>(
+    port: &mut P,
+    register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
+    high: oer_chips_esp32s31_hal::radio::phy::i2c::Placed,
+) -> Result<(), P::Error> {
+    let byte = port.read(register)?;
+    port.write(register, high.apply(byte))
 }
 
 /// The period of Wi-Fi's tracking.

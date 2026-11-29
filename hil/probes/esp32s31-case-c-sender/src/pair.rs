@@ -11,7 +11,7 @@ use oer_chips_esp32s31_radio_phy::{PhyCalibrationIdentity, PhyCalibrationSnapsho
 use oer_hil_services_radio_pair as service;
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
 
-use crate::radio::{Phy, Radio, RfOpen};
+use crate::radio::RfOpen;
 use oer_chips_esp32s31_hal::power::ChipClockWords;
 use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
 
@@ -71,7 +71,7 @@ pub(crate) fn power_words(
     readings
 }
 
-/// The radio's power, clock and reset words ([`Radio::observe_power`]) and
+/// The radio's power, clock and reset words ([`crate::radio::Radio::observe_power`]) and
 /// the platform clocks' ([`Radio::observe_platform_clocks`]): a modem
 /// block's word unreadable while its register bus is closed.
 fn power<const N: usize>(
@@ -151,20 +151,19 @@ fn power<const N: usize>(
 /// results the registered state holds now, the first two read over the
 /// PHY's registers lent from `radio`.
 pub(crate) fn up(
-    radio: &mut Radio,
     reset_cause: u32,
-    phy: &Phy<'_>,
-    open: &RfOpen,
+    open: &mut RfOpen<'_, '_>,
     identity: PhyCalibrationIdentity,
 ) -> Readings {
-    let calibration = Some(phy.calibration_cache(open, identity).into_snapshot());
+    let calibration = Some(open.calibration_cache(identity).into_snapshot());
     let mut readings = {
+        let radio = open.radio();
         let observed = radio.observe_power();
         let platform = radio.observe_platform_clocks(&observed.1);
         cold(reset_cause, observed, platform)
     };
     let (temperature, frequency) = {
-        let mut hardware = radio.phy_hardware();
+        let mut hardware = open.hardware();
         (
             oer_chips_esp32s31_hal::radio::phy::temperature::read_code(&hardware),
             oer_chips_esp32s31_hal::radio::phy::frequency::observe(&mut hardware),

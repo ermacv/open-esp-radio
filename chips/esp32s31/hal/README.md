@@ -309,12 +309,19 @@ SOURCE: `HW8_S31_WIFI_TSF_MASK_20261026`.
 `RadioHardware::split` builds the radio domain in the place its owner gives
 and returns its handle (`Occupied<RadioDomain<B>>`) with the protocol
 partitions and the PHY's state right, `PhyStateRight<ChipPhy>`; the reunion
-takes the handle and every partition and empties the place. The radio domain
-carries no state of an upper layer: the PHY's state has its own owner. The
-PHY's registers are lent from the domain for one operation:
-`RadioDomain::phy_hardware` gives `PhyHardware` (the register partition and
-its route state) and `phy_loan` gives `PhyLoan` (the same with the
-grant-protect request). A channel operation takes the client's
+takes the handle and every partition, empties the place and cannot refuse.
+The radio domain carries no state of an upper layer: the PHY's state has its
+own owner. The PHY's registers are lent from the domain for one operation,
+to the holder of the PHY's right: `RadioDomain::phy_hardware` gives
+`PhyHardware` (the register partition and its route state) and `phy_loan`
+gives `PhyLoan` (the same with the grant-protect request). The PHY's
+take-down ends what such loans left: `end_phy_obligations` withdraws the
+grant-protect request and answers what the restore slot owed (`Owed`, with
+the saved fields), holding none after it; the take-down writes it back
+through the HAL's atoms (`baseband::write_back_*`,
+`rx_dco::write_back_control`, the Bluetooth control's analog registers).
+TSENS's release is total: held, released; not held, nothing. The right
+comes back for the reunion only through that take-down. A channel operation takes the client's
 `channel_hal`, a borrow of the domain and the MAC. Letting a loan go gives
 nothing back, because nothing left the domain.
 

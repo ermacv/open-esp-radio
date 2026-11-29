@@ -4732,8 +4732,8 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/tx_storage.rs", 556, WIFI_DMA),
     ("radio/phy/i2c.rs", 706, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 574, PHY_DRIVER),
-    ("radio/phy/restore.rs", 371, PHY_DRIVER),
-    ("radio/phy/temperature.rs", 171, PHY_DRIVER),
+    ("radio/phy/restore.rs", 367, PHY_DRIVER),
+    ("radio/phy/temperature.rs", 159, PHY_DRIVER),
     ("radio/phy/temperature/", 79, PHY_DRIVER),
 ];
 
@@ -9017,12 +9017,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::disallowed_methods",
         1,
         "a host-test root claims the typed blocks of its fictitious chip",
-    ),
-    (
-        "chips/esp32s31/hal/src/system/root.rs",
-        "clippy::result_large_err",
-        1,
-        "rejection returns the domain and every partition without allocation",
     ),
     (
         "chips/esp32s31/hal/src/system/root.rs",

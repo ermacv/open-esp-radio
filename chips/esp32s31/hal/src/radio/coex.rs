@@ -103,8 +103,14 @@ impl<'owner> PhyGrantProtect<'owner> {
         if !*self.protected {
             return Err(PhyGrantProtectError::NotProtected);
         }
+        self.withdraw();
+        Ok(())
+    }
+
+    /// Withdraw the request, programmed or not: the timer is disabled. The
+    /// PHY's take-down's form, which cannot refuse.
+    pub(crate) fn withdraw(&mut self) {
         self.timers.disable();
         *self.protected = false;
-        Ok(())
     }
 }

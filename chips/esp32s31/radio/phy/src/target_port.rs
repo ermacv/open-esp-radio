@@ -74,7 +74,7 @@ use crate::{
         complete_rxiq_init_pbus, complete_temperature_i2c,
         complete_tx_calibration_environment_pbus, complete_tx_dc_pbus, complete_tx_dc_pwdet_pbus,
         complete_tx_dc_pwdet_search_pbus, complete_tx_power_i2c, complete_txiq_init_i2c,
-        complete_txiq_pbus, write_i2c_direct,
+        complete_txiq_pbus, read_i2c_direct, write_i2c_direct,
     },
     tracking::parameters::PhyParamTrackingTransition,
     tracking::{
@@ -118,8 +118,9 @@ use crate::{
 
 mod owner;
 pub use owner::{
-    ChannelFailure, CloseFailure, Registered, RegistrationFailure, TrackingFailure, WakeFailure,
-    close, disable_wifi_rx, enable_wifi_rx, register, select_channel, switch_channel, track, wake,
+    ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
+    TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, register, select_channel,
+    switch_channel, track, wake,
 };
 mod domain;
 pub use domain::{PhyRegisterConfig, PhyRegisterFailed};

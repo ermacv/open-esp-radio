@@ -105,6 +105,22 @@ pub(super) enum Restore {
     },
 }
 
+/// What the restore slot owed, with the saved fields: what the PHY's
+/// take-down writes back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Owed {
+    /// Nothing.
+    Nothing,
+    /// TX-DC PWDET's fields.
+    TxDcPwdet(TxDcPwdetFields),
+    /// TX-IQ's tone-control image.
+    TxIqToneControl(TxIqToneControlFields),
+    /// RX-DCO's control field, newest first, and a nested capture under it.
+    RxDcoControl(RxDcoControlField, Option<RxDcoControlField>),
+    /// The Bluetooth TX-power control's low byte and high field.
+    BluetoothTxPowerControl { low: u8, high: Placed },
+}
+
 /// HAL software state beside the shared PHY partition for one route: the
 /// single calibration restore obligation and the PHY registration epoch.
 #[derive(Debug)]
@@ -140,10 +156,6 @@ impl PhyRouteState {
         &mut self.restore
     }
 
-    pub(crate) const fn temperature_blocks_release(&self) -> bool {
-        self.restore.blocks_release()
-    }
-
     const fn temperature_unavailable(&self) -> bool {
         matches!(self.restore, Restore::TemperatureIdle)
     }
@@ -166,19 +178,27 @@ impl PhyRouteState {
         self.registration.begin()
     }
 
+    #[cfg(target_arch = "riscv32")]
     pub(crate) const fn txdc_pending(&self) -> bool {
         matches!(self.restore, Restore::TxDcPwdet(_))
     }
 
-    pub(crate) const fn txiq_pending(&self) -> bool {
-        matches!(self.restore, Restore::TxIqToneControl(_))
-    }
-
-    pub(crate) const fn rx_dco_pending(&self) -> bool {
-        matches!(
-            self.restore,
-            Restore::RxDcoControlOne(_) | Restore::RxDcoControlTwo(..)
-        )
+    /// What must be restored, with the saved fields: the take-down's one
+    /// question. After it the slot holds no obligation; TSENS's
+    /// acquisition stays as it was.
+    pub(crate) fn take_owed(&mut self) -> Owed {
+        let owed = match self.restore {
+            Restore::TemperatureIdle | Restore::Empty => return Owed::Nothing,
+            Restore::TxDcPwdet(fields) => Owed::TxDcPwdet(fields),
+            Restore::TxIqToneControl(fields) => Owed::TxIqToneControl(fields),
+            Restore::RxDcoControlOne(field) => Owed::RxDcoControl(field, None),
+            Restore::RxDcoControlTwo(first, second) => Owed::RxDcoControl(second, Some(first)),
+            Restore::BluetoothTxPowerControl { low, high } => {
+                Owed::BluetoothTxPowerControl { low, high }
+            }
+        };
+        self.restore = Restore::Empty;
+        owed
     }
 
     pub(crate) const fn bluetooth_tx_power_control_pending(&self) -> bool {
@@ -340,30 +360,6 @@ impl PhyRouteState {
         }
         self.restore = Restore::Empty;
         Ok(())
-    }
-
-    /// Occupy the slot with one pending TX-DC restore for route tests.
-    #[cfg(test)]
-    pub(crate) fn occupy_txdc_for_test(&mut self) {
-        self.restore = Restore::TxDcPwdet(TxDcPwdetFields::default());
-    }
-
-    #[cfg(test)]
-    pub(crate) fn occupy_txiq_for_test(&mut self) {
-        self.restore = Restore::TxIqToneControl(TxIqToneControlFields::default());
-    }
-
-    #[cfg(test)]
-    pub(crate) fn occupy_rx_dco_for_test(&mut self) {
-        self.restore = Restore::RxDcoControlOne(RxDcoControlField::default());
-    }
-
-    #[cfg(test)]
-    pub(crate) fn occupy_bluetooth_tx_power_control_for_test(&mut self) {
-        self.restore = Restore::BluetoothTxPowerControl {
-            low: 0,
-            high: super::i2c::UNCAPTURED_HIGH,
-        };
     }
 }
 
