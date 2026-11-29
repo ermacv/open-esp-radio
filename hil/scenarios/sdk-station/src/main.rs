@@ -214,7 +214,7 @@ const ROUTER_ADDRESS: [u8; 4] = [10, 231, 0, 1];
 const STATION_NETWORK: &str = "10.231.0.0/24";
 
 fn main() -> ExitCode {
-    oer_tools_hil_harness::main(&SCENARIO, &CASES)
+    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
 }
 
 fn stand() -> Result<oer_tools_lab_model::Stand, Failure> {

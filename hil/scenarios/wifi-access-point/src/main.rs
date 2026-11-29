@@ -96,7 +96,7 @@ static NETWORK: std::sync::OnceLock<(String, String, u8)> = std::sync::OnceLock:
 static STATION: AtomicBool = AtomicBool::new(false);
 
 fn main() -> ExitCode {
-    let code = oer_tools_hil_harness::main(&SCENARIO, &CASES);
+    let code = oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)]);
     if STATION.load(Ordering::SeqCst)
         && let Err(error) = release_station()
     {

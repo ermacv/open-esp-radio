@@ -2,11 +2,16 @@
 
 `oer-tools-hil-harness` is the life cycle of a HIL scenario program. A scenario
 (`Scenario::new`) names its image (`oer_tools_image_build::images`) and the keys
-of the services that image must serve, and lists its cases; `main` then:
+of the services that image must serve, and gives its cases in groups, each
+for a build (`Group::any`, or `Group::for_role(role, features, cases)`: the
+role's image built with exactly those features); `main` then:
 
-1. builds the image through the image pipeline, before it waits for the stand,
-   with the features the run names in Cargo's words (`--no-default-features`,
-   `--features <a,b>`; the package's defaults otherwise);
+1. builds each role's image through the image pipeline, before it waits for
+   the stand, with the features the run names for it in Cargo's words
+   (`--no-default-features`, `--features <role>=<feature>`, repeated or
+   comma-separated; a bare `--features <feature>` for a scenario of one
+   device, refused by name for one of several; a role the scenario does not
+   have is refused; the package's defaults otherwise);
 2. leases the board (`--board`, or the one board of the image's chip with
    the `dut` role) from the LAB service
    ([tools/lab/service](../../lab/service/README.md)), which runs every
@@ -25,7 +30,10 @@ of the services that image must serve, and lists its cases; `main` then:
    against the bundle's runtime CRC-32, also after a reboot) and that its key
    pages hold every required key: a build without a service the scenario
    requires (a measuring build without the fault service) is refused there;
-6. runs the cases (`--case` selects some, `--list` prints them), printing
+6. runs the cases of the groups this run's build is for: a group for another
+   build is not in the run, neither run nor named in the results (`--case`
+   selects some, refused for a case of another build, which it names;
+   `--list` prints every case with its build), printing
    each outcome as soon as it is known, and each measurement a case records
    (`Cx::measure`) when it records it. Every run that opened its session
    writes `target/hil/results/<scenario>-<time in ns>.json` once the lease

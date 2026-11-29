@@ -82,7 +82,7 @@ const ATTEMPTS: u8 = 8;
 const ANSWER: Duration = Duration::from_secs(5);
 
 fn main() -> ExitCode {
-    oer_tools_hil_harness::main(&SCENARIO, &CASES)
+    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
 }
 
 /// The image's rate: the cycles of `ticks`.

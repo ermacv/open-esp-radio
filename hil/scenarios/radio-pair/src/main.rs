@@ -222,7 +222,7 @@ mod ring_full;
 mod take_down;
 
 fn main() -> ExitCode {
-    oer_tools_hil_harness::main(&SCENARIO, &CASES)
+    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
 }
 
 /// Which snapshot of a boot.
