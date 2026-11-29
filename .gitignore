@@ -7,3 +7,7 @@ __pycache__/
 /_oracles/
 # Claude Code sessions' git worktrees: full checkouts of other branches.
 /.claude/worktrees/
+
+# cargo mutants output
+/mutants.out/
+/mutants.out.old/
