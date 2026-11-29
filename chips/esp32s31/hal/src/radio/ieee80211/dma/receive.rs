@@ -37,7 +37,7 @@ use oer_portable_time::Duration;
 
 use oer_chips_family_drivers_receive_list::{
     Completed, Exchangeable, Geometry, Index, LeftRaw, Port, Raw, RawNext, Rearmable, ReceiveList,
-    Rung, Walk, WholeList, Word,
+    Rung, Walk, Word,
 };
 
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
@@ -354,8 +354,11 @@ where
         let descriptors = table.descriptors;
         walker.initialize_prefix();
         walker.configure_window();
+        // Every descriptor armed; all but the last linked to the next, the one
+        // before the last the tail (its link zero), the last linked by none:
+        // the order holds it.
         let mut descriptor = descriptors.ring.iter();
-        let mut next = table.links.iter().skip(1);
+        let mut next = table.links.iter().skip(1).take(N.saturating_sub(2));
         let slots = ring.map(|handle| {
             let (lent, buffer) = arena.lend(handle);
             if let Some(descriptor) = descriptor.next() {
@@ -704,37 +707,18 @@ where
         .copy_to(into)
     }
 
-    fn republish(&mut self, list: WholeList<N>) -> Rung {
-        // The order's proof: one unit from `start` to LAST, the tail, of as
-        // many descriptors as the list, read with NEXT zero. The walker stores
-        // nothing more and nothing can be linked behind the tail
-        // (`HW_RX_WHOLE_LIST_CHAIN_STOPS_20261129`); every buffer stays in its
-        // descriptor, so no release proof is made. Re-armed and linked as the
-        // cold publication links them, the walker takes BASE at the doorbell
-        // while it stands at the zero link (`HW_RX_BASE_HEAD_20261122`) and
-        // receives again from the head (`HW_RX_REPUBLISHED_RESTARTS_20261129`).
-        let WholeList { .. } = list;
-        let mut next = self.links.iter().skip(1);
-        for descriptor in self.descriptors {
-            descriptor.publish_word0(RxRing::<B, BYTES, N, W>::ARMED);
-            descriptor.publish_next(next.next().copied());
-        }
-        if let Some(head) = self.links.first() {
-            self.walker.fence();
-            self.walker.write_base(*head);
-        }
-        match self.doorbell() {
-            Ok(()) => Rung::Accepted,
-            Err(Unsettled) => Rung::Pending,
-        }
-    }
-
     fn rearm(&mut self, unit: Rearmable<N>) {
         let unit = unit.unit();
         // The run's links to each other are the walker's own path and stay;
-        // the last one's becomes zero.
+        // the last one's becomes zero (it is then held), and for a chain the
+        // one before it too (it becomes the tail).
         if let Some(last) = self.descriptors.get(unit.last().get()) {
             last.publish_next(None);
+        }
+        if unit.count() > 1
+            && let Some(tail) = self.descriptors.get(unit.last().previous().get())
+        {
+            tail.publish_next(None);
         }
         for offset in 0..unit.count() {
             if let Some(descriptor) = self.descriptors.get(unit.first().advance(offset).get()) {

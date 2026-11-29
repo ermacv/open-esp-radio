@@ -19,8 +19,9 @@
 //! - A frame longer than the descriptors armed ahead of it is not stored and
 //!   leaves the list as it was: no `RX_DONE`, the cursor unmoved, an addressed
 //!   one not acknowledged (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`).
-//! - Standing at a zero link, the walker takes BASE at a doorbell
-//!   (`HW_RX_BASE_HEAD_20261122`): the republication sends it to the head.
+//! - It writes only where a link leads: a descriptor no link names is never
+//!   written (`HW_RX_CLOSED_RING_LAPS_20261129`, where a link leads it over
+//!   completed ones).
 //!
 //! What it does not model: timing, BASE on a running walker, the MAC's own
 //! drops, a frame under the No Ack policy.
@@ -28,8 +29,7 @@
 use std::vec::Vec;
 
 use crate::{
-    Completed, Exchangeable, Geometry, Index, LeftRaw, Port, Raw, RawNext, Rearmable, Rung,
-    WholeList, Word,
+    Completed, Exchangeable, Geometry, Index, LeftRaw, Port, Raw, RawNext, Rearmable, Rung, Word,
 };
 
 /// A buffer's identity: the frame it last held, if any.
@@ -91,6 +91,7 @@ pub(crate) enum Doorbell {
 }
 
 /// The modelled walker and its list.
+#[derive(Clone)]
 pub(crate) struct Model<const N: usize> {
     descriptors: [Descriptor; N],
     last: Option<usize>,
@@ -104,7 +105,8 @@ pub(crate) struct Model<const N: usize> {
 
 impl<const N: usize> Model<N> {
     /// A list as its cold publication leaves it: every descriptor armed with
-    /// buffer `i`, linked to the next, the last one's link zero.
+    /// buffer `i`; all but the last linked to the next, the one before the
+    /// last the tail, its link zero; the last linked by none.
     pub(crate) fn published() -> Self {
         let descriptors = core::array::from_fn(|index| Descriptor {
             buffer: Buffer {
@@ -113,7 +115,7 @@ impl<const N: usize> Model<N> {
             },
             armed: true,
             done: None,
-            link: (index + 1 < N).then_some(index + 1),
+            link: (index + 2 < N).then_some(index + 1),
         });
         Self {
             descriptors,
@@ -172,8 +174,9 @@ impl<const N: usize> Model<N> {
         Fate::Stored
     }
 
-    /// Every armed descriptor is on the walker's way on.
-    pub(crate) fn way_on_reaches_every_armed(&self) -> bool {
+    /// The armed descriptors off the walker's way on: none, or the one the
+    /// order holds.
+    pub(crate) fn armed_off_the_way(&self) -> Vec<usize> {
         let mut reached = [false; N];
         let mut at = self
             .next
@@ -187,10 +190,14 @@ impl<const N: usize> Model<N> {
             steps += 1;
             at = self.descriptors[index].link;
         }
-        self.descriptors
-            .iter()
-            .enumerate()
-            .all(|(index, descriptor)| !descriptor.armed || reached[index])
+        (0..N)
+            .filter(|index| self.descriptors[*index].armed && !reached[*index])
+            .collect()
+    }
+
+    /// The walker can store a frame: `NEXT` names an armed descriptor.
+    pub(crate) fn can_store(&self) -> bool {
+        self.next.is_some_and(|next| self.descriptors[next].armed)
     }
 
     /// The completed descriptor `at`'s `LENGTH` replaced: what the walker must
@@ -288,6 +295,9 @@ impl<const N: usize> Port<N> for Model<N> {
             descriptor.buffer.frame = None;
         }
         self.descriptors[unit.last().get()].link = None;
+        if unit.count() > 1 {
+            self.descriptors[unit.last().previous().get()].link = None;
+        }
     }
 
     fn link(&mut self, tail: Index<N>, first: Index<N>) {
@@ -307,34 +317,6 @@ impl<const N: usize> Port<N> for Model<N> {
             self.next = self.last.and_then(|last| self.descriptors[last].link);
         }
         Rung::Accepted
-    }
-
-    fn republish(&mut self, list: WholeList<N>) -> Rung {
-        assert_eq!(list.unit().count(), N, "a republication spans the list");
-        for (index, descriptor) in self.descriptors.iter_mut().enumerate() {
-            descriptor.armed = true;
-            descriptor.done = None;
-            descriptor.buffer.frame = None;
-            descriptor.link = (index + 1 < N).then_some(index + 1);
-        }
-        self.rings += 1;
-        match self.doorbell {
-            Doorbell::Stuck => Rung::Pending,
-            Doorbell::Inert => Rung::Accepted,
-            Doorbell::InertOnce => {
-                self.doorbell = Doorbell::Taken;
-                Rung::Accepted
-            }
-            Doorbell::Taken => {
-                // BASE is taken at a doorbell while the walker stands at a
-                // zero link (`HW_RX_BASE_HEAD_20261122`).
-                if self.next.is_none() {
-                    self.last = None;
-                    self.next = Some(0);
-                }
-                Rung::Accepted
-            }
-        }
     }
 
     fn ring_until_left(&mut self) -> LeftRaw {

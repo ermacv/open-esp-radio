@@ -33,13 +33,14 @@ cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b --features 
 | `warm-reset` | fresh boots of both boards, the receiver up; three software resets (the fatal path's `SYS_SW_RST`) and one by the watchdog with the radio up, each followed to its new boot (the harness reopens the console through the USB re-enumeration), its cold snapshot read, then a bring-up and traffic (`tasks/468`, `tasks/475`) | every reset followed to a new boot, the console's four words at their reset values in its cold snapshot, and every bring-up after it given its frames; the new boot's cold words against the run's first cold are a record |
 
 The cases of the receiver built with `small-ring`: the sender's broadcast
-Probe Request of 1 350 octets is one chain over all six descriptors, its last
-the tail, and the walker stands at the zero link
-(`HW_RX_WHOLE_LIST_CHAIN_STOPS_20261129`).
+Probe Request of 1 150 octets is one chain over the walker's whole list of
+five, its last the tail, and the walker stands at the zero link
+(`HW_RX_WHOLE_LIST_CHAIN_STOPS_20261129`) until the order appends its held
+descriptor.
 
 | Case | Steps | Pass |
 |---|---|---|
-| `whole-list` | one life of the ring, three times: the broadcast; a 100 ms window (the order and the keeper as the product serves: the chain given, the list published anew); three Data frames of 100 octets to the receiver; a 100 ms window | each time the chain is given with no anomaly, all three frames are acknowledged, and each is given whole |
+| `whole-list` | one life of the ring, three times: the broadcast; a 100 ms window (the order and the keeper as the product serves: the held descriptor appended, the chain given); three Data frames of 100 octets to the receiver; a 100 ms window | each time the chain is given with no anomaly, all three frames are acknowledged, and each is given whole |
 | `whole-list-thirty` | as `whole-list`, thirty times in one life of the ring | as `whole-list`, every time |
 | `whole-list-through` | ten times in one life of the ring: the broadcast; then 60 Data frames of 100 octets to the receiver, without a pause, through a 400 ms window | each time the chain is given with no anomaly, and every frame the sender saw acknowledged is given whole |
 

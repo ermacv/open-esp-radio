@@ -207,35 +207,6 @@ impl<const N: usize, F: Copy> Exchangeable<N, F> {
     }
 }
 
-/// The one completed unit that spans the whole list, made only by the order
-/// from one cursor read of a service: `NEXT` zero, `LAST` the tail, and the
-/// unit from `start` ending at `LAST` with as many descriptors as the list.
-/// Nothing can be linked behind the tail and the walker stores nothing more,
-/// so the HAL's republication atom takes it by value: the list published
-/// anew in place (`HW_RX_WHOLE_LIST_CHAIN_STOPS_20261129`,
-/// `HW_RX_REPUBLISHED_RESTARTS_20261129`).
-#[derive(Debug, Eq, PartialEq)]
-pub struct WholeList<const N: usize> {
-    unit: Completed<N>,
-}
-
-impl<const N: usize> WholeList<N> {
-    /// The unit.
-    #[must_use]
-    pub const fn unit(&self) -> &Completed<N> {
-        &self.unit
-    }
-}
-
-/// How far a chain reaches.
-#[derive(Debug, Eq, PartialEq)]
-enum Reach<const N: usize> {
-    /// Part of the list: consumed by its re-arm behind the tail.
-    Part,
-    /// The whole list: consumed by the list's republication.
-    WholeList(WholeList<N>),
-}
-
 /// A completed unit inside the limits of a re-arm in place, made only by the
 /// order after its join or discard: the HAL's re-arm atom takes it by
 /// value, once.
@@ -287,21 +258,18 @@ pub trait Port<const N: usize> {
     fn rebind(&mut self, unit: Exchangeable<N, Self::Single>, spare: Self::Buffer) -> Self::Buffer;
     /// A chain's frame copied into `into`, in order: the count copied.
     fn copy_chain(&self, unit: &Completed<N>, last: Self::Last, into: &mut [u8]) -> usize;
-    /// The unit's descriptors re-armed with their own buffers; its last link
-    /// zero, the links between them the walker's own path.
+    /// The unit's descriptors re-armed with their own buffers; its last
+    /// descriptor's link zero and, for a chain, the one before it zero too
+    /// (it becomes the tail); the links between the others the walker's own
+    /// path.
     fn rearm(&mut self, unit: Rearmable<N>);
-    /// The tail's link set to `first`.
-    fn link(&mut self, tail: Index<N>, first: Index<N>);
+    /// Descriptor `at`'s link set to `to`.
+    fn link(&mut self, at: Index<N>, to: Index<N>);
     /// The doorbell rung and waited for within its settle.
     fn ring(&mut self) -> Rung;
     /// The doorbell rung, and waited for within its settle until it is taken
     /// and the walker's `NEXT` left zero.
     fn ring_until_left(&mut self) -> LeftRaw;
-    /// The list published anew in place: every descriptor re-armed with its
-    /// own buffer and linked as a cold publication links them, the walker's
-    /// start written to the head, the doorbell rung within its settle. No
-    /// buffer leaves the list.
-    fn republish(&mut self, list: WholeList<N>) -> Rung;
 }
 
 /// [`Port::ring_until_left`]'s answer.
@@ -351,16 +319,16 @@ struct Publication<G, const N: usize, const LONGEST: usize>(PhantomData<G>);
 
 impl<G: Geometry, const N: usize, const LONGEST: usize> Publication<G, N, LONGEST> {
     const LIST: ReceiveList<N> = {
-        let (Some(start), Some(tail)) = (Index::checked(0), Index::checked(N.wrapping_sub(1)))
+        let (Some(start), Some(tail)) = (Index::checked(0), Index::checked(N.wrapping_sub(2)))
         else {
-            panic!("a receive list has two descriptors at least")
+            panic!("a receive list has three descriptors at least")
         };
-        if N < 2 {
-            panic!("a receive list has two descriptors at least")
+        if N < 3 {
+            panic!("a receive list has three descriptors at least")
         }
-        match N.wrapping_sub(1).checked_mul(G::BYTES_ABOVE_FLOOR) {
+        match N.wrapping_sub(2).checked_mul(G::BYTES_ABOVE_FLOOR) {
             Some(holds) if holds >= LONGEST => {}
-            _ => panic!("the ring holds the longest unit in its descriptors but the tail"),
+            _ => panic!("the list holds the longest unit in its descriptors but the tail"),
         }
         ReceiveList {
             start,
@@ -388,18 +356,18 @@ pub struct ReceiveList<const N: usize> {
 
 impl<const N: usize> ReceiveList<N> {
     /// The order of a list as its cold publication leaves it: every
-    /// descriptor armed in ring order, the first one the walker's start
-    /// (`HW_RX_BASE_HEAD_20261122`), the last one's link zero.
+    /// descriptor but the last armed in ring order and linked, the first one
+    /// the walker's start (`HW_RX_BASE_HEAD_20261122`), the one before the
+    /// last the tail, its link zero; the last armed and linked by none, held
+    /// by the order.
     ///
     /// The list is sized for the longest unit the image admits, `LONGEST`
-    /// bytes: one chain over every descriptor but the tail holds it,
-    /// `(N − 1) × G::BYTES_ABOVE_FLOOR ≥ LONGEST`, checked at
+    /// bytes: one chain over the walker's list but its tail holds it,
+    /// `(N − 2) × G::BYTES_ABOVE_FLOOR ≥ LONGEST`, checked at
     /// monomorphization. It sizes the ring for what the image admits and
     /// proves nothing about the air: a peer may send a longer frame. One
     /// longer than what is armed ahead of it is not stored
-    /// (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`); one that spans the whole
-    /// list is offered and its consumption publishes the list anew
-    /// ([`WholeList`]).
+    /// (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`).
     ///
     /// ```
     /// # use oer_chips_family_drivers_receive_list::*;
@@ -407,7 +375,7 @@ impl<const N: usize> ReceiveList<N> {
     /// impl Geometry for Ring {
     ///     const BYTES_ABOVE_FLOOR: usize = 192;
     /// }
-    /// // 15 × 192 = 2 880 bytes for a unit of 1 600.
+    /// // 14 × 192 = 2 688 bytes for a unit of 1 600.
     /// let _list = ReceiveList::<16>::published::<Ring, 1_600>();
     /// ```
     ///
@@ -419,10 +387,10 @@ impl<const N: usize> ReceiveList<N> {
     /// impl Geometry for Ring {
     ///     const BYTES_ABOVE_FLOOR: usize = 192;
     /// }
-    /// let _list = ReceiveList::<16>::published::<Ring, 2_881>();
+    /// let _list = ReceiveList::<16>::published::<Ring, 2_689>();
     /// ```
     ///
-    /// A list has two descriptors at least:
+    /// A list has three descriptors at least:
     ///
     /// ```compile_fail,E0080
     /// # use oer_chips_family_drivers_receive_list::*;
@@ -430,7 +398,7 @@ impl<const N: usize> ReceiveList<N> {
     /// impl Geometry for Ring {
     ///     const BYTES_ABOVE_FLOOR: usize = 192;
     /// }
-    /// let _one = ReceiveList::<1>::published::<Ring, 0>();
+    /// let _two = ReceiveList::<2>::published::<Ring, 0>();
     /// ```
     #[must_use]
     pub const fn published<G: Geometry, const LONGEST: usize>() -> Self {
@@ -468,6 +436,7 @@ impl<const N: usize> ReceiveList<N> {
             remaining,
             yielded: 0,
             rearmed: 0,
+            appended: 0,
             rung: 0,
             at_last,
             anomaly,
@@ -518,6 +487,8 @@ pub struct Walk<'w, const N: usize, P: Port<N>> {
     yielded: usize,
     /// Descriptors re-armed since the service began.
     rearmed: usize,
+    /// Descriptors linked behind the tail since the service began.
+    appended: usize,
     /// Descriptors re-armed when the walk last rang the doorbell itself.
     rung: usize,
     at_last: AtLast,
@@ -553,7 +524,6 @@ pub struct ChainUnit<'v, 'w, const N: usize, P: Port<N>> {
     walk: &'v mut Walk<'w, N, P>,
     unit: Completed<N>,
     last: P::Last,
-    reach: Reach<N>,
 }
 
 /// A chain inside the limits of a join into a place of `L` bytes
@@ -562,7 +532,6 @@ pub struct ChainFit<'v, 'w, const N: usize, P: Port<N>, const L: usize> {
     walk: &'v mut Walk<'w, N, P>,
     unit: Completed<N>,
     last: P::Last,
-    reach: Reach<N>,
 }
 
 impl<const N: usize, P: Port<N>, const L: usize> ChainFit<'_, '_, N, P, L> {
@@ -571,7 +540,8 @@ impl<const N: usize, P: Port<N>, const L: usize> ChainFit<'_, '_, N, P, L> {
     /// whole list, the list published anew: the frame's bytes.
     pub fn join(self, place: &mut [u8; L]) -> usize {
         let copied = self.walk.port.copy_chain(&self.unit, self.last, place);
-        self.walk.consumed(self.unit, self.reach);
+        self.walk.port.rearm(Rearmable { unit: self.unit });
+        self.walk.linked(self.unit);
         copied
     }
 }
@@ -596,28 +566,22 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
             // waits; otherwise the doorbell sends the walker on at LAST's
             // link (`HW_RX_REBIND_AT_LAST_20261118`: an armed descriptor
             // ahead of the walker).
-            if self.list.tail == last && count != N {
-                return None;
+            if self.list.tail == last {
+                // LAST is the tail: nothing is linked behind it, and the
+                // held descriptor is appended, linked by none until now
+                // (`HW_RX_EXHAUSTED_TAIL_APPEND_EXIT_20261119`). It is held
+                // exactly when `start` is two past the tail; a unit at LAST
+                // with none held has been appended for already, and its walk
+                // rang.
+                let held = self.list.tail.advance(1);
+                if head != self.list.tail.advance(2) {
+                    return None;
+                }
+                self.port.link(self.list.tail, held);
+                self.list.tail = held;
+                self.appended = self.appended.saturating_add(1);
             }
-            if count == N && self.list.tail == last {
-                // The one unit spans the whole list, its last descriptor the
-                // tail: nothing can be linked behind it, and the walker stores
-                // nothing more (`HW_RX_WHOLE_LIST_CHAIN_STOPS_20261129`). It
-                // is offered as it is; its consumption republishes the list.
-                return self.offer(
-                    head,
-                    last,
-                    count,
-                    Reach::WholeList(WholeList {
-                        unit: Completed {
-                            first: head,
-                            last,
-                            count,
-                        },
-                    }),
-                );
-            }
-            self.rung = self.rearmed;
+            self.rung = self.appended;
             match self.port.ring_until_left() {
                 LeftRaw::Moved(raw) => {
                     self.cursor = Cursor::placed(raw);
@@ -631,7 +595,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                 }
             }
         }
-        self.offer(head, last, count, Reach::Part)
+        self.offer(head, last, count)
     }
 
     /// The unit from `head` to `last`, of `count` descriptors, offered by its
@@ -641,7 +605,6 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
         head: Index<N>,
         last: Index<N>,
         count: usize,
-        reach: Reach<N>,
     ) -> Option<Offered<'_, 'w, N, P>> {
         let Word::Done { length } = self.port.word(last) else {
             return None;
@@ -674,7 +637,6 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                 walk: self,
                 unit,
                 last,
-                reach,
             })),
             Offer::Wrong => {
                 self.anomaly = Some(Anomaly::Length {
@@ -724,10 +686,10 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
 
     /// The doorbells of [`Walk::close`], before the list keeps their answer.
     fn ring_for_rearmed(&mut self) -> Rung {
-        if self.rearmed == self.rung {
+        if self.appended == self.rung {
             return Rung::Accepted;
         }
-        self.rung = self.rearmed;
+        self.rung = self.appended;
         match self.port.ring() {
             Rung::Pending => Rung::Pending,
             Rung::Accepted => {
@@ -741,43 +703,37 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
         }
     }
 
-    /// A chain consumed: re-armed in place and linked behind the tail, or, for
-    /// the unit that spans the whole list, the list published anew. After the
-    /// republication the list is as its cold publication leaves it, the
-    /// doorbell's answer is kept as every other is, and the walk offers
-    /// nothing more: the cursor it read is the old list's.
-    fn consumed(&mut self, unit: Completed<N>, reach: Reach<N>) {
-        match reach {
-            Reach::Part => {
-                self.port.rearm(Rearmable { unit });
-                self.linked(unit);
-            }
-            Reach::WholeList(list) => {
-                let rung = self.port.republish(list);
-                if let (Some(start), Some(tail)) =
-                    (Index::checked(0), Index::checked(N.wrapping_sub(1)))
-                {
-                    self.list.start = start;
-                    self.list.tail = tail;
-                }
-                self.rearmed = self.rearmed.saturating_add(unit.count);
-                self.rung = self.rearmed;
-                self.remaining = 0;
-                if rung == Rung::Pending {
-                    self.list.last_ring = Rung::Pending;
-                    self.anomaly = Some(Anomaly::DoorbellPending);
-                }
-            }
-        }
-    }
-
-    /// Link the re-armed `unit` behind the tail: the old tail's link names
-    /// its first descriptor, and its last is the tail.
+    /// The consumed `unit` (`first..last`, re-armed in place) given back to
+    /// the walker's list: everything from `tail + 1` to `last − 1` linked
+    /// behind the tail in ring order, the held descriptor first when there
+    /// is one; `last` is then held. The tail's link is written last: it
+    /// publishes what lies behind it.
     fn linked(&mut self, unit: Completed<N>) {
-        self.port.link(self.list.tail, unit.first);
-        self.list.tail = unit.last;
+        let tail = self.list.tail;
+        let held = tail.advance(1);
+        let holding = self.list.start == tail.advance(2);
+        let appended = match (holding, unit.count) {
+            (true, 1) => {
+                self.port.link(tail, held);
+                1
+            }
+            (true, count) => {
+                self.port.link(held, unit.first);
+                self.port.link(tail, held);
+                count
+            }
+            (false, 1) => 0,
+            (false, count) => {
+                self.port.link(tail, unit.first);
+                count.saturating_sub(1)
+            }
+        };
+        if appended > 0 {
+            self.list.tail = unit.last.previous();
+        }
         self.list.start = unit.last.advance(1);
         self.rearmed = self.rearmed.saturating_add(unit.count);
+        self.appended = self.appended.saturating_add(appended);
     }
 }
 
@@ -882,15 +838,13 @@ impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
         if L < needed {
             return Err((CopyRefused::Short { needed }, self));
         }
-        if let (Reach::Part, Some(blocked)) = (&self.reach, self.walk.cursor.blocks(self.unit.last))
-        {
+        if let Some(blocked) = self.walk.cursor.blocks(self.unit.last) {
             return Err((CopyRefused::Blocked(blocked), self));
         }
         Ok(ChainFit {
             walk: self.walk,
             unit: self.unit,
             last: self.last,
-            reach: self.reach,
         })
     }
 
@@ -901,11 +855,11 @@ impl<'v, 'w, const N: usize, P: Port<N>> ChainUnit<'v, 'w, N, P> {
     ///
     /// [`RebindBlocked`] with the unit, unchanged.
     pub fn discard(self) -> Result<(), (RebindBlocked, Self)> {
-        if let (Reach::Part, Some(blocked)) = (&self.reach, self.walk.cursor.blocks(self.unit.last))
-        {
+        if let Some(blocked) = self.walk.cursor.blocks(self.unit.last) {
             return Err((blocked, self));
         }
-        self.walk.consumed(self.unit, self.reach);
+        self.walk.port.rearm(Rearmable { unit: self.unit });
+        self.walk.linked(self.unit);
         Ok(())
     }
 }

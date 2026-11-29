@@ -4727,7 +4727,7 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 382, WIFI_DMA),
-    ("radio/ieee80211/dma/receive.rs", 858, RX_RING_ATOMS),
+    ("radio/ieee80211/dma/receive.rs", 842, RX_RING_ATOMS),
     ("radio/ieee80211/dma/space.rs", 97, WIFI_DMA),
     ("radio/ieee80211/dma/tx_ampdu_storage.rs", 1375, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 556, WIFI_DMA),

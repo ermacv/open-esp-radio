@@ -82,11 +82,12 @@ const BYTES: usize = BUFFERS * SIZE;
 /// A long place: the longest frame joined, its FCS and padding included.
 const COPY: usize = 1_600;
 /// The longest unit the ring is sized for: the long place on the ring of
-/// sixteen, every descriptor but the tail above its floor on the ring of six.
+/// sixteen; on the ring of six, the walker's list of five but its tail above
+/// the floors.
 #[cfg(not(feature = "small-ring"))]
 const RING_LONGEST: usize = COPY;
 #[cfg(feature = "small-ring")]
-const RING_LONGEST: usize = (RING - 1) * (SIZE - FLOOR);
+const RING_LONGEST: usize = (RING - 2) * (SIZE - FLOOR);
 
 oer_portable_memory::arena! {
     /// The ring's buffers and the spares.

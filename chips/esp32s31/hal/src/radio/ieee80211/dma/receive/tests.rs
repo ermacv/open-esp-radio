@@ -53,7 +53,7 @@ const PLACE: usize = 4 * SIZE;
 /// The longest unit the bench's ring is sized for: every descriptor but
 /// the tail above the 64-octet floor. The bench's chains may be longer: the
 /// relation sizes a ring, it bounds no frame.
-const LONGEST: usize = (RING - 1) * (SIZE - 64);
+const LONGEST: usize = (RING - 2) * (SIZE - 64);
 
 /// A single unit's buffer out for `spare`, inside its limits.
 fn lend<B, K>(
@@ -256,8 +256,10 @@ impl Links {
     }
     /// After a service: the walker's way on reaches every armed descriptor,
     /// or it stands at LAST, whose unit the ring withheld.
-    fn reaches_every_armed(&self) -> Result<(), String> {
-        let armed: Vec<usize> = (0..RING).filter(|index| self.armed(*index)).collect();
+    fn reaches_every_armed(&self, held: Option<usize>) -> Result<(), String> {
+        let armed: Vec<usize> = (0..RING)
+            .filter(|index| self.armed(*index) && Some(*index) != held)
+            .collect();
         match self.next {
             None => match self.last {
                 Some(last) if !self.armed(last) => Ok(()),
@@ -437,6 +439,20 @@ impl<B: Brand<Window = DmaWindow> + 'static> Bench<B> {
         self.ring.walker.links.as_mut().unwrap()
     }
 
+    /// The walker's way on reaches every armed descriptor but the one the
+    /// order holds.
+    fn fenced(&mut self) -> Result<(), String> {
+        let held = self.held();
+        self.links().reaches_every_armed(held)
+    }
+
+    /// The descriptor the order holds: `tail + 1`, when `start` is
+    /// `tail + 2`.
+    fn held(&self) -> Option<usize> {
+        let (start, tail) = (self.ring.list.start(), self.ring.list.tail());
+        (start == tail.advance(2)).then(|| tail.advance(1).get())
+    }
+
     fn arm_word(&self) -> crate::layouts::WifiRxDmaDescriptorControl {
         RxRing::<B, BYTES, RING, ModelWalker>::ARMED
     }
@@ -458,7 +474,9 @@ fn the_cold_publication_arms_and_links_the_ring_and_publishes_its_head_as_base()
             descriptor.buffer_address(),
             ARENA_BASE + (index * SIZE) as u32
         );
-        let next = if index + 1 < RING {
+        // The walker's list d0 to d(RING − 2), its tail's link zero; the
+        // last descriptor armed and linked by none: held.
+        let next = if index + 2 < RING {
             bench.descriptor_address(index + 1)
         } else {
             0
@@ -534,10 +552,11 @@ fn a_single_unit_is_exchanged_for_a_spare_linked_behind_the_tail_and_rung_once()
         ARENA_BASE + ((COUNT - 1) * SIZE) as u32,
         "the spare"
     );
-    assert_eq!(descriptor.next_address(), 0, "the new tail");
+    assert_eq!(descriptor.next_address(), 0, "held");
     assert_eq!(
-        ring.table.descriptors.ring[RING - 1].next_address(),
-        bench.descriptor_address(0)
+        ring.table.descriptors.ring[RING - 2].next_address(),
+        bench.descriptor_address(RING - 1),
+        "the held one linked behind the old tail"
     );
     assert_eq!(ring.walker.rings, 1, "one doorbell");
 }
@@ -549,20 +568,20 @@ brand!(exhausted);
 #[test]
 fn an_exhausted_ring_is_rung_after_one_exchange_and_again_when_next_stayed_zero() {
     let mut bench = bench::<exhausted::Rx>();
-    for index in 0..RING {
+    for index in 0..RING - 1 {
         bench.complete(index, 80, true);
     }
-    // At the service: all completed, the walker exhausted. After the first
-    // doorbell: NEXT still zero, LAST still the old tail.
-    bench.cursor(Some(RING - 1), None);
-    bench.cursor(Some(RING - 1), None);
+    // At the service: the walker's list completed, the walker exhausted.
+    // After the first doorbell: NEXT still zero, LAST still the old tail.
+    bench.cursor(Some(RING - 2), None);
+    bench.cursor(Some(RING - 2), None);
     let spare = bench.spares.pop().unwrap();
     let clock = VirtualCounter::new(0, 0);
     let served = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
         Some(Offered::Single(unit)) => Some(lend(unit, spare)),
         _ => None,
     });
-    assert!(served.ok().unwrap().is_some(), "the first unit, of four");
+    assert!(served.ok().unwrap().is_some(), "the first unit, of three");
     assert_eq!(bench.ring.walker.rings, 2, "rung, and rung again");
 }
 
@@ -630,6 +649,9 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
     bench.complete(0, SIZE as u32, false);
     bench.complete(1, SIZE as u32, false);
     bench.complete(2, 40, true);
+    // The chain ends at the tail, NEXT zero: the held d3 is appended and the
+    // doorbell sends the walker to it.
+    bench.cursor(Some(2), None);
     bench.cursor(Some(2), Some(3));
     let expected: Vec<u8> = [first, second, third].concat();
     let table: &'static RxDescriptors<RING> = bench.ring.table.descriptors;
@@ -671,18 +693,21 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
     );
     assert_eq!(
         bench.ring.table.descriptors.ring[1].next_address(),
-        bench.descriptor_address(2)
-    );
-    assert_eq!(
-        bench.ring.table.descriptors.ring[2].next_address(),
         0,
         "the new tail"
     );
     assert_eq!(
-        bench.ring.table.descriptors.ring[RING - 1].next_address(),
-        bench.descriptor_address(0)
+        bench.ring.table.descriptors.ring[2].next_address(),
+        0,
+        "held"
     );
-    assert_eq!(bench.ring.walker.rings, 1);
+    assert_eq!(
+        bench.ring.table.descriptors.ring[RING - 1].next_address(),
+        bench.descriptor_address(0),
+        "the appended one, then the chain behind it"
+    );
+    // The append's doorbell, then the end's for the chain linked behind.
+    assert_eq!(bench.ring.walker.rings, 2);
 }
 
 /// Serve one view in which the keeper lends the first single unit, or
@@ -768,9 +793,9 @@ fn a_doorbell_the_walker_does_not_accept_is_an_anomaly_with_the_unit_lent() {
     );
     assert_eq!(bench.ring.walker.rings, 1, "rung once, never accepted");
     assert_eq!(
-        bench.ring.table.descriptors.ring[RING - 1].next_address(),
-        bench.descriptor_address(0),
-        "linked"
+        bench.ring.table.descriptors.ring[RING - 2].next_address(),
+        bench.descriptor_address(RING - 1),
+        "the held one linked"
     );
 }
 
@@ -840,7 +865,7 @@ fn the_standing_names_the_cursor_and_the_tail_as_read() {
     let seen = bench.ring.standing();
     assert_eq!(seen.last, Some(2));
     assert_eq!(seen.next, NextAt::Zero);
-    assert_eq!(seen.tail, RING - 1);
+    assert_eq!(seen.tail, RING - 2);
     assert!(!seen.tail_done && seen.unchanged);
     bench.cursor(Some(2), Some(RING - 1));
     bench.cursor(Some(3), Some(RING - 1));
@@ -856,13 +881,13 @@ fn the_standing_names_a_completed_tail_with_next_zero() {
     // stopped there, NEXT zero.
     use super::NextAt;
     let mut bench = bench::<standing_completed::Rx>();
-    bench.complete(RING - 1, 40, true);
-    bench.cursor(Some(RING - 1), None);
-    bench.cursor(Some(RING - 1), None);
+    bench.complete(RING - 2, 40, true);
+    bench.cursor(Some(RING - 2), None);
+    bench.cursor(Some(RING - 2), None);
     let seen = bench.ring.standing();
-    assert_eq!(seen.last, Some(RING - 1));
+    assert_eq!(seen.last, Some(RING - 2));
     assert_eq!(seen.next, NextAt::Zero);
-    assert_eq!(seen.tail, RING - 1);
+    assert_eq!(seen.tail, RING - 2);
     assert!(seen.tail_done, "the tail's word reads RX_DONE");
     assert!(seen.unchanged);
 }
@@ -874,6 +899,7 @@ fn a_chain_shows_its_continuations_words_as_the_walker_left_them() {
     bench.complete(0, 200, false);
     bench.complete(1, 128, false);
     bench.complete(2, 40, true);
+    bench.cursor(Some(2), None);
     bench.cursor(Some(2), Some(3));
     let first = bench.ring.table.descriptors.ring[0].word0();
     let middle = bench.ring.table.descriptors.ring[1].word0();
@@ -960,20 +986,29 @@ fn a_ring_written_whole_is_given_whole_in_one_service_and_goes_on() {
     let mut bench = bench::<written_whole::Rx>();
     bench.follow_links();
     let _enabled = bench.enable();
-    for _ in 0..RING {
+    for _ in 0..RING - 1 {
         assert_eq!(
             bench.links().arrive(Air::Unacknowledged, 1, 80),
             Landed::Written
         );
     }
     assert_eq!(
+        bench.links().arrive(Air::Unacknowledged, 1, 80),
+        Landed::Refused,
+        "the held descriptor is not written"
+    );
+    assert_eq!(
         (bench.links().last, bench.links().next),
-        (Some(RING - 1), None),
+        (Some(RING - 2), None),
         "the tail written, nowhere to go on"
     );
-    assert_eq!(serve_copying(&mut bench, None), RING, "every unit");
-    assert_eq!(bench.links().next, Some(0), "the walker goes on at d0");
-    assert_eq!(bench.links().reaches_every_armed(), Ok(()));
+    assert_eq!(serve_copying(&mut bench, None), RING - 1, "every unit");
+    assert_eq!(
+        bench.links().next,
+        Some(RING - 1),
+        "the walker goes on at the appended one"
+    );
+    assert_eq!(bench.fenced(), Ok(()));
     assert_eq!(
         bench.links().arrive(Air::Unacknowledged, 1, 80),
         Landed::Written,
@@ -983,54 +1018,41 @@ fn a_ring_written_whole_is_given_whole_in_one_service_and_goes_on() {
 }
 
 brand!(whole_list);
-/// One frame nobody acknowledges over every descriptor, its last the tail:
-/// the walker stands with NEXT zero, nothing can be linked behind the tail,
-/// and the order's republication atom re-arms every descriptor in place,
-/// links them as published, writes BASE to the head and rings; the walker
-/// takes BASE at the zero link and the next frame lands at d0.
+/// One frame nobody acknowledges over the walker's whole list, its last the
+/// tail: the walker stands with NEXT zero. The order appends the held
+/// descriptor and rings; the walker goes on to it, the chain is given and
+/// its descriptors go back, and the next frame lands where the walker went.
+/// BASE is written once, at the publication.
 #[test]
-fn the_whole_list_chain_is_republished_and_the_walker_starts_at_the_head() {
+fn the_whole_list_chain_is_given_after_the_held_descriptor_is_appended() {
     let mut bench = bench::<whole_list::Rx>();
     bench.follow_links();
     let _enabled = bench.enable();
     assert_eq!(
-        bench.links().arrive(Air::Unacknowledged, RING, 40),
+        bench.links().arrive(Air::Unacknowledged, RING - 1, 40),
         Landed::Written
     );
     assert_eq!(
         (bench.links().last, bench.links().next),
-        (Some(RING - 1), None)
+        (Some(RING - 2), None)
     );
-    let rings = bench.ring.walker.rings;
+    let base = bench.ring.walker.base;
     assert_eq!(serve_copying(&mut bench, None), 1, "the one chain");
-    assert_eq!(bench.ring.walker.rings, rings + 1, "one doorbell");
+    assert_eq!(bench.ring.walker.base, base, "BASE not written again");
     assert_eq!(
-        bench.ring.walker.base,
-        Some(bench.descriptor_address(0)),
-        "BASE written to the head"
+        bench.links().next,
+        Some(RING - 1),
+        "the walker at the appended one"
     );
-    assert_eq!(bench.links().next, Some(0), "the walker at the head");
-    for index in 0..RING {
-        let descriptor = &bench.ring.table.descriptors.ring[index];
-        assert_eq!(descriptor.word0(), bench.arm_word());
-        let next = (index + 1 < RING).then(|| bench.descriptor_address(index + 1));
-        assert_eq!(
-            descriptor.next_address(),
-            next.unwrap_or(0),
-            "linked as published"
-        );
-    }
-    assert_eq!(
-        (bench.ring.list.start().get(), bench.ring.list.tail().get()),
-        (0, RING - 1)
-    );
+    assert_eq!(bench.fenced(), Ok(()));
     assert_eq!(
         bench.links().arrive(Air::Addressed, 1, 80),
         Landed::Written,
-        "the next frame lands at d0"
+        "the next frame lands"
     );
-    assert_eq!(bench.links().last, Some(0));
+    assert_eq!(bench.links().last, Some(RING - 1));
     assert_eq!(serve_copying(&mut bench, None), 1);
+    assert_eq!(bench.fenced(), Ok(()));
 }
 
 brand!(addressed_tail);
@@ -1046,10 +1068,10 @@ fn addressed_frames_stop_before_the_tail_and_the_ring_goes_on() {
         .collect();
     assert_eq!(
         landed.iter().filter(|l| **l == Landed::Written).count(),
-        RING - 1
+        RING - 2
     );
-    assert_eq!(serve_copying(&mut bench, None), RING - 1);
-    assert_eq!(bench.links().reaches_every_armed(), Ok(()));
+    assert_eq!(serve_copying(&mut bench, None), RING - 2);
+    assert_eq!(bench.fenced(), Ok(()));
 }
 
 brand!(every_order);
@@ -1088,7 +1110,7 @@ fn after_every_service_the_walker_s_way_on_reaches_every_armed_descriptor() {
                 };
                 serve_copying(&mut bench, take);
                 services += 1;
-                if let Err(found) = bench.links().reaches_every_armed() {
+                if let Err(found) = bench.fenced() {
                     panic!("step {step}, take {take:?}: {found}");
                 }
             }
@@ -1101,7 +1123,7 @@ fn after_every_service_the_walker_s_way_on_reaches_every_armed_descriptor() {
 fn written_whole<B: Brand<Window = DmaWindow> + 'static>(bench: &mut Bench<B>) {
     bench.follow_links();
     let _enabled = bench.enable();
-    for _ in 0..RING {
+    for _ in 0..RING - 1 {
         assert_eq!(
             bench.links().arrive(Air::Unacknowledged, 1, 80),
             Landed::Written
@@ -1118,11 +1140,11 @@ fn a_doorbell_that_leaves_next_zero_withholds_last_until_a_service_reads_it_off_
     let mut bench = bench::<inert_doorbell::Rx>();
     written_whole(&mut bench);
     bench.ring.walker.inert = 1;
-    assert_eq!(serve_copying(&mut bench, None), RING - 1, "LAST withheld");
+    assert_eq!(serve_copying(&mut bench, None), RING - 2, "LAST withheld");
     assert_eq!(bench.links().next, None);
-    assert!(!bench.links().armed(RING - 1), "LAST not re-armed");
+    assert!(!bench.links().armed(RING - 2), "LAST not re-armed");
     assert_eq!(serve_copying(&mut bench, None), 1, "LAST's unit, given");
-    assert_eq!(bench.links().reaches_every_armed(), Ok(()));
+    assert_eq!(bench.fenced(), Ok(()));
     assert_ne!(bench.links().next, None, "the walker goes on");
     assert_eq!(
         bench.links().arrive(Air::Unacknowledged, 1, 80),
@@ -1140,6 +1162,6 @@ fn a_view_s_doorbell_never_accepted_stops_at_the_anomaly_with_last_withheld() {
     written_whole(&mut bench);
     bench.ring.walker.stuck = true;
     let served = serve_copying_or_anomaly(&mut bench, None);
-    assert_eq!(served, Err((RingAnomaly::DoorbellPending, RING - 1)));
-    assert!(!bench.links().armed(RING - 1), "LAST not re-armed");
+    assert_eq!(served, Err((RingAnomaly::DoorbellPending, RING - 2)));
+    assert!(!bench.links().armed(RING - 2), "LAST not re-armed");
 }

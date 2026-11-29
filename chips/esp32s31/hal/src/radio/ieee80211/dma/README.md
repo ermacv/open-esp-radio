@@ -75,12 +75,11 @@ walker must not write and a doorbell it does not accept are its anomalies,
 which the walk's end answers to the order's caller. The zero link of the tail is the list's fence: a
 ring closed by a link from its last descriptor to its first is written round
 over completed descriptors (`HW_RX_CLOSED_RING_LAPS_20261129`), so the ring is
-never closed. A frame longer than what is armed ahead of it is not stored
-(`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`); one chain over the whole ring stops
-receive (`HW_RX_WHOLE_LIST_CHAIN_STOPS_20261129`), and the order's proof of it
-is taken by the republication atom: every descriptor re-armed in place, linked
-as published, BASE written to the head, the doorbell
-(`HW_RX_REPUBLISHED_RESTARTS_20261129`). The HAL's atoms decide
+never closed. The cold publication links `N − 1` descriptors and arms the last
+one unlinked: the order holds it, and appends it behind the tail when the
+walker stands there (`HW_RX_EXHAUSTED_TAIL_APPEND_EXIT_20261119`). BASE is
+written once, at the publication. A frame longer than what is armed ahead of
+it is not stored (`HW_RX_UNFIT_FRAME_LEAVES_LIST_20261129`). The HAL's atoms decide
 nothing: each does the write it names, and the rebind and the re-arm take the
 order's proofs of their limits.
 A unit's header is read from the

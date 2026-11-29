@@ -1,10 +1,10 @@
-//! The chain over the whole ring, on the receiver built with `small-ring`
-//! (six descriptors, 960 bytes above the floors). The sender's broadcast
-//! Probe Request of 1 350 octets is stored over all six, its last the tail,
-//! and the walker stands at the zero link: receive stops until the order
-//! publishes the list anew (`HW_RX_WHOLE_LIST_CHAIN_STOPS_20261129`). Each
-//! time, a window by the order and the keeper as the product serves: the
-//! chain given once, no anomaly; then addressed frames, each the sender
+//! The chain over the whole list, on the receiver built with `small-ring`
+//! (six descriptors, the walker's list five of them, one held). The sender's
+//! broadcast Probe Request of 1 150 octets is stored over the five, its last
+//! the tail, and the walker stands at the zero link. The order appends the
+//! held descriptor and the walker goes on: receive never stops. Each time, a
+//! window by the order and the keeper as the product serves: the chain
+//! given once, no anomaly; then addressed frames, each the sender
 //! acknowledged given. On the ring of sixteen these cases are not in the
 //! run (their group is for `receiver=small-ring`).
 
@@ -15,8 +15,8 @@ use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
 use crate::ring_full::burst_bound;
 use crate::{RECEIVER, SENDER, keep, within};
 
-/// The broadcast over the whole ring of six.
-const WHOLE: u16 = 1_350;
+/// The broadcast over the walker's whole list of five.
+const WHOLE: u16 = 1_150;
 /// The addressed frames after each way out, and their octets.
 const AFTER: u16 = 3;
 const LENGTH: u16 = 100;
@@ -233,8 +233,8 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_ring_broadcast_spans_the_six_descriptors() {
+    fn the_whole_list_broadcast_spans_the_five_descriptors() {
         let bytes = (64 + usize::from(WHOLE)).div_ceil(4) * 4;
-        assert_eq!(bytes.div_ceil(256), 6);
+        assert_eq!(bytes.div_ceil(256), 5);
     }
 }
