@@ -973,3 +973,28 @@ fn no_sequence_of_frames_and_services_stops_the_walker_or_loses_a_frame() {
     search(&run, 6, &mut Vec::new(), &events, &mut count);
     assert_eq!(count, 1_111_111);
 }
+
+#[test]
+fn a_unit_longer_than_the_walker_s_list_is_a_length_anomaly() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::published::<Model<N>, 0>();
+    let mut spare = 0;
+    // The chain over the whole list; the doorbell after the append taken
+    // without moving the walker: the held one is appended, nothing is held.
+    model.air(WHOLE, Air::Unacknowledged);
+    model.doorbell = Doorbell::Inert;
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(N), &mut spare);
+    assert_eq!((served.joined.len(), ended), (0, Ok(())));
+    assert_eq!(list.tail().get(), N - 1);
+    // The walker writes on into the appended descriptor as if the chain went
+    // on: one unit of N descriptors from `start`, ending at the tail.
+    model.extend_past_its_list(N - 2, N - 1, 40);
+    let mut walk = list.walk(&mut model);
+    assert!(walk.next_unit().is_none());
+    assert_eq!(
+        walk.end(),
+        Err(Anomaly::Length {
+            word: (false, Some(40))
+        })
+    );
+}

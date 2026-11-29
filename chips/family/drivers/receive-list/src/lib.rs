@@ -142,7 +142,9 @@ pub enum CopyRefused {
 pub enum Anomaly<C> {
     /// A completed descriptor's `LENGTH` the walker must not write: a single
     /// unit's outside the floor and the buffer, a chain's last one zero or
-    /// past the buffer. Its control word.
+    /// past the buffer; or a unit longer than the walker's list, which ends
+    /// at the tail with nothing held: the walker wrote a descriptor no link
+    /// gave it. Its control word (at `LAST` for the second).
     Length {
         /// The control word as the walker left it.
         word: C,
@@ -536,8 +538,7 @@ pub struct ChainFit<'v, 'w, const N: usize, P: Port<N>, const L: usize> {
 
 impl<const N: usize, P: Port<N>, const L: usize> ChainFit<'_, '_, N, P, L> {
     /// Its frame joined into `place` by one copy, then its buffers re-armed
-    /// in place and linked behind the tail, or, for the unit that spans the
-    /// whole list, the list published anew: the frame's bytes.
+    /// in place and linked behind the tail: the frame's bytes.
     pub fn join(self, place: &mut [u8; L]) -> usize {
         let copied = self.walk.port.copy_chain(&self.unit, self.last, place);
         self.walk.port.rearm(Rearmable { unit: self.unit });
@@ -575,6 +576,13 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                 // rang.
                 let held = self.list.tail.advance(1);
                 if head != self.list.tail.advance(2) {
+                    // Nothing held: the held descriptor was appended for the
+                    // unit at LAST, so a unit from `start` ending at the
+                    // tail is longer than the walker's list. The walker
+                    // wrote what no link gave it.
+                    self.anomaly = Some(Anomaly::Length {
+                        word: self.port.control(last),
+                    });
                     return None;
                 }
                 self.port.link(self.list.tail, held);
@@ -728,9 +736,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
                 count.saturating_sub(1)
             }
         };
-        if appended > 0 {
-            self.list.tail = unit.last.previous();
-        }
+        self.list.tail = unit.last.previous();
         self.list.start = unit.last.advance(1);
         self.rearmed = self.rearmed.saturating_add(unit.count);
         self.appended = self.appended.saturating_add(appended);

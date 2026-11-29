@@ -200,6 +200,18 @@ impl<const N: usize> Model<N> {
         self.next.is_some_and(|next| self.descriptors[next].armed)
     }
 
+    /// The unit completed at `from` extended to `to`, which is written and
+    /// completed with `length` whether a link gave it or not: a walker that
+    /// writes past its list, what it must not do.
+    pub(crate) fn extend_past_its_list(&mut self, from: usize, to: usize, length: u16) {
+        self.descriptors[from].done = None;
+        let descriptor = &mut self.descriptors[to];
+        descriptor.armed = false;
+        descriptor.done = Some(length);
+        self.last = Some(to);
+        self.next = None;
+    }
+
     /// The completed descriptor `at`'s `LENGTH` replaced: what the walker must
     /// not write.
     pub(crate) fn corrupt_length(&mut self, at: usize, length: u16) {
