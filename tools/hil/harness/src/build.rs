@@ -128,14 +128,46 @@ impl RoleFeatures {
 }
 
 /// The cases of `groups` this run is for, `names` alone when given: a group
-/// whose build the run does not meet is not in the run. A name that is no
-/// case of the scenario, or a case for another build, is refused.
+/// whose build the run does not meet is not in the run. Refused: a case name
+/// in two groups of the scenario (a name is the scenario's, once), a name
+/// that is no case of the scenario or a case for another build, and a run
+/// whose build no group is for.
 pub(crate) fn select<'a>(
     scenario: &Scenario,
     groups: &'a [Group],
     built: &RoleFeatures,
     names: &[String],
 ) -> Result<Vec<&'a Case>, String> {
+    for (at, group) in groups.iter().enumerate() {
+        for case in group.cases {
+            let again = groups
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != at)
+                .find(|(_, other)| other.cases.iter().any(|each| each.name == case.name));
+            if let Some((_, other)) = again {
+                return Err(format!(
+                    "the case `{}` is in two groups of the scenario: for the build {} and \
+                     for the build {}",
+                    case.name, group.build, other.build
+                ));
+            }
+        }
+    }
+    if !groups
+        .iter()
+        .any(|group| built.meets(scenario, group.build))
+    {
+        let builds = groups
+            .iter()
+            .map(|group| group.build.to_string())
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(format!(
+            "no group of the scenario `{}` is for this run's build; its groups are for: {builds}",
+            scenario.name
+        ));
+    }
     for name in names {
         let group = groups
             .iter()

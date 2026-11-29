@@ -31,7 +31,9 @@ role's image built with exactly those features); `main` then:
    pages hold every required key: a build without a service the scenario
    requires (a measuring build without the fault service) is refused there;
 6. runs the cases of the groups this run's build is for: a group for another
-   build is not in the run, neither run nor named in the results (`--case`
+   build is not in the run, neither run nor named in the results; a run whose
+   build no group is for is refused before the build, the groups' builds
+   named, and a case name is the scenario's once, in one group (`--case`
    selects some, refused for a case of another build, which it names;
    `--list` prints every case with its build), printing
    each outcome as soon as it is known, and each measurement a case records
