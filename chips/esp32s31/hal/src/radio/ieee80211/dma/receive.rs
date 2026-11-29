@@ -185,7 +185,7 @@ pub struct RawObservation<const N: usize> {
     pub start: usize,
     pub tail: usize,
     pub links: [u32; N],
-    pub floor: [u8; 64],
+    pub floor: [u8; 96],
 }
 
 /// The doorbell's state: still pending, or accepted by the walker.
@@ -517,10 +517,11 @@ where
         }
     }
 
-    /// The first 64 bytes of descriptor `at`'s buffer.
-    fn floor_bytes(&self, at: usize) -> [u8; 64] {
+    /// The first 96 bytes of descriptor `at`'s buffer: the 64 below its
+    /// floor, then the first 32 above it.
+    fn floor_bytes(&self, at: usize) -> [u8; 96] {
         let Some(lent) = self.slots.get(at) else {
-            return [0; 64];
+            return [0; 96];
         };
         #[allow(unsafe_code, reason = "the observation branch's read of a lent buffer")]
         // SAFETY: an observation of this branch only: read while the walker
@@ -528,8 +529,29 @@ where
         // a byte the walker writes meanwhile is seen as written or not, and
         // nothing is decided by it.
         let quiet = unsafe { Quiet::assume(lent, Span::FULL) };
-        self.arena
-            .inspect(&quiet, |handle| self.arena.floor(handle).copy())
+        self.arena.inspect(&quiet, |handle| {
+            let floor: [u8; 64] = self.arena.floor(handle).copy();
+            let mut head = [0_u8; 96];
+            for (to, from) in head
+                .iter_mut()
+                .zip(floor.iter().chain(self.arena.bytes(handle)))
+            {
+                *to = *from;
+            }
+            head
+        })
+    }
+
+    /// The probe's closing of the ring (`tasks/500`, this branch only): the
+    /// last descriptor's link set to the first; nothing else written, no
+    /// doorbell.
+    pub fn close_by_probe(&mut self) {
+        let ring = &self.table.descriptors.ring;
+        if let (Some(last), Some(first)) = (ring.last(), self.table.links.first()) {
+            self.walker.fence();
+            last.publish_next(Some(*first));
+            self.walker.fence();
+        }
     }
 
     /// The probe's own writes of the report's way out (`tasks/497`, this

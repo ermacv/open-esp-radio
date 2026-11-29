@@ -961,7 +961,7 @@ oer_protocols_hil_agent::service! {
 /// The ring as the receiver reads it, before any write (`tasks/497`): the
 /// cursor's two words raw, the doorbell's state, every descriptor's word 0
 /// whole and its link, the order's start and tail, and the first 64 bytes of
-/// the descriptor [`Look::floor_of`] names.
+/// the descriptor [`Look::floor_of`] names, and the first 32 above its floor.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Observation {
     pub last: u32,
@@ -975,7 +975,7 @@ pub struct Observation {
     pub completed: u8,
     pub links: heapless::Vec<u32, OBSERVED>,
     pub floor_of: u8,
-    pub floor: heapless::Vec<u8, 64>,
+    pub floor: heapless::Vec<u8, 96>,
 }
 
 /// The descriptors an [`Observation`] reads at most.
@@ -1007,6 +1007,9 @@ pub struct Act {
 pub enum Acting {
     /// One service by the order and the keeper.
     Serve,
+    /// The probe's closing of the ring (`tasks/500`): the last descriptor's
+    /// link set to the first, nothing else, no doorbell.
+    Close,
     /// The probe's own writes of the report's way out: the descriptors from
     /// the order's start to the one before `LAST` re-armed in place, the one
     /// before `LAST` its link zero, `LAST`'s link to the start, the doorbell.
@@ -1055,6 +1058,9 @@ pub enum Acted {
         /// the anomaly by name).
         stop: u8,
         ended: u8,
+        after: Observation,
+    },
+    Closed {
         after: Observation,
     },
     WayOut {

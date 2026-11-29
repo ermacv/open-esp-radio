@@ -2426,6 +2426,15 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         );
                     }
                     ReceiverCommand::Act(request) => match request.act {
+                        service::Acting::Close => {
+                            ring.close_by_probe();
+                            answer(
+                                id,
+                                service::Acted::Closed {
+                                    after: observation(ring, usize::from(request.floor_of)),
+                                },
+                            );
+                        }
                         service::Acting::WayOut => {
                             let acted = match ring.way_out_by_probe(&cycles) {
                                 Some((start, last, reload)) => service::Acted::WayOut {

@@ -3,7 +3,9 @@
 //! descriptors (960 bytes above the floors). Four states, each three times
 //! on a ring published anew. Before any write, and after each act, the
 //! receiver reads its ring raw ([`service::Observation`]); the case decides
-//! nothing by what it reads. Its tables are the record.
+//! nothing by what it reads. Its tables are the record. Then the ring closed
+//! by the probe (`tasks/500`, the owner's question): nine frames into a
+//! ring whose last link names its first, nobody serving.
 
 use oer_hil_services_radio_pair::{
     Act, Acted, Acting, Burst, Bursted, Look, Looked, SentOne, Single, To,
@@ -78,7 +80,7 @@ const STATES: [State; 4] = [
 fn foreign(acted: &Acted, sender: [u8; 6]) -> bool {
     match acted {
         Acted::Served { given, .. } => given.iter().any(|each| each.from != sender[5]),
-        Acted::WayOut { .. } | Acted::Refused(_) => false,
+        Acted::WayOut { .. } | Acted::Closed { .. } | Acted::Refused(_) => false,
     }
 }
 
@@ -184,6 +186,70 @@ fn observe(
     Ok(foreign)
 }
 
+/// The frames of the closed ring (`tasks/500`): nine of 100 octets, each
+/// sent and awaited alone, told apart by the sender's frame number.
+const CLOSED_FRAMES: u16 = 9;
+
+/// The closed ring's frames: addressed (5a) or broadcast (5b).
+const CLOSED: [(&str, Frame); 2] = [("5a", Frame::Addressed), ("5b", Frame::Broadcast)];
+
+/// One observation of the ring closed by the probe into `record`; whether
+/// the ring was not quiet before the frames.
+fn observe_closed(
+    cx: &mut Cx<'_>,
+    frame: Frame,
+    sender: [u8; 6],
+    record: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<bool, Failure> {
+    let mut put = |key: &str, value: serde_json::Value| {
+        record.insert(key.to_owned(), value);
+    };
+    put("frames", serde_json::to_value(frame).unwrap_or_default());
+    fresh_receiver(cx, sender)?;
+    let quiet: Looked = cx.device(RECEIVER)?.call(Look { floor_of: 0 }, STEP)?;
+    let was_busy = not_quiet(&quiet);
+    put("quiet", serde_json::to_value(&quiet).unwrap_or_default());
+    let closed: Acted = cx.device(RECEIVER)?.call(
+        Act {
+            act: Acting::Close,
+            floor_of: 0,
+        },
+        STEP,
+    )?;
+    put("closed", serde_json::to_value(&closed).unwrap_or_default());
+    let mut sent = Vec::new();
+    for _ in 0..CLOSED_FRAMES {
+        let one = match frame {
+            Frame::Addressed => {
+                let ended: SentOne = cx.device(SENDER)?.call(Single { length: SINGLE }, STEP)?;
+                serde_json::to_value(ended)
+            }
+            Frame::Broadcast => {
+                let ended: Bursted = cx.device(SENDER)?.call(
+                    Burst {
+                        to: To::ProbeRequest { length: SINGLE },
+                        frames: 1,
+                        gap_micros: 0,
+                    },
+                    burst_bound(1),
+                )?;
+                serde_json::to_value(ended)
+            }
+        };
+        sent.push(one.unwrap_or_default());
+        put("sent", serde_json::Value::Array(sent.clone()));
+    }
+    let mut looks = Vec::new();
+    for floor_of in 0..6_u8 {
+        let looked: Looked = cx.device(RECEIVER)?.call(Look { floor_of }, STEP)?;
+        looks.push(serde_json::to_value(&looked).unwrap_or_default());
+        put("looks", serde_json::Value::Array(looks.clone()));
+    }
+    stop_receiver(cx)?;
+    put("foreign", serde_json::Value::Bool(was_busy));
+    Ok(was_busy)
+}
+
 pub(crate) fn cut_frame(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let station = fresh_receiver(cx, sender)?;
@@ -212,6 +278,29 @@ pub(crate) fn cut_frame(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
         if complete < REPEATS {
             short.push(format!("state {}: {complete} of {REPEATS}", state.number));
+        }
+    }
+    for (name, frame) in CLOSED {
+        let (mut complete, mut attempt) = (0, 0_u32);
+        for _ in 0..ATTEMPTS {
+            if complete == REPEATS {
+                break;
+            }
+            let mut record = serde_json::Map::new();
+            let observed = observe_closed(cx, frame, sender, &mut record);
+            attempt = attempt.saturating_add(1);
+            keep(
+                cx,
+                RECEIVER,
+                &format!("cut-frame/{name}-{attempt}"),
+                &record,
+            );
+            if !observed? {
+                complete = complete.saturating_add(1);
+            }
+        }
+        if complete < REPEATS {
+            short.push(format!("state {name}: {complete} of {REPEATS}"));
         }
     }
     if !short.is_empty() {

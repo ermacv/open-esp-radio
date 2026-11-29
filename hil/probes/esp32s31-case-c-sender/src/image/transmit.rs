@@ -240,7 +240,8 @@ pub(super) struct Addresses {
 }
 
 /// One non-QoS Data frame of `length` octets (without its FCS) with
-/// `addresses`, awaited: its completion's status.
+/// `addresses` and the sender's frame number `sequence`, awaited: its
+/// completion's status.
 ///
 /// IEEE 802.11-2020 9.3.2.1: Frame Control (type Data, subtype Data),
 /// Duration, the three addresses, Sequence Control, then the body.
@@ -250,9 +251,14 @@ pub(super) async fn single(
     access: &mut RadioAccess,
     addresses: Addresses,
     length: usize,
+    sequence: u16,
 ) -> Result<Ended, Failure> {
     let mut header = [0_u8; 24];
     header[0] = 0x08;
+    // Sequence Control (9.2.4.4): the sender's frame number, fragment 0.
+    let [low, high] = sequence.wrapping_shl(4).to_le_bytes();
+    header[22] = low;
+    header[23] = high;
     for (cell, byte) in header[4..10].iter_mut().zip(addresses.receiver) {
         *cell = byte;
     }
@@ -285,8 +291,15 @@ const PROBE_SSID_LENGTH: u8 = {
 /// The byte at `offset` of a Probe Request's filling, `extra` octets past
 /// its shortest: Vendor Specific elements (IEEE 802.11-2020 9.4.2.25,
 /// element ID 221) of at most 255 octets each, none of one octet, their
-/// bodies each byte its offset's low byte.
-fn filling(offset: usize, extra: usize) -> u8 {
+/// bodies each byte its offset's low byte, but the first element's first
+/// two: the sender's frame number `sequence`.
+fn filling(offset: usize, extra: usize, sequence: u16) -> u8 {
+    let [low, high] = sequence.to_le_bytes();
+    match (offset, extra >= 4) {
+        (2, true) => return low,
+        (3, true) => return high,
+        _ => {}
+    }
     let (mut at, mut left) = (0_usize, extra);
     while left > 0 {
         let mut size = left.min(257);
@@ -307,7 +320,8 @@ fn filling(offset: usize, extra: usize) -> u8 {
 }
 
 /// One broadcast Probe Request from `station` of `length` octets (its
-/// shortest, [`PROBE_LENGTH`], up to the slot's), awaited: its
+/// shortest, [`PROBE_LENGTH`], up to the slot's), the sender's frame number
+/// `sequence` in its Sequence Control and its filling, awaited: its
 /// completion's status.
 ///
 /// IEEE 802.11-2020 9.3.3.9: Frame Control (type Management, subtype Probe
@@ -321,11 +335,15 @@ pub(super) async fn probe_request(
     access: &mut RadioAccess,
     station: [u8; 6],
     length: usize,
+    sequence: u16,
 ) -> Result<Ended, Failure> {
     let length = length.max(PROBE_LENGTH).min(FRAME);
     let extra = length.saturating_sub(PROBE_LENGTH);
     let mut frame = [0_u8; PROBE_LENGTH];
     frame[0] = 0x40;
+    let [low, high] = sequence.wrapping_shl(4).to_le_bytes();
+    frame[22] = low;
+    frame[23] = high;
     for (cell, byte) in frame[4..10].iter_mut().zip([0xff; 6]) {
         *cell = byte;
     }
@@ -348,7 +366,7 @@ pub(super) async fn probe_request(
         frame
             .get(offset)
             .copied()
-            .unwrap_or_else(|| filling(offset.saturating_sub(PROBE_LENGTH), extra))
+            .unwrap_or_else(|| filling(offset.saturating_sub(PROBE_LENGTH), extra, sequence))
     })?;
     start(access, ordinary, lease, length, frames.power, TIMEOUT)?;
     await_completion(access, ordinary).await
