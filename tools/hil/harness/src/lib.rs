@@ -337,6 +337,11 @@ impl<'a> Cx<'a> {
         self.only_mut()?.follow_restart()
     }
 
+    /// [`DeviceCx::reopen_console`] on the device.
+    pub fn reopen_console(&mut self) -> Result<usize, Failure> {
+        self.only_mut()?.reopen_console()
+    }
+
     /// Record a measurement `name` of the case: printed at once, and kept in
     /// the run's results file (`target/hil/results/`) with the case's name.
     /// A measurement reports; it never decides the case.
@@ -528,6 +533,26 @@ impl<'a> DeviceCx<'a> {
         self.boot = boot;
         self.unconfirmed = None;
         Ok(&self.boot)
+    }
+
+    /// Continue on the boot that was running, on a console the device opened
+    /// again without a restart (its USB enumerated anew, as after its pad
+    /// was cycled): the reopenings that found no console before it. Another
+    /// boot answering fails the case: the device restarted. A console that
+    /// does not answer leaves it incomplete.
+    pub fn reopen_console(&mut self) -> Result<usize, Failure> {
+        let (boot, reopenings) = self.dut.reopen_console().map_err(|refusal| match refusal {
+            dut::Reopening::Restarted(reason) => {
+                Failure::Fail(format!("the device restarted: {reason}"))
+            }
+            dut::Reopening::NoConsole(reason) => Failure::Incomplete(reason),
+            dut::Reopening::NoRunningBoot => Failure::Incomplete(String::from(
+                "the console's reopening: no running boot is known to continue on",
+            )),
+        })?;
+        self.boot = boot;
+        self.unconfirmed = None;
+        Ok(reopenings)
     }
 }
 
