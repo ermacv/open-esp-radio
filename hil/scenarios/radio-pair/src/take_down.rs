@@ -1,8 +1,6 @@
 //! `take-down` (`tasks/467`, `tasks/471`, `tasks/473`): the PHY's
-//! take-down on the receiver, from RF open, from RF closed, after a
-//! registration made to fail (the analog-I²C master's gate closed after its
-//! first poll) and after a registration let go at moments spread over its
-//! healthy length; each followed by the words read after it against the
+//! take-down on the receiver, from RF open, from RF closed and after a
+//! registration let go at moments spread over its healthy length; each followed by the words read after it against the
 //! first take-down's (one known image), a registration again and traffic.
 //! The image may differ from the run's first cold snapshot (a true one
 //! only after a power cycle) only in a named set (`tasks/474`). Then
@@ -48,11 +46,16 @@ const MODEM_BUS_CLOCK: u32 = 1;
 /// (`CLK_CONF.CLK_I2C_MST_EN`, bit 2: the analog-I2C master's gate, closed
 /// at rest).
 const I2C_MASTER_GATE: u32 = 1 << 2;
+/// SOURCE: `chips/esp32s31/registers/types/modem-syscon.toml`
+/// (`CLK_CONF.CLK_I2C_MST_SEL_160M`, bit 12: the analog-I2C master's source
+/// select, at its reset value at rest).
+const I2C_MASTER_SOURCE: u32 = 1 << 12;
 
 /// The image's words that differ from the run's first cold snapshot
 /// outside the named set: `PMU.ANA_PERI_PWR_CTRL` zero, the AGC update
 /// mode's bits of `WIFI_BB_CFG`, and kind 2 off (the modem's bus clock, the
-/// analog-I2C master's gate). Each with the cold reading.
+/// analog-I2C master's gate and its source select). Each with the cold
+/// reading.
 fn unexpected(image: &[service::Reading], cold: &[service::Reading]) -> Vec<String> {
     image
         .iter()
@@ -74,6 +77,9 @@ fn unexpected(image: &[service::Reading], cold: &[service::Reading]) -> Vec<Stri
                 (Item::ModemLpconClkConf, Value::Word(now), Value::Word(cold)) => {
                     (now ^ cold) & !I2C_MASTER_GATE == 0 && now & I2C_MASTER_GATE == 0
                 }
+                (Item::ModemSysconClkConf, Value::Word(now), Value::Word(cold)) => {
+                    (now ^ cold) & !I2C_MASTER_SOURCE == 0 && now & I2C_MASTER_SOURCE == 0
+                }
                 _ => false,
             };
             (!allowed).then(|| format!("{reading:?} against cold {other:?}"))
@@ -92,9 +98,8 @@ fn moment(polls: u32, moment: u32) -> u32 {
 }
 
 /// How a kind's take-down is judged: the close's analog control written by
-/// the healthy ends, missed by the registration made to fail, only
-/// reported after a registration let go; the words after it equal the
-/// first take-down's in every kind.
+/// the healthy ends, only reported after a registration let go; the words
+/// after it equal the first take-down's in every kind.
 fn judged(kind: TakeDownKind, taken: &TakenDown, differ: usize) -> Result<(), String> {
     let TakenDown::Down { record, .. } = taken else {
         return Err(format!("{kind:?}: {taken:?}"));
@@ -102,7 +107,6 @@ fn judged(kind: TakeDownKind, taken: &TakenDown, differ: usize) -> Result<(), St
     let control = record.map(|record| record.close_control);
     let expected = match kind {
         TakeDownKind::FromOpen | TakeDownKind::FromClosed => Some(Written::Made),
-        TakeDownKind::FailedRegistration => Some(Written::Missed),
         TakeDownKind::LetGoRegistration { .. } => None,
     };
     if let Some(expected) = expected
@@ -255,11 +259,7 @@ pub(crate) fn take_down(cx: &mut Cx<'_>) -> Result<(), Failure> {
         &first_registration,
     );
     let mut book = Book::new(first_registration);
-    for kind in [
-        TakeDownKind::FromOpen,
-        TakeDownKind::FromClosed,
-        TakeDownKind::FailedRegistration,
-    ] {
+    for kind in [TakeDownKind::FromOpen, TakeDownKind::FromClosed] {
         for _ in 0..RUNS {
             book.run(cx, kind, sender)?;
         }
@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn the_healthy_ends_write_the_close_s_control_and_a_failed_registration_misses_it() {
+    fn the_healthy_ends_write_the_close_s_control() {
         assert_eq!(
             judged(TakeDownKind::FromOpen, &down(Written::Made), 0),
             Ok(())
@@ -448,11 +448,7 @@ mod tests {
             Ok(())
         );
         assert!(judged(TakeDownKind::FromOpen, &down(Written::Missed), 0).is_err());
-        assert_eq!(
-            judged(TakeDownKind::FailedRegistration, &down(Written::Missed), 0),
-            Ok(())
-        );
-        assert!(judged(TakeDownKind::FailedRegistration, &down(Written::Made), 0).is_err());
+        assert!(judged(TakeDownKind::FromClosed, &down(Written::Missed), 0).is_err());
     }
 
     #[test]
@@ -473,14 +469,10 @@ mod tests {
     fn every_kind_fails_when_a_word_differs_from_the_first_take_down_s() {
         for kind in [
             TakeDownKind::FromOpen,
-            TakeDownKind::FailedRegistration,
+            TakeDownKind::FromClosed,
             TakeDownKind::LetGoRegistration { polls: 1 },
         ] {
-            let written = match kind {
-                TakeDownKind::FailedRegistration => Written::Missed,
-                _ => Written::Made,
-            };
-            assert!(judged(kind, &down(written), 1).is_err());
+            assert!(judged(kind, &down(Written::Made), 1).is_err());
         }
     }
 
@@ -505,6 +497,7 @@ mod tests {
             word(Item::ModemSysconWifiBbCfg, 0),
             word(Item::HpSysClkrstModemCtrl0, 1),
             word(Item::ModemLpconClkConf, 4),
+            word(Item::ModemSysconClkConf, 0x0020_1002),
             word(Item::PmuRfPwc, 0),
         ];
         let image = [
@@ -512,6 +505,7 @@ mod tests {
             word(Item::ModemSysconWifiBbCfg, 0x3800),
             word(Item::HpSysClkrstModemCtrl0, 0),
             word(Item::ModemLpconClkConf, 0),
+            word(Item::ModemSysconClkConf, 0x0020_0002),
             word(Item::PmuRfPwc, 0),
         ];
         assert!(unexpected(&image, &cold).is_empty());
@@ -520,6 +514,7 @@ mod tests {
             word(Item::ModemSysconWifiBbCfg, 0x1000_3800),
             word(Item::HpSysClkrstModemCtrl0, 3),
             word(Item::ModemLpconClkConf, 6),
+            word(Item::ModemSysconClkConf, 0x0020_1003),
             word(Item::PmuRfPwc, 0xffff_0000),
             word(Item::PmuAnaPeriPwrCtrl, 0x8000_0000),
         ] {

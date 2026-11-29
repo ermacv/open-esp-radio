@@ -846,11 +846,6 @@ pub enum TakeDownKind {
     FromOpen,
     /// RF closed, then the guard let go.
     FromClosed,
-    /// The guard let go, then a registration whose first poll holds the
-    /// PHY's clocks, after which the analog-I2C master's gate is closed:
-    /// the registration fails, and its take-down runs with the analog bus
-    /// dead.
-    FailedRegistration,
     /// The guard let go, then a registration's future let go after `polls`
     /// polls.
     LetGoRegistration { polls: u32 },

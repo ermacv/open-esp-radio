@@ -237,7 +237,7 @@ compile while a guard lives, and that no guard is forged.
 | 5 | the reunion only with the PHY down | the borrow | **does not hold** |
 | 6 | a registration is as the first, whatever it finds | the take: the registration's opening makes the HAL's state idle with its hardware and writes what it sets whole; not the previous take-down | holds; the take finds what the forgotten core left and makes it idle. A warm reset that kept hardware up is the same case |
 | 7 | the order of operations | every operation moves the guard | holds for what exists |
-| 8 | the take-down is right from any point | its writes depend on no leaf; its analog writes are bounded | by reasoning; the stand samples it |
+| 8 | the take-down is right from any point | its writes depend on no leaf; its analog writes are bounded | by reasoning; the stand samples it from RF open, from RF closed and from inside a registration let go. With the analog bus dead it rests on reasoning alone: the close's three analog-I2C writes, each two bounded polls, so no more than six settles of 20 µs; no stand means made that bus fail |
 
 `mem::forget` of a guard breaks 3 to 5 and nothing of memory. Nothing in
 the tree forgets a guard, and the rule says none does.

@@ -9675,14 +9675,14 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "clippy::disallowed_methods",
-        2,
-        "the probe closes the analog-I2C master's gate behind the HAL to make a registration fail / the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
+        1,
+        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "unsafe_code",
-        2,
-        "the probe closes the analog-I2C master's gate behind the HAL to make a registration fail / the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
+        1,
+        "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/main.rs",

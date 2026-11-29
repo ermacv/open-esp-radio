@@ -5,9 +5,9 @@ use std::path::Path;
 /// The timer facts probe: its one second claim of the system timer
 /// (`tasks/380`) names the PAC's part types.
 const TIMER_FACTS: &str = "hil/probes/esp32s31-timer-facts";
-/// The receive ring's probe: its one claim of the analog-I2C master's gate
-/// word, closed behind the HAL to make a registration fail, names the PAC's part
-/// type.
+/// The receive ring's probe: its one claim of the modem's bus clock word,
+/// opened behind the HAL to read the modem's words at rest, names the PAC's
+/// part type.
 const RX_RING: &str = "hil/probes/esp32s31-rx-ring";
 const PAC: &str = "oer-chips-esp32s31-pac";
 
