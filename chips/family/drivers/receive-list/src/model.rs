@@ -78,6 +78,8 @@ pub(crate) enum Doorbell {
     Stuck,
     /// Taken, and the walker does not move.
     Inert,
+    /// Taken once without moving the walker, then as [`Doorbell::Taken`].
+    InertOnce,
 }
 
 /// The modelled walker and its list.
@@ -293,6 +295,10 @@ impl<const N: usize> Port<N> for Model<N> {
         self.rings += 1;
         if self.doorbell == Doorbell::Stuck {
             return Rung::Pending;
+        }
+        if self.doorbell == Doorbell::InertOnce {
+            self.doorbell = Doorbell::Taken;
+            return Rung::Accepted;
         }
         if self.next.is_none() && self.doorbell == Doorbell::Taken {
             self.next = self.last.and_then(|last| self.descriptors[last].link);

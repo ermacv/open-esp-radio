@@ -413,3 +413,107 @@ fn a_unit_discarded_or_given_back_from_its_exchange_keeps_the_list_whole() {
     assert!(model.way_on_reaches_every_armed());
     let _ = chain;
 }
+
+#[test]
+fn a_list_of_two_descriptors_is_published() {
+    let list = ReceiveList::<2>::PUBLISHED;
+    assert_eq!((list.start().get(), list.tail().get()), (0, 1));
+}
+
+#[test]
+fn after_a_doorbell_pending_at_last_the_walk_offers_nothing_more() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    for _ in 0..N {
+        model.air(100, Air::Unacknowledged);
+    }
+    let mut walk = list.walk(&mut model);
+    // The first unit copied: LAST is no longer the tail.
+    let Some(Offered::Single(first)) = walk.next_unit() else {
+        panic!("a single unit");
+    };
+    let mut place = [0_u8; 200];
+    assert!(first.copy(&mut place).is_ok());
+    // Every unit but LAST's copied; at LAST the doorbell is never taken.
+    for _ in 1..N - 1 {
+        let Some(Offered::Single(unit)) = walk.next_unit() else {
+            panic!("a single unit");
+        };
+        assert!(unit.copy(&mut place).is_ok());
+    }
+    walk.port_for_tests().doorbell = Doorbell::Stuck;
+    assert!(walk.next_unit().is_none());
+    let rings = walk.port_for_tests().rings;
+    assert!(walk.next_unit().is_none(), "nothing after the anomaly");
+    assert_eq!(walk.port_for_tests().rings, rings, "and no doorbell");
+    assert_eq!(walk.end(), Err(Anomaly::DoorbellPending));
+}
+
+#[test]
+fn the_end_rings_again_only_when_the_walker_stayed_short_of_the_tail() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let mut spare = 0;
+    // The tail written: the walker stands at LAST with NEXT zero.
+    for _ in 0..N {
+        model.air(100, Air::Unacknowledged);
+    }
+    // One unit taken, short of LAST: the end's first doorbell leaves the
+    // walker standing, so it rings again with LAST short of the new tail.
+    model.doorbell = Doorbell::InertOnce;
+    let (served, ended) = serve(&mut list, &mut model, Keep::Spares(1), &mut spare);
+    assert_eq!((served.rebound.len(), ended, model.rings), (1, Ok(()), 2));
+    // The walker went on to the one armed descriptor, the new tail, which
+    // takes a frame nobody acknowledges.
+    assert!(model.way_on_reaches_every_armed());
+    assert_eq!(model.air(100, Air::Unacknowledged).1, Fate::Stored);
+    // Nothing re-armed: no doorbell.
+    let mut idle = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    let (served, ended) = serve(&mut list, &mut idle, Keep::Spares(1), &mut spare);
+    assert_eq!((served.rebound.len(), ended, idle.rings), (0, Ok(()), 0));
+    // Re-armed with the walker going on, LAST short of the tail: rung once.
+    idle.air(100, Air::Addressed);
+    idle.air(100, Air::Addressed);
+    let (served, _) = serve(&mut list, &mut idle, Keep::Spares(1), &mut spare);
+    assert_eq!((served.rebound.len(), idle.rings), (1, 1));
+}
+
+#[test]
+fn a_copy_or_a_join_takes_a_place_of_exactly_the_unit_s_bytes() {
+    let mut model = Model::<N>::published();
+    let mut list = ReceiveList::<N>::PUBLISHED;
+    model.air(100, Air::Addressed);
+    model.air(600, Air::Addressed);
+    model.air(0, Air::Addressed);
+    let mut walk = list.walk(&mut model);
+    let Some(Offered::Single(single)) = walk.next_unit() else {
+        panic!("a single unit");
+    };
+    assert!(!single.is_empty());
+    let mut exact = [0_u8; 100];
+    assert_eq!(
+        single.copy(&mut exact).map_err(|(refused, _)| refused),
+        Ok(100)
+    );
+    let Some(Offered::Chain(chain)) = walk.next_unit() else {
+        panic!("a chain");
+    };
+    assert_eq!((chain.len(), chain.is_empty()), (600, false));
+    let mut short = [0_u8; 599];
+    let Err((refused, chain)) = chain.join(&mut short) else {
+        panic!("refused");
+    };
+    assert_eq!(refused, CopyRefused::Short { needed: 600 });
+    let mut exact = [0_u8; 600];
+    assert_eq!(
+        chain.join(&mut exact).map_err(|(refused, _)| refused),
+        Ok(600)
+    );
+    let Some(Offered::Single(empty)) = walk.next_unit() else {
+        panic!("a single unit");
+    };
+    assert!(empty.is_empty());
+    assert!(empty.discard().is_ok());
+    assert_eq!(walk.end(), Ok(()));
+}

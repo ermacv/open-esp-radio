@@ -314,6 +314,13 @@ impl<const N: usize> ReceiveList<N> {
     /// The order of a list as its cold publication leaves it: every
     /// descriptor armed in ring order, the first one the walker's start
     /// (`HW_RX_BASE_HEAD_20261122`), the last one's link zero.
+    ///
+    /// A list has two descriptors at least:
+    ///
+    /// ```compile_fail,E0080
+    /// use oer_chips_family_drivers_receive_list::ReceiveList;
+    /// let _one = ReceiveList::<1>::PUBLISHED;
+    /// ```
     pub const PUBLISHED: Self = {
         let (Some(start), Some(tail)) = (Index::checked(0), Index::checked(N.wrapping_sub(1)))
         else {
@@ -544,6 +551,12 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
             (Rung::Accepted, Some(anomaly)) => Err(anomaly),
             (Rung::Accepted, None) => Ok(()),
         }
+    }
+
+    /// The port, for the tests to change its behaviour mid-walk.
+    #[cfg(test)]
+    pub(crate) fn port_for_tests(&mut self) -> &mut P {
+        self.port
     }
 
     /// Link the re-armed `unit` behind the tail: the old tail's link names
