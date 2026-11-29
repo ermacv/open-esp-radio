@@ -51,7 +51,7 @@ const CASES: [Case; 4] = [
 const UNWRAP_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
-    oer_tools_hil_harness::main(&SCENARIO, &CASES)
+    oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
 }
 
 /// The device's answer to unwrapping `wrapped` under `kek`.

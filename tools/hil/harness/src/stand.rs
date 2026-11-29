@@ -38,10 +38,10 @@ const WAITS: Waits = Waits {
     probe: Duration::from_secs(2),
 };
 
-/// The features a scenario asks of its image, in Cargo's words.
+/// The features a scenario asks of its images, by role, in Cargo's words.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Choice {
-    pub(crate) features: Vec<String>,
+    pub(crate) features: crate::build::RoleFeatures,
     pub(crate) default_features: bool,
 }
 
@@ -138,8 +138,13 @@ impl Session {
             Ok(oer_tools_lab_arbiter::owner::from_environment()?.to_string())
         })?;
         let mut bundles = Vec::with_capacity(boards.len());
-        for role in scenario.roles() {
-            let bundle = build(&root, role.image, choice)?;
+        for (at, role) in scenario.roles().iter().enumerate() {
+            let bundle = build(
+                &root,
+                role.image,
+                choice.features.of(at),
+                choice.default_features,
+            )?;
             let built = package_choice(&bundle.build)?;
             let image_crc32 = bundle
                 .staged
@@ -340,13 +345,16 @@ fn claims(macs: &[String], scenario: &Scenario) -> Vec<Claim> {
 }
 
 /// Build `image` through the image pipeline into its bundle.
-fn build(root: &Path, image: &str, choice: &Choice) -> Result<ImageBundle> {
+fn build(
+    root: &Path,
+    image: &str,
+    features: &[String],
+    default_features: bool,
+) -> Result<ImageBundle> {
     eprintln!("hil: building {image}");
     let mut spec = images::spec(root, image, oer_tools_image_checks::Enforced::Reported)?;
-    spec.application
-        .features
-        .extend(choice.features.iter().cloned());
-    spec.application.default_features = choice.default_features;
+    spec.application.features.extend(features.iter().cloned());
+    spec.application.default_features = default_features;
     let bundle = oer_tools_image_build::build(&spec)?;
     for warning in &bundle.warnings {
         eprintln!("warning: {warning}");

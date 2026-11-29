@@ -54,21 +54,6 @@ impl Verdict {
     }
 }
 
-/// `cases` that `names` selects, in the scenario's order; every case when
-/// `names` is empty. An unknown name is an error.
-pub(crate) fn select<'a>(cases: &'a [Case], names: &[String]) -> Result<Vec<&'a Case>, String> {
-    if let Some(unknown) = names
-        .iter()
-        .find(|name| !cases.iter().any(|case| case.name == name.as_str()))
-    {
-        return Err(format!("the scenario has no case `{unknown}`"));
-    }
-    Ok(cases
-        .iter()
-        .filter(|case| names.is_empty() || names.iter().any(|name| name == case.name))
-        .collect())
-}
-
 /// One measurement a case recorded.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Measurement {

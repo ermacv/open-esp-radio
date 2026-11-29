@@ -48,6 +48,7 @@ use std::{process::ExitCode, time::Duration};
 use oer_protocols_hil_protocol::{Endpoint, Key, Message};
 use oer_tools_hil_link::{Boot, CallError, Completeness, Cursor, Health, Link, Posted, Received};
 
+mod build;
 mod dut;
 #[cfg(test)]
 mod fakes;
@@ -57,6 +58,7 @@ mod run;
 mod source;
 mod stand;
 
+pub use build::{Build, Group};
 pub use finish::Cleanup;
 pub use oer_tools_image_bundle::BuildChoice;
 pub use oer_tools_lab_client::protocol::{RouterChannelWidth, RouterOperation};
@@ -585,21 +587,32 @@ struct Arguments {
     /// Build the image without its package's default features.
     #[arg(long)]
     no_default_features: bool,
-    /// Cargo features of the image package, comma-separated or repeated.
+    /// Cargo features of a role's image, `<role>=<feature>`, comma-separated
+    /// or repeated; a bare `<feature>` for a scenario of one device.
     #[arg(long, value_delimiter = ',')]
     features: Vec<String>,
 }
 
-/// Run `scenario`'s `cases` on the stand and exit with its verdict.
-pub fn main(scenario: &Scenario, cases: &[Case]) -> ExitCode {
+/// Run the cases of `scenario`'s `groups` that are for this run's build on
+/// the stand, and exit with its verdict.
+pub fn main(scenario: &Scenario, groups: &[Group]) -> ExitCode {
     let arguments = <Arguments as clap::Parser>::parse();
     if arguments.list {
-        for case in cases {
-            println!("{}", case.name);
+        for group in groups {
+            for case in group.cases {
+                println!("{}\t{}", case.name, group.build);
+            }
         }
         return ExitCode::SUCCESS;
     }
-    let selected = match run::select(cases, &arguments.cases) {
+    let features = match build::RoleFeatures::parse(scenario, &arguments.features) {
+        Ok(features) => features,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let selected = match build::select(scenario, groups, &features, &arguments.cases) {
         Ok(selected) => selected,
         Err(error) => {
             eprintln!("error: {error}");
@@ -616,7 +629,7 @@ pub fn main(scenario: &Scenario, cases: &[Case]) -> ExitCode {
     let mut out = std::io::stdout();
     let mut ran = None;
     let choice = stand::Choice {
-        features: arguments.features.clone(),
+        features,
         default_features: !arguments.no_default_features,
     };
     let selection = stand::Selection {

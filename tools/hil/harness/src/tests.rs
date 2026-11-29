@@ -422,7 +422,7 @@ fn a_failure_outranks_an_incomplete_case_and_no_case_is_no_pass() {
 
 #[test]
 fn a_case_filter_keeps_the_scenarios_order_and_refuses_an_unknown_name() {
-    let cases = [
+    const CASES: &[Case] = &[
         Case {
             name: "a",
             run: |_| Ok(()),
@@ -432,13 +432,54 @@ fn a_case_filter_keeps_the_scenarios_order_and_refuses_an_unknown_name() {
             run: |_| Ok(()),
         },
     ];
+    let groups = [crate::Group::any(CASES)];
+    let built = crate::build::RoleFeatures::default();
+    let select = |names: &[String]| crate::build::select(&SCENARIO, &groups, &built, names);
     let names = |selected: Vec<&Case>| selected.iter().map(|case| case.name).collect::<Vec<_>>();
-    assert_eq!(names(run::select(&cases, &[]).unwrap()), ["a", "b"]);
+    assert_eq!(names(select(&[]).unwrap()), ["a", "b"]);
     assert_eq!(
-        names(run::select(&cases, &["b".into(), "a".into()]).unwrap()),
+        names(select(&["b".into(), "a".into()]).unwrap()),
         ["a", "b"]
     );
-    assert!(run::select(&cases, &["c".into()]).is_err());
+    assert!(select(&["c".into()]).is_err());
+}
+
+#[test]
+fn the_results_of_a_run_name_no_case_left_out_by_its_build() {
+    const PLAIN: &[Case] = &[Case {
+        name: "plain",
+        run: |_| Ok(()),
+    }];
+    const SMALL: &[Case] = &[Case {
+        name: "small",
+        run: |_| Ok(()),
+    }];
+    let groups = [
+        crate::Group::for_role("dut", &[], PLAIN),
+        crate::Group::for_role("dut", &["small-ring"], SMALL),
+    ];
+    let built = crate::build::RoleFeatures::parse(&SCENARIO, &["small-ring".to_owned()]).unwrap();
+    let selected = crate::build::select(&SCENARIO, &groups, &built, &[]).unwrap();
+    let (device, link) = Device::new(7);
+    thread::spawn(move || serve(device));
+    let outcomes = run_cases(link, &selected);
+    let source = crate::source::Source {
+        tree: "0123abcd".to_owned(),
+        dirty: Vec::new(),
+    };
+    let file = run::results(
+        &source,
+        &SCENARIO,
+        &[("s31-a".to_owned(), defaults())],
+        &outcomes,
+        &[],
+    );
+    let text = serde_json::to_string(&file).expect("the file renders");
+    assert!(text.contains("\"small\""), "{text}");
+    assert!(
+        !text.contains("\"plain\""),
+        "the left-out case is not named: {text}"
+    );
 }
 
 #[test]
