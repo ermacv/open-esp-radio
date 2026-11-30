@@ -38,8 +38,11 @@ The crate names no executor and no hart. It is written over the
 platform's level-task contract: the keeper raises the port and waits for
 its next entry through `LevelRun`, and the port reaches the keeper's line
 through `LevelTaskLine`. Each waits through its own level (`LevelWait`),
-never through what it holds of another task: the port takes its task's
-own level as a parameter of its own. The executor implements them, once,
+never through what it holds of another task: a task's own level is made
+in its future and never crosses a task, so the port's `report` takes it
+as an argument, and the keeper's start carries the pend of the port's
+task, a datum, of which the keeper's future makes its raise (`keep`'s
+`raise`) and which its end gives back. The executor implements them, once,
 for its `LevelLine`, `OwnLevel` and `LevelRaise`; the composition writes no
 adapter. Its code
 builds and is tested on the host over a scripted ring (`KeeperRing`). The

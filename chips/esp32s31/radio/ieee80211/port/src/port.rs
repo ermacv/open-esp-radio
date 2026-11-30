@@ -16,7 +16,7 @@ use crate::{
 /// What the keeper's start takes beside the ring, while it is at rest.
 pub struct KeeperParts<
     B: 'static,
-    U,
+    P,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
@@ -30,8 +30,9 @@ pub struct KeeperParts<
     pub orders: LatchTake<Orders>,
     /// The keeper's indication.
     pub indication: LatchRaise<Indication>,
-    /// The raise of the port's task.
-    pub raise: U,
+    /// The pend of the port's task, which the keeper's future makes its
+    /// raise of from its own level.
+    pub pend: P,
     /// The port's question of the ring's state.
     pub question: Answerer<W>,
 }
@@ -42,7 +43,7 @@ pub struct KeeperParts<
 pub struct AtRest<
     K: LevelTaskLine,
     B: 'static,
-    U,
+    P,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
@@ -51,26 +52,26 @@ pub struct AtRest<
     const W: usize,
 > {
     resting: K::Resting,
-    keeper: KeeperParts<B, U, L, LONGEST, DOWN, SPARES, PLACES, W>,
+    keeper: KeeperParts<B, P, L, LONGEST, DOWN, SPARES, PLACES, W>,
     ask: Ask,
 }
 
 impl<
     K: LevelTaskLine,
     B: 'static,
-    U,
+    P,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
     const SPARES: usize,
     const PLACES: usize,
     const W: usize,
-> AtRest<K, B, U, L, LONGEST, DOWN, SPARES, PLACES, W>
+> AtRest<K, B, P, L, LONGEST, DOWN, SPARES, PLACES, W>
 {
     /// The keeper at rest, as the composition's claim makes it once.
     pub fn new(
         resting: K::Resting,
-        keeper: KeeperParts<B, U, L, LONGEST, DOWN, SPARES, PLACES, W>,
+        keeper: KeeperParts<B, P, L, LONGEST, DOWN, SPARES, PLACES, W>,
         ask: Ask,
     ) -> Self {
         Self {
@@ -96,7 +97,7 @@ pub struct Stopped<
     E: BankEnable,
     K: LevelTaskLine,
     R: KeeperRing<W>,
-    U,
+    P,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
@@ -109,7 +110,7 @@ pub struct Stopped<
     /// The bank, masked.
     pub bank: Masked<'e, E>,
     /// The keeper at rest.
-    pub at: AtRest<K, R::Buffer, U, L, LONGEST, DOWN, SPARES, PLACES, W>,
+    pub at: AtRest<K, R::Buffer, P, L, LONGEST, DOWN, SPARES, PLACES, W>,
     /// The ring, in its place.
     pub ring: R,
     /// The walker's edge.
@@ -120,11 +121,11 @@ pub struct Stopped<
     pub outcome: KeeperOutcome<R::Control>,
 }
 
-/// The port's receive side: its keeper's line, its own level's wait, and
-/// its ends of the queues, the latches and the question. It stays in its owner's place.
+/// The port's receive side: its keeper's line and its ends of the queues,
+/// the latches and the question. Its own level's wait is its task's, made
+/// in its task's future, and given to the call that waits. It stays in its owner's place.
 pub struct Receive<
     K: LevelTaskLine,
-    O: LevelWait,
     B: 'static,
     const L: usize,
     const DOWN: usize,
@@ -133,8 +134,6 @@ pub struct Receive<
     const W: usize,
 > {
     line: K,
-    /// The port's own level: its wait for its own next entry.
-    own: O,
     /// The port's ends; the units down are its reader's to take and give
     /// back.
     pub ends: PortEnds<B, L, DOWN, SPARES, PLACES, W>,
@@ -142,18 +141,17 @@ pub struct Receive<
 
 impl<
     K: LevelTaskLine,
-    O: LevelWait,
     B: 'static,
     const L: usize,
     const DOWN: usize,
     const SPARES: usize,
     const PLACES: usize,
     const W: usize,
-> Receive<K, O, B, L, DOWN, SPARES, PLACES, W>
+> Receive<K, B, L, DOWN, SPARES, PLACES, W>
 {
-    /// The port over its keeper's line, its own level's wait and its ends.
-    pub fn new(line: K, own: O, ends: PortEnds<B, L, DOWN, SPARES, PLACES, W>) -> Self {
-        Self { line, own, ends }
+    /// The port over its keeper's line and its ends.
+    pub fn new(line: K, ends: PortEnds<B, L, DOWN, SPARES, PLACES, W>) -> Self {
+        Self { line, ends }
     }
 
     /// Pend the keeper: spares or places went up.
@@ -164,9 +162,9 @@ impl<
     /// The port's start over the published ring, its walker enabled: the
     /// keeper started with it (the acceptance point), then the bank's mask
     /// published. Refuses nothing.
-    pub fn start<'e, E: BankEnable, R: KeeperRing<W, Buffer = B>, U, const LONGEST: usize>(
+    pub fn start<'e, E: BankEnable, R: KeeperRing<W, Buffer = B>, P, const LONGEST: usize>(
         &mut self,
-        at: AtRest<K, B, U, L, LONGEST, DOWN, SPARES, PLACES, W>,
+        at: AtRest<K, B, P, L, LONGEST, DOWN, SPARES, PLACES, W>,
         ring: R,
         walker: R::Enabled,
         bank: Masked<'e, E>,
@@ -174,7 +172,7 @@ impl<
         hart: &K::Hart,
     ) -> Running<'e, E>
     where
-        K: LevelTaskLine<Start = KeeperStart<R, U, L, LONGEST, DOWN, SPARES, PLACES, W>>,
+        K: LevelTaskLine<Start = KeeperStart<R, P, L, LONGEST, DOWN, SPARES, PLACES, W>>,
     {
         let AtRest {
             resting,
@@ -183,7 +181,7 @@ impl<
                     ends,
                     orders,
                     indication,
-                    raise,
+                    pend,
                     question,
                 },
             ask,
@@ -196,7 +194,7 @@ impl<
                 ends,
                 orders,
                 indication,
-                raise,
+                pend,
                 question,
             },
             hart,
@@ -210,15 +208,15 @@ impl<
     /// indication its life raised taken, since its outcome says it. Refuses
     /// nothing: what the keeper sent down before its end is still down, for
     /// its reader to give back.
-    pub async fn stop<'e, E: BankEnable, R: KeeperRing<W, Buffer = B>, U, const LONGEST: usize>(
+    pub async fn stop<'e, E: BankEnable, R: KeeperRing<W, Buffer = B>, P, const LONGEST: usize>(
         &mut self,
         running: Running<'e, E>,
         hart: &K::Hart,
-    ) -> Stopped<'e, E, K, R, U, L, LONGEST, DOWN, SPARES, PLACES, W>
+    ) -> Stopped<'e, E, K, R, P, L, LONGEST, DOWN, SPARES, PLACES, W>
     where
         K: LevelTaskLine<
-                Start = KeeperStart<R, U, L, LONGEST, DOWN, SPARES, PLACES, W>,
-                Output = KeeperEnd<R, U, L, LONGEST, DOWN, SPARES, PLACES, W>,
+                Start = KeeperStart<R, P, L, LONGEST, DOWN, SPARES, PLACES, W>,
+                Output = KeeperEnd<R, P, L, LONGEST, DOWN, SPARES, PLACES, W>,
             >,
     {
         let Running { unmasked, ask } = running;
@@ -234,7 +232,7 @@ impl<
             ends,
             orders,
             indication,
-            raise,
+            pend,
             question,
             record,
             outcome,
@@ -247,7 +245,7 @@ impl<
                     ends,
                     orders,
                     indication,
-                    raise,
+                    pend,
                     question,
                 },
                 ask,
@@ -260,12 +258,13 @@ impl<
     }
 
     /// The ring's state, asked of the running keeper with the permit its
-    /// run holds: its line pended, and its one answer awaited; the run back
-    /// with the permit.
+    /// run holds: its line pended, and its one answer awaited through `own`,
+    /// the waiting task's own level; the run back with the permit.
     pub async fn report<'e, E: BankEnable>(
         &mut self,
         running: Running<'e, E>,
         hart: &K::Hart,
+        own: &impl LevelWait,
     ) -> ([u32; W], Running<'e, E>) {
         let Running { unmasked, ask } = running;
         let mut asked = self.ends.question.ask(ask);
@@ -276,7 +275,7 @@ impl<
                 Err(out) => asked = out,
             }
             // The keeper's answer raises this task.
-            self.own.next_entry().await;
+            own.next_entry().await;
         }
     }
 }

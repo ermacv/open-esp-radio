@@ -150,7 +150,7 @@ fn fixture(services: Vec<Service<u32>>) -> Fixture {
             },
             orders: orders_taken,
             indication: indicated,
-            raise: raises.clone(),
+            pend: raises.clone(),
             question: answerer,
         },
         orders,
@@ -175,7 +175,7 @@ fn enter(keeper: &mut Pin<&mut impl Future<Output = End>>) -> Option<End> {
 fn nothing_is_served_before_the_first_entry_and_each_entry_serves_once() {
     let mut fixture = fixture(Vec::new());
     let asked = fixture.asked.clone();
-    let keeper = keep(fixture.start);
+    let keeper = keep(fixture.start, |pend| pend);
     assert!(asked.borrow().is_empty(), "nothing before the first entry");
     let mut keeper = core::pin::pin!(keeper);
     assert!(enter(&mut keeper).is_none());
@@ -204,7 +204,7 @@ fn a_service_that_sent_units_raises_the_port_once() {
         },
     ]);
     let raises = fixture.raises.clone();
-    let mut keeper = core::pin::pin!(keep(fixture.start));
+    let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
     enter(&mut keeper);
     assert_eq!(raises.0.get(), 1);
     enter(&mut keeper);
@@ -222,7 +222,7 @@ fn a_stop_before_the_first_entry_makes_the_edge_and_serves_nothing() {
     let fixture = fixture(Vec::new());
     let asked = fixture.asked.clone();
     fixture.orders.raise(Orders::STOP);
-    let mut keeper = core::pin::pin!(keep(fixture.start));
+    let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
     let end = enter(&mut keeper).expect("the stop ends the keeper at its first entry");
     assert_eq!(*asked.borrow(), [Asked::Stop]);
     assert_eq!(end.record.entries, 0);
@@ -256,7 +256,7 @@ fn a_stop_after_services_ends_at_the_next_entry_with_the_record_of_each() {
     ]);
     let asked = fixture.asked.clone();
     let orders = fixture.orders;
-    let mut keeper = core::pin::pin!(keep(fixture.start));
+    let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
     for _ in 0..4 {
         assert!(enter(&mut keeper).is_none());
     }
@@ -303,7 +303,7 @@ fn an_anomaly_is_kept_indicated_once_and_nothing_is_served_after_it() {
     let asked = fixture.asked.clone();
     let raises = fixture.raises.clone();
     let (orders, mut indication) = (fixture.orders, fixture.indication);
-    let mut keeper = core::pin::pin!(keep(fixture.start));
+    let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
     enter(&mut keeper);
     assert!(indication.take().anomaly(), "the indication");
     assert_eq!(
@@ -341,7 +341,7 @@ fn an_anomaly_with_nothing_sent_still_raises_the_port() {
         end: Err(Anomaly::DoorbellPending),
     }]);
     let raises = fixture.raises.clone();
-    let mut keeper = core::pin::pin!(keep(fixture.start));
+    let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
     enter(&mut keeper);
     assert_eq!(raises.0.get(), 1);
 }
@@ -351,7 +351,7 @@ fn the_end_gives_back_the_ends_and_latches_its_start_took() {
     let fixture = fixture(Vec::new());
     let orders = fixture.orders;
     orders.raise(Orders::STOP);
-    let mut keeper = core::pin::pin!(keep(fixture.start));
+    let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
     let mut end = enter(&mut keeper).expect("ended");
     // The orders' reader came back: a second stop reaches it.
     orders.raise(Orders::STOP);
@@ -431,7 +431,7 @@ fn a_question_is_answered_at_the_next_entry_before_its_service_and_raises_the_po
     let mut fixture = fixture(Vec::new());
     let asked = fixture.asked.clone();
     let raises = fixture.raises.clone();
-    let mut keeper = core::pin::pin!(keep(fixture.start));
+    let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
     enter(&mut keeper);
     let out = fixture.question.ask(fixture.ask);
     let Err(out) = fixture.question.answer(out) else {
@@ -469,7 +469,7 @@ fn a_question_after_an_anomaly_is_still_answered() {
         end: Err(Anomaly::DoorbellPending),
     }]);
     let raises = fixture.raises.clone();
-    let mut keeper = core::pin::pin!(keep(fixture.start));
+    let mut keeper = core::pin::pin!(keep(fixture.start, |pend| pend));
     enter(&mut keeper);
     assert_eq!(raises.0.get(), 1, "the anomaly's one raise");
     let out = fixture.question.ask(fixture.ask);

@@ -29,7 +29,10 @@
 //!
 //! **Hart 0.** A level's task, its owner and its raisers are on hart 0, and
 //! the module names it: `OnHart<0>`, the binding's `LevelPend:
-//! TaskLinePend<0>`, `Wakes::level_hart`. It is a choice, not the
+//! TaskLinePend<0>`, and `Wakes::level_hart` where no proof is held (the
+//! level waker's wake, `LevelNotify`). A task's raise of the task below
+//! takes the proof its own level holds (`OwnLevel`, made in its future from
+//! its entry's). It is a choice, not the
 //! language's limit: the entry's hart is a constant of its type
 //! (`Entry::HART`), and a const parameter cannot be set from an associated
 //! const of a type parameter in stable Rust, but a level host could carry
@@ -229,19 +232,24 @@ impl<H: LevelHost, K: TaskLineControl<0>> oer_chips_family_platform_port::LevelT
     }
 }
 
-/// A level task's own level, as its future holds it: the wait for its
-/// own next entry. The value a task's raise of the task below is built
-/// with. It carries no proof of the task's hart: it rides in a start, which
-/// crosses to the task (`LevelHost::Start: Send`), and the proof is not
-/// `Send`.
+/// A level task's own level, as its future holds it: the proof of the
+/// task's hart its entry handed down when the future was made, and the
+/// wait for its own next entry. Made in the future from that proof, it
+/// never crosses a task.
 pub struct OwnLevel {
-    _made: (),
+    hart: OnHart<0>,
 }
 
 impl OwnLevel {
-    /// The own level of the level task whose future holds it.
-    pub const fn new() -> Self {
-        Self { _made: () }
+    /// The own level of the level task whose entry handed down `hart`
+    /// ([`LevelHost::make`]).
+    pub const fn new(hart: OnHart<0>) -> Self {
+        Self { hart }
+    }
+
+    /// The task's hart.
+    pub const fn hart(&self) -> &OnHart<0> {
+        &self.hart
     }
 }
 
@@ -373,12 +381,31 @@ where
         }
     }
 
-    /// Pend the lower task's line, from the raising level task's task.
+    /// Pend the lower task's line, from the raising level task's task, on
+    /// the hart its own level proves.
     pub fn raise(&self) {
-        match B::level_hart() {
-            Ok(hart) => self.pend.from_level(&hart),
-            Err(current) => B::refuse_crossed_level_wake(current),
-        }
+        self.pend.from_level(self.own.hart());
+    }
+
+    /// The pend the raise was built with: what a start carries across.
+    pub fn into_pend(self) -> oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0> {
+        self.pend
+    }
+}
+
+/// A raise given back as the pend it was built with, at the end of the
+/// task that held it: what its start carries across again.
+impl<B, T, R, X, L> From<LevelRaise<B, T, R, X, L>>
+    for oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>
+where
+    B: Wakes,
+    T: oer_chips_family_platform_interrupt_table::Entry,
+    R: oer_chips_family_platform_interrupt_table::Entry,
+    X: oer_chips_family_platform_interrupt_table::Entry,
+    L: oer_chips_family_platform_interrupt_table::PendLine<0>,
+{
+    fn from(raise: LevelRaise<B, T, R, X, L>) -> Self {
+        raise.into_pend()
     }
 }
 
