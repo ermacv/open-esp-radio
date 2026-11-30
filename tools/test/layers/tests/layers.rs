@@ -9409,6 +9409,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "an atomic pointer is the lock-free form of a static reference",
     ),
     (
+        "chips/family/platform/runtime/src/hart.rs",
+        "unsafe_code",
+        1,
+        "the hand-off's identity of the hart is the promise `assume` asks",
+    ),
+    (
         "chips/family/platform/executor/src/level.rs",
         "unsafe_code",
         1,

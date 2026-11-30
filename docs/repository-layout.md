@@ -59,6 +59,7 @@ chips/esp32s31/{app, hal, knowledge, pac}/
 chips/esp32s31/drivers/aes/
 chips/esp32s31/platform/{board, bootstrap, layout, runtime}/
 chips/esp32s31/radio/phy/
+chips/esp32s31/radio/ieee80211/port/
 chips/family/{app, boot, facts}/
 chips/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,
     usb-serial-jtag, watchdog}/

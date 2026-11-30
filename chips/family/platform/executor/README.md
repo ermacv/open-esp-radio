@@ -105,8 +105,7 @@ the output.
   (`NextEntry`: pending at its first poll, ready at the next, registering
   nothing), and `LevelRaise`, built with it, is a running task's raise of
   the task below. The wait is the waiting task's own, never the line's of
-  another task; `OwnLevel` is the value that carries the task's hart once
-  its entry hands the proof down. A driver names the contract, never these
+  another task. A driver names the contract, never these
   types, and no image writes an adapter.
 - A level's task, its owner and its raisers are on hart 0; the module's doc
   says what a level's task on hart 1 needs.
