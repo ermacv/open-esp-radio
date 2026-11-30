@@ -164,7 +164,8 @@ impl Walker for ModelWalker {
 /// addressed to the receiver is not written there, nor acknowledged
 /// (`tasks/444`'s stand runs).
 pub(crate) struct Links {
-    descriptors: &'static RxDescriptors<RING>,
+    /// The hardware's own way to the descriptors the ring's table holds.
+    descriptors: core::ptr::NonNull<RxDescriptors<RING>>,
     base: u32,
     last: Option<usize>,
     next: Option<usize>,
@@ -191,6 +192,17 @@ enum Landed {
 }
 
 impl Links {
+    /// The descriptors, as the walker reaches them beside the ring's table.
+    fn descriptors(&self) -> &RxDescriptors<RING> {
+        #[allow(unsafe_code, reason = "the test is the hardware")]
+        // SAFETY: the table's descriptors lie in a static for the test's
+        // length; the walker's model reads and writes them only through
+        // their volatile words, as the hardware does beside the ring.
+        unsafe {
+            self.descriptors.as_ref()
+        }
+    }
+
     fn address(&self, index: usize) -> u32 {
         self.base + 12 * index as u32
     }
@@ -198,7 +210,7 @@ impl Links {
         crate::radio::ieee80211::dma::descriptor::descriptor_ring_index(address, self.base, RING)
     }
     fn link(&self, index: usize) -> Option<usize> {
-        match self.descriptors.ring[index].next_address() {
+        match self.descriptors().ring[index].next_address() {
             0 => None,
             address => self.index(address),
         }
@@ -247,7 +259,7 @@ impl Links {
             self.written[*index] = true;
             let terminal = position + 1 == count;
             let bytes = if terminal { length } else { SIZE as u32 };
-            self.descriptors.ring[*index].write_word0(rx_landed_word(SIZE as u32, bytes, terminal));
+            self.descriptors().ring[*index].write_word0(rx_landed_word(SIZE as u32, bytes, terminal));
         }
         let last = *path.last().unwrap();
         self.last = Some(last);
@@ -426,7 +438,7 @@ impl<B: Brand<Window = DmaWindow> + 'static> Bench<B> {
     /// start.
     fn follow_links(&mut self) {
         let links = Links {
-            descriptors: self.ring.table.descriptors,
+            descriptors: core::ptr::NonNull::from(&*self.ring.table.descriptors),
             base: self.ring.table.base,
             last: None,
             next: None,
@@ -654,7 +666,12 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
     bench.cursor(Some(2), None);
     bench.cursor(Some(2), Some(3));
     let expected: Vec<u8> = [first, second, third].concat();
-    let table: &'static RxDescriptors<RING> = bench.ring.table.descriptors;
+    // The hardware's view of the descriptors beside the ring's service.
+    let table = core::ptr::NonNull::from(&*bench.ring.table.descriptors);
+    #[allow(unsafe_code, reason = "the test is the hardware")]
+    // SAFETY: the descriptors lie in a static for the test's length and are
+    // read only through their volatile words.
+    let table: &RxDescriptors<RING> = unsafe { table.as_ref() };
     let clock = VirtualCounter::new(0, 0);
     let copied = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
         Some(Offered::Chain(chain)) => {
@@ -1164,4 +1181,17 @@ fn a_view_s_doorbell_never_accepted_stops_at_the_anomaly_with_last_withheld() {
     let served = serve_copying_or_anomaly(&mut bench, None);
     assert_eq!(served, Err((RingAnomaly::DoorbellPending, RING - 2)));
     assert!(!bench.links().armed(RING - 2), "LAST not re-armed");
+}
+
+/// The ring's parts, the ring and its place cross to another task by their
+/// type: the table holds its descriptors exclusively.
+#[test]
+fn the_ring_s_parts_the_ring_and_its_place_are_send() {
+    fn send<T: Send>() {}
+    type Walker = crate::radio::ieee80211::registers::WifiRxDmaRegisters;
+    send::<RxTable<RING>>();
+    send::<super::RxRingParts<cold::Rx, BYTES, RING, Walker>>();
+    send::<RxRing<cold::Rx, BYTES, RING, Walker>>();
+    send::<Occupied<'static, RxRing<cold::Rx, BYTES, RING, Walker>>>();
+    send::<&'static mut MaybeUninit<RxRing<cold::Rx, BYTES, RING, Walker>>>();
 }

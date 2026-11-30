@@ -189,8 +189,13 @@ pub struct Unplaced;
 
 /// A ring's descriptor table, placed once: the descriptors and the DMA
 /// address of each. Every publication of the ring reuses it.
+///
+/// It is its descriptors' one handle: it holds them exclusively, as the
+/// placement gives them, and the ring's views borrow from it for a service.
+/// So the table, and the ring and the parts that hold it, cross to another
+/// task by their type (`Send`).
 pub struct RxTable<const N: usize> {
-    descriptors: &'static RxDescriptors<N>,
+    descriptors: &'static mut RxDescriptors<N>,
     /// Each ring descriptor's own address.
     links: [DmaRef<WifiRxDmaDescriptor>; N],
     /// The ring's first descriptor's address, the walker's BASE.
@@ -351,7 +356,7 @@ where
             arena,
             ring,
         } = parts;
-        let descriptors = table.descriptors;
+        let descriptors = &*table.descriptors;
         walker.initialize_prefix();
         walker.configure_window();
         // Every descriptor armed; all but the last linked to the next, the one
@@ -542,7 +547,7 @@ pub struct Atoms<'r, B, const BYTES: usize, const N: usize, W, K: ?Sized>
 where
     B: Brand<Window = DmaWindow>,
 {
-    descriptors: &'static [RxDescriptor; N],
+    descriptors: &'r [RxDescriptor; N],
     links: &'r [DmaRef<WifiRxDmaDescriptor>; N],
     base: u32,
     arena: Arena<B, BYTES>,
