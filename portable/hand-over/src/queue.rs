@@ -171,11 +171,17 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
     /// The cell a cursor position names.
     #[expect(
         clippy::indexing_slicing,
-        reason = "internal invariant: a cursor reduced modulo DEPTH is below DEPTH"
+        reason = "internal invariant: a cursor below 2 * DEPTH, less DEPTH when above it, is below DEPTH"
     )]
     fn slot(&self, cursor: usize) -> &UnsafeCell<MaybeUninit<T>> {
-        // `DEPTH` is not zero (`check_capacity`).
-        &self.values[cursor.wrapping_rem(DEPTH)]
+        // A cursor is below `2 * DEPTH`: its slot is the cursor itself or the
+        // cursor less `DEPTH`.
+        let slot = if cursor >= DEPTH {
+            cursor.wrapping_sub(DEPTH)
+        } else {
+            cursor
+        };
+        &self.values[slot]
     }
 
     const fn advance(cursor: usize) -> usize {

@@ -9831,7 +9831,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "portable/hand-over/src/queue.rs",
         "clippy::indexing_slicing",
         1,
-        "internal invariant: a cursor reduced modulo DEPTH is below DEPTH",
+        "internal invariant: a cursor below 2 * DEPTH, less DEPTH when above it, is below DEPTH",
     ),
     (
         "portable/hand-over/src/queue.rs",
