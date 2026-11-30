@@ -483,13 +483,12 @@ fn main(
     let keeper = (
         keeper_line,
         keeper_resting,
-        crate::receive::KeeperPend::of_task(&keeper_bound, pend_lines.line::<20>()),
-        crate::receive::KeeperRaise(oer_chips_family_platform_executor::LevelRaise::new(
+        oer_chips_family_platform_executor::LevelRaise::new(
             oer_chips_family_platform_interrupt_table::Pend::of_task(
                 &radio_bound,
                 pend_lines.line::<17>(),
             ),
-        )),
+        ),
     );
     let ring = match RingParts::claim(mac_seen, keeper) {
         Ok(ring) => ring,
@@ -1835,14 +1834,13 @@ pub struct RingParts {
 }
 
 /// What the receive port's claim takes: the keeper's line, the proof of its
-/// rest, its pend from the radio task and its raise of it.
+/// rest and its raise of the radio task.
 type KeeperClaim = (
     oer_chips_family_platform_executor::LevelLine<
         crate::receive::KeeperLevel,
         oer_chips_esp32s31_hal::system::platform::TaskControl<0>,
     >,
     oer_chips_family_platform_executor::Resting<crate::receive::KeeperLevel>,
-    crate::receive::KeeperPend,
     crate::receive::KeeperRaise,
 );
 
@@ -1854,9 +1852,9 @@ impl RingParts {
         let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim().ok_or((phase::RING, 2))?;
         let handles: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
-        let (line, resting, pend, raise) = keeper;
+        let (line, resting, raise) = keeper;
         // Every spare up the keeper's queue, once an image.
-        let (receive, keeper) = crate::receive::claim(line, resting, pend, raise, fresh)
+        let (receive, keeper) = crate::receive::claim(line, resting, raise, fresh)
             .map_err(|crate::receive::Unclaimed(index)| (phase::RING, 8 + index))?;
         let place = RING_PLACE
             .try_init(MaybeUninit::uninit())

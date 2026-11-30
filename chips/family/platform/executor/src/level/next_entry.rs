@@ -1,6 +1,5 @@
 //! A level task's next entry, as its future awaits it: a level task is
 //! polled once an entry of its line.
-#![forbid(unsafe_code)]
 
 use core::future::Future;
 use core::pin::Pin;
@@ -9,7 +8,7 @@ use core::task::{Context, Poll};
 /// The running level task's next entry: pending at its first poll, ready at
 /// its second. It wakes nothing and registers nothing: the task gives the
 /// CPU up until its line is entered again, by a pend of one of its raisers.
-pub fn next_entry() -> NextEntry {
+pub(super) fn next_entry() -> NextEntry {
     NextEntry { entered: false }
 }
 

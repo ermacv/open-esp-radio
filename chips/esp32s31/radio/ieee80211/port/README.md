@@ -24,19 +24,22 @@ The ESP32-S31 Wi-Fi port's receive side over the HAL's receive ring.
   takes the indication its life raised. It refuses nothing: what is still
   down is its reader's to give back. Its question of the ring's state
   (`report`) takes the permit only from a running keeper. It works over the
-  keeper's line as the port uses it (`KeeperLine`), which the composition
-  gives over its level task.
+  keeper's line as the platform's contract gives it (`LevelTaskLine` of
+  `oer-chips-family-platform-port`), which the executor implements for its
+  level task's line.
 - **The MAC bank's enable word** is held as a guard of two states, `Masked`
   and `Unmasked`, over one core whose drop masks every source. A way out of
   any scope masks the bank.
 - **The ring's state** is the keeper's to read: the port asks with its one
-  permit (`oer_portable_memory::Question`) and takes the one answer, which
+  permit (`oer_portable_hand_over::Question`) and takes the one answer, which
   gives the permit back.
 
-The crate names no executor and no hart: the keeper gives the CPU up by
-`oer_portable_memory::next_entry` and raises the port through `RaisePort`,
-and the port reaches the line through `KeeperLine`; the composition
-implements both over its level task. Its code
+The crate names no executor and no hart. It is written over the
+platform's level-task contract: the keeper raises the port and waits for
+its next entry through `LevelRun`, and the port reaches the keeper's line
+through `LevelTaskLine` and waits for its own next entry through
+`LevelWait`. The executor implements them, once, for its `LevelRaise` and
+`LevelLine`; the composition writes no adapter. Its code
 builds and is tested on the host over a scripted ring (`KeeperRing`). The
 HAL's ring implements `KeeperRing` (`HalRing`); how the ring's state is
 told in words is the composition's (`RingWords`).

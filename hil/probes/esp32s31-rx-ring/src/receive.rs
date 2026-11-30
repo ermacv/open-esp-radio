@@ -1,6 +1,6 @@
 //! The receiver's receive port over its ring: the keeper as the level task
 //! of line 20 (P3), the queues and latches between it and the radio task,
-//! and the adapters the port crate's operations run over.
+//! and the types the port crate's operations run over.
 
 use oer_chips_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::{NextAt, Standing};
@@ -30,17 +30,10 @@ pub(crate) const REPORT: usize = RING + 4;
 pub(crate) type KeeperRing = HalRing<RingRx, BYTES, RING, WifiRxDmaRegisters, RingState>;
 /// The keeper's raise of the radio task below it: a pend of its line from
 /// the keeper's task.
-pub(crate) struct KeeperRaise(
-    pub(crate) LevelRaise<Esp32s31, RadioTask, KeeperTask, WakeToken, LinePend<'static, 0, 17>>,
-);
+pub(crate) type KeeperRaise =
+    LevelRaise<Esp32s31, RadioTask, KeeperTask, WakeToken, LinePend<'static, 0, 17>>;
 
-impl port::RaisePort for KeeperRaise {
-    fn raise(&self) {
-        self.0.raise();
-    }
-}
-/// The keeper's line's pend: by the MAC handler above it, with its witness,
-/// and by the radio task below it.
+/// The keeper's line's pend by the MAC handler above it, with its witness.
 pub(crate) type KeeperPend = Pend<KeeperTask, WifiIrq, RadioTask, LinePend<'static, 0, 20>, 0>;
 /// What the keeper is started with.
 pub(crate) type KeeperStart =
@@ -63,36 +56,8 @@ fn keeper_future(start: KeeperStart) -> KeeperRun {
     port::keep(start)
 }
 
-/// The keeper's line as the port uses it: the level task's line and its
-/// pend from the radio task.
-pub(crate) struct Line {
-    line: LevelLine<KeeperLevel, TaskControl<0>>,
-    pend: KeeperPend,
-}
-
-impl port::KeeperLine for Line {
-    type Hart = OnHart<0>;
-    type Resting = Resting<KeeperLevel>;
-    type Ended = Ended<KeeperLevel>;
-    type Start = KeeperStart;
-    type Output = KeeperEnd;
-
-    fn start(&mut self, resting: Self::Resting, start: KeeperStart, hart: &OnHart<0>) {
-        self.line.start(resting, start, hart);
-    }
-
-    fn pend(&self, hart: &OnHart<0>) {
-        self.pend.from_task(hart);
-    }
-
-    fn ended(&mut self) -> impl core::future::Future<Output = (Self::Ended, KeeperEnd)> {
-        self.line.ended()
-    }
-
-    fn retire(&mut self, ended: Self::Ended, hart: &OnHart<0>) -> Self::Resting {
-        self.line.retire(ended, hart)
-    }
-}
+/// The keeper's line, as its owner holds it.
+pub(crate) type Line = LevelLine<KeeperLevel, TaskControl<0>>;
 
 /// The receive port of the receiver.
 pub(crate) type Receive = port::Receive<Line, Handle<RingRx>, COPY, RING, SPARES, LONG, REPORT>;
@@ -143,7 +108,6 @@ pub(crate) struct Unclaimed(pub(crate) u32);
 pub(crate) fn claim(
     line: LevelLine<KeeperLevel, TaskControl<0>>,
     resting: Resting<KeeperLevel>,
-    pend: KeeperPend,
     raise: KeeperRaise,
     spares: impl Iterator<Item = Handle<RingRx>>,
 ) -> Result<(Receive, AtRest), Unclaimed> {
@@ -185,7 +149,7 @@ pub(crate) fn claim(
     }
     Ok((
         port::Receive::new(
-            Line { line, pend },
+            line,
             PortEnds {
                 down: down_rx,
                 spares: spares_up,

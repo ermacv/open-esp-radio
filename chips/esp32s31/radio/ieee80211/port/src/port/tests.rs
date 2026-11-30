@@ -15,8 +15,8 @@ use oer_portable_hand_over::{AffineSpscQueue, Latch, Question};
 use oer_portable_receive_keeper::{Down, Ends, Place, Served, Stop};
 
 use crate::{
-    AtRest, BankEnable, Indication, KeeperEnd, KeeperLine, KeeperOutcome, KeeperParts, KeeperRing,
-    KeeperStart, Masked, Orders, PortEnds, RaisePort, Receive, Service,
+    AtRest, BankEnable, Indication, KeeperEnd, KeeperOutcome, KeeperParts, KeeperRing, KeeperStart,
+    Masked, Orders, PortEnds, Receive, Service,
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::init::{
     MAC_STATION_INTERRUPT_MASK, MacInterruptMask,
@@ -124,10 +124,30 @@ impl KeeperRing<W> for Units {
 #[derive(Clone, Default)]
 struct Raises(Rc<RefCell<u32>>);
 
-impl RaisePort for Raises {
+impl oer_chips_family_platform_port::LevelWait for Raises {
+    fn next_entry(&self) -> impl Future<Output = ()> {
+        next_entry()
+    }
+}
+
+impl oer_chips_family_platform_port::LevelRun for Raises {
     fn raise(&self) {
         *self.0.borrow_mut() += 1;
     }
+}
+
+/// The tests' next entry: pending at its first poll, ready at its next, as
+/// a level task's.
+fn next_entry() -> impl core::future::Future<Output = ()> {
+    let mut entered = false;
+    core::future::poll_fn(move |_| {
+        if entered {
+            core::task::Poll::Ready(())
+        } else {
+            entered = true;
+            core::task::Poll::Pending
+        }
+    })
 }
 
 type Start = KeeperStart<Units, Raises, L, L, N, N, 1, W>;
@@ -157,7 +177,13 @@ impl Line {
     }
 }
 
-impl KeeperLine for Line {
+impl oer_chips_family_platform_port::LevelWait for Line {
+    fn next_entry(&self) -> impl Future<Output = ()> {
+        next_entry()
+    }
+}
+
+impl oer_chips_family_platform_port::LevelTaskLine for Line {
     type Hart = ();
     type Resting = Rest;
     type Ended = Ended;

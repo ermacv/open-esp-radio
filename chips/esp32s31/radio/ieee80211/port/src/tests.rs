@@ -77,10 +77,30 @@ impl KeeperRing<3> for Script {
 #[derive(Clone, Default)]
 struct Raises(Rc<Cell<u32>>);
 
-impl RaisePort for Raises {
+impl oer_chips_family_platform_port::LevelWait for Raises {
+    fn next_entry(&self) -> impl core::future::Future<Output = ()> {
+        next_entry()
+    }
+}
+
+impl oer_chips_family_platform_port::LevelRun for Raises {
     fn raise(&self) {
         self.0.set(self.0.get() + 1);
     }
+}
+
+/// The tests' next entry: pending at its first poll, ready at its next, as
+/// a level task's.
+fn next_entry() -> impl core::future::Future<Output = ()> {
+    let mut entered = false;
+    core::future::poll_fn(move |_| {
+        if entered {
+            core::task::Poll::Ready(())
+        } else {
+            entered = true;
+            core::task::Poll::Pending
+        }
+    })
 }
 
 fn served(rebound: u32, joined: u32, stop: Stop<RebindBlocked>) -> Served<RebindBlocked> {

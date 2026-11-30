@@ -28,9 +28,12 @@
 //! - The port ([`Receive`]) starts the keeper with the published ring (the
 //!   acceptance point) and then publishes the bank's mask; its stop masks
 //!   the bank, raises [`Orders::STOP`], pends the keeper's line, awaits its
-//!   end and retires the line. It works over the keeper's line as the port
-//!   uses it ([`KeeperLine`]), which the composition gives over its level
-//!   task.
+//!   end and retires the line. It works over the platform's contract of a
+//!   level task's line
+//!   ([`LevelTaskLine`](oer_chips_family_platform_port::LevelTaskLine)),
+//!   and the keeper over its level's raise and wait
+//!   ([`LevelRun`](oer_chips_family_platform_port::LevelRun)); the
+//!   executor implements both.
 //!
 //! The keeper is written over [`KeeperRing`], which the HAL's ring
 //! implements ([`HalRing`]); the port names no other chip.
@@ -41,6 +44,7 @@ extern crate std;
 use oer_chips_esp32s31_hal::radio::ieee80211::init::MacInterruptMask;
 use oer_chips_esp32s31_hal::system::owner::MacInterruptEnable;
 use oer_chips_family_drivers_receive_list::{Anomaly, RebindBlocked};
+use oer_chips_family_platform_port::LevelRun;
 use oer_portable_hand_over::{
     AffineSpscReceiver, AffineSpscSender, Answerer, Asker, LatchRaise, LatchSet, LatchTake,
 };
@@ -48,7 +52,7 @@ use oer_portable_receive_keeper::{Down, Ends, Place, Served, Stop};
 
 mod port;
 mod ring;
-pub use port::{AtRest, KeeperLine, KeeperParts, Receive, Running, Stopped};
+pub use port::{AtRest, KeeperParts, Receive, Running, Stopped};
 pub use ring::{HalRing, RingWords};
 
 #[cfg(test)]
@@ -143,13 +147,6 @@ pub trait KeeperRing<const W: usize> {
         &mut self,
         ends: &mut Ends<'static, 'static, Self::Buffer, L, LONGEST, DOWN, SPARES, PLACES>,
     ) -> Service<Self::Control>;
-}
-
-/// The keeper's raise of the port's task, below it: a pend of the port's
-/// line from the keeper's task.
-pub trait RaisePort {
-    /// Pend the port's task.
-    fn raise(&self);
 }
 
 /// What the keeper counted over its run: its diagnostic record, returned
@@ -276,7 +273,7 @@ pub struct KeeperEnd<
 /// for its stop. No timer and no wait but the next entry.
 pub async fn keep<
     R: KeeperRing<W>,
-    U: RaisePort,
+    U: LevelRun,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
@@ -312,7 +309,7 @@ where
             raise.raise();
             // Nothing more is served: the questions answered until the stop.
             loop {
-                oer_portable_memory::next_entry().await;
+                raise.next_entry().await;
                 if orders.take().stops() {
                     break;
                 }
@@ -321,7 +318,7 @@ where
             }
             break KeeperOutcome::AfterAnomaly(anomaly);
         }
-        oer_portable_memory::next_entry().await;
+        raise.next_entry().await;
     };
     let edge = ring.stop(enabled);
     KeeperEnd {
@@ -339,7 +336,7 @@ where
 
 /// The port's question of the ring's state, when one is out: answered, and
 /// the port raised for it.
-fn answer<R: KeeperRing<W>, U: RaisePort, const W: usize>(
+fn answer<R: KeeperRing<W>, U: LevelRun, const W: usize>(
     ring: &mut R,
     raise: &U,
     question: &mut Answerer<W>,
@@ -355,7 +352,7 @@ fn answer<R: KeeperRing<W>, U: RaisePort, const W: usize>(
 #[oer_portable_hot::hot(1)]
 fn entry<
     R: KeeperRing<W>,
-    U: RaisePort,
+    U: LevelRun,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,

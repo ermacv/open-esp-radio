@@ -1,10 +1,10 @@
 //! The port's receive side over its keeper: the port's own state, its start
 //! and stop, and its question of the ring's state, over the keeper's line
-//! as the port uses it ([`KeeperLine`]).
-
-use core::future::Future;
+//! as the platform's contract gives it
+//! ([`LevelTaskLine`](oer_chips_family_platform_port::LevelTaskLine)).
 
 use oer_chips_esp32s31_hal::radio::ieee80211::init::MacInterruptMask;
+use oer_chips_family_platform_port::{LevelTaskLine, LevelWait};
 use oer_portable_hand_over::{Answerer, Ask, LatchRaise, LatchTake};
 use oer_portable_receive_keeper::Ends;
 
@@ -12,32 +12,6 @@ use crate::{
     BankEnable, Indication, KeeperEnd, KeeperOutcome, KeeperRecord, KeeperRing, KeeperStart,
     Masked, Orders, PortEnds, Unmasked,
 };
-
-/// The keeper's line as the port uses it: a start with the proof of its
-/// rest, a pend, its end awaited, and its retirement, which gives the proof
-/// of rest again. The composition implements it over its level task's line
-/// and pend; the hart's proof is its own.
-pub trait KeeperLine {
-    /// The proof that the port runs where the line's operations may.
-    type Hart;
-    /// The proof of the keeper's rest.
-    type Resting;
-    /// The proof of the keeper's end.
-    type Ended;
-    /// What the keeper is started with.
-    type Start;
-    /// What its end gives back.
-    type Output;
-
-    /// Start the keeper with `start`: the line enabled and pended.
-    fn start(&mut self, resting: Self::Resting, start: Self::Start, hart: &Self::Hart);
-    /// Pend the keeper's line.
-    fn pend(&self, hart: &Self::Hart);
-    /// The keeper's end: its output, once its future returned.
-    fn ended(&mut self) -> impl Future<Output = (Self::Ended, Self::Output)>;
-    /// Retire the ended keeper: its line disabled; the proof of its rest.
-    fn retire(&mut self, ended: Self::Ended, hart: &Self::Hart) -> Self::Resting;
-}
 
 /// What the keeper's start takes beside the ring, while it is at rest.
 pub struct KeeperParts<
@@ -66,7 +40,7 @@ pub struct KeeperParts<
 /// the ring, and the port's permit to ask, which only a start hands to
 /// [`Running`].
 pub struct AtRest<
-    K: KeeperLine,
+    K: LevelTaskLine + LevelWait,
     B: 'static,
     U,
     const L: usize,
@@ -82,7 +56,7 @@ pub struct AtRest<
 }
 
 impl<
-    K: KeeperLine,
+    K: LevelTaskLine + LevelWait,
     B: 'static,
     U,
     const L: usize,
@@ -120,7 +94,7 @@ pub struct Running<'e, E: BankEnable> {
 pub struct Stopped<
     'e,
     E: BankEnable,
-    K: KeeperLine,
+    K: LevelTaskLine + LevelWait,
     R: KeeperRing<W>,
     U,
     const L: usize,
@@ -149,7 +123,7 @@ pub struct Stopped<
 /// The port's receive side: its keeper's line and its ends of the queues,
 /// the latches and the question. It stays in its owner's place.
 pub struct Receive<
-    K: KeeperLine,
+    K: LevelTaskLine + LevelWait,
     B: 'static,
     const L: usize,
     const DOWN: usize,
@@ -164,7 +138,7 @@ pub struct Receive<
 }
 
 impl<
-    K: KeeperLine,
+    K: LevelTaskLine + LevelWait,
     B: 'static,
     const L: usize,
     const DOWN: usize,
@@ -196,7 +170,7 @@ impl<
         hart: &K::Hart,
     ) -> Running<'e, E>
     where
-        K: KeeperLine<Start = KeeperStart<R, U, L, LONGEST, DOWN, SPARES, PLACES, W>>,
+        K: LevelTaskLine<Start = KeeperStart<R, U, L, LONGEST, DOWN, SPARES, PLACES, W>>,
     {
         let AtRest {
             resting,
@@ -238,7 +212,7 @@ impl<
         hart: &K::Hart,
     ) -> Stopped<'e, E, K, R, U, L, LONGEST, DOWN, SPARES, PLACES, W>
     where
-        K: KeeperLine<
+        K: LevelTaskLine<
                 Start = KeeperStart<R, U, L, LONGEST, DOWN, SPARES, PLACES, W>,
                 Output = KeeperEnd<R, U, L, LONGEST, DOWN, SPARES, PLACES, W>,
             >,
@@ -298,7 +272,7 @@ impl<
                 Err(out) => asked = out,
             }
             // The keeper's answer raises this task.
-            oer_portable_memory::next_entry().await;
+            self.line.next_entry().await;
         }
     }
 }

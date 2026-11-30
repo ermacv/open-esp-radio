@@ -1446,6 +1446,7 @@ version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-hal",
  "oer-chips-family-drivers-receive-list",
+ "oer-chips-family-platform-port",
  "oer-portable-hand-over",
  "oer-portable-hot",
  "oer-portable-memory",
