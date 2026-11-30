@@ -18,6 +18,12 @@
 )]
 #![no_std]
 #![cfg_attr(test, feature(type_alias_impl_trait))]
+// A report, never a gate: every move above 256 bytes is a warning
+// (`large_assignments`), and every future above `future-size-threshold`
+// (`clippy::large_futures`).
+#![feature(large_assignments)]
+#![move_size_limit = "256"]
+#![warn(large_assignments, clippy::large_futures)]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![cfg_attr(
     test,
@@ -91,8 +97,6 @@ pub use oer_portable_trace as __trace;
 
 #[cfg(feature = "chip")]
 mod binding;
-#[cfg(any(feature = "chip", test))]
-mod static_ref;
 #[cfg(feature = "chip")]
 mod chip;
 #[cfg(any(feature = "chip", test))]
@@ -107,6 +111,8 @@ mod doorbell;
 mod executor;
 #[cfg(any(feature = "chip", test))]
 mod fault;
+#[cfg(any(feature = "chip", test))]
+mod static_ref;
 #[cfg(any(feature = "chip", test))]
 pub use fault::{Failure, Fault};
 #[cfg(feature = "chip")]
@@ -140,6 +146,7 @@ pub use level::{
 #[doc(hidden)]
 pub mod __level {
     pub use oer_chips_family_platform_interrupt_table::{Here, TaskHost};
+    pub use oer_portable_riscv::OnHart;
 }
 #[cfg(feature = "chip")]
 mod time_driver;

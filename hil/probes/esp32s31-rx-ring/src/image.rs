@@ -279,13 +279,15 @@ oer_chips_family_platform_runtime::entry!(
     exception = crate::diagnostic::exception
 );
 fn main(
-    handoff: oer_chips_family_platform_runtime::Handoff<
+    mut handoff: oer_chips_family_platform_runtime::Handoff<
         oer_chips_esp32s31_hal::system::platform::Port,
     >,
 ) -> ! {
     let Some(root) = Root::take() else {
         fail(name!("root"; 32));
     };
+    // The boot hart's proof, from the identity its hand-off minted.
+    let on_hart = handoff.pre_admission().hart().on_hart();
     let (
         (
             reset_cause,
@@ -475,9 +477,6 @@ fn main(
         fail(name!("radio-handover"; 32));
     };
     let (commands, work) = handover.split();
-    let Ok(on_hart) = oer_portable_riscv::OnHart::<0>::check() else {
-        fail(name!("hart"; 32));
-    };
     // The ring's parts, claimed once: they ride in the start and come back
     // with the task's end.
     let keeper = (
@@ -1318,7 +1317,7 @@ type SessionRun = impl core::future::Future<Output = RadioStart>;
 /// as the host asks for it, under its timer's driver, its polls counted.
 /// Ended at rest by a restart, it gives its start back whole.
 #[define_opaque(SessionRun)]
-fn session_future(start: RadioStart) -> SessionRun {
+fn session_future(start: RadioStart, hart: oer_portable_riscv::OnHart<0>) -> SessionRun {
     async move {
         let RadioStart {
             parts,
@@ -1334,7 +1333,7 @@ fn session_future(start: RadioStart) -> SessionRun {
             let mut driven = core::pin::pin!(oer_chips_family_platform_executor::level::drive(
                 &timer,
                 &mut alarm,
-                worker(parts, ring, work, reset, &timer),
+                worker(parts, ring, work, reset, &timer, hart),
             ));
             core::future::poll_fn(|cx| {
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -1702,6 +1701,7 @@ async fn worker(
     mut inbox: RadioWork,
     reset: u32,
     waits: &TaskTimer,
+    hart: oer_portable_riscv::OnHart<0>,
 ) -> Result<Returned, Ended> {
     let identity = parts.identity;
     let cycles = parts.cycles;
@@ -1717,11 +1717,8 @@ async fn worker(
     } = place(parts, &mut radio_memory);
     let mut resting = Resting::of(rest, ring);
     let mut taken_down = None;
-    // The radio level's task is hart 0's by its table: the proof its port's
-    // start and stop take.
-    let Ok(hart) = oer_portable_riscv::OnHart::<0>::check() else {
-        fail(name!("radio-hart"; 32));
-    };
+    // The radio level's task's hart, handed down by its entry: the proof
+    // its port's start and stop take.
     loop {
         let life = registered(
             Session {

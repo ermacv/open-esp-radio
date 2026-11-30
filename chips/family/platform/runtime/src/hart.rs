@@ -27,16 +27,17 @@ impl<const H: u8> Hart<H> {
     }
 
     /// The proof that the code runs on hart `H`, for the tasks the hart
-    /// starts: taken once, as the hart starts, by reading `mhartid`
-    /// ([`OnHart::check`](oer_portable_riscv::OnHart::check)).
-    ///
-    /// # Errors
-    ///
-    /// [`OtherHart`](oer_portable_riscv::OtherHart) with the identity read,
-    /// when the code runs on another hart: the caller's typed boot failure.
-    #[cfg(target_arch = "riscv32")]
-    pub fn on_hart(&self) -> Result<oer_portable_riscv::OnHart<H>, oer_portable_riscv::OtherHart> {
-        oer_portable_riscv::OnHart::check()
+    /// starts: the identity the hand-off minted is the proof.
+    #[allow(
+        unsafe_code,
+        reason = "the hand-off's identity of the hart is the promise `assume` asks"
+    )]
+    pub fn on_hart(&self) -> oer_portable_riscv::OnHart<H> {
+        // SAFETY: a `Hart<H>` is made only by the runtime's hand-off on hart
+        // `H` (the boot entry's `PreAdmission`, a secondary hart's
+        // `SecondaryHandoff`), and it is neither `Send` nor `Sync`, so the
+        // code that borrows it runs on hart `H`.
+        unsafe { oer_portable_riscv::OnHart::assume() }
     }
 }
 

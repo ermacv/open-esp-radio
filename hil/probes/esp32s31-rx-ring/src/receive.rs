@@ -52,7 +52,7 @@ oer_chips_family_platform_executor::level_task! {
 
 /// The keeper's future: the port crate's keeper over the HAL's ring.
 #[define_opaque(KeeperRun)]
-fn keeper_future(start: KeeperStart) -> KeeperRun {
+fn keeper_future(start: KeeperStart, _hart: OnHart<0>) -> KeeperRun {
     port::keep(start)
 }
 
