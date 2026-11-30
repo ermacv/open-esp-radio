@@ -35,10 +35,10 @@ The cases, their thresholds and the verdict are
 | `snapshot-cold` | before the bring-up: the reset cause, as the adoption read it, the radio domain's power, clock and reset words (`RadioDomain::observe_power`: PMU, HP_SYS_CLKRST, and MODEM_SYSCON and MODEM_LPCON when the modem register bus reads open, unreadable otherwise), the console's words as the HAL's `UsbPads::received` reads them (`USB_DEVICE.CONF0`, `HP_SYS_CLKRST.USB_DEVICE_CTRL0`, `CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`), and hart 0's debugger bit as the executor's idle reads it |
 | `bring-up` | the PHY's registration, coexistence, power, the clocks, the PHY client, the tracking due, the MAC's cold start on the ring, the channel; then it reads its snapshot after the bring-up |
 | `snapshot-up` | the cold snapshot's words read again after the bring-up, the temperature code, the RF PLL's frequency block and the PHY's calibration results |
-| `receive-counters` | the MAC's receive counters, the walker's standing and every descriptor's control word, raw and as its fields read (armed, done with its `LENGTH`, other); no ring's state after a failed turn's stop |
+| `receive-counters` | the MAC's receive counters, the walker's standing and every descriptor's control word, raw and as its fields read (armed, done with its `LENGTH`, other), the ring's state asked of the keeper and its one answer awaited; no ring's state after a failed turn's stop |
 | `expect` | the sender's address: a unit is the sender's when it is to the station from that address, never learned from a first frame |
-| `window` | serves the ring for the given time: through the keeper: every single rebound for a spare (left until one is back), every chain joined into a long place, each checked; with chains recorded, each chain's descriptors and continuation words by position; and the MAC handler's: each round what its latch holds taken and counted by cause, the first fatal word it kept, and at the end its entries and its longest run in cycles, since the last window's end |
-| `stall` | leaves the ring unserved for the given time, then reads where the walker stands |
+| `window` | takes the keeper's units for the given time: every single rebound for a spare and every chain joined into a long place, each checked as it comes down, its buffer or place sent back up and the keeper pended; with chains recorded, each case's chains and those whose bytes or length were not the case's; each round the keeper's indication counted; and the MAC handler's: each round what its latch holds taken and counted by cause, the first fatal word it kept, and at the end its entries and its longest run in cycles, since the last window's end. The spares are those up the keeper's queue at its end |
+| `stall` | withholds the spares from the keeper for the given time (no window takes its units or gives its spares back), so that the ring fills, then asks the keeper where the walker stands |
 | `hand-over` | nothing: the radio's owner reads the hart's cycle counter before it hands the command and after it has the answer, the radio level's task when it took the command and when it answers; the answer carries the three spans, `down`, `held` and `up` |
 | `turn` | a window, the stop (the walker's edge, the stop request and its hold, the reset after a stop, the release), the cold start, a window |
 | `take-down` | the ring's stop, Wi-Fi's clocks released, coexistence left and Wi-Fi powered down, then the PHY's guard ended as the request's kind asks: let go with RF open; closed, then let go; or let go, then a registration let go after a given number of polls. The answer is the domain's record of the last take-down (the close's analog control and the Bluetooth restore, each made, missed or not needed), the drop's cycles, the polls and whether the operation ended by itself; afterwards the power words read then are given (the modem's words read with the bus clock the probe opens for that reading alone and closes again, by its own claim of `HP_SYS_CLKRST.MODEM_CTRL0`, since the last release leaves it off) (`power-words`, `taken-down`) and the next `bring-up` registers the PHY again in the same boot |
@@ -54,16 +54,24 @@ turn that failed after its own stop has left the radio stopped, and the
 stop is then refused as `Down`. A bring-up that fails leaves only the cold
 snapshot.
 
+The ring is served by the receive port's keeper
+(`oer-chips-esp32s31-radio-ieee80211-port`), the level task of line 20,
+P3, between the MAC handler and the radio task: the port's start enables
+the walker and the MAC's receive, starts the keeper with the ring and
+publishes the station mask; its stop masks the bank, orders the keeper to
+stop and awaits its end, which gives the ring, the walker's edge and the
+keeper's record (answered with the stop and the take-down). The spares
+and the two long places stay up the keeper's queues across its runs.
+
 The MAC bank's events (its raw, status and clear words) are bound to their
 handler on line 19, P4, beside TIMG0 T0's; its enable word is the radio
-task's, which publishes the station mask at a ring's start and masks the
-bank first in its stop, with the bound handler as the authority of its
-enables. The handler samples RAW and STATUS, raises what they hold in a
+task's, held as the port's guard, with the bound handler as the authority
+of its enables. The handler samples RAW and STATUS, raises what they hold in a
 latch, and acknowledges the sample; a fatal assertion's RAW word is kept
 (the first until the window takes it) and the RAW sample acknowledged after
 it. Whether an acknowledged fatal cause rises again at once is not
-established. The handler raises no task: the window takes the latch each
-round. The power bank stays masked and is bound to no line.
+established. The handler pends the keeper for a receive; the window
+takes the latch each round. The power bank stays masked and is bound to no line.
 
 The radio work is the radio level's one task (a level task on line 17, P2,
 its timer TIMG0 T0 on line 18, P4), private to the radio's owner, which runs on the application

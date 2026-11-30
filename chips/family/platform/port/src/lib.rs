@@ -38,6 +38,10 @@
 //!   ([`SoftwareLine`]), the counter owner (the binding requires its family
 //!   driver's latch atoms), the comparators ([`Comparators`]) and their alarm
 //!   parts ([`AlarmPart`]);
+//! - [`LevelTaskLine`], [`LevelWait`] and [`LevelRun`]: what a driver that
+//!   owns a level task needs of its line, and what the task's future needs
+//!   of its level (the raise of the task below, the wait for its next
+//!   entry);
 //! - [`SecondaryStart`]: the release of a secondary hart into the staged
 //!   runtime's generated entry ([`SecondaryEntry`]), consuming the root's
 //!   one-shot launch permit, the retirement of its ROM boot word and the
@@ -45,6 +49,9 @@
 //!   its controller.
 
 use oer_portable_mmio::InterruptSource;
+
+mod level;
+pub use level::{LevelRun, LevelTaskLine, LevelWait};
 
 pub use oer_chips_family_platform_layout::handoff::SecondaryEntry;
 

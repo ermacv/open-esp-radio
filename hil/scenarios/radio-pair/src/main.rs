@@ -168,8 +168,7 @@ const R1_UNITS: u32 = 1_000;
 const R2_CHAINS: u32 = 200;
 const R3_UNITS: u32 = 100;
 const R4_UNITS: u32 = 50;
-/// The receiver's spares and buffers (`esp32s31-rx-ring`).
-const SPARES: u8 = 16;
+/// The receiver's buffers (`esp32s31-rx-ring`): its ring's and its spares.
 const BUFFERS: u8 = 32;
 /// Case C's long cases: 700 and 1 500 octets (`case_c::Case::tag`).
 const LONG_TAGS: [u32; 2] = [5, 6];
@@ -489,11 +488,18 @@ fn within(millis: u32) -> Duration {
     Duration::from_millis(u64::from(millis)).saturating_add(STEP)
 }
 
-/// A window's ring anomalies of every kind.
+/// Whether the receive keeper the stop ended saw no anomaly.
+pub(crate) fn kept(keeper: &service::KeeperRecord) -> Result<(), String> {
+    match keeper.anomaly {
+        None => Ok(()),
+        Some(anomaly) => Err(format!("the keeper's anomaly {anomaly:?}: {keeper:?}")),
+    }
+}
+
+/// A window's ring anomalies: the rounds that took the keeper's
+/// indication.
 const fn anomalies(counts: &service::Counts) -> u32 {
-    counts
-        .length_anomalies
-        .saturating_add(counts.doorbell_anomalies)
+    counts.indications
 }
 
 /// Whether the MAC handler ran over a window that gave frames: entered, its
@@ -540,9 +546,11 @@ fn turns(
                 after,
                 handles,
                 rf,
+                keeper,
                 ..
             } => {
-                after.sender >= R4_UNITS
+                kept(keeper).is_ok()
+                    && after.sender >= R4_UNITS
                     && before.sender > 0
                     && *handles == BUFFERS
                     && after.mismatched == 0
@@ -613,8 +621,7 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 && counts.sender >= R1_UNITS
                 && counts.mismatched == 0
                 && counts.lengths == 0
-                && anomalies == 0
-                && *spares == SPARES)
+                && anomalies == 0)
             {
                 failed.push(format!("R1: {counts:?}, {spares} spares"));
             }
@@ -803,8 +810,12 @@ impl Timeline {
 fn stop(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for role in [RECEIVER, SENDER] {
         match cx.device(role)?.call(Stop, STEP)? {
-            Stopped::Stopped { micros } => {
+            Stopped::Stopped { micros, keeper } => {
                 keep(cx, role, "stop-micros", &micros);
+                if let Some(keeper) = keeper {
+                    keep(cx, role, "stop-keeper", &keeper);
+                    kept(&keeper).map_err(|reason| Failure::Fail(format!("{role}: {reason}")))?;
+                }
             }
             other => return Err(Failure::Fail(format!("{role}: stop: {other:?}"))),
         }
@@ -815,6 +826,16 @@ fn stop(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_keeper_s_anomaly_fails_its_stop() {
+        assert_eq!(kept(&service::KeeperRecord::default()), Ok(()));
+        let anomaly = service::KeeperRecord {
+            anomaly: Some(service::AnomalySeen::DoorbellPending),
+            ..service::KeeperRecord::default()
+        };
+        assert!(kept(&anomaly).is_err());
+    }
 
     #[test]
     fn the_handler_ran_only_with_entries_a_receive_and_no_fatal_assertion() {

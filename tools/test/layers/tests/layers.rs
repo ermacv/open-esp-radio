@@ -871,6 +871,7 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/family/drivers/system-timer", Role::HardwareDriver),
     ("chips/family/drivers/pmu", Role::HardwareDriver),
     ("chips/esp32s31/radio/phy", Role::HardwareDriver),
+    ("chips/esp32s31/radio/ieee80211/port", Role::ChipAdapter),
     ("chips/esp32s31/drivers/aes", Role::HardwareDriver),
     // docs/repository-layout.md: "Wi-Fi upper-MAC and the family policy
     // select each attempt's rate and protection" places this family policy

@@ -97,6 +97,17 @@ the output.
 - A hand-over's end the task waits on is notified by its `Pend`
   (`LevelNotify`), which stores no waker; the task's timer's handler holds
   its own `Pend` in its part (`WithPend`) and raises it with its witness.
+- The platform's level-task contract (`oer-chips-family-platform-port`'s
+  `LevelTaskLine`, `LevelWait`, `LevelRun`) is implemented here, once:
+  `LevelLine` is the line an owner holds (with `LevelLine::pend`, the
+  owner's pend of it),
+  `OwnLevel` is a level task's own level, its wait for its own next entry
+  (`NextEntry`: pending at its first poll, ready at the next, registering
+  nothing), and `LevelRaise`, built with it, is a running task's raise of
+  the task below. The wait is the waiting task's own, never the line's of
+  another task; `OwnLevel` is the value that carries the task's hart once
+  its entry hands the proof down. A driver names the contract, never these
+  types, and no image writes an adapter.
 - A level's task, its owner and its raisers are on hart 0; the module's doc
   says what a level's task on hart 1 needs.
 

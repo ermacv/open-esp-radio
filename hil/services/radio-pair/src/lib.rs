@@ -34,8 +34,6 @@ pub const RING_DESCRIPTORS: usize = 16;
 pub const CASES: usize = 6;
 /// A case's ends by the frame before it: each case or none.
 pub const BEFORE: usize = CASES + 1;
-/// The most distinct continuation words a chain window reports a position.
-pub const WORDS: usize = 8;
 
 oer_protocols_hil_protocol::messages! {
     endpoint SnapshotCold = "radio-pair/snapshot-cold" => SnapshotPage;
@@ -600,7 +598,12 @@ pub struct Stop;
 /// The answer to [`Stop`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Stopped {
-    Stopped { micros: u32 },
+    /// Stopped: its microseconds, and the receive keeper's record where a
+    /// keeper served the ring.
+    Stopped {
+        micros: u32,
+        keeper: Option<KeeperRecord>,
+    },
     Failed(Failure),
     Refused(Refusal),
 }
@@ -813,8 +816,6 @@ pub enum Windowed {
         counts: Counts,
         spares: u8,
         chains: heapless::Vec<ChainCase, CASES>,
-        words: heapless::Vec<WordSeen, WORDS>,
-        words_overflow: u32,
     },
     Failed(Failure),
     Refused(Refusal),
@@ -829,8 +830,10 @@ pub struct Counts {
     pub mismatched: u32,
     pub lengths: u32,
     pub foreign: u32,
-    pub length_anomalies: u32,
-    pub doorbell_anomalies: u32,
+    /// The rounds that took the keeper's indication: its walk saw what the
+    /// hardware must not do. The kind and the word are the keeper's record,
+    /// given with the stop's answer.
+    pub indications: u32,
     /// The sender's `single` frames: from the sender to the station, each
     /// body byte its offset's (`Single`).
     pub patterns: u32,
@@ -869,28 +872,44 @@ pub struct Interrupts {
     pub fatal_word: Option<u32>,
 }
 
-/// One case's chains in a window.
+/// One case's chains in a window: those joined, and those whose bytes or
+/// length were not the case's.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ChainCase {
     pub tag: u32,
     pub chains: u32,
-    pub least: u32,
-    pub most: u32,
-    pub expected: u32,
     pub mismatched: u32,
 }
 
-/// A continuation's control word at a position (0 first, 1 middle), and
-/// how many times it was seen.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct WordSeen {
-    pub position: u8,
-    pub word: u32,
-    pub seen: u32,
+/// What the receive ring's keeper observed over its run, given with the
+/// answer of the stop that ended it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct KeeperRecord {
+    pub entries: u32,
+    pub rebound: u32,
+    pub joined: u32,
+    /// Chains longer than a place, discarded.
+    pub longer: u32,
+    pub no_spare: u32,
+    pub no_place: u32,
+    pub down_full: u32,
+    pub blocked: u32,
+    /// The first anomaly, after which nothing more was served.
+    pub anomaly: Option<AnomalySeen>,
 }
 
-/// Leave the ring unserved for `millis`, then read where its walker
-/// stands.
+/// The walk's anomaly the keeper kept.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum AnomalySeen {
+    /// A completed descriptor's `LENGTH` the walker must not write: its
+    /// control word, when the walk read one.
+    Length { word: Option<u32> },
+    /// The doorbell still pending past its settle.
+    DoorbellPending,
+}
+
+/// Withhold the spares from the ring's keeper for `millis`, so that the
+/// ring fills and stands, then read where its walker stands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Stall {
     pub millis: u32,
@@ -961,6 +980,8 @@ pub enum Turned {
         after: Counts,
         handles: u8,
         stop_micros: u32,
+        /// The record of the keeper the turn's stop ended.
+        keeper: KeeperRecord,
         rf: TurnedRf,
         start_micros: u32,
     },
@@ -1001,6 +1022,8 @@ pub enum TakenDown {
         polls: u32,
         /// Whether the let-go future ended by itself before its moment.
         finished: bool,
+        /// The record of the keeper the take-down's stop ended.
+        keeper: KeeperRecord,
     },
     Failed(Failure),
     Refused(Refusal),

@@ -1,10 +1,20 @@
 //! `first-frame` (`tasks/358`, `tasks/361`): one frame of `L` octets from
-//! the sender before the receiver's ring has served anything, on a fresh
-//! boot of the receiver. The ring's first descriptor is the walker's BASE
-//! (`HW_RX_BASE_HEAD_20261122`): the frame is the ring's first unit, a single
-//! in d0 or a chain from d0, and the first service gives it whole. The case
-//! is the regression case of `tasks/358`'s defect, where a first frame of
-//! 193 to 252 octets left a unit below the floor.
+//! the sender to a fresh boot of the receiver, its ring quiet. The ring's
+//! first descriptor is the walker's BASE (`HW_RX_BASE_HEAD_20261122`): the
+//! frame is the ring's first unit, a single in d0 or a chain from d0, and
+//! the first service, the receive keeper's, gives it whole. The case is the
+//! regression case of `tasks/358`'s defect, where a first frame of 193 to
+//! 252 octets left a unit below the floor.
+//!
+//! The keeper serves the frame when it arrives, so its descriptors are
+//! armed again before the case can read them: the case reads what the
+//! walker and the keeper say. After the frame the walker's LAST is the
+//! terminal's index and every seat is armed; the window holds one unit of
+//! the sender's pattern with its `written` bytes; at the stop the keeper's
+//! record has exactly one unit sent down (a single for a frame in d0, a
+//! chain otherwise), no anomaly. The terminal's raw `LENGTH` is no longer
+//! observed: the order computes the unit's length from it, so a wrong one
+//! shows in `written`.
 
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, Counters, Expect, Expecting, ReceiveCounters, Record,
@@ -43,31 +53,20 @@ const fn word_rounded(value: u16) -> u16 {
     units(value, 4).saturating_mul(4)
 }
 
-/// The descriptors one frame of `length` octets takes from d0 on.
-fn reach(length: u16) -> usize {
-    usize::from(units(length.saturating_sub(FIRST), BUFFER)).saturating_add(1)
-}
-
-/// Nothing heard: every descriptor armed.
+/// Every descriptor armed: nothing heard, or all served again.
 fn quiet(seats: &[Seat]) -> bool {
     !seats.is_empty() && seats.iter().all(|seat| *seat == Seat::Armed)
 }
 
-/// One frame of `length` and no more: something done, and every descriptor
-/// that is not armed among those that frame takes from d0.
-fn one_frame(seats: &[Seat], length: u16) -> bool {
-    let reach = reach(length);
-    let mut changed = seats
-        .iter()
-        .enumerate()
-        .filter(|(_, seat)| **seat != Seat::Armed)
-        .peekable();
-    changed.peek().is_some() && changed.all(|(index, _)| index < reach)
+/// The units the keeper sent down over its run, by its record.
+fn units_down(keeper: &service::KeeperRecord) -> u32 {
+    keeper.rebound.saturating_add(keeper.joined)
 }
 
 /// What a frame of `length` leaves from d0 on: its terminal descriptor and
-/// its `LENGTH` (every other descriptor armed, a chain's first ones read as
-/// continuations), and the bytes its unit holds after the header.
+/// its `LENGTH` (a chain's first ones are continuations), and the bytes its
+/// unit holds after the header. The case reads the terminal's index; the
+/// `LENGTH` is the order's to turn into `written`.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub(crate) struct Expected {
     pub(crate) terminal: (usize, u16),
@@ -89,35 +88,43 @@ pub(crate) fn expected(length: u16) -> Expected {
     }
 }
 
-/// The descriptors a boot left done, by index and `LENGTH`.
-fn done(seats: &[Seat]) -> Vec<(usize, u16)> {
-    seats
-        .iter()
-        .enumerate()
-        .filter_map(|(index, seat)| match seat {
-            Seat::Done { length } => Some((index, *length)),
-            Seat::Armed | Seat::Other => None,
-        })
-        .collect()
-}
-
-/// Whether a boot is the fixed ring's: the frame's one terminal descriptor
-/// where its length puts it, no anomaly, and the window's one unit of the
-/// sender's pattern of its length.
-fn fixed(seats: &[Seat], counts: &service::Counts, length: u16) -> Result<(), String> {
+/// Whether a boot is the fixed ring's: the walker's LAST at the frame's
+/// terminal and every seat armed again, no indication, the window's one
+/// unit of the sender's pattern of its length, and the keeper's one unit
+/// down of the frame's kind with no anomaly.
+fn fixed(
+    ring: &service::RingState,
+    counts: &service::Counts,
+    keeper: &service::KeeperRecord,
+    length: u16,
+) -> Result<(), String> {
     let expected = expected(length);
-    let done = done(seats);
-    if done != [expected.terminal] {
+    let terminal = u8::try_from(expected.terminal.0).ok();
+    if ring.standing.last != terminal {
         return Err(format!(
-            "{length}: done {done:?}, not {:?}",
-            expected.terminal
+            "{length}: the walker's last {:?}, not {terminal:?}",
+            ring.standing.last
         ));
     }
-    if counts.length_anomalies != 0 {
+    if !quiet(&ring.seats) {
+        return Err(format!("{length}: seats not armed again: {:?}", ring.seats));
+    }
+    if let Some(anomaly) = &keeper.anomaly {
+        return Err(format!("{length}: the keeper's anomaly {anomaly:?}"));
+    }
+    let kind = if expected.terminal.0 == 0 {
+        (1, 0)
+    } else {
+        (0, 1)
+    };
+    if (keeper.rebound, keeper.joined) != kind {
         return Err(format!(
-            "{length}: {} length anomalies",
-            counts.length_anomalies
+            "{length}: the keeper sent {} singles and {} chains, not {} and {}",
+            keeper.rebound, keeper.joined, kind.0, kind.1
         ));
+    }
+    if counts.indications != 0 {
+        return Err(format!("{length}: {} indications", counts.indications));
     }
     if (counts.patterns, counts.pattern_written) != (1, expected.written) {
         return Err(format!(
@@ -130,8 +137,8 @@ fn fixed(seats: &[Seat], counts: &service::Counts, length: u16) -> Result<(), St
 
 /// How one boot ended.
 enum Boot {
-    /// Exactly one frame of the length, the sender's end known: its record
-    /// and whether it is the fixed ring's.
+    /// The keeper sent exactly one unit down, the sender's end known: its
+    /// record and whether it is the fixed ring's.
     Complete(serde_json::Value, Result<(), String>),
     /// Something else reached the ring, or the sender's end is unknown.
     Incomplete(String),
@@ -205,22 +212,28 @@ fn boot(cx: &mut Cx<'_>, length: u16, sender: [u8; 6]) -> Result<Boot, Failure> 
         },
         within(WINDOW_MS),
     )?;
-    stop_receiver(cx)?;
+    let keeper = match cx.device(RECEIVER)?.call(Stop, STEP)? {
+        service::Stopped::Stopped {
+            keeper: Some(keeper),
+            ..
+        } => keeper,
+        other => return Err(Failure::Fail(format!("receiver: stop: {other:?}"))),
+    };
     let status = match ended {
         SentOne::Ended { status } => status,
         other => return Ok(Boot::Incomplete(format!("sender: single: {other:?}"))),
     };
-    let after_ring = ring(&after)?;
-    if !one_frame(&after_ring.seats, length) {
+    if units_down(&keeper) != 1 {
         return Ok(Boot::Incomplete(format!(
-            "not one frame of {length} in the ring: {:?}",
-            after_ring.seats
+            "the keeper sent {} units down for one frame of {length}: {keeper:?}",
+            units_down(&keeper)
         )));
     }
+    let after_ring = ring(&after)?;
     let Windowed::Counted { counts, .. } = &windowed else {
         return Err(Failure::Fail(format!("receiver: window: {windowed:?}")));
     };
-    let verdict = fixed(&after_ring.seats, counts, length);
+    let verdict = fixed(after_ring, counts, &keeper, length);
     Ok(Boot::Complete(
         serde_json::json!({
             "length": length,
@@ -229,6 +242,7 @@ fn boot(cx: &mut Cx<'_>, length: u16, sender: [u8; 6]) -> Result<Boot, Failure> 
             "controls": after_ring.controls,
             "seats": after_ring.seats,
             "window": counts,
+            "keeper": keeper,
             "expected": expected(length),
             "fixed": verdict.as_ref().err(),
         }),
@@ -320,45 +334,102 @@ mod tests {
         assert_eq!(expected(700).written, 700);
     }
 
+    fn ring_after(last: Option<u8>) -> service::RingState {
+        service::RingState {
+            standing: service::Standing {
+                last,
+                ..service::Standing::default()
+            },
+            controls: Default::default(),
+            seats: [Seat::Armed; 16].into_iter().collect(),
+        }
+    }
+
+    fn sent(rebound: u32, joined: u32) -> service::KeeperRecord {
+        service::KeeperRecord {
+            rebound,
+            joined,
+            ..service::KeeperRecord::default()
+        }
+    }
+
     #[test]
-    fn one_frame_is_what_its_length_takes_from_d0_and_nothing_beyond() {
+    fn a_boot_is_complete_with_exactly_one_unit_down() {
         let mut seats = vec![Seat::Armed; 16];
         assert!(quiet(&seats));
-        assert!(!one_frame(&seats, 300), "nothing done is no frame");
+        assert_eq!(units_down(&sent(0, 0)), 0, "nothing heard");
+        assert_eq!(units_down(&sent(1, 0)), 1);
+        assert_eq!(units_down(&sent(0, 1)), 1);
+        assert_eq!(units_down(&sent(1, 1)), 2, "a second frame");
         seats[1] = Seat::Done { length: 108 };
-        assert!(!quiet(&seats));
-        assert!(one_frame(&seats, 300));
-        assert!(!one_frame(&seats, 100), "a frame in d0 alone reaches no d1");
-        seats[3] = Seat::Done { length: 60 };
-        assert!(!one_frame(&seats, 300), "a second frame");
+        assert!(!quiet(&seats), "a seat not armed again");
     }
 
     #[test]
     fn a_boot_is_the_fixed_ring_s_only_with_the_one_unit_of_its_length() {
-        let mut seats = vec![Seat::Armed; 16];
-        seats[1] = Seat::Done { length: 60 };
         let counts = service::Counts {
             chains: 1,
             patterns: 1,
             pattern_written: 252,
             ..service::Counts::default()
         };
-        assert_eq!(fixed(&seats, &counts, 252), Ok(()));
+        let ring = ring_after(Some(1));
+        assert_eq!(fixed(&ring, &counts, &sent(0, 1), 252), Ok(()));
         let standing = service::Counts {
-            length_anomalies: 4_740,
+            indications: 4_740,
             ..counts
         };
-        assert!(fixed(&seats, &standing, 252).is_err(), "tasks/358's defect");
+        assert!(
+            fixed(&ring, &standing, &sent(0, 1), 252).is_err(),
+            "tasks/358's defect"
+        );
         let foreign = service::Counts {
             patterns: 0,
             ..counts
         };
         assert!(
-            fixed(&seats, &foreign, 252).is_err(),
+            fixed(&ring, &foreign, &sent(0, 1), 252).is_err(),
             "not the sender's frame"
         );
-        let mut in_d0 = vec![Seat::Armed; 16];
-        in_d0[0] = Seat::Done { length: 60 };
-        assert!(fixed(&in_d0, &counts, 252).is_err(), "the old ring's d0");
+        let short = service::Counts {
+            pattern_written: 192,
+            ..counts
+        };
+        assert!(
+            fixed(&ring, &short, &sent(0, 1), 252).is_err(),
+            "a unit of the wrong length: the terminal's LENGTH read wrong"
+        );
+        assert!(
+            fixed(&ring_after(Some(0)), &counts, &sent(0, 1), 252).is_err(),
+            "the old ring's d0"
+        );
+        assert!(
+            fixed(&ring, &counts, &sent(1, 0), 252).is_err(),
+            "a chain sent down as a single"
+        );
+        let mut seated = ring_after(Some(1));
+        seated.seats[1] = Seat::Done { length: 60 };
+        assert!(
+            fixed(&seated, &counts, &sent(0, 1), 252).is_err(),
+            "a seat not armed again"
+        );
+        let anomalous = service::KeeperRecord {
+            anomaly: Some(service::AnomalySeen::Length { word: Some(1) }),
+            ..sent(0, 1)
+        };
+        assert!(
+            fixed(&ring, &counts, &anomalous, 252).is_err(),
+            "the keeper's anomaly"
+        );
+        let single = service::Counts {
+            chains: 0,
+            pattern_written: 100,
+            ..counts
+        };
+        assert_eq!(
+            fixed(&ring_after(Some(0)), &single, &sent(1, 0), 100),
+            Ok(()),
+            "a frame in d0 is a single at d0"
+        );
     }
 }

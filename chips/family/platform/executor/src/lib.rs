@@ -130,7 +130,9 @@ extern crate std;
 #[cfg(any(feature = "chip", test))]
 pub mod level;
 #[cfg(any(feature = "chip", test))]
-pub use level::{Ended, LevelAlarm, LevelLine, LevelNotify, LevelTimer, Resting};
+pub use level::{
+    Ended, LevelAlarm, LevelLine, LevelNotify, LevelRaise, LevelTimer, OwnLevel, Resting,
+};
 
 #[cfg(any(feature = "chip", test))]
 #[doc(hidden)]

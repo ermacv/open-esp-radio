@@ -450,8 +450,9 @@ what has no such deadline lies on the application's level.
   entry's vector gives it to its handler through the witness of the call
   (`Here<'_, E>`, the build checking the entry's hart), the one `unsafe`
   promise (`OnHart::assume`). A level task's pend (`Pend`) names its two
-  raisers, a handler above it whose raise its witness proves and a task of
-  an executor below it, on its hart, checked at build, and fixes its line;
+  raisers, an entry above it (a handler whose raise its witness proves, or
+  a level task that raises from its task) and a task of an executor below
+  it, on its hart, checked at build, and fixes its line;
   a read of a pending byte (an observer's, the fatal path's) takes no
   proof.
 - A level between the handlers and the application runs one task: an entry

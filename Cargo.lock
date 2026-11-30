@@ -1441,6 +1441,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-radio-ieee80211-port"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-hal",
+ "oer-chips-family-drivers-receive-list",
+ "oer-chips-family-platform-port",
+ "oer-portable-hand-over",
+ "oer-portable-hot",
+ "oer-portable-memory",
+ "oer-portable-receive-keeper",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-radio-phy"
 version = "0.1.0"
 dependencies = [
@@ -1835,6 +1848,7 @@ dependencies = [
  "oer-chips-esp32s31-platform-board",
  "oer-chips-esp32s31-platform-layout",
  "oer-chips-esp32s31-platform-runtime",
+ "oer-chips-esp32s31-radio-ieee80211-port",
  "oer-chips-esp32s31-radio-phy",
  "oer-chips-family-drivers-receive-list",
  "oer-chips-family-drivers-usb-serial-jtag",

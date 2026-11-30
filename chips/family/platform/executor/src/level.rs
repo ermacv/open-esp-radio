@@ -60,6 +60,9 @@ use oer_portable_time::{Duration, Instant};
 
 use crate::task::{PollBoundary, Wakes};
 
+mod next_entry;
+pub use next_entry::NextEntry;
+
 pub use oer_portable_memory::LevelPlace;
 
 /// The place of level task `H`.
@@ -180,6 +183,11 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
         self.place.ended().await
     }
 
+    /// Pend the task's line from its owner, on its hart.
+    pub fn pend(&self, hart: &OnHart<0>) {
+        self.pend.pend(hart);
+    }
+
     /// Retire the ended task, taking the proof of its end: its line disabled
     /// and its pending byte cleared, then its place empty; the proof of its
     /// rest.
@@ -190,6 +198,53 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
         // holder on its hart, where the owner runs below the entry: no entry
         // runs now or until the next start enables it.
         unsafe { self.place.rest(ended) }
+    }
+}
+
+impl<H: LevelHost, K: TaskLineControl<0>> oer_chips_family_platform_port::LevelTaskLine
+    for LevelLine<H, K>
+{
+    type Hart = OnHart<0>;
+    type Resting = Resting<H>;
+    type Ended = Ended<H>;
+    type Start = H::Start;
+    type Output = H::Output;
+
+    fn start(&mut self, resting: Resting<H>, start: H::Start, hart: &OnHart<0>) {
+        LevelLine::start(self, resting, start, hart);
+    }
+
+    fn pend(&self, hart: &OnHart<0>) {
+        LevelLine::pend(self, hart);
+    }
+
+    fn ended(&mut self) -> impl Future<Output = (Ended<H>, H::Output)> {
+        LevelLine::ended(self)
+    }
+
+    fn retire(&mut self, ended: Ended<H>, hart: &OnHart<0>) -> Resting<H> {
+        LevelLine::retire(self, ended, hart)
+    }
+}
+
+/// A level task's own level, as its future holds it: the wait for its
+/// own next entry. The value a task's raise of the task below is built
+/// with, and the one that will carry the proof of the task's hart once its
+/// entry hands it down.
+pub struct OwnLevel {
+    _made: (),
+}
+
+impl OwnLevel {
+    /// The own level of the level task whose future holds it.
+    pub const fn new() -> Self {
+        Self { _made: () }
+    }
+}
+
+impl oer_chips_family_platform_port::LevelWait for OwnLevel {
+    fn next_entry(&self) -> impl Future<Output = ()> {
+        next_entry::next_entry()
     }
 }
 
@@ -277,6 +332,66 @@ where
             Ok(hart) => self.pend.from_task(&hart),
             Err(current) => B::refuse_crossed_level_wake(current),
         }
+    }
+}
+
+/// A level task's raise of the level task below it on its hart: a pend of
+/// the lower task's line through its
+/// [`Pend`](oer_chips_family_platform_interrupt_table::Pend), whose raiser
+/// above (`R`) is the raising level task, checked at build. A raise on
+/// another hart than 0 takes the crossed-wake fault.
+pub struct LevelRaise<B, T, R, X, L> {
+    own: OwnLevel,
+    pend: oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>,
+    _binding: PhantomData<fn() -> B>,
+}
+
+impl<B, T, R, X, L> LevelRaise<B, T, R, X, L>
+where
+    B: Wakes,
+    T: oer_chips_family_platform_interrupt_table::Entry,
+    R: oer_chips_family_platform_interrupt_table::Entry,
+    X: oer_chips_family_platform_interrupt_table::Entry,
+    L: oer_chips_family_platform_interrupt_table::PendLine<0>,
+{
+    /// The raise through `pend`, built with the raising task's own level.
+    pub const fn new(
+        own: OwnLevel,
+        pend: oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>,
+    ) -> Self {
+        Self {
+            own,
+            pend,
+            _binding: PhantomData,
+        }
+    }
+
+    /// Pend the lower task's line, from the raising level task's task.
+    pub fn raise(&self) {
+        match B::level_hart() {
+            Ok(hart) => self.pend.from_level(&hart),
+            Err(current) => B::refuse_crossed_level_wake(current),
+        }
+    }
+}
+
+/// The raising task's wait for its own next entry: its own level's.
+impl<B, T, R, X, L> oer_chips_family_platform_port::LevelWait for LevelRaise<B, T, R, X, L> {
+    fn next_entry(&self) -> impl Future<Output = ()> {
+        oer_chips_family_platform_port::LevelWait::next_entry(&self.own)
+    }
+}
+
+impl<B, T, R, X, L> oer_chips_family_platform_port::LevelRun for LevelRaise<B, T, R, X, L>
+where
+    B: Wakes,
+    T: oer_chips_family_platform_interrupt_table::Entry,
+    R: oer_chips_family_platform_interrupt_table::Entry,
+    X: oer_chips_family_platform_interrupt_table::Entry,
+    L: oer_chips_family_platform_interrupt_table::PendLine<0>,
+{
+    fn raise(&self) {
+        LevelRaise::raise(self);
     }
 }
 

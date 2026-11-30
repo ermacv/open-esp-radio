@@ -840,13 +840,13 @@ async fn worker(
             arena,
             ring,
         };
-        let (ring, enabled) = begin::<_, BYTES, RING, SERVED>(
-            &mut access,
-            &mut mac_irq,
-            &mut power_irq,
-            prepared,
-            place,
-            parts,
+        mac_irq.mask_all_mac_interrupts();
+        let (ring, enabled) =
+            begin::<_, BYTES, RING, SERVED>(&mut access, &mut power_irq, prepared, place, parts);
+        // No line routes the sender's MAC source: its mask is published
+        // with the router's proof that none does.
+        mac_irq.publish_mac_interrupt_mask(
+            oer_chips_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
         );
         let (frames, ordinary) = transmit::prepare(&sources)?;
         Ok((
@@ -1123,7 +1123,13 @@ async fn worker(
                         .as_micros(),
                 )
                 .unwrap_or(u32::MAX);
-                answer(id, service::Stopped::Stopped { micros });
+                answer(
+                    id,
+                    service::Stopped::Stopped {
+                        micros,
+                        keeper: None,
+                    },
+                );
                 return down(inbox).await.map(|never| match never {});
             }
         }

@@ -91,8 +91,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         mismatched: u32::MAX,
         lengths: u32::MAX,
         foreign: u32::MAX,
-        length_anomalies: u32::MAX,
-        doorbell_anomalies: u32::MAX,
+        indications: u32::MAX,
         patterns: u32::MAX,
         pattern_written: u32::MAX,
         interrupts: Interrupts {
@@ -112,28 +111,32 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
     let chain = ChainCase {
         tag: u32::MAX,
         chains: u32::MAX,
-        least: u32::MAX,
-        most: u32::MAX,
-        expected: u32::MAX,
         mismatched: u32::MAX,
-    };
-    let word = WordSeen {
-        position: u8::MAX,
-        word: u32::MAX,
-        seen: u32::MAX,
     };
     let windowed = Windowed::Counted {
         counts,
         spares: u8::MAX,
         chains: core::iter::repeat_n(chain, CASES).collect(),
-        words: core::iter::repeat_n(word, WORDS).collect(),
-        words_overflow: u32::MAX,
+    };
+    let keeper = KeeperRecord {
+        entries: u32::MAX,
+        rebound: u32::MAX,
+        joined: u32::MAX,
+        longer: u32::MAX,
+        no_spare: u32::MAX,
+        no_place: u32::MAX,
+        down_full: u32::MAX,
+        blocked: u32::MAX,
+        anomaly: Some(AnomalySeen::Length {
+            word: Some(u32::MAX),
+        }),
     };
     let turned = Turned::Turned {
         before: counts,
         after: counts,
         handles: u8::MAX,
         stop_micros: u32::MAX,
+        keeper,
         rf: TurnedRf::ClosedAndWoken {
             close_micros: u32::MAX,
             wake_micros: u32::MAX,
@@ -145,6 +148,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         after: counts,
         handles: u8::MAX,
         stop_micros: u32::MAX,
+        keeper,
         rf: TurnedRf::Tracked {
             close_micros: u32::MAX,
             wake_micros: u32::MAX,
@@ -263,6 +267,14 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
                 cycles: u32::MAX,
                 polls: u32::MAX,
                 finished: true,
+                keeper,
+            }),
+        ),
+        (
+            "stopped",
+            encoded_length(&Stopped::Stopped {
+                micros: u32::MAX,
+                keeper: Some(keeper),
             }),
         ),
         (

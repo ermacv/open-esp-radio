@@ -29,7 +29,7 @@ cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b --features 
 | `hand-over` | the receiver's `hand-over`, a command that does no work, 64 times with the radio up and the sender silent | every round answered with its spans; the least, the median and the greatest of each span (`down`, `held`, `up`, in the hart's cycles) and the adopted rate's cycles of a microsecond kept as measures |
 | `case-c` | R0, a 100 ms window that empties the ring the air filled since the bring-up; the sender's rounds of case C posted, as many as outlast the receiver's schedule (R1 to R7, each turn its two windows and 60 ms) at a counted round of 7 ms (below the observed average; a round without ACK timeouts takes about 5.7 ms, and the margin covers it) with half again as margin; meanwhile the receiver's R1 and R2 (a 2 s window, chains recorded), R3 (a 100 ms stall, the walker's standing, a 1 s window), R4 (50 turns of a 200 ms window, the stop, the cold start, a 200 ms window) and R5 (R4's turns with the PHY's close and wake of RF between the stop and the cold start, and the tracking pass when one is due) and R6 (10 of R5's turns, each with a tracking pass whose calibration threshold is zero, so that its common and transmit branches and their power detector's conversions run); the counters after R2, R4, R5 and R6; then the sender's ends | each R's thresholds (`tasks/277`, `281`), R1's window with the receiver's MAC handler entered, its longest run in cycles kept (`r1-r2-handler`), a receive taken from its latch and no fatal assertion, and the rounds without a failure; incomplete when the sender's rounds ended before the receiver's last step; a failing case names every R that failed, and the receiver's step that ran when the sender's rounds failed; both boards' snapshots and counters are then kept again |
 | `stop` | each board's stop: the walker's edge, the stop request and its hold, the reset after a stop, the release | both stopped |
-| `first-frame` | for each length of 100, 252, 253 and 700 octets, three fresh boots of the receiver, each with one `single` frame as its first frame (below) | every complete boot: the frame's one terminal descriptor where its length puts it from d0, no length anomaly, and one unit of the sender's pattern of its length (rounded up to a word) |
+| `first-frame` | for each length of 100, 252, 253 and 700 octets, three fresh boots of the receiver, each with one `single` frame as its first frame (below) | every complete boot: the walker's LAST at the frame's terminal from d0 and every seat armed again, no indication, one unit of the sender's pattern of its length (rounded up to a word), and the keeper's one unit down of the frame's kind, no anomaly |
 | `ring-full` | five fresh boots of the receiver (up to eight), each: the ring written whole, its tail too, by 32 of the sender's broadcast Probe Requests back to back (an SSID no access point has); the counters; then a 500 ms window under 200 Data frames to the receiver | every boot that wrote the tail (LAST the last descriptor, NEXT zero, its word completed): the window gives the sender's frames, as many as the receiver acknowledged, and no anomaly; a boot that did not write it is repeated, and fewer than five is incomplete (`tasks/444`) |
 | `take-down` | fresh boots of both boards, the receiver up and traffic; then on the receiver, each followed by the power words after it, a bring-up again in the same boot, `expect` and the window of `ring-full` under 200 Data frames: 10 take-downs from RF open, 10 from RF closed, 10 after a registration made to fail (the analog-I²C master's gate closed after its first poll) and 10 after a registration let go, at moments spread over the last healthy registration's polls (`tasks/467`, `tasks/473`) | the close's analog control made from RF open and from RF closed, missed after the registration made to fail, only reported after a registration let go; in every kind the power words after the take-down equal the first take-down's, the one image kept in the run's file (an unreadable word differs), and the next bring-up gives every frame the receiver acknowledged. The image may differ from the run's first cold snapshot (a true cold one when the run began after a power cycle) only in `tasks/474`'s named set: `ANA_PERI_PWR_CTRL` zero, the AGC update mode's bits of `WIFI_BB_CFG`, the modem's bus clock and the analog-I²C master's gate off; anything else fails. Every registration's polls and time are a record |
 | `level-restart-after-take-down` | fresh boots of both boards, the receiver up and traffic; a take-down from RF open; then on the receiver `level-restart`'s ten restarts and its control, the ring's parts riding in the start; then a bring-up again, `expect` and the window of `take-down` under 200 Data frames | each restart and the control as `level-restart`'s; the bring-up after them gives every frame the receiver acknowledged |
@@ -53,12 +53,20 @@ boards afresh. Each boot:
 1. the receiver reset, brought up and told its sender;
 2. its counters, every descriptor armed (else the boot is repeated);
 3. the sender's `single` frame of that length;
-4. the counters again: every descriptor that is not armed lies among the
-   descriptors one frame of that length takes from d0 (192 octets in d0,
-   256 in each after it), and the sender named the frame's end (else
-   repeated);
+4. the counters again: the receive keeper served the frame when it
+   arrived, so they give the walker's LAST and every descriptor armed again;
 5. a 1 s window;
-6. the stop.
+6. the stop, with the keeper's record: a boot is complete when the keeper
+   sent exactly one unit down and the sender named the frame's end (else
+   repeated).
+
+The fixed ring's boot: the walker's LAST at the frame's terminal (192
+octets in d0, 256 in each after it), every seat armed again, no
+indication, the window's one unit of the sender's pattern of its length,
+and the keeper's one unit of the frame's kind (a single for a frame in d0,
+a chain otherwise), no anomaly. The terminal's raw `LENGTH` is no longer
+observed: the order computes the unit's length from it, so a wrong one
+shows in the unit's bytes.
 
 A length may take eight boots. Each complete boot is kept in
 `receiver/first-frame` with what the fixed ring leaves beside it; a
@@ -66,7 +74,9 @@ complete boot that is not that fails the case, and a length short of its
 boots leaves it incomplete.
 
 The thresholds: R1 at least 1 000 sender units, none mismatched, no length
-disagreement, no anomaly, the 16 spares held; R2 at least 200 chains of each
+disagreement, no anomaly (the spares up the keeper's queue at the window's
+end are kept as a record: the keeper may take one while the window counts;
+every turn's 32 handles check that none is lost); R2 at least 200 chains of each
 of the 700- and 1 500-octet cases, none mismatched; R3 the cursor steady in
 one of the two recorded states and at least 100 sender units after; R4, R5
 and R6 every turn the 32 handles back, at least 50 sender units after and some
