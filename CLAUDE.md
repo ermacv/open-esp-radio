@@ -267,25 +267,36 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   application an interrupt level runs one task, with a hardware timer of
   its own where it has delays: the task gives the CPU up only by waiting
   for its event or its timer, by ending, or to a higher level, and no task
-  is sliced for another's sake. A radio's interrupt handler only latches
-  status and posts events; what must react sooner than the application is
-  the task of a level below the handlers. A driver's handler, its levels'
-  tasks and its port's task are on one hart; only the network stack may be
-  on another. Several tasks on one level between the handlers and the
-  application, and work cut into steps so that they may share it, are debt
-  to remove, never a precedent to repeat. A signal names its raisers at
-  compile time; a raising handler sits strictly above what it wakes, an
-  executor or a level's task, with the exceptions listed in
-  [Execution](docs/architecture.md#execution). Driver code never blocks or
-  spins; it yields to its executor or leaves its level. The one exception
-  is a named settle of a known length up to 20 µs. Before an executor exists
-  (the bootstrap and early boot), console output may wait for room in the
-  USB FIFO up to a bounded budget per record, and hardware bring-up (PLL,
-  RC calibration, cache, MSPI, PSRAM) may poll in named boot waits, each
-  with its own bound from its source and all under one boot deadline below
-  the armed RTC watchdog; a timeout is a typed boot failure, never a
-  fallback value. Portable protocols take no `critical-section` and no
-  blocking mutex.
+  is sliced for another's sake. A level is given by a deadline: levels
+  stand in the order of the time from an event to the end of what must be
+  done about it, and one activity enters another's work only for a reason
+  said in numbers, its deadline against the other's longest run. Without
+  that reason two activities share a level, and what has no such deadline
+  lies on the application's level. A source's interrupt handler shares no
+  state with anything: it reads and acknowledges its hardware, latches
+  what it read and pends. A machine has one entry, its level's task,
+  however many sources feed it; what must react sooner than the
+  application is the task of a level below the handlers. A driver's
+  handler, its levels' tasks and its port's task are on one hart; only the
+  network stack may be on another. Several tasks on one level between the
+  handlers and the application, and work cut into steps so that they may
+  share it, are debt to remove, never a precedent to repeat. A signal
+  names its raisers at compile time; a raising handler sits strictly above
+  what it wakes, an executor or a level's task, with the exceptions listed
+  in [Execution](docs/architecture.md#execution). Driver code never
+  blocks: a wait leaves its level through the level's timer, or yields to
+  its executor. What is spun is bounded and named: a settle of up to
+  20 µs, and a poll whose count and period are named. Every stretch that
+  holds a level off (a run between two waits, a stretch at a raised
+  interrupt threshold or with interrupts masked) has a declared longest
+  length, said at its site and counted against each level it delays.
+  Before an executor exists (the bootstrap and early boot), console output
+  may wait for room in the USB FIFO up to a bounded budget per record, and
+  hardware bring-up (PLL, RC calibration, cache, MSPI, PSRAM) may poll in
+  named boot waits, each with its own bound from its source and all under
+  one boot deadline below the armed RTC watchdog; a timeout is a typed
+  boot failure, never a fallback value. Portable protocols take no
+  `critical-section` and no blocking mutex.
 - **Static call graph.** Library code an image's roots reach (drivers,
   protocols, runtimes, the platform, the application entry) makes no
   indirect call but through the executor's one waker vtable, the generated
