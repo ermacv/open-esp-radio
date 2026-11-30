@@ -259,7 +259,11 @@ impl Links {
             self.written[*index] = true;
             let terminal = position + 1 == count;
             let bytes = if terminal { length } else { SIZE as u32 };
-            self.descriptors().ring[*index].write_word0(rx_landed_word(SIZE as u32, bytes, terminal));
+            self.descriptors().ring[*index].write_word0(rx_landed_word(
+                SIZE as u32,
+                bytes,
+                terminal,
+            ));
         }
         let last = *path.last().unwrap();
         self.last = Some(last);

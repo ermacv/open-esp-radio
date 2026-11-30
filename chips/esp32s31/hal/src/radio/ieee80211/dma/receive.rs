@@ -187,13 +187,8 @@ pub enum Reload {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Unplaced;
 
-/// A ring's descriptor table, placed once: the descriptors and the DMA
-/// address of each. Every publication of the ring reuses it.
-///
-/// It is its descriptors' one handle: it holds them exclusively, as the
-/// placement gives them, and the ring's views borrow from it for a service.
-/// So the table, and the ring and the parts that hold it, cross to another
-/// task by their type (`Send`).
+/// A ring's descriptor table, placed once: its descriptors, held exclusively
+/// (so it is `Send`), and their DMA addresses; a ring's views borrow it.
 pub struct RxTable<const N: usize> {
     descriptors: &'static mut RxDescriptors<N>,
     /// Each ring descriptor's own address.

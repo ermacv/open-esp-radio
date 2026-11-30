@@ -45,7 +45,7 @@ The cases, their thresholds and the verdict are
 | `warm-reset` | with the radio up, answers, then resets the chip by the fatal path's software reset or, for the watchdog's kind, keeps the radio level's task on the CPU so that the feeding task below it never runs and the armed watchdog expires |
 | `stop` | the stop; afterwards every step but the cold snapshot is refused until the next boot |
 | `level-wait` | before the bring-up: the radio level's task waits on its timer as asked, each wait read on both clocks, with hart 0's idle account (`cpu-load`, which the probe's manifest declares) over the request |
-| `level-restart` | before the first bring-up: the radio level's task answers the end, reunites the radio and returns its start whole; the owner retires its line and starts it again, and answers the task's polls. After the first bring-up it is refused (`RingHeld`): the ring is claimed at that bring-up, and its parts cannot cross to the task in a start (the descriptor table is not `Send`). That is the pair's limit until the port lives in the radio's task, not a property of a level's task |
+| `level-restart` | at rest (before a bring-up, or after a take-down): the radio level's task answers the end, reunites the radio and returns its start whole, the ring's parts with it (the composition claims them once; the descriptor table holds its descriptors exclusively, so the parts cross to the task by their type); the owner retires its line and starts it again, and answers the task's polls. With the radio up it is refused (`AlreadyUp`) |
 
 A step that fails answers its phase and index; the probe then refuses
 every step but the snapshots, the counters and the stop (`StepFailed`)

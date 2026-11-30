@@ -142,6 +142,7 @@ pub type RadioWork = crate::radio::Work<ReceiverCommand, Outcome, RadioNotify>;
 /// back whole: a second start takes exactly what the first took.
 pub struct RadioStart {
     parts: SessionParts,
+    ring: RingParts,
     work: RadioWork,
     reset: u32,
     alarm: RadioAlarmProgram,
@@ -361,12 +362,19 @@ fn main(
     let Ok(on_hart) = oer_portable_riscv::OnHart::<0>::check() else {
         fail(name!("hart"; 32));
     };
+    // The ring's parts, claimed once: they ride in the start and come back
+    // with the task's end.
+    let ring = match RingParts::claim() {
+        Ok(ring) => ring,
+        Err(_) => fail(name!("ring"; 32)),
+    };
     // The acceptance point: the radio level's task started, its line
     // enabled; its first entry comes once interrupts are enabled.
     radio_line.start(
         resting,
         RadioStart {
             parts,
+            ring,
             work,
             reset: u32::from(reset_cause.code()),
             alarm,
@@ -1344,6 +1352,7 @@ fn session_future(start: RadioStart) -> SessionRun {
     async move {
         let RadioStart {
             parts,
+            ring,
             work,
             reset,
             mut alarm,
@@ -1355,7 +1364,7 @@ fn session_future(start: RadioStart) -> SessionRun {
             let mut driven = core::pin::pin!(oer_chips_family_platform_executor::level::drive(
                 &timer,
                 &mut alarm,
-                worker(parts, work, reset, &timer),
+                worker(parts, ring, work, reset, &timer),
             ));
             core::future::poll_fn(|cx| {
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -1364,8 +1373,9 @@ fn session_future(start: RadioStart) -> SessionRun {
             .await
         };
         match worked {
-            Ok(Returned { parts, work }) => RadioStart {
+            Ok(Returned { parts, ring, work }) => RadioStart {
                 parts,
+                ring,
                 work,
                 reset,
                 alarm,
@@ -1375,10 +1385,11 @@ fn session_future(start: RadioStart) -> SessionRun {
     }
 }
 
-/// What the worker gives back at its end at rest: the radio reunited and
-/// the hand-over's end.
+/// What the worker gives back at its end at rest: the radio reunited, the
+/// ring's parts and the hand-over's end.
 struct Returned {
     parts: SessionParts,
+    ring: RingParts,
     work: RadioWork,
 }
 
@@ -1713,11 +1724,12 @@ async fn down(mut inbox: RadioWork) -> Result<core::convert::Infallible, Ended> 
 /// The receiver's worker: each step the host asks for, in its order. The
 /// radio is split once; each registration's life is [`registered`], after
 /// which the PHY is down, its parts rest in this frame and the next
-/// bring-up registers it again. The ring is claimed at the first bring-up.
-/// A restart asked before it ends the worker: the radio reunited, its parts
-/// given back.
+/// bring-up registers it again. A restart asked at rest (before a bring-up,
+/// or after a take-down) ends the worker: the radio reunited, its parts and
+/// the ring's given back.
 async fn worker(
     parts: SessionParts,
+    ring: RingParts,
     mut inbox: RadioWork,
     reset: u32,
     waits: &TaskTimer,
@@ -1734,7 +1746,7 @@ async fn worker(
         mut right,
         rest,
     } = place(parts, &mut radio_memory);
-    let mut at_rest = AtRest::Unringed(rest);
+    let mut resting = Resting::of(rest, ring);
     let mut taken_down = None;
     loop {
         let life = registered(
@@ -1750,7 +1762,7 @@ async fn worker(
                 identity,
                 reset,
             },
-            at_rest,
+            resting,
         )
         .await;
         match life {
@@ -1759,12 +1771,17 @@ async fn worker(
                 resting: next,
                 words,
             })) => {
-                at_rest = AtRest::Ringed(next);
+                resting = next;
                 taken_down = Some(words);
             }
-            Ok(Lived::Ending(rest)) => {
+            Ok(Lived::Ending(at_rest)) => {
+                let (rest, ring) = at_rest.into_parts();
                 let parts = reunite(Placed { radio, right, rest }, cycles);
-                return Ok(Returned { parts, work: inbox });
+                return Ok(Returned {
+                    parts,
+                    ring,
+                    work: inbox,
+                });
             }
         }
     }
@@ -1826,9 +1843,10 @@ fn reunite(
     }
 }
 
-/// The ring's parts, claimed once, at the first bring-up. They cannot cross
-/// to the radio level's task in its start: the table is not `Send`.
-struct RingParts {
+/// The ring's parts, claimed once at the composition: they ride in the
+/// radio level's start and come back with its end (the table holds its
+/// descriptors exclusively, so they are `Send`).
+pub struct RingParts {
     table: RxTable<RING>,
     arena: Arena<RingRx, BYTES>,
     handles: [Handle<RingRx>; RING],
@@ -1893,17 +1911,28 @@ impl Resting {
             place,
         }
     }
-}
 
-/// What rests between two lives: the bring-up's parts before the first
-/// bring-up, which claims the ring; after a take-down, with the ring's.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a state is a sum: the parts at rest lie in the worker's frame either way"
-)]
-enum AtRest {
-    Unringed(crate::radio::Rest),
-    Ringed(Resting),
+    /// The bring-up's parts and the ring's, apart again.
+    fn into_parts(self) -> (crate::radio::Rest, RingParts) {
+        let Self {
+            rest,
+            table,
+            arena,
+            handles,
+            spares,
+            place,
+        } = self;
+        (
+            rest,
+            RingParts {
+                table,
+                arena,
+                handles,
+                spares,
+                place,
+            },
+        )
+    }
 }
 
 /// How a registration's life ended: taken down and answered, ended at rest
@@ -1918,9 +1947,8 @@ type Life = Result<Lived, Down>;
 enum Lived {
     /// Taken down and answered: the next life follows.
     Rested(Rested),
-    /// Ended at rest by a restart, before the first bring-up: the worker
-    /// ends.
-    Ending(crate::radio::Rest),
+    /// Ended at rest by a restart: the worker ends.
+    Ending(Resting),
 }
 
 /// A life taken down and answered: the parts at rest and the words read
@@ -1963,7 +1991,7 @@ fn record_of(
 
 /// One registration's life: the bring-up, the ring and the steps the host
 /// asks for, until a stop or a take-down.
-async fn registered<'a, 't>(session: Session<'a, 't, '_>, mut at_rest: AtRest) -> Life {
+async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> Life {
     let Session {
         timer,
         radio,
@@ -1983,19 +2011,11 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, mut at_rest: AtRest) -
             ReceiverCommand::LevelWait(request) => {
                 answer(id, level_wait(timer, cycles, request).await);
             }
-            // Before the first bring-up: the end, answered before the task
-            // returns. After it the ring is held: its parts cannot cross to
-            // a next start.
-            ReceiverCommand::LevelRestart(_) => match at_rest {
-                AtRest::Unringed(rest) => {
-                    id.answer(Outcome::Ending);
-                    return Ok(Lived::Ending(rest));
-                }
-                ringed @ AtRest::Ringed(_) => {
-                    at_rest = ringed;
-                    answer(id, service::LevelRestarted::Refused(Refusal::RingHeld));
-                }
-            },
+            // At rest: the end, answered before the task returns.
+            ReceiverCommand::LevelRestart(_) => {
+                id.answer(Outcome::Ending);
+                return Ok(Lived::Ending(resting));
+            }
             ReceiverCommand::PowerWords(request) => match (taken_down, request.which) {
                 (Some(words), service::PowerPoint::TakenDown) => {
                     answer(id, pair::page(words, request.page));
@@ -2004,20 +2024,6 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, mut at_rest: AtRest) -
             },
             other => refuse(id, other, Refusal::NotUp),
         }
-    };
-    // The first bring-up claims the ring, once an image.
-    let resting = match at_rest {
-        AtRest::Ringed(resting) => resting,
-        AtRest::Unringed(rest) => match RingParts::claim() {
-            Ok(ring) => Resting::of(rest, ring),
-            Err((phase, index)) => {
-                answer(
-                    bring,
-                    service::BroughtUp::Failed(service::Failure { phase, index }),
-                );
-                return Err(Down);
-            }
-        },
     };
     let Resting {
         rest,
