@@ -62,6 +62,7 @@ mod execution_context;
 mod frame_len;
 mod handler_cell;
 mod init_in_place;
+mod level_place;
 mod link;
 mod occupied;
 mod once_value;
@@ -95,6 +96,7 @@ pub use frame_len::{FrameLen, FrameLenError, PoolError};
 pub use handler_cell::{HandlerCell, Installed};
 #[doc(hidden)]
 pub use init_in_place::__InitField;
+pub use level_place::{LevelEnded, LevelPlace, LevelResting, LevelRunning, level_pend_at};
 pub use link::{LinkSlot, NamePart, SlotKind, SlotName, TraceClockSlot};
 pub use occupied::Occupied;
 /// The local notify of a queue end: the default of every queue's notifies.

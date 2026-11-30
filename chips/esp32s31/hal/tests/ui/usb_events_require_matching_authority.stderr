@@ -1,13 +1,18 @@
-error[E0271]: type mismatch resolving `<O as Entry>::Part == UsbInterrupt<Fixed<540610560>>`
+error[E0277]: the trait bound `SystimerAlarm0<oer_portable_mmio::Fixed<540643328>>: Holds<UsbInterrupt<oer_portable_mmio::Fixed<540610560>>>` is not satisfied
   --> tests/ui/usb_events_require_matching_authority.rs:15:54
    |
-15 |     let _endpoint = Endpoint::new(registers, signal, other); // ui-error: E0271
-   |                     -------------                    ^^^^^ expected `UsbInterrupt<Fixed<540610560>>`, found `SystimerAlarm0<Fixed<540643328>>`
+15 |     let _endpoint = Endpoint::new(registers, signal, other); // ui-error: E0277
+   |                     -------------                    ^^^^^ unsatisfied trait bound
    |                     |
    |                     required by a bound introduced by this call
    |
-   = note: expected struct `UsbInterrupt<oer_portable_mmio::Fixed<540610560>>`
-              found struct `SystimerAlarm0<oer_portable_mmio::Fixed<540643328>>`
+   = help: the trait `Holds<UsbInterrupt<oer_portable_mmio::Fixed<540610560>>>` is not implemented for `SystimerAlarm0<oer_portable_mmio::Fixed<540643328>>`
+help: the trait `Holds<P>` is implemented for `WithPend<P, D>`
+  --> $WORKSPACE/chips/family/platform/interrupt-table/src/router.rs
+   |
+   | impl<P: InterruptSources, D> Holds<P> for WithPend<P, D> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `oer_chips_family_platform_interrupt_table::Bound<O>` to implement `EventAuthority<UsbInterrupt<oer_portable_mmio::Fixed<540610560>>>`
 note: required by a bound in `oer_chips_family_drivers_usb_serial_jtag::Endpoint::<E, R>::new`
   --> $WORKSPACE/chips/family/drivers/usb-serial-jtag/src/endpoint.rs
    |

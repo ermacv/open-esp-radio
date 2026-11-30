@@ -47,6 +47,10 @@ use core::{
     task::{Context, Poll, RawWaker, RawWakerVTable, Waker},
 };
 
+/// The executor field of a level waker's crossed-wake fault: no executor's.
+#[cfg(feature = "chip")]
+const LEVEL_TASK: u8 = u8::MAX;
+
 /// The most tasks one executor declares. The timer queue keeps one deadline
 /// per possible task of each executor.
 pub const MAX_TASKS: u8 = 8;
@@ -99,8 +103,16 @@ pub const fn once<M: FnOnce() -> F, F: Future<Output = ()>>(start: M) -> M {
 /// pend of an executor for a task its ready mask holds. Every executor
 /// binding has it.
 pub trait Wakes: 'static {
+    /// The pend of a level task's line on hart 0, as the binding's chip
+    /// gives it: what a level waker pends.
+    type LevelPend: oer_chips_family_platform_interrupt_table::TaskLinePend<0>;
     /// The binding's one waker vtable.
     fn vtable() -> &'static RawWakerVTable;
+    /// The proof that the running hart is hart 0, or the running hart.
+    fn level_hart() -> Result<oer_portable_riscv::OnHart<0>, usize>;
+    /// A level waker woken on hart `current`, not its task's: the
+    /// crossed-wake fault, as an executor's waker takes it.
+    fn refuse_crossed_level_wake(current: usize);
     /// Admit a wake of a task of `executor` on the running hart: a wake on
     /// another hart than the executor's records and resets.
     fn admit_wake(executor: SoftwareInterrupt);
@@ -368,7 +380,7 @@ impl<M: MakeFuture, T> Claim<M, T> {
 /// waker and no boundary fails the analysis. It costs no argument register
 /// and no instruction.
 #[derive(Clone, Copy)]
-struct PollBoundary;
+pub(crate) struct PollBoundary;
 
 /// The boundary between an executor and its tasks: one poll of a task's
 /// future, made from its start at the `first` poll, and, when it finishes,
@@ -425,6 +437,11 @@ unsafe fn make_in_place<M: MakeFuture>(stage: *mut Stage<M>) {
     }
 }
 
+/// The bits of a task's index in its waker's word.
+const TASK_BITS: u32 = u8::BITS;
+/// The tag bit of a task's waker word.
+const TASK_TAG: usize = 1;
+
 /// One task of one executor: its software interrupt and its index.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TaskId {
@@ -441,17 +458,32 @@ impl TaskId {
         self.index
     }
 
-    /// The waker data of the task: never a pointer.
+    /// The waker data of the task: never a pointer. The word is odd, its
+    /// tag bit set: a level waker's word is a slot's address, even by the
+    /// slot's alignment (checked where the place is made), so the one vtable
+    /// tells the two kinds by the tag. The executor's index and the task's
+    /// fit above the tag in every word the target has (checked here).
     const fn data(self) -> *const () {
-        ((self.executor as usize) << 8 | self.index as usize) as *const ()
+        const {
+            if (SoftwareInterrupt::Three as usize) > (usize::MAX >> (TASK_BITS + 1)) {
+                panic!("a task's word holds its executor and its index above the tag")
+            }
+        };
+        ((((self.executor as usize) << TASK_BITS) | self.index as usize) << 1 | TASK_TAG)
+            as *const ()
     }
 
-    /// The task a waker's data names, as [`Self::data`] wrote it.
+    /// The task a waker's data names, as [`Self::data`] wrote it: a word
+    /// whose tag bit is set. A word without it is a level waker's.
     fn from_data(data: *const ()) -> Option<Self> {
         let data = data as usize;
+        if data & TASK_TAG == 0 {
+            return None;
+        }
+        let word = data >> 1;
         Some(Self {
-            executor: SoftwareInterrupt::from_index((data >> 8) as u8)?,
-            index: data as u8,
+            executor: SoftwareInterrupt::from_index(u8::try_from(word >> TASK_BITS).ok()?)?,
+            index: word as u8,
         })
     }
 
@@ -483,8 +515,9 @@ fn clone<W: Wakes>(data: *const ()) -> RawWaker {
 }
 
 fn wake_data<W: Wakes>(data: *const ()) {
-    if let Some(task) = TaskId::from_data(data) {
-        wake::<W>(task);
+    match TaskId::from_data(data) {
+        Some(task) => wake::<W>(task),
+        None => crate::level::wake_level::<W>(data),
     }
 }
 
@@ -698,9 +731,25 @@ fn ready(executor: u8) -> Option<&'static Ready> {
 
 #[cfg(feature = "chip")]
 impl<B: crate::Binding> Wakes for B {
+    type LevelPend = B::LevelPend;
     #[inline(always)]
     fn vtable() -> &'static RawWakerVTable {
         B::waker_vtable()
+    }
+    fn level_hart() -> Result<oer_portable_riscv::OnHart<0>, usize> {
+        #[cfg(target_arch = "riscv32")]
+        {
+            oer_portable_riscv::OnHart::<0>::check().map_err(|other| other.raw)
+        }
+        // No chip binding runs on the host: the arm only lets host builds
+        // type-check the binding, as the HAL's cycle counter does.
+        #[cfg(not(target_arch = "riscv32"))]
+        {
+            Err(usize::MAX)
+        }
+    }
+    fn refuse_crossed_level_wake(current: usize) {
+        crate::executor::refuse_crossed_wake::<B>(LEVEL_TASK, 0, current);
     }
     fn admit_wake(executor: SoftwareInterrupt) {
         crate::executor::admit_wake::<B>(executor);

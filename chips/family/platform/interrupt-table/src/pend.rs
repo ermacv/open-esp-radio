@@ -12,7 +12,7 @@ use core::marker::PhantomData;
 
 use oer_portable_riscv::OnHart;
 
-use crate::{Bound, Class, Entry, ExecutorEntry, Here};
+use crate::{Bound, Class, Entry, Here, TaskBound};
 
 /// The pending byte of one line of hart `H`, fixed at build: the chip's
 /// handle, which stores it pended with the hart's proof and reaches no
@@ -152,12 +152,23 @@ impl<T, R, X, L, const H: u8> core::fmt::Debug for Pend<T, R, X, L, H> {
     }
 }
 
-impl<T: Entry, R: Entry, X: ExecutorEntry, L: PendLine<H>, const H: u8> Pend<T, R, X, L, H> {
+impl<T: Entry, R: Entry, X: Entry, L: PendLine<H>, const H: u8> Pend<T, R, X, L, H> {
     /// The pend of `T`'s line through `line`, with the proof that `T` is
     /// bound. The build checks that `T` is a level task of hart `H` on
     /// `line`'s line, the handler `R` sits strictly above it and the
     /// executor `X` strictly below it, both on hart `H`.
     pub const fn new(_bound: &Bound<T>, line: L) -> Self {
+        Self::checked(line)
+    }
+
+    /// The pend of `T`'s line through `line`, with the proof that the
+    /// router bound `T`'s line as a task's ([`TaskBound`]); the same build
+    /// checks as [`Self::new`].
+    pub const fn of_task(_bound: &TaskBound<T>, line: L) -> Self {
+        Self::checked(line)
+    }
+
+    const fn checked(line: L) -> Self {
         const {
             if !matches!(T::CLASS, Class::LevelTask) {
                 panic!("a pend wakes a level task's line")

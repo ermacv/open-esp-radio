@@ -1,0 +1,432 @@
+//! A level task over the interrupt table's fake controller: its line's
+//! stores are logged, and a small model of the line (its enable and pending
+//! bits, an edge-triggered entry) replays them, so that each entry of the
+//! task's vector is the entry the hardware would make.
+
+use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use core::task::{Context, Poll, Waker};
+use std::sync::Mutex;
+use std::vec::Vec;
+
+use oer_chips_family_platform_interrupt_table::TaskPart;
+use oer_portable_riscv::OnHart;
+use oer_portable_time::{Duration, Instant};
+
+use super::{LevelAlarm, LevelTimer, Running, TaskLine, bind, drive};
+use crate::task::tests::TestBinding;
+
+oer_chips_family_platform_interrupt_table::__fake_parts!();
+oer_chips_family_platform_interrupt_table::__fake_controller!();
+
+oer_chips_family_platform_interrupt_table::interrupt_table! {
+    lines: FAKE_LINES,
+    handler_attributes: [];
+    contexts { app: 1; task: 2; }
+    task: TaskToken = TaskPart => TestLevel, line 34, context task, hart 0, Task;
+}
+
+/// The pend a level waker of the tests' binding stores.
+pub(crate) type TestPend = FakeTaskPend;
+
+/// The hart the tests' level wakes run on: 0 unless a test says another.
+static HART: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn level_hart() -> Result<OnHart<0>, usize> {
+    match HART.load(Ordering::Relaxed) {
+        0 => Ok(OnHart::host()),
+        other => Err(other),
+    }
+}
+
+pub(crate) fn refuse_crossed(current: usize) {
+    panic!("a level wake on hart {current}: the crossed-wake fault")
+}
+
+/// The task: `SELF_WAKES` self-wakes, then its output, the number of its
+/// polls. The start names how many.
+pub struct Steps {
+    left: u8,
+    polls: u32,
+}
+
+/// The polls of every run of the task.
+static POLLS: AtomicUsize = AtomicUsize::new(0);
+/// A waker the task kept, for a test that wakes it later.
+static KEPT: Mutex<Option<Waker>> = Mutex::new(None);
+/// How many polls before the task keeps its waker; `u8::MAX` never.
+static KEEP_AT: AtomicU8 = AtomicU8::new(u8::MAX);
+
+impl core::future::Future for Steps {
+    type Output = u32;
+    fn poll(mut self: core::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<u32> {
+        POLLS.fetch_add(1, Ordering::Relaxed);
+        self.polls += 1;
+        if KEEP_AT.load(Ordering::Relaxed) == self.left
+            && let Ok(mut kept) = KEPT.lock()
+        {
+            *kept = Some(cx.waker().clone());
+        }
+        if self.left == 0 {
+            return Poll::Ready(self.polls);
+        }
+        self.left -= 1;
+        // The interpreter's self-yield, as the PHY makes it.
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
+}
+
+crate::level_task! {
+    pub TestLevel: TaskToken, TestBinding {
+        start: u8, future: Steps, output: u32,
+    } = make;
+}
+
+fn make(left: u8) -> Steps {
+    Steps { left, polls: 0 }
+}
+
+/// The line's model: its enable and pending bits, from the holder's stores
+/// in their order. An entry is taken while it is enabled and pended, which
+/// clears the pending bit; a pend in the entry is taken after it.
+struct Line {
+    log: TaskLog,
+    read: usize,
+    bits: Bits,
+    entries: u32,
+}
+
+/// The line's two bits.
+#[derive(Clone, Copy, Default)]
+struct Bits {
+    enabled: Bit,
+    pended: Bit,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Bit {
+    #[default]
+    Clear,
+    Set,
+}
+
+impl Line {
+    /// Replay the stores since the last call, then take every entry they
+    /// leave due.
+    fn run(&mut self) {
+        loop {
+            let writes: Vec<_> = self.log.lock().unwrap()[self.read..].to_vec();
+            self.read += writes.len();
+            for (line, write) in writes {
+                assert_eq!(line, 34, "the task's own line");
+                match write {
+                    TaskWrite::Enable => self.bits.enabled = Bit::Set,
+                    TaskWrite::Disable => self.bits.enabled = Bit::Clear,
+                    TaskWrite::Clear => self.bits.pended = Bit::Clear,
+                    TaskWrite::Pend => self.bits.pended = Bit::Set,
+                }
+            }
+            if self.bits.enabled == Bit::Clear || self.bits.pended == Bit::Clear {
+                return;
+            }
+            self.bits.pended = Bit::Clear;
+            self.entries += 1;
+            TaskToken::__handler();
+        }
+    }
+}
+
+/// The task's line, bound once for every test (the table's tokens are taken
+/// once a process), with its store log: each test takes it and gives it
+/// back retired, one at a time.
+type Shared = Option<(TaskLine<TestLevel, FakeTaskControl>, TaskLog)>;
+static SHARED: Mutex<Shared> = Mutex::new(None);
+
+/// The task's line and the model of it, for one test: the guard keeps the
+/// other tests out until [`give_back`].
+fn bound() -> (
+    TaskLine<TestLevel, FakeTaskControl>,
+    Line,
+    std::sync::MutexGuard<'static, Shared>,
+) {
+    let mut shared = SHARED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (line, log) = shared.take().unwrap_or_else(|| {
+        let controller = FakeController::new(0);
+        let log = std::sync::Arc::clone(&controller.task_log);
+        let mut router = oer_chips_family_platform_interrupt_table::Router::<_, 0, _>::install(
+            controller,
+            InterruptTable,
+        )
+        .expect("a fresh fake installs");
+        let tokens = Interrupts::take().expect("the tests take the tokens once");
+        (bind::<TestLevel, _, 0, _>(&mut router, tokens.task).0, log)
+    });
+    let read = log.lock().unwrap().len();
+    let model = Line {
+        log: std::sync::Arc::clone(&log),
+        read,
+        bits: Bits::default(),
+        entries: 0,
+    };
+    (line, model, shared)
+}
+
+/// Give the retired line back for the next test.
+fn give_back(
+    line: TaskLine<TestLevel, FakeTaskControl>,
+    model: &Line,
+    mut shared: std::sync::MutexGuard<'static, Shared>,
+) {
+    *shared = Some((line, std::sync::Arc::clone(&model.log)));
+}
+
+fn end_of(
+    running: &mut Running<TestLevel, FakeTaskControl>,
+) -> Option<(super::Ended<TestLevel>, u32)> {
+    let mut future = core::pin::pin!(running.ended());
+    match future
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
+        Poll::Ready(ended) => Some(ended),
+        Poll::Pending => None,
+    }
+}
+
+#[test]
+fn a_level_waker_s_word_is_even() {
+    use super::LevelHost as _;
+    assert_eq!(
+        TestLevel::place().wake_data() as usize & 1,
+        0,
+        "the pend slot's address, which no task's word is"
+    );
+}
+
+#[test]
+fn a_start_enters_once_and_each_wake_in_the_poll_exactly_once_more() {
+    let (line, mut model, shared) = bound();
+    POLLS.store(0, Ordering::Relaxed);
+    let mut running = line.start(3, &OnHart::host());
+    assert_eq!(model.entries, 0, "no entry before the line's own");
+    model.run();
+    assert_eq!(model.entries, 4, "the start's entry and one a self-wake");
+    assert_eq!(POLLS.load(Ordering::Relaxed), 4);
+    let (ended, output) = end_of(&mut running).expect("the task returned");
+    let line = running.retire(ended, &OnHart::host());
+    assert_eq!(output, 4, "the output came with the end");
+    give_back(line, &model, shared);
+}
+
+#[test]
+fn the_end_is_not_given_before_the_future_returns() {
+    let (line, mut model, shared) = bound();
+    let mut running = line.start(2, &OnHart::host());
+    assert!(end_of(&mut running).is_none(), "not polled yet");
+    // One entry only: take the start's, not the self-wake's.
+    model.bits.enabled = Bit::Set;
+    let writes: Vec<_> = model.log.lock().unwrap()[model.read..].to_vec();
+    model.read += writes.len();
+    TaskToken::__handler();
+    assert!(
+        end_of(&mut running).is_none(),
+        "the future is still pending"
+    );
+    model.run();
+    let (ended, _output) = end_of(&mut running).expect("ended");
+    let line = running.retire(ended, &OnHart::host());
+    give_back(line, &model, shared);
+}
+
+#[test]
+fn a_retirement_disables_then_clears_and_a_second_start_runs_as_the_first() {
+    let (line, mut model, shared) = bound();
+    let mut running = line.start(1, &OnHart::host());
+    model.run();
+    let (ended, first) = end_of(&mut running).expect("ended");
+    let before = model.log.lock().unwrap().len();
+    let line = running.retire(ended, &OnHart::host());
+    let stores: Vec<_> = model.log.lock().unwrap()[before..]
+        .iter()
+        .map(|(_, write)| *write)
+        .collect();
+    assert_eq!(stores, [TaskWrite::Disable, TaskWrite::Clear]);
+    model.run();
+    let entries = model.entries;
+    let mut running = line.start(1, &OnHart::host());
+    model.run();
+    assert_eq!(
+        model.entries - entries,
+        2,
+        "the second run's entries are the first's"
+    );
+    let (ended, second) = end_of(&mut running).expect("ended again");
+    let line = running.retire(ended, &OnHart::host());
+    assert_eq!((first, second), (2, 2));
+    give_back(line, &model, shared);
+}
+
+#[test]
+fn an_entry_after_the_end_finds_the_place_ended_and_does_nothing() {
+    let (line, mut model, shared) = bound();
+    POLLS.store(0, Ordering::Relaxed);
+    let mut running = line.start(0, &OnHart::host());
+    model.run();
+    assert_eq!(POLLS.load(Ordering::Relaxed), 1);
+    // A late alarm: its handler pends the line.
+    model.log.lock().unwrap().push((34, TaskWrite::Pend));
+    model.run();
+    assert_eq!(model.entries, 2, "the line entered");
+    assert_eq!(POLLS.load(Ordering::Relaxed), 1, "and polled nothing");
+    let (ended, _output) = end_of(&mut running).expect("ended");
+    let line = running.retire(ended, &OnHart::host());
+    give_back(line, &model, shared);
+}
+
+#[test]
+fn a_waker_kept_past_the_retirement_gives_no_more_than_the_start_s_own_entry() {
+    let (line, mut model, shared) = bound();
+    KEEP_AT.store(0, Ordering::Relaxed);
+    let mut running = line.start(0, &OnHart::host());
+    model.run();
+    KEEP_AT.store(u8::MAX, Ordering::Relaxed);
+    let (ended, _output) = end_of(&mut running).expect("ended");
+    let line = running.retire(ended, &OnHart::host());
+    let kept = KEPT
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the task kept its waker");
+    // The stale wake pends the disabled line: no entry.
+    kept.wake();
+    model.run();
+    let entries = model.entries;
+    POLLS.store(0, Ordering::Relaxed);
+    let mut running = line.start(0, &OnHart::host());
+    model.run();
+    assert_eq!(
+        model.entries - entries,
+        1,
+        "the start's one entry, the stale pend in it"
+    );
+    assert_eq!(POLLS.load(Ordering::Relaxed), 1);
+    let (ended, _output) = end_of(&mut running).expect("ended");
+    let line = running.retire(ended, &OnHart::host());
+    give_back(line, &model, shared);
+}
+
+#[test]
+fn a_level_wake_on_another_hart_takes_the_crossed_wake_fault() {
+    let (line, mut model, shared) = bound();
+    KEEP_AT.store(0, Ordering::Relaxed);
+    let mut running = line.start(0, &OnHart::host());
+    model.run();
+    KEEP_AT.store(u8::MAX, Ordering::Relaxed);
+    let kept = KEPT
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the task kept its waker");
+    HART.store(1, Ordering::Relaxed);
+    let crossed = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| kept.wake_by_ref()));
+    HART.store(0, Ordering::Relaxed);
+    let message = crossed.expect_err("the wake did not pend");
+    assert_eq!(
+        message
+            .downcast_ref::<std::string::String>()
+            .map(std::string::String::as_str),
+        Some("a level wake on hart 1: the crossed-wake fault")
+    );
+    let (ended, _output) = end_of(&mut running).expect("ended");
+    let line = running.retire(ended, &OnHart::host());
+    give_back(line, &model, shared);
+}
+
+/// A virtual clock in microseconds.
+#[derive(Default)]
+struct Clock(core::cell::Cell<u64>);
+
+impl oer_portable_clock::Clock for Clock {
+    fn now(&self) -> Instant {
+        Instant::from_micros(self.0.get())
+    }
+}
+
+/// An alarm that logs what its driver asks.
+#[derive(Default)]
+struct Alarm(Vec<Option<u64>>);
+
+impl LevelAlarm for Alarm {
+    fn arm_after(&mut self, delay: Duration) {
+        self.0.push(Some(delay.as_micros()));
+    }
+    fn disarm(&mut self) {
+        self.0.push(None);
+    }
+}
+
+fn poll<F: core::future::Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
+    future.poll(&mut Context::from_waker(Waker::noop()))
+}
+
+#[test]
+fn two_waits_pending_at_once_each_end_at_its_time_and_the_driver_disarms_at_the_end() {
+    use oer_portable_clock::Timer as _;
+    let timer = LevelTimer::new(Clock::default());
+    let mut alarm = Alarm::default();
+    let body = async {
+        let first = timer.wait_until(Instant::from_micros(300));
+        let second = timer.wait_until(Instant::from_micros(100));
+        let (mut first, mut second) = (core::pin::pin!(first), core::pin::pin!(second));
+        core::future::poll_fn(|cx| {
+            let a = first.as_mut().poll(cx);
+            let b = second.as_mut().poll(cx);
+            if a.is_ready() && b.is_ready() {
+                Poll::Ready(oer_portable_clock::Clock::now(&timer))
+            } else {
+                Poll::Pending
+            }
+        })
+        .await
+    };
+    {
+        let mut driven = core::pin::pin!(drive(&timer, &mut alarm, body));
+        assert!(poll(driven.as_mut()).is_pending());
+        timer.clock.0.set(100);
+        assert!(poll(driven.as_mut()).is_pending());
+        timer.clock.0.set(300);
+        assert_eq!(
+            poll(driven.as_mut()),
+            Poll::Ready(Instant::from_micros(300))
+        );
+    }
+    assert_eq!(
+        alarm.0,
+        [Some(100), Some(200), None],
+        "the earliest first, then the other, then the take-down"
+    );
+}
+
+#[test]
+fn a_wait_withdrawn_leaves_no_alarm_at_its_deadline() {
+    use oer_portable_clock::Timer as _;
+    let timer = LevelTimer::new(Clock::default());
+    let mut alarm = Alarm::default();
+    let step = core::cell::Cell::new(0);
+    let body = core::future::poll_fn(|cx| {
+        step.set(step.get() + 1);
+        if step.get() == 1 {
+            // Asked once, then not again: withdrawn.
+            let _ = core::pin::pin!(timer.wait_until(Instant::from_micros(500))).poll(cx);
+        }
+        Poll::<()>::Pending
+    });
+    {
+        let mut driven = core::pin::pin!(drive(&timer, &mut alarm, body));
+        assert!(poll(driven.as_mut()).is_pending());
+        assert!(poll(driven.as_mut()).is_pending());
+    }
+    assert_eq!(alarm.0, [Some(500), None], "armed once, then disarmed");
+}

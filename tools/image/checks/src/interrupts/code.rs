@@ -141,10 +141,10 @@ impl CodePlacement {
             for level in hart.levels.iter().chain([&hart.exception]) {
                 let class = (level.level != 0)
                     .then(|| super::classes::context_class(inputs.table, hart.core, level.level));
-                // Only an executor's level grants the task-side PSRAM
-                // permission. A poll on any other level cannot relax its
-                // interrupt placement.
-                let executor = class == Some(Class::Executor);
+                // Only an executor's level and a level task's grant the
+                // task-side PSRAM permission. A poll on any other level
+                // cannot relax its interrupt placement.
+                let executor = super::classes::polls_tasks(class);
                 let resolutions = inputs.resolutions_for(analysis, hart.core, level.level);
                 let cut = if executor {
                     task_poll_sites(&resolutions)

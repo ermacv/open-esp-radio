@@ -189,8 +189,9 @@ pub(super) struct Ended {
 pub(super) async fn await_completion(
     access: &mut RadioAccess,
     descriptor: &mut Descriptor,
+    timer: &impl Timer,
 ) -> Result<Ended, Failure> {
-    let end = EmbassyClock
+    let end = timer
         .now()
         .checked_add(Duration::from_millis(COMPLETION_MS))
         .ok_or((tx_phase::COMPLETION, 0))?;
@@ -198,10 +199,10 @@ pub(super) async fn await_completion(
         if let Some(observation) = access.wifi_mac_hal().take_tx_completion(QUEUE) {
             break observation;
         }
-        if EmbassyClock.now() >= end {
+        if timer.now() >= end {
             return Err((tx_phase::COMPLETION, 1));
         }
-        wait_micros(50).await;
+        wait_micros(timer, 50).await;
     };
     complete(access, descriptor, observation)
 }
@@ -252,6 +253,7 @@ pub(super) async fn single(
     addresses: Addresses,
     length: usize,
     sequence: u16,
+    timer: &impl Timer,
 ) -> Result<Ended, Failure> {
     let mut header = [0_u8; 24];
     header[0] = 0x08;
@@ -272,7 +274,7 @@ pub(super) async fn single(
         header.get(offset).copied().unwrap_or(offset as u8)
     })?;
     start(access, ordinary, lease, length, frames.power, TIMEOUT)?;
-    await_completion(access, ordinary).await
+    await_completion(access, ordinary, timer).await
 }
 
 /// The octets of a [`probe_request`]: its header and its two elements.
@@ -336,6 +338,7 @@ pub(super) async fn probe_request(
     station: [u8; 6],
     length: usize,
     sequence: u16,
+    timer: &impl Timer,
 ) -> Result<Ended, Failure> {
     let length = length.max(PROBE_LENGTH).min(FRAME);
     let extra = length.saturating_sub(PROBE_LENGTH);
@@ -369,7 +372,7 @@ pub(super) async fn probe_request(
             .unwrap_or_else(|| filling(offset.saturating_sub(PROBE_LENGTH), extra, sequence))
     })?;
     start(access, ordinary, lease, length, frames.power, TIMEOUT)?;
-    await_completion(access, ordinary).await
+    await_completion(access, ordinary, timer).await
 }
 
 /// The ordinary queue as the MAC holds it now, in the service's words.

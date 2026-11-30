@@ -9396,6 +9396,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "task slots hold their futures in static storage polled in place, and the executor's one waker vtable",
     ),
     (
+        "portable/memory/src/level_place.rs",
+        "unsafe_code",
+        1,
+        "a level task's place is a static that its line's entry and its owner enter at disjoint times",
+    ),
+    (
+        "chips/family/platform/executor/src/level.rs",
+        "unsafe_code",
+        1,
+        "a level task's place holds its future in static storage entered by its line's entry and its owner at disjoint times, and the one vtable's level kind dereferences the place's wake slot",
+    ),
+    (
         "chips/family/platform/executor/src/task.rs",
         "unused_doc_comments",
         1,
@@ -9612,6 +9624,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_PROBE,
     ),
     (
+        "hil/probes/esp32s31-case-c-sender/src/image.rs",
+        "dead_code",
+        1,
+        "kept for the retirement; the pair's end command, which takes it, removes this",
+    ),
+    (
         "hil/probes/esp32s31-case-c-sender/src/radio.rs",
         "clippy::too_many_arguments",
         2,
@@ -9670,6 +9688,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "dead_code",
         2,
         "the receive ring's probe stops; the sender holds its ring / the receive ring's probe's phase",
+    ),
+    (
+        "hil/probes/esp32s31-rx-ring/src/image.rs",
+        "dead_code",
+        1,
+        "kept for the retirement; the pair's end command, which takes it, removes this",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",

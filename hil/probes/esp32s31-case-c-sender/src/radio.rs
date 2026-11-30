@@ -25,7 +25,6 @@ use oer_chips_esp32s31_hal::{
     types::MacTxPowerPair,
 };
 use oer_chips_esp32s31_platform_board as board;
-use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_esp32s31_radio_phy::{
     NoopPhyTargetObserver, PhyCalibrationIdentity, PhyConfig, PhyRegisterConfig, PhyState,
     PhyTargetObserver, PhyTxTargetPowerProfile, RomShortDelay, enable_wifi_rx,
@@ -50,14 +49,15 @@ pub(crate) type Radio = RadioDomain;
 /// The guard that RF is open, over the session's parts.
 pub(crate) type RfOpen<'a, 't> =
     oer_chips_esp32s31_radio_phy::RfOpen<'a, CooperativeTimer<'t>, RomShortDelay>;
-pub(crate) type Cooperative =
-    oer_chips_family_platform_executor::Cooperative<Esp32s31, EmbassyClock>;
+/// The radio level's one timer: TIMG0 T0's deadline, read on the
+/// application's clock.
+pub(crate) type TaskTimer = oer_chips_family_platform_executor::LevelTimer<EmbassyClock>;
 /// The executor's cooperative timer beside the settle counter at the adopted
 /// CPU rate, counting its waits in the session's book: what the PHY's
 /// operations take.
 pub(crate) type CooperativeTimer<'t> = oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<
     't,
-    Cooperative,
+    TaskTimer,
     oer_chips_esp32s31_hal::system::cycles::CycleCounter,
     &'t WaitBook,
 >;
@@ -611,40 +611,30 @@ where
 /// The radio's private hand-over between its owner, a task of the
 /// application's level, and the radio level's task: `portable/memory`'s
 /// exchange, one command in work at a time and its one result. The radio's
-/// end is woken from the level below it, so it names `PriorityWaker`s; the
-/// owner's end ordinary wakers. The composition splits it once: the owner
-/// holds [`Commands`], the radio level's task [`Work`], and nothing else
-/// names them.
-pub(crate) type Handover<Q, A> = oer_portable_memory::Exchange<
-    Q,
-    A,
-    oer_portable_sync::PriorityWaker,
-    oer_portable_memory::AtomicWaker,
->;
+/// end is notified by a pend of its level task's line (`N`, the image's
+/// `LevelNotify`), the owner's end by ordinary wakers. The composition
+/// splits it once: the owner holds [`Commands`], the radio level's task
+/// [`Work`], and nothing else names them.
+pub(crate) type Handover<Q, A, N> =
+    oer_portable_memory::Exchange<Q, A, N, oer_portable_memory::AtomicWaker>;
 /// The owner's end of the hand-over.
-pub(crate) type Commands<Q, A> = oer_portable_memory::Asking<
-    'static,
-    Q,
-    A,
-    oer_portable_sync::PriorityWaker,
-    oer_portable_memory::AtomicWaker,
->;
+pub(crate) type Commands<Q, A, N> =
+    oer_portable_memory::Asking<'static, Q, A, N, oer_portable_memory::AtomicWaker>;
 /// The radio level's end of the hand-over.
-pub(crate) type Work<Q, A> = oer_portable_memory::Answering<
-    'static,
-    Q,
-    A,
-    oer_portable_sync::PriorityWaker,
-    oer_portable_memory::AtomicWaker,
->;
+pub(crate) type Work<Q, A, N> =
+    oer_portable_memory::Answering<'static, Q, A, N, oer_portable_memory::AtomicWaker>;
 /// The permit of one command's result.
 pub(crate) type Done<'a, A> = oer_portable_memory::Reply<'a, A, oer_portable_memory::AtomicWaker>;
 
-/// The hand-over, for a static of the composition.
-pub(crate) const fn handover<Q, A>() -> Handover<Q, A> {
+/// The hand-over over the radio level's two notifies: requests arrived and
+/// room for an answer, both its line's pend.
+pub(crate) const fn handover<Q, A, N: oer_portable_memory::QueueNotify>(
+    requests_arrive: N,
+    answer_room: N,
+) -> Handover<Q, A, N> {
     oer_portable_memory::Exchange::with_notifies(
-        oer_portable_sync::PriorityWaker::new(),
-        oer_portable_sync::PriorityWaker::new(),
+        requests_arrive,
+        answer_room,
         oer_portable_memory::AtomicWaker::new(),
         oer_portable_memory::AtomicWaker::new(),
     )

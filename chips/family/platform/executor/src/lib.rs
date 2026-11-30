@@ -123,6 +123,20 @@ pub mod systimer;
 pub use software_line::SoftwareInterrupt;
 #[cfg(any(feature = "chip", test))]
 pub mod task;
+
+#[cfg(test)]
+extern crate std;
+
+#[cfg(any(feature = "chip", test))]
+pub mod level;
+#[cfg(any(feature = "chip", test))]
+pub use level::{Ended, LevelAlarm, LevelNotify, LevelTimer, Running, TaskLine};
+
+#[cfg(any(feature = "chip", test))]
+#[doc(hidden)]
+pub mod __level {
+    pub use oer_chips_family_platform_interrupt_table::{Here, TaskHost};
+}
 #[cfg(feature = "chip")]
 mod time_driver;
 #[cfg(any(feature = "chip", test))]

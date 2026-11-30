@@ -82,9 +82,14 @@ mod here;
 pub use here::Here;
 mod pend;
 pub use pend::{Pend, PendLine};
+mod task;
+pub use task::{
+    TaskBound, TaskController, TaskEntry, TaskHost, TaskLineControl, TaskLinePend, TaskPart,
+};
 mod router;
 pub use router::{
-    Bound, Controller, Error, EventAuthority, LineExpectation, LineObservation, Router, Silent,
+    Bound, Controller, Error, EventAuthority, Holds, LineExpectation, LineObservation, Router,
+    Silent, WithPend,
 };
 
 pub mod signal;
@@ -890,6 +895,15 @@ macro_rules! interrupt_sources {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __interrupt_handler {
+    ([$(#[$attribute:meta])*], $token:ident, Task, $handler:path, [], $hart:literal, $line:literal) => {
+        $crate::__private::link_fn! {
+            interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
+            $(#[$attribute])*
+            extern "C" fn __handler() {
+                $crate::__private::task_vector::<$token, $handler>();
+            }
+        }
+    };
     ([$(#[$attribute:meta])*], $token:ident, Executor, $handler:path, [], $hart:literal, $line:literal) => {
         $crate::__private::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
@@ -938,6 +952,9 @@ macro_rules! __executor_entry {
             type Handler = $handler;
         }
     };
+    (Task, $token:ident, $handler:path) => {
+        impl $crate::TaskEntry for $token {}
+    };
     ($class:ident, $token:ident, $handler:path) => {};
 }
 
@@ -976,6 +993,9 @@ macro_rules! __class {
     (LevelTask) => {
         $crate::Class::LevelTask
     };
+    (Task) => {
+        $crate::Class::LevelTask
+    };
 }
 
 #[doc(hidden)]
@@ -983,7 +1003,7 @@ pub mod __private {
     use crate::{Binding, Class, Lines};
 
     pub use oer_portable_memory::{HandlerCell, link_fn};
-    pub use oer_portable_riscv::clic;
+    pub use oer_portable_riscv::{OnHart, clic};
     pub use static_cell::StaticCell;
 
     /// The one entry point of every entry's vector: lend the entry's part
@@ -992,6 +1012,11 @@ pub mod __private {
     /// so the cell always holds it; a cell found empty or lent runs nothing
     /// and never panics. Root Clippy policy forbids every call but the
     /// table macro's vector (`disallowed-methods`).
+    #[inline(always)]
+    pub fn task_vector<E: crate::TaskEntry, H: crate::TaskHost<E>>() {
+        H::enter(crate::Here::new());
+    }
+
     #[inline(always)]
     pub fn vector<E: crate::Entry>(handler: for<'call> fn(&mut E::Part, crate::Here<'call, E>)) {
         let _ = E::PROOF
@@ -1557,6 +1582,60 @@ macro_rules! __fake_controller {
             Disable {
                 line: u8,
             },
+            /// A task line bound and left disabled.
+            BindTaskLine {
+                line: u8,
+                control: $crate::__private::clic::Control,
+            },
+        }
+
+        /// One store of a fake task line's pend or control.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum TaskWrite {
+            Enable,
+            Disable,
+            Clear,
+            Pend,
+        }
+
+        /// The fake log of every task line's stores.
+        pub type TaskLog = ::std::sync::Arc<::std::sync::Mutex<::std::vec::Vec<(u8, TaskWrite)>>>;
+
+        fn store(log: &TaskLog, line: u8, write: TaskWrite) {
+            if let Ok(mut log) = log.lock() {
+                log.push((line, write));
+            }
+        }
+
+        /// The fake pend of one task line: each store logged with its line.
+        #[derive(Clone)]
+        pub struct FakeTaskPend {
+            pub line: u8,
+            pub log: TaskLog,
+        }
+
+        impl<const H: u8> $crate::TaskLinePend<H> for FakeTaskPend {
+            fn pend(&self, _hart: &$crate::__private::OnHart<H>) {
+                store(&self.log, self.line, TaskWrite::Pend);
+            }
+        }
+
+        /// The fake control of one task line.
+        pub struct FakeTaskControl {
+            pub line: u8,
+            pub log: TaskLog,
+        }
+
+        impl<const H: u8> $crate::TaskLineControl<H> for FakeTaskControl {
+            fn enable(&mut self, _hart: &$crate::__private::OnHart<H>) {
+                store(&self.log, self.line, TaskWrite::Enable);
+            }
+            fn disable(&mut self, _hart: &$crate::__private::OnHart<H>) {
+                store(&self.log, self.line, TaskWrite::Disable);
+            }
+            fn clear(&mut self, _hart: &$crate::__private::OnHart<H>) {
+                store(&self.log, self.line, TaskWrite::Clear);
+            }
         }
 
         /// A fake line: what it was written, or a word a test puts there as
@@ -1590,6 +1669,8 @@ macro_rules! __fake_controller {
             pub routes: [Option<u8>; 8],
             pub lines: [FakeLine; 48],
             pub writes: ::std::vec::Vec<Write>,
+            /// The stores of every task line's pend and control.
+            pub task_log: TaskLog,
         }
 
         impl FakeController {
@@ -1601,7 +1682,31 @@ macro_rules! __fake_controller {
                     routes: [Some(20); 8],
                     lines: [FakeLine::Bound($crate::__private::clic::Control::level::<1, 3>()); 48],
                     writes: ::std::vec::Vec::new(),
+                    task_log: ::std::sync::Arc::default(),
                 }
+            }
+        }
+
+        impl<const H: u8> $crate::TaskController<H> for FakeController {
+            type TaskPend = FakeTaskPend;
+            type TaskControl = FakeTaskControl;
+            fn bind_task_line(
+                &mut self,
+                line: u8,
+                control: $crate::__private::clic::Control,
+            ) -> (FakeTaskPend, FakeTaskControl) {
+                self.lines[usize::from(line)] = FakeLine::Disabled;
+                self.writes.push(Write::BindTaskLine { line, control });
+                (
+                    FakeTaskPend {
+                        line,
+                        log: ::std::sync::Arc::clone(&self.task_log),
+                    },
+                    FakeTaskControl {
+                        line,
+                        log: ::std::sync::Arc::clone(&self.task_log),
+                    },
+                )
             }
         }
 

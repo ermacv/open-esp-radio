@@ -6,7 +6,7 @@
 //! (`amsdu`) or cell E's (`ccmp`).
 use crate::pair;
 use crate::radio::{
-    Brought, Cooperative, CooperativeTimer, Failure, Placed, SessionParts, apart, begin, bring_up,
+    Brought, CooperativeTimer, Failure, Placed, SessionParts, TaskTimer, apart, begin, bring_up,
     phase, place, prepare, stop,
 };
 use crate::usb;
@@ -17,8 +17,9 @@ use oer_chips_esp32s31_hal::{
     peripherals::watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD_MS, RwdtRegisters},
     peripherals::{
         efuse::{FactoryIdentity, Interface},
-        software_interrupt::{FromCpu0Irq, FromCpu2Irq},
-        system_timer::{SystimerAlarm0, SystimerAlarm1},
+        software_interrupt::FromCpu0Irq,
+        system_timer::SystimerAlarm1,
+        timg0_alarm::{MAX_DELAY_MICROS, Timg0AlarmInterrupt, Timg0AlarmProgram},
     },
     radio::ieee80211::{
         dma::{
@@ -33,7 +34,7 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_esp32s31_radio_phy::{PhyCalibrationIdentity, phy_get_rf_cal_version};
-use oer_chips_family_platform_executor::{Executor, InterruptExecutor};
+use oer_chips_family_platform_executor::{Executor, LevelAlarm, LevelNotify, Running};
 use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, SenderRequest};
 use oer_portable_clock::{Clock, Timer};
 use oer_portable_diagnostics::{Name, name};
@@ -67,17 +68,88 @@ static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::Sta
 oer_chips_family_platform_interrupt_table::interrupt_table! {
     lines: oer_chips_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
-    contexts { app: 1; radio_exec: 2; radio_irq: 3; }
+    contexts { app: 1; radio_task: 2; radio_irq: 4; }
     wake: WakeToken = FromCpu0Irq => oer_chips_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
-    radio: RadioToken = FromCpu2Irq => oer_chips_family_platform_executor::Round<RadioTasks>, line 17, context radio_exec, hart 0, Executor;
-    radio_alarm: RadioAlarm = SystimerAlarm0 => oer_chips_family_platform_executor::alarm_interrupt::<RadioTasks, 0, SystimerAlarm0>, line 18, context radio_irq, hart 0, Hardware;
+    radio: RadioTask = oer_chips_family_platform_interrupt_table::TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
+    radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
     app_alarm: AppAlarm = SystimerAlarm1 => oer_chips_family_platform_executor::alarm_interrupt::<AppTasks, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
 }
 
-oer_chips_family_platform_executor::tasks! {
-    pub RadioTasks: InterruptExecutor<Esp32s31, 2> {
-        session(parts: SessionParts, work: crate::radio::Work<SenderCommand, Answer>, reset: u32) = session_task;
+/// The radio level's pend: by TIMG0 T0's handler above it, or by the
+/// owner's task below it.
+pub type RadioPend = oer_chips_family_platform_interrupt_table::Pend<
+    RadioTask,
+    RadioAlarm,
+    WakeToken,
+    oer_chips_esp32s31_hal::system::platform::LinePend<'static, 0, 17>,
+    0,
+>;
+/// TIMG0 T0's interrupt part with the radio level's pend its handler raises.
+pub type RadioAlarmPart =
+    oer_chips_family_platform_interrupt_table::WithPend<Timg0AlarmInterrupt, RadioPend>;
+/// The radio level's notify: a pend of its line, by the owner's task.
+pub type RadioNotify = LevelNotify<
+    Esp32s31,
+    RadioTask,
+    RadioAlarm,
+    WakeToken,
+    oer_chips_esp32s31_hal::system::platform::LinePend<'static, 0, 17>,
+>;
+/// The radio level's end of the hand-over.
+pub type RadioWork = crate::radio::Work<SenderCommand, Answer, RadioNotify>;
+
+/// What the radio level's task is started with.
+pub struct RadioStart {
+    parts: SessionParts,
+    work: RadioWork,
+    reset: u32,
+    alarm: RadioAlarmProgram,
+}
+
+oer_chips_family_platform_executor::level_task! {
+    RadioLevel: RadioTask, Esp32s31 {
+        start: RadioStart, future: SessionRun, output: core::convert::Infallible,
+    } = session_future;
+}
+
+/// TIMG0 T0 as the radio task's alarm: its program part and the proof that
+/// its interrupt is bound to its handler.
+pub struct RadioAlarmProgram {
+    program: Timg0AlarmProgram,
+    bound: oer_chips_family_platform_interrupt_table::Bound<RadioAlarm>,
+}
+
+impl LevelAlarm for RadioAlarmProgram {
+    fn arm_after(&mut self, delay: Duration) {
+        // From one microsecond to the longest the alarm holds: a longer
+        // deadline is asked again when the alarm comes.
+        let micros = match delay.as_micros() {
+            0 => 1,
+            micros => micros.min(MAX_DELAY_MICROS),
+        };
+        if self
+            .program
+            .arm_after(Duration::from_micros(micros), &self.bound)
+            .is_err()
+        {
+            // Inside the alarm's range by the bounds above: no delay is
+            // refused, and the alarm stays as the last arm left it.
+            self.program.disarm();
+        }
+    }
+    fn disarm(&mut self) {
+        self.program.disarm();
+    }
+}
+
+/// TIMG0 T0's handler: its alarm acknowledged, the radio task pended.
+pub fn radio_alarm(
+    alarm: &mut RadioAlarmPart,
+    here: oer_chips_family_platform_interrupt_table::Here<'_, RadioAlarm>,
+) {
+    if alarm.part.acknowledge().pending {
+        alarm.pend.from_handler(&here);
     }
 }
 oer_chips_family_platform_executor::tasks! {
@@ -112,6 +184,8 @@ fn main(
             runtime_entropy,
             runtime_watchdogs,
             runtime_cycles,
+            runtime_timg0,
+            runtime_pend_lines,
         ),
         _psram,
         mut adopted,
@@ -139,6 +213,8 @@ fn main(
                 hardware.entropy,
                 hardware.watchdogs,
                 hardware.cycles,
+                hardware.timg0_alarm,
+                hardware.pend_lines,
             )
         },
     ) {
@@ -158,32 +234,50 @@ fn main(
     let station = factory.address(Interface::Station);
     let ap = factory.address(Interface::AccessPoint);
     let timer = runtime_system_timer;
-    let mut timer_ready = oer_chips_family_platform_executor::init::<Esp32s31, 2, _, _, _, _>(
+    // The application's executor is the time driver's writer: the radio's
+    // level task has a timer of its own (TIMG0 T0).
+    let timer_ready = oer_chips_family_platform_executor::init::<Esp32s31, 0, _, _, _, _>(
         oer_chips_family_platform_executor::systimer::SystemTimer {
             comparators: timer.comparators,
             counter: timer.counter,
         },
         adopted.router(),
-        interrupts.radio_alarm,
-        timer.alarm0,
-    )
-    .unwrap_or_else(|failure| failure.reset());
-    oer_chips_family_platform_executor::bind::<Esp32s31, 0, _, _, _, _>(
-        &mut timer_ready,
-        adopted.router(),
         interrupts.app_alarm,
         timer.alarm1,
     )
     .unwrap_or_else(|failure| failure.reset());
+    // No other executor binds an alarm: the readiness is not asked again.
+    let _ = timer_ready;
     // No Wi-Fi interrupt consumer is installed: the session polls.
     let mut wifi_irqs = runtime_wifi_interrupts;
     wifi_irqs.mac.mask_all_mac_interrupts();
     wifi_irqs.power.mask_all_power_interrupts();
     let software = runtime_software_interrupts;
-    let (hart, router) = adopted.parts();
-    let radio_executor = InterruptExecutor::<Esp32s31, 2>::new(software.line2)
-        .start(hart, router, interrupts.radio, software.irq2, ())
-        .unwrap_or_else(|failure| failure.reset());
+    // The radio level's task: its line bound disabled, TIMG0 T0's
+    // interrupt bound to its handler above it.
+    let (radio_line, radio_bound) =
+        oer_chips_family_platform_executor::level::bind::<RadioLevel, _, 0, _>(
+            adopted.router(),
+            interrupts.radio,
+        );
+    let pend_lines = runtime_pend_lines;
+    let Ok(alarm_bound) = adopted.router().bind(
+        interrupts.radio_alarm,
+        RadioAlarmPart {
+            part: runtime_timg0.interrupt,
+            pend: RadioPend::of_task(&radio_bound, pend_lines.line::<17>()),
+        },
+    ) else {
+        fail(name!("radio-alarm"; 32));
+    };
+    let alarm = RadioAlarmProgram {
+        program: runtime_timg0.program,
+        bound: alarm_bound,
+    };
+    let notifies = (
+        RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>())),
+        RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>())),
+    );
     let mut rng =
         oer_chips_esp32s31_hal::peripherals::entropy::Entropy::new(runtime_entropy, runtime_cycles);
     let (seed, boot) = match (rng.random(), rng.random(), rng.random()) {
@@ -220,10 +314,24 @@ fn main(
             )
         },
     };
-    let Some(handover) = RADIO.try_take() else {
+    let Some(handover) = RADIO.try_init(crate::radio::handover(notifies.0, notifies.1)) else {
         fail(name!("radio-handover"; 32));
     };
     let (commands, work) = handover.split();
+    let Ok(on_hart) = oer_portable_riscv::OnHart::<0>::check() else {
+        fail(name!("hart"; 32));
+    };
+    // The acceptance point: the radio level's task started, its line
+    // enabled; its first entry comes once interrupts are enabled.
+    let running = radio_line.start(
+        RadioStart {
+            parts,
+            work,
+            reset: u32::from(reset_cause.code()),
+            alarm,
+        },
+        &on_hart,
+    );
     let Some(writer) = WRITER.try_take() else {
         fail(name!("writer"; 32));
     };
@@ -239,11 +347,11 @@ fn main(
         },
         writer,
         observing,
-        owner: Owner { commands },
+        owner: Owner {
+            commands,
+            radio: running,
+        },
     };
-    if RadioTasks::session(&radio_executor, parts, work, u32::from(reset_cause.code())).is_err() {
-        fail(name!("session-task"; 32));
-    }
     let (mut router, hart) = match adopted.enable_interrupts() {
         Ok(value) => value,
         Err(error) => fail(error.name()),
@@ -387,7 +495,13 @@ impl oer_hil_agent::serve::Answer for Answer {
 /// it for each command, and it commands the radio level's task through the
 /// radio's hand-over, whose asking end it holds alone.
 pub(crate) struct Owner {
-    commands: crate::radio::Commands<SenderCommand, Answer>,
+    commands: crate::radio::Commands<SenderCommand, Answer, RadioNotify>,
+    /// The radio level's task, running: its retirement is the owner's.
+    #[expect(
+        dead_code,
+        reason = "kept for the retirement; the pair's end command, which takes it, removes this"
+    )]
+    radio: Running<RadioLevel, oer_chips_esp32s31_hal::system::platform::TaskControl<0>>,
 }
 
 impl oer_hil_agent::serve::Run<Owner> for SenderCommand {
@@ -419,8 +533,8 @@ impl service::SenderObserver for Observing {
 }
 
 /// The radio's hand-over between its owner and the radio level's task.
-static RADIO: static_cell::ConstStaticCell<crate::radio::Handover<SenderCommand, Answer>> =
-    static_cell::ConstStaticCell::new(crate::radio::handover());
+static RADIO: static_cell::StaticCell<crate::radio::Handover<SenderCommand, Answer, RadioNotify>> =
+    static_cell::StaticCell::new();
 
 /// What the host's link takes at boot: the console, this boot's identity,
 /// what the adoption read and the mailbox's console end.
@@ -475,44 +589,37 @@ mod amsdu;
 mod ccmp;
 mod transmit;
 
-type SessionRun = impl core::future::Future<Output = ()>;
-static SESSION: static_cell::ConstStaticCell<oer_portable_memory::StaticPlace<SessionRun>> =
-    static_cell::ConstStaticCell::new(oer_portable_memory::StaticPlace::new());
+type SessionRun = impl core::future::Future<Output = core::convert::Infallible>;
 
 /// The radio level's one task: the worker that drives the radio, each step
-/// as the host asks for it.
+/// as the host asks for it, under its timer's driver.
 #[define_opaque(SessionRun)]
-fn session_future(
-    parts: SessionParts,
-    inbox: crate::radio::Work<SenderCommand, Answer>,
-    reset: u32,
-) -> SessionRun {
+fn session_future(start: RadioStart) -> SessionRun {
     async move {
-        match worker(parts, inbox, reset).await {
-            Ok(never) => match never {},
+        let RadioStart {
+            parts,
+            work,
+            reset,
+            mut alarm,
+        } = start;
+        let timer = TaskTimer::new(EmbassyClock);
+        let worked = oer_chips_family_platform_executor::level::drive(
+            &timer,
+            &mut alarm,
+            worker(parts, work, reset, &timer),
+        )
+        .await;
+        match worked {
+            Ok(never) => never,
             Err(Ended::Console) => fail(name!("console"; 32)),
         }
     }
 }
 
-async fn session_task(
-    parts: SessionParts,
-    inbox: crate::radio::Work<SenderCommand, Answer>,
-    reset: u32,
-) {
-    let Some(place) = SESSION.try_take() else {
-        fail(name!("session-place"; 32));
-    };
-    place.future(|| session_future(parts, inbox, reset)).await;
-}
-
-/// Wait `micros` on the executor's clock.
-pub(crate) async fn wait_micros(micros: u64) {
-    if let Some(at) = EmbassyClock
-        .now()
-        .checked_add(Duration::from_micros(micros))
-    {
-        EmbassyClock.wait_until(at).await;
+/// Wait `micros` on the radio level's timer.
+pub(crate) async fn wait_micros(timer: &impl Timer, micros: u64) {
+    if let Some(at) = timer.now().checked_add(Duration::from_micros(micros)) {
+        timer.wait_until(at).await;
     }
 }
 
@@ -558,9 +665,7 @@ fn refuse(identity: Reply<'_>, request: SenderCommand, refusal: Refusal) {
 
 /// After the bring-up's failure or the stop: the cold snapshot still
 /// answers, every other step is refused, until the next boot.
-async fn down(
-    mut inbox: crate::radio::Work<SenderCommand, Answer>,
-) -> Result<core::convert::Infallible, Ended> {
+async fn down(mut inbox: RadioWork) -> Result<core::convert::Infallible, Ended> {
     loop {
         let (request, identity) = inbox.next().await;
         refuse(identity, request, Refusal::Down);
@@ -585,8 +690,9 @@ fn next(sequence: &mut u16) -> u16 {
 /// The sender's worker: each step the host asks for, in its order.
 async fn worker(
     parts: SessionParts,
-    mut inbox: crate::radio::Work<SenderCommand, Answer>,
+    mut inbox: RadioWork,
     reset: u32,
+    waits: &TaskTimer,
 ) -> Result<core::convert::Infallible, Ended> {
     let identity = parts.identity;
     let cycles = parts.cycles;
@@ -598,9 +704,8 @@ async fn worker(
             other => refuse(id, other, Refusal::NotUp),
         }
     };
-    let cooperative = Cooperative::new(EmbassyClock);
     let book = crate::radio::WaitBook::default();
-    let timer = CooperativeTimer::counted(&cooperative, cycles, &book);
+    let timer = CooperativeTimer::counted(waits, cycles, &book);
     let mut platform = ();
     // The sender's frame number, one a frame it sends to the receiver or
     // broadcasts, so that each frame is told apart.
@@ -777,7 +882,7 @@ async fn worker(
                 let mut failure = None;
                 for frame in 0..request.frames {
                     if frame != 0 && request.gap_micros != 0 {
-                        wait_micros(u64::from(request.gap_micros)).await;
+                        wait_micros(&timer, u64::from(request.gap_micros)).await;
                     }
                     let sent = match request.to {
                         service::To::Receiver { length } => {
@@ -792,6 +897,7 @@ async fn worker(
                                 },
                                 usize::from(length),
                                 next(&mut sequence),
+                                &timer,
                             )
                             .await
                         }
@@ -803,6 +909,7 @@ async fn worker(
                                 station,
                                 usize::from(length),
                                 next(&mut sequence),
+                                &timer,
                             )
                             .await
                         }
@@ -857,6 +964,7 @@ async fn worker(
                     },
                     usize::from(request.length),
                     next(&mut sequence),
+                    &timer,
                 )
                 .await
                 {
@@ -896,6 +1004,7 @@ async fn worker(
                         rounds: request.rounds,
                     },
                     &mut access,
+                    &timer,
                 )
                 .await;
                 let micros = u32::try_from(

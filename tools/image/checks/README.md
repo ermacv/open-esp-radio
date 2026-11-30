@@ -145,6 +145,10 @@ level number or a handler's name, decides the rules:
   SRAM/ROM. Cached flash XIP is forbidden on both sides. The strict part's
   cached data is reported as for hardware levels; its waker calls are not
   checked (an executor wakes its own tasks).
+- **Level task** levels are cut as executor levels are: the entry up to its
+  marked poll boundary (the level's poll of its task) is strict, the task's
+  code beyond it is task code, which may execute from PSRAM, its hot path
+  placed in SRAM by `#[hot]`.
 - **Exempt** entries are hardware handlers that break one named rule:
   `ExecutorLevel` (on their core's executor level) or `WakerCall` (a waker
   call that only their own handler reaches is waived; the same site reached

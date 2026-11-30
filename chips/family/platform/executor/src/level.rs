@@ -1,0 +1,452 @@
+//! A level's task: one `async fn` in a static place of its own, polled by
+//! its line's entry, started and retired by its owner on a level below it on
+//! the same hart.
+//!
+//! - **The place** ([`LevelPlace`], `portable/memory`'s) holds the task's
+//!   stage, its future's storage, the line's pend for the level waker and
+//!   the one-slot hand-over of the end, which carries the output. Its
+//!   operations, each with who may call it, are its home's; this module
+//!   makes one call of each.
+//! - **The bind** ([`bind`]) takes the entry's token: the router binds the
+//!   line disabled and gives its pend and its control, once; the pend goes
+//!   to the place's slot, and the owner's handle ([`TaskLine`]) holds the
+//!   control and a pend by value.
+//! - **A start** ([`TaskLine::start`]) writes the start into the place,
+//!   enables the line and pends it: the acceptance point.
+//! - **The poll** ([`enter`]) is the place's one entry operation, under the
+//!   vector's witness: the future made in place from the start at the first
+//!   entry, polled with the level waker, and at its end dropped and its
+//!   output sent.
+//! - **The end** ([`Running::ended`]) gives the output with the proof
+//!   ([`Ended`]); **the retirement** ([`Running::retire`]) takes the proof,
+//!   disables the line, clears its pending byte and empties the place.
+//!
+//! The level waker's data is the address of the place's pend slot: even by
+//! the slot's alignment, which the place checks at build, where a task's
+//! word is odd ([`wake_level`]).
+//!
+//! **Hart 0.** A level's task, its owner and its raisers are on hart 0, and
+//! the module names it: `OnHart<0>`, the binding's `LevelPend:
+//! TaskLinePend<0>`, `Wakes::level_hart`. It is a choice, not the
+//! language's limit: the entry's hart is a constant of its type
+//! (`Entry::HART`), and a const parameter cannot be set from an associated
+//! const of a type parameter in stable Rust, but a level host could carry
+//! its hart as its own const parameter, checked against the entry's in a
+//! const block, as `Pend` is. A level's task on hart 1 needs that
+//! parameter on the host, the hart's controller giving its task lines
+//! (`TaskController<1>`), and a binding's pend of hart 1 for the waker,
+//! whose `level_hart` then proves hart 1.
+#![allow(
+    unsafe_code,
+    reason = "the level waker is made from the place's pend slot and reads it back from its word, and the place's bind, entry and return to rest are called under their contracts"
+)]
+
+use core::{
+    cell::Cell,
+    future::Future,
+    marker::PhantomData,
+    pin::Pin,
+    task::{Context, Poll, RawWaker, Waker},
+};
+
+use oer_chips_family_platform_interrupt_table::{
+    Here, Router, TaskController, TaskEntry, TaskLineControl, TaskLinePend,
+};
+use oer_portable_clock::{Clock, Timer};
+use oer_portable_memory::{LevelEnded, LevelResting, LevelRunning};
+use oer_portable_riscv::OnHart;
+use oer_portable_time::{Duration, Instant};
+
+use crate::task::{PollBoundary, Wakes};
+
+pub use oer_portable_memory::LevelPlace;
+
+/// The place of level task `H`.
+pub type PlaceOf<H> = LevelPlace<
+    <H as LevelHost>::Start,
+    <H as LevelHost>::Future,
+    <H as LevelHost>::Output,
+    <<H as LevelHost>::Binding as Wakes>::LevelPend,
+>;
+type RestingOf<H> = LevelResting<
+    <H as LevelHost>::Start,
+    <H as LevelHost>::Future,
+    <H as LevelHost>::Output,
+    <<H as LevelHost>::Binding as Wakes>::LevelPend,
+>;
+type RunningOf<H> = LevelRunning<
+    <H as LevelHost>::Start,
+    <H as LevelHost>::Future,
+    <H as LevelHost>::Output,
+    <<H as LevelHost>::Binding as Wakes>::LevelPend,
+>;
+
+/// The proof that level task `H`'s future returned and its output was
+/// taken: made only by [`Running::ended`]. Zero-sized; neither `Copy` nor
+/// `Clone`.
+pub type Ended<H> = LevelEnded<
+    <H as LevelHost>::Start,
+    <H as LevelHost>::Future,
+    <H as LevelHost>::Output,
+    <<H as LevelHost>::Binding as Wakes>::LevelPend,
+>;
+
+/// A level task's host, declared by [`level_task!`](crate::level_task): its
+/// entry, its binding, its start, future and output, and its place.
+pub trait LevelHost: Sized + 'static {
+    /// The task's entry.
+    type Entry: TaskEntry;
+    /// The chip binding whose one vtable the task's waker is.
+    type Binding: Wakes;
+    /// What a start hands the task: it crosses from the owner to the entry.
+    type Start: Send + 'static;
+    /// The task's future.
+    type Future: Future<Output = Self::Output> + 'static;
+    /// What the task returns: it crosses from the entry to the owner.
+    type Output: Send + 'static;
+    /// The task's place.
+    fn place() -> &'static PlaceOf<Self>;
+    /// The task's future from its start.
+    fn make(start: Self::Start) -> Self::Future;
+}
+
+/// The line of level task `H`, bound and disabled: the place's resting
+/// handle, the line's control `K` and its pend. What the bind gives and a
+/// retirement gives back.
+#[must_use = "the task's line is started and retired only through its line"]
+pub struct TaskLine<H: LevelHost, K> {
+    place: RestingOf<H>,
+    control: K,
+    pend: <H::Binding as Wakes>::LevelPend,
+}
+
+/// Level task `H` started: its line enabled until the retirement.
+#[must_use = "a running task is retired only through this value"]
+pub struct Running<H: LevelHost, K> {
+    place: RunningOf<H>,
+    control: K,
+    pend: <H::Binding as Wakes>::LevelPend,
+}
+
+/// Bind level task `H`'s line: the router binds it disabled and gives its
+/// pend and control, once (the token); the pend goes to the place's slot.
+/// With the line, the proof of the bind, from which the task's pends are
+/// made.
+pub fn bind<H, C, const HART: u8, T>(
+    router: &mut Router<C, HART, T>,
+    token: H::Entry,
+) -> (
+    TaskLine<H, C::TaskControl>,
+    oer_chips_family_platform_interrupt_table::TaskBound<H::Entry>,
+)
+where
+    H: LevelHost,
+    H::Entry: oer_chips_family_platform_interrupt_table::Entry<Table = T>,
+    C: TaskController<HART, TaskPend = <H::Binding as Wakes>::LevelPend>,
+    T: oer_chips_family_platform_interrupt_table::Table,
+{
+    let (bound, pend, control) = router.bind_task_line(token);
+    // SAFETY: the bind consumed the entry's token, so this is the place's
+    // one bind; no other operation on it ran before: the entry runs only
+    // with its line enabled, which only the `TaskLine` this gives does, and
+    // a level waker exists only from an entry.
+    let place = unsafe { H::place().bind(pend.clone()) };
+    (
+        TaskLine {
+            place,
+            control,
+            pend,
+        },
+        bound,
+    )
+}
+
+impl<H: LevelHost, K: TaskLineControl<0>> TaskLine<H, K> {
+    /// Start the task with `start`: the start into its place, its line
+    /// enabled and pended, the acceptance point. Refuses nothing.
+    pub fn start(self, start: H::Start, hart: &OnHart<0>) -> Running<H, K> {
+        let TaskLine {
+            place,
+            mut control,
+            pend,
+        } = self;
+        let place = place.start(start);
+        control.enable(hart);
+        pend.pend(hart);
+        Running {
+            place,
+            control,
+            pend,
+        }
+    }
+}
+
+impl<H: LevelHost, K: TaskLineControl<0>> Running<H, K> {
+    /// The end of the task: once its future returned, its output with the
+    /// proof of it.
+    pub async fn ended(&mut self) -> (Ended<H>, H::Output) {
+        self.place.ended().await
+    }
+
+    /// Retire the ended task: its line disabled and its pending byte
+    /// cleared, then its place empty.
+    pub fn retire(self, ended: Ended<H>, hart: &OnHart<0>) -> TaskLine<H, K> {
+        let Running {
+            place,
+            mut control,
+            pend,
+        } = self;
+        control.disable(hart);
+        control.clear(hart);
+        // SAFETY: the line is disabled by the store above, made by its
+        // holder on its hart, where the owner runs below the entry: no entry
+        // runs now or until the next start enables it.
+        let place = unsafe { place.rest(ended) };
+        TaskLine {
+            place,
+            control,
+            pend,
+        }
+    }
+}
+
+/// One entry of level task `H`'s line: the place's entry operation with
+/// the level waker. An entry that finds the place empty or ended (a stale
+/// wake, a late alarm) does nothing.
+pub fn enter<H: LevelHost>(_here: Here<'_, H::Entry>) {
+    let place = H::place();
+    let waker = level_waker::<H::Binding>(place.wake_data());
+    let mut context = Context::from_waker(&waker);
+    // SAFETY: the line's entry's call: `Here` is made only by the vector of
+    // `H::Entry`'s line, which runs only after the bind (the line is
+    // disabled until a start).
+    unsafe {
+        place.enter(H::make, |future| {
+            poll_level(PollBoundary, future, &mut context)
+        });
+    }
+}
+
+/// The boundary between a level's entry and its task: one poll of the
+/// task's future. Never inlined, so each entry's poll is one direct call,
+/// which its [`PollBoundary`] parameter marks for the image checks.
+#[inline(never)]
+fn poll_level<F: Future>(
+    _: PollBoundary,
+    future: Pin<&mut F>,
+    cx: &mut Context<'_>,
+) -> Poll<F::Output> {
+    future.poll(cx)
+}
+
+/// The level waker of the task whose pend slot's address is `data`, its
+/// vtable the binding's one.
+fn level_waker<W: Wakes>(data: *const ()) -> Waker {
+    // SAFETY: the binding's one vtable keeps the `RawWaker` contract for
+    // this data: clone copies the address, drop does nothing, and wake reads
+    // the `'static` slot ([`wake_level`]).
+    unsafe { Waker::from_raw(RawWaker::new(data, W::vtable())) }
+}
+
+/// The level kind of the one vtable's wake: pend the line whose pend slot
+/// `data` is, on its hart. A wake on another hart takes the crossed-wake
+/// fault, as an executor's waker does.
+pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
+    // SAFETY: `data` is even, so it is no task's word: only `level_waker`
+    // makes a waker of this kind, from `LevelPlace::wake_data` of a bound
+    // place whose pend is binding `W`'s (the place's entry makes the waker
+    // only after its bind, from `LevelHost::Binding = W`).
+    let pend = unsafe { oer_portable_memory::level_pend_at::<W::LevelPend>(data) };
+    match W::level_hart() {
+        Ok(hart) => pend.pend(&hart),
+        Err(current) => W::refuse_crossed_level_wake(current),
+    }
+}
+
+/// The notify of a hand-over's end that level task `T` waits on: a pend of
+/// its line through its [`Pend`](oer_chips_family_platform_interrupt_table::Pend),
+/// whose type names the raisers; it stores no waker, so a task's
+/// registration does nothing. A notify on another hart than 0 takes the
+/// crossed-wake fault.
+pub struct LevelNotify<B, T, R, X, L> {
+    pend: oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>,
+    _binding: PhantomData<fn() -> B>,
+}
+
+impl<B, T, R, X, L> LevelNotify<B, T, R, X, L> {
+    /// The notify through `pend`.
+    pub const fn new(pend: oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>) -> Self {
+        Self {
+            pend,
+            _binding: PhantomData,
+        }
+    }
+}
+
+impl<B, T, R, X, L> oer_portable_memory::QueueNotify for LevelNotify<B, T, R, X, L>
+where
+    B: Wakes,
+    T: oer_chips_family_platform_interrupt_table::Entry,
+    R: oer_chips_family_platform_interrupt_table::Entry,
+    X: oer_chips_family_platform_interrupt_table::Entry,
+    L: oer_chips_family_platform_interrupt_table::PendLine<0>,
+    oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>: Sync,
+{
+    fn register(&self, _cx: &mut Context<'_>) {}
+    fn notify(&self) {
+        match B::level_hart() {
+            Ok(hart) => self.pend.from_task(&hart),
+            Err(current) => B::refuse_crossed_level_wake(current),
+        }
+    }
+}
+
+/// What a level task's waits need of its timer: the alarm armed for a delay,
+/// or disarmed.
+pub trait LevelAlarm {
+    /// Arm the alarm for `delay` from now, the longest it holds at most.
+    fn arm_after(&mut self, delay: Duration);
+    /// Disarm the alarm.
+    fn disarm(&mut self);
+}
+
+/// A level task's one timer over `clock`: a wait writes nothing to the
+/// hardware; it records the earliest deadline asked, and the task's driver
+/// ([`drive`]), which holds the alarm, arms it after each poll that ends
+/// pending.
+///
+/// A wait needs to be polled again on every entry of the task: the whole
+/// future is, and a combinator that keeps wakers of its own for its branches
+/// would not do it. A level's task has none.
+pub struct LevelTimer<C> {
+    clock: C,
+    asked: Cell<Option<Instant>>,
+}
+
+impl<C> LevelTimer<C> {
+    /// The timer over `clock`, nothing asked.
+    pub const fn new(clock: C) -> Self {
+        Self {
+            clock,
+            asked: Cell::new(None),
+        }
+    }
+}
+
+impl<C: Clock> Clock for LevelTimer<C> {
+    fn now(&self) -> Instant {
+        self.clock.now()
+    }
+}
+
+impl<C: Clock> Timer for LevelTimer<C> {
+    fn wait_until(&self, deadline: Instant) -> impl Future<Output = ()> {
+        core::future::poll_fn(move |_| {
+            if self.clock.now() >= deadline {
+                return Poll::Ready(());
+            }
+            let earliest = self
+                .asked
+                .get()
+                .map_or(deadline, |asked| asked.min(deadline));
+            self.asked.set(Some(earliest));
+            Poll::Pending
+        })
+    }
+}
+
+impl<C: Clock> oer_portable_cooperate::CooperativeTimer for LevelTimer<C> {
+    /// A level's task has no peer on its level: it gives the CPU up only by
+    /// waiting.
+    fn should_yield(&self) -> bool {
+        false
+    }
+}
+
+/// Run `body` under its timer's driver: after each poll that ends pending,
+/// the alarm armed for the earliest deadline asked, or disarmed when none
+/// is; a deadline already due wakes the task at once. At the body's end the
+/// alarm is disarmed: the timer's take-down is the task's.
+pub async fn drive<C: Clock, A: LevelAlarm, F: Future>(
+    timer: &LevelTimer<C>,
+    alarm: &mut A,
+    body: F,
+) -> F::Output {
+    let mut body = core::pin::pin!(body);
+    core::future::poll_fn(|cx| {
+        timer.asked.set(None);
+        match body.as_mut().poll(cx) {
+            Poll::Ready(output) => {
+                alarm.disarm();
+                Poll::Ready(output)
+            }
+            Poll::Pending => {
+                match timer.asked.get() {
+                    None => alarm.disarm(),
+                    Some(deadline) => {
+                        let delay = deadline.saturating_duration_since(timer.clock.now());
+                        if delay.as_micros() == 0 {
+                            cx.waker().wake_by_ref();
+                        } else {
+                            alarm.arm_after(delay);
+                        }
+                    }
+                }
+                Poll::Pending
+            }
+        }
+    })
+    .await
+}
+
+/// Declare a level task's host: its type, its place and how its future is
+/// made from its start.
+///
+/// ```ignore
+/// oer_chips_family_platform_executor::level_task! {
+///     pub RadioLevel: RadioTask, Esp32s31 {
+///         start: RadioStart, future: RadioRun, output: RadioEnd,
+///     } = radio_run;
+/// }
+/// ```
+#[macro_export]
+macro_rules! level_task {
+    (
+        $vis:vis $host:ident: $entry:ty, $binding:ty {
+            start: $start:ty, future: $future:ty, output: $output:ty $(,)?
+        } = $make:path;
+    ) => {
+        /// A level task's host.
+        $vis struct $host;
+
+        impl $crate::level::LevelHost for $host {
+            type Entry = $entry;
+            type Binding = $binding;
+            type Start = $start;
+            type Future = $future;
+            type Output = $output;
+            fn place() -> &'static $crate::level::PlaceOf<Self> {
+                static PLACE: $crate::level::LevelPlace<
+                    $start,
+                    $future,
+                    $output,
+                    <$binding as $crate::task::Wakes>::LevelPend,
+                > = $crate::level::LevelPlace::new();
+                &PLACE
+            }
+            fn make(start: $start) -> $future {
+                $make(start)
+            }
+        }
+
+        impl $crate::__level::TaskHost<$entry> for $host {
+            #[inline(always)]
+            fn enter(here: $crate::__level::Here<'_, $entry>) {
+                $crate::level::enter::<$host>(here);
+            }
+        }
+    };
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -12,7 +12,7 @@ pub fn endpoint<E: SignalExecutor, U: oer_chips_family_platform_interrupt_table:
     other: &Bound<O>,
 ) {
     #[cfg(ui_reject)]
-    let _endpoint = Endpoint::new(registers, signal, other); // ui-error: E0271
+    let _endpoint = Endpoint::new(registers, signal, other); // ui-error: E0277
     #[cfg(not(ui_reject))]
     let _endpoint = Endpoint::new(registers, signal, usb);
 }

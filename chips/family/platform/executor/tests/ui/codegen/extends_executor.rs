@@ -12,6 +12,17 @@ use task::{Extends, PollToken, Spawner, Tasks, Thread};
 /// What the module's `chip` items name, synthetic.
 pub trait ChipBinding: 'static {
     fn waker_vtable() -> &'static core::task::RawWakerVTable;
+    type LevelPend: oer_chips_family_platform_interrupt_table::TaskLinePend<0>;
+}
+
+/// A level line's pend, synthetic.
+#[derive(Clone)]
+pub struct LinePend;
+impl oer_chips_family_platform_interrupt_table::TaskLinePend<0> for LinePend {
+    fn pend(&self, _: &oer_portable_riscv::OnHart<0>) {}
+}
+mod level {
+    pub(crate) fn wake_level<W: crate::task::Wakes>(_: *const ()) {}
 }
 pub use ChipBinding as Binding;
 mod executor {
@@ -20,10 +31,12 @@ mod executor {
     }
     pub(crate) fn admit_wake<B: crate::Binding>(_: crate::SoftwareInterrupt) {}
     pub(crate) fn pend_task<B: crate::Binding>(_: crate::SoftwareInterrupt) {}
+    pub(crate) fn refuse_crossed_wake<B: crate::Binding>(_: u8, _: usize, _: usize) {}
 }
 
 pub struct Chip;
 impl ChipBinding for Chip {
+    type LevelPend = LinePend;
     fn waker_vtable() -> &'static core::task::RawWakerVTable {
         const VTABLE: core::task::RawWakerVTable = core::task::RawWakerVTable::new(
             |data| core::task::RawWaker::new(data, &VTABLE),

@@ -112,17 +112,20 @@ fn a_level_task_s_level_on_its_core_holds_the_task_alone() {
 }
 
 #[test]
-fn a_level_task_s_code_is_strict_throughout_as_a_hardware_handler_s() {
+fn a_level_task_s_code_is_strict_up_to_its_poll_as_an_executor_s() {
     assert!(strict_throughout(Some(Class::Hardware)));
-    assert!(strict_throughout(Some(Class::LevelTask)));
+    assert!(!strict_throughout(Some(Class::LevelTask)));
     assert!(!strict_throughout(Some(Class::Executor)));
     assert!(!strict_throughout(None));
-    let (stacks, _, _) = fixture(Location::Sram, Location::Sram, 3, Class::LevelTask);
+    assert!(polls_tasks(Some(Class::LevelTask)) && polls_tasks(Some(Class::Executor)));
+    assert!(!polls_tasks(Some(Class::Hardware)) && !polls_tasks(None));
+    let (stacks, _, _) = fixture(Location::Sram, Location::Psram, 3, Class::LevelTask);
     let context = &stacks.code_placement.contexts[0];
     assert_eq!(context.class, Some(Class::LevelTask));
     assert_eq!(context.to_string(), "hart 0 P3 (level task)");
-    // Not an executor's level: none of its code is task code.
-    assert!(context.tasks.is_empty());
+    // Beyond its poll the task's code is task code, in PSRAM here; the
+    // entry up to the poll is strict.
+    assert!(!context.tasks.is_empty());
     assert!(!context.strict.is_empty());
 }
 

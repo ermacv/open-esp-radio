@@ -156,6 +156,26 @@ Below it are, by directory (`/` ends a domain), for the S31 workspace:
 | The host's operating-system bindings | `tools/os/process`, `tools/os/serial` |
 | Bootstrap and probe images | `chips/esp32s31/platform/bootstrap/`, `hil/probes/` |
 
+`oer-portable-memory`'s `level_place` holds a level task's place and every
+operation on it, each naming who may call it: its stage (`Empty`, `Start`,
+`Running`, `Ended`), which its line's entry enters while the line is enabled
+and its owner's handle, strictly below it on its hart, while it is disabled;
+its future's storage, made and dropped in place by the entry; the line's pend
+in a slot that the bind writes once, before any other use, and nothing writes
+again; and the end's one-slot hand-over, which carries the output. Its
+`unsafe` operations are the bind (once, before any other use: the entry's
+token), the entry (only the line's entry: the vector's witness), the return
+to rest (the line disabled now) and the read of a pend slot from a waker's
+word; the start and the end are safe. `oer-chips-family-platform-executor`'s
+`level` module makes one call of each, and two sites of its own: the level
+waker's `Waker::from_raw` and its wake's read of the slot. The binding's one
+waker vtable tells the level kind by the word's tag bit: a task's word is odd
+(its encoding checked at build), a slot's address even (its alignment checked
+at build). The waker's only callers in the pair are the PHY interpreter's
+four self-wakes (`radio/phy/src/executor/step.rs`, `executor/rx.rs`), which
+leave with the interpreter; when the last leaves, whether a level's task
+needs a waker is asked again.
+
 `oer-chips-family-platform-interrupt-table` owns the Espressif interrupt matrix contract,
 vector ABI and platform-runtime symbols. It holds no CLIC line encoding: a
 chip's controller binds, disables and checks a line. Its narrow unsafe

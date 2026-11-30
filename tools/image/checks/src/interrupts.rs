@@ -906,7 +906,8 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             continue;
         }
         strict_data.push(strict_data_of(context.to_string(), &context.strict)?);
-        // A level task's code is strict as a hardware handler's.
+        // A hardware handler's level is strict throughout; an executor's
+        // and a level task's up to their polls.
         if !classes::strict_throughout(context.class) {
             continue;
         }
