@@ -152,6 +152,7 @@ Below it are, by directory (`/` ends a domain), for the S31 workspace:
 | Semantic PACs and the HAL | `chips/esp32s31/pac`, `chips/esp32s31/hal` |
 | Platform, interrupt bindings, executor and architectural instructions | `chips/esp32s31/platform/board`, `chips/family/platform/bootstrap`, `chips/family/platform/runtime`, `chips/family/platform/interrupt-table`, `chips/family/platform/executor`, `portable/riscv` |
 | Cores of memory the hardware shares | `portable/memory`, `chips/family/platform/layout` |
+| The hand-over between contexts (the queue's slots) | `portable/hand-over` |
 | The hot-code attribute | `portable/hot` |
 | The host's operating-system bindings | `tools/os/process`, `tools/os/serial` |
 | Bootstrap and probe images | `chips/esp32s31/platform/bootstrap/`, `hil/probes/` |
@@ -653,7 +654,9 @@ after initialization. The initialized handle keeps its own thread restrictions.
 and polls and drops it in place. Only the handle can move. Forgetting it
 permanently retains the backing; no safe reset or reuse path exists.
 
-`AffineSpscQueue` lends short local endpoints without new unsafe operations.
+`oer-portable-hand-over`'s `AffineSpscQueue` is its one `unsafe` home: its
+slots are entered by the side its cursors name. The latch and the question forbid `unsafe`. The queue
+lends short local endpoints without new unsafe operations.
 The original endpoint remains exclusively borrowed. A local producer loan can
 be copied within its one context, supports only synchronous publication and
 has no reservation; both local endpoints are neither Send nor Sync. The

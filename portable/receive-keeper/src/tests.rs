@@ -3,7 +3,7 @@
 
 use std::vec::Vec;
 
-use oer_portable_memory::AffineSpscQueue;
+use oer_portable_hand_over::AffineSpscQueue;
 
 use super::*;
 

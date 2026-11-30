@@ -39,15 +39,16 @@ tools/registers/{cli, contracts, generate, model}/
 tools/regulatory/generate/
 tools/test/{layers, ui-cases}/
 tools/vendor/{cli, lineage, provenance, scenario, scenario-cli}/
-portable/{clock, cooperate, crypto, diagnostics, events, memory, mmio, riscv,
-    settle, sync, time, time-virtual, trace, wire}/
-portable/embassy/{net, time}/
+portable/{aes-software, bounded, clock, cooperate, crypto, diagnostics, events,
+    hand-over, hot, memory, mmio, receive-keeper, riscv, settle, sync, time,
+    time-virtual, trace, waker, wire}/
+portable/embassy/time/
 protocols/bridges/ieee80211-ethernet/
 protocols/hil/{agent, protocol}/
 protocols/ieee802/wire/
 protocols/ieee80211/{runtime, wire}/
 protocols/ieee80211/contracts/{port, security}/
-protocols/ieee80211/core/{arbiter, upper-mac}/
+protocols/ieee80211/core/{arbiter, datapath, installation, upper-mac}/
 protocols/ieee80211/core/roles/{ap, sta}/
 protocols/ieee80211/core/security/{cipher, rsn}/
 protocols/ieee80211/testing/{conformance, model}/
@@ -59,8 +60,8 @@ chips/esp32s31/drivers/aes/
 chips/esp32s31/platform/{board, bootstrap, layout, runtime}/
 chips/esp32s31/radio/phy/
 chips/family/{app, boot, facts}/
-chips/family/drivers/{efuse, pmu, regi2c, system-timer, usb-serial-jtag,
-    watchdog}/
+chips/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,
+    usb-serial-jtag, watchdog}/
 chips/family/registers/analog-i2c/
 chips/family/platform/{bootstrap, executor, interrupt-table, layout, port,
     runtime}/
@@ -69,8 +70,9 @@ chips/family/radio/ieee80211/policy/
 oer/
 hil/agent/
 hil/images/aes/
-hil/probes/{esp32s31-boot-smoke, esp32s31-light-sleep, esp32s31-mcycle, esp32s31-peer-overdue,
-    esp32s31-rx-ring, esp32s31-timer-facts}/
+hil/probes/{esp32s31-boot-smoke, esp32s31-case-c-sender, esp32s31-light-sleep,
+    esp32s31-mcycle, esp32s31-peer-overdue, esp32s31-rx-ring,
+    esp32s31-timer-facts}/
 hil/scenarios/{aes, radio-pair, timer-facts}/
 hil/services/{aes, radio-pair, timer-facts}/
 ```

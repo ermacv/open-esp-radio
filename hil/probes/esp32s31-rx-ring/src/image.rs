@@ -60,11 +60,11 @@ use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequ
 use oer_portable_clock::{Clock, Timer};
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_memory::arena::{Arena, Handle};
-use oer_portable_memory::{
-    AffineSpscQueue, AffineSpscTrySendError, FirstKept, KeepFirst, Kept, Latch, LatchRaise,
-    LatchTake, TakeKept,
+use oer_portable_hand_over::{
+    AffineSpscQueue, AffineSpscReceiver, AffineSpscSender, AffineSpscTrySendError, Latch,
+    LatchRaise, LatchTake,
 };
+use oer_portable_memory::arena::{Arena, Handle};
 use oer_portable_receive_keeper::{self as keeper, Ends, Place};
 use oer_portable_settle::SettleCounter as _;
 use oer_portable_time::{Duration, Instant};
@@ -198,21 +198,23 @@ pub type WifiPart =
 /// What the MAC handler raises.
 pub struct MacRaise {
     seen: LatchRaise<MacInterruptSeenSet>,
-    fatal: KeepFirst,
+    fatal: AffineSpscSender<'static, u32, 1>,
 }
 
 /// What the MAC handler raised, as its reader takes it: the latch's end and
 /// the kept fatal word's.
 pub struct MacSeen {
     seen: LatchTake<MacInterruptSeenSet>,
-    fatal: TakeKept,
+    fatal: AffineSpscReceiver<'static, u32, 1>,
 }
 
-/// The latch of what the MAC handler saw, and its first fatal word.
+/// The latch of what the MAC handler saw, and its first fatal word: a
+/// queue of depth one, which keeps the first word sent until its reader
+/// takes it.
 static MAC_SEEN: static_cell::ConstStaticCell<Latch<MacInterruptSeenSet>> =
     static_cell::ConstStaticCell::new(Latch::new());
-static MAC_FATAL: static_cell::ConstStaticCell<FirstKept> =
-    static_cell::ConstStaticCell::new(FirstKept::new());
+static MAC_FATAL: static_cell::ConstStaticCell<AffineSpscQueue<u32, 1>> =
+    static_cell::ConstStaticCell::new(AffineSpscQueue::new());
 
 /// The MAC handler's entries and its longest run in CPU cycles, from its
 /// first statement to its last: the probe's own record, taken by each
@@ -235,9 +237,13 @@ pub fn wifi_interrupt(part: &mut WifiPart) {
     let seen = status.observation().seen();
     match raw.fatal_assertion_raw() {
         Some(word) => {
-            let fatal = match part.pend.fatal.offer(word) {
-                Kept::Now => MacInterruptSeen::FatalAssertion.set(),
-                Kept::Earlier => MacInterruptSeen::FatalAssertion
+            // A reservation refused: an earlier word is kept.
+            let fatal = match part.pend.fatal.try_reserve() {
+                Ok(permit) => {
+                    permit.send(word);
+                    MacInterruptSeen::FatalAssertion.set()
+                }
+                Err(_) => MacInterruptSeen::FatalAssertion
                     .set()
                     .union(MacInterruptSeen::FatalWordNotKept.set()),
             };
@@ -610,7 +616,7 @@ impl TakeInterrupts for service::Interrupts {
         // The window keeps the first word: a later one stays in the slot,
         // and the handler tells of the next fatal sample as not kept.
         if self.fatal_word.is_none() {
-            self.fatal_word = seen.fatal.take();
+            self.fatal_word = seen.fatal.try_receive().ok();
         }
     }
 

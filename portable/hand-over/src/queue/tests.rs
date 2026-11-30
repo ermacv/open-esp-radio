@@ -190,6 +190,10 @@ fn endpoint_transfer_between_threads_preserves_fifo() {
     endpoint_transfer_between_threads_preserves_fifo_with::<CompactSpscCursor>();
 }
 
+/// How many times a thread looks at the queue before the test fails: a
+/// broken cursor fails the test rather than holding it for ever.
+const LOOKS: usize = 10_000_000;
+
 fn endpoint_transfer_between_threads_preserves_fifo_with<C: SpscCursor>() {
     let mut queue = AffineSpscQueue::<u8, 3, C>::new();
     let (sender, receiver) = queue.split();
@@ -197,24 +201,31 @@ fn endpoint_transfer_between_threads_preserves_fifo_with<C: SpscCursor>() {
         scope.spawn(move || {
             for expected in 0..128 {
                 let mut owner = expected;
-                loop {
+                let mut sent = false;
+                for _ in 0..LOOKS {
                     match sender.try_send(owner) {
-                        Ok(()) => break,
+                        Ok(()) => {
+                            sent = true;
+                            break;
+                        }
                         Err(AffineSpscTrySendError(returned)) => owner = returned,
                     }
                     std::thread::yield_now();
                 }
+                assert!(sent, "the queue never had room for {expected}");
             }
         });
         scope.spawn(move || {
             for expected in 0..128 {
-                let received = loop {
+                let mut received = None;
+                for _ in 0..LOOKS {
                     if let Ok(value) = receiver.try_receive() {
-                        break value;
+                        received = Some(value);
+                        break;
                     }
                     std::thread::yield_now();
-                };
-                assert_eq!(received, expected);
+                }
+                assert_eq!(received, Some(expected), "the queue never gave {expected}");
             }
         });
     });
@@ -242,11 +253,7 @@ fn dropping_a_vacant_permit_preserves_credit_and_refusal_returns_the_sender() {
 }
 
 #[test]
-#[allow(
-    unsafe_code,
-    reason = "destroy the one complete queue placed in test-owned storage"
-)]
-fn cached_placement_transfers_received_owners_and_drops_only_the_queued_owner() {
+fn received_owners_transfer_and_a_drop_releases_only_the_queued_owner() {
     struct Payload {
         id: usize,
         dropped: Arc<[AtomicUsize; 2]>,
@@ -257,10 +264,7 @@ fn cached_placement_transfers_received_owners_and_drops_only_the_queued_owner() 
         }
     }
     let dropped = Arc::new([const { AtomicUsize::new(0) }; 2]);
-    let mut storage = MaybeUninit::<AffineSpscQueue<Payload, 2>>::uninit();
-    let destination = storage.as_mut_ptr();
-    let queue = AffineSpscQueue::init_in_place(&mut storage);
-    assert!(core::ptr::eq(queue, destination));
+    let mut queue = AffineSpscQueue::<Payload, 2>::new();
     {
         let (sender, receiver) = queue.split();
         assert!(receiver.is_empty());
@@ -283,9 +287,33 @@ fn cached_placement_transfers_received_owners_and_drops_only_the_queued_owner() 
         assert_eq!(dropped[0].load(Ordering::SeqCst), 1);
         assert_eq!(dropped[1].load(Ordering::SeqCst), 0);
     }
-    // SAFETY: placement returned the complete queue at this address, every
-    // endpoint loan ended, and this scope owns its sole destruction right.
-    unsafe { storage.assume_init_drop() };
+    drop(queue);
     assert_eq!(dropped[0].load(Ordering::SeqCst), 1);
     assert_eq!(dropped[1].load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_queue_of_depth_one_keeps_the_first_word_until_it_is_received() {
+    let mut queue = AffineSpscQueue::<u32, 1>::new();
+    let (mut sender, receiver) = queue.split();
+    let Ok(permit) = sender.try_reserve() else {
+        panic!("an empty queue gives its permit");
+    };
+    permit.send(7);
+    // While the first word lies, a reservation is refused and a send gives
+    // its word back: the first is kept.
+    assert!(sender.try_reserve().is_err());
+    assert!(matches!(sender.try_send(8), Err(AffineSpscTrySendError(8))));
+    assert_eq!(receiver.try_receive(), Ok(7));
+    assert_eq!(
+        receiver.try_receive(),
+        Err(AffineSpscTryReceiveError::Empty)
+    );
+    // After the receive, the next word is kept.
+    let Ok(permit) = sender.try_reserve() else {
+        panic!("a queue emptied by its receive gives its permit");
+    };
+    permit.send(9);
+    assert!(sender.try_reserve().is_err());
+    assert_eq!(receiver.try_receive(), Ok(9));
 }

@@ -36,7 +36,7 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_memory::{AffineSpscReceiver, AffineSpscSender};
+use oer_portable_hand_over::{AffineSpscReceiver, AffineSpscSender};
 
 #[cfg(test)]
 mod tests;
@@ -165,7 +165,7 @@ pub enum Down<'p, B, const L: usize> {
 /// longest, checked at monomorphization.
 ///
 /// ```compile_fail,E0080
-/// use oer_portable_memory::AffineSpscQueue;
+/// use oer_portable_hand_over::AffineSpscQueue;
 /// use oer_portable_receive_keeper::{Down, Ends, Place, Unit, Walk};
 /// # struct Empty;
 /// # impl Walk for Empty {

@@ -8,7 +8,7 @@ use core::{
 };
 
 use crate::mac::rx::{RxRingError, pool::RxStageTransactionError};
-use oer_portable_memory::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
+use oer_portable_hand_over::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
 use oer_portable_sync::PriorityWaker;
 use oer_portable_waker::AtomicWaker;
 
@@ -82,7 +82,7 @@ impl ReceiveControl {
         oer_portable_memory::init_in_place!(storage, Self {
             stop: AtomicBool::new(false),
             runner: PriorityWaker::new(),
-            exit => AffineSpscQueue::init_in_place,
+            exit: const { AffineSpscQueue::new() },
             reporter: AtomicWaker::new(),
         })
     }

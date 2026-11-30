@@ -27,7 +27,7 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use oer_portable_memory::{AffineSpscReceiver, AffineSpscSender, CompactSpscCursor};
+use oer_portable_hand_over::{AffineSpscReceiver, AffineSpscSender, CompactSpscCursor};
 use oer_portable_trace::profile::{PcSample, ReturnSample};
 
 /// The schedule's program: the timer's operations a session needs.
@@ -290,7 +290,8 @@ mod chip {
         Bound, Controller, Entry, EventAuthority, InterruptSources, Router, Table,
     };
     use oer_portable_clock::Timer as _;
-    use oer_portable_memory::{AffineSpscQueue, CompactSpscCursor, HandlerCell};
+    use oer_portable_hand_over::{AffineSpscQueue, CompactSpscCursor};
+    use oer_portable_memory::HandlerCell;
     use oer_portable_time::{Duration, Instant};
     use oer_portable_trace::Observer;
     use static_cell::StaticCell;

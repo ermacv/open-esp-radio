@@ -31,16 +31,13 @@
 //! access without consuming payload. Host contexts keep cells !Send/!Sync.
 //! [`signal`] owns the coalesced fact word, task cell and intrusive list;
 //! scheduling and interrupt policy stay with its callers.
-//! [`Latch`] carries a set of facts from one raiser to one reader, ORed in
-//! and taken whole; [`FirstKept`] keeps the first word one keeper offers
-//! until its reader takes it, and tells the keeper which.
 //! [`RequestSlot`] carries one request at a time from a client to a server
 //! and its answer back, in one place and without a lock. [`retained`] holds records in memory
 //! that survives a reset, one holder at a time.
 //! [`init_in_place!`] initializes a complete struct directly in borrowed
 //! storage, cleaning up its initialized fields if construction stops early.
 //! [`WakingSpscQueue`] wakes the sole consumer and producer task of an
-//! affine SPSC queue through ordinary atomic wakers.
+//! `oer-portable-hand-over` queue through ordinary atomic wakers.
 //! [`arena`] gives the custody of buffers the hardware reads or writes: a
 //! handle the CPU holds, lent to the hardware and given back only by a
 //! release proof.
@@ -54,7 +51,6 @@ pub extern crate core as __core;
 
 use core::marker::PhantomData;
 
-mod affine_spsc;
 pub mod arena;
 mod claim_cell;
 mod context_cell;
@@ -62,11 +58,9 @@ mod dma_address;
 mod dma_bytes;
 mod exchange;
 mod execution_context;
-mod first_kept;
 mod frame_len;
 mod handler_cell;
 mod init_in_place;
-mod latch;
 mod level_place;
 mod link;
 mod occupied;
@@ -84,11 +78,6 @@ pub mod zeroed;
 
 pub use request_slot::{InPlaceClient, InPlaceServer, RequestSlot};
 
-pub use affine_spsc::{
-    AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
-    AffineSpscTryReceiveError, AffineSpscTrySendError, CachedSpscCursor, CompactSpscCursor,
-    LocalSpscReceiver, LocalSpscSender, SpscCursor,
-};
 pub use claim_cell::{Claim, ClaimCell, Held, KEYS};
 pub use context_cell::{ContextCell, ContextProof};
 pub use dma_address::{DmaLayout, DmaRef, DmaWindow, DmaWindowAddress};
@@ -97,12 +86,10 @@ pub use exchange::{Answered, Answering, Asking, Exchange, Reply};
 #[cfg(any(test, feature = "host-context"))]
 pub use execution_context::HostContext;
 pub use execution_context::{Entered, ExecutionContext, Never};
-pub use first_kept::{FirstKept, KeepFirst, Kept, TakeKept};
 pub use frame_len::{FrameLen, FrameLenError, PoolError};
 pub use handler_cell::{HandlerCell, Installed};
 #[doc(hidden)]
 pub use init_in_place::__InitField;
-pub use latch::{Latch, LatchRaise, LatchSet, LatchTake};
 pub use level_place::{LevelEnded, LevelIdle, LevelOwner, LevelPlace, level_pend_at};
 pub use link::{LinkSlot, NamePart, SlotKind, SlotName, TraceClockSlot};
 pub use occupied::Occupied;

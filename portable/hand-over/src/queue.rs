@@ -12,6 +12,7 @@ use core::{
     cell::{Cell, UnsafeCell},
     marker::PhantomData,
     mem::MaybeUninit,
+    num::NonZeroUsize,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -71,7 +72,7 @@ pub enum AffineSpscTryReceiveError {
 /// a producer cannot manufacture another receiver.
 ///
 /// ```compile_fail,E0499
-/// use oer_portable_memory::AffineSpscQueue;
+/// use oer_portable_hand_over::AffineSpscQueue;
 /// let mut queue = AffineSpscQueue::<u8, 2>::new();
 /// let (first, consumer) = queue.split();
 /// let second = queue.split();
@@ -81,12 +82,12 @@ pub enum AffineSpscTryReceiveError {
 /// Capacity checks run at compile time even in an ordinary function call.
 ///
 /// ```compile_fail,E0080
-/// use oer_portable_memory::AffineSpscQueue;
+/// use oer_portable_hand_over::AffineSpscQueue;
 /// let queue = AffineSpscQueue::<u8, 0>::new();
 /// ```
 ///
 /// ```compile_fail,E0080
-/// use oer_portable_memory::AffineSpscQueue;
+/// use oer_portable_hand_over::AffineSpscQueue;
 /// let queue = AffineSpscQueue::<(), { usize::MAX / 2 + 1 }>::new();
 /// ```
 pub struct AffineSpscQueue<T, const DEPTH: usize, C: SpscCursor = CachedSpscCursor> {
@@ -107,33 +108,16 @@ pub struct AffineSpscQueue<T, const DEPTH: usize, C: SpscCursor = CachedSpscCurs
 // with no reservation that could overlap another local copy's publication.
 unsafe impl<T: Send, const DEPTH: usize, C: SpscCursor> Sync for AffineSpscQueue<T, DEPTH, C> {}
 
-impl<T, const DEPTH: usize> AffineSpscQueue<T, DEPTH> {
-    /// Construct an empty cached queue directly in its final storage.
-    /// Only cursor words are initialized; no queued payload exists yet.
-    #[inline]
-    #[allow(
-        unsafe_code,
-        reason = "the audited placement macro initializes every queue field"
-    )]
-    pub fn init_in_place(storage: &mut MaybeUninit<Self>) -> &mut Self {
-        Self::check_capacity();
-        crate::init_in_place!(
-            storage,
-            Self {
-                values: [const { UnsafeCell::new(MaybeUninit::uninit()) }; DEPTH],
-                producer: CachedSpscCursor(AtomicUsize::new(0)),
-                consumer: CachedSpscCursor(AtomicUsize::new(0)),
-            }
-        )
-    }
-}
-
 impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
+    /// The queue's depth, not zero: its one statement of the lower bound.
+    const SLOTS: NonZeroUsize = match NonZeroUsize::new(DEPTH) {
+        Some(depth) => depth,
+        None => panic!("a queue has at least one slot"),
+    };
+
     const fn check_capacity() {
         const {
-            if DEPTH == 0 {
-                panic!("affine SPSC queue must not be empty");
-            }
+            let _ = Self::SLOTS;
             if DEPTH > usize::MAX / 2 {
                 panic!("affine SPSC cursor domain must fit usize");
             }
@@ -178,10 +162,14 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
     }
 
     const fn cursor_distance(consumer: usize, producer: usize) -> usize {
+        // Both cursors are below `2 * DEPTH`, which fits `usize`
+        // (`check_capacity`): no operation here wraps.
         if producer >= consumer {
-            producer - consumer
+            producer.wrapping_sub(consumer)
         } else {
-            DEPTH * 2 - (consumer - producer)
+            DEPTH
+                .wrapping_mul(2)
+                .wrapping_sub(consumer.wrapping_sub(producer))
         }
     }
 
@@ -191,14 +179,17 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
         reason = "internal invariant: a cursor reduced modulo DEPTH is below DEPTH"
     )]
     fn slot(&self, cursor: usize) -> &UnsafeCell<MaybeUninit<T>> {
-        &self.values[cursor % DEPTH]
+        &self.values[cursor % Self::SLOTS]
     }
 
     const fn advance(cursor: usize) -> usize {
-        if cursor + 1 == DEPTH * 2 {
+        // A cursor is below `2 * DEPTH`, which fits `usize`
+        // (`check_capacity`): neither operation wraps.
+        let next = cursor.wrapping_add(1);
+        if next == DEPTH.wrapping_mul(2) {
             0
         } else {
-            cursor + 1
+            next
         }
     }
 
@@ -291,7 +282,7 @@ impl<'queue, T, const DEPTH: usize, C: SpscCursor> AffineSpscSender<'queue, T, D
     /// Neither refusal nor dropping a permit advances the producer cursor.
     ///
     /// ```compile_fail,E0502
-    /// use oer_portable_memory::AffineSpscQueue;
+    /// use oer_portable_hand_over::AffineSpscQueue;
     /// let mut queue = AffineSpscQueue::<u8, 1>::new();
     /// let (mut sender, receiver) = queue.split();
     /// let permit = sender.try_reserve().ok().unwrap();
@@ -300,7 +291,7 @@ impl<'queue, T, const DEPTH: usize, C: SpscCursor> AffineSpscSender<'queue, T, D
     /// ```
     ///
     /// ```
-    /// use oer_portable_memory::AffineSpscQueue;
+    /// use oer_portable_hand_over::AffineSpscQueue;
     /// let mut queue = AffineSpscQueue::<u8, 1>::new();
     /// let (mut sender, receiver) = queue.split();
     /// sender.try_reserve().ok().unwrap().send(1);

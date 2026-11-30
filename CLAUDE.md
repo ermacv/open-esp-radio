@@ -247,16 +247,17 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `&mut` ownership and typestate. `unsafe` stays in `portable/mmio` (volatile
   access; generated register code has none), `portable/riscv` (architectural
   instructions), `portable/memory` (cells, placement, DMA custody, typed symbol
-  exports), `portable/waker`, `portable/hot` (the hot-code attribute's
+  exports), `portable/hand-over` (the queue's slots), `portable/waker`, `portable/hot` (the hot-code attribute's
   section), Espressif interrupt bindings in
   `chips/family/platform/interrupt-table`, the PAC's one root claim, probe
   images, the placement constructor, the HAL's PSRAM owner (slice creation)
   and the HAL's DMA release proofs (one constructor a kind of observation,
   each citing its stand record), narrow and with `// SAFETY:`; crates above the
-  HAL forbid it. Moving an existing site into its narrow home may raise the
-  home's count only by the moved sites, when the touched crates' total falls
-  and no calling crate's count grows; each site retains its narrow contract
-  and `// SAFETY:` proof. The permitted exceptions are listed in
+  HAL forbid it. Moving an existing site raises its new home's count only by
+  the moved sites, and the touched crates' total does not grow. The home of
+  a module with one reader is that reader's crate: a site is never written
+  beside its reader to keep the reader's count low. Each site retains its
+  narrow contract and `// SAFETY:` proof. The permitted exceptions are listed in
   [docs/unsafe.md](docs/unsafe.md). Only `oer-portable-riscv` contains `asm!`
   for architectural operations. Entry/trap ABI assembly uses `global_asm!` or
   `naked_asm!` only in staged entry/trap code, bootstrap and probes; host
@@ -381,6 +382,14 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   path (`oer-chips-esp32s31-hal`, `oer-hil-probes-esp32s31-mcycle`); the
   entry is `oer`. A crate never sits inside another; a new crate needs a
   reason (dependency direction, license, target, independent consumer).
+  A module read by one crate lives in that crate, unless a rule names its
+  home (a hand-over between contexts is `portable/hand-over`'s, whoever
+  reads it). Any other module enters `portable/` with two readers in the
+  build, each using it for its own purpose (a crate that only passes on
+  another's types is not a reader), named in the pull request. `portable/` holds no mechanism of the
+  platform: nothing whose contract names an entry, a level, a line, a waker
+  or an executor. An existing module of these kinds is debt to remove,
+  never a precedent to repeat.
   Only the image pipeline builds images: `cargo fw`, and the HIL harness for
   a scenario's image; an image is named by its directory (a HIL image as
   `hil-<directory>`). An example or HIL image names no chip: it depends on
