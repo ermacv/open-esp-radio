@@ -208,13 +208,39 @@ impl<P: InterruptSources> core::fmt::Debug for Silent<P> {
 /// the router makes either.
 pub trait EventAuthority<P: InterruptSources>: sealed::Sealed {}
 
-impl<E: Entry> EventAuthority<E::Part> for Bound<E> {}
+/// A part whose sources are exactly part `P`'s: `P` itself, or `P` with
+/// what its handler raises ([`WithPend`]). A bound entry of it is `P`'s
+/// authority. Sealed.
+pub trait Holds<P: InterruptSources>: InterruptSources + sealed::Holding<P> {}
+
+impl<P: InterruptSources> sealed::Holding<P> for P {}
+impl<P: InterruptSources> Holds<P> for P {}
+
+/// A handler's part with the pend it raises: `part`'s sources, `part`'s
+/// events; the pend held by the handler, which raises it with its witness
+/// ([`Pend::from_handler`](crate::Pend::from_handler)).
+pub struct WithPend<P, D> {
+    /// The part whose sources the entry routes.
+    pub part: P,
+    /// What the handler raises.
+    pub pend: D,
+}
+
+impl<P: InterruptSources, D> InterruptSources for WithPend<P, D> {
+    const SOURCES: &'static [u16] = P::SOURCES;
+}
+
+impl<P: InterruptSources, D> sealed::Holding<P> for WithPend<P, D> {}
+impl<P: InterruptSources, D> Holds<P> for WithPend<P, D> {}
+
+impl<E: Entry, P: InterruptSources> EventAuthority<P> for Bound<E> where E::Part: Holds<P> {}
 impl<P: InterruptSources> EventAuthority<P> for Silent<P> {}
 
 mod sealed {
     pub trait Sealed {}
     impl<E: super::Entry> Sealed for super::Bound<E> {}
     impl<P: super::InterruptSources> Sealed for super::Silent<P> {}
+    pub trait Holding<P> {}
 }
 
 /// The one writer of hart `H`'s routes and lines, by the image's table `T`.
@@ -604,7 +630,7 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
     pub fn bind_task_line<E: crate::TaskEntry + Entry<Table = T>>(
         &mut self,
         _token: E,
-    ) -> (crate::TaskBound<E>, C::TaskBytes)
+    ) -> (crate::TaskBound<E>, C::TaskPend, C::TaskControl)
     where
         C: crate::TaskController<H>,
     {
@@ -631,8 +657,8 @@ impl<C: Controller, const H: u8, T: Table> Router<C, H, T> {
                 Err(_) => panic!("the entry's level is no level of the controller"),
             }
         };
-        self.controller.bind_task_line(line, control);
-        (crate::TaskBound::new(), self.controller.task_bytes(line))
+        let (pend, line_control) = self.controller.bind_task_line(line, control);
+        (crate::TaskBound::new(), pend, line_control)
     }
 
     /// Prove that each of `P`'s sources is routed nowhere on this hart and

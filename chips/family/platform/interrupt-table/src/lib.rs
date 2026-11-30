@@ -83,10 +83,13 @@ pub use here::Here;
 mod pend;
 pub use pend::{Pend, PendLine};
 mod task;
-pub use task::{TaskBound, TaskController, TaskEntry, TaskHost, TaskLineBytes, TaskPart};
+pub use task::{
+    TaskBound, TaskController, TaskEntry, TaskHost, TaskLineControl, TaskLinePend, TaskPart,
+};
 mod router;
 pub use router::{
-    Bound, Controller, Error, EventAuthority, LineExpectation, LineObservation, Router, Silent,
+    Bound, Controller, Error, EventAuthority, Holds, LineExpectation, LineObservation, Router,
+    Silent, WithPend,
 };
 
 pub mod signal;
@@ -1586,7 +1589,7 @@ macro_rules! __fake_controller {
             },
         }
 
-        /// One store of a fake task line's holder.
+        /// One store of a fake task line's pend or control.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub enum TaskWrite {
             Enable,
@@ -1595,32 +1598,43 @@ macro_rules! __fake_controller {
             Pend,
         }
 
-        /// The fake bytes of one task line: each store logged with its line.
-        pub struct FakeTaskBytes {
+        /// The fake log of every task line's stores.
+        pub type TaskLog = ::std::sync::Arc<::std::sync::Mutex<::std::vec::Vec<(u8, TaskWrite)>>>;
+
+        fn store(log: &TaskLog, line: u8, write: TaskWrite) {
+            if let Ok(mut log) = log.lock() {
+                log.push((line, write));
+            }
+        }
+
+        /// The fake pend of one task line: each store logged with its line.
+        #[derive(Clone)]
+        pub struct FakeTaskPend {
             pub line: u8,
-            pub log: ::std::sync::Arc<::std::sync::Mutex<::std::vec::Vec<(u8, TaskWrite)>>>,
+            pub log: TaskLog,
         }
 
-        impl FakeTaskBytes {
-            fn store(&self, write: TaskWrite) {
-                if let Ok(mut log) = self.log.lock() {
-                    log.push((self.line, write));
-                }
-            }
-        }
-
-        impl<const H: u8> $crate::TaskLineBytes<H> for FakeTaskBytes {
-            fn enable(&self, _hart: &$crate::__private::OnHart<H>) {
-                self.store(TaskWrite::Enable);
-            }
-            fn disable(&self, _hart: &$crate::__private::OnHart<H>) {
-                self.store(TaskWrite::Disable);
-            }
-            fn clear(&self, _hart: &$crate::__private::OnHart<H>) {
-                self.store(TaskWrite::Clear);
-            }
+        impl<const H: u8> $crate::TaskLinePend<H> for FakeTaskPend {
             fn pend(&self, _hart: &$crate::__private::OnHart<H>) {
-                self.store(TaskWrite::Pend);
+                store(&self.log, self.line, TaskWrite::Pend);
+            }
+        }
+
+        /// The fake control of one task line.
+        pub struct FakeTaskControl {
+            pub line: u8,
+            pub log: TaskLog,
+        }
+
+        impl<const H: u8> $crate::TaskLineControl<H> for FakeTaskControl {
+            fn enable(&mut self, _hart: &$crate::__private::OnHart<H>) {
+                store(&self.log, self.line, TaskWrite::Enable);
+            }
+            fn disable(&mut self, _hart: &$crate::__private::OnHart<H>) {
+                store(&self.log, self.line, TaskWrite::Disable);
+            }
+            fn clear(&mut self, _hart: &$crate::__private::OnHart<H>) {
+                store(&self.log, self.line, TaskWrite::Clear);
             }
         }
 
@@ -1655,8 +1669,8 @@ macro_rules! __fake_controller {
             pub routes: [Option<u8>; 8],
             pub lines: [FakeLine; 48],
             pub writes: ::std::vec::Vec<Write>,
-            /// The stores of every task line's holder.
-            pub task_log: ::std::sync::Arc<::std::sync::Mutex<::std::vec::Vec<(u8, TaskWrite)>>>,
+            /// The stores of every task line's pend and control.
+            pub task_log: TaskLog,
         }
 
         impl FakeController {
@@ -1674,16 +1688,25 @@ macro_rules! __fake_controller {
         }
 
         impl<const H: u8> $crate::TaskController<H> for FakeController {
-            type TaskBytes = FakeTaskBytes;
-            fn bind_task_line(&mut self, line: u8, control: $crate::__private::clic::Control) {
+            type TaskPend = FakeTaskPend;
+            type TaskControl = FakeTaskControl;
+            fn bind_task_line(
+                &mut self,
+                line: u8,
+                control: $crate::__private::clic::Control,
+            ) -> (FakeTaskPend, FakeTaskControl) {
                 self.lines[usize::from(line)] = FakeLine::Disabled;
                 self.writes.push(Write::BindTaskLine { line, control });
-            }
-            fn task_bytes(&self, line: u8) -> FakeTaskBytes {
-                FakeTaskBytes {
-                    line,
-                    log: ::std::sync::Arc::clone(&self.task_log),
-                }
+                (
+                    FakeTaskPend {
+                        line,
+                        log: ::std::sync::Arc::clone(&self.task_log),
+                    },
+                    FakeTaskControl {
+                        line,
+                        log: ::std::sync::Arc::clone(&self.task_log),
+                    },
+                )
             }
         }
 

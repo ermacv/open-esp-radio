@@ -52,30 +52,40 @@ impl<E> TaskBound<E> {
     }
 }
 
-/// A task line's enable and pending bytes on hart `H`, its line fixed at
-/// the bind, as the one holder of the line stores them: each store is the
-/// byte's whole stored image, made with the proof of the hart.
-pub trait TaskLineBytes<const H: u8> {
-    /// Store the enable byte enabled.
-    fn enable(&self, hart: &OnHart<H>);
-    /// Store the enable byte disabled.
-    fn disable(&self, hart: &OnHart<H>);
-    /// Store the pending byte cleared.
-    fn clear(&self, hart: &OnHart<H>);
+/// The pend of a task line on hart `H`, its line fixed at the bind: the
+/// store of its pending byte's pended image. Shared: the line's raisers and
+/// a level waker's slot hold it.
+pub trait TaskLinePend<const H: u8>: Clone + Sync + 'static {
     /// Store the pending byte pended.
     fn pend(&self, hart: &OnHart<H>);
 }
 
-/// A controller of hart `H` that gives a task line's two bytes to its
-/// holder.
+/// The control of a task line on hart `H`, its line fixed at the bind: the
+/// stores of its enable and pending bytes the line's one holder makes. The
+/// router gives it once, as the bind's result; it is neither `Clone` nor
+/// shared, and its stores take it by `&mut`.
+pub trait TaskLineControl<const H: u8> {
+    /// Store the enable byte enabled.
+    fn enable(&mut self, hart: &OnHart<H>);
+    /// Store the enable byte disabled.
+    fn disable(&mut self, hart: &OnHart<H>);
+    /// Store the pending byte cleared.
+    fn clear(&mut self, hart: &OnHart<H>);
+}
+
+/// A controller of hart `H` that binds a task line and gives its pend and
+/// its control.
 pub trait TaskController<const H: u8>: Controller {
-    /// The bytes of one task line: `Sync`, so that a level waker's slot
-    /// can hold them.
-    type TaskBytes: TaskLineBytes<H> + Sync + 'static;
+    /// A task line's pend.
+    type TaskPend: TaskLinePend<H>;
+    /// A task line's control.
+    type TaskControl: TaskLineControl<H>;
     /// Bind `line` as a level task's at `control`'s level: hardware-vectored,
-    /// positive-edge, its pending byte cleared, and left disabled. Its enable
-    /// is its holder's from then on.
-    fn bind_task_line(&mut self, line: Self::Line, control: oer_portable_riscv::clic::Control);
-    /// The bytes of `line`, for its holder.
-    fn task_bytes(&self, line: Self::Line) -> Self::TaskBytes;
+    /// positive-edge, its pending byte cleared, and left disabled; its pend
+    /// and its control, once.
+    fn bind_task_line(
+        &mut self,
+        line: Self::Line,
+        control: oer_portable_riscv::clic::Control,
+    ) -> (Self::TaskPend, Self::TaskControl);
 }

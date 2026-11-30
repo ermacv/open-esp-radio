@@ -96,10 +96,15 @@ A level task's entry of the `Task` form names its host for its part's place
 (`TaskPart => Host, …, Task`, class `LevelTask`): it has no cell, its vector
 enters the host (`TaskHost`), and `Router::bind_task_line` binds its line
 hardware-vectored, positive-edge, its pending byte cleared and the line left
-disabled, and gives the line's enable and pending bytes (`TaskLineBytes`) with
-the proof of the bind (`TaskBound`). The router writes a line only in its
+disabled, and gives, once, the line's pend (`TaskLinePend`: shared, what the
+raisers and a waker's slot hold) and its control (`TaskLineControl`: enable,
+disable and clear, by `&mut`, its one holder's) with the proof of the bind
+(`TaskBound`). A handler that raises a level task holds its `Pend` in its
+part, `WithPend<P, D>`: `P`'s sources, and a bound entry of it is `P`'s event
+authority. The router writes a line only in its
 install, before any router exists, and in a bind, which consumes the entry's
-token, so after the bind the line's bytes are written by their holder alone.
+token, so after the bind the line's enable is written by its control's holder
+alone.
 
 A wake from the same hart is the CLIC's pend of the woken line.
 `Here<'_, E>`, zero-sized, neither `Send` nor `Sync` and bounded by the

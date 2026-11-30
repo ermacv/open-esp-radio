@@ -844,35 +844,46 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> Controller
     }
 }
 
-/// One task line's enable and pending bytes on hart `H`, its line fixed at
-/// the bind: what the router gives the line's holder
-/// ([`oer_chips_family_platform_interrupt_table::TaskLineBytes`]).
-pub struct TaskBytes<const H: u8> {
+/// One task line's pend on hart `H`, its line fixed at the bind: the store
+/// of its pending byte pended, shared by the line's raisers and a level
+/// waker's slot ([`oer_chips_family_platform_interrupt_table::TaskLinePend`]).
+#[derive(Clone)]
+pub struct TaskPend<const H: u8> {
+    pending: &'static ClicPending<H>,
+    index: Index<{ clic::ip::COUNT }>,
+}
+
+impl<const H: u8> oer_chips_family_platform_interrupt_table::TaskLinePend<H> for TaskPend<H>
+where
+    ClicPending<H>: Sync,
+{
+    #[inline(always)]
+    fn pend(&self, hart: &OnHart<H>) {
+        self.pending.pend_line(self.index, hart);
+    }
+}
+
+/// One task line's control on hart `H`, its line fixed at the bind: the
+/// stores of its enable and pending bytes its one holder makes, given once
+/// by the bind ([`oer_chips_family_platform_interrupt_table::TaskLineControl`]).
+pub struct TaskControl<const H: u8> {
     pending: &'static ClicPending<H>,
     enables: &'static ClicEnables<H>,
     index: Index<{ clic::ip::COUNT }>,
 }
 
-impl<const H: u8> oer_chips_family_platform_interrupt_table::TaskLineBytes<H> for TaskBytes<H>
-where
-    ClicPending<H>: Sync,
-    ClicEnables<H>: Sync,
-{
+impl<const H: u8> oer_chips_family_platform_interrupt_table::TaskLineControl<H> for TaskControl<H> {
     #[inline(always)]
-    fn enable(&self, hart: &OnHart<H>) {
+    fn enable(&mut self, hart: &OnHart<H>) {
         self.enables.enable_line(self.index, hart);
     }
     #[inline(always)]
-    fn disable(&self, hart: &OnHart<H>) {
+    fn disable(&mut self, hart: &OnHart<H>) {
         self.enables.disable_line(self.index, hart);
     }
     #[inline(always)]
-    fn clear(&self, hart: &OnHart<H>) {
+    fn clear(&mut self, hart: &OnHart<H>) {
         self.pending.clear_line(self.index, hart);
-    }
-    #[inline(always)]
-    fn pend(&self, hart: &OnHart<H>) {
-        self.pending.pend_line(self.index, hart);
     }
 }
 
@@ -881,20 +892,23 @@ impl<B: RouteBank, const H: u8, C: Placement>
     for InterruptController<B, H, C, HartLines<H>>
 where
     ClicPending<H>: Sync,
-    ClicEnables<H>: Sync,
 {
-    type TaskBytes = TaskBytes<H>;
+    type TaskPend = TaskPend<H>;
+    type TaskControl = TaskControl<H>;
 
-    fn bind_task_line(&mut self, line: Line, control: Control) {
+    fn bind_task_line(&mut self, line: Line, control: Control) -> (TaskPend<H>, TaskControl<H>) {
         self.write_line(line, LineWrite::TaskLine(control));
-    }
-
-    fn task_bytes(&self, line: Line) -> TaskBytes<H> {
-        TaskBytes {
-            pending: self.bytes.pending,
-            enables: self.bytes.enables,
-            index: line.ctrl,
-        }
+        (
+            TaskPend {
+                pending: self.bytes.pending,
+                index: line.ctrl,
+            },
+            TaskControl {
+                pending: self.bytes.pending,
+                enables: self.bytes.enables,
+                index: line.ctrl,
+            },
+        )
     }
 }
 

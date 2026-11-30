@@ -2,62 +2,93 @@
 //! its line's entry, started and retired by its owner on a level below it on
 //! the same hart.
 //!
-//! - **The place** ([`LevelPlace`]) holds the task's stage (`Empty`,
-//!   `Start`, `Running`, `Ended`, one sum), the line's two bytes for the
-//!   level waker (written once by the bind) and the one-slot hand-over of
-//!   the end. The future's storage is the entry's while the line is
-//!   enabled, and the owner's while it is disabled. The owner is strictly
-//!   below the entry on the entry's hart (the table checks both), so while
-//!   the owner touches the storage no entry runs, and while the entry runs
-//!   the owner does not.
-//! - **The bind** ([`bind`]) takes the entry's token: the router writes the
-//!   line's attributes and level, clears its pending byte and leaves it
-//!   disabled; the line's bytes go to the place's wake slot, once.
+//! - **The place** ([`LevelPlace`], `portable/memory`'s) holds the task's
+//!   stage, its future's storage, the line's pend for the level waker and
+//!   the one-slot hand-over of the end, which carries the output. Its
+//!   operations, each with who may call it, are its home's; this module
+//!   makes one call of each.
+//! - **The bind** ([`bind`]) takes the entry's token: the router binds the
+//!   line disabled and gives its pend and its control, once; the pend goes
+//!   to the place's slot, and the owner's handle ([`TaskLine`]) holds the
+//!   control and a pend by value.
 //! - **A start** ([`TaskLine::start`]) writes the start into the place,
 //!   enables the line and pends it: the acceptance point.
-//! - **The poll** ([`enter`]) makes the future in place from the start at
-//!   the first entry, polls it with the level waker, and at its end drops
-//!   it, keeps its output in the place and sends the end.
-//! - **The retirement** ([`Running::retire`]) takes the end's proof
-//!   ([`Ended`], made only by the poll after the future returned),
-//!   disables the line, clears its pending byte and takes the output out.
+//! - **The poll** ([`enter`]) is the place's one entry operation, under the
+//!   vector's witness: the future made in place from the start at the first
+//!   entry, polled with the level waker, and at its end dropped and its
+//!   output sent.
+//! - **The end** ([`Running::ended`]) gives the output with the proof
+//!   ([`Ended`]); **the retirement** ([`Running::retire`]) takes the proof,
+//!   disables the line, clears its pending byte and empties the place.
 //!
-//! The level waker's data is the address of the place's wake slot. The
-//! binding's one vtable tells it from a task's word (a task's word is below
-//! `0x400`) and pends the line from it: [`wake_level`].
+//! The level waker's data is the address of the place's pend slot: even by
+//! the slot's alignment, which the place checks at build, where a task's
+//! word is odd ([`wake_level`]).
+//!
+//! **Hart 0.** A level's task, its owner and its raisers are on hart 0, and
+//! the module names it: `OnHart<0>`, the binding's `LevelPend:
+//! TaskLinePend<0>`, `Wakes::level_hart`. It is a choice, not the
+//! language's limit: the entry's hart is a constant of its type
+//! (`Entry::HART`), and a const parameter cannot be set from an associated
+//! const of a type parameter in stable Rust, but a level host could carry
+//! its hart as its own const parameter, checked against the entry's in a
+//! const block, as `Pend` is. A level's task on hart 1 needs that
+//! parameter on the host, the hart's controller giving its task lines
+//! (`TaskController<1>`), and a binding's pend of hart 1 for the waker,
+//! whose `level_hart` then proves hart 1.
 #![allow(
     unsafe_code,
-    reason = "a level task's place holds its future in static storage entered by its line's entry and its owner at disjoint times, and the one vtable's level kind dereferences the place's wake slot"
+    reason = "the level waker is made from the place's pend slot and reads it back from its word, and the place's bind, entry and return to rest are called under their contracts"
 )]
 
 use core::{
     cell::Cell,
     future::Future,
     marker::PhantomData,
-    mem::MaybeUninit,
     pin::Pin,
     task::{Context, Poll, RawWaker, Waker},
 };
 
 use oer_chips_family_platform_interrupt_table::{
-    Here, Router, TaskController, TaskEntry, TaskLineBytes,
+    Here, Router, TaskController, TaskEntry, TaskLineControl, TaskLinePend,
 };
 use oer_portable_clock::{Clock, Timer};
-use oer_portable_memory::WakingSpscReceiver;
+use oer_portable_memory::{LevelEnded, LevelResting, LevelRunning};
 use oer_portable_riscv::OnHart;
 use oer_portable_time::{Duration, Instant};
 
 use crate::task::{PollBoundary, Wakes};
 
 pub use oer_portable_memory::LevelPlace;
-use oer_portable_memory::LevelStage as Stage;
 
 /// The place of level task `H`.
 pub type PlaceOf<H> = LevelPlace<
     <H as LevelHost>::Start,
     <H as LevelHost>::Future,
     <H as LevelHost>::Output,
-    <<H as LevelHost>::Binding as Wakes>::LevelBytes,
+    <<H as LevelHost>::Binding as Wakes>::LevelPend,
+>;
+type RestingOf<H> = LevelResting<
+    <H as LevelHost>::Start,
+    <H as LevelHost>::Future,
+    <H as LevelHost>::Output,
+    <<H as LevelHost>::Binding as Wakes>::LevelPend,
+>;
+type RunningOf<H> = LevelRunning<
+    <H as LevelHost>::Start,
+    <H as LevelHost>::Future,
+    <H as LevelHost>::Output,
+    <<H as LevelHost>::Binding as Wakes>::LevelPend,
+>;
+
+/// The proof that level task `H`'s future returned and its output was
+/// taken: made only by [`Running::ended`]. Zero-sized; neither `Copy` nor
+/// `Clone`.
+pub type Ended<H> = LevelEnded<
+    <H as LevelHost>::Start,
+    <H as LevelHost>::Future,
+    <H as LevelHost>::Output,
+    <<H as LevelHost>::Binding as Wakes>::LevelPend,
 >;
 
 /// A level task's host, declared by [`level_task!`](crate::level_task): its
@@ -79,189 +110,121 @@ pub trait LevelHost: Sized + 'static {
     fn make(start: Self::Start) -> Self::Future;
 }
 
-/// The line of level task `H`, bound and disabled, with the receiver of its
-/// end: what the bind gives and a retirement gives back.
+/// The line of level task `H`, bound and disabled: the place's resting
+/// handle, the line's control `K` and its pend. What the bind gives and a
+/// retirement gives back.
 #[must_use = "the task's line is started and retired only through its line"]
-pub struct TaskLine<H: LevelHost> {
-    end: WakingSpscReceiver<'static, (), 1>,
-    _host: PhantomData<fn() -> H>,
+pub struct TaskLine<H: LevelHost, K> {
+    place: RestingOf<H>,
+    control: K,
+    pend: <H::Binding as Wakes>::LevelPend,
 }
 
 /// Level task `H` started: its line enabled until the retirement.
 #[must_use = "a running task is retired only through this value"]
-pub struct Running<H: LevelHost> {
-    end: WakingSpscReceiver<'static, (), 1>,
-    _host: PhantomData<fn() -> H>,
-}
-
-/// The proof that level task `H`'s future returned and its output lies in
-/// its place: made only by the level's poll, after the future's end.
-/// Zero-sized; neither `Copy` nor `Clone`.
-#[must_use = "the task is retired only with the proof of its end"]
-pub struct Ended<H> {
-    _host: PhantomData<fn() -> H>,
+pub struct Running<H: LevelHost, K> {
+    place: RunningOf<H>,
+    control: K,
+    pend: <H::Binding as Wakes>::LevelPend,
 }
 
 /// Bind level task `H`'s line: the router binds it disabled and gives its
-/// bytes, which go to the place's wake slot, once (the token); the end's
-/// hand-over is split once. With the line, the proof of the bind, from
-/// which the task's pends are made.
+/// pend and control, once (the token); the pend goes to the place's slot.
+/// With the line, the proof of the bind, from which the task's pends are
+/// made.
 pub fn bind<H, C, const HART: u8, T>(
     router: &mut Router<C, HART, T>,
     token: H::Entry,
 ) -> (
-    TaskLine<H>,
+    TaskLine<H, C::TaskControl>,
     oer_chips_family_platform_interrupt_table::TaskBound<H::Entry>,
 )
 where
     H: LevelHost,
     H::Entry: oer_chips_family_platform_interrupt_table::Entry<Table = T>,
-    C: TaskController<HART, TaskBytes = <H::Binding as Wakes>::LevelBytes>,
+    C: TaskController<HART, TaskPend = <H::Binding as Wakes>::LevelPend>,
     T: oer_chips_family_platform_interrupt_table::Table,
 {
-    let (bound, bytes) = router.bind_task_line(token);
-    let place = H::place();
-    // SAFETY: the bind consumed the entry's token, so this runs once an
-    // image; the line is disabled and no waker of the task exists, so no
-    // other access to the wake slot, the end or the sender runs now.
-    let end = unsafe {
-        (*place.bytes()).write(bytes);
-        let (sender, receiver) = (*place.end()).split();
-        (*place.sender()).write(sender);
-        receiver
-    };
+    let (bound, pend, control) = router.bind_task_line(token);
+    // SAFETY: the bind consumed the entry's token, so this is the place's
+    // one bind; no other operation on it ran before: the entry runs only
+    // with its line enabled, which only the `TaskLine` this gives does, and
+    // a level waker exists only from an entry.
+    let place = unsafe { H::place().bind(pend.clone()) };
     (
         TaskLine {
-            end,
-            _host: PhantomData,
+            place,
+            control,
+            pend,
         },
         bound,
     )
 }
 
-impl<H: LevelHost> TaskLine<H> {
+impl<H: LevelHost, K: TaskLineControl<0>> TaskLine<H, K> {
     /// Start the task with `start`: the start into its place, its line
     /// enabled and pended, the acceptance point. Refuses nothing.
-    pub fn start(self, start: H::Start, hart: &OnHart<0>) -> Running<H>
-    where
-        <H::Binding as Wakes>::LevelBytes: TaskLineBytes<0>,
-    {
-        let place = H::place();
-        // SAFETY: the line is disabled (the bind left it so, a retirement
-        // leaves it so), so no entry runs or will run until the enable below;
-        // the owner is the stage's one context now.
-        unsafe { *place.stage() = Stage::Start(start) };
-        // SAFETY: the bind wrote the slot (`TaskLine` exists only after it).
-        let bytes = unsafe { (*place.bytes()).assume_init_ref() };
-        bytes.enable(hart);
-        bytes.pend(hart);
+    pub fn start(self, start: H::Start, hart: &OnHart<0>) -> Running<H, K> {
+        let TaskLine {
+            place,
+            mut control,
+            pend,
+        } = self;
+        let place = place.start(start);
+        control.enable(hart);
+        pend.pend(hart);
         Running {
-            end: self.end,
-            _host: PhantomData,
+            place,
+            control,
+            pend,
         }
     }
 }
 
-impl<H: LevelHost> Running<H> {
-    /// The end of the task: once its future returned, the proof of it.
-    pub async fn ended(&mut self) -> Ended<H> {
-        loop {
-            if self.end.try_receive().is_some() {
-                return Ended { _host: PhantomData };
-            }
-            self.end.ready().await;
-        }
+impl<H: LevelHost, K: TaskLineControl<0>> Running<H, K> {
+    /// The end of the task: once its future returned, its output with the
+    /// proof of it.
+    pub async fn ended(&mut self) -> (Ended<H>, H::Output) {
+        self.place.ended().await
     }
 
     /// Retire the ended task: its line disabled and its pending byte
-    /// cleared, then its output taken out of the place.
-    pub fn retire(self, _ended: Ended<H>, hart: &OnHart<0>) -> (TaskLine<H>, H::Output)
-    where
-        <H::Binding as Wakes>::LevelBytes: TaskLineBytes<0>,
-    {
-        let place = H::place();
-        // SAFETY: the bind wrote the slot.
-        let bytes = unsafe { (*place.bytes()).assume_init_ref() };
-        bytes.disable(hart);
-        bytes.clear(hart);
-        // SAFETY: the line is disabled from the store above and the owner
-        // runs below the entry on its hart, so no entry runs; `Ended` proves
-        // the poll left the stage `Ended`.
-        let stage = unsafe { core::mem::replace(&mut *place.stage(), Stage::Empty) };
-        let output = match stage {
-            Stage::Ended(output) => output,
-            // Only the poll makes `Ended`, after it wrote this stage.
-            Stage::Empty | Stage::Start(_) | Stage::Running => {
-                // SAFETY: unreachable by `Ended`'s one constructor; written
-                // as the language's limit of a proof by value.
-                unsafe { core::hint::unreachable_unchecked() }
-            }
-        };
-        (
-            TaskLine {
-                end: self.end,
-                _host: PhantomData,
-            },
-            output,
-        )
-    }
-}
-
-/// One entry of level task `H`'s line: its poll. At the first entry after a
-/// start the future is made in place; at its end it is dropped, its output
-/// kept in the place and the end sent. An entry that finds the place empty
-/// or ended (a stale wake, a late alarm) does nothing.
-pub fn enter<H: LevelHost>(_here: Here<'_, H::Entry>) {
-    let place = H::place();
-    // SAFETY: the entry runs only while the line is enabled, when the owner
-    // does not touch the stage (module docs); the witness proves this is the
-    // entry's call.
-    let stage = unsafe { &mut *place.stage() };
-    if let Stage::Start(_) = stage {
-        start_in_place::<H>(place);
-    }
-    if !matches!(stage, Stage::Running) {
-        return;
-    }
-    let waker = level_waker::<H::Binding>(place.bytes());
-    let mut context = Context::from_waker(&waker);
-    // SAFETY: the stage is `Running`, so the storage holds the future, which
-    // lies in the static place and is never moved: it is made there and
-    // dropped there.
-    let future = unsafe { Pin::new_unchecked((*place.future()).assume_init_mut()) };
-    if let Poll::Ready(output) = poll_level(PollBoundary, future, &mut context) {
-        drop_in_place::<H>(place);
-        *stage = Stage::Ended(output);
-        // SAFETY: the bind wrote the sender, which only the entry uses.
-        let sender = unsafe { (*place.sender()).assume_init_mut() };
-        // One end a start, and a retirement receives it before the next
-        // start: a slot found taken already says that the task ended.
-        if let Some(permit) = sender.try_reserve() {
-            permit.send(());
+    /// cleared, then its place empty.
+    pub fn retire(self, ended: Ended<H>, hart: &OnHart<0>) -> TaskLine<H, K> {
+        let Running {
+            place,
+            mut control,
+            pend,
+        } = self;
+        control.disable(hart);
+        control.clear(hart);
+        // SAFETY: the line is disabled by the store above, made by its
+        // holder on its hart, where the owner runs below the entry: no entry
+        // runs now or until the next start enables it.
+        let place = unsafe { place.rest(ended) };
+        TaskLine {
+            place,
+            control,
+            pend,
         }
     }
 }
 
-/// The task's future made in its place from its start: the stage `Running`.
-/// Never inlined, so that the future's making, which may assemble it in this
-/// frame before it is written, is the task's code, as `poll_task`'s is.
-#[inline(never)]
-fn start_in_place<H: LevelHost>(place: &'static PlaceOf<H>) {
-    // SAFETY: the entry's call (`enter`), the stage the entry's.
-    let stage = unsafe { &mut *place.stage() };
-    if let Stage::Start(start) = core::mem::replace(stage, Stage::Running) {
-        // SAFETY: the storage holds no future: the stage was `Start`.
-        unsafe { (*place.future()).as_mut_ptr().write(H::make(start)) };
+/// One entry of level task `H`'s line: the place's entry operation with
+/// the level waker. An entry that finds the place empty or ended (a stale
+/// wake, a late alarm) does nothing.
+pub fn enter<H: LevelHost>(_here: Here<'_, H::Entry>) {
+    let place = H::place();
+    let waker = level_waker::<H::Binding>(place.wake_data());
+    let mut context = Context::from_waker(&waker);
+    // SAFETY: the line's entry's call: `Here` is made only by the vector of
+    // `H::Entry`'s line, which runs only after the bind (the line is
+    // disabled until a start).
+    unsafe {
+        place.enter(H::make, |future| {
+            poll_level(PollBoundary, future, &mut context)
+        });
     }
-}
-
-/// The task's future dropped in its place, after its end. Never inlined: a
-/// large future's state-dependent drop stays out of the entry's frame.
-#[inline(never)]
-fn drop_in_place<H: LevelHost>(place: &'static PlaceOf<H>) {
-    // SAFETY: the entry's call after the future returned; the stage is still
-    // `Running`, so the storage holds it, and it is not touched again.
-    unsafe { (*place.future()).assume_init_drop() };
 }
 
 /// The boundary between a level's entry and its task: one poll of the
@@ -276,56 +239,28 @@ fn poll_level<F: Future>(
     future.poll(cx)
 }
 
-/// The level waker of the task whose wake slot is `wake`: its data the
-/// slot's address, its vtable the binding's one.
-fn level_waker<W: Wakes>(slot: *mut MaybeUninit<W::LevelBytes>) -> Waker {
-    let data = slot.cast_const().cast::<()>();
+/// The level waker of the task whose pend slot's address is `data`, its
+/// vtable the binding's one.
+fn level_waker<W: Wakes>(data: *const ()) -> Waker {
     // SAFETY: the binding's one vtable keeps the `RawWaker` contract for
-    // this data: clone copies the address, drop does nothing, and wake
-    // reads the `'static` slot ([`wake_level`]).
+    // this data: clone copies the address, drop does nothing, and wake reads
+    // the `'static` slot ([`wake_level`]).
     unsafe { Waker::from_raw(RawWaker::new(data, W::vtable())) }
 }
 
-/// The level kind of the one vtable's wake: pend the line whose wake slot
+/// The level kind of the one vtable's wake: pend the line whose pend slot
 /// `data` is, on its hart. A wake on another hart takes the crossed-wake
 /// fault, as an executor's waker does.
 pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
-    // SAFETY: `data` is the address of a `'static` wake slot: only
-    // `level_waker` makes a waker of this kind. The slot is written by the
-    // bind once, before the line is first enabled; a waker of this kind is
-    // made only by the level's poll, which runs only after a start, which
-    // takes the `TaskLine` the bind gave; nothing writes the slot again
-    // (`retire` gives back the `TaskLine`, not the token). So the slot is
-    // written and no write runs beside this read.
-    let bytes = unsafe { (*data.cast::<MaybeUninit<W::LevelBytes>>()).assume_init_ref() };
+    // SAFETY: `data` is even, so it is no task's word: only `level_waker`
+    // makes a waker of this kind, from `LevelPlace::wake_data` of a bound
+    // place whose pend is binding `W`'s (the place's entry makes the waker
+    // only after its bind, from `LevelHost::Binding = W`).
+    let pend = unsafe { oer_portable_memory::level_pend_at::<W::LevelPend>(data) };
     match W::level_hart() {
-        Ok(hart) => bytes.pend(&hart),
+        Ok(hart) => pend.pend(&hart),
         Err(current) => W::refuse_crossed_level_wake(current),
     }
-}
-
-/// Pend level task `H`'s line from the handler of entry `R`, strictly above
-/// it on its hart (checked at build): the raise its witness proves. A timer
-/// of the task is such a handler: its alarm is armed only by the task's
-/// driver, which runs only after a start, so the line's bytes are written.
-pub fn pend_from_handler<H: LevelHost, R: oer_chips_family_platform_interrupt_table::Entry>(
-    here: &Here<'_, R>,
-) {
-    const {
-        if R::HART != 0 || <H::Entry as oer_chips_family_platform_interrupt_table::Entry>::HART != 0
-        {
-            panic!("a level task and its raising handler share hart 0")
-        }
-        if R::LEVEL <= <H::Entry as oer_chips_family_platform_interrupt_table::Entry>::LEVEL {
-            panic!("a pending handler sits above its level task")
-        }
-    };
-    let hart = here.on_hart::<0>();
-    // SAFETY: as `wake_level`'s: the handler pends only after the task's
-    // driver armed its alarm, which runs only after a start, which takes the
-    // `TaskLine` the bind gave; the slot is never written again.
-    let bytes = unsafe { (*H::place().bytes()).assume_init_ref() };
-    bytes.pend(&hart);
 }
 
 /// The notify of a hand-over's end that level task `T` waits on: a pend of
@@ -495,7 +430,7 @@ macro_rules! level_task {
                     $start,
                     $future,
                     $output,
-                    <$binding as $crate::task::Wakes>::LevelBytes,
+                    <$binding as $crate::task::Wakes>::LevelPend,
                 > = $crate::level::LevelPlace::new();
                 &PLACE
             }

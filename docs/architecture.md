@@ -466,13 +466,14 @@ task at P2 and its timer's handler at P4).
   interrupt stack bound.
 - A level's task of the `Task` form (`TaskPart => Host, …, Task`) is one
   `async fn` in a static place of its host (`oer-chips-family-platform-executor`'s
-  `level`): the router binds its line disabled and gives its enable and
-  pending bytes to the one holder of its `TaskLine`, who starts it (the
-  start into the place, the line enabled and pended) and retires it with
-  the proof of its end (`Ended`: the line disabled, its pending byte
-  cleared, the output taken). The entry polls the future under its poll
-  boundary with the level waker (the binding's one vtable, its data the
-  place's wake slot); its code beyond the poll is task code, which may lie
+  `level`): the router binds its line disabled and gives its control
+  (enable, disable, clear) once to the one holder of its `TaskLine`, who
+  starts it (the start into the place, the line enabled and pended) and
+  retires it with the proof of its end (`Ended`, which comes with the
+  output: the line disabled, its pending byte cleared, the place empty).
+  The entry polls the future under its poll boundary with the level waker
+  (the binding's one vtable, its data the address of the place's pend
+  slot); its code beyond the poll is task code, which may lie
   in PSRAM, its hot path in SRAM by `#[hot]`. Its timer is a hardware timer
   of its own whose handler, a `Hardware` entry above it, pends its line;
   a wait records its deadline and the task's driver arms the alarm.

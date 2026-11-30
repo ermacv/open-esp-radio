@@ -71,11 +71,23 @@ oer_chips_family_platform_interrupt_table::interrupt_table! {
     contexts { app: 1; radio_task: 2; radio_irq: 4; }
     wake: WakeToken = FromCpu0Irq => oer_chips_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     radio: RadioTask = oer_chips_family_platform_interrupt_table::TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
-    radio_alarm: RadioAlarm = Timg0AlarmInterrupt => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
+    radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
     app_alarm: AppAlarm = SystimerAlarm1 => oer_chips_family_platform_executor::alarm_interrupt::<AppTasks, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
 }
 
+/// The radio level's pend: by TIMG0 T0's handler above it, or by the
+/// owner's task below it.
+pub type RadioPend = oer_chips_family_platform_interrupt_table::Pend<
+    RadioTask,
+    RadioAlarm,
+    WakeToken,
+    oer_chips_esp32s31_hal::system::platform::LinePend<'static, 0, 17>,
+    0,
+>;
+/// TIMG0 T0's interrupt part with the radio level's pend its handler raises.
+pub type RadioAlarmPart =
+    oer_chips_family_platform_interrupt_table::WithPend<Timg0AlarmInterrupt, RadioPend>;
 /// The radio level's notify: a pend of its line, by the owner's task.
 pub type RadioNotify = LevelNotify<
     Esp32s31,
@@ -133,13 +145,11 @@ impl LevelAlarm for RadioAlarmProgram {
 
 /// TIMG0 T0's handler: its alarm acknowledged, the radio task pended.
 pub fn radio_alarm(
-    alarm: &mut Timg0AlarmInterrupt,
+    alarm: &mut RadioAlarmPart,
     here: oer_chips_family_platform_interrupt_table::Here<'_, RadioAlarm>,
 ) {
-    if alarm.acknowledge().pending {
-        oer_chips_family_platform_executor::level::pend_from_handler::<RadioLevel, RadioAlarm>(
-            &here,
-        );
+    if alarm.part.acknowledge().pending {
+        alarm.pend.from_handler(&here);
     }
 }
 oer_chips_family_platform_executor::tasks! {
@@ -250,26 +260,23 @@ fn main(
             adopted.router(),
             interrupts.radio,
         );
-    let Ok(alarm_bound) = adopted
-        .router()
-        .bind(interrupts.radio_alarm, runtime_timg0.interrupt)
-    else {
+    let pend_lines = runtime_pend_lines;
+    let Ok(alarm_bound) = adopted.router().bind(
+        interrupts.radio_alarm,
+        RadioAlarmPart {
+            part: runtime_timg0.interrupt,
+            pend: RadioPend::of_task(&radio_bound, pend_lines.line::<17>()),
+        },
+    ) else {
         fail(name!("radio-alarm"; 32));
     };
     let alarm = RadioAlarmProgram {
         program: runtime_timg0.program,
         bound: alarm_bound,
     };
-    let pend_lines = runtime_pend_lines;
     let notifies = (
-        RadioNotify::new(oer_chips_family_platform_interrupt_table::Pend::of_task(
-            &radio_bound,
-            pend_lines.line::<17>(),
-        )),
-        RadioNotify::new(oer_chips_family_platform_interrupt_table::Pend::of_task(
-            &radio_bound,
-            pend_lines.line::<17>(),
-        )),
+        RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>())),
+        RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>())),
     );
     let mut rng =
         oer_chips_esp32s31_hal::peripherals::entropy::Entropy::new(runtime_entropy, runtime_cycles);
@@ -490,8 +497,11 @@ impl oer_hil_agent::serve::Answer for Answer {
 pub(crate) struct Owner {
     commands: crate::radio::Commands<SenderCommand, Answer, RadioNotify>,
     /// The radio level's task, running: its retirement is the owner's.
-    #[expect(dead_code, reason = "the retirement's, which the end command takes")]
-    radio: Running<RadioLevel>,
+    #[expect(
+        dead_code,
+        reason = "kept for the retirement; the pair's end command, which takes it, removes this"
+    )]
+    radio: Running<RadioLevel, oer_chips_esp32s31_hal::system::platform::TaskControl<0>>,
 }
 
 impl oer_hil_agent::serve::Run<Owner> for SenderCommand {

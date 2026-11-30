@@ -103,9 +103,9 @@ pub const fn once<M: FnOnce() -> F, F: Future<Output = ()>>(start: M) -> M {
 /// pend of an executor for a task its ready mask holds. Every executor
 /// binding has it.
 pub trait Wakes: 'static {
-    /// The bytes of a level task's line on hart 0, as the binding's chip
-    /// gives them: what a level waker pends.
-    type LevelBytes: oer_chips_family_platform_interrupt_table::TaskLineBytes<0> + Sync + 'static;
+    /// The pend of a level task's line on hart 0, as the binding's chip
+    /// gives it: what a level waker pends.
+    type LevelPend: oer_chips_family_platform_interrupt_table::TaskLinePend<0>;
     /// The binding's one waker vtable.
     fn vtable() -> &'static RawWakerVTable;
     /// The proof that the running hart is hart 0, or the running hart.
@@ -437,6 +437,11 @@ unsafe fn make_in_place<M: MakeFuture>(stage: *mut Stage<M>) {
     }
 }
 
+/// The bits of a task's index in its waker's word.
+const TASK_BITS: u32 = u8::BITS;
+/// The tag bit of a task's waker word.
+const TASK_TAG: usize = 1;
+
 /// One task of one executor: its software interrupt and its index.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TaskId {
@@ -453,22 +458,32 @@ impl TaskId {
         self.index
     }
 
-    /// The waker data of the task: never a pointer.
+    /// The waker data of the task: never a pointer. The word is odd, its
+    /// tag bit set: a level waker's word is a slot's address, even by the
+    /// slot's alignment (checked where the place is made), so the one vtable
+    /// tells the two kinds by the tag. The executor's index and the task's
+    /// fit above the tag in every word the target has (checked here).
     const fn data(self) -> *const () {
-        ((self.executor as usize) << 8 | self.index as usize) as *const ()
+        const {
+            if (SoftwareInterrupt::Three as usize) > (usize::MAX >> (TASK_BITS + 1)) {
+                panic!("a task's word holds its executor and its index above the tag")
+            }
+        };
+        ((((self.executor as usize) << TASK_BITS) | self.index as usize) << 1 | TASK_TAG)
+            as *const ()
     }
 
     /// The task a waker's data names, as [`Self::data`] wrote it: a word
-    /// below `0x400`. Any other word is a level waker's, the address of a
-    /// level task's wake slot.
+    /// whose tag bit is set. A word without it is a level waker's.
     fn from_data(data: *const ()) -> Option<Self> {
         let data = data as usize;
-        if data >= 0x400 {
+        if data & TASK_TAG == 0 {
             return None;
         }
+        let word = data >> 1;
         Some(Self {
-            executor: SoftwareInterrupt::from_index((data >> 8) as u8)?,
-            index: data as u8,
+            executor: SoftwareInterrupt::from_index(u8::try_from(word >> TASK_BITS).ok()?)?,
+            index: word as u8,
         })
     }
 
@@ -716,7 +731,7 @@ fn ready(executor: u8) -> Option<&'static Ready> {
 
 #[cfg(feature = "chip")]
 impl<B: crate::Binding> Wakes for B {
-    type LevelBytes = B::LevelBytes;
+    type LevelPend = B::LevelPend;
     #[inline(always)]
     fn vtable() -> &'static RawWakerVTable {
         B::waker_vtable()

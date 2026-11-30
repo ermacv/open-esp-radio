@@ -62,7 +62,7 @@ pub struct Esp32s31 {
 oer_chips_family_platform_executor::bind!(
     Esp32s31,
     oer_chips_esp32s31_hal::system::platform::Port,
-    level bytes oer_chips_esp32s31_hal::system::platform::TaskBytes<0>
+    level pend oer_chips_esp32s31_hal::system::platform::TaskPend<0>
 );
 
 #[cfg(target_arch = "riscv32")]

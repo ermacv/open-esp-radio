@@ -9627,7 +9627,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/probes/esp32s31-case-c-sender/src/image.rs",
         "dead_code",
         1,
-        "the retirement's, which the end command takes",
+        "kept for the retirement; the pair's end command, which takes it, removes this",
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/radio.rs",
@@ -9693,7 +9693,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "dead_code",
         1,
-        "the retirement's, which the end command takes",
+        "kept for the retirement; the pair's end command, which takes it, removes this",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",

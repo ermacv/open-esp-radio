@@ -32,7 +32,7 @@ pub struct TestBinding;
 static TEST_VTABLE: RawWakerVTable = waker_vtable::<TestBinding>();
 
 impl Wakes for TestBinding {
-    type LevelBytes = crate::level::tests::TestBytes;
+    type LevelPend = crate::level::tests::TestPend;
     fn vtable() -> &'static RawWakerVTable {
         &TEST_VTABLE
     }
@@ -861,4 +861,24 @@ fn a_root_polls_beside_the_sets_started_tasks_in_index_order() {
     assert_eq!(polls.get(), 1);
     // The root's waker is its own task: it does not wake the set's task.
     assert_eq!(named.get().map(|task| task.index), Some(3));
+}
+
+#[test]
+fn a_task_s_word_is_odd_and_an_even_word_is_no_task_s() {
+    for executor in 0..4 {
+        for index in [0, 1, u8::MAX] {
+            let task = TaskId {
+                executor: SoftwareInterrupt::from_index(executor).expect("one of four"),
+                index,
+            };
+            let word = task.data();
+            assert_eq!(word as usize & 1, 1, "a task's word has its tag");
+            assert_eq!(TaskId::from_data(word), Some(task), "and names its task");
+            assert_eq!(
+                TaskId::from_data((word as usize & !1) as *const ()),
+                None,
+                "a word without the tag is a level waker's"
+            );
+        }
+    }
 }
