@@ -93,6 +93,18 @@ pub unsafe trait LinkSlot {
     const KIND: SlotKind;
 }
 
+/// The fixtures' slot, for this crate's tests and the tests that expand its
+/// macros: a safe Rust `fn() -> u64` under a name no image defines.
+#[doc(hidden)]
+pub enum __FakeClockSlot {}
+// SAFETY: the fixtures' sole name denotes a safe Rust `fn() -> u64`; every
+// declaration and definition of it checks this same slot.
+unsafe impl LinkSlot for __FakeClockSlot {
+    type Value = fn() -> u64;
+    const NAME: SlotName = SlotName(&[NamePart::Text("__oer_test_clock")]);
+    const KIND: SlotKind = SlotKind::Function;
+}
+
 /// Declare or define an unsafe-owned typed symbol slot. Ordinary function
 /// names are identifiers; interrupt names come from fixed families. Internal
 /// emission arms also const-check the complete name against the slot owner,
@@ -176,24 +188,13 @@ macro_rules! link_fn {
 #[cfg(test)]
 mod tests {
     extern crate std;
-    use super::{LinkSlot, NamePart, SlotKind, SlotName};
+    use super::{NamePart, SlotName};
 
-    /// The tests' own slot: a safe Rust `fn() -> u64` under a name no image
-    /// defines.
-    enum TestClockSlot {}
-    // SAFETY: the tests' sole name denotes a safe Rust `fn() -> u64`; its
-    // declaration and its definition below check this same slot.
-    unsafe impl LinkSlot for TestClockSlot {
-        type Value = fn() -> u64;
-        const NAME: SlotName = SlotName(&[NamePart::Text("__oer_test_clock")]);
-        const KIND: SlotKind = SlotKind::Function;
-    }
-
-    crate::link_fn! { declare TestClockSlot => fn __oer_test_clock() -> u64; }
+    crate::link_fn! { declare crate::__FakeClockSlot => fn __oer_test_clock() -> u64; }
     fn eight() -> u64 {
         8
     }
-    crate::link_fn! { define TestClockSlot => fn __oer_test_clock() -> u64 = eight; }
+    crate::link_fn! { define crate::__FakeClockSlot => fn __oer_test_clock() -> u64 = eight; }
 
     #[test]
     fn a_linked_function_calls_its_typed_definition() {

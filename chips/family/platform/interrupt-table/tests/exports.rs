@@ -175,22 +175,22 @@ oer_chips_family_platform_interrupt_table::interrupt_table! {
     for (name, body, expected) in [
         (
             "wrong-signature",
-            "fn wrong() -> u8 { 0 } oer_chips_family_platform_interrupt_table::link_fn! { define test_slot::TestClockSlot => fn __oer_test_clock() -> u8 = wrong; }",
+            "fn wrong() -> u8 { 0 } oer_chips_family_platform_interrupt_table::link_fn! { define oer_chips_family_platform_interrupt_table::__FakeClockSlot => fn __oer_test_clock() -> u8 = wrong; }",
             "mismatched types",
         ),
         (
             "wrong-kind",
-            r#"fn clock() -> u64 { 0 } oer_chips_family_platform_interrupt_table::link_fn! { @static test_slot::TestClockSlot, "__oer_test_clock" => static BAD: fn() -> u64 = clock; }"#,
+            r#"fn clock() -> u64 { 0 } oer_chips_family_platform_interrupt_table::link_fn! { @static oer_chips_family_platform_interrupt_table::__FakeClockSlot, "__oer_test_clock" => static BAD: fn() -> u64 = clock; }"#,
             "a function slot cannot define a static",
         ),
         (
             "wrong-name",
-            "fn clock() -> u64 { 0 } oer_chips_family_platform_interrupt_table::link_fn! { define test_slot::TestClockSlot => fn memcpy() -> u64 = clock; }",
+            "fn clock() -> u64 { 0 } oer_chips_family_platform_interrupt_table::link_fn! { define oer_chips_family_platform_interrupt_table::__FakeClockSlot => fn memcpy() -> u64 = clock; }",
             "definition names another slot",
         ),
         (
             "wrong-abi",
-            r#"oer_chips_family_platform_interrupt_table::link_fn! { @function test_slot::TestClockSlot, "__oer_test_clock" => extern "C" fn bad() -> u64 { 0 } }"#,
+            r#"oer_chips_family_platform_interrupt_table::link_fn! { @function oer_chips_family_platform_interrupt_table::__FakeClockSlot, "__oer_test_clock" => extern "C" fn bad() -> u64 { 0 } }"#,
             "mismatched types",
         ),
         (
@@ -219,11 +219,7 @@ impl oer_chips_family_platform_interrupt_table::Entry for Forged {
             "mismatched types",
         ),
     ] {
-        // The link cases name the tests' own slot, whose `unsafe impl` the
-        // case crate's `forbid` would refuse: there it is `deny`, and the
-        // slot's module allows it. What each case refuses is unchanged.
-        let linked = source.replacen("#![forbid(unsafe_code)]", "#![deny(unsafe_code)]", 1);
-        fs::write(&case, format!("{linked}\n{TEST_SLOT}\n{body}\n")).unwrap();
+        fs::write(&case, format!("{source}\n{body}\n")).unwrap();
         let reject = run(name, &["rustc"]);
         let stderr = String::from_utf8_lossy(&reject.stderr);
         assert_eq!(reject.status.code(), Some(101), "{name}: {stderr}");
@@ -249,20 +245,3 @@ impl oer_chips_family_platform_interrupt_table::Entry for Forged {
     }
     assert!(!ir.contains("@__oer_interrupt_h0_l19"));
 }
-
-/// The tests' own link slot, for the cases of `link_fn!`: a safe Rust
-/// `fn() -> u64` under a name no image defines.
-const TEST_SLOT: &str = r#"#[allow(unsafe_code)]
-mod test_slot {
-    pub enum TestClockSlot {}
-    // SAFETY: the tests' sole name denotes a safe Rust `fn() -> u64`.
-    unsafe impl oer_chips_family_platform_interrupt_table::LinkSlot for TestClockSlot {
-        type Value = fn() -> u64;
-        const NAME: oer_chips_family_platform_interrupt_table::SlotName =
-            oer_chips_family_platform_interrupt_table::SlotName(&[
-                oer_chips_family_platform_interrupt_table::NamePart::Text("__oer_test_clock"),
-            ]);
-        const KIND: oer_chips_family_platform_interrupt_table::SlotKind =
-            oer_chips_family_platform_interrupt_table::SlotKind::Function;
-    }
-}"#;

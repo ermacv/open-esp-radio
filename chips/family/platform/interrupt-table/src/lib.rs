@@ -81,7 +81,7 @@ mod handler_cell;
 pub use handler_cell::{HandlerCell, Installed};
 mod link;
 pub use binding::{BindFault, BindFaultCode, BindFaultKind, Quarantined};
-pub use link::{LinkSlot, NamePart, SlotKind, SlotName};
+pub use link::{__FakeClockSlot, LinkSlot, NamePart, SlotKind, SlotName};
 mod here;
 pub use here::Here;
 mod pend;

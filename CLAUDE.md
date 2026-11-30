@@ -246,7 +246,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   contracts cover memory safety; operation order and lifecycle are enforced by
   `&mut` ownership and typestate. `unsafe` stays in `portable/mmio` (volatile
   access; generated register code has none), `portable/riscv` (architectural
-  instructions), `portable/memory` (placement, DMA custody), the executor's level
+  instructions), `portable/memory` (cells, placement, DMA custody), the executor's level
   task's place (`chips/family/platform/executor`), the interrupt table's
   handler place (`chips/family/platform/interrupt-table`),
   `portable/hand-over` (the queue's slots), `portable/waker`, `portable/hot`
