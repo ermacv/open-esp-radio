@@ -91,6 +91,8 @@ pub use oer_portable_trace as __trace;
 
 #[cfg(feature = "chip")]
 mod binding;
+#[cfg(any(feature = "chip", test))]
+mod static_ref;
 #[cfg(feature = "chip")]
 mod chip;
 #[cfg(any(feature = "chip", test))]

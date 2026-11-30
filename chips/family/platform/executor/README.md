@@ -67,7 +67,7 @@ image links one.
 
 `level` holds a level's one task: an `async fn` declared with its entry by
 `level_task!`, whose host is the vector of a `Task` entry of the image's
-table (`TaskPart => Host, …, Task`). Its place (`portable/memory`'s
+table (`TaskPart => Host, …, Task`). Its place (`level/place.rs`'s
 `LevelPlace`, whose operations name who may call each) is one static: the
 stage (`Empty`, `Start`, `Running`, `Ended`), the storage of the future, the
 slot of the line's pend and the one-slot hand-over of the end, which carries

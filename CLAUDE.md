@@ -246,9 +246,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   contracts cover memory safety; operation order and lifecycle are enforced by
   `&mut` ownership and typestate. `unsafe` stays in `portable/mmio` (volatile
   access; generated register code has none), `portable/riscv` (architectural
-  instructions), `portable/memory` (cells, placement, DMA custody, typed symbol
-  exports), `portable/hand-over` (the queue's slots), `portable/waker`, `portable/hot` (the hot-code attribute's
-  section), Espressif interrupt bindings in
+  instructions), `portable/memory` (placement, DMA custody), the executor's level
+  task's place (`chips/family/platform/executor`), the interrupt table's
+  handler place (`chips/family/platform/interrupt-table`),
+  `portable/hand-over` (the queue's slots), `portable/waker`, `portable/hot`
+  (the hot-code attribute's section), Espressif interrupt bindings in
   `chips/family/platform/interrupt-table`, the PAC's one root claim, probe
   images, the placement constructor, the HAL's PSRAM owner (slice creation)
   and the HAL's DMA release proofs (one constructor a kind of observation,
