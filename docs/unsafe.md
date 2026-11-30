@@ -690,8 +690,6 @@ value type, including a function's calling convention and complete signature.
 Safe declarations and definitions check all three; private emission arms also
 check the name, so a direct call cannot select another symbol. The former
 unrestricted `define fn` and string-named `export` forms are unavailable.
-Its `TraceClockSlot` owns `__oer_trace_now_micros: fn() -> u64`;
-`oer-portable-trace` retains `forbid(unsafe_code)` and contains no unsafe site.
 The table owns its table, vector and exemption slot contracts and emits
 their attributes, preserving the image ABI.
 Duplicate strong definitions are rejected by the linker. A slot's unsafe owner

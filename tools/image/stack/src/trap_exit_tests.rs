@@ -44,7 +44,7 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     std::fs::write(&path, vectors).unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let riscv = root.join("portable/riscv/src/lib.rs");
-    let volatile = root.join("portable/memory/src/volatile.rs");
+    let volatile = root.join("portable/mmio/src/volatile.rs");
     let tcontrol = root.join("chips/family/platform/runtime/src/stacks/tcontrol.rs");
     // Compile the runtime's frame declaration and assembly invocation verbatim:
     // adding or changing an operand must affect this fixture as well. Only the
@@ -92,7 +92,7 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
 #![allow(dead_code, unused_imports, unused_macros)]
 
 extern crate self as oer_portable_riscv;
-extern crate self as oer_portable_memory;
+extern crate self as oer_portable_mmio;
 #[allow(unused_attributes, reason = "oer-portable-riscv's crate root is a fixture module")]
 #[path = {riscv:?}]
 mod architecture;

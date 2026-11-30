@@ -18,12 +18,9 @@
 )]
 #![no_std]
 #![cfg_attr(test, feature(type_alias_impl_trait))]
-// A report, never a gate: every move above 256 bytes is a warning
-// (`large_assignments`), and every future above `future-size-threshold`
-// (`clippy::large_futures`).
-#![feature(large_assignments)]
-#![move_size_limit = "256"]
-#![warn(large_assignments, clippy::large_futures)]
+// A report, never a gate: every future above `future-size-threshold` is a
+// warning (`clippy::large_futures`).
+#![warn(clippy::large_futures)]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![cfg_attr(
     test,
