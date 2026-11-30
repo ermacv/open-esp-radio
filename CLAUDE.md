@@ -382,9 +382,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   path (`oer-chips-esp32s31-hal`, `oer-hil-probes-esp32s31-mcycle`); the
   entry is `oer`. A crate never sits inside another; a new crate needs a
   reason (dependency direction, license, target, independent consumer).
-  A module read by one crate lives in that crate. A module enters
-  `portable/` with two readers in the build that do not depend on each
-  other, named in the pull request. `portable/` holds no mechanism of the
+  A module read by one crate lives in that crate, unless a rule names its
+  home (a hand-over between contexts is `portable/hand-over`'s, whoever
+  reads it). Any other module enters `portable/` with two readers in the
+  build, each using it for its own purpose (a crate that only passes on
+  another's types is not a reader), named in the pull request. `portable/` holds no mechanism of the
   platform: nothing whose contract names an entry, a level, a line, a waker
   or an executor. An existing module of these kinds is debt to remove,
   never a precedent to repeat.

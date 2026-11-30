@@ -12,6 +12,7 @@ use core::{
     cell::{Cell, UnsafeCell},
     marker::PhantomData,
     mem::MaybeUninit,
+    num::NonZeroUsize,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -108,11 +109,15 @@ pub struct AffineSpscQueue<T, const DEPTH: usize, C: SpscCursor = CachedSpscCurs
 unsafe impl<T: Send, const DEPTH: usize, C: SpscCursor> Sync for AffineSpscQueue<T, DEPTH, C> {}
 
 impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
+    /// The queue's depth, not zero: its one statement of the lower bound.
+    const SLOTS: NonZeroUsize = match NonZeroUsize::new(DEPTH) {
+        Some(depth) => depth,
+        None => panic!("a queue has at least one slot"),
+    };
+
     const fn check_capacity() {
         const {
-            if DEPTH == 0 {
-                panic!("affine SPSC queue must not be empty");
-            }
+            let _ = Self::SLOTS;
             if DEPTH > usize::MAX / 2 {
                 panic!("affine SPSC cursor domain must fit usize");
             }
@@ -171,17 +176,10 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
     /// The cell a cursor position names.
     #[expect(
         clippy::indexing_slicing,
-        reason = "internal invariant: a cursor below 2 * DEPTH, less DEPTH when above it, is below DEPTH"
+        reason = "internal invariant: a cursor reduced modulo DEPTH is below DEPTH"
     )]
     fn slot(&self, cursor: usize) -> &UnsafeCell<MaybeUninit<T>> {
-        // A cursor is below `2 * DEPTH`: its slot is the cursor itself or the
-        // cursor less `DEPTH`.
-        let slot = if cursor >= DEPTH {
-            cursor.wrapping_sub(DEPTH)
-        } else {
-            cursor
-        };
-        &self.values[slot]
+        &self.values[cursor % Self::SLOTS]
     }
 
     const fn advance(cursor: usize) -> usize {
