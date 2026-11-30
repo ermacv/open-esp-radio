@@ -1317,7 +1317,10 @@ type SessionRun = impl core::future::Future<Output = RadioStart>;
 /// as the host asks for it, under its timer's driver, its polls counted.
 /// Ended at rest by a restart, it gives its start back whole.
 #[define_opaque(SessionRun)]
-fn session_future(start: RadioStart, hart: oer_portable_riscv::OnHart<0>) -> SessionRun {
+fn session_future(
+    start: RadioStart,
+    own: oer_chips_family_platform_executor::OwnLevel,
+) -> SessionRun {
     async move {
         let RadioStart {
             parts,
@@ -1333,7 +1336,7 @@ fn session_future(start: RadioStart, hart: oer_portable_riscv::OnHart<0>) -> Ses
             let mut driven = core::pin::pin!(oer_chips_family_platform_executor::level::drive(
                 &timer,
                 &mut alarm,
-                worker(parts, ring, work, reset, &timer, hart),
+                worker(parts, ring, work, reset, &timer, own),
             ));
             core::future::poll_fn(|cx| {
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -1701,7 +1704,7 @@ async fn worker(
     mut inbox: RadioWork,
     reset: u32,
     waits: &TaskTimer,
-    hart: oer_portable_riscv::OnHart<0>,
+    own: oer_chips_family_platform_executor::OwnLevel,
 ) -> Result<Returned, Ended> {
     let identity = parts.identity;
     let cycles = parts.cycles;
@@ -1717,9 +1720,8 @@ async fn worker(
     } = place(parts, &mut radio_memory);
     let mut resting = Resting::of(rest, ring);
     let mut taken_down = None;
-    // The radio level's task's own level, made here from the proof of its
-    // hart its entry handed down: its port's start, stop and wait take it.
-    let own = oer_chips_family_platform_executor::OwnLevel::new(hart);
+    // The radio level's task's own level, made by its entry from its proof
+    // of the hart: its port's start, stop and wait take it.
     loop {
         let life = registered(
             Session {

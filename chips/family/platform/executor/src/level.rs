@@ -118,9 +118,10 @@ pub trait LevelHost: Sized + 'static {
     type Output: Send + 'static;
     /// The task's place.
     fn place() -> &'static PlaceOf<Self>;
-    /// The task's future from its start and the proof of its hart, which
-    /// the entry hands down when it makes the future: the future keeps it.
-    fn make(start: Self::Start, hart: OnHart<0>) -> Self::Future;
+    /// The task's future from its start and its own level, which the entry
+    /// makes from its proof of the hart when it makes the future: the future
+    /// keeps it.
+    fn make(start: Self::Start, own: OwnLevel) -> Self::Future;
 }
 
 /// The line of level task `H`: the place's owner side, the line's control
@@ -241,9 +242,9 @@ pub struct OwnLevel {
 }
 
 impl OwnLevel {
-    /// The own level of the level task whose entry handed down `hart`
-    /// ([`LevelHost::make`]).
-    pub const fn new(hart: OnHart<0>) -> Self {
+    /// The own level of the level task whose entry proved `hart`: made only
+    /// by the entry, for [`LevelHost::make`].
+    pub(crate) const fn new(hart: OnHart<0>) -> Self {
         Self { hart }
     }
 
@@ -282,7 +283,7 @@ fn level_entry<H: LevelHost>(_: PollBoundary, hart: OnHart<0>) {
     // (the line is disabled until a start).
     unsafe {
         place.enter(
-            |start| H::make(start, hart),
+            |start| H::make(start, OwnLevel::new(hart)),
             |future| future.poll(&mut context),
         );
     }
@@ -300,6 +301,12 @@ fn level_waker<W: Wakes>(data: *const ()) -> Waker {
 /// The level kind of the one vtable's wake: pend the line whose pend slot
 /// `data` is, on its hart. A wake on another hart takes the crossed-wake
 /// fault, as an executor's waker does.
+///
+/// It reads the hart at run time (`Wakes::level_hart`) because a waker
+/// carries only its word: a `Waker` is `Send`, so it holds no proof. It
+/// lives with the futures inside a level task that await through a waker:
+/// in the pair, the PHY interpreter's self-wakes
+/// (`radio/phy/src/executor/step.rs`, `executor/rx.rs`).
 pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
     // SAFETY: `data` is even, so it is no task's word: only `level_waker`
     // makes a waker of this kind, from `LevelPlace::wake_data` of a bound
@@ -317,6 +324,12 @@ pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
 /// whose type names the raisers; it stores no waker, so a task's
 /// registration does nothing. A notify on another hart than 0 takes the
 /// crossed-wake fault.
+///
+/// It reads the hart at run time (`Wakes::level_hart`) because it is a
+/// queue end's notify (`QueueNotify::notify(&self)`), made before the level
+/// task and carried to it in its start, so it holds no proof. It lives with
+/// the owner's hand-over to the radio level's task in the pair
+/// (`oer_portable_memory::Exchange`, the probes' `RadioNotify`).
 pub struct LevelNotify<B, T, R, X, L> {
     pend: oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>,
     _binding: PhantomData<fn() -> B>,
@@ -562,8 +575,8 @@ macro_rules! level_task {
                 > = $crate::level::LevelPlace::new();
                 &PLACE
             }
-            fn make(start: $start, hart: $crate::__level::OnHart<0>) -> $future {
-                $make(start, hart)
+            fn make(start: $start, own: $crate::level::OwnLevel) -> $future {
+                $make(start, own)
             }
         }
 

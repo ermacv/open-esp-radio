@@ -143,7 +143,6 @@ pub use level::{
 #[doc(hidden)]
 pub mod __level {
     pub use oer_chips_family_platform_interrupt_table::{Here, TaskHost};
-    pub use oer_portable_riscv::OnHart;
 }
 #[cfg(feature = "chip")]
 mod time_driver;

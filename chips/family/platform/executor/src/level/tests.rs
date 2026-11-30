@@ -82,7 +82,7 @@ crate::level_task! {
     } = make;
 }
 
-fn make(left: u8, _hart: OnHart<0>) -> Steps {
+fn make(left: u8, _own: super::OwnLevel) -> Steps {
     Steps { left, polls: 0 }
 }
 

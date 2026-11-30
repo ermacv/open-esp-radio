@@ -17,7 +17,6 @@ use oer_chips_family_platform_interrupt_table::Pend;
 use oer_portable_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Question};
 use oer_portable_memory::arena::Handle;
 use oer_portable_receive_keeper::{Down, Ends, Place};
-use oer_portable_riscv::OnHart;
 
 use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, SPARES, WakeToken, WifiIrq};
 
@@ -55,10 +54,10 @@ oer_chips_family_platform_executor::level_task! {
 
 /// The keeper's future: the port crate's keeper over the HAL's ring.
 #[define_opaque(KeeperRun)]
-fn keeper_future(start: KeeperStart, hart: OnHart<0>) -> KeeperRun {
+fn keeper_future(start: KeeperStart, own: OwnLevel) -> KeeperRun {
     // The keeper's raise of the radio task: made here, from its own level
-    // (its entry's proof of the hart) and the pend its start carries.
-    port::keep(start, |pend| KeeperRaise::new(OwnLevel::new(hart), pend))
+    // (made by its entry) and the pend its start carries.
+    port::keep(start, |pend| KeeperRaise::new(own, pend))
 }
 
 /// The keeper's line, as its owner holds it.
