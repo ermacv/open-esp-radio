@@ -12,7 +12,7 @@ use oer_chips_family_platform_interrupt_table::TaskPart;
 use oer_portable_riscv::OnHart;
 use oer_portable_time::{Duration, Instant};
 
-use super::{LevelAlarm, LevelTimer, Running, TaskLine, bind, drive};
+use super::{LevelAlarm, LevelLine, LevelTimer, Resting, bind, drive};
 use crate::task::tests::TestBinding;
 
 oer_chips_family_platform_interrupt_table::__fake_parts!();
@@ -87,8 +87,9 @@ fn make(left: u8) -> Steps {
 }
 
 /// The line's model: its enable and pending bits, from the holder's stores
-/// in their order. An entry is taken while it is enabled and pended, which
-/// clears the pending bit; a pend in the entry is taken after it.
+/// in their order. An entry is taken while it is enabled and pended, after
+/// the store that made it so, which clears the pending bit; a pend in the
+/// entry is taken after it.
 struct Line {
     log: TaskLog,
     read: usize,
@@ -115,9 +116,9 @@ impl Line {
     /// leave due.
     fn run(&mut self) {
         loop {
-            let writes: Vec<_> = self.log.lock().unwrap()[self.read..].to_vec();
-            self.read += writes.len();
-            for (line, write) in writes {
+            let write = self.log.lock().unwrap().get(self.read).copied();
+            if let Some((line, write)) = write {
+                self.read += 1;
                 assert_eq!(line, 34, "the task's own line");
                 match write {
                     TaskWrite::Enable => self.bits.enabled = Bit::Set,
@@ -126,33 +127,38 @@ impl Line {
                     TaskWrite::Pend => self.bits.pended = Bit::Set,
                 }
             }
-            if self.bits.enabled == Bit::Clear || self.bits.pended == Bit::Clear {
+            // An entry is taken after each store that leaves it due, before
+            // the next store: the owner runs below the entry.
+            if self.bits.enabled == Bit::Set && self.bits.pended == Bit::Set {
+                self.bits.pended = Bit::Clear;
+                self.entries += 1;
+                TaskToken::__handler();
+            } else if write.is_none() {
                 return;
             }
-            self.bits.pended = Bit::Clear;
-            self.entries += 1;
-            TaskToken::__handler();
         }
     }
 }
 
 /// The task's line, bound once for every test (the table's tokens are taken
-/// once a process), with its store log: each test takes it and gives it
-/// back retired, one at a time.
-type Shared = Option<(TaskLine<TestLevel, FakeTaskControl>, TaskLog)>;
+/// once a process), with the proof of its rest and its store log: each test
+/// takes them and gives them back retired, one at a time.
+type TestLine = LevelLine<TestLevel, FakeTaskControl>;
+type Shared = Option<(TestLine, Resting<TestLevel>, TaskLog)>;
 static SHARED: Mutex<Shared> = Mutex::new(None);
 
 /// The task's line and the model of it, for one test: the guard keeps the
 /// other tests out until [`give_back`].
 fn bound() -> (
-    TaskLine<TestLevel, FakeTaskControl>,
+    TestLine,
+    Resting<TestLevel>,
     Line,
     std::sync::MutexGuard<'static, Shared>,
 ) {
     let mut shared = SHARED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (line, log) = shared.take().unwrap_or_else(|| {
+    let (line, resting, log) = shared.take().unwrap_or_else(|| {
         let controller = FakeController::new(0);
         let log = std::sync::Arc::clone(&controller.task_log);
         let mut router = oer_chips_family_platform_interrupt_table::Router::<_, 0, _>::install(
@@ -161,7 +167,8 @@ fn bound() -> (
         )
         .expect("a fresh fake installs");
         let tokens = Interrupts::take().expect("the tests take the tokens once");
-        (bind::<TestLevel, _, 0, _>(&mut router, tokens.task).0, log)
+        let (line, resting, _bound) = bind::<TestLevel, _, 0, _>(&mut router, tokens.task);
+        (line, resting, log)
     });
     let read = log.lock().unwrap().len();
     let model = Line {
@@ -170,22 +177,21 @@ fn bound() -> (
         bits: Bits::default(),
         entries: 0,
     };
-    (line, model, shared)
+    (line, resting, model, shared)
 }
 
 /// Give the retired line back for the next test.
 fn give_back(
-    line: TaskLine<TestLevel, FakeTaskControl>,
+    line: TestLine,
+    resting: Resting<TestLevel>,
     model: &Line,
     mut shared: std::sync::MutexGuard<'static, Shared>,
 ) {
-    *shared = Some((line, std::sync::Arc::clone(&model.log)));
+    *shared = Some((line, resting, std::sync::Arc::clone(&model.log)));
 }
 
-fn end_of(
-    running: &mut Running<TestLevel, FakeTaskControl>,
-) -> Option<(super::Ended<TestLevel>, u32)> {
-    let mut future = core::pin::pin!(running.ended());
+fn end_of(line: &mut TestLine) -> Option<(super::Ended<TestLevel>, u32)> {
+    let mut future = core::pin::pin!(line.ended());
     match future
         .as_mut()
         .poll(&mut Context::from_waker(Waker::noop()))
@@ -207,47 +213,44 @@ fn a_level_waker_s_word_is_even() {
 
 #[test]
 fn a_start_enters_once_and_each_wake_in_the_poll_exactly_once_more() {
-    let (line, mut model, shared) = bound();
+    let (mut line, resting, mut model, shared) = bound();
     POLLS.store(0, Ordering::Relaxed);
-    let mut running = line.start(3, &OnHart::host());
+    line.start(resting, 3, &OnHart::host());
     assert_eq!(model.entries, 0, "no entry before the line's own");
     model.run();
     assert_eq!(model.entries, 4, "the start's entry and one a self-wake");
     assert_eq!(POLLS.load(Ordering::Relaxed), 4);
-    let (ended, output) = end_of(&mut running).expect("the task returned");
-    let line = running.retire(ended, &OnHart::host());
+    let (ended, output) = end_of(&mut line).expect("the task returned");
+    let resting = line.retire(ended, &OnHart::host());
     assert_eq!(output, 4, "the output came with the end");
-    give_back(line, &model, shared);
+    give_back(line, resting, &model, shared);
 }
 
 #[test]
 fn the_end_is_not_given_before_the_future_returns() {
-    let (line, mut model, shared) = bound();
-    let mut running = line.start(2, &OnHart::host());
-    assert!(end_of(&mut running).is_none(), "not polled yet");
+    let (mut line, resting, mut model, shared) = bound();
+    line.start(resting, 2, &OnHart::host());
+    assert!(end_of(&mut line).is_none(), "not polled yet");
     // One entry only: take the start's, not the self-wake's.
     model.bits.enabled = Bit::Set;
     let writes: Vec<_> = model.log.lock().unwrap()[model.read..].to_vec();
     model.read += writes.len();
     TaskToken::__handler();
-    assert!(
-        end_of(&mut running).is_none(),
-        "the future is still pending"
-    );
+    assert!(end_of(&mut line).is_none(), "the future is still pending");
     model.run();
-    let (ended, _output) = end_of(&mut running).expect("ended");
-    let line = running.retire(ended, &OnHart::host());
-    give_back(line, &model, shared);
+    let (ended, _output) = end_of(&mut line).expect("ended");
+    let resting = line.retire(ended, &OnHart::host());
+    give_back(line, resting, &model, shared);
 }
 
 #[test]
 fn a_retirement_disables_then_clears_and_a_second_start_runs_as_the_first() {
-    let (line, mut model, shared) = bound();
-    let mut running = line.start(1, &OnHart::host());
+    let (mut line, resting, mut model, shared) = bound();
+    line.start(resting, 1, &OnHart::host());
     model.run();
-    let (ended, first) = end_of(&mut running).expect("ended");
+    let (ended, first) = end_of(&mut line).expect("ended");
     let before = model.log.lock().unwrap().len();
-    let line = running.retire(ended, &OnHart::host());
+    let resting = line.retire(ended, &OnHart::host());
     let stores: Vec<_> = model.log.lock().unwrap()[before..]
         .iter()
         .map(|(_, write)| *write)
@@ -255,24 +258,24 @@ fn a_retirement_disables_then_clears_and_a_second_start_runs_as_the_first() {
     assert_eq!(stores, [TaskWrite::Disable, TaskWrite::Clear]);
     model.run();
     let entries = model.entries;
-    let mut running = line.start(1, &OnHart::host());
+    line.start(resting, 1, &OnHart::host());
     model.run();
     assert_eq!(
         model.entries - entries,
         2,
         "the second run's entries are the first's"
     );
-    let (ended, second) = end_of(&mut running).expect("ended again");
-    let line = running.retire(ended, &OnHart::host());
+    let (ended, second) = end_of(&mut line).expect("ended again");
+    let resting = line.retire(ended, &OnHart::host());
     assert_eq!((first, second), (2, 2));
-    give_back(line, &model, shared);
+    give_back(line, resting, &model, shared);
 }
 
 #[test]
 fn an_entry_after_the_end_finds_the_place_ended_and_does_nothing() {
-    let (line, mut model, shared) = bound();
+    let (mut line, resting, mut model, shared) = bound();
     POLLS.store(0, Ordering::Relaxed);
-    let mut running = line.start(0, &OnHart::host());
+    line.start(resting, 0, &OnHart::host());
     model.run();
     assert_eq!(POLLS.load(Ordering::Relaxed), 1);
     // A late alarm: its handler pends the line.
@@ -280,20 +283,20 @@ fn an_entry_after_the_end_finds_the_place_ended_and_does_nothing() {
     model.run();
     assert_eq!(model.entries, 2, "the line entered");
     assert_eq!(POLLS.load(Ordering::Relaxed), 1, "and polled nothing");
-    let (ended, _output) = end_of(&mut running).expect("ended");
-    let line = running.retire(ended, &OnHart::host());
-    give_back(line, &model, shared);
+    let (ended, _output) = end_of(&mut line).expect("ended");
+    let resting = line.retire(ended, &OnHart::host());
+    give_back(line, resting, &model, shared);
 }
 
 #[test]
-fn a_waker_kept_past_the_retirement_gives_no_more_than_the_start_s_own_entry() {
-    let (line, mut model, shared) = bound();
+fn a_waker_kept_past_the_retirement_polls_nothing_more_than_the_start_s_own() {
+    let (mut line, resting, mut model, shared) = bound();
     KEEP_AT.store(0, Ordering::Relaxed);
-    let mut running = line.start(0, &OnHart::host());
+    line.start(resting, 0, &OnHart::host());
     model.run();
     KEEP_AT.store(u8::MAX, Ordering::Relaxed);
-    let (ended, _output) = end_of(&mut running).expect("ended");
-    let line = running.retire(ended, &OnHart::host());
+    let (ended, _output) = end_of(&mut line).expect("ended");
+    let resting = line.retire(ended, &OnHart::host());
     let kept = KEPT
         .lock()
         .unwrap()
@@ -301,27 +304,32 @@ fn a_waker_kept_past_the_retirement_gives_no_more_than_the_start_s_own_entry() {
         .expect("the task kept its waker");
     // The stale wake pends the disabled line: no entry.
     kept.wake();
-    model.run();
     let entries = model.entries;
+    model.run();
+    assert_eq!(model.entries, entries, "a disabled line is not entered");
     POLLS.store(0, Ordering::Relaxed);
-    let mut running = line.start(0, &OnHart::host());
+    line.start(resting, 0, &OnHart::host());
     model.run();
     assert_eq!(
         model.entries - entries,
-        1,
-        "the start's one entry, the stale pend in it"
+        2,
+        "the stale pend's entry at the enable, then the start's own"
     );
-    assert_eq!(POLLS.load(Ordering::Relaxed), 1);
-    let (ended, _output) = end_of(&mut running).expect("ended");
-    let line = running.retire(ended, &OnHart::host());
-    give_back(line, &model, shared);
+    assert_eq!(
+        POLLS.load(Ordering::Relaxed),
+        1,
+        "the stale pend's entry runs the start; the start's own finds it ended"
+    );
+    let (ended, _output) = end_of(&mut line).expect("ended");
+    let resting = line.retire(ended, &OnHart::host());
+    give_back(line, resting, &model, shared);
 }
 
 #[test]
 fn a_level_wake_on_another_hart_takes_the_crossed_wake_fault() {
-    let (line, mut model, shared) = bound();
+    let (mut line, resting, mut model, shared) = bound();
     KEEP_AT.store(0, Ordering::Relaxed);
-    let mut running = line.start(0, &OnHart::host());
+    line.start(resting, 0, &OnHart::host());
     model.run();
     KEEP_AT.store(u8::MAX, Ordering::Relaxed);
     let kept = KEPT
@@ -339,9 +347,9 @@ fn a_level_wake_on_another_hart_takes_the_crossed_wake_fault() {
             .map(std::string::String::as_str),
         Some("a level wake on hart 1: the crossed-wake fault")
     );
-    let (ended, _output) = end_of(&mut running).expect("ended");
-    let line = running.retire(ended, &OnHart::host());
-    give_back(line, &model, shared);
+    let (ended, _output) = end_of(&mut line).expect("ended");
+    let resting = line.retire(ended, &OnHart::host());
+    give_back(line, resting, &model, shared);
 }
 
 /// A virtual clock in microseconds.
@@ -429,4 +437,35 @@ fn a_wait_withdrawn_leaves_no_alarm_at_its_deadline() {
         assert!(poll(driven.as_mut()).is_pending());
     }
     assert_eq!(alarm.0, [Some(500), None], "armed once, then disarmed");
+}
+
+#[test]
+fn a_pend_while_the_line_is_disabled_enters_nothing_and_gives_one_more_entry_at_the_start() {
+    let (mut line, resting, mut model, shared) = bound();
+    line.start(resting, 0, &OnHart::host());
+    model.run();
+    let (ended, _output) = end_of(&mut line).expect("ended");
+    let resting = line.retire(ended, &OnHart::host());
+    model.run();
+    let entries = model.entries;
+    // The owner's pend while the line is disabled: no entry, the byte kept.
+    model.log.lock().unwrap().push((34, TaskWrite::Pend));
+    model.run();
+    assert_eq!(model.entries, entries, "a disabled line is not entered");
+    POLLS.store(0, Ordering::Relaxed);
+    line.start(resting, 0, &OnHart::host());
+    model.run();
+    assert_eq!(
+        model.entries - entries,
+        2,
+        "the kept pend's entry at the enable, then the start's own"
+    );
+    assert_eq!(
+        POLLS.load(Ordering::Relaxed),
+        1,
+        "the future ends at its first poll"
+    );
+    let (ended, _output) = end_of(&mut line).expect("ended");
+    let resting = line.retire(ended, &OnHart::host());
+    give_back(line, resting, &model, shared);
 }

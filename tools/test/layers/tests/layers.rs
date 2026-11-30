@@ -5992,7 +5992,6 @@ fn by_file(hits: &[(String, String)]) -> BTreeMap<String, usize> {
 const BY_FINAL_CRATES: &str = "the final crates cleaned";
 const BY_TYPES: &str = "addresses, time and the Wi-Fi dictionaries as types";
 const BY_PHY_OWNER: &str = "the PHY under one owner: its state, its operations, clocks and power";
-const BY_LEVEL_TASK: &str = "a level's task";
 const BY_RECEIVE: &str = "the port in the radio's task; receive";
 const BY_TRANSMIT: &str = "transmit";
 const BY_RADIO_LIFE: &str = "the radio's life";
@@ -6045,7 +6044,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("chips/esp32s31/hal/src/radio/phy/", BY_PHY_OWNER),
     (
         "chips/esp32s31/hal/src/system/platform/interrupt_controller",
-        BY_LEVEL_TASK,
+        BY_PUMP,
     ),
     ("chips/esp32s31/hal/src/system/cores", BY_PUMP),
     ("chips/esp32s31/hal/src/system/boot", BY_UNOWNED_ROWS),
@@ -6060,7 +6059,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("protocols/radio/port", BY_PHY_OWNER),
     ("chips/family/radio/coex", BY_RECEIVE),
     ("protocols/radio/coex", BY_RECEIVE),
-    ("chips/family/platform/interrupt-table", BY_LEVEL_TASK),
+    ("chips/family/platform/interrupt-table", BY_PUMP),
     ("chips/family/platform/executor", BY_PUMP),
     ("chips/family/platform/runtime", BY_EXCEPTION_PATH),
     ("chips/esp32s31/platform/runtime/src/sampler", BY_PUMP),
@@ -6087,7 +6086,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("protocols/ieee80211/testing", BY_CONFORMANCE),
     ("hil/probes/", BY_PROBE),
     ("portable/memory", BY_TRANSMIT),
-    ("portable/time", BY_LEVEL_TASK),
+    ("portable/time", BY_PUMP),
     ("portable/riscv", BY_UNOWNED_ROWS),
     ("portable/diagnostics", BY_UNOWNED_ROWS),
     ("portable/trace", BY_UNOWNED_ROWS),
@@ -6120,7 +6119,6 @@ fn remover_name(file: &str) -> &'static str {
         ("BY_FINAL_CRATES", BY_FINAL_CRATES),
         ("BY_TYPES", BY_TYPES),
         ("BY_PHY_OWNER", BY_PHY_OWNER),
-        ("BY_LEVEL_TASK", BY_LEVEL_TASK),
         ("BY_RECEIVE", BY_RECEIVE),
         ("BY_TRANSMIT", BY_TRANSMIT),
         ("BY_RADIO_LIFE", BY_RADIO_LIFE),
@@ -6522,12 +6520,12 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs::_installed",
         1,
-        BY_LEVEL_TASK,
+        BY_EXCEPTION_PATH,
     ),
     (
         "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs::_published",
         1,
-        BY_LEVEL_TASK,
+        BY_PUMP,
     ),
     (
         "chips/esp32s31/hal/src/system/platform/port.rs::_unmade",
@@ -6622,7 +6620,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "chips/family/platform/interrupt-table/src/router.rs::_consumed",
         1,
-        BY_LEVEL_TASK,
+        BY_PUMP,
     ),
     (
         "chips/family/platform/interrupt-table/src/signal.rs::_pended",
@@ -6632,7 +6630,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
         "chips/family/platform/interrupt-table/src/signal.rs::_registered",
         1,
-        BY_LEVEL_TASK,
+        BY_PUMP,
     ),
     (
         "chips/family/platform/runtime/src/fatal.rs::_committed",
@@ -6832,22 +6830,22 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
     (
         "chips/family/platform/interrupt-table/src/binding.rs",
         10,
-        BY_LEVEL_TASK,
+        BY_PUMP,
     ),
     (
         "chips/family/platform/interrupt-table/src/lib.rs",
         1,
-        BY_LEVEL_TASK,
+        BY_PUMP,
     ),
     (
         "chips/family/platform/interrupt-table/src/router.rs",
         4,
-        BY_LEVEL_TASK,
+        BY_PUMP,
     ),
     (
         "chips/family/platform/interrupt-table/src/signal.rs",
         7,
-        BY_LEVEL_TASK,
+        BY_PUMP,
     ),
     (
         "chips/family/platform/runtime/src/interrupts.rs",
@@ -6949,7 +6947,7 @@ const RAW_REGISTERS: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs",
         3,
-        BY_LEVEL_TASK,
+        BY_PAC_CONVERSIONS,
     ),
     (
         "chips/esp32s31/radio/phy/src/analog/rfpll.rs",
@@ -6959,7 +6957,7 @@ const RAW_REGISTERS: &[(&str, usize, &str)] = &[
     (
         "chips/family/platform/interrupt-table/src/router.rs",
         1,
-        BY_LEVEL_TASK,
+        BY_PAC_CONVERSIONS,
     ),
 ];
 
@@ -7806,7 +7804,7 @@ const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
     ),
     ("chips/family/drivers/watchdog", 1, 2, BY_UNOWNED_ROWS),
     ("chips/family/platform/executor", 0, 3, BY_PUMP),
-    ("chips/family/platform/interrupt-table", 0, 1, BY_LEVEL_TASK),
+    ("chips/family/platform/interrupt-table", 0, 1, BY_PUMP),
     ("chips/family/platform/runtime", 0, 2, BY_EXCEPTION_PATH),
     ("chips/family/radio/coex", 1, 0, BY_RECEIVE),
     ("chips/family/radio/phy", 2, 1, BY_PHY_PROGRAMS),
@@ -9441,7 +9439,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "chips/family/platform/interrupt-table/src/lib.rs",
         "clippy::fn_params_excessive_bools",
         1,
-        BY_LEVEL_TASK,
+        BY_PUMP,
     ),
     (
         "chips/family/platform/interrupt-table/src/lib.rs",
@@ -9465,7 +9463,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "chips/family/platform/interrupt-table/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
-        BY_LEVEL_TASK,
+        BY_PUMP,
     ),
     (
         "chips/family/platform/layout/src/handoff.rs",
@@ -9625,9 +9623,9 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/image.rs",
-        "dead_code",
+        "clippy::large_enum_variant",
         1,
-        "kept for the retirement; the pair's end command, which takes it, removes this",
+        "the hand-over's outcome is one answer by value or the end a restart asked; its place is sized for the answer",
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/radio.rs",
@@ -9640,12 +9638,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "dead_code",
         2,
         "the receive ring's probe stops; the sender holds its ring / the receive ring's probe's phase",
-    ),
-    (
-        "hil/probes/esp32s31-level-wake/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_PROBE,
     ),
     (
         "hil/probes/esp32s31-light-sleep/src/main.rs",
@@ -9691,15 +9683,9 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
-        "dead_code",
-        1,
-        "kept for the retirement; the pair's end command, which takes it, removes this",
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/image.rs",
         "clippy::large_enum_variant",
-        1,
-        "the hand-over's outcome is one answer by value or the hand-over's two cycle marks; its place is sized for the answer",
+        3,
+        "the hand-over's outcome is one answer by value or the hand-over's two cycle marks; its place is sized for the answer / a state is a sum: the parts at rest lie in the worker's frame either way",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
@@ -10059,7 +10045,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "portable/settle/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
-        BY_LEVEL_TASK,
+        BY_UNOWNED_ROWS,
     ),
     (
         "portable/trace/src/lib.rs",

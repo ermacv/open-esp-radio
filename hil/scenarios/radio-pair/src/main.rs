@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 11] = [
+const CASES: [Case; 12] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -53,6 +53,12 @@ const CASES: [Case; 11] = [
     Case {
         name: "level-wait",
         run: level_wait::level_wait,
+    },
+    // Before the bring-up: the radio level's task ended, retired and started
+    // again; the rest of the scenario runs on its last start.
+    Case {
+        name: "level-restart",
+        run: level_restart::level_restart,
     },
     Case {
         name: "bring-up",
@@ -239,6 +245,7 @@ static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
 mod first_frame;
+mod level_restart;
 mod level_wait;
 mod ring_full;
 mod take_down;

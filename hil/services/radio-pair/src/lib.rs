@@ -72,6 +72,8 @@ oer_protocols_hil_protocol::messages! {
     topic Resetting = "radio-pair/resetting";
     endpoint LevelWait = "radio-pair/level-wait" => LevelWaited;
     topic LevelWaited = "radio-pair/level-waited";
+    endpoint LevelRestart = "radio-pair/level-restart" => LevelRestarted;
+    topic LevelRestarted = "radio-pair/level-restarted";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -114,12 +116,53 @@ pub struct WaitSample {
     pub alarms: u32,
 }
 
+/// The hart's idle account over a span: the thread-mode executor's waits
+/// for an interrupt taken in it and their microseconds.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct IdleSpan {
+    pub wakes: u32,
+    pub micros: u32,
+}
+
 /// The answer to [`LevelWait`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum LevelWaited {
     Waited {
         waits: heapless::Vec<WaitSample, LEVEL_WAITS>,
         cycles_per_micro: u32,
+        /// Hart 0's idle account over the request's waits; absent in a build
+        /// that keeps none (`cpu-load`).
+        idle: Option<IdleSpan>,
+    },
+    Refused(Refusal),
+}
+
+/// The radio level's task ended at rest, retired and started again with
+/// what it gave back, before the bring-up.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct LevelRestart {
+    pub disabled: DisabledPend,
+}
+
+/// What the owner does while the retired line is disabled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum DisabledPend {
+    /// Nothing: the start finds the pending byte cleared.
+    Without,
+    /// The control: a pend stored while the line is disabled, which the
+    /// enable then finds.
+    With,
+}
+
+/// The answer to [`LevelRestart`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum LevelRestarted {
+    Restarted {
+        /// The task's polls from a pend of the ended, still enabled line
+        /// to the retirement.
+        late_polls: u32,
+        /// The task's polls from the start to a settle of a millisecond.
+        start_polls: u32,
     },
     Refused(Refusal),
 }
@@ -171,6 +214,9 @@ pub enum Refusal {
     NoSuchPage,
     /// A frame's length outside [`SINGLE_LENGTHS`].
     LengthOutOfRange,
+    /// A restart after the receiver's first bring-up: its ring's parts are
+    /// held by the radio level's task and cannot cross to a next start.
+    RingHeld,
 }
 
 /// A failure inside a step: the probe's phase and its index there, the
@@ -237,6 +283,10 @@ pub enum Value {
 pub enum Item {
     /// Hart 0's reset cause, its raw code.
     ResetCause,
+    /// A hart's debugger bit as the executor's idle reads it
+    /// (`ASSIST_DEBUG` `DEBUG_MODULE_ACTIVE`): 1 attached; the index the
+    /// hart.
+    DebuggerAttached,
     /// `PMU.HP_ACTIVE_ICG_MODEM` (`radio/modem/platform.rs`).
     PmuHpActiveIcgModem,
     /// `PMU.HP_ACTIVE_HP_CK_POWER` (`radio/modem/ops.rs`).
@@ -982,6 +1032,7 @@ oer_protocols_hil_agent::service! {
         Round(Round) => command round,
         Single(Single) => command single,
         Burst(Burst) => command burst,
+        LevelRestart(LevelRestart) => command level_restart,
     }
 }
 
@@ -1002,6 +1053,7 @@ oer_protocols_hil_agent::service! {
         TakeDown(TakeDown) => command take_down,
         WarmReset(WarmReset) => command warm_reset,
         LevelWait(LevelWait) => command level_wait,
+        LevelRestart(LevelRestart) => command level_restart,
     }
 }
 

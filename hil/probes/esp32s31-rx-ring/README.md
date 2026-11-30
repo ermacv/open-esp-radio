@@ -32,7 +32,7 @@ The cases, their thresholds and the verdict are
 
 | Request | What the probe does |
 |---|---|
-| `snapshot-cold` | before the bring-up: the reset cause, as the adoption read it, the radio domain's power, clock and reset words (`RadioDomain::observe_power`: PMU, HP_SYS_CLKRST, and MODEM_SYSCON and MODEM_LPCON when the modem register bus reads open, unreadable otherwise), and the console's words as the HAL's `UsbPads::received` reads them (`USB_DEVICE.CONF0`, `HP_SYS_CLKRST.USB_DEVICE_CTRL0`, `CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`) |
+| `snapshot-cold` | before the bring-up: the reset cause, as the adoption read it, the radio domain's power, clock and reset words (`RadioDomain::observe_power`: PMU, HP_SYS_CLKRST, and MODEM_SYSCON and MODEM_LPCON when the modem register bus reads open, unreadable otherwise), the console's words as the HAL's `UsbPads::received` reads them (`USB_DEVICE.CONF0`, `HP_SYS_CLKRST.USB_DEVICE_CTRL0`, `CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`), and hart 0's debugger bit as the executor's idle reads it |
 | `bring-up` | the PHY's registration, coexistence, power, the clocks, the PHY client, the tracking due, the MAC's cold start on the ring, the channel; then it reads its snapshot after the bring-up |
 | `snapshot-up` | the cold snapshot's words read again after the bring-up, the temperature code, the RF PLL's frequency block and the PHY's calibration results |
 | `receive-counters` | the MAC's receive counters, the walker's standing and every descriptor's control word, raw and as its fields read (armed, done with its `LENGTH`, other); no ring's state after a failed turn's stop |
@@ -44,6 +44,8 @@ The cases, their thresholds and the verdict are
 | `take-down` | the ring's stop, Wi-Fi's clocks released, coexistence left and Wi-Fi powered down, then the PHY's guard ended as the request's kind asks: let go with RF open; closed, then let go; or let go, then a registration let go after a given number of polls. The answer is the domain's record of the last take-down (the close's analog control and the Bluetooth restore, each made, missed or not needed), the drop's cycles, the polls and whether the operation ended by itself; afterwards the power words read then are given (the modem's words read with the bus clock the probe opens for that reading alone and closes again, by its own claim of `HP_SYS_CLKRST.MODEM_CTRL0`, since the last release leaves it off) (`power-words`, `taken-down`) and the next `bring-up` registers the PHY again in the same boot |
 | `warm-reset` | with the radio up, answers, then resets the chip by the fatal path's software reset or, for the watchdog's kind, keeps the radio level's task on the CPU so that the feeding task below it never runs and the armed watchdog expires |
 | `stop` | the stop; afterwards every step but the cold snapshot is refused until the next boot |
+| `level-wait` | before the bring-up: the radio level's task waits on its timer as asked, each wait read on both clocks, with hart 0's idle account (`cpu-load`, which the probe's manifest declares) over the request |
+| `level-restart` | before the first bring-up: the radio level's task answers the end, reunites the radio and returns its start whole; the owner retires its line and starts it again, and answers the task's polls. After the first bring-up it is refused (`RingHeld`): the ring is claimed at that bring-up, and its parts cannot cross to the task in a start (the descriptor table is not `Send`). That is the pair's limit until the port lives in the radio's task, not a property of a level's task |
 
 A step that fails answers its phase and index; the probe then refuses
 every step but the snapshots, the counters and the stop (`StepFailed`)
@@ -52,8 +54,8 @@ turn that failed after its own stop has left the radio stopped, and the
 stop is then refused as `Down`. A bring-up that fails leaves only the cold
 snapshot.
 
-The radio work is the radio level's one task (the interrupt executor of
-level 2), private to the radio's owner, which runs on the application
+The radio work is the radio level's one task (a level task on line 17, P2,
+its timer TIMG0 T0 on line 18, P4), private to the radio's owner, which runs on the application
 level: an object the HIL console calls. What observes (the cold snapshot,
 read at the composition) answers at once, also while a command works;
 each command the owner hands to the radio level's task through the radio's hand-over (`src/radio.rs` of the

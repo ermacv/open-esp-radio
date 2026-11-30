@@ -75,16 +75,21 @@ the output.
 
 - `bind` takes the entry's token: the router binds the line disabled and
   gives its pend, which goes to the slot once, and its control (enable,
-  disable, clear), which the owner's `TaskLine` holds by value with a pend.
-- `TaskLine::start` writes the start and enables and pends the line.
+  disable, clear). The owner's handle, `LevelLine`, holds the place's owner
+  side, the control and a pend, and stays in its owner's place: every
+  transition takes it by `&mut`, the order kept by two zero-sized proofs,
+  `Resting` (the bind's and a retirement's) and `Ended`.
+- `LevelLine::start` takes `Resting`, writes the start and enables and
+  pends the line.
 - The entry makes the future in place at its first poll and polls it under
-  its poll boundary (`poll_level`) with the level waker: the binding's one
+  its poll boundary (`level_entry`) with the level waker: the binding's one
   vtable, whose level kind takes an even word for a slot's address (a task's
   word is odd) and pends its line.
 - At the future's end the entry drops it in place and sends the output;
-  `Running::ended` gives it with `Ended`, the proof, and `Running::retire`
-  takes the proof, disables the line, clears its pending byte and gives back
-  the `TaskLine`.
+  `LevelLine::ended` gives it with `Ended`. It belongs between a start and
+  its retirement: at rest nothing ends it. `LevelLine::retire` takes
+  `Ended`, disables the line, clears its pending byte, empties the place and
+  gives `Resting`.
 - The task's timer (`LevelTimer`) writes nothing to the hardware: a wait
   records the earliest deadline, and `drive`, which holds the alarm
   (`LevelAlarm`), arms it after each poll that ends pending and disarms it at

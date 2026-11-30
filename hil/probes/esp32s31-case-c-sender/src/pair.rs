@@ -55,8 +55,18 @@ pub(crate) fn cold(
     observed: (RadioPowerWords, ModemBus<'_>),
     platform: ChipClockWords,
     console: UsbReceived,
+    debugger: Attached,
 ) -> Readings {
     let mut readings = cause_and_power(reset_cause, observed, platform);
+    push(
+        &mut readings,
+        Item::DebuggerAttached,
+        0,
+        Value::Word(match debugger {
+            Attached::Yes => 1,
+            Attached::No => 0,
+        }),
+    );
     // The console's words as the bootloader handed them over: nothing of
     // ours writes them before (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
     for (item, word) in [
@@ -73,6 +83,27 @@ pub(crate) fn cold(
         push(&mut readings, item, 0, Value::Word(word));
     }
     readings
+}
+
+/// Whether a debugger is attached to a hart, as the executor's idle reads
+/// it.
+#[derive(Clone, Copy)]
+pub(crate) enum Attached {
+    Yes,
+    No,
+}
+
+/// The boot hart's (hart 0's) debugger bit, as the executor's idle reads it before it waits
+/// for an interrupt (`ASSIST_DEBUG` `DEBUG_MODULE_ACTIVE`).
+pub(crate) fn debugger_attached() -> Attached {
+    use oer_chips_family_platform_port::ExecutorPlatform as _;
+    if oer_chips_esp32s31_hal::system::platform::Port::debugger_connected(
+        oer_chips_family_platform_port::BOOT_HART,
+    ) {
+        Attached::Yes
+    } else {
+        Attached::No
+    }
 }
 
 /// The reset cause and the power, clock and reset words: the head of the

@@ -41,6 +41,8 @@
 //!   which retains what the interrupt controller showed after the trap
 //!   beside the runtime's trap-time frame, and the next boot's report.
 //!
+//! [`level_alarm`] is TIMG0 T0 as a level task's alarm.
+//!
 //! [`sampler`] is the program-counter sampler on TIMG1 T0 an image may
 //! select, reporting through its observer.
 //!
@@ -51,6 +53,8 @@
 pub mod crypto;
 pub mod diagnostic_text;
 pub mod exception;
+#[cfg(target_arch = "riscv32")]
+pub mod level_alarm;
 
 /// The ESP32-S31's executor binding over the HAL's platform port; the
 /// executor runs on the chip target only.

@@ -30,7 +30,7 @@ use oer_chips_esp32s31_hal::{
         efuse::{FactoryIdentity, Interface},
         software_interrupt::FromCpu0Irq,
         system_timer::SystimerAlarm1,
-        timg0_alarm::{MAX_DELAY_MICROS, Timg0AlarmInterrupt, Timg0AlarmProgram},
+        timg0_alarm::Timg0AlarmInterrupt,
     },
     radio::ieee80211::{
         client::{WifiClocked, WifiClocksOn},
@@ -53,7 +53,7 @@ use oer_chips_esp32s31_radio_phy::{
 use oer_chips_family_drivers_receive_list::{
     Anomaly, ChainFit, ChainUnit, Offered, Port, RebindBlocked, SingleUnit, Walk as Order,
 };
-use oer_chips_family_platform_executor::{Executor, LevelAlarm, LevelNotify, Running};
+use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
 use oer_portable_clock::{Clock, Timer};
 use oer_portable_diagnostics::{Name, name};
@@ -138,7 +138,8 @@ pub type RadioNotify = LevelNotify<
 /// The radio level's end of the hand-over.
 pub type RadioWork = crate::radio::Work<ReceiverCommand, Outcome, RadioNotify>;
 
-/// What the radio level's task is started with.
+/// What the radio level's task is started with, and what its end gives
+/// back whole: a second start takes exactly what the first took.
 pub struct RadioStart {
     parts: SessionParts,
     work: RadioWork,
@@ -146,41 +147,22 @@ pub struct RadioStart {
     alarm: RadioAlarmProgram,
 }
 
+/// TIMG0 T0 as the radio task's alarm.
+pub type RadioAlarmProgram =
+    oer_chips_esp32s31_platform_runtime::level_alarm::Timg0LevelAlarm<RadioAlarm>;
+
 oer_chips_family_platform_executor::level_task! {
     RadioLevel: RadioTask, Esp32s31 {
-        start: RadioStart, future: SessionRun, output: core::convert::Infallible,
+        start: RadioStart, future: SessionRun, output: RadioStart,
     } = session_future;
 }
 
-/// TIMG0 T0 as the radio task's alarm: its program part and the proof that
-/// its interrupt is bound to its handler.
-pub struct RadioAlarmProgram {
-    program: Timg0AlarmProgram,
-    bound: oer_chips_family_platform_interrupt_table::Bound<RadioAlarm>,
-}
+/// The radio level's line, held in the owner's place.
+type RadioLine = LevelLine<RadioLevel, oer_chips_esp32s31_hal::system::platform::TaskControl<0>>;
 
-impl LevelAlarm for RadioAlarmProgram {
-    fn arm_after(&mut self, delay: Duration) {
-        // From one microsecond to the longest the alarm holds: a longer
-        // deadline is asked again when the alarm comes.
-        let micros = match delay.as_micros() {
-            0 => 1,
-            micros => micros.min(MAX_DELAY_MICROS),
-        };
-        if self
-            .program
-            .arm_after(Duration::from_micros(micros), &self.bound)
-            .is_err()
-        {
-            // Inside the alarm's range by the clamp above: no delay is
-            // refused, and the alarm stays as the last arm left it.
-            self.program.disarm();
-        }
-    }
-    fn disarm(&mut self) {
-        self.program.disarm();
-    }
-}
+/// The radio task's polls: the probe's own record for the case of a
+/// restart.
+static POLLS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// The alarm handler's entries and the cycle counter at the last: the
 /// probe's own record for the case of a wait through a pend.
@@ -304,7 +286,7 @@ fn main(
     let software = runtime_software_interrupts;
     // The radio level's task: its line bound disabled, TIMG0 T0's
     // interrupt bound to its handler above it.
-    let (radio_line, radio_bound) =
+    let (mut radio_line, resting, radio_bound) =
         oer_chips_family_platform_executor::level::bind::<RadioLevel, _, 0, _>(
             adopted.router(),
             interrupts.radio,
@@ -319,10 +301,8 @@ fn main(
     ) else {
         fail(name!("radio-alarm"; 32));
     };
-    let alarm = RadioAlarmProgram {
-        program: runtime_timg0.program,
-        bound: alarm_bound,
-    };
+    let alarm = RadioAlarmProgram::new(runtime_timg0.program, alarm_bound);
+    let pend = RadioPend::of_task(&radio_bound, pend_lines.line::<17>());
     let notifies = (
         RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>())),
         RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>())),
@@ -370,6 +350,7 @@ fn main(
                 observed,
                 platform,
                 pads.received(),
+                pair::debugger_attached(),
             )
         },
     };
@@ -382,7 +363,8 @@ fn main(
     };
     // The acceptance point: the radio level's task started, its line
     // enabled; its first entry comes once interrupts are enabled.
-    let running = radio_line.start(
+    radio_line.start(
+        resting,
         RadioStart {
             parts,
             work,
@@ -408,7 +390,9 @@ fn main(
             commands,
             cycles: runtime_cycles,
             cycles_per_micro,
-            radio: running,
+            radio: radio_line,
+            pend,
+            hart: on_hart,
         },
     };
     let (mut router, hart) = match adopted.enable_interrupts() {
@@ -949,6 +933,7 @@ async fn level_wait(
         .map_or(1, |micro| cycles.cycles(micro));
     let micros = u64::from(request.micros);
     let mut waits = heapless::Vec::new();
+    let idle_before = idle_now();
     for _ in 0..usize::from(request.count).min(service::LEVEL_WAITS) {
         let alarms = ALARMS.load(Relaxed);
         let began = timer.now();
@@ -1006,10 +991,33 @@ async fn level_wait(
             alarms: ALARMS.load(Relaxed).wrapping_sub(alarms),
         });
     }
+    let idle_after = idle_now();
     service::LevelWaited::Waited {
         waits,
         cycles_per_micro,
+        idle: idle_before
+            .zip(idle_after)
+            .map(|(before, after)| service::IdleSpan {
+                wakes: after.wakes.wrapping_sub(before.wakes),
+                micros: u32::try_from(after.idle_us.wrapping_sub(before.idle_us))
+                    .unwrap_or(u32::MAX),
+            }),
     }
+}
+
+/// Hart 0's idle account now (`cpu-load`), read on hart 0, which writes it
+/// with interrupts masked.
+#[cfg(oer_cpu_load)]
+fn idle_now() -> Option<oer_chips_family_platform_executor::IdleReading> {
+    oer_chips_family_platform_executor::IDLE
+        .first()
+        .map(oer_chips_family_platform_executor::IdleAccount::read)
+}
+
+/// A build without the idle account (`cpu-load`) reads none.
+#[cfg(not(oer_cpu_load))]
+fn idle_now() -> Option<oer_chips_family_platform_executor::IdleReading> {
+    None
 }
 
 /// Wait `micros` on the radio level's timer.
@@ -1063,6 +1071,13 @@ pub(crate) enum Answer {
     TakenDown(service::TakenDown),
     Resetting(service::Resetting),
     LevelWaited(service::LevelWaited),
+    LevelRestarted(service::LevelRestarted),
+}
+
+impl From<service::LevelRestarted> for Answer {
+    fn from(answer: service::LevelRestarted) -> Self {
+        Self::LevelRestarted(answer)
+    }
 }
 
 impl From<service::LevelWaited> for Answer {
@@ -1147,6 +1162,9 @@ impl From<service::HandedOver> for Answer {
 pub(crate) enum Outcome {
     Answer(Answer),
     Marks(Marks),
+    /// The end asked by a restart, answered at rest: the task returns its
+    /// start next.
+    Ending,
 }
 
 /// The radio level's task's readings of the hart's cycle counter for one
@@ -1174,6 +1192,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::TakenDown(answer) => frame.write(answer),
             Self::Resetting(answer) => frame.write(answer),
             Self::LevelWaited(answer) => frame.write(answer),
+            Self::LevelRestarted(answer) => frame.write(answer),
         }
     }
 }
@@ -1184,11 +1203,12 @@ impl oer_hil_agent::serve::Answer for Answer {
 pub(crate) struct Owner {
     commands: crate::radio::Commands<ReceiverCommand, Outcome, RadioNotify>,
     /// The radio level's task, running: its retirement is the owner's.
-    #[expect(
-        dead_code,
-        reason = "kept for the retirement; the pair's end command, which takes it, removes this"
-    )]
-    radio: Running<RadioLevel, oer_chips_esp32s31_hal::system::platform::TaskControl<0>>,
+    radio: RadioLine,
+    /// The owner's own pend of the radio level's line: a restart's late
+    /// pend and its control.
+    pend: RadioPend,
+    /// The proof that the owner runs on hart 0, the radio level's.
+    hart: oer_portable_riscv::OnHart<0>,
     /// The hart's cycle counter, a copy as the drivers have theirs: the
     /// hand-over's two ends are on this hart.
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
@@ -1201,6 +1221,10 @@ impl oer_hil_agent::serve::Run<Owner> for ReceiverCommand {
     type Trap = core::convert::Infallible;
     async fn run(self, owner: &mut Owner) -> oer_hil_agent::serve::Ran<Answer, Self::Trap> {
         use oer_hil_agent::serve::{After, Unanswered};
+        let restart = match self {
+            ReceiverCommand::LevelRestart(request) => Some(request.disabled),
+            _ => None,
+        };
         // One command is in work at a time by the console's borrow of the
         // owner, so the command's place is free.
         // Asked: before the hand.
@@ -1212,6 +1236,23 @@ impl oer_hil_agent::serve::Run<Owner> for ReceiverCommand {
         match given {
             oer_portable_memory::Answered::Given(Outcome::Answer(answer)) => {
                 Ok((answer, After::Nothing))
+            }
+            // The radio level's task ended at rest: the owner retires it and
+            // starts it again with what it gave back.
+            oer_portable_memory::Answered::Given(Outcome::Ending) => {
+                let Some(disabled) = restart else {
+                    return Err(Unanswered);
+                };
+                let pend = &owner.pend;
+                let restarted = crate::radio::restart(
+                    &mut owner.radio,
+                    &owner.hart,
+                    |hart| pend.from_task(hart),
+                    &POLLS,
+                    disabled,
+                )
+                .await;
+                Ok((Answer::LevelRestarted(restarted), After::Nothing))
             }
             oer_portable_memory::Answered::Given(Outcome::Marks(Marks { taken, answering })) => {
                 let spans = service::HandedOver::Spans {
@@ -1293,10 +1334,11 @@ async fn host_task(host: Host) {
     }
 }
 
-type SessionRun = impl core::future::Future<Output = core::convert::Infallible>;
+type SessionRun = impl core::future::Future<Output = RadioStart>;
 
 /// The radio level's one task: the worker that drives the radio, each step
-/// as the host asks for it, under its timer's driver.
+/// as the host asks for it, under its timer's driver, its polls counted.
+/// Ended at rest by a restart, it gives its start back whole.
 #[define_opaque(SessionRun)]
 fn session_future(start: RadioStart) -> SessionRun {
     async move {
@@ -1307,17 +1349,37 @@ fn session_future(start: RadioStart) -> SessionRun {
             mut alarm,
         } = start;
         let timer = TaskTimer::new(EmbassyClock);
-        let worked = oer_chips_family_platform_executor::level::drive(
-            &timer,
-            &mut alarm,
-            worker(parts, work, reset, &timer),
-        )
-        .await;
+        // Made in this future's own state, once: each poll counted. Its
+        // borrow of the alarm ends with the block.
+        let worked = {
+            let mut driven = core::pin::pin!(oer_chips_family_platform_executor::level::drive(
+                &timer,
+                &mut alarm,
+                worker(parts, work, reset, &timer),
+            ));
+            core::future::poll_fn(|cx| {
+                POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                driven.as_mut().poll(cx)
+            })
+            .await
+        };
         match worked {
-            Ok(never) => never,
+            Ok(Returned { parts, work }) => RadioStart {
+                parts,
+                work,
+                reset,
+                alarm,
+            },
             Err(Ended::Console) => fail(name!("console"; 32)),
         }
     }
+}
+
+/// What the worker gives back at its end at rest: the radio reunited and
+/// the hand-over's end.
+struct Returned {
+    parts: SessionParts,
+    work: RadioWork,
 }
 
 /// The first `N` items of `items`, or `None` when it has fewer.
@@ -1630,6 +1692,9 @@ fn refuse(identity: Reply<'_>, request: ReceiverCommand, refusal: Refusal) {
         ReceiverCommand::TakeDown(_) => answer(identity, service::TakenDown::Refused(refusal)),
         ReceiverCommand::WarmReset(_) => answer(identity, service::Resetting::Refused(refusal)),
         ReceiverCommand::LevelWait(_) => answer(identity, service::LevelWaited::Refused(refusal)),
+        ReceiverCommand::LevelRestart(_) => {
+            answer(identity, service::LevelRestarted::Refused(refusal));
+        }
         ReceiverCommand::PowerWords(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
@@ -1648,13 +1713,15 @@ async fn down(mut inbox: RadioWork) -> Result<core::convert::Infallible, Ended> 
 /// The receiver's worker: each step the host asks for, in its order. The
 /// radio is split once; each registration's life is [`registered`], after
 /// which the PHY is down, its parts rest in this frame and the next
-/// bring-up registers it again.
+/// bring-up registers it again. The ring is claimed at the first bring-up.
+/// A restart asked before it ends the worker: the radio reunited, its parts
+/// given back.
 async fn worker(
     parts: SessionParts,
     mut inbox: RadioWork,
     reset: u32,
     waits: &TaskTimer,
-) -> Result<core::convert::Infallible, Ended> {
+) -> Result<Returned, Ended> {
     let identity = parts.identity;
     let cycles = parts.cycles;
     let book = crate::radio::WaitBook::default();
@@ -1667,22 +1734,7 @@ async fn worker(
         mut right,
         rest,
     } = place(parts, &mut radio_memory);
-    let mut resting = match Resting::claim(rest) {
-        Ok(resting) => resting,
-        Err((phase, index)) => loop {
-            let (request, id) = inbox.next().await;
-            match request {
-                ReceiverCommand::BringUp(_) => {
-                    answer(
-                        id,
-                        service::BroughtUp::Failed(service::Failure { phase, index }),
-                    );
-                    return down(inbox).await;
-                }
-                other => refuse(id, other, Refusal::NotUp),
-            }
-        },
-    };
+    let mut at_rest = AtRest::Unringed(rest);
     let mut taken_down = None;
     loop {
         let life = registered(
@@ -1698,17 +1750,21 @@ async fn worker(
                 identity,
                 reset,
             },
-            resting,
+            at_rest,
         )
         .await;
         match life {
-            Err(Down) => return down(inbox).await,
-            Ok(Rested {
+            Err(Down) => return down(inbox).await.map(|never| match never {}),
+            Ok(Lived::Rested(Rested {
                 resting: next,
                 words,
-            }) => {
-                resting = next;
+            })) => {
+                at_rest = AtRest::Ringed(next);
                 taken_down = Some(words);
+            }
+            Ok(Lived::Ending(rest)) => {
+                let parts = reunite(Placed { radio, right, rest }, cycles);
+                return Ok(Returned { parts, work: inbox });
             }
         }
     }
@@ -1734,10 +1790,45 @@ struct Session<'a, 't, 'i> {
     reset: u32,
 }
 
-/// What rests between two registrations' lives: the bring-up's parts and
-/// the ring's.
-struct Resting {
-    rest: crate::radio::Rest,
+/// The radio reunited from what `place` split, its place emptied: the
+/// session's parts again. No register is written; it cannot refuse.
+fn reunite(
+    placed: Placed<'_>,
+    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+) -> SessionParts {
+    let Placed { radio, right, rest } = placed;
+    let crate::radio::Rest {
+        wifi,
+        coex,
+        identity,
+        mac_irq,
+        power_irq,
+        seed,
+        station,
+        ap,
+    } = rest;
+    SessionParts {
+        radio: oer_chips_esp32s31_hal::system::root::RadioHardware::reunite(
+            radio,
+            oer_chips_esp32s31_hal::system::root::ProtocolPartitions {
+                wifi,
+                wifi_coex: coex,
+                phy: right,
+            },
+        ),
+        identity,
+        mac_irq,
+        power_irq,
+        seed,
+        station,
+        ap,
+        cycles,
+    }
+}
+
+/// The ring's parts, claimed once, at the first bring-up. They cannot cross
+/// to the radio level's task in its start: the table is not `Send`.
+struct RingParts {
     table: RxTable<RING>,
     arena: Arena<RingRx, BYTES>,
     handles: [Handle<RingRx>; RING],
@@ -1745,9 +1836,9 @@ struct Resting {
     place: &'static mut MaybeUninit<Ring>,
 }
 
-impl Resting {
-    /// The ring's parts, claimed once.
-    fn claim(rest: crate::radio::Rest) -> Result<Self, Failure> {
+impl RingParts {
+    /// The ring's parts, claimed once an image.
+    fn claim() -> Result<Self, Failure> {
         let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
         let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim().ok_or((phase::RING, 2))?;
@@ -1763,7 +1854,6 @@ impl Resting {
             .try_init(MaybeUninit::uninit())
             .ok_or((phase::RING, 6))?;
         Ok(Self {
-            rest,
             table,
             arena,
             handles,
@@ -1773,9 +1863,65 @@ impl Resting {
     }
 }
 
-/// How a registration's life ended: taken down and answered, or
-/// [`Down`].
-type Life = Result<Rested, Down>;
+/// What rests between two registrations' lives: the bring-up's parts and
+/// the ring's.
+struct Resting {
+    rest: crate::radio::Rest,
+    table: RxTable<RING>,
+    arena: Arena<RingRx, BYTES>,
+    handles: [Handle<RingRx>; RING],
+    spares: heapless::Vec<Handle<RingRx>, SPARES>,
+    place: &'static mut MaybeUninit<Ring>,
+}
+
+impl Resting {
+    /// The bring-up's parts and the ring's, at rest.
+    fn of(rest: crate::radio::Rest, ring: RingParts) -> Self {
+        let RingParts {
+            table,
+            arena,
+            handles,
+            spares,
+            place,
+        } = ring;
+        Self {
+            rest,
+            table,
+            arena,
+            handles,
+            spares,
+            place,
+        }
+    }
+}
+
+/// What rests between two lives: the bring-up's parts before the first
+/// bring-up, which claims the ring; after a take-down, with the ring's.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a state is a sum: the parts at rest lie in the worker's frame either way"
+)]
+enum AtRest {
+    Unringed(crate::radio::Rest),
+    Ringed(Resting),
+}
+
+/// How a registration's life ended: taken down and answered, ended at rest
+/// by a restart, or [`Down`].
+type Life = Result<Lived, Down>;
+
+/// A life that left the parts at rest.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a state is a sum: the parts at rest lie in the worker's frame either way"
+)]
+enum Lived {
+    /// Taken down and answered: the next life follows.
+    Rested(Rested),
+    /// Ended at rest by a restart, before the first bring-up: the worker
+    /// ends.
+    Ending(crate::radio::Rest),
+}
 
 /// A life taken down and answered: the parts at rest and the words read
 /// after the take-down.
@@ -1817,7 +1963,7 @@ fn record_of(
 
 /// One registration's life: the bring-up, the ring and the steps the host
 /// asks for, until a stop or a take-down.
-async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> Life {
+async fn registered<'a, 't>(session: Session<'a, 't, '_>, mut at_rest: AtRest) -> Life {
     let Session {
         timer,
         radio,
@@ -1837,6 +1983,19 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             ReceiverCommand::LevelWait(request) => {
                 answer(id, level_wait(timer, cycles, request).await);
             }
+            // Before the first bring-up: the end, answered before the task
+            // returns. After it the ring is held: its parts cannot cross to
+            // a next start.
+            ReceiverCommand::LevelRestart(_) => match at_rest {
+                AtRest::Unringed(rest) => {
+                    id.answer(Outcome::Ending);
+                    return Ok(Lived::Ending(rest));
+                }
+                ringed @ AtRest::Ringed(_) => {
+                    at_rest = ringed;
+                    answer(id, service::LevelRestarted::Refused(Refusal::RingHeld));
+                }
+            },
             ReceiverCommand::PowerWords(request) => match (taken_down, request.which) {
                 (Some(words), service::PowerPoint::TakenDown) => {
                     answer(id, pair::page(words, request.page));
@@ -1845,6 +2004,20 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             },
             other => refuse(id, other, Refusal::NotUp),
         }
+    };
+    // The first bring-up claims the ring, once an image.
+    let resting = match at_rest {
+        AtRest::Ringed(resting) => resting,
+        AtRest::Unringed(rest) => match RingParts::claim() {
+            Ok(ring) => Resting::of(rest, ring),
+            Err((phase, index)) => {
+                answer(
+                    bring,
+                    service::BroughtUp::Failed(service::Failure { phase, index }),
+                );
+                return Err(Down);
+            }
+        },
     };
     let Resting {
         rest,
@@ -1975,6 +2148,9 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         match request {
             ReceiverCommand::LevelWait(_) => {
                 answer(id, service::LevelWaited::Refused(Refusal::AlreadyUp));
+            }
+            ReceiverCommand::LevelRestart(_) => {
+                answer(id, service::LevelRestarted::Refused(Refusal::AlreadyUp));
             }
             ReceiverCommand::HandOver(_) => {
                 // A command that does no work: its answer is the two marks.
@@ -2127,7 +2303,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         finished,
                     },
                 );
-                return Ok(Rested {
+                return Ok(Lived::Rested(Rested {
                     words,
                     resting: Resting {
                         rest: crate::radio::Rest {
@@ -2146,7 +2322,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         spares,
                         place,
                     },
-                });
+                }));
             }
             ReceiverCommand::Turn(request) => {
                 let Some(sender) = sender else {
@@ -2483,7 +2659,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::PowerWords(_)
                     | ReceiverCommand::TakeDown(_)
                     | ReceiverCommand::WarmReset(_)
-                    | ReceiverCommand::LevelWait(_) => {}
+                    | ReceiverCommand::LevelWait(_)
+                    | ReceiverCommand::LevelRestart(_) => {}
                 }
             }
         }

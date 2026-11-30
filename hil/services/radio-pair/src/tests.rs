@@ -227,6 +227,17 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
                 )
                 .collect(),
                 cycles_per_micro: u32::MAX,
+                idle: Some(IdleSpan {
+                    wakes: u32::MAX,
+                    micros: u32::MAX,
+                }),
+            }),
+        ),
+        (
+            "level restarted",
+            encoded_length(&LevelRestarted::Restarted {
+                late_polls: u32::MAX,
+                start_polls: u32::MAX,
             }),
         ),
         (
@@ -285,6 +296,9 @@ fn every_request_fits_the_images_payload_bound() {
         encoded_length(&TakeDown {
             kind: TakeDownKind::LetGoRegistration { polls: u32::MAX },
         }),
+        encoded_length(&LevelRestart {
+            disabled: DisabledPend::With,
+        }),
         encoded_length(&WarmReset {
             kind: WarmResetKind::Watchdog,
         }),
@@ -303,12 +317,13 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     let sender: BTreeSet<_> = SenderRequest::KEYS.iter().copied().collect();
     let receiver: BTreeSet<_> = ReceiverRequest::KEYS.iter().copied().collect();
     let shared: BTreeSet<_> = sender.intersection(&receiver).copied().collect();
-    // Five endpoints (two snapshots, the bring-up, the counters, the stop)
-    // and their four answers: the two snapshots share their page.
-    assert_eq!(shared.len(), 9);
+    // Six endpoints (two snapshots, the bring-up, the counters, the stop,
+    // the level's restart) and their five answers: the two snapshots share
+    // their page.
+    assert_eq!(shared.len(), 11);
     // Each side's own: the sender four endpoints and four answers, the
     // receiver eight and seven (the hand-over's, the take-down's and the
     // warm reset's among them; the power words answer with the page).
-    assert_eq!(sender.len(), 9 + 8);
-    assert_eq!(receiver.len(), 9 + 17);
+    assert_eq!(sender.len(), 11 + 8);
+    assert_eq!(receiver.len(), 11 + 17);
 }

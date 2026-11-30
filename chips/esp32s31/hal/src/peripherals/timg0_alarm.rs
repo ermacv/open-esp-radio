@@ -33,6 +33,35 @@ pub const MAX_DELAY_MICROS: u64 = ((timg::t0alarmhi::T_ALARM_HI_MAX as u64)
     << timg::t0alarmlo::T_ALARM_LO_WIDTH)
     | timg::t0alarmlo::T_ALARM_LO_MAX as u64;
 
+/// A delay T0's alarm holds: from one microsecond to [`MAX_DELAY_MICROS`].
+/// Its constructor clamps into that range, so an arm with it cannot refuse.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AlarmDelay {
+    micros: u64,
+}
+
+impl AlarmDelay {
+    /// `delay` clamped into the alarm's range: a zero delay is one
+    /// microsecond, a delay past the longest the alarm holds is the longest.
+    /// A wait asked past it is asked again when the alarm comes.
+    pub const fn clamped(delay: Duration) -> Self {
+        let micros = delay.as_micros();
+        let micros = if micros == 0 {
+            1
+        } else if micros > MAX_DELAY_MICROS {
+            MAX_DELAY_MICROS
+        } else {
+            micros
+        };
+        Self { micros }
+    }
+
+    /// The delay in microseconds.
+    pub const fn micros(self) -> u64 {
+        self.micros
+    }
+}
+
 /// The requested interval is zero or cannot fit the hardware counter. No write occurred.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct InvalidDelay {
@@ -97,14 +126,14 @@ impl<P: Placement> Timg0AlarmProgram<P> {
     /// HW7_S31_TIMG0_20261026 qualifies one-shot expiry, masked RAW retention
     /// and ENA redelivery, not clear/arrival collisions or an IRQ latency bound.
     ///
-    /// # Errors
-    /// [`InvalidDelay`] before any mutation, preserving the previous alarm.
+    /// The delay is in the alarm's range by its type, so the arm refuses
+    /// nothing.
     pub fn arm_after(
         &mut self,
-        delay: Duration,
+        delay: AlarmDelay,
         _authority: &impl EventAuthority<Timg0AlarmInterrupt<P>>,
-    ) -> Result<(), InvalidDelay> {
-        arm_after(self, delay)
+    ) {
+        arm(self, delay);
     }
 
     /// Stop and mask T0 without acknowledging RAW. Pending remains available
@@ -162,14 +191,19 @@ pub(super) fn arm_after(
     if micros == 0 || micros > MAX_DELAY_MICROS {
         return Err(InvalidDelay { requested: delay });
     }
+    arm(registers, AlarmDelay { micros });
+    Ok(())
+}
+
+/// Arm for `delay`, in the alarm's range by its type.
+pub(super) fn arm(registers: &mut impl ProgramRegisters, delay: AlarmDelay) {
     disarm(registers);
-    registers.load_interval(micros);
+    registers.load_interval(delay.micros);
     // An expiry under the mask remains in RAW for ENA to deliver (HW7).
     registers.start();
     oer_portable_riscv::fence();
     registers.enable(oer_chips_esp32s31_pac::timg::int_ena_timers::T0IntEna::Enabled);
     oer_portable_riscv::fence();
-    Ok(())
 }
 
 pub(super) fn disarm(registers: &mut impl ProgramRegisters) {

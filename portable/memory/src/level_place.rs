@@ -3,24 +3,28 @@
     reason = "a level task's place is a static that its line's entry and its owner enter at disjoint times"
 )]
 //! A level task's place, in its static, and the operations on it: the
-//! bind, which gives the owner's resting handle once; a start, which makes
-//! it running; the entry's one operation, which makes, polls and drops the
-//! future and sends the output; the end, which gives the output with its
-//! proof; and the return to rest.
+//! bind, which gives the owner's handle once with the proof of rest; a
+//! start, which takes that proof; the entry's one operation, which makes,
+//! polls and drops the future and sends the output; the end, which gives
+//! the output with its proof; and the return to rest, which takes that
+//! proof and gives the proof of rest again. The owner's handle stays in its
+//! owner's place: every transition takes it by `&mut`, and the order is kept
+//! by the two zero-sized proofs.
 //!
 //! Who may call each operation is its contract:
 //!
 //! - [`LevelPlace::bind`] (`unsafe`): once an image, before any other use of
 //!   the place. Its caller's token proves it.
-//! - [`LevelResting::start`] (safe): a resting handle exists only while the
-//!   task's line is disabled, so no entry runs while it writes.
+//! - [`LevelOwner::start`] (safe): it takes [`LevelIdle`], which exists
+//!   only while the task's line is disabled, so no entry runs while it
+//!   writes.
 //! - [`LevelPlace::enter`] (`unsafe`): only the line's entry, which runs only
 //!   while the line is enabled, when the owner's handle is running and does
 //!   not touch the stage; its one call is proved by the vector's witness.
-//! - [`LevelRunning::ended`] (safe): the end's hand-over is the owner's end of a
-//!   queue the entry sends on.
-//! - [`LevelRunning::rest`] (`unsafe`): the line is disabled now, by its holder's
-//!   store before the call, so no entry runs while it writes.
+//! - [`LevelOwner::ended`] (safe): the end's hand-over is the owner's end of
+//!   a queue the entry sends on.
+//! - [`LevelOwner::rest`] (`unsafe`): the line is disabled now, by its
+//!   holder's store before the call, so no entry runs while it writes.
 //! - [`level_pend_at`] (`unsafe`): `data` is a bound place's
 //!   [`wake_data`](LevelPlace::wake_data), the word of a level waker.
 
@@ -43,6 +47,14 @@ enum Stage<S> {
     Start(S),
     Running,
     Ended,
+}
+
+/// The kind of a stage, read before the entry branches on it.
+#[derive(Clone, Copy)]
+enum Kind {
+    Start,
+    Running,
+    Idle,
 }
 
 /// A level task's static place: its stage, its future's storage, the pend of
@@ -72,27 +84,30 @@ impl<S, F, O: 'static, P> Default for LevelPlace<S, F, O, P> {
     }
 }
 
-/// The owner's handle of a level task at rest: its line disabled. Neither
-/// `Copy` nor `Clone`.
-#[must_use = "a task's place is started and retired only through its handle"]
-pub struct LevelResting<S: 'static, F: 'static, O: 'static, P: 'static> {
+/// The owner's handle of a level task's place: its end's receiver. It stays
+/// in its owner's place; neither `Copy` nor `Clone`.
+pub struct LevelOwner<S: 'static, F: 'static, O: 'static, P: 'static> {
     place: &'static LevelPlace<S, F, O, P>,
     end: WakingSpscReceiver<'static, O, 1>,
 }
 
-/// The owner's handle of a level task started: its line enabled until the
-/// holder disables it and returns to rest.
-#[must_use = "a running task is retired only through this handle"]
-pub struct LevelRunning<S: 'static, F: 'static, O: 'static, P: 'static> {
-    place: &'static LevelPlace<S, F, O, P>,
-    end: WakingSpscReceiver<'static, O, 1>,
-}
+/// What a bind gives: the owner's handle and the proof of its rest.
+type Bound<S, F, O, P> = (LevelOwner<S, F, O, P>, LevelIdle<S, F, O, P>);
 
 /// The place a proof names, by type.
 type PlaceBrand<S, F, O, P> = fn() -> *const LevelPlace<S, F, O, P>;
 
+/// The proof that a level task's place is at rest: its stage empty and its
+/// line disabled. Made by the bind and by [`LevelOwner::rest`]; a start
+/// takes it. Zero-sized; neither `Copy` nor `Clone`.
+#[must_use = "a task is started only with the proof of its rest"]
+pub struct LevelIdle<S, F, O: 'static, P> {
+    _place: PhantomData<PlaceBrand<S, F, O, P>>,
+}
+
 /// The proof that a level task's future returned and its output was taken:
-/// made only by [`LevelRunning::ended`]. Zero-sized; neither `Copy` nor `Clone`.
+/// made only by [`LevelOwner::ended`]. Zero-sized; neither `Copy` nor
+/// `Clone`.
 #[must_use = "a task returns to rest only with the proof of its end"]
 pub struct LevelEnded<S, F, O: 'static, P> {
     _place: PhantomData<PlaceBrand<S, F, O, P>>,
@@ -116,12 +131,12 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
     }
 
     /// Bind the place: the line's pend into its slot, the end's hand-over
-    /// split; the owner's handle at rest.
+    /// split; the owner's handle, and the proof of its rest.
     ///
     /// # Safety
     ///
     /// Called once an image, before any other operation on the place.
-    pub unsafe fn bind(&'static self, pend: P) -> LevelResting<S, F, O, P> {
+    pub unsafe fn bind(&'static self, pend: P) -> Bound<S, F, O, P> {
         // SAFETY: the caller's contract: no other access to the place exists
         // or has existed, so these are the only references to its parts.
         let end = unsafe {
@@ -130,7 +145,12 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
             (*self.sender.get()).write(sender);
             receiver
         };
-        LevelResting { place: self, end }
+        (
+            LevelOwner { place: self, end },
+            LevelIdle {
+                _place: PhantomData,
+            },
+        )
     }
 
     /// The word of a level waker of this place: the pend slot's address,
@@ -158,10 +178,15 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
         // is enabled, when the owner's handle is running and touches no part
         // the entry touches. Each reference to the stage in this call ends
         // in its own statement, before the next is made.
-        match unsafe { &*self.stage.get() } {
-            Stage::Start(_) => self.make_in_place(make),
-            Stage::Running => {}
-            Stage::Empty | Stage::Ended => return,
+        let kind = match unsafe { &*self.stage.get() } {
+            Stage::Start(_) => Kind::Start,
+            Stage::Running => Kind::Running,
+            Stage::Empty | Stage::Ended => Kind::Idle,
+        };
+        match kind {
+            Kind::Start => self.make_in_place(make),
+            Kind::Running => {}
+            Kind::Idle => return,
         }
         // SAFETY: the stage is `Running`, so the storage holds the future,
         // which lies in the static place and is never moved: it is made
@@ -173,6 +198,9 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
             unsafe { *self.stage.get() = Stage::Ended };
             // SAFETY: the bind wrote the sender, which only the entry uses.
             let sender = unsafe { (*self.sender.get()).assume_init_mut() };
+            // The slot is free: one output a start, and the next start needs
+            // the proof of rest, which the return to rest gives only for the
+            // proof of the end, made only with the output received.
             if let Some(permit) = sender.try_reserve() {
                 permit.send(output);
             }
@@ -205,23 +233,20 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
     }
 }
 
-impl<S: 'static, F: 'static, O: 'static, P: 'static> LevelResting<S, F, O, P> {
-    /// Write `start` into the place: the task's handle running. Its line is
-    /// enabled by its holder after this.
-    pub fn start(self, start: S) -> LevelRunning<S, F, O, P> {
-        // SAFETY: a resting handle exists only while the line is disabled
-        // (the bind leaves it so, `LevelRunning::rest`'s contract leaves it so),
-        // so no entry runs while the owner writes the stage.
+impl<S: 'static, F: 'static, O: 'static, P: 'static> LevelOwner<S, F, O, P> {
+    /// Write `start` into the place, taking the proof of its rest. The
+    /// task's line is enabled by its holder after this.
+    pub fn start(&mut self, _idle: LevelIdle<S, F, O, P>, start: S) {
+        // SAFETY: the proof of rest exists only while the line is disabled
+        // (the bind leaves it so, `rest`'s contract leaves it so), so no
+        // entry runs while the owner writes the stage.
         unsafe { *self.place.stage.get() = Stage::Start(start) };
-        LevelRunning {
-            place: self.place,
-            end: self.end,
-        }
     }
-}
 
-impl<S: 'static, F: 'static, O: 'static, P: 'static> LevelRunning<S, F, O, P> {
     /// The task's end: once its future returned, its output and the proof.
+    ///
+    /// It belongs between a start and its retirement: at rest no future runs
+    /// and nothing ends it.
     pub async fn ended(&mut self) -> (LevelEnded<S, F, O, P>, O) {
         loop {
             if let Some(output) = self.end.try_receive() {
@@ -236,19 +261,19 @@ impl<S: 'static, F: 'static, O: 'static, P: 'static> LevelRunning<S, F, O, P> {
         }
     }
 
-    /// The ended task's place empty again: the handle at rest.
+    /// The ended task's place empty again, taking the proof of its end: the
+    /// proof of its rest.
     ///
     /// # Safety
     ///
     /// The task's line is disabled now, by its holder's store before the
     /// call.
-    pub unsafe fn rest(self, _ended: LevelEnded<S, F, O, P>) -> LevelResting<S, F, O, P> {
+    pub unsafe fn rest(&mut self, _ended: LevelEnded<S, F, O, P>) -> LevelIdle<S, F, O, P> {
         // SAFETY: the caller's contract: the line is disabled, so no entry
         // runs; the proof says the entry left the stage `Ended`.
         unsafe { *self.place.stage.get() = Stage::Empty };
-        LevelResting {
-            place: self.place,
-            end: self.end,
+        LevelIdle {
+            _place: PhantomData,
         }
     }
 }

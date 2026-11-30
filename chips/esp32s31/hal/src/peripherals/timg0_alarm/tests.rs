@@ -297,3 +297,17 @@ fn pac_irq_adapter_observes_raw_independently_of_programming() {
     assert!(irq.0.read_int_raw_timers().t1_int_raw());
     assert!(irq.0.read_int_raw_timers().wdt_int_raw());
 }
+
+#[test]
+fn a_delay_is_clamped_into_the_alarm_s_range() {
+    assert_eq!(AlarmDelay::clamped(Duration::from_micros(0)).micros(), 1);
+    assert_eq!(AlarmDelay::clamped(Duration::from_micros(40)).micros(), 40);
+    assert_eq!(
+        AlarmDelay::clamped(Duration::from_micros(MAX_DELAY_MICROS)).micros(),
+        MAX_DELAY_MICROS
+    );
+    assert_eq!(
+        AlarmDelay::clamped(Duration::from_micros(MAX_DELAY_MICROS + 1)).micros(),
+        MAX_DELAY_MICROS
+    );
+}
