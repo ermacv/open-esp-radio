@@ -113,11 +113,8 @@ fn fixed(seats: &[Seat], counts: &service::Counts, length: u16) -> Result<(), St
             expected.terminal
         ));
     }
-    if counts.length_anomalies != 0 {
-        return Err(format!(
-            "{length}: {} length anomalies",
-            counts.length_anomalies
-        ));
+    if counts.indications != 0 {
+        return Err(format!("{length}: {} indications", counts.indications));
     }
     if (counts.patterns, counts.pattern_written) != (1, expected.written) {
         return Err(format!(
@@ -345,7 +342,7 @@ mod tests {
         };
         assert_eq!(fixed(&seats, &counts, 252), Ok(()));
         let standing = service::Counts {
-            length_anomalies: 4_740,
+            indications: 4_740,
             ..counts
         };
         assert!(fixed(&seats, &standing, 252).is_err(), "tasks/358's defect");

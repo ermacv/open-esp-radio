@@ -13,7 +13,7 @@ use oer_chips_esp32s31_hal::{
     radio::domain::RadioDomain,
     radio::ieee80211::{
         client::{MacFirstReset, WifiClocked, WifiClocksOn, WifiCold},
-        dma::receive::{RxRing, RxRingParts, WalkerEnabled},
+        dma::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled},
         init::{
             MAC_COLD_HANDSHAKE_DEADLINE, MacBlockReset, MacCoexEvent, MacCoexPti, MacCoexPtiSource,
             MacColdStartConfig, MacDelayEntropy, MacPrepared, MacSlowClockCalibration,
@@ -532,19 +532,14 @@ fn station_policy(access: &mut RadioAccess) {
         .configure_station_scan_policy(broadcast);
 }
 
-/// The interrupt epoch as the port's start opens it: both banks masked, the
-/// power bank cleared, the station's mask published, the station TBTT
-/// enabled. What the MAC bank holds is its events' owner's: the receiver's
-/// handler samples and acknowledges it; the sender's composition, whose MAC
-/// source no line routes, acknowledged its stale RAW once. No line of
-/// either image routes the power source.
-fn open_epoch(mac_irq: &mut MacInterruptEnable, power_irq: &mut MacPowerInterruptRegisters) {
-    mac_irq.mask_all_mac_interrupts();
+/// The power bank's epoch as the port's start opens it: masked, cleared,
+/// the station TBTT enabled. No line of either image routes the power
+/// source. The MAC bank's mask is its enable word's holder's: the
+/// receiver's port publishes it after its keeper's start, the sender
+/// around its start.
+fn open_epoch(power_irq: &mut MacPowerInterruptRegisters) {
     power_irq.mask_all_power_interrupts();
     power_irq.clear_all_power_interrupts();
-    mac_irq.publish_mac_interrupt_mask(
-        oer_chips_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
-    );
     power_irq.enable_station_tbtt_interrupt();
 }
 
@@ -558,7 +553,6 @@ fn open_epoch(mac_irq: &mut MacInterruptEnable, power_irq: &mut MacPowerInterrup
 )]
 pub(crate) fn begin<'p, B, const BYTES: usize, const N: usize, const LONGEST: usize>(
     access: &mut RadioAccess,
-    mac_irq: &mut MacInterruptEnable,
     power_irq: &mut MacPowerInterruptRegisters,
     prepared: MacPrepared,
     place: &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
@@ -574,7 +568,7 @@ where
     let (mut ring, start) = RxRing::publish_cold::<LONGEST>(place, parts, core);
     access.wifi_mac_hal().configure_open_promiscuous_receive();
     station_policy(access);
-    open_epoch(mac_irq, power_irq);
+    open_epoch(power_irq);
     let enabled = ring.enable_walker(start);
     access.wifi_mac_hal().start_receive(&enabled);
     (ring, enabled)
@@ -582,12 +576,10 @@ where
 
 #[allow(
     dead_code,
-    reason = "the receive ring's probe stops; the sender holds its ring"
+    reason = "the sender stops its ring by its walker's edge; the receiver's keeper makes the edge"
 )]
 /// The stop in its order (T1 to T4): the MAC bank masked, the walker's
-/// edge, the stop request and its hold, the reset after a stop, the
-/// release. The reset's proof the next cold preparation takes, every handle
-/// back, and the empty place.
+/// edge, then [`stop_after_edge`].
 pub(crate) fn stop<'p, B, const BYTES: usize, const N: usize>(
     radio: &mut Radio,
     access: &mut RadioAccess,
@@ -606,6 +598,27 @@ where
 {
     mac_irq.mask_all_mac_interrupts();
     let edge = ring.stop_walker(enabled);
+    stop_after_edge(radio, access, clocks_on, ring, edge, cycles)
+}
+
+/// The stop after the walker's edge (T2 to T4): the stop request and its
+/// hold, the reset after a stop, the release. The reset's proof the next
+/// cold preparation takes, every handle back, and the empty place.
+pub(crate) fn stop_after_edge<'p, B, const BYTES: usize, const N: usize>(
+    radio: &mut Radio,
+    access: &mut RadioAccess,
+    clocks_on: &WifiClocksOn,
+    ring: Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
+    edge: WalkerEdge,
+    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
+) -> (
+    MacBlockReset,
+    RxRingParts<B, BYTES, N, WifiRxDmaRegisters>,
+    &'p mut MaybeUninit<RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
+)
+where
+    B: Brand<Window = DmaWindow>,
+{
     let requested = access.wifi_mac_hal().request_stop(edge, &cycles);
     let (reset, stopped) = radio.reset_stopped_wifi_mac_block(clocks_on, requested, CBW);
     let (parts, place) = RxRing::release(ring, stopped);

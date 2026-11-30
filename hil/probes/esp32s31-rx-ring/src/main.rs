@@ -50,6 +50,8 @@ mod pair;
 #[path = "../../esp32s31-case-c-sender/src/radio.rs"]
 mod radio;
 #[cfg(target_arch = "riscv32")]
+mod receive;
+#[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/usb.rs"]
 mod usb;
 #[cfg(target_arch = "riscv32")]

@@ -66,7 +66,9 @@ complete boot that is not that fails the case, and a length short of its
 boots leaves it incomplete.
 
 The thresholds: R1 at least 1 000 sender units, none mismatched, no length
-disagreement, no anomaly, the 16 spares held; R2 at least 200 chains of each
+disagreement, no anomaly (the spares up the keeper's queue at the window's
+end are kept as a record: the keeper may take one while the window counts;
+every turn's 32 handles check that none is lost); R2 at least 200 chains of each
 of the 700- and 1 500-octet cases, none mismatched; R3 the cursor steady in
 one of the two recorded states and at least 100 sender units after; R4, R5
 and R6 every turn the 32 handles back, at least 50 sender units after and some

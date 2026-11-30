@@ -18,12 +18,12 @@ use crate::case_c::{CASES, Case, byte, word_padded};
 use crate::pair;
 use crate::radio::{
     Brought, CooperativeTimer, Failure, Placed, Radio, RfOpen, SessionParts, TaskTimer, apart,
-    begin, bring_up, phase, place, prepare, stop, track_if_due,
+    begin, bring_up, phase, place, prepare, stop_after_edge, track_if_due,
 };
 use crate::usb;
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::{
-    layouts::{DmaWindow, WifiRxDmaDescriptorControl},
+    layouts::DmaWindow,
     peripherals::usb_serial_jtag::ConsoleInterrupt,
     peripherals::watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD_MS, RwdtRegisters},
     peripherals::{
@@ -41,9 +41,7 @@ use oer_chips_esp32s31_hal::{
         init::MacColdStartConfig,
         registers::{MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters},
     },
-    system::owner::{
-        MacInterruptEnable, MacInterruptEventRegisters, MacPowerInterruptRegisters, RadioAccess,
-    },
+    system::owner::{MacInterruptEventRegisters, MacPowerInterruptRegisters, RadioAccess},
     system::root::Root,
 };
 use oer_chips_esp32s31_platform_board as board;
@@ -51,9 +49,6 @@ use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_esp32s31_radio_phy::{
     CalibrationThreshold, PhyCalibrationIdentity, PhyTargetObserver, RomShortDelay,
     phy_get_rf_cal_version,
-};
-use oer_chips_family_drivers_receive_list::{
-    Anomaly, ChainFit, ChainUnit, Offered, Port, RebindBlocked, SingleUnit, Walk as Order,
 };
 use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
@@ -65,7 +60,7 @@ use oer_portable_hand_over::{
     LatchRaise, LatchTake,
 };
 use oer_portable_memory::arena::{Arena, Handle};
-use oer_portable_receive_keeper::{self as keeper, Ends, Place};
+use oer_portable_receive_keeper as keeper;
 use oer_portable_settle::SettleCounter as _;
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
@@ -75,18 +70,18 @@ use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 /// with the 64-octet header below its floor: case C's 700- and 1 500-octet
 /// frames are chains of three and of seven descriptors.
 #[cfg(not(feature = "small-ring"))]
-const RING: usize = 16;
+pub(crate) const RING: usize = 16;
 /// Six descriptors with `small-ring`: 960 bytes above the floors, so the
 /// sender's broadcast of 1 350 octets is one chain over the whole ring.
 #[cfg(feature = "small-ring")]
-const RING: usize = 6;
+pub(crate) const RING: usize = 6;
 const SIZE: usize = 256;
 const FLOOR: usize = 64;
 const BUFFERS: usize = 32;
-const SPARES: usize = BUFFERS - RING;
-const BYTES: usize = BUFFERS * SIZE;
+pub(crate) const SPARES: usize = BUFFERS - RING;
+pub(crate) const BYTES: usize = BUFFERS * SIZE;
 /// A long place: the longest frame joined, its FCS and padding included.
-const COPY: usize = 1_600;
+pub(crate) const COPY: usize = 1_600;
 /// The longest unit the ring is sized for: the long place on the ring of
 /// sixteen; on the ring of six, the walker's list of five but its tail above
 /// the floors.
@@ -105,18 +100,19 @@ oer_portable_memory::arena! {
 oer_chips_esp32s31_hal::dma_static! {
     static RX_TABLE: RxDescriptors<RING> = zeroed in ".dma.bss.rx_ring_probe_table";
 }
-type Ring = RxRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
+pub(crate) type Ring = RxRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
 type Parts = RxRingParts<RingRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
 
 oer_chips_family_platform_interrupt_table::interrupt_table! {
     lines: oer_chips_family_platform_runtime::interrupts::LINES,
     handler_attributes: [];
-    contexts { app: 1; radio_task: 2; radio_irq: 4; }
+    contexts { app: 1; radio_task: 2; keeper: 3; radio_irq: 4; }
     wake: WakeToken = FromCpu0Irq => oer_chips_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     radio: RadioTask = oer_chips_family_platform_interrupt_table::TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
     radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
-    wifi: WifiIrq = WifiPart => wifi_interrupt, line 19, context radio_irq, hart 0, Hardware;
+    wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio_irq, hart 0, Hardware;
+    keeper: KeeperTask = oer_chips_family_platform_interrupt_table::TaskPart => crate::receive::KeeperLevel, line 20, context keeper, hart 0, Task;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
     app_alarm: AppAlarm = SystimerAlarm1 => oer_chips_family_platform_executor::alarm_interrupt::<AppTasks, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
 }
@@ -195,10 +191,12 @@ pub fn radio_alarm(
 pub type WifiPart =
     oer_chips_family_platform_interrupt_table::WithPend<MacInterruptEventRegisters, MacRaise>;
 
-/// What the MAC handler raises.
+/// What the MAC handler raises: the latch of what it saw, the first fatal
+/// word, and the keeper's line for a receive.
 pub struct MacRaise {
     seen: LatchRaise<MacInterruptSeenSet>,
     fatal: AffineSpscSender<'static, u32, 1>,
+    keeper: crate::receive::KeeperPend,
 }
 
 /// What the MAC handler raised, as its reader takes it: the latch's end and
@@ -223,13 +221,17 @@ static MAC_ENTRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU3
 static MAC_LONGEST: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// The MAC bank's handler: RAW and STATUS sampled, what they hold latched,
-/// the sample acknowledged. A fatal assertion's RAW word is kept (the first
-/// until its reader takes it), and the RAW sample is acknowledged after it,
-/// so the line goes quiet with nothing observed lost. Not established:
-/// whether an acknowledged fatal cause rises again at once; if it does, this
-/// handler is entered without end until the bank's enable is masked. It
-/// raises no task: the radio task's window takes the latch each round.
-pub fn wifi_interrupt(part: &mut WifiPart) {
+/// the sample acknowledged, and the keeper pended for a receive. A fatal
+/// assertion's RAW word is kept (the first until its reader takes it), and
+/// the RAW sample is acknowledged after it, so the line goes quiet with
+/// nothing observed lost. Not established: whether an acknowledged fatal
+/// cause rises again at once; if it does, this handler is entered without
+/// end until the bank's enable is masked. The radio task's window takes the
+/// latch each round.
+pub fn wifi_interrupt(
+    part: &mut WifiPart,
+    here: oer_chips_family_platform_interrupt_table::Here<'_, WifiIrq>,
+) {
     use core::sync::atomic::Ordering::Relaxed;
     let entered = oer_portable_riscv::cycle32();
     let raw = part.part.mac_interrupt_raw();
@@ -255,6 +257,9 @@ pub fn wifi_interrupt(part: &mut WifiPart) {
             part.pend.seen.raise(seen);
             part.part.acknowledge_mac_interrupts(status);
         }
+    }
+    if seen.contains(MacInterruptSeen::RxSuccess) || seen.contains(MacInterruptSeen::Auxiliary) {
+        part.pend.keeper.from_handler(&here);
     }
     MAC_ENTRIES.fetch_add(1, Relaxed);
     MAC_LONGEST.fetch_max(oer_portable_riscv::cycle32().wrapping_sub(entered), Relaxed);
@@ -370,6 +375,14 @@ fn main(
         fail(name!("mac-seen"; 32));
     };
     let ((seen_raise, seen_take), (keep, fatal_take)) = (latch.split(), kept.split());
+    let pend_lines = runtime_pend_lines;
+    // The receive keeper's level task (P3): its line bound disabled; its
+    // pend by the MAC handler above it and by the radio task below it.
+    let (keeper_line, keeper_resting, keeper_bound) =
+        oer_chips_family_platform_executor::level::bind::<crate::receive::KeeperLevel, _, 0, _>(
+            adopted.router(),
+            interrupts.keeper,
+        );
     let Ok(wifi_bound) = adopted.router().bind(
         interrupts.wifi,
         WifiPart {
@@ -377,6 +390,7 @@ fn main(
             pend: MacRaise {
                 seen: seen_raise,
                 fatal: keep,
+                keeper: crate::receive::KeeperPend::of_task(&keeper_bound, pend_lines.line::<20>()),
             },
         },
     ) else {
@@ -395,7 +409,6 @@ fn main(
             adopted.router(),
             interrupts.radio,
         );
-    let pend_lines = runtime_pend_lines;
     let Ok(alarm_bound) = adopted.router().bind(
         interrupts.radio_alarm,
         RadioAlarmPart {
@@ -467,7 +480,18 @@ fn main(
     };
     // The ring's parts, claimed once: they ride in the start and come back
     // with the task's end.
-    let ring = match RingParts::claim(mac_seen) {
+    let keeper = (
+        keeper_line,
+        keeper_resting,
+        crate::receive::KeeperPend::of_task(&keeper_bound, pend_lines.line::<20>()),
+        crate::receive::KeeperRaise(oer_chips_family_platform_executor::LevelRaise::new(
+            oer_chips_family_platform_interrupt_table::Pend::of_task(
+                &radio_bound,
+                pend_lines.line::<17>(),
+            ),
+        )),
+    );
+    let ring = match RingParts::claim(mac_seen, keeper) {
         Ok(ring) => ring,
         Err(_) => fail(name!("ring"; 32)),
     };
@@ -559,8 +583,7 @@ struct Counts {
     mismatched: u32,
     lengths: u32,
     foreign: u32,
-    length_anomalies: u32,
-    doorbell_anomalies: u32,
+    indications: u32,
     patterns: u32,
     pattern_written: u32,
     interrupts: service::Interrupts,
@@ -576,8 +599,7 @@ impl Counts {
             mismatched: self.mismatched,
             lengths: self.lengths,
             foreign: self.foreign,
-            length_anomalies: self.length_anomalies,
-            doorbell_anomalies: self.doorbell_anomalies,
+            indications: self.indications,
             patterns: self.patterns,
             pattern_written: self.pattern_written,
             interrupts: self.interrupts,
@@ -628,42 +650,17 @@ impl TakeInterrupts for service::Interrupts {
     }
 }
 
-/// The distinct non-terminal words kept for each position.
-const WORDS: usize = service::WORDS;
-
-/// R2's chains, by case.
+/// R2's chains, by case: those joined, and those whose bytes or length
+/// were not the case's.
 #[derive(Clone, Copy, Default)]
 struct ChainCase {
     chains: u32,
-    least: u32,
-    most: u32,
     mismatched: u32,
 }
 
-/// The non-terminal words seen, by position, with how many.
-struct Words {
-    seen: [heapless::Vec<(u32, u32), WORDS>; 2],
-    /// Words past [`WORDS`] distinct ones.
-    overflow: u32,
-}
-
-impl Words {
-    fn add(&mut self, position: usize, word: u32) {
-        let Some(list) = self.seen.get_mut(position) else {
-            return;
-        };
-        if let Some(entry) = list.iter_mut().find(|(bits, _)| *bits == word) {
-            entry.1 = entry.1.saturating_add(1);
-        } else if list.push((word, 1)).is_err() {
-            self.overflow = self.overflow.saturating_add(1);
-        }
-    }
-}
-
-/// What a window records of the chains: the cases' and the words.
+/// What a window records of the chains: the cases'.
 struct ChainRecord {
     cases: [ChainCase; CASES.len()],
-    words: Words,
 }
 
 /// What one frame is to the probe.
@@ -764,33 +761,23 @@ fn pattern(frame: &[u8], written: usize, kind: u8) -> Seen {
     }
 }
 
-/// The descriptors a frame of `case` takes: its header and the MPDU without
-/// its FCS, padded to a word, in buffers of [`SIZE`]
-/// (`HW_RX_CHAIN_LAPS_20261117`).
-const fn expected_descriptors(case: Case) -> usize {
-    // `SIZE` is a constant above zero: the division cannot fail.
-    (word_padded(FLOOR + case.length()) + (SIZE - 1)) / SIZE
-}
-
-/// What a window serves with.
+/// What a window serves with: the port's ends, the arena its buffers lie
+/// in, the MAC handler's latch, the two addresses and the hart's proof.
 struct Service<'a> {
-    ring: &'a mut oer_portable_memory::Occupied<'static, Ring>,
+    receive: &'a mut crate::receive::Receive,
     arena: Arena<RingRx, BYTES>,
-    spares: &'a mut heapless::Vec<Handle<RingRx>, SPARES>,
     seen: &'a mut MacSeen,
     station: [u8; 6],
     sender: [u8; 6],
+    hart: &'a oer_portable_riscv::OnHart<0>,
 }
 
-/// The long places a window's chains are joined into.
-const PLACES: usize = 2;
-
-/// Serve the ring for `millis` through the keeper: every single rebound for
-/// a spare, every chain joined into a long place, each checked as it comes
-/// down and its buffer or place sent back up.
+/// Take the keeper's units for `millis`: every single rebound and every
+/// chain joined is checked as it comes down, its buffer or place sent back
+/// up and the keeper pended; each round also takes the keeper's indication
+/// and the MAC handler's latch.
 async fn window(
     service: &mut Service<'_>,
-    cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
     millis: u32,
     mut chains: Option<&mut ChainRecord>,
     timer: &CooperativeTimer<'_>,
@@ -801,99 +788,74 @@ async fn window(
         .ok_or((phase::RECEIVE, 0))?;
     let mut counts = Counts::default();
     let Service {
-        ring,
+        receive,
         arena,
-        spares: kept,
         seen,
         station,
         sender,
+        hart,
     } = service;
     let (arena, station, sender) = (*arena, *station, *sender);
-    // The three queues, on this one task: the keeper's ends and the probe's.
-    let mut store = [[0_u8; COPY]; PLACES];
-    let mut down_queue = AffineSpscQueue::<keeper::Down<'_, Handle<RingRx>, COPY>, RING>::new();
-    let mut spare_queue = AffineSpscQueue::<Handle<RingRx>, SPARES>::new();
-    let mut place_queue = AffineSpscQueue::<Place<'_, COPY>, PLACES>::new();
-    let (down_tx, down_rx) = down_queue.split();
-    let (spares_up, spares_rx) = spare_queue.split();
-    let (places_up, places_rx) = place_queue.split();
-    let mut ends = Ends::<'_, '_, Handle<RingRx>, COPY, COPY, RING, SPARES, PLACES> {
-        down: down_tx,
-        spares: spares_rx,
-        places: places_rx,
-    };
-    while let Some(spare) = kept.pop() {
-        if let Err(AffineSpscTrySendError(spare)) = spares_up.try_send(spare) {
-            // A slot for every spare: not a case. Kept at rest.
-            let _ = kept.push(spare);
-            break;
-        }
-    }
-    for place in &mut store {
-        if places_up.try_send(place).is_err() {
-            break;
-        }
-    }
-    while timer.now() < end {
-        let mut serving = ring.service(&cycles);
-        let mut walk = serving.walk();
-        let served = ends.serve(&mut Recording {
-            walk: &mut walk,
-            record: chains.as_deref_mut(),
-            station,
-            sender,
-        });
-        // The walk's end is the order's, taken here: the walker's anomaly is
-        // counted for the probe's record.
-        match walk.end() {
-            Ok(()) => {}
-            Err(Anomaly::Length { .. }) => {
-                counts.length_anomalies = counts.length_anomalies.saturating_add(1);
-            }
-            Err(Anomaly::DoorbellPending) => {
-                counts.doorbell_anomalies = counts.doorbell_anomalies.saturating_add(1);
-            }
-        }
-        counts.singles = counts.singles.saturating_add(served.rebound);
-        counts.chains = counts
-            .chains
-            .saturating_add(served.joined)
-            .saturating_add(served.longer);
-        // Longer than a place: no frame of the sender.
-        counts.foreign = counts.foreign.saturating_add(served.longer);
-        while let Ok(down) = down_rx.try_receive() {
+    loop {
+        counts.indications = counts
+            .indications
+            .saturating_add(u32::from(receive.ends.indication.take().anomaly()));
+        let mut back = false;
+        while let Ok(down) = receive.ends.down.try_receive() {
+            back = true;
             match down {
                 keeper::Down::Rebound { buffer, len } => {
+                    counts.singles = counts.singles.saturating_add(1);
                     tally(
                         check(arena.bytes(&buffer), len, station, sender),
                         &mut counts,
                     );
-                    if let Err(AffineSpscTrySendError(buffer)) = spares_up.try_send(buffer) {
-                        // A slot for every spare: not a case. Kept at rest.
-                        let _ = kept.push(buffer);
+                    if receive.ends.spares.try_send(buffer).is_err() {
+                        // A slot for every spare: not a case.
+                        return Err((phase::RECEIVE, 1));
                     }
                 }
                 keeper::Down::Joined { place, len } => {
-                    tally(
-                        check(place.get(..len).unwrap_or(&[]), len, station, sender),
-                        &mut counts,
-                    );
-                    if places_up.try_send(place).is_err() {
-                        break;
+                    counts.chains = counts.chains.saturating_add(1);
+                    let seen = check(place.get(..len).unwrap_or(&[]), len, station, sender);
+                    if let Some(record) = chains.as_deref_mut() {
+                        record.chain(&seen);
+                    }
+                    tally(seen, &mut counts);
+                    if receive.ends.places.try_send(place).is_err() {
+                        // A slot for every place: not a case.
+                        return Err((phase::RECEIVE, 2));
                     }
                 }
             }
         }
+        if back {
+            receive.pend(hart);
+        }
         counts.interrupts.take_round(seen);
-        wait_micros(timer, 200).await;
+        if timer.now() >= end {
+            break;
+        }
+        // The keeper's raise for units it sent down makes the next entry.
+        entry_or(timer, end).await;
     }
-    counts.interrupts.take_round(seen);
     counts.interrupts.take_record();
-    // Every spare back at rest.
-    while let Ok(spare) = ends.spares.try_receive() {
-        let _ = kept.push(spare);
-    }
     Ok(counts)
+}
+
+/// The radio task's next entry, or `end` on its timer, whichever is first:
+/// the wait asked of the timer once, and the task's next poll ends it.
+async fn entry_or(timer: &CooperativeTimer<'_>, end: Instant) {
+    let mut due = core::pin::pin!(timer.wait_until(end));
+    let mut asked = false;
+    core::future::poll_fn(|cx| {
+        if due.as_mut().poll(cx).is_ready() || asked {
+            return core::task::Poll::Ready(());
+        }
+        asked = true;
+        core::task::Poll::Pending
+    })
+    .await;
 }
 
 /// A frame's check, counted.
@@ -913,8 +875,8 @@ fn tally(seen: Seen, counts: &mut Counts) {
 }
 
 impl ChainRecord {
-    /// A joined chain of `count` descriptors, checked as `seen`.
-    fn chain(&mut self, seen: &Seen, count: u32) {
+    /// A joined chain, checked as `seen`.
+    fn chain(&mut self, seen: &Seen) {
         let Seen::Sender {
             case,
             bytes,
@@ -931,153 +893,7 @@ impl ChainRecord {
             return;
         };
         per.chains = per.chains.saturating_add(1);
-        per.least = if per.chains == 1 {
-            count
-        } else {
-            per.least.min(count)
-        };
-        per.most = per.most.max(count);
-        let descriptors = expected_descriptors(*case) as u32;
-        per.mismatched = per
-            .mismatched
-            .saturating_add(u32::from(!bytes || !length || count != descriptors));
-    }
-}
-
-/// The order's walk as the keeper sees it, for the probe's record: each
-/// chain's continuation words as it is offered, and its descriptors against
-/// its case as it is joined, read from the place it was joined into.
-struct Recording<'r, 'w, P: Port<RING>> {
-    walk: &'r mut Order<'w, RING, P>,
-    record: Option<&'r mut ChainRecord>,
-    station: [u8; 6],
-    sender: [u8; 6],
-}
-
-/// A chain of a recorded walk.
-struct RecordingChain<'u, 'w, P: Port<RING>> {
-    chain: ChainUnit<'u, 'w, RING, P>,
-    record: Option<&'u mut ChainRecord>,
-    station: [u8; 6],
-    sender: [u8; 6],
-}
-
-/// A recorded chain inside the limits of its join.
-struct RecordingFit<'u, 'w, P: Port<RING>, const L: usize> {
-    fit: ChainFit<'u, 'w, RING, P, L>,
-    count: u32,
-    record: Option<&'u mut ChainRecord>,
-    station: [u8; 6],
-    sender: [u8; 6],
-}
-
-impl<'w, P> keeper::Walk for Recording<'_, 'w, P>
-where
-    P: Port<RING, Control = Option<WifiRxDmaDescriptorControl>>,
-{
-    type Buffer = P::Buffer;
-    type Blocked = RebindBlocked;
-    type Single<'u>
-        = SingleUnit<'u, 'w, RING, P>
-    where
-        Self: 'u;
-    type Chain<'u>
-        = RecordingChain<'u, 'w, P>
-    where
-        Self: 'u;
-
-    fn next_unit(
-        &mut self,
-    ) -> Option<keeper::Unit<SingleUnit<'_, 'w, RING, P>, RecordingChain<'_, 'w, P>>> {
-        match self.walk.next_unit()? {
-            Offered::Single(single) => Some(keeper::Unit::Single(single)),
-            Offered::Chain(chain) => {
-                if let Some(record) = self.record.as_deref_mut() {
-                    for (position, word) in chain.continuations().enumerate() {
-                        if let Some(word) = word {
-                            record.words.add(usize::from(position != 0), word.bits());
-                        }
-                    }
-                }
-                Some(keeper::Unit::Chain(RecordingChain {
-                    chain,
-                    record: self.record.as_deref_mut(),
-                    station: self.station,
-                    sender: self.sender,
-                }))
-            }
-        }
-    }
-}
-
-impl<'u, 'w, P: Port<RING>> keeper::Chain for RecordingChain<'u, 'w, P> {
-    type Blocked = RebindBlocked;
-    type Fit<const L: usize> = RecordingFit<'u, 'w, P, L>;
-
-    fn fit<const L: usize>(
-        self,
-    ) -> Result<RecordingFit<'u, 'w, P, L>, (keeper::FitRefused<RebindBlocked>, Self)> {
-        let count = u32::try_from(self.chain.count()).unwrap_or(u32::MAX);
-        let Self {
-            chain,
-            record,
-            station,
-            sender,
-        } = self;
-        match keeper::Chain::fit::<L>(chain) {
-            Ok(fit) => Ok(RecordingFit {
-                fit,
-                count,
-                record,
-                station,
-                sender,
-            }),
-            Err((refused, chain)) => Err((
-                refused,
-                RecordingChain {
-                    chain,
-                    record,
-                    station,
-                    sender,
-                },
-            )),
-        }
-    }
-
-    fn discard(self) -> Result<(), (RebindBlocked, Self)> {
-        let Self {
-            chain,
-            record,
-            station,
-            sender,
-        } = self;
-        keeper::Chain::discard(chain).map_err(|(blocked, chain)| {
-            (
-                blocked,
-                RecordingChain {
-                    chain,
-                    record,
-                    station,
-                    sender,
-                },
-            )
-        })
-    }
-}
-
-impl<P: Port<RING>, const L: usize> keeper::Fit<L> for RecordingFit<'_, '_, P, L> {
-    fn join(self, place: &mut [u8; L]) -> usize {
-        let len = keeper::Fit::join(self.fit, place);
-        if let Some(record) = self.record {
-            let seen = check(
-                place.get(..len).unwrap_or(&[]),
-                len,
-                self.station,
-                self.sender,
-            );
-            record.chain(&seen, self.count);
-        }
-        len
+        per.mismatched = per.mismatched.saturating_add(u32::from(!bytes || !length));
     }
 }
 
@@ -1817,7 +1633,6 @@ async fn close_and_wake<'a, 't>(
 /// the registered PHY.
 struct Turns<'a> {
     access: Option<(RadioAccess, WifiClocksOn)>,
-    mac_irq: &'a mut MacInterruptEnable,
     power_irq: &'a mut MacPowerInterruptRegisters,
     sources: &'a mut crate::radio::Sources,
     mac: MacColdStartConfig,
@@ -1901,6 +1716,11 @@ async fn worker(
     } = place(parts, &mut radio_memory);
     let mut resting = Resting::of(rest, ring);
     let mut taken_down = None;
+    // The radio level's task is hart 0's by its table: the proof its port's
+    // start and stop take.
+    let Ok(hart) = oer_portable_riscv::OnHart::<0>::check() else {
+        fail(name!("radio-hart"; 32));
+    };
     loop {
         let life = registered(
             Session {
@@ -1914,6 +1734,7 @@ async fn worker(
                 cycles,
                 identity,
                 reset,
+                hart: &hart,
             },
             resting,
         )
@@ -1958,6 +1779,8 @@ struct Session<'a, 't, 'i> {
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
     identity: oer_chips_esp32s31_radio_phy::PhyCalibrationIdentity,
     reset: u32,
+    /// The proof that the radio task runs on hart 0.
+    hart: &'a oer_portable_riscv::OnHart<0>,
 }
 
 /// The radio reunited from what `place` split, its place emptied: the
@@ -2003,27 +1826,38 @@ pub struct RingParts {
     table: RxTable<RING>,
     arena: Arena<RingRx, BYTES>,
     handles: [Handle<RingRx>; RING],
-    spares: heapless::Vec<Handle<RingRx>, SPARES>,
     place: &'static mut MaybeUninit<Ring>,
     /// What the MAC handler raised, which each window takes.
     seen: MacSeen,
+    /// The receive port's own parts, and its keeper at rest.
+    receive: crate::receive::Receive,
+    keeper: crate::receive::AtRest,
 }
+
+/// What the receive port's claim takes: the keeper's line, the proof of its
+/// rest, its pend from the radio task and its raise of it.
+type KeeperClaim = (
+    oer_chips_family_platform_executor::LevelLine<
+        crate::receive::KeeperLevel,
+        oer_chips_esp32s31_hal::system::platform::TaskControl<0>,
+    >,
+    oer_chips_family_platform_executor::Resting<crate::receive::KeeperLevel>,
+    crate::receive::KeeperPend,
+    crate::receive::KeeperRaise,
+);
 
 impl RingParts {
     /// The ring's parts, claimed once an image, with the reader's ends of
     /// what the MAC handler raises.
-    fn claim(seen: MacSeen) -> Result<Self, Failure> {
+    fn claim(seen: MacSeen, keeper: KeeperClaim) -> Result<Self, Failure> {
         let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
         let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim().ok_or((phase::RING, 2))?;
         let handles: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
-        let mut spares = heapless::Vec::<Handle<RingRx>, SPARES>::new();
-        for spare in fresh {
-            spares.push(spare).map_err(|_| (phase::RING, 5))?;
-        }
-        if spares.len() != SPARES {
-            return Err((phase::RING, 5));
-        }
+        let (line, resting, pend, raise) = keeper;
+        // Every spare up the keeper's queue, once an image.
+        let (receive, keeper) = crate::receive::claim(line, resting, pend, raise, fresh)
+            .map_err(|crate::receive::Unclaimed(index)| (phase::RING, 8 + index))?;
         let place = RING_PLACE
             .try_init(MaybeUninit::uninit())
             .ok_or((phase::RING, 6))?;
@@ -2031,9 +1865,10 @@ impl RingParts {
             table,
             arena,
             handles,
-            spares,
             place,
             seen,
+            receive,
+            keeper,
         })
     }
 }
@@ -2045,9 +1880,10 @@ struct Resting {
     table: RxTable<RING>,
     arena: Arena<RingRx, BYTES>,
     handles: [Handle<RingRx>; RING],
-    spares: heapless::Vec<Handle<RingRx>, SPARES>,
     place: &'static mut MaybeUninit<Ring>,
     seen: MacSeen,
+    receive: crate::receive::Receive,
+    keeper: crate::receive::AtRest,
 }
 
 impl Resting {
@@ -2057,18 +1893,20 @@ impl Resting {
             table,
             arena,
             handles,
-            spares,
             place,
             seen,
+            receive,
+            keeper,
         } = ring;
         Self {
             rest,
             table,
             arena,
             handles,
-            spares,
             place,
             seen,
+            receive,
+            keeper,
         }
     }
 
@@ -2079,9 +1917,10 @@ impl Resting {
             table,
             arena,
             handles,
-            spares,
             place,
             seen,
+            receive,
+            keeper,
         } = self;
         (
             rest,
@@ -2089,9 +1928,10 @@ impl Resting {
                 table,
                 arena,
                 handles,
-                spares,
                 place,
                 seen,
+                receive,
+                keeper,
             },
         )
     }
@@ -2165,6 +2005,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         cycles,
         identity,
         reset,
+        hart,
     } = session;
     let bring = loop {
         let (request, id) = inbox.next().await;
@@ -2192,9 +2033,10 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         table,
         arena,
         handles,
-        mut spares,
         place,
         mut seen,
+        mut receive,
+        keeper: at_rest,
     } = resting;
     let (ap, seed) = (rest.ap, rest.seed);
     let up = async {
@@ -2210,7 +2052,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             mut sources,
             mac,
             channel,
-            mut mac_irq,
+            mac_irq,
             mut power_irq,
             station,
             held,
@@ -2239,7 +2081,6 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         };
         let (ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST>(
             &mut access,
-            &mut mac_irq,
             &mut power_irq,
             prepared,
             place,
@@ -2294,9 +2135,18 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         },
     );
     let up = pair::up(reset, &mut open, identity);
+    // The port's start: the keeper started with the published ring, then
+    // the MAC bank's mask published.
+    let running = receive.start(
+        at_rest,
+        oer_chips_esp32s31_radio_ieee80211_port::HalRing::new(ring, cycles),
+        enabled,
+        oer_chips_esp32s31_radio_ieee80211_port::Masked::take(&mut mac_irq),
+        oer_chips_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
+        hart,
+    );
     let mut turns = Turns {
         access: Some((access, clocks_on)),
-        mac_irq: &mut mac_irq,
         power_irq: &mut power_irq,
         sources: &mut sources,
         mac,
@@ -2305,8 +2155,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
     let mut sender = None;
     let mut record = PowerRecord::default();
     let mut receiving = Receiving::Up {
-        ring,
-        enabled,
+        running,
         open,
         steps: Steps::Open,
     };
@@ -2334,47 +2183,56 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             ReceiverCommand::BringUp(_) => {
                 answer(id, service::BroughtUp::Refused(Refusal::AlreadyUp));
             }
-            ReceiverCommand::ReceiveCounters(_) => match (&mut receiving, turns.access.as_ref()) {
-                (Receiving::Up { ring, .. }, Some((access, _))) => answer(
-                    id,
-                    pair::counters(
-                        access,
-                        Some(pair::ring_state(
-                            ring.standing(),
-                            ring.descriptor_controls(),
-                        )),
-                    ),
-                ),
-                (Receiving::Stopped, Some((access, _))) => {
-                    answer(id, pair::counters(access, None));
+            ReceiverCommand::ReceiveCounters(_) => {
+                // The ring's state is its keeper's to read: asked, and its one
+                // answer awaited.
+                let (state, words) = match receiving {
+                    Receiving::Up {
+                        running,
+                        open,
+                        steps,
+                    } => {
+                        let (words, running) = receive.report(running, hart).await;
+                        (
+                            Receiving::Up {
+                                running,
+                                open,
+                                steps,
+                            },
+                            Some(words),
+                        )
+                    }
+                    Receiving::Stopped => (Receiving::Stopped, None),
+                };
+                receiving = state;
+                let ring = words.map(|words| {
+                    let (standing, controls) = crate::receive::ring_report(words);
+                    pair::ring_state(standing, controls)
+                });
+                match turns.access.as_ref() {
+                    Some((access, _)) => answer(id, pair::counters(access, ring)),
+                    None => answer(id, service::Counters::Refused(Refusal::Down)),
                 }
-                (_, None) => answer(id, service::Counters::Refused(Refusal::Down)),
-            },
+            }
             ReceiverCommand::Stop(_) => {
                 let (
                     Receiving::Up {
-                        ring,
-                        enabled,
-                        mut open,
-                        ..
+                        running, mut open, ..
                     },
                     Some((mut access, clocks_on)),
-                ) = (
-                    core::mem::replace(&mut receiving, Receiving::Stopped),
-                    turns.access.take(),
-                )
+                ) = (receiving, turns.access.take())
                 else {
                     answer(id, service::Stopped::Refused(Refusal::Down));
                     return Err(Down);
                 };
                 let began = EmbassyClock.now();
-                let _stopped = stop(
+                let stopped = receive.stop(running, hart).await;
+                let _stopped = stop_after_edge(
                     open.radio(),
                     &mut access,
-                    turns.mac_irq,
                     &clocks_on,
-                    ring,
-                    enabled,
+                    stopped.ring.into_ring(),
+                    stopped.edge,
                     cycles,
                 );
                 // The PHY is taken down after the MAC's stop.
@@ -2383,6 +2241,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     id,
                     service::Stopped::Stopped {
                         micros: micros_since(began),
+                        keeper: Some(crate::receive::record_of(&stopped.record, stopped.outcome)),
                     },
                 );
                 return Err(Down);
@@ -2400,32 +2259,43 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             ReceiverCommand::TakeDown(request) => {
                 let (
                     Receiving::Up {
-                        ring,
-                        enabled,
-                        mut open,
-                        ..
+                        running, mut open, ..
                     },
                     Some((mut access, clocks_on)),
-                ) = (
-                    core::mem::replace(&mut receiving, Receiving::Stopped),
-                    turns.access.take(),
-                )
+                ) = (receiving, turns.access.take())
                 else {
                     answer(id, service::TakenDown::Refused(Refusal::Down));
                     return Err(Down);
                 };
-                // The ring's state, with its guard's lifetime, ends here: the
-                // PHY's parts are free again after the guard's end.
-                drop(receiving);
                 // The ring stopped, Wi-Fi made cold and coexistence left by
                 // hand, so the PHY's take-down is the last of the radio.
-                let (_reset, parts, place) = stop(
+                let crate::receive::Stopped {
+                    bank,
+                    at,
+                    ring,
+                    edge,
+                    record: keeper_record,
+                    outcome: keeper_outcome,
+                } = receive.stop(running, hart).await;
+                // The bank's guard ends: its enable word is the rest's again.
+                drop(bank);
+                // What the keeper sent down before its end, given back up.
+                if crate::receive::give_back_down(&receive).is_err() {
+                    answer(
+                        id,
+                        service::TakenDown::Failed(service::Failure {
+                            phase: TAKE_DOWN,
+                            index: 1,
+                        }),
+                    );
+                    return Err(Down);
+                }
+                let (_reset, parts, place) = stop_after_edge(
                     open.radio(),
                     &mut access,
-                    turns.mac_irq,
                     &clocks_on,
-                    ring,
-                    enabled,
+                    ring.into_ring(),
+                    edge,
                     cycles,
                 );
                 let domain = open.radio();
@@ -2485,6 +2355,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         cycles: taken_cycles,
                         polls,
                         finished,
+                        keeper: crate::receive::record_of(&keeper_record, keeper_outcome),
                     },
                 );
                 return Ok(Lived::Rested(Rested {
@@ -2503,9 +2374,10 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         table,
                         arena,
                         handles,
-                        spares,
                         place,
                         seen,
+                        receive,
+                        keeper: at,
                     },
                 }));
             }
@@ -2514,24 +2386,22 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     answer(id, service::Turned::Refused(Refusal::NoSender));
                     continue;
                 };
-                let (mut ring, enabled, mut open) =
-                    match core::mem::replace(&mut receiving, Receiving::Stopped) {
-                        Receiving::Up {
-                            ring,
-                            enabled,
-                            open,
-                            steps: Steps::Open,
-                        } => (ring, enabled, open),
-                        held => {
-                            let refusal = match held {
-                                Receiving::Up { .. } => Refusal::StepFailed,
-                                Receiving::Stopped => Refusal::Down,
-                            };
-                            receiving = held;
-                            answer(id, service::Turned::Refused(refusal));
-                            continue;
-                        }
-                    };
+                let (running, mut open) = match receiving {
+                    Receiving::Up {
+                        running,
+                        open,
+                        steps: Steps::Open,
+                    } => (running, open),
+                    held => {
+                        let refusal = match held {
+                            Receiving::Up { .. } => Refusal::StepFailed,
+                            Receiving::Stopped => Refusal::Down,
+                        };
+                        receiving = held;
+                        answer(id, service::Turned::Refused(refusal));
+                        continue;
+                    }
+                };
                 // A step that fails with the ring up keeps it, failed; one
                 // that fails after the stop leaves the radio stopped.
                 macro_rules! failed {
@@ -2549,21 +2419,20 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 }
                 let before = {
                     let mut service = Service {
-                        ring: &mut ring,
+                        receive: &mut receive,
                         arena,
-                        spares: &mut spares,
                         seen: &mut seen,
                         station,
                         sender,
+                        hart,
                     };
-                    window(&mut service, cycles, request.millis, None, timer).await
+                    window(&mut service, request.millis, None, timer).await
                 };
                 let before = match before {
                     Ok(before) => before,
                     Err((phase, index)) => failed!(
                         Receiving::Up {
-                            ring,
-                            enabled,
+                            running,
                             open,
                             steps: Steps::Failed,
                         },
@@ -2575,8 +2444,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 let Some((mut access, clocks_on)) = turns.access.take() else {
                     failed!(
                         Receiving::Up {
-                            ring,
-                            enabled,
+                            running,
                             open,
                             steps: Steps::Failed,
                         },
@@ -2585,17 +2453,32 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     )
                 };
                 let began = EmbassyClock.now();
-                let (reset, parts, place) = stop(
+                let crate::receive::Stopped {
+                    bank,
+                    at,
+                    ring,
+                    edge,
+                    record: keeper_record,
+                    outcome: keeper_outcome,
+                } = receive.stop(running, hart).await;
+                let (reset, parts, place) = stop_after_edge(
                     open.radio(),
                     &mut access,
-                    turns.mac_irq,
                     &clocks_on,
-                    ring,
-                    enabled,
+                    ring.into_ring(),
+                    edge,
                     cycles,
                 );
+                // What the keeper sent down before its end, given back up.
+                if crate::receive::give_back_down(&receive).is_err() {
+                    turns.access = Some((access, clocks_on));
+                    failed!(Receiving::Stopped, phase::RING, 0x41)
+                }
                 let stopped = micros_since(began);
-                let handles = parts.ring.len() + spares.len();
+                // The ring's handles and the spares up the keeper's queue,
+                // every unit down given back up by the stop.
+                let handles =
+                    parts.ring.len() + SPARES.saturating_sub(receive.ends.spares.free_capacity());
                 // A power turn, or RF closed and woken, with the tracking pass
                 // when one is due, when the turn's kind asks for it.
                 let (open, rf, mut clocked, reset) = if request.kind == service::TurnKind::PowerTurn
@@ -2692,33 +2575,39 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 };
                 let (mut access, clocks_on) = clocked.into_running();
                 let parts = Parts { walker, ..parts };
-                let (mut ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST>(
+                let (ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST>(
                     &mut access,
-                    turns.mac_irq,
                     turns.power_irq,
                     prepared,
                     place,
                     parts,
                 );
+                let running = receive.start(
+                    at,
+                    oer_chips_esp32s31_radio_ieee80211_port::HalRing::new(ring, cycles),
+                    enabled,
+                    bank,
+                    oer_chips_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
+                    hart,
+                );
                 let started = micros_since(began);
                 turns.access = Some((access, clocks_on));
                 let after = {
                     let mut service = Service {
-                        ring: &mut ring,
+                        receive: &mut receive,
                         arena,
-                        spares: &mut spares,
                         seen: &mut seen,
                         station,
                         sender,
+                        hart,
                     };
-                    window(&mut service, cycles, request.millis, None, timer).await
+                    window(&mut service, request.millis, None, timer).await
                 };
                 let after = match after {
                     Ok(after) => after,
                     Err((phase, index)) => failed!(
                         Receiving::Up {
-                            ring,
-                            enabled,
+                            running,
                             open,
                             steps: Steps::Failed,
                         },
@@ -2727,8 +2616,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     ),
                 };
                 receiving = Receiving::Up {
-                    ring,
-                    enabled,
+                    running,
                     open,
                     steps: Steps::Open,
                 };
@@ -2739,6 +2627,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         after: after.to_service(),
                         handles: u8::try_from(handles).unwrap_or(u8::MAX),
                         stop_micros: stopped,
+                        keeper: crate::receive::record_of(&keeper_record, keeper_outcome),
                         rf,
                         start_micros: started,
                     },
@@ -2747,12 +2636,10 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             other => {
                 // The other steps run only while the ring is up and no step
                 // failed.
-                let ring = match &mut receiving {
+                match &receiving {
                     Receiving::Up {
-                        ring,
-                        steps: Steps::Open,
-                        ..
-                    } => ring,
+                        steps: Steps::Open, ..
+                    } => {}
                     Receiving::Up { .. } => {
                         refuse(id, other, Refusal::StepFailed);
                         continue;
@@ -2774,56 +2661,38 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         };
                         let mut record = ChainRecord {
                             cases: [ChainCase::default(); CASES.len()],
-                            words: Words {
-                                seen: [heapless::Vec::new(), heapless::Vec::new()],
-                                overflow: 0,
-                            },
                         };
                         let mut service = Service {
-                            ring,
+                            receive: &mut receive,
                             arena,
-                            spares: &mut spares,
                             seen: &mut seen,
                             station,
                             sender,
+                            hart,
                         };
                         let chains = match request.record {
                             service::Record::Chains => Some(&mut record),
                             service::Record::Counts => None,
                         };
-                        match window(&mut service, cycles, request.millis, chains, timer).await {
+                        match window(&mut service, request.millis, chains, timer).await {
                             Ok(counts) => answer(
                                 id,
                                 service::Windowed::Counted {
                                     counts: counts.to_service(),
-                                    spares: u8::try_from(spares.len()).unwrap_or(u8::MAX),
+                                    // The spares up the keeper's queue.
+                                    spares: u8::try_from(
+                                        SPARES.saturating_sub(receive.ends.spares.free_capacity()),
+                                    )
+                                    .unwrap_or(u8::MAX),
                                     chains: CASES
                                         .iter()
                                         .zip(&record.cases)
                                         .map(|(case, per)| service::ChainCase {
                                             tag: case.tag(),
                                             chains: per.chains,
-                                            least: per.least,
-                                            most: per.most,
-                                            expected: expected_descriptors(*case) as u32,
                                             mismatched: per.mismatched,
                                         })
                                         .collect(),
-                                    words: record
-                                        .words
-                                        .seen
-                                        .iter()
-                                        .enumerate()
-                                        .flat_map(|(position, list)| {
-                                            list.iter().map(move |(word, seen)| service::WordSeen {
-                                                position: position as u8,
-                                                word: *word,
-                                                seen: *seen,
-                                            })
-                                        })
-                                        .take(service::WORDS)
-                                        .collect(),
-                                    words_overflow: record.words.overflow,
                                 },
                             ),
                             Err((phase, index)) => {
@@ -2838,11 +2707,35 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         }
                     }
                     ReceiverCommand::Stall(request) => {
+                        // The spares withheld: no window takes the keeper's
+                        // units or gives its spares back, so the ring fills.
                         wait_micros(timer, u64::from(request.millis) * 1_000).await;
-                        answer(
-                            id,
-                            service::Stood::Standing(pair::standing_of(ring.standing())),
-                        );
+                        let (state, words) = match receiving {
+                            Receiving::Up {
+                                running,
+                                open,
+                                steps,
+                            } => {
+                                let (words, running) = receive.report(running, hart).await;
+                                (
+                                    Receiving::Up {
+                                        running,
+                                        open,
+                                        steps,
+                                    },
+                                    Some(words),
+                                )
+                            }
+                            Receiving::Stopped => (Receiving::Stopped, None),
+                        };
+                        receiving = state;
+                        match words {
+                            Some(words) => {
+                                let (standing, _) = crate::receive::ring_report(words);
+                                answer(id, service::Stood::Standing(pair::standing_of(standing)));
+                            }
+                            None => answer(id, service::Stood::Refused(Refusal::Down)),
+                        }
                     }
                     // Answered above.
                     ReceiverCommand::SnapshotUp(_)
@@ -2956,11 +2849,10 @@ fn warm_reset(kind: service::WarmResetKind) -> ! {
 }
 
 /// The receiver's ring, while the bring-up's radio runs.
-enum Receiving<'h, 'p> {
-    /// The ring is up.
+enum Receiving<'h, 'p, 'e> {
+    /// The ring is up: its keeper running, the MAC bank unmasked.
     Up {
-        ring: oer_portable_memory::Occupied<'static, Ring>,
-        enabled: oer_chips_esp32s31_hal::radio::ieee80211::dma::receive::WalkerEnabled,
+        running: crate::receive::Running<'e>,
         /// RF is open.
         open: RfOpen<'h, 'p>,
         steps: Steps,

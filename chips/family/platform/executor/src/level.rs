@@ -280,6 +280,41 @@ where
     }
 }
 
+/// A level task's raise of the level task below it on its hart: a pend of
+/// the lower task's line through its
+/// [`Pend`](oer_chips_family_platform_interrupt_table::Pend), whose raiser
+/// above (`R`) is the raising level task, checked at build. A raise on
+/// another hart than 0 takes the crossed-wake fault.
+pub struct LevelRaise<B, T, R, X, L> {
+    pend: oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>,
+    _binding: PhantomData<fn() -> B>,
+}
+
+impl<B, T, R, X, L> LevelRaise<B, T, R, X, L>
+where
+    B: Wakes,
+    T: oer_chips_family_platform_interrupt_table::Entry,
+    R: oer_chips_family_platform_interrupt_table::Entry,
+    X: oer_chips_family_platform_interrupt_table::Entry,
+    L: oer_chips_family_platform_interrupt_table::PendLine<0>,
+{
+    /// The raise through `pend`.
+    pub const fn new(pend: oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>) -> Self {
+        Self {
+            pend,
+            _binding: PhantomData,
+        }
+    }
+
+    /// Pend the lower task's line, from the raising level task's task.
+    pub fn raise(&self) {
+        match B::level_hart() {
+            Ok(hart) => self.pend.from_level(&hart),
+            Err(current) => B::refuse_crossed_level_wake(current),
+        }
+    }
+}
+
 /// What a level task's waits need of its timer: the alarm armed for a delay,
 /// or disarmed.
 pub trait LevelAlarm {

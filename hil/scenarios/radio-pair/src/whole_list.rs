@@ -40,7 +40,7 @@ fn left(counts: &service::Counts) -> Result<(), String> {
     if counts.chains == 0 {
         return Err(format!("the whole-ring chain was not given: {counts:?}"));
     }
-    if counts.length_anomalies != 0 || counts.doorbell_anomalies != 0 {
+    if counts.indications != 0 {
         return Err(format!("anomalies: {counts:?}"));
     }
     Ok(())
@@ -54,7 +54,7 @@ fn received(counts: &service::Counts, acknowledged: u16) -> Result<(), String> {
             counts.patterns
         ));
     }
-    if counts.length_anomalies != 0 || counts.doorbell_anomalies != 0 {
+    if counts.indications != 0 {
         return Err(format!("anomalies: {counts:?}"));
     }
     Ok(())
@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(left(&counts(1, 0)), Ok(()));
         assert!(left(&counts(0, 0)).is_err(), "the chain not given");
         let anomaly = service::Counts {
-            doorbell_anomalies: 1,
+            indications: 1,
             ..counts(1, 0)
         };
         assert!(left(&anomaly).is_err());

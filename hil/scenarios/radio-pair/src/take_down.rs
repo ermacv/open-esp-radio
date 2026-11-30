@@ -101,9 +101,10 @@ fn moment(polls: u32, moment: u32) -> u32 {
 /// the healthy ends, only reported after a registration let go; the words
 /// after it equal the first take-down's in every kind.
 fn judged(kind: TakeDownKind, taken: &TakenDown, differ: usize) -> Result<(), String> {
-    let TakenDown::Down { record, .. } = taken else {
+    let TakenDown::Down { record, keeper, .. } = taken else {
         return Err(format!("{kind:?}: {taken:?}"));
     };
+    crate::kept(keeper).map_err(|reason| format!("{kind:?}: {reason}"))?;
     let control = record.map(|record| record.close_control);
     let expected = match kind {
         TakeDownKind::FromOpen | TakeDownKind::FromClosed => Some(Written::Made),
@@ -475,6 +476,32 @@ mod tests {
         assert_eq!(warm_verdict(WarmResetKind::Software, &[], Ok(())), Ok(()));
     }
 
+    #[test]
+    fn a_take_down_after_the_keeper_s_anomaly_fails() {
+        let TakenDown::Down {
+            record,
+            cycles,
+            polls,
+            finished,
+            ..
+        } = down(Written::Made)
+        else {
+            panic!("down");
+        };
+        let after = TakenDown::Down {
+            record,
+            cycles,
+            polls,
+            finished,
+            keeper: service::KeeperRecord {
+                anomaly: Some(service::AnomalySeen::Length { word: Some(1) }),
+                ..service::KeeperRecord::default()
+            },
+        };
+        assert!(judged(TakeDownKind::FromOpen, &down(Written::Made), 0).is_ok());
+        assert!(judged(TakeDownKind::FromOpen, &after, 0).is_err());
+    }
+
     fn down(close_control: Written) -> TakenDown {
         TakenDown::Down {
             record: Some(service::TakeDownRecord {
@@ -484,6 +511,7 @@ mod tests {
             cycles: 1,
             polls: 0,
             finished: true,
+            keeper: service::KeeperRecord::default(),
         }
     }
 

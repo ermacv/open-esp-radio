@@ -46,7 +46,7 @@ pub(crate) fn went_on(counts: &service::Counts, acknowledged: u16) -> Result<(),
             counts.patterns
         ));
     }
-    if counts.length_anomalies != 0 || counts.doorbell_anomalies != 0 {
+    if counts.indications != 0 {
         return Err(format!("anomalies: {counts:?}"));
     }
     Ok(())
@@ -157,7 +157,7 @@ mod tests {
         assert!(went_on(&counts(0), 0).is_err(), "the ring stood");
         assert!(went_on(&counts(119), 120).is_err(), "a frame lost");
         let anomaly = service::Counts {
-            length_anomalies: 1,
+            indications: 1,
             ..counts(120)
         };
         assert!(went_on(&anomaly, 120).is_err());
