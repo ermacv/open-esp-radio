@@ -636,7 +636,10 @@ type SessionRun = impl core::future::Future<Output = RadioStart>;
 /// as the host asks for it, under its timer's driver, its polls counted.
 /// Ended before its bring-up by a restart, it gives its start back whole.
 #[define_opaque(SessionRun)]
-fn session_future(start: RadioStart, _hart: oer_portable_riscv::OnHart<0>) -> SessionRun {
+fn session_future(
+    start: RadioStart,
+    _own: oer_chips_family_platform_executor::OwnLevel,
+) -> SessionRun {
     async move {
         let RadioStart {
             parts,

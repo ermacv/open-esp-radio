@@ -17,7 +17,6 @@ use oer_chips_family_platform_interrupt_table::Pend;
 use oer_portable_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Question};
 use oer_portable_memory::arena::Handle;
 use oer_portable_receive_keeper::{Down, Ends, Place};
-use oer_portable_riscv::OnHart;
 
 use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, SPARES, WakeToken, WifiIrq};
 
@@ -28,8 +27,11 @@ pub(crate) const REPORT: usize = RING + 4;
 
 /// The ring as its keeper serves it.
 pub(crate) type KeeperRing = HalRing<RingRx, BYTES, RING, WifiRxDmaRegisters, RingState>;
-/// The keeper's raise of the radio task below it: a pend of its line from
-/// the keeper's task.
+/// The pend of the radio task below the keeper, from the keeper's task: a
+/// datum its start carries.
+pub(crate) type RadioFromKeeper =
+    Pend<RadioTask, KeeperTask, WakeToken, LinePend<'static, 0, 17>, 0>;
+/// The keeper's raise of the radio task below it, made in its future.
 pub(crate) type KeeperRaise =
     LevelRaise<Esp32s31, RadioTask, KeeperTask, WakeToken, LinePend<'static, 0, 17>>;
 
@@ -37,10 +39,10 @@ pub(crate) type KeeperRaise =
 pub(crate) type KeeperPend = Pend<KeeperTask, WifiIrq, RadioTask, LinePend<'static, 0, 20>, 0>;
 /// What the keeper is started with.
 pub(crate) type KeeperStart =
-    port::KeeperStart<KeeperRing, KeeperRaise, COPY, COPY, RING, SPARES, LONG, REPORT>;
+    port::KeeperStart<KeeperRing, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG, REPORT>;
 /// What the keeper's end gives back.
 pub(crate) type KeeperEnd =
-    port::KeeperEnd<KeeperRing, KeeperRaise, COPY, COPY, RING, SPARES, LONG, REPORT>;
+    port::KeeperEnd<KeeperRing, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG, REPORT>;
 
 pub(crate) type KeeperRun = impl core::future::Future<Output = KeeperEnd>;
 
@@ -52,19 +54,20 @@ oer_chips_family_platform_executor::level_task! {
 
 /// The keeper's future: the port crate's keeper over the HAL's ring.
 #[define_opaque(KeeperRun)]
-fn keeper_future(start: KeeperStart, _hart: OnHart<0>) -> KeeperRun {
-    port::keep(start)
+fn keeper_future(start: KeeperStart, own: OwnLevel) -> KeeperRun {
+    // The keeper's raise of the radio task: made here, from its own level
+    // (made by its entry) and the pend its start carries.
+    port::keep(start, |pend| KeeperRaise::new(own, pend))
 }
 
 /// The keeper's line, as its owner holds it.
 pub(crate) type Line = LevelLine<KeeperLevel, TaskControl<0>>;
 
 /// The receive port of the receiver.
-pub(crate) type Receive =
-    port::Receive<Line, OwnLevel, Handle<RingRx>, COPY, RING, SPARES, LONG, REPORT>;
+pub(crate) type Receive = port::Receive<Line, Handle<RingRx>, COPY, RING, SPARES, LONG, REPORT>;
 /// Its keeper at rest.
 pub(crate) type AtRest =
-    port::AtRest<Line, Handle<RingRx>, KeeperRaise, COPY, COPY, RING, SPARES, LONG, REPORT>;
+    port::AtRest<Line, Handle<RingRx>, RadioFromKeeper, COPY, COPY, RING, SPARES, LONG, REPORT>;
 /// Its keeper running.
 pub(crate) type Running<'e> = port::Running<'e, MacInterruptEnable>;
 /// What its stop gives back.
@@ -73,7 +76,7 @@ pub(crate) type Stopped<'e> = port::Stopped<
     MacInterruptEnable,
     Line,
     KeeperRing,
-    KeeperRaise,
+    RadioFromKeeper,
     COPY,
     COPY,
     RING,
@@ -109,7 +112,7 @@ pub(crate) struct Unclaimed(pub(crate) u32);
 pub(crate) fn claim(
     line: LevelLine<KeeperLevel, TaskControl<0>>,
     resting: Resting<KeeperLevel>,
-    raise: KeeperRaise,
+    pend: RadioFromKeeper,
     spares: impl Iterator<Item = Handle<RingRx>>,
 ) -> Result<(Receive, AtRest), Unclaimed> {
     let (
@@ -151,8 +154,6 @@ pub(crate) fn claim(
     Ok((
         port::Receive::new(
             line,
-            // The radio task's own level: the port runs on its future.
-            OwnLevel::new(),
             PortEnds {
                 down: down_rx,
                 spares: spares_up,
@@ -172,7 +173,7 @@ pub(crate) fn claim(
                 },
                 orders: orders_taken,
                 indication: indicated,
-                raise,
+                pend,
                 question: answerer,
             },
             ask,

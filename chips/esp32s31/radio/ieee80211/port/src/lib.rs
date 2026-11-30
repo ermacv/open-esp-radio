@@ -203,11 +203,11 @@ impl KeeperRecord {
 }
 
 /// What a keeper is started with: the ring in its place (a handle), the
-/// walker's start, its ends of the queues and latches, and its raise of the
-/// port.
+/// walker's start, its ends of the queues and latches, and the pend of the
+/// port's task, a datum its future makes its raise of.
 pub struct KeeperStart<
     R: KeeperRing<W>,
-    U,
+    P,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
@@ -227,8 +227,8 @@ pub struct KeeperStart<
     pub orders: LatchTake<Orders>,
     /// The keeper's indication.
     pub indication: LatchRaise<Indication>,
-    /// The raise of the port's task.
-    pub raise: U,
+    /// The pend of the port's task.
+    pub pend: P,
     /// The port's question of the ring's state.
     pub question: Answerer<W>,
 }
@@ -237,7 +237,7 @@ pub struct KeeperStart<
 /// edge for its start, what it counted and its outcome.
 pub struct KeeperEnd<
     R: KeeperRing<W>,
-    U,
+    P,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
@@ -257,8 +257,8 @@ pub struct KeeperEnd<
     pub orders: LatchTake<Orders>,
     /// The keeper's indication.
     pub indication: LatchRaise<Indication>,
-    /// The raise of the port's task.
-    pub raise: U,
+    /// The pend of the port's task.
+    pub pend: P,
     /// The port's question of the ring's state.
     pub question: Answerer<W>,
     /// What it counted.
@@ -273,10 +273,13 @@ pub struct KeeperEnd<
 /// down, for an answer, and once for an anomaly. After the anomaly it
 /// serves nothing more and raises nothing more for it (the port learns of
 /// it from the indication); it still answers the port's question and waits
-/// for its stop. No timer and no wait but the next entry.
+/// for its stop. No timer and no wait but the next entry. Its raise of the
+/// port is made by `raise` from the pend its start carries, and given back
+/// as that pend with its end.
 pub async fn keep<
     R: KeeperRing<W>,
-    U: LevelRun,
+    P,
+    U: LevelRun + Into<P>,
     const L: usize,
     const LONGEST: usize,
     const DOWN: usize,
@@ -284,8 +287,9 @@ pub async fn keep<
     const PLACES: usize,
     const W: usize,
 >(
-    start: KeeperStart<R, U, L, LONGEST, DOWN, SPARES, PLACES, W>,
-) -> KeeperEnd<R, U, L, LONGEST, DOWN, SPARES, PLACES, W>
+    start: KeeperStart<R, P, L, LONGEST, DOWN, SPARES, PLACES, W>,
+    raise: impl FnOnce(P) -> U,
+) -> KeeperEnd<R, P, L, LONGEST, DOWN, SPARES, PLACES, W>
 where
     R::Buffer: 'static,
 {
@@ -295,9 +299,11 @@ where
         mut ends,
         mut orders,
         indication,
-        raise,
+        pend,
         mut question,
     } = start;
+    // The raise of the port's task, made in this future from its own level.
+    let raise = raise(pend);
     let enabled = walker;
     let mut record = KeeperRecord::default();
     let outcome = loop {
@@ -330,7 +336,7 @@ where
         ends,
         orders,
         indication,
-        raise,
+        pend: raise.into(),
         question,
         record,
         outcome,

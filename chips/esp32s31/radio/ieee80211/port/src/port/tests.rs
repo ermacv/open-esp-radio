@@ -195,7 +195,7 @@ impl oer_chips_family_platform_port::LevelTaskLine for Line {
 
     fn start(&mut self, Rest: Rest, start: Start, (): &()) {
         self.log.borrow_mut().push(Event::Started);
-        *self.keeper.borrow_mut() = Some(Box::pin(crate::keep(start)));
+        *self.keeper.borrow_mut() = Some(Box::pin(crate::keep(start, |pend| pend)));
         self.enter();
     }
 
@@ -229,7 +229,7 @@ impl BankEnable for Enable {
     }
 }
 
-type Port = Receive<Line, Own, u32, L, N, N, 1, W>;
+type Port = Receive<Line, u32, L, N, N, 1, W>;
 type Rested = AtRest<Line, u32, Raises, L, L, N, N, 1, W>;
 
 struct Fixture {
@@ -263,7 +263,6 @@ fn fixture() -> Fixture {
             output: RefCell::new(None),
             log: log.clone(),
         },
-        Own,
         PortEnds {
             down: down_rx,
             spares: spares_up,
@@ -283,7 +282,7 @@ fn fixture() -> Fixture {
             },
             orders,
             indication: indicated,
-            raise: raises.clone(),
+            pend: raises.clone(),
             question: answerer,
         },
         ask,
@@ -467,7 +466,7 @@ fn a_question_is_answered_by_the_running_keeper_and_a_stop_after_it_ends_as_any(
         &(),
     );
     let (words, running) = finish(
-        fixture.port.report(running, &()),
+        fixture.port.report(running, &(), &Own),
         "the question's pend makes the entry that answers it",
     );
     assert_eq!(words, [7, 0]);

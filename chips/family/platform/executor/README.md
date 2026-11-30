@@ -101,7 +101,9 @@ the output.
   `LevelTaskLine`, `LevelWait`, `LevelRun`) is implemented here, once:
   `LevelLine` is the line an owner holds (with `LevelLine::pend`, the
   owner's pend of it),
-  `OwnLevel` is a level task's own level, its wait for its own next entry
+  `OwnLevel` is a level task's own level: the proof of its hart its entry
+  handed down when its future was made (`LevelHost::make`), made in the
+  future and never crossing a task, and its wait for its own next entry
   (`NextEntry`: pending at its first poll, ready at the next, registering
   nothing), and `LevelRaise`, built with it, is a running task's raise of
   the task below. The wait is the waiting task's own, never the line's of

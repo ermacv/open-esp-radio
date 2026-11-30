@@ -482,13 +482,11 @@ fn main(
     let keeper = (
         keeper_line,
         keeper_resting,
-        oer_chips_family_platform_executor::LevelRaise::new(
-            // The keeper's own level: its future holds the raise.
-            oer_chips_family_platform_executor::OwnLevel::new(),
-            oer_chips_family_platform_interrupt_table::Pend::of_task(
-                &radio_bound,
-                pend_lines.line::<17>(),
-            ),
+        // The pend of the radio task the keeper raises: a datum its start
+        // carries; its future makes the raise of it.
+        oer_chips_family_platform_interrupt_table::Pend::of_task(
+            &radio_bound,
+            pend_lines.line::<17>(),
         ),
     );
     let ring = match RingParts::claim(mac_seen, keeper) {
@@ -769,7 +767,8 @@ struct Service<'a> {
     seen: &'a mut MacSeen,
     station: [u8; 6],
     sender: [u8; 6],
-    hart: &'a oer_portable_riscv::OnHart<0>,
+    /// The radio task's own level: its hart and its wait.
+    own: &'a oer_chips_family_platform_executor::OwnLevel,
 }
 
 /// Take the keeper's units for `millis`: every single rebound and every
@@ -793,8 +792,9 @@ async fn window(
         seen,
         station,
         sender,
-        hart,
+        own,
     } = service;
+    let hart = own.hart();
     let (arena, station, sender) = (*arena, *station, *sender);
     loop {
         counts.indications = counts
@@ -1317,7 +1317,10 @@ type SessionRun = impl core::future::Future<Output = RadioStart>;
 /// as the host asks for it, under its timer's driver, its polls counted.
 /// Ended at rest by a restart, it gives its start back whole.
 #[define_opaque(SessionRun)]
-fn session_future(start: RadioStart, hart: oer_portable_riscv::OnHart<0>) -> SessionRun {
+fn session_future(
+    start: RadioStart,
+    own: oer_chips_family_platform_executor::OwnLevel,
+) -> SessionRun {
     async move {
         let RadioStart {
             parts,
@@ -1333,7 +1336,7 @@ fn session_future(start: RadioStart, hart: oer_portable_riscv::OnHart<0>) -> Ses
             let mut driven = core::pin::pin!(oer_chips_family_platform_executor::level::drive(
                 &timer,
                 &mut alarm,
-                worker(parts, ring, work, reset, &timer, hart),
+                worker(parts, ring, work, reset, &timer, own),
             ));
             core::future::poll_fn(|cx| {
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -1701,7 +1704,7 @@ async fn worker(
     mut inbox: RadioWork,
     reset: u32,
     waits: &TaskTimer,
-    hart: oer_portable_riscv::OnHart<0>,
+    own: oer_chips_family_platform_executor::OwnLevel,
 ) -> Result<Returned, Ended> {
     let identity = parts.identity;
     let cycles = parts.cycles;
@@ -1717,8 +1720,8 @@ async fn worker(
     } = place(parts, &mut radio_memory);
     let mut resting = Resting::of(rest, ring);
     let mut taken_down = None;
-    // The radio level's task's hart, handed down by its entry: the proof
-    // its port's start and stop take.
+    // The radio level's task's own level, made by its entry from its proof
+    // of the hart: its port's start, stop and wait take it.
     loop {
         let life = registered(
             Session {
@@ -1732,7 +1735,7 @@ async fn worker(
                 cycles,
                 identity,
                 reset,
-                hart: &hart,
+                own: &own,
             },
             resting,
         )
@@ -1777,8 +1780,9 @@ struct Session<'a, 't, 'i> {
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
     identity: oer_chips_esp32s31_radio_phy::PhyCalibrationIdentity,
     reset: u32,
-    /// The proof that the radio task runs on hart 0.
-    hart: &'a oer_portable_riscv::OnHart<0>,
+    /// The radio task's own level, made in its future from its entry's
+    /// proof of the hart.
+    own: &'a oer_chips_family_platform_executor::OwnLevel,
 }
 
 /// The radio reunited from what `place` split, its place emptied: the
@@ -1833,14 +1837,14 @@ pub struct RingParts {
 }
 
 /// What the receive port's claim takes: the keeper's line, the proof of its
-/// rest and its raise of the radio task.
+/// rest and the pend of the radio task it raises.
 type KeeperClaim = (
     oer_chips_family_platform_executor::LevelLine<
         crate::receive::KeeperLevel,
         oer_chips_esp32s31_hal::system::platform::TaskControl<0>,
     >,
     oer_chips_family_platform_executor::Resting<crate::receive::KeeperLevel>,
-    crate::receive::KeeperRaise,
+    crate::receive::RadioFromKeeper,
 );
 
 impl RingParts {
@@ -1851,9 +1855,9 @@ impl RingParts {
         let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim().ok_or((phase::RING, 2))?;
         let handles: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
-        let (line, resting, raise) = keeper;
+        let (line, resting, pend) = keeper;
         // Every spare up the keeper's queue, once an image.
-        let (receive, keeper) = crate::receive::claim(line, resting, raise, fresh)
+        let (receive, keeper) = crate::receive::claim(line, resting, pend, fresh)
             .map_err(|crate::receive::Unclaimed(index)| (phase::RING, 8 + index))?;
         let place = RING_PLACE
             .try_init(MaybeUninit::uninit())
@@ -2002,8 +2006,9 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         cycles,
         identity,
         reset,
-        hart,
+        own,
     } = session;
+    let hart = own.hart();
     let bring = loop {
         let (request, id) = inbox.next().await;
         match request {
@@ -2189,7 +2194,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         open,
                         steps,
                     } => {
-                        let (words, running) = receive.report(running, hart).await;
+                        let (words, running) = receive.report(running, own.hart(), own).await;
                         (
                             Receiving::Up {
                                 running,
@@ -2421,7 +2426,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         seen: &mut seen,
                         station,
                         sender,
-                        hart,
+                        own,
                     };
                     window(&mut service, request.millis, None, timer).await
                 };
@@ -2596,7 +2601,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         seen: &mut seen,
                         station,
                         sender,
-                        hart,
+                        own,
                     };
                     window(&mut service, request.millis, None, timer).await
                 };
@@ -2665,7 +2670,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                             seen: &mut seen,
                             station,
                             sender,
-                            hart,
+                            own,
                         };
                         let chains = match request.record {
                             service::Record::Chains => Some(&mut record),
@@ -2713,7 +2718,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                                 open,
                                 steps,
                             } => {
-                                let (words, running) = receive.report(running, hart).await;
+                                let (words, running) =
+                                    receive.report(running, own.hart(), own).await;
                                 (
                                     Receiving::Up {
                                         running,

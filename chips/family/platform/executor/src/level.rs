@@ -29,7 +29,10 @@
 //!
 //! **Hart 0.** A level's task, its owner and its raisers are on hart 0, and
 //! the module names it: `OnHart<0>`, the binding's `LevelPend:
-//! TaskLinePend<0>`, `Wakes::level_hart`. It is a choice, not the
+//! TaskLinePend<0>`, and `Wakes::level_hart` where no proof is held (the
+//! level waker's wake, `LevelNotify`). A task's raise of the task below
+//! takes the proof its own level holds (`OwnLevel`, made in its future from
+//! its entry's). It is a choice, not the
 //! language's limit: the entry's hart is a constant of its type
 //! (`Entry::HART`), and a const parameter cannot be set from an associated
 //! const of a type parameter in stable Rust, but a level host could carry
@@ -115,9 +118,10 @@ pub trait LevelHost: Sized + 'static {
     type Output: Send + 'static;
     /// The task's place.
     fn place() -> &'static PlaceOf<Self>;
-    /// The task's future from its start and the proof of its hart, which
-    /// the entry hands down when it makes the future: the future keeps it.
-    fn make(start: Self::Start, hart: OnHart<0>) -> Self::Future;
+    /// The task's future from its start and its own level, which the entry
+    /// makes from its proof of the hart when it makes the future: the future
+    /// keeps it.
+    fn make(start: Self::Start, own: OwnLevel) -> Self::Future;
 }
 
 /// The line of level task `H`: the place's owner side, the line's control
@@ -229,19 +233,24 @@ impl<H: LevelHost, K: TaskLineControl<0>> oer_chips_family_platform_port::LevelT
     }
 }
 
-/// A level task's own level, as its future holds it: the wait for its
-/// own next entry. The value a task's raise of the task below is built
-/// with. It carries no proof of the task's hart: it rides in a start, which
-/// crosses to the task (`LevelHost::Start: Send`), and the proof is not
-/// `Send`.
+/// A level task's own level, as its future holds it: the proof of the
+/// task's hart its entry handed down when the future was made, and the
+/// wait for its own next entry. Made in the future from that proof, it
+/// never crosses a task.
 pub struct OwnLevel {
-    _made: (),
+    hart: OnHart<0>,
 }
 
 impl OwnLevel {
-    /// The own level of the level task whose future holds it.
-    pub const fn new() -> Self {
-        Self { _made: () }
+    /// The own level of the level task whose entry proved `hart`: made only
+    /// by the entry, for [`LevelHost::make`].
+    pub(crate) const fn new(hart: OnHart<0>) -> Self {
+        Self { hart }
+    }
+
+    /// The task's hart.
+    pub const fn hart(&self) -> &OnHart<0> {
+        &self.hart
     }
 }
 
@@ -274,7 +283,7 @@ fn level_entry<H: LevelHost>(_: PollBoundary, hart: OnHart<0>) {
     // (the line is disabled until a start).
     unsafe {
         place.enter(
-            |start| H::make(start, hart),
+            |start| H::make(start, OwnLevel::new(hart)),
             |future| future.poll(&mut context),
         );
     }
@@ -292,6 +301,12 @@ fn level_waker<W: Wakes>(data: *const ()) -> Waker {
 /// The level kind of the one vtable's wake: pend the line whose pend slot
 /// `data` is, on its hart. A wake on another hart takes the crossed-wake
 /// fault, as an executor's waker does.
+///
+/// It reads the hart at run time (`Wakes::level_hart`) because a waker
+/// carries only its word: a `Waker` is `Send`, so it holds no proof. It
+/// lives with the futures inside a level task that await through a waker:
+/// in the pair, the PHY interpreter's self-wakes
+/// (`radio/phy/src/executor/step.rs`, `executor/rx.rs`).
 pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
     // SAFETY: `data` is even, so it is no task's word: only `level_waker`
     // makes a waker of this kind, from `LevelPlace::wake_data` of a bound
@@ -309,6 +324,12 @@ pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
 /// whose type names the raisers; it stores no waker, so a task's
 /// registration does nothing. A notify on another hart than 0 takes the
 /// crossed-wake fault.
+///
+/// It reads the hart at run time (`Wakes::level_hart`) because it is a
+/// queue end's notify (`QueueNotify::notify(&self)`), made before the level
+/// task and carried to it in its start, so it holds no proof. It lives with
+/// the owner's hand-over to the radio level's task in the pair
+/// (`oer_portable_memory::Exchange`, the probes' `RadioNotify`).
 pub struct LevelNotify<B, T, R, X, L> {
     pend: oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>,
     _binding: PhantomData<fn() -> B>,
@@ -373,12 +394,31 @@ where
         }
     }
 
-    /// Pend the lower task's line, from the raising level task's task.
+    /// Pend the lower task's line, from the raising level task's task, on
+    /// the hart its own level proves.
     pub fn raise(&self) {
-        match B::level_hart() {
-            Ok(hart) => self.pend.from_level(&hart),
-            Err(current) => B::refuse_crossed_level_wake(current),
-        }
+        self.pend.from_level(self.own.hart());
+    }
+
+    /// The pend the raise was built with: what a start carries across.
+    pub fn into_pend(self) -> oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0> {
+        self.pend
+    }
+}
+
+/// A raise given back as the pend it was built with, at the end of the
+/// task that held it: what its start carries across again.
+impl<B, T, R, X, L> From<LevelRaise<B, T, R, X, L>>
+    for oer_chips_family_platform_interrupt_table::Pend<T, R, X, L, 0>
+where
+    B: Wakes,
+    T: oer_chips_family_platform_interrupt_table::Entry,
+    R: oer_chips_family_platform_interrupt_table::Entry,
+    X: oer_chips_family_platform_interrupt_table::Entry,
+    L: oer_chips_family_platform_interrupt_table::PendLine<0>,
+{
+    fn from(raise: LevelRaise<B, T, R, X, L>) -> Self {
+        raise.into_pend()
     }
 }
 
@@ -535,8 +575,8 @@ macro_rules! level_task {
                 > = $crate::level::LevelPlace::new();
                 &PLACE
             }
-            fn make(start: $start, hart: $crate::__level::OnHart<0>) -> $future {
-                $make(start, hart)
+            fn make(start: $start, own: $crate::level::OwnLevel) -> $future {
+                $make(start, own)
             }
         }
 
