@@ -16,7 +16,7 @@ use core::{
     sync::atomic::{AtomicPtr, AtomicU8, Ordering},
 };
 
-use crate::zeroed::{Zeroable, zeroed};
+use oer_portable_memory::zeroed::{Zeroable, zeroed};
 
 /// No value; the zero state.
 const EMPTY: u8 = 0;
@@ -34,7 +34,7 @@ const BUSY: u8 = 3;
 ///
 /// ```compile_fail,E0277
 /// extern crate std;
-/// use oer_portable_memory::HandlerCell;
+/// use oer_chips_family_platform_interrupt_table::HandlerCell;
 /// // `Rc` cannot leave the context that made it.
 /// static CELL: HandlerCell<std::rc::Rc<()>> = HandlerCell::new();
 /// ```

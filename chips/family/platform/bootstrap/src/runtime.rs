@@ -13,7 +13,7 @@ use oer_chips_family_platform_layout::{
 };
 #[cfg(target_arch = "riscv32")]
 use oer_chips_family_platform_port::EarlyText;
-use oer_portable_memory::{read_volatile, write_volatile};
+use oer_portable_mmio::{read_volatile, write_volatile};
 
 /// The bootstrap's panic handler: it prints `OER_BOOT bootstrap=PANIC`
 /// through the early writer `$console`

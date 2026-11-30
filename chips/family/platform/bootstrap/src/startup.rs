@@ -271,7 +271,7 @@ impl flash::XipWindow for Reference<'_> {
     fn word(&self, index: usize) -> Result<u32, flash::FlashFailure> {
         self.0
             .get(index)
-            .map(oer_portable_memory::read_volatile)
+            .map(oer_portable_mmio::read_volatile)
             .ok_or(flash::FlashFailure::XipOutside {
                 index,
                 words: self.0.len(),

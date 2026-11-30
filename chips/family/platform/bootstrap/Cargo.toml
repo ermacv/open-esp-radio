@@ -11,7 +11,7 @@ description = "The Espressif family cold-start runner, staged entry, PSRAM reloc
 oer-portable-clock = { path = "../../../../portable/clock" }
 oer-portable-time = { path = "../../../../portable/time" }
 bytemuck = { version = "1.25.2", default-features = false }
-oer-portable-memory = { path = "../../../../portable/memory" }
+oer-portable-mmio = { path = "../../../../portable/mmio" }
 oer-chips-family-boot = { path = "../../boot" }
 oer-chips-family-drivers-system-timer = { path = "../../drivers/system-timer" }
 oer-portable-riscv = { path = "../../../../portable/riscv" }

@@ -1,5 +1,4 @@
-//! A `&'static T` published once and read lock-free, and a function bound
-//! at link time.
+//! A `&'static T` published once and read lock-free.
 #![allow(
     unsafe_code,
     reason = "an atomic pointer is the lock-free form of a static reference"
@@ -62,16 +61,5 @@ mod tests {
         assert!(slot.get().is_none());
         slot.set(&VALUE);
         assert!(core::ptr::eq(slot.get().unwrap(), &VALUE));
-    }
-
-    crate::link_fn! { declare crate::TraceClockSlot => fn __oer_trace_now_micros() -> u64; }
-    fn eight() -> u64 {
-        8
-    }
-    crate::link_fn! { define crate::TraceClockSlot => fn __oer_trace_now_micros() -> u64 = eight; }
-
-    #[test]
-    fn a_linked_function_calls_its_typed_definition() {
-        assert_eq!(__oer_trace_now_micros(), 8);
     }
 }

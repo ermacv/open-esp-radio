@@ -8,8 +8,11 @@
 
 use core::task::RawWakerVTable;
 
+use oer_chips_family_platform_interrupt_table::HandlerCell;
 use oer_chips_family_platform_port::{ExecutorPlatform, Platform};
-use oer_portable_memory::{HandlerCell, OnceValue, StaticRef};
+use oer_portable_memory::OnceValue;
+
+use crate::static_ref::StaticRef;
 use static_cell::StaticCell;
 
 use crate::chip::{Line, SOFTWARE_INTERRUPT_COUNT};

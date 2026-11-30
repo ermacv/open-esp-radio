@@ -77,7 +77,11 @@
 #![expect(clippy::arithmetic_side_effects, reason = "a level's task")]
 
 mod binding;
+mod handler_cell;
+pub use handler_cell::{HandlerCell, Installed};
+mod link;
 pub use binding::{BindFault, BindFaultCode, BindFaultKind, Quarantined};
+pub use link::{LinkSlot, NamePart, SlotKind, SlotName, TraceClockSlot};
 mod here;
 pub use here::Here;
 mod pend;
@@ -716,7 +720,7 @@ macro_rules! interrupt_table {
                 type Part = $part;
                 type Table = InterruptTable;
                 const PROOF: $crate::__private::EntryProof<Self> = {
-                    static CELL: $crate::__private::HandlerCell<$part> = $crate::__private::HandlerCell::new();
+                    static CELL: $crate::HandlerCell<$part> = $crate::HandlerCell::new();
                     #[allow(clippy::disallowed_methods, reason = "the table owns its handler and cell mapping")]
                     let proof = $crate::__private::EntryProof::new(Self::__handler, &CELL);
                     proof
@@ -831,7 +835,7 @@ macro_rules! interrupt_table {
             }
         }
 
-        $crate::__private::link_fn! {
+        $crate::link_fn! {
             table $crate::__private::TableSlot<$crate::Binding> =>
             /// The image's interrupt table. `#[used]` keeps the exported slice
             /// in the image: reads of an immutable static are folded into their
@@ -840,7 +844,7 @@ macro_rules! interrupt_table {
             pub static INTERRUPT_TABLE: &[$crate::Binding] = &__OER_BINDINGS;
         }
 
-        $crate::__private::link_fn! {
+        $crate::link_fn! {
             task_table $crate::__private::TableSlot<$crate::TaskBinding> =>
             /// The image's level tasks, for the tools as the interrupt table
             /// is; empty in an image without one.
@@ -896,7 +900,7 @@ macro_rules! interrupt_sources {
 #[macro_export]
 macro_rules! __interrupt_handler {
     ([$(#[$attribute:meta])*], $token:ident, Task, $handler:path, [], $hart:literal, $line:literal) => {
-        $crate::__private::link_fn! {
+        $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
             extern "C" fn __handler() {
@@ -905,7 +909,7 @@ macro_rules! __interrupt_handler {
         }
     };
     ([$(#[$attribute:meta])*], $token:ident, Executor, $handler:path, [], $hart:literal, $line:literal) => {
-        $crate::__private::link_fn! {
+        $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
             extern "C" fn __handler() {
@@ -917,7 +921,7 @@ macro_rules! __interrupt_handler {
         }
     };
     ([$(#[$attribute:meta])*], $token:ident, $class:ident, $handler:path, [here], $hart:literal, $line:literal) => {
-        $crate::__private::link_fn! {
+        $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
             extern "C" fn __handler() {
@@ -928,7 +932,7 @@ macro_rules! __interrupt_handler {
         }
     };
     ([$(#[$attribute:meta])*], $token:ident, $class:ident, $handler:path, [], $hart:literal, $line:literal) => {
-        $crate::__private::link_fn! {
+        $crate::link_fn! {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
             extern "C" fn __handler() {
@@ -966,7 +970,7 @@ macro_rules! __exemption {
     ($hart:literal, $line:literal) => {};
     ($hart:literal, $line:literal, $reason:literal) => {
         const REASON: &str = $reason;
-        $crate::__private::link_fn! {
+        $crate::link_fn! {
             exemption $crate::__private::ExemptionSlot<$hart, $line, { REASON.len() }>, hart $hart, line $line =>
             #[used]
             static EXEMPTION: [u8; REASON.len()] = $crate::__private::bytes(REASON);
@@ -1000,9 +1004,8 @@ macro_rules! __class {
 
 #[doc(hidden)]
 pub mod __private {
-    use crate::{Binding, Class, Lines};
+    use crate::{Binding, Class, HandlerCell, Lines};
 
-    pub use oer_portable_memory::{HandlerCell, link_fn};
     pub use oer_portable_riscv::{OnHart, clic};
     pub use static_cell::StaticCell;
 
@@ -1085,11 +1088,10 @@ pub mod __private {
     // SAFETY: each of the two sealed elements names its own symbol, and
     // that symbol holds an immutable slice of that element, whose repr(C)
     // layout is checked above; the export checks this exact type.
-    unsafe impl<B: TableElement> oer_portable_memory::LinkSlot for TableSlot<B> {
+    unsafe impl<B: TableElement> crate::LinkSlot for TableSlot<B> {
         type Value = &'static [B];
-        const NAME: oer_portable_memory::SlotName =
-            oer_portable_memory::SlotName(&[oer_portable_memory::NamePart::Text(B::SYMBOL)]);
-        const KIND: oer_portable_memory::SlotKind = oer_portable_memory::SlotKind::Static;
+        const NAME: crate::SlotName = crate::SlotName(&[crate::NamePart::Text(B::SYMBOL)]);
+        const KIND: crate::SlotKind = crate::SlotKind::Static;
     }
     pub enum InterruptHandlerSlot<const H: u8, const L: u8> {}
     #[allow(
@@ -1098,15 +1100,15 @@ pub mod __private {
     )]
     // SAFETY: each hart/line names one safe C fn() vector handler. The table
     // macro emits it once, and the export checks both indices and signature.
-    unsafe impl<const H: u8, const L: u8> oer_portable_memory::LinkSlot for InterruptHandlerSlot<H, L> {
+    unsafe impl<const H: u8, const L: u8> crate::LinkSlot for InterruptHandlerSlot<H, L> {
         type Value = extern "C" fn();
-        const NAME: oer_portable_memory::SlotName = oer_portable_memory::SlotName(&[
-            oer_portable_memory::NamePart::Text("__oer_interrupt_h"),
-            oer_portable_memory::NamePart::Decimal(H),
-            oer_portable_memory::NamePart::Text("_l"),
-            oer_portable_memory::NamePart::Decimal(L),
+        const NAME: crate::SlotName = crate::SlotName(&[
+            crate::NamePart::Text("__oer_interrupt_h"),
+            crate::NamePart::Decimal(H),
+            crate::NamePart::Text("_l"),
+            crate::NamePart::Decimal(L),
         ]);
-        const KIND: oer_portable_memory::SlotKind = oer_portable_memory::SlotKind::Function;
+        const KIND: crate::SlotKind = crate::SlotKind::Function;
     }
     pub enum ExemptionSlot<const H: u8, const L: u8, const N: usize> {}
     #[allow(
@@ -1115,17 +1117,15 @@ pub mod __private {
     )]
     // SAFETY: each reason symbol is immutable bytes for its hart/line, of
     // exactly N bytes. Its export checks the complete name and array type.
-    unsafe impl<const H: u8, const L: u8, const N: usize> oer_portable_memory::LinkSlot
-        for ExemptionSlot<H, L, N>
-    {
+    unsafe impl<const H: u8, const L: u8, const N: usize> crate::LinkSlot for ExemptionSlot<H, L, N> {
         type Value = [u8; N];
-        const NAME: oer_portable_memory::SlotName = oer_portable_memory::SlotName(&[
-            oer_portable_memory::NamePart::Text("__OER_INTERRUPT_EXEMPT___oer_interrupt_h"),
-            oer_portable_memory::NamePart::Decimal(H),
-            oer_portable_memory::NamePart::Text("_l"),
-            oer_portable_memory::NamePart::Decimal(L),
+        const NAME: crate::SlotName = crate::SlotName(&[
+            crate::NamePart::Text("__OER_INTERRUPT_EXEMPT___oer_interrupt_h"),
+            crate::NamePart::Decimal(H),
+            crate::NamePart::Text("_l"),
+            crate::NamePart::Decimal(L),
         ]);
-        const KIND: oer_portable_memory::SlotKind = oer_portable_memory::SlotKind::Static;
+        const KIND: crate::SlotKind = crate::SlotKind::Static;
     }
 
     /// One entry as the table's rules and its image layout see it.
@@ -1884,4 +1884,8 @@ macro_rules! __fake_table {
 extern crate std;
 
 #[cfg(test)]
+#[allow(
+    unsafe_code,
+    reason = "the table's own link macros expand in its tests: their exported symbols"
+)]
 mod tests;

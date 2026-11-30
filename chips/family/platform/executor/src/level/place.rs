@@ -35,7 +35,7 @@ use core::mem::MaybeUninit;
 use core::pin::Pin;
 use core::task::Poll;
 
-use crate::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
+use oer_portable_memory::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
 
 /// What a level task's place holds now. A start lies in the stage; the
 /// future of a running task lies beside it, in the place's own storage,

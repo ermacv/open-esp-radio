@@ -2,7 +2,7 @@
 //! its line's entry, started and retired by its owner on a level below it on
 //! the same hart.
 //!
-//! - **The place** ([`LevelPlace`], `portable/memory`'s) holds the task's
+//! - **The place** ([`LevelPlace`], `level/place.rs`) holds the task's
 //!   stage, its future's storage, the line's pend for the level waker and
 //!   the one-slot hand-over of the end, which carries the output. Its
 //!   operations, each with who may call it, are its home's; this module
@@ -54,16 +54,17 @@ use oer_chips_family_platform_interrupt_table::{
     Here, Router, TaskController, TaskEntry, TaskLineControl, TaskLinePend,
 };
 use oer_portable_clock::{Clock, Timer};
-use oer_portable_memory::{LevelEnded, LevelIdle, LevelOwner};
+mod place;
 use oer_portable_riscv::OnHart;
 use oer_portable_time::{Duration, Instant};
+use place::{LevelEnded, LevelIdle, LevelOwner};
 
 use crate::task::{PollBoundary, Wakes};
 
 mod next_entry;
 pub use next_entry::NextEntry;
 
-pub use oer_portable_memory::LevelPlace;
+pub use place::LevelPlace;
 
 /// The place of level task `H`.
 pub type PlaceOf<H> = LevelPlace<
@@ -290,7 +291,7 @@ pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
     // makes a waker of this kind, from `LevelPlace::wake_data` of a bound
     // place whose pend is binding `W`'s (the place's entry makes the waker
     // only after its bind, from `LevelHost::Binding = W`).
-    let pend = unsafe { oer_portable_memory::level_pend_at::<W::LevelPend>(data) };
+    let pend = unsafe { place::level_pend_at::<W::LevelPend>(data) };
     match W::level_hart() {
         Ok(hart) => pend.pend(&hart),
         Err(current) => W::refuse_crossed_level_wake(current),

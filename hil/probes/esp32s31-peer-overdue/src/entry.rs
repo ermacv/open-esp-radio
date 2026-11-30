@@ -178,7 +178,7 @@ fn armed() -> bool {
     PROBE
         .try_lock()
         .is_some_and(|words| {
-            let [state, ..] = oer_portable_memory::read_volatile(&*words);
+            let [state, ..] = oer_portable_mmio::read_volatile(&*words);
             state == ARMED
         })
 }

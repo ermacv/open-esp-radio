@@ -25,10 +25,6 @@ The hand-over between two contexts that preempt each other.
 | `Latch<S>` | a set of facts (`LatchSet`), ORed in by one raiser, taken whole by one reader | never full: a raise after a take is the next take's |
 | `Question<W>` | one question, and its answer of `W` words | the permit to ask (`Ask`) is taken by the question and comes back only with the answer's take, so a second question before the answer cannot be written |
 
-`LocalSpscSender` and `LocalSpscReceiver` are short loans of a queue's
-ends within one execution context; their copies publish whole owners and
-have no reservation.
-
 ## `unsafe`
 
 The queue is this crate's one `unsafe` home: its slots are `UnsafeCell`s
