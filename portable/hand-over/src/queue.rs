@@ -157,10 +157,14 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
     }
 
     const fn cursor_distance(consumer: usize, producer: usize) -> usize {
+        // Both cursors are below `2 * DEPTH`, which fits `usize`
+        // (`check_capacity`): no operation here wraps.
         if producer >= consumer {
-            producer - consumer
+            producer.wrapping_sub(consumer)
         } else {
-            DEPTH * 2 - (consumer - producer)
+            DEPTH
+                .wrapping_mul(2)
+                .wrapping_sub(consumer.wrapping_sub(producer))
         }
     }
 
@@ -170,14 +174,18 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
         reason = "internal invariant: a cursor reduced modulo DEPTH is below DEPTH"
     )]
     fn slot(&self, cursor: usize) -> &UnsafeCell<MaybeUninit<T>> {
-        &self.values[cursor % DEPTH]
+        // `DEPTH` is not zero (`check_capacity`).
+        &self.values[cursor.wrapping_rem(DEPTH)]
     }
 
     const fn advance(cursor: usize) -> usize {
-        if cursor + 1 == DEPTH * 2 {
+        // A cursor is below `2 * DEPTH`, which fits `usize`
+        // (`check_capacity`): neither operation wraps.
+        let next = cursor.wrapping_add(1);
+        if next == DEPTH.wrapping_mul(2) {
             0
         } else {
-            cursor + 1
+            next
         }
     }
 

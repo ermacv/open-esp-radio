@@ -17,6 +17,9 @@ const EXCEPTIONS: &[(&str, usize)] = &[
     ("chips/family/platform/executor/src/task.rs", 1),
     // The waker cell's home: sharing it is the crate's whole purpose.
     ("portable/waker/src/lib.rs", 1),
+    // The hand-over's queue, moved from oer-portable-memory with its one
+    // implementation: its slots are shared by its two ends.
+    ("portable/hand-over/src/queue.rs", 1),
 ];
 
 fn sync_or_send_trait<'a>(tokens: impl Iterator<Item = &'a TokenTree>) -> bool {
