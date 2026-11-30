@@ -34,5 +34,5 @@ pub use question::{AnswerPermit, Answerer, Ask, Asked, Asker, Question};
 pub use queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
     AffineSpscTryReceiveError, AffineSpscTrySendError, CachedSpscCursor, CompactSpscCursor,
-    LocalSpscReceiver, LocalSpscSender, SpscCursor,
+    SpscCursor,
 };

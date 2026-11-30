@@ -1570,7 +1570,7 @@ dependencies = [
  "oer-chips-family-platform-layout",
  "oer-chips-family-platform-port",
  "oer-portable-clock",
- "oer-portable-memory",
+ "oer-portable-mmio",
  "oer-portable-riscv",
  "oer-portable-time",
 ]
@@ -1603,6 +1603,7 @@ dependencies = [
 name = "oer-chips-family-platform-interrupt-table"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-chips-family-platform-interrupt-table",
  "oer-portable-memory",
  "oer-portable-mmio",
@@ -1641,6 +1642,7 @@ dependencies = [
  "oer-portable-clock",
  "oer-portable-diagnostics",
  "oer-portable-memory",
+ "oer-portable-mmio",
  "oer-portable-riscv",
  "oer-portable-time",
  "oer-portable-time-virtual",
@@ -1833,6 +1835,7 @@ dependencies = [
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
  "oer-portable-memory",
+ "oer-portable-mmio",
  "oer-portable-time",
 ]
 
@@ -2048,9 +2051,6 @@ version = "0.1.0"
 [[package]]
 name = "oer-portable-hand-over"
 version = "0.1.0"
-dependencies = [
- "oer-tools-test-ui-cases",
-]
 
 [[package]]
 name = "oer-portable-hot"

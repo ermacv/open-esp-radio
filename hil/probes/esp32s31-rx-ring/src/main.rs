@@ -21,6 +21,9 @@
 #![cfg_attr(target_arch = "riscv32", no_main)]
 #![cfg_attr(target_arch = "riscv32", no_std)]
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
+// A report, never a gate: every future above `future-size-threshold` is a
+// warning (`clippy::large_futures`).
+#![warn(clippy::large_futures)]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![expect(
     clippy::arithmetic_side_effects,

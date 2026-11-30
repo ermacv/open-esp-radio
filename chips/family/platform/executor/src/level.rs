@@ -2,7 +2,7 @@
 //! its line's entry, started and retired by its owner on a level below it on
 //! the same hart.
 //!
-//! - **The place** ([`LevelPlace`], `portable/memory`'s) holds the task's
+//! - **The place** ([`LevelPlace`], `level/place.rs`) holds the task's
 //!   stage, its future's storage, the line's pend for the level waker and
 //!   the one-slot hand-over of the end, which carries the output. Its
 //!   operations, each with who may call it, are its home's; this module
@@ -54,16 +54,17 @@ use oer_chips_family_platform_interrupt_table::{
     Here, Router, TaskController, TaskEntry, TaskLineControl, TaskLinePend,
 };
 use oer_portable_clock::{Clock, Timer};
-use oer_portable_memory::{LevelEnded, LevelIdle, LevelOwner};
+mod place;
 use oer_portable_riscv::OnHart;
 use oer_portable_time::{Duration, Instant};
+use place::{LevelEnded, LevelIdle, LevelOwner};
 
 use crate::task::{PollBoundary, Wakes};
 
 mod next_entry;
 pub use next_entry::NextEntry;
 
-pub use oer_portable_memory::LevelPlace;
+pub use place::LevelPlace;
 
 /// The place of level task `H`.
 pub type PlaceOf<H> = LevelPlace<
@@ -114,8 +115,9 @@ pub trait LevelHost: Sized + 'static {
     type Output: Send + 'static;
     /// The task's place.
     fn place() -> &'static PlaceOf<Self>;
-    /// The task's future from its start.
-    fn make(start: Self::Start) -> Self::Future;
+    /// The task's future from its start and the proof of its hart, which
+    /// the entry hands down when it makes the future: the future keeps it.
+    fn make(start: Self::Start, hart: OnHart<0>) -> Self::Future;
 }
 
 /// The line of level task `H`: the place's owner side, the line's control
@@ -229,8 +231,9 @@ impl<H: LevelHost, K: TaskLineControl<0>> oer_chips_family_platform_port::LevelT
 
 /// A level task's own level, as its future holds it: the wait for its
 /// own next entry. The value a task's raise of the task below is built
-/// with, and the one that will carry the proof of the task's hart once its
-/// entry hands it down.
+/// with. It carries no proof of the task's hart: it rides in a start, which
+/// crosses to the task (`LevelHost::Start: Send`), and the proof is not
+/// `Send`.
 pub struct OwnLevel {
     _made: (),
 }
@@ -251,8 +254,9 @@ impl oer_chips_family_platform_port::LevelWait for OwnLevel {
 /// One entry of level task `H`'s line: the place's entry operation with
 /// the level waker, under the poll boundary. An entry that finds the place
 /// empty or ended (a stale wake, a late alarm) does nothing.
-pub fn enter<H: LevelHost>(_here: Here<'_, H::Entry>) {
-    level_entry::<H>(PollBoundary);
+pub fn enter<H: LevelHost>(here: Here<'_, H::Entry>) {
+    // The entry's own hart, checked at build against its table row.
+    level_entry::<H>(PollBoundary, here.on_hart::<0>());
 }
 
 /// The boundary between a level's entry and its task: the place's entry
@@ -261,7 +265,7 @@ pub fn enter<H: LevelHost>(_here: Here<'_, H::Entry>) {
 /// [`PollBoundary`] parameter marks for the image checks: the task's code
 /// lies beyond it.
 #[inline(never)]
-fn level_entry<H: LevelHost>(_: PollBoundary) {
+fn level_entry<H: LevelHost>(_: PollBoundary, hart: OnHart<0>) {
     let place = H::place();
     let waker = level_waker::<H::Binding>(place.wake_data());
     let mut context = Context::from_waker(&waker);
@@ -269,7 +273,10 @@ fn level_entry<H: LevelHost>(_: PollBoundary) {
     // the vector of `H::Entry`'s line makes, which runs only after the bind
     // (the line is disabled until a start).
     unsafe {
-        place.enter(H::make, |future| future.poll(&mut context));
+        place.enter(
+            |start| H::make(start, hart),
+            |future| future.poll(&mut context),
+        );
     }
 }
 
@@ -290,7 +297,7 @@ pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
     // makes a waker of this kind, from `LevelPlace::wake_data` of a bound
     // place whose pend is binding `W`'s (the place's entry makes the waker
     // only after its bind, from `LevelHost::Binding = W`).
-    let pend = unsafe { oer_portable_memory::level_pend_at::<W::LevelPend>(data) };
+    let pend = unsafe { place::level_pend_at::<W::LevelPend>(data) };
     match W::level_hart() {
         Ok(hart) => pend.pend(&hart),
         Err(current) => W::refuse_crossed_level_wake(current),
@@ -528,8 +535,8 @@ macro_rules! level_task {
                 > = $crate::level::LevelPlace::new();
                 &PLACE
             }
-            fn make(start: $start) -> $future {
-                $make(start)
+            fn make(start: $start, hart: $crate::__level::OnHart<0>) -> $future {
+                $make(start, hart)
             }
         }
 

@@ -25,7 +25,7 @@ oer-chips-family-drivers-system-timer = { path = "../../drivers/system-timer" }
 static_cell = "2.1.1"
 oer-portable-cooperate = { path = "../../../../portable/cooperate" }
 oer-portable-time = { path = "../../../../portable/time" }
-bytemuck = { version = "1.25.2", default-features = false }
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
 oer-portable-memory = { path = "../../../../portable/memory" }
 oer-chips-family-platform-port = { path = "../port" }
 embassy-time-driver = { version = "0.2", features = ["tick-hz-1_000_000"], optional = true }

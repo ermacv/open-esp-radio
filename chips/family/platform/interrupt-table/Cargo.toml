@@ -12,6 +12,7 @@ oer-portable-riscv = { path = "../../../../portable/riscv" }
 oer-portable-memory = { path = "../../../../portable/memory" }
 oer-portable-mmio = { path = "../../../../portable/mmio" }
 static_cell = "2.1.1"
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
 
 [target.'cfg(not(target_os = "none"))'.dev-dependencies]
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }

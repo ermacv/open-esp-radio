@@ -145,8 +145,8 @@ The table is `INTERRUPT_TABLE`, a slice of `#[repr(C)]` `Binding`s exported
 as `__OER_INTERRUPT_TABLE` for the tools that read the image: source `u16` at
 0, line at 2, level at 3, class at 4, hart at 5 (`u8` each), the handler's
 word at 8, 12 bytes on the chip.
-The table, handler and exemption symbols are exported through
-`oer-portable-memory::link_fn!`, which owns the export attributes. This crate's unsafe
+The table, handler and exemption symbols are exported through this
+crate's `link_fn!`, which owns the export attributes. This crate's unsafe
 `LinkSlot` declarations reserve the table slice, vector function and exemption
 byte-array types and names. Safe exports must match the declared slot's
 name, kind and complete type, including function ABI. Each handler is a
@@ -282,3 +282,19 @@ pending-word reference. Its `raise` coalesces facts without servicing payload or
 a waker; the owner services them explicitly. Raising through the local
 `Host` owner retains immediate local service; `Deferred` waits for a take
 or service. No transferable handle exposes the owner or context proof.
+
+## The handler cell
+
+`HandlerCell` is the place an interrupt handler's part lives in: the
+context that installs it hands one `&'static mut T` to the handler, which
+borrows it one call at a time (`docs/unsafe.md`). The table's own vectors
+hold every bound entry's part in one. Two readers outside the table hold
+their own cell beside a handler they drive:
+
+- the executor's binding (`chips/family/platform/executor`, `binding.rs`):
+  the comparator bank (`ComparatorWriter`), which the timer interrupt's
+  handler writes through;
+- the S31 runtime's program-counter sampler
+  (`chips/esp32s31/platform/runtime`, `sampler.rs`): the sampler's state,
+  which its TIMG1 handler advances.
+

@@ -15,6 +15,7 @@ oer-portable-diagnostics = { path = "../../../../portable/diagnostics" }
 oer-chips-family-boot = { path = "../../boot" }
 oer-chips-family-platform-layout.workspace = true
 oer-portable-memory = { path = "../../../../portable/memory" }
+oer-portable-mmio = { path = "../../../../portable/mmio" }
 oer-portable-riscv = { path = "../../../../portable/riscv" }
 oer-portable-time = { path = "../../../../portable/time" }
 oer-chips-family-platform-interrupt-table = { path = "../interrupt-table" }

@@ -43,7 +43,7 @@ unsafe extern "C" {
 /// payloads differ in it but by chance.
 pub fn payload_crc32() -> u32 {
     // The packer writes the word after the link: never the linked zero.
-    oer_portable_memory::read_volatile(&__runtime_payload_crc32)
+    oer_portable_mmio::read_volatile(&__runtime_payload_crc32)
 }
 
 /// The linked image's sections and stacks, as address ranges.

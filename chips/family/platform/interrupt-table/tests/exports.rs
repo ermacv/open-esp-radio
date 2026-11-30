@@ -149,7 +149,7 @@ oer_chips_family_platform_interrupt_table::interrupt_table! {
         "{diagnostics}"
     );
 
-    fs::write(&case, format!("{source}\npub fn proof() {{ static CELL: oer_portable_memory::HandlerCell<TimerIrq> = oer_portable_memory::HandlerCell::new(); let _ = oer_chips_family_platform_interrupt_table::__private::EntryProof::<TimerToken>::new(TimerToken::PROOF.handler(), &CELL); }}\nuse oer_chips_family_platform_interrupt_table::Entry;" )).unwrap();
+    fs::write(&case, format!("{source}\npub fn proof() {{ static CELL: oer_chips_family_platform_interrupt_table::HandlerCell<TimerIrq> = oer_chips_family_platform_interrupt_table::HandlerCell::new(); let _ = oer_chips_family_platform_interrupt_table::__private::EntryProof::<TimerToken>::new(TimerToken::PROOF.handler(), &CELL); }}\nuse oer_chips_family_platform_interrupt_table::Entry;" )).unwrap();
     let reject = run("direct-proof", &["clippy"]);
     assert_eq!(reject.status.code(), Some(101));
     assert!(
@@ -175,27 +175,27 @@ oer_chips_family_platform_interrupt_table::interrupt_table! {
     for (name, body, expected) in [
         (
             "wrong-signature",
-            "fn wrong() -> u8 { 0 } oer_portable_memory::link_fn! { define oer_portable_memory::TraceClockSlot => fn __oer_trace_now_micros() -> u8 = wrong; }",
+            "fn wrong() -> u8 { 0 } oer_chips_family_platform_interrupt_table::link_fn! { define oer_chips_family_platform_interrupt_table::__FakeClockSlot => fn __oer_test_clock() -> u8 = wrong; }",
             "mismatched types",
         ),
         (
             "wrong-kind",
-            r#"fn clock() -> u64 { 0 } oer_portable_memory::link_fn! { @static oer_portable_memory::TraceClockSlot, "__oer_trace_now_micros" => static BAD: fn() -> u64 = clock; }"#,
+            r#"fn clock() -> u64 { 0 } oer_chips_family_platform_interrupt_table::link_fn! { @static oer_chips_family_platform_interrupt_table::__FakeClockSlot, "__oer_test_clock" => static BAD: fn() -> u64 = clock; }"#,
             "a function slot cannot define a static",
         ),
         (
             "wrong-name",
-            "fn clock() -> u64 { 0 } oer_portable_memory::link_fn! { define oer_portable_memory::TraceClockSlot => fn memcpy() -> u64 = clock; }",
+            "fn clock() -> u64 { 0 } oer_chips_family_platform_interrupt_table::link_fn! { define oer_chips_family_platform_interrupt_table::__FakeClockSlot => fn memcpy() -> u64 = clock; }",
             "definition names another slot",
         ),
         (
             "wrong-abi",
-            r#"oer_portable_memory::link_fn! { @function oer_portable_memory::TraceClockSlot, "__oer_trace_now_micros" => extern "C" fn bad() -> u64 { 0 } }"#,
+            r#"oer_chips_family_platform_interrupt_table::link_fn! { @function oer_chips_family_platform_interrupt_table::__FakeClockSlot, "__oer_test_clock" => extern "C" fn bad() -> u64 { 0 } }"#,
             "mismatched types",
         ),
         (
             "free-name",
-            r#"oer_portable_memory::link_fn! { export "memcpy" => static BAD: u8 = 0; }"#,
+            r#"oer_chips_family_platform_interrupt_table::link_fn! { export "memcpy" => static BAD: u8 = 0; }"#,
             "no rules expected",
         ),
         (

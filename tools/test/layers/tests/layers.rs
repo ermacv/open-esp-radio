@@ -9397,10 +9397,22 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "task slots hold their futures in static storage polled in place, and the executor's one waker vtable",
     ),
     (
-        "portable/memory/src/level_place.rs",
+        "chips/family/platform/executor/src/level/place.rs",
         "unsafe_code",
         1,
         "a level task's place is a static that its line's entry and its owner enter at disjoint times",
+    ),
+    (
+        "chips/family/platform/executor/src/static_ref.rs",
+        "unsafe_code",
+        1,
+        "an atomic pointer is the lock-free form of a static reference",
+    ),
+    (
+        "chips/family/platform/runtime/src/hart.rs",
+        "unsafe_code",
+        1,
+        "the hand-off's identity of the hart is the promise `assume` asks",
     ),
     (
         "chips/family/platform/executor/src/level.rs",
@@ -9883,7 +9895,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "an unavailable context admits no cell access / checked execution entry proves cell access / execution owners establish memory exclusion / non-shareable cells stay on their creating thread",
     ),
     (
-        "portable/memory/src/handler_cell.rs",
+        "chips/family/platform/interrupt-table/src/handler_cell.rs",
         "unsafe_code",
         3,
         "the cell carries a reference to its value / the cell lends its value to one call at a time / the winning exchange lends the only reference",
@@ -9913,7 +9925,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_TRANSMIT,
     ),
     (
-        "portable/memory/src/link.rs",
+        "chips/family/platform/interrupt-table/src/link.rs",
         "unsafe_code",
         1,
         "slot owners attest symbol names, kinds and exact ABI types",
@@ -9967,19 +9979,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "reading retained memory as a value needs the any-bits promise",
     ),
     (
-        "portable/memory/src/static_place.rs",
-        "unsafe_code",
-        1,
-        "static backing is claimed permanently before its type is lent",
-    ),
-    (
-        "portable/memory/src/static_ref.rs",
-        "unsafe_code",
-        1,
-        "an atomic pointer is the lock-free form of a static reference",
-    ),
-    (
-        "portable/memory/src/volatile.rs",
+        "portable/mmio/src/volatile.rs",
         "unsafe_code",
         2,
         "a volatile load of a shared borrow / a volatile store through an exclusive borrow",

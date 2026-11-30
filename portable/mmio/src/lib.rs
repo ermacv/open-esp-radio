@@ -305,6 +305,9 @@ pub trait Registers {
 pub trait Sharing: sealed::Sharing {}
 
 /// Sharing policies of generated register-word lists.
+mod volatile;
+pub use volatile::{read_volatile, write_volatile};
+
 pub mod sharing {
     use core::{cell::Cell, marker::PhantomData};
 

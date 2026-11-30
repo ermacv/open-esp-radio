@@ -246,9 +246,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   contracts cover memory safety; operation order and lifecycle are enforced by
   `&mut` ownership and typestate. `unsafe` stays in `portable/mmio` (volatile
   access; generated register code has none), `portable/riscv` (architectural
-  instructions), `portable/memory` (cells, placement, DMA custody, typed symbol
-  exports), `portable/hand-over` (the queue's slots), `portable/waker`, `portable/hot` (the hot-code attribute's
-  section), Espressif interrupt bindings in
+  instructions), `portable/memory` (cells, placement, DMA custody), the executor's level
+  task's place (`chips/family/platform/executor`), the interrupt table's
+  handler place (`chips/family/platform/interrupt-table`),
+  `portable/hand-over` (the queue's slots), `portable/waker`, `portable/hot`
+  (the hot-code attribute's section), Espressif interrupt bindings in
   `chips/family/platform/interrupt-table`, the PAC's one root claim, probe
   images, the placement constructor, the HAL's PSRAM owner (slice creation)
   and the HAL's DMA release proofs (one constructor a kind of observation,
@@ -371,8 +373,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   a vendor image, use Blobray (`cargo blobray`,
   [tools/analysis/blobray-README.md](tools/analysis/blobray-README.md)) first.
 - **Where code goes** ([docs/repository-layout.md](docs/repository-layout.md)):
-  `tools/<domain>/` the developer's machine, `portable/` generic `no_std`
-  support, `protocols/` sans-IO protocols, `chips/` the hardware layers
+  `tools/<domain>/` the developer's machine, `portable/` libraries bound to
+  no chip, no vendor, no radio and no image: values and time, formats and
+  records, the architecture's instructions and volatile access, memory and
+  the hand-over, `protocols/` sans-IO protocols, `chips/` the hardware layers
   (`chips/family` what every chip of the family shares, `chips/<chip>` one
   chip, `chips/<chip>/app` its application entry), `oer/` the application
   entry an image uses, `examples/` examples on it, `hil/` checks on hardware
@@ -414,7 +418,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
 
 | Subject | Contract |
 |---|---|
-| Unsafe homes and their exceptions (trace clock slot, `ContextCell`), lint catalogues, panic budgets and `panic_const_async_fn_resumed` | [docs/unsafe.md](docs/unsafe.md) |
+| Unsafe homes and their exceptions (`ContextCell`), lint catalogues, panic budgets and `panic_const_async_fn_resumed` | [docs/unsafe.md](docs/unsafe.md) |
 | Harts, executors, interrupt enable, signal raisers, the radio interrupt levels' handlers and lines | [Execution](docs/architecture.md#execution), [interrupt-table](chips/family/platform/interrupt-table/README.md), [executor](chips/family/platform/executor/README.md) |
 | Fatal policy, terminal-site classes and reset owners | [Fatal decisions and reset](docs/architecture.md#fatal-decisions-and-reset), [terminal-site registry](tools/test/layers/README.md#terminal-site-registry) |
 | WT/WTC triggers, `read-observed` and `zero-register-writes` words | [register model](tools/registers/model/README.md) |

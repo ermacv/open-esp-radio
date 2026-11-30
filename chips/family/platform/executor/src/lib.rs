@@ -18,6 +18,9 @@
 )]
 #![no_std]
 #![cfg_attr(test, feature(type_alias_impl_trait))]
+// A report, never a gate: every future above `future-size-threshold` is a
+// warning (`clippy::large_futures`).
+#![warn(clippy::large_futures)]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![cfg_attr(
     test,
@@ -106,6 +109,8 @@ mod executor;
 #[cfg(any(feature = "chip", test))]
 mod fault;
 #[cfg(any(feature = "chip", test))]
+mod static_ref;
+#[cfg(any(feature = "chip", test))]
 pub use fault::{Failure, Fault};
 #[cfg(feature = "chip")]
 mod hart_binding;
@@ -138,6 +143,7 @@ pub use level::{
 #[doc(hidden)]
 pub mod __level {
     pub use oer_chips_family_platform_interrupt_table::{Here, TaskHost};
+    pub use oer_portable_riscv::OnHart;
 }
 #[cfg(feature = "chip")]
 mod time_driver;

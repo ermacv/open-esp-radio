@@ -93,13 +93,15 @@ pub unsafe trait LinkSlot {
     const KIND: SlotKind;
 }
 
-/// The trace clock's fixed Rust ABI slot; trace itself stays entirely safe.
-pub enum TraceClockSlot {}
-// SAFETY: the trace clock's sole name denotes a safe Rust `fn() -> u64`.
-// Its declaration and every accepted definition below check this same slot.
-unsafe impl LinkSlot for TraceClockSlot {
+/// The fixtures' slot, for this crate's tests and the tests that expand its
+/// macros: a safe Rust `fn() -> u64` under a name no image defines.
+#[doc(hidden)]
+pub enum __FakeClockSlot {}
+// SAFETY: the fixtures' sole name denotes a safe Rust `fn() -> u64`; every
+// declaration and definition of it checks this same slot.
+unsafe impl LinkSlot for __FakeClockSlot {
     type Value = fn() -> u64;
-    const NAME: SlotName = SlotName(&[NamePart::Text("__oer_trace_now_micros")]);
+    const NAME: SlotName = SlotName(&[NamePart::Text("__oer_test_clock")]);
     const KIND: SlotKind = SlotKind::Function;
 }
 
@@ -187,6 +189,17 @@ macro_rules! link_fn {
 mod tests {
     extern crate std;
     use super::{NamePart, SlotName};
+
+    crate::link_fn! { declare crate::__FakeClockSlot => fn __oer_test_clock() -> u64; }
+    fn eight() -> u64 {
+        8
+    }
+    crate::link_fn! { define crate::__FakeClockSlot => fn __oer_test_clock() -> u64 = eight; }
+
+    #[test]
+    fn a_linked_function_calls_its_typed_definition() {
+        assert_eq!(__oer_test_clock(), 8);
+    }
 
     #[test]
     fn indexed_names_accept_only_the_exact_decimal_components() {

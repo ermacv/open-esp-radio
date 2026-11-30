@@ -2,6 +2,9 @@
 # lints). A crate that cannot yet pass it keeps a local `clippy.toml` that
 # names in its first line the step that removes it; the tools read
 # `tools/clippy.toml`.
+# `clippy::large_futures`, warned in the crates that report their large
+# futures (the executor, the receive port, the pair's two probes).
+future-size-threshold = 1024
 disallowed-methods = [
     # Only the interrupt table's once gate constructs entry tokens. Binding
     # independently checks table membership and refuses claimed storage.

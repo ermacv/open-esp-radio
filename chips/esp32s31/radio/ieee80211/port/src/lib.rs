@@ -1,5 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
+// A report, never a gate: every future above `future-size-threshold` is a
+// warning (`clippy::large_futures`).
+#![warn(clippy::large_futures)]
 #![cfg_attr(
     test,
     allow(

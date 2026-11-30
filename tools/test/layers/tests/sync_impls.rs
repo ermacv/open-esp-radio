@@ -20,6 +20,15 @@ const EXCEPTIONS: &[(&str, usize)] = &[
     // The hand-over's queue, moved from oer-portable-memory with its one
     // implementation: its slots are shared by its two ends.
     ("portable/hand-over/src/queue.rs", 1),
+    // The level task's place, moved from oer-portable-memory to its one
+    // reader: its line's entry and its owner enter it at disjoint times.
+    ("chips/family/platform/executor/src/level/place.rs", 1),
+    // The handler cell, moved from oer-portable-memory to the interrupt
+    // table: the cell hands its value to the handler's context.
+    (
+        "chips/family/platform/interrupt-table/src/handler_cell.rs",
+        2,
+    ),
 ];
 
 fn sync_or_send_trait<'a>(tokens: impl Iterator<Item = &'a TokenTree>) -> bool {

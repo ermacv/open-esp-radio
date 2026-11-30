@@ -10,8 +10,5 @@ readme = "README.md"
 
 [dependencies]
 
-[dev-dependencies]
-oer-tools-test-ui-cases = { path = "../../tools/test/ui-cases" }
-
 [lints]
 workspace = true

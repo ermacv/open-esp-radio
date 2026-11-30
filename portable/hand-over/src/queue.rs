@@ -5,9 +5,6 @@
 //! endpoints in their own wake and telemetry policy without reopening unsafe
 //! slot access.
 
-mod local;
-pub use local::{LocalSpscReceiver, LocalSpscSender};
-
 use core::{
     cell::{Cell, UnsafeCell},
     marker::PhantomData,

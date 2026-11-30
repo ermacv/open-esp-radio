@@ -148,13 +148,15 @@ oer_chips_family_platform_runtime::entry!(
     exception = crate::diagnostic::exception
 );
 fn main(
-    handoff: oer_chips_family_platform_runtime::Handoff<
+    mut handoff: oer_chips_family_platform_runtime::Handoff<
         oer_chips_esp32s31_hal::system::platform::Port,
     >,
 ) -> ! {
     let Some(root) = Root::take() else {
         fail(name!("root"; 32));
     };
+    // The boot hart's proof, from the identity its hand-off minted.
+    let on_hart = handoff.pre_admission().hart().on_hart();
     let (
         (
             reset_cause,
@@ -314,9 +316,6 @@ fn main(
         fail(name!("radio-handover"; 32));
     };
     let (commands, work) = handover.split();
-    let Ok(on_hart) = oer_portable_riscv::OnHart::<0>::check() else {
-        fail(name!("hart"; 32));
-    };
     // The acceptance point: the radio level's task started, its line
     // enabled; its first entry comes once interrupts are enabled.
     radio_line.start(
@@ -637,7 +636,7 @@ type SessionRun = impl core::future::Future<Output = RadioStart>;
 /// as the host asks for it, under its timer's driver, its polls counted.
 /// Ended before its bring-up by a restart, it gives its start back whole.
 #[define_opaque(SessionRun)]
-fn session_future(start: RadioStart) -> SessionRun {
+fn session_future(start: RadioStart, _hart: oer_portable_riscv::OnHart<0>) -> SessionRun {
     async move {
         let RadioStart {
             parts,

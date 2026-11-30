@@ -67,7 +67,7 @@ image links one.
 
 `level` holds a level's one task: an `async fn` declared with its entry by
 `level_task!`, whose host is the vector of a `Task` entry of the image's
-table (`TaskPart => Host, …, Task`). Its place (`portable/memory`'s
+table (`TaskPart => Host, …, Task`). Its place (`level/place.rs`'s
 `LevelPlace`, whose operations name who may call each) is one static: the
 stage (`Empty`, `Start`, `Running`, `Ended`), the storage of the future, the
 slot of the line's pend and the one-slot hand-over of the end, which carries
@@ -105,8 +105,7 @@ the output.
   (`NextEntry`: pending at its first poll, ready at the next, registering
   nothing), and `LevelRaise`, built with it, is a running task's raise of
   the task below. The wait is the waiting task's own, never the line's of
-  another task; `OwnLevel` is the value that carries the task's hart once
-  its entry hands the proof down. A driver names the contract, never these
+  another task. A driver names the contract, never these
   types, and no image writes an adapter.
 - A level's task, its owner and its raisers are on hart 0; the module's doc
   says what a level's task on hart 1 needs.

@@ -157,7 +157,7 @@ Below it are, by directory (`/` ends a domain), for the S31 workspace:
 | The host's operating-system bindings | `tools/os/process`, `tools/os/serial` |
 | Bootstrap and probe images | `chips/esp32s31/platform/bootstrap/`, `hil/probes/` |
 
-`oer-portable-memory`'s `level_place` holds a level task's place and every
+`oer-chips-family-platform-executor`'s `level::place` holds a level task's place and every
 operation on it, each naming who may call it: its stage (`Empty`, `Start`,
 `Running`, `Ended`), which its line's entry enters while the line is enabled
 and its owner's handle (`LevelOwner`), strictly below it on its hart, while
@@ -171,8 +171,8 @@ transitions take it by `&mut`, the order kept by two zero-sized proofs
 operations are the bind (once, before any other use: the entry's token), the
 entry (only the line's entry: the vector's witness), the return to rest (the
 line disabled now) and the read of a pend slot from a waker's word; the
-start and the end are safe. `oer-chips-family-platform-executor`'s `level`
-module makes one call of each, and two sites of its own: the level waker's
+start and the end are safe. The executor's `level` module makes one call
+of each, and two sites of its own: the level waker's
 `Waker::from_raw` and its wake's read of the slot. The binding's one waker
 vtable tells the level kind by the word's tag bit: a task's word is odd (its
 encoding checked at build), a slot's address even (its alignment checked at
@@ -643,25 +643,10 @@ values directly between their places, then drops the previous destination in
 the consumed loan's storage. If that destructor unwinds, the new destination
 remains initialized and exclusively owned.
 
-`StaticPlace` permanently claims an exclusive static allocation, then lends
-uninitialized storage with the actual value's shorter lifetime. Its layout
-type supplies only size and alignment, checked at monomorphization; no
-initialized value or reference is reinterpreted and no loan is extended.
-Unclaimed backing is `Send` regardless of its layout type: it contains no
-initialized layout value, and its permanent static loan prevents moving it
-after initialization. The initialized handle keeps its own thread restrictions.
-`PlacedFuture` owns one future constructed in that allocation, pins it once,
-and polls and drops it in place. Only the handle can move. Forgetting it
-permanently retains the backing; no safe reset or reuse path exists.
-
 `oer-portable-hand-over`'s `AffineSpscQueue` is its one `unsafe` home: its
-slots are entered by the side its cursors name. The latch and the question forbid `unsafe`. The queue
-lends short local endpoints without new unsafe operations.
-The original endpoint remains exclusively borrowed. A local producer loan can
-be copied within its one context, supports only synchronous publication and
-has no reservation; both local endpoints are neither Send nor Sync. The
-underlying Release/Acquire transfer still moves each complete owner once.
-Its sealed cursor layouts retain the default cache-line-separated counters
+slots are entered by the side its cursors name. The latch and the question
+forbid `unsafe`. The Release/Acquire transfer moves each complete owner
+once. Its sealed cursor layouts retain the default cache-line-separated counters
 for existing queues and permit compact atomic counters for the same-core
 P1/P2 handoff. Layout selection changes no endpoint or publication authority.
 
@@ -694,20 +679,19 @@ as a `T`, so every bit pattern must be a value; `try_lock` hands the record
 to one holder at a time without waiting, and its claim lives in a section
 every boot zeroes, so a reset never leaves the record claimed. The cell is
 defined only by `__retained_static!`, whose two statics are its own; the
-staged runtime's `retained_static!` names the sections. `read_volatile`
-reads a value behind a shared borrow with a volatile load; `write_volatile`
-stores a `Copy` value through an exclusive borrow. `StaticRef<T>`
-publishes a `&'static T` through an atomic pointer that interrupt handlers
-and the panic path read without a lock. `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
+staged runtime's `retained_static!` names the sections.
+`oer-portable-mmio`'s `read_volatile` reads a value behind a shared borrow
+with a volatile load; `write_volatile` stores a `Copy` value through an
+exclusive borrow. The executor's `StaticRef<T>` publishes a `&'static T`
+through an atomic pointer that interrupt handlers and the panic path read
+without a lock. `oer-chips-family-platform-interrupt-table`'s `link_fn!` binds a function at link time through an unsafe-owned `LinkSlot`.
 The slot reserves its name (or indexed family), function/static kind and exact
 value type, including a function's calling convention and complete signature.
 Safe declarations and definitions check all three; private emission arms also
 check the name, so a direct call cannot select another symbol. The former
 unrestricted `define fn` and string-named `export` forms are unavailable.
-`oer-portable-memory::TraceClockSlot` owns `__oer_trace_now_micros: fn() -> u64`;
-`oer-portable-trace` retains `forbid(unsafe_code)` and contains no unsafe site.
-`oer-chips-family-platform-interrupt-table` owns its table, vector and exemption slot
-contracts; the memory home emits their attributes, preserving the image ABI.
+The table owns its table, vector and exemption slot contracts and emits
+their attributes, preserving the image ABI.
 Duplicate strong definitions are rejected by the linker. A slot's unsafe owner
 must keep its declared name/type consistent with every foreign reader; safe
 exports cannot establish that external contract on the owner's behalf.
@@ -717,7 +701,7 @@ DMA engine: reads copy them out by volatile accesses through `&self`,
 writes copy them in through `&mut self`, so no reference aliases memory the
 engine writes.
 
-`HandlerCell` hands one `&'static mut T` from the context that installs it
+The interrupt table's `HandlerCell` hands one `&'static mut T` from the context that installs it
 to an interrupt handler. Its state (`EMPTY`, `INSTALLING`, `READY`, `BUSY`)
 admits one reference at a time: `install` consumes the reference and
 publishes its pointer with a Release store of `READY`; `with` creates the
