@@ -159,20 +159,24 @@ Below it are, by directory (`/` ends a domain), for the S31 workspace:
 `oer-portable-memory`'s `level_place` holds a level task's place and every
 operation on it, each naming who may call it: its stage (`Empty`, `Start`,
 `Running`, `Ended`), which its line's entry enters while the line is enabled
-and its owner's handle, strictly below it on its hart, while it is disabled;
-its future's storage, made and dropped in place by the entry; the line's pend
-in a slot that the bind writes once, before any other use, and nothing writes
-again; and the end's one-slot hand-over, which carries the output. Its
-`unsafe` operations are the bind (once, before any other use: the entry's
-token), the entry (only the line's entry: the vector's witness), the return
-to rest (the line disabled now) and the read of a pend slot from a waker's
-word; the start and the end are safe. `oer-chips-family-platform-executor`'s
-`level` module makes one call of each, and two sites of its own: the level
-waker's `Waker::from_raw` and its wake's read of the slot. The binding's one
-waker vtable tells the level kind by the word's tag bit: a task's word is odd
-(its encoding checked at build), a slot's address even (its alignment checked
-at build). The waker's only callers in the pair are the PHY interpreter's
-four self-wakes (`radio/phy/src/executor/step.rs`, `executor/rx.rs`), which
+and its owner's handle (`LevelOwner`), strictly below it on its hart, while
+it is disabled; its future's storage, made and dropped in place by the
+entry; the line's pend in a slot that the bind writes once, before any other
+use, and nothing writes again; and the end's one-slot hand-over, which
+carries the output. The owner's handle stays in its owner's place; its
+transitions take it by `&mut`, the order kept by two zero-sized proofs
+(`LevelIdle`, made by the bind and by the return to rest, taken by a start;
+`LevelEnded`, made by the end, taken by the return to rest). Its `unsafe`
+operations are the bind (once, before any other use: the entry's token), the
+entry (only the line's entry: the vector's witness), the return to rest (the
+line disabled now) and the read of a pend slot from a waker's word; the
+start and the end are safe. `oer-chips-family-platform-executor`'s `level`
+module makes one call of each, and two sites of its own: the level waker's
+`Waker::from_raw` and its wake's read of the slot. The binding's one waker
+vtable tells the level kind by the word's tag bit: a task's word is odd (its
+encoding checked at build), a slot's address even (its alignment checked at
+build). The waker's only callers in the pair are the PHY interpreter's four
+self-wakes (`radio/phy/src/executor/step.rs`, `executor/rx.rs`), which
 leave with the interpreter; when the last leaves, whether a level's task
 needs a waker is asked again.
 

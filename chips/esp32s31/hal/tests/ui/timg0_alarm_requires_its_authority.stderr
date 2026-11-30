@@ -1,10 +1,8 @@
 error[E0277]: the trait bound `Silent<SystimerAlarm0<oer_portable_mmio::Fixed<540643328>>>: EventAuthority<Timg0AlarmInterrupt<oer_portable_mmio::Fixed<542638080>>>` is not satisfied
-  --> tests/ui/timg0_alarm_requires_its_authority.rs:12:56
+  --> tests/ui/timg0_alarm_requires_its_authority.rs:12:69
    |
-12 |     let _ = timer.arm_after(Duration::from_micros(40), _other); // ui-error: E0277
-   |                   ---------                            ^^^^^^ unsatisfied trait bound
-   |                   |
-   |                   required by a bound introduced by this call
+12 |     timer.arm_after(AlarmDelay::clamped(Duration::from_micros(40)), _other); // ui-error: E0277
+   |           --------- required by a bound introduced by this call     ^^^^^^ unsatisfied trait bound
    |
 help: the trait `EventAuthority<Timg0AlarmInterrupt<oer_portable_mmio::Fixed<542638080>>>` is not implemented for `Silent<SystimerAlarm0<oer_portable_mmio::Fixed<540643328>>>`
       but trait `EventAuthority<SystimerAlarm0<oer_portable_mmio::Fixed<540643328>>>` is implemented for it

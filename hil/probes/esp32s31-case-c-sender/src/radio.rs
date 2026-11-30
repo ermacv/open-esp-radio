@@ -687,16 +687,3 @@ async fn settle() {
         EmbassyClock.wait_until(at).await;
     }
 }
-
-/// `future` polled with each of its polls counted in `polls`.
-pub(crate) async fn polls_counted<F: core::future::Future>(
-    polls: &core::sync::atomic::AtomicU32,
-    future: F,
-) -> F::Output {
-    let mut future = core::pin::pin!(future);
-    core::future::poll_fn(|cx| {
-        polls.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        future.as_mut().poll(cx)
-    })
-    .await
-}

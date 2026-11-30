@@ -631,15 +631,20 @@ fn session_future(start: RadioStart) -> SessionRun {
             mut alarm,
         } = start;
         let timer = TaskTimer::new(EmbassyClock);
-        let worked = crate::radio::polls_counted(
-            &POLLS,
-            oer_chips_family_platform_executor::level::drive(
+        // Made in this future's own state, once: each poll counted. Its
+        // borrow of the alarm ends with the block.
+        let worked = {
+            let mut driven = core::pin::pin!(oer_chips_family_platform_executor::level::drive(
                 &timer,
                 &mut alarm,
                 worker(parts, work, reset, &timer),
-            ),
-        )
-        .await;
+            ));
+            core::future::poll_fn(|cx| {
+                POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                driven.as_mut().poll(cx)
+            })
+            .await
+        };
         match worked {
             Ok((parts, work)) => RadioStart {
                 parts,

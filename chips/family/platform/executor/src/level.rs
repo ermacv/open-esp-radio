@@ -47,7 +47,6 @@ use core::{
     cell::Cell,
     future::Future,
     marker::PhantomData,
-    pin::Pin,
     task::{Context, Poll, RawWaker, Waker},
 };
 
@@ -195,32 +194,28 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
 }
 
 /// One entry of level task `H`'s line: the place's entry operation with
-/// the level waker. An entry that finds the place empty or ended (a stale
-/// wake, a late alarm) does nothing.
+/// the level waker, under the poll boundary. An entry that finds the place
+/// empty or ended (a stale wake, a late alarm) does nothing.
 pub fn enter<H: LevelHost>(_here: Here<'_, H::Entry>) {
+    level_entry::<H>(PollBoundary);
+}
+
+/// The boundary between a level's entry and its task: the place's entry
+/// operation whole, the future's making, its poll and its drop in place
+/// with it. Never inlined, so each entry is one direct call, which its
+/// [`PollBoundary`] parameter marks for the image checks: the task's code
+/// lies beyond it.
+#[inline(never)]
+fn level_entry<H: LevelHost>(_: PollBoundary) {
     let place = H::place();
     let waker = level_waker::<H::Binding>(place.wake_data());
     let mut context = Context::from_waker(&waker);
-    // SAFETY: the line's entry's call: `Here` is made only by the vector of
-    // `H::Entry`'s line, which runs only after the bind (the line is
-    // disabled until a start).
+    // SAFETY: the line's entry's call: `enter` takes the `Here` that only
+    // the vector of `H::Entry`'s line makes, which runs only after the bind
+    // (the line is disabled until a start).
     unsafe {
-        place.enter(H::make, |future| {
-            poll_level(PollBoundary, future, &mut context)
-        });
+        place.enter(H::make, |future| future.poll(&mut context));
     }
-}
-
-/// The boundary between a level's entry and its task: one poll of the
-/// task's future. Never inlined, so each entry's poll is one direct call,
-/// which its [`PollBoundary`] parameter marks for the image checks.
-#[inline(never)]
-fn poll_level<F: Future>(
-    _: PollBoundary,
-    future: Pin<&mut F>,
-    cx: &mut Context<'_>,
-) -> Poll<F::Output> {
-    future.poll(cx)
 }
 
 /// The level waker of the task whose pend slot's address is `data`, its

@@ -5,7 +5,9 @@
 //! kept. The control of the timer's one deadline: a shorter wait kept gives
 //! two alarms, a shorter wait let go before its deadline gives one.
 
-use oer_hil_services_radio_pair::{LEVEL_WAITS, LevelWait, LevelWaited, WaitSample, Withdraw};
+use oer_hil_services_radio_pair::{
+    IdleSpan, LEVEL_WAITS, LevelWait, LevelWaited, WaitSample, Withdraw,
+};
 use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::{RECEIVER, STEP, keep};
@@ -28,6 +30,8 @@ fn waits(
 ) -> Result<Vec<WaitSample>, Failure> {
     let mut samples = Vec::new();
     let mut page = 0_u32;
+    // Hart 0's idle account over the series, the pages' spans added.
+    let mut idle: Option<IdleSpan> = None;
     while samples.len() < count {
         let ask = count.saturating_sub(samples.len()).min(LEVEL_WAITS);
         let answer = cx.device(RECEIVER)?.call(
@@ -40,11 +44,24 @@ fn waits(
         )?;
         keep(cx, RECEIVER, &format!("level-wait/{name}/{page}"), &answer);
         match answer {
-            LevelWaited::Waited { waits, .. } if !waits.is_empty() => samples.extend(waits),
+            LevelWaited::Waited {
+                waits, idle: span, ..
+            } if !waits.is_empty() => {
+                samples.extend(waits);
+                idle = match (idle, span) {
+                    (None, span) => span,
+                    (Some(sum), Some(span)) => Some(IdleSpan {
+                        wakes: sum.wakes.saturating_add(span.wakes),
+                        micros: sum.micros.saturating_add(span.micros),
+                    }),
+                    (Some(sum), None) => Some(sum),
+                };
+            }
             other => return Err(Failure::Fail(format!("receiver: level wait: {other:?}"))),
         }
         page = page.saturating_add(1);
     }
+    keep(cx, RECEIVER, &format!("level-wait/{name}/idle"), &idle);
     Ok(samples)
 }
 
