@@ -100,10 +100,13 @@ the output.
 - The platform's level-task contract (`oer-chips-family-platform-port`'s
   `LevelTaskLine`, `LevelWait`, `LevelRun`) is implemented here, once:
   `LevelLine` is the line an owner holds (with `LevelLine::pend`, the
-  owner's pend of it) and waits for its own next entry through it, and
-  `LevelRaise` is a running task's raise of the task below and its wait for
-  its next entry (`NextEntry`: pending at its first poll, ready at the
-  next, registering nothing). A driver names the contract, never these
+  owner's pend of it),
+  `OwnLevel` is a level task's own level, its wait for its own next entry
+  (`NextEntry`: pending at its first poll, ready at the next, registering
+  nothing), and `LevelRaise`, built with it, is a running task's raise of
+  the task below. The wait is the waiting task's own, never the line's of
+  another task; `OwnLevel` is the value that carries the task's hart once
+  its entry hands the proof down. A driver names the contract, never these
   types, and no image writes an adapter.
 - A level's task, its owner and its raisers are on hart 0; the module's doc
   says what a level's task on hart 1 needs.

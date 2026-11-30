@@ -37,9 +37,11 @@ The ESP32-S31 Wi-Fi port's receive side over the HAL's receive ring.
 The crate names no executor and no hart. It is written over the
 platform's level-task contract: the keeper raises the port and waits for
 its next entry through `LevelRun`, and the port reaches the keeper's line
-through `LevelTaskLine` and waits for its own next entry through
-`LevelWait`. The executor implements them, once, for its `LevelRaise` and
-`LevelLine`; the composition writes no adapter. Its code
+through `LevelTaskLine`. Each waits through its own level (`LevelWait`),
+never through what it holds of another task: the port takes its task's
+own level as a parameter of its own. The executor implements them, once,
+for its `LevelLine`, `OwnLevel` and `LevelRaise`; the composition writes no
+adapter. Its code
 builds and is tested on the host over a scripted ring (`KeeperRing`). The
 HAL's ring implements `KeeperRing` (`HalRing`); how the ring's state is
 told in words is the composition's (`RingWords`).

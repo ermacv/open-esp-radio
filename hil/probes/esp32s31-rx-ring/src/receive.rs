@@ -12,7 +12,7 @@ use oer_chips_esp32s31_radio_ieee80211_port::{
     self as port, HalRing, Indication, KeeperOutcome, KeeperParts, KeeperRecord, Orders, PortEnds,
     RingWords,
 };
-use oer_chips_family_platform_executor::{Ended, LevelLine, LevelRaise, Resting};
+use oer_chips_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
 use oer_chips_family_platform_interrupt_table::Pend;
 use oer_portable_hand_over::{AffineSpscQueue, AffineSpscTrySendError, Latch, Question};
 use oer_portable_memory::arena::Handle;
@@ -60,7 +60,8 @@ fn keeper_future(start: KeeperStart) -> KeeperRun {
 pub(crate) type Line = LevelLine<KeeperLevel, TaskControl<0>>;
 
 /// The receive port of the receiver.
-pub(crate) type Receive = port::Receive<Line, Handle<RingRx>, COPY, RING, SPARES, LONG, REPORT>;
+pub(crate) type Receive =
+    port::Receive<Line, OwnLevel, Handle<RingRx>, COPY, RING, SPARES, LONG, REPORT>;
 /// Its keeper at rest.
 pub(crate) type AtRest =
     port::AtRest<Line, Handle<RingRx>, KeeperRaise, COPY, COPY, RING, SPARES, LONG, REPORT>;
@@ -150,6 +151,8 @@ pub(crate) fn claim(
     Ok((
         port::Receive::new(
             line,
+            // The radio task's own level: the port runs on its future.
+            OwnLevel::new(),
             PortEnds {
                 down: down_rx,
                 spares: spares_up,

@@ -484,6 +484,8 @@ fn main(
         keeper_line,
         keeper_resting,
         oer_chips_family_platform_executor::LevelRaise::new(
+            // The keeper's own level: its future holds the raise.
+            oer_chips_family_platform_executor::OwnLevel::new(),
             oer_chips_family_platform_interrupt_table::Pend::of_task(
                 &radio_bound,
                 pend_lines.line::<17>(),

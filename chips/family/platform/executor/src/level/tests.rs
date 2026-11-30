@@ -469,3 +469,58 @@ fn a_pend_while_the_line_is_disabled_enters_nothing_and_gives_one_more_entry_at_
     let resting = line.retire(ended, &OnHart::host());
     give_back(line, resting, &model, shared);
 }
+
+/// A driver's run of the line through the platform's contract alone.
+fn run_through_the_contract<L>(
+    line: &mut L,
+    resting: L::Resting,
+    model: &mut Line,
+) -> (L::Resting, u32)
+where
+    L: oer_chips_family_platform_port::LevelTaskLine<Hart = OnHart<0>, Start = u8, Output = u32>,
+{
+    line.start(resting, 0, &OnHart::host());
+    model.run();
+    // The owner's pend after the end: the line enters and polls nothing.
+    line.pend(&OnHart::host());
+    model.run();
+    let polled = {
+        let mut ended = core::pin::pin!(line.ended());
+        ended.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+    };
+    let Poll::Ready((ended, output)) = polled else {
+        panic!("the task returned at its first poll");
+    };
+    (line.retire(ended, &OnHart::host()), output)
+}
+
+#[test]
+fn a_driver_starts_pends_ends_and_retires_the_line_through_the_contract() {
+    let (mut line, resting, mut model, shared) = bound();
+    POLLS.store(0, Ordering::Relaxed);
+    let before = model.log.lock().unwrap().len();
+    let (resting, output) = run_through_the_contract(&mut line, resting, &mut model);
+    let stores: Vec<_> = model.log.lock().unwrap()[before..]
+        .iter()
+        .map(|(_, write)| *write)
+        .collect();
+    assert_eq!(
+        stores,
+        [
+            TaskWrite::Enable,
+            TaskWrite::Pend,
+            TaskWrite::Pend,
+            TaskWrite::Disable,
+            TaskWrite::Clear
+        ],
+        "the start's enable and pend, the owner's pend, the retirement's"
+    );
+    assert_eq!(model.entries, 2, "the start's entry and the pend's");
+    assert_eq!(
+        POLLS.load(Ordering::Relaxed),
+        1,
+        "the pend's entry polled nothing"
+    );
+    assert_eq!(output, 1, "the output came with the end");
+    give_back(line, resting, &model, shared);
+}

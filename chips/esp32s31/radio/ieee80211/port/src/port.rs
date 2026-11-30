@@ -40,7 +40,7 @@ pub struct KeeperParts<
 /// the ring, and the port's permit to ask, which only a start hands to
 /// [`Running`].
 pub struct AtRest<
-    K: LevelTaskLine + LevelWait,
+    K: LevelTaskLine,
     B: 'static,
     U,
     const L: usize,
@@ -56,7 +56,7 @@ pub struct AtRest<
 }
 
 impl<
-    K: LevelTaskLine + LevelWait,
+    K: LevelTaskLine,
     B: 'static,
     U,
     const L: usize,
@@ -94,7 +94,7 @@ pub struct Running<'e, E: BankEnable> {
 pub struct Stopped<
     'e,
     E: BankEnable,
-    K: LevelTaskLine + LevelWait,
+    K: LevelTaskLine,
     R: KeeperRing<W>,
     U,
     const L: usize,
@@ -120,10 +120,11 @@ pub struct Stopped<
     pub outcome: KeeperOutcome<R::Control>,
 }
 
-/// The port's receive side: its keeper's line and its ends of the queues,
-/// the latches and the question. It stays in its owner's place.
+/// The port's receive side: its keeper's line, its own level's wait, and
+/// its ends of the queues, the latches and the question. It stays in its owner's place.
 pub struct Receive<
-    K: LevelTaskLine + LevelWait,
+    K: LevelTaskLine,
+    O: LevelWait,
     B: 'static,
     const L: usize,
     const DOWN: usize,
@@ -132,24 +133,27 @@ pub struct Receive<
     const W: usize,
 > {
     line: K,
+    /// The port's own level: its wait for its own next entry.
+    own: O,
     /// The port's ends; the units down are its reader's to take and give
     /// back.
     pub ends: PortEnds<B, L, DOWN, SPARES, PLACES, W>,
 }
 
 impl<
-    K: LevelTaskLine + LevelWait,
+    K: LevelTaskLine,
+    O: LevelWait,
     B: 'static,
     const L: usize,
     const DOWN: usize,
     const SPARES: usize,
     const PLACES: usize,
     const W: usize,
-> Receive<K, B, L, DOWN, SPARES, PLACES, W>
+> Receive<K, O, B, L, DOWN, SPARES, PLACES, W>
 {
-    /// The port over its keeper's line and its ends.
-    pub fn new(line: K, ends: PortEnds<B, L, DOWN, SPARES, PLACES, W>) -> Self {
-        Self { line, ends }
+    /// The port over its keeper's line, its own level's wait and its ends.
+    pub fn new(line: K, own: O, ends: PortEnds<B, L, DOWN, SPARES, PLACES, W>) -> Self {
+        Self { line, own, ends }
     }
 
     /// Pend the keeper: spares or places went up.
@@ -272,7 +276,7 @@ impl<
                 Err(out) => asked = out,
             }
             // The keeper's answer raises this task.
-            self.line.next_entry().await;
+            self.own.next_entry().await;
         }
     }
 }

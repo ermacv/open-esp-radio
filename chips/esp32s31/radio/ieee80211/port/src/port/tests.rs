@@ -177,7 +177,10 @@ impl Line {
     }
 }
 
-impl oer_chips_family_platform_port::LevelWait for Line {
+/// The port's own level in the tests: its wait for its next entry.
+struct Own;
+
+impl oer_chips_family_platform_port::LevelWait for Own {
     fn next_entry(&self) -> impl Future<Output = ()> {
         next_entry()
     }
@@ -226,7 +229,7 @@ impl BankEnable for Enable {
     }
 }
 
-type Port = Receive<Line, u32, L, N, N, 1, W>;
+type Port = Receive<Line, Own, u32, L, N, N, 1, W>;
 type Rested = AtRest<Line, u32, Raises, L, L, N, N, 1, W>;
 
 struct Fixture {
@@ -260,6 +263,7 @@ fn fixture() -> Fixture {
             output: RefCell::new(None),
             log: log.clone(),
         },
+        Own,
         PortEnds {
             down: down_rx,
             spares: spares_up,
