@@ -404,10 +404,16 @@ has entries at P1 only; P2 to P5 are levels of the grid with no entry of the
 entry's. A probe image declares its own contexts and entries (the pair's
 probes have their radio's level task at P2 and its timer's handler at P4).
 
+A level is given by a deadline: the levels stand in the order of the time
+from an event to the end of what must be done about it. One activity enters
+another's work only for a reason said in numbers, its deadline against the
+other's longest run; without that reason two activities share a level, and
+what has no such deadline lies on the application's level.
+
 | Context | Runs | Rule |
 | --- | --- | --- |
 | P5 (`profile`) | no entry in a built image | above every other level, so that what samples there sees what it interrupts |
-| P4 (`radio`), boot hart | no entry of the application entry's; a probe's hardware handler above its level task (the pair's TIMG0 T0 alarm, line 18) | a radio's interrupt handler only latches status and posts events |
+| P4 (`radio`), boot hart | no entry of the application entry's; a probe's hardware handler above its level task (the pair's TIMG0 T0 alarm, line 18) | a source's interrupt handler shares no state: it reads and acknowledges its hardware, latches what it read and pends; the machine it feeds has one entry, its level's task |
 | P3 (`keeper`), boot hart | a level task, in an image whose table declares one: the level's one task, on a line of its own | its entry strict up to its poll; no entry with a source on its level and hart |
 | P2 (`radio_executor`), boot hart | no entry of the application entry's; a probe's level task (the pair's radio task, line 17, waiting on TIMG0 T0) | an executor: cooperative admission between hardware atoms, long waits on timers; a level task: one task, which gives the CPU up only by waiting on its event or its timer |
 | P1 / thread, boot hart | the application executor's wake (line 40) and alarm (line 41), and the console (line 42, `console`): the library's service tasks and the application | tasks of one executor never preempt each other and share no lock: they talk only in single-producer queues of that executor |
@@ -424,6 +430,9 @@ probes have their radio's level task at P2 and its timer's handler at P4).
   or waker. Each executor mode and software line has its own typed list.
 - An interrupt handler never shares a lock with a task and reaches tasks
   through static typed signals, never through an executor's waker.
+- A source's interrupt handler shares no state with anything: it reads and
+  acknowledges its hardware, latches what it read and pends. A machine has
+  one entry, its level's task, however many sources feed it.
 - A software wake from the same hart is the CLIC's pend of the woken line
   (a level's task); a wake from another hart is a `FROM_CPU` source, the one
   mechanism shown to cross harts. Software lines, levels and timers are
@@ -570,9 +579,13 @@ probes have their radio's level task at P2 and its timer's handler at P4).
   supervisor's own executor stops nothing supervises, and the RTC watchdog
   that executor feeds is the only bound. Period and deadline are stated
   configuration.
-- Drivers never block or spin. A named settle of a known length up to 20 µs
-  may busy-wait and counts against its context's step bound; a wait of
-  unknown length is a timer-woken step with a deadline.
+- Driver code never blocks: a wait leaves its level through the level's
+  timer, or yields to its executor. What is spun is bounded and named: a
+  settle of up to 20 µs, which counts against its context's step bound, and
+  a poll whose count and period are named. Every stretch that holds a level
+  off (a run between two waits, a stretch at a raised interrupt threshold or
+  with interrupts masked) has a declared longest length, said at its site
+  and counted against each level it delays.
   The AES driver waits for each Typical block synchronously on its `STATE`
   flag within such a settle, sourced from the measured block time; a block
   still working at its end is a typed timeout.
