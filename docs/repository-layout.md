@@ -1,15 +1,15 @@
 # Repository layout
 
 Where code and data live, and how packages are named. The dependency and
-execution rules are in [architecture](architecture.md); component READMEs
-cover their APIs.
+execution rules are in [architecture](architecture.md); a component's
+README or its crate documentation covers its API.
 
 ## Roots
 
 | Root | Contents |
 | --- | --- |
 | `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md) |
-| `portable/` | Generic `no_std` support for host and chip, architectural RISC-V operations and Embassy adapters |
+| `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `chips/` | The hardware layers: `family/` what every chip of the family shares, `<chip>/` one chip's register model, PAC, HAL, PHY, drivers, compositions, bootstrap and application entry (`app`) |
 | `oer/` | The application entry an image uses (`oer`), its chip selected by the build |
