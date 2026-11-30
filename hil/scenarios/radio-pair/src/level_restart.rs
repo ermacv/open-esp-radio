@@ -17,6 +17,19 @@ use crate::{RECEIVER, SENDER, STEP, keep};
 const ROUNDS: usize = 10;
 /// The length of each wait after a start.
 const WAIT_MICROS: u32 = 100;
+/// The waits after a receiver's start: one request's worth, the most the
+/// service answers at once, so that the count asked is the count answered.
+/// The service's number fits a request's count, checked at build.
+const WAITS: u8 = {
+    let mut waits: u8 = 0;
+    while (waits as usize) < LEVEL_WAITS {
+        waits = match waits.checked_add(1) {
+            Some(next) => next,
+            None => panic!("one request's waits fit its count"),
+        };
+    }
+    waits
+};
 
 /// One restart of `role`'s task, kept as `name`.
 fn restart(
@@ -55,14 +68,10 @@ fn verdict(late: u32, start: u32, disabled: DisabledPend) -> Result<(), String> 
 /// The receiver's waits after a start: none shorter than asked, one alarm
 /// each.
 fn waits_after(cx: &mut Cx<'_>, name: &str) -> Result<Result<(), String>, Failure> {
-    // One request's worth, the most the service answers at once, so that
-    // the count asked is the count answered.
-    let count = u8::try_from(LEVEL_WAITS)
-        .map_err(|_| Failure::Fail(format!("{LEVEL_WAITS} waits exceed a request's count")))?;
     let answer = cx.device(RECEIVER)?.call(
         LevelWait {
             micros: WAIT_MICROS,
-            count,
+            count: WAITS,
             withdraw: Withdraw::Alone,
         },
         STEP,
@@ -88,23 +97,35 @@ fn waits_after(cx: &mut Cx<'_>, name: &str) -> Result<Result<(), String>, Failur
     )
 }
 
+/// `role`'s ten restarts and the control, each kept under `at` and judged;
+/// on the receiver, the waits after each start.
+pub(crate) fn rounds(
+    cx: &mut Cx<'_>,
+    role: &str,
+    at: &str,
+    refuted: &mut Vec<String>,
+) -> Result<(), Failure> {
+    let rounds = (0..ROUNDS)
+        .map(|round| (format!("{at}{round}"), DisabledPend::Without))
+        .chain([(format!("{at}control"), DisabledPend::With)]);
+    for (name, disabled) in rounds {
+        let (late, start) = restart(cx, role, &name, disabled)?;
+        if let Err(reason) = verdict(late, start, disabled) {
+            refuted.push(format!("{role} {name}: {reason}"));
+        }
+        if role == RECEIVER
+            && let Err(reason) = waits_after(cx, &name)?
+        {
+            refuted.push(format!("{role} {name}: {reason}"));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn level_restart(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut refuted = Vec::new();
     for role in [RECEIVER, SENDER] {
-        let rounds = (0..ROUNDS)
-            .map(|round| (format!("{round}"), DisabledPend::Without))
-            .chain([("control".to_owned(), DisabledPend::With)]);
-        for (name, disabled) in rounds {
-            let (late, start) = restart(cx, role, &name, disabled)?;
-            if let Err(reason) = verdict(late, start, disabled) {
-                refuted.push(format!("{role} {name}: {reason}"));
-            }
-            if role == RECEIVER
-                && let Err(reason) = waits_after(cx, &name)?
-            {
-                refuted.push(format!("{role} {name}: {reason}"));
-            }
-        }
+        rounds(cx, role, "", &mut refuted)?;
     }
     if refuted.is_empty() {
         Ok(())

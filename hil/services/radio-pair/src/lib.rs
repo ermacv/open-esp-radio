@@ -214,9 +214,6 @@ pub enum Refusal {
     NoSuchPage,
     /// A frame's length outside [`SINGLE_LENGTHS`].
     LengthOutOfRange,
-    /// A restart after the receiver's first bring-up: its ring's parts are
-    /// held by the radio level's task and cannot cross to a next start.
-    RingHeld,
 }
 
 /// A failure inside a step: the probe's phase and its index there, the

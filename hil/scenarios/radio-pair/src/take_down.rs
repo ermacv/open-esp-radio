@@ -126,7 +126,7 @@ fn judged(kind: TakeDownKind, taken: &TakenDown, differ: usize) -> Result<(), St
 
 /// A registration's length, a record: its future's polls and its time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
-struct Registration {
+pub(crate) struct Registration {
     polls: u32,
     micros: u32,
 }
@@ -152,7 +152,10 @@ fn brought(cx: &mut Cx<'_>) -> Result<Result<([u8; 6], Registration), String>, F
 
 /// The receiver on a fresh boot, brought up and told its sender: its
 /// station and the boot's first registration.
-fn fresh_receiver(cx: &mut Cx<'_>, sender: [u8; 6]) -> Result<([u8; 6], Registration), Failure> {
+pub(crate) fn fresh_receiver(
+    cx: &mut Cx<'_>,
+    sender: [u8; 6],
+) -> Result<([u8; 6], Registration), Failure> {
     cx.device(RECEIVER)?.reset()?;
     let up = brought(cx)?.map_err(|reason| Failure::Fail(format!("receiver: {reason}")))?;
     match cx.device(RECEIVER)?.call(Expect { sender }, STEP)? {
@@ -163,7 +166,10 @@ fn fresh_receiver(cx: &mut Cx<'_>, sender: [u8; 6]) -> Result<([u8; 6], Registra
 
 /// The receiver registered again and told its sender, then the sender's
 /// frames in a window: every frame the receiver acknowledged given.
-fn again(cx: &mut Cx<'_>, sender: [u8; 6]) -> Result<Result<Registration, String>, Failure> {
+pub(crate) fn again(
+    cx: &mut Cx<'_>,
+    sender: [u8; 6],
+) -> Result<Result<Registration, String>, Failure> {
     let registration = match brought(cx)? {
         Ok((_, registration)) => registration,
         Err(reason) => return Ok(Err(reason)),
@@ -583,5 +589,40 @@ mod tests {
         assert_eq!(moments, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
         assert!((0..MOMENTS).all(|at| moment(3, at) >= 1 && moment(3, at) < 3));
         assert!((0..MOMENTS).all(|at| moment(0, at) == 1));
+    }
+}
+
+/// The radio level's task ended after a take-down, its ring's parts with
+/// it: a fresh pair, traffic, a take-down from RF open, then the receiver's
+/// ten restarts and the control, then a bring-up again and traffic, every
+/// frame the receiver acknowledged given.
+pub(crate) fn level_restart_after_take_down(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let (receiver, _) = fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    let mut refuted = Vec::new();
+    if let Err(reason) = traffic(cx)? {
+        refuted.push(format!("the first traffic: {reason}"));
+    }
+    let taken = cx.device(RECEIVER)?.call(
+        TakeDown {
+            kind: TakeDownKind::FromOpen,
+        },
+        BRING_UP,
+    )?;
+    keep(cx, RECEIVER, "level-restart-after-take-down/taken", &taken);
+    if !matches!(taken, TakenDown::Down { .. }) {
+        return Err(Failure::Fail(format!("receiver: take-down: {taken:?}")));
+    }
+    crate::level_restart::rounds(cx, RECEIVER, "after-take-down/", &mut refuted)?;
+    let next = again(cx, sender)?;
+    keep(cx, RECEIVER, "level-restart-after-take-down/next", &next);
+    if let Err(reason) = next {
+        refuted.push(format!("after the restarts: {reason}"));
+    }
+    if refuted.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(refuted.join("; ")))
     }
 }

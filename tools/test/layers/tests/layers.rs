@@ -9684,7 +9684,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "clippy::large_enum_variant",
-        3,
+        2,
         "the hand-over's outcome is one answer by value or the hand-over's two cycle marks; its place is sized for the answer / a state is a sum: the parts at rest lie in the worker's frame either way",
     ),
     (

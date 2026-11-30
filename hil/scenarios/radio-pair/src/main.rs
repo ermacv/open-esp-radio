@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 12] = [
+const CASES: [Case; 13] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -93,6 +93,12 @@ const CASES: [Case; 12] = [
     Case {
         name: "take-down",
         run: take_down::take_down,
+    },
+    // After a take-down: the radio level's task ended with its ring's parts
+    // and started again, then the radio brought up.
+    Case {
+        name: "level-restart-after-take-down",
+        run: take_down::level_restart_after_take_down,
     },
     Case {
         name: "warm-reset",
