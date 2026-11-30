@@ -230,10 +230,25 @@ fn main(
     .unwrap_or_else(|failure| failure.reset());
     // No other executor binds an alarm: the readiness is not asked again.
     let _ = timer_ready;
-    // No Wi-Fi interrupt consumer is installed: the session polls.
-    let mut wifi_irqs = runtime_wifi_interrupts;
-    wifi_irqs.mac.mask_all_mac_interrupts();
-    wifi_irqs.power.mask_all_power_interrupts();
+    // No Wi-Fi interrupt consumer is installed: the session polls. No line
+    // routes the MAC source, which is the authority of its enables; its
+    // stale RAW is acknowledged once, and nothing reads the bank after.
+    let oer_chips_esp32s31_hal::system::owner::WifiInterruptBanks {
+        mac_enable: mut mac_masked,
+        mut mac_events,
+        power: mut power_irq,
+    } = runtime_wifi_interrupts;
+    mac_masked.mask_all_mac_interrupts();
+    power_irq.mask_all_power_interrupts();
+    let stale = mac_events.mac_interrupt_raw();
+    mac_events.acknowledge_mac_interrupt_raw(stale);
+    let Ok(mac_silent) = adopted
+        .router()
+        .silent::<oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters>(
+    ) else {
+        fail(name!("wifi-silent"; 32));
+    };
+    let mac_irq = mac_masked.with_events(&mac_silent);
     let software = runtime_software_interrupts;
     // The radio level's task: its line bound disabled, TIMG0 T0's
     // interrupt bound to its handler above it.
@@ -267,8 +282,8 @@ fn main(
     let parts = SessionParts {
         radio: runtime_radio,
         identity,
-        mac_irq: wifi_irqs.mac,
-        power_irq: wifi_irqs.power,
+        mac_irq,
+        power_irq,
         seed,
         station,
         ap,
@@ -855,7 +870,7 @@ async fn worker(
         clocks_on,
         mut ring,
         enabled,
-        _mac_irq,
+        mut mac_irq,
         _power_irq,
         station,
         // Coexistence stays held for the run.
@@ -1092,7 +1107,15 @@ async fn worker(
             }
             SenderCommand::Stop(_) => {
                 let began = EmbassyClock.now();
-                let _stopped = stop(open.radio(), &mut access, &clocks_on, ring, enabled, cycles);
+                let _stopped = stop(
+                    open.radio(),
+                    &mut access,
+                    &mut mac_irq,
+                    &clocks_on,
+                    ring,
+                    enabled,
+                    cycles,
+                );
                 let micros = u32::try_from(
                     EmbassyClock
                         .now()

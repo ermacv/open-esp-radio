@@ -1,0 +1,55 @@
+extern crate std;
+
+use super::*;
+use std::boxed::Box;
+
+/// A set of three facts, as a driver's would be.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Facts(u32);
+
+impl LatchSet for Facts {
+    fn word(self) -> u32 {
+        self.0
+    }
+    fn of_word(word: u32) -> Self {
+        Self(word & 0b111)
+    }
+}
+
+fn latch() -> (LatchRaise<Facts>, LatchTake<Facts>) {
+    Box::leak(Box::new(Latch::new())).split()
+}
+
+#[test]
+fn a_take_holds_every_raise_since_the_last_take_and_empties_the_latch() {
+    let (raise, mut take) = latch();
+    assert_eq!(take.take(), Facts(0), "nothing raised");
+    raise.raise(Facts(0b001));
+    raise.raise(Facts(0b100));
+    raise.raise(Facts(0b001));
+    assert_eq!(take.take(), Facts(0b101), "the union of the raises");
+    assert_eq!(take.take(), Facts(0), "the take emptied it");
+    raise.raise(Facts(0b010));
+    assert_eq!(
+        take.take(),
+        Facts(0b010),
+        "a raise after a take is the next take's"
+    );
+}
+
+#[test]
+fn a_raiser_on_another_thread_loses_no_fact_to_the_reader() {
+    let (raise, mut take) = latch();
+    let raiser = std::thread::spawn(move || {
+        for round in 0..30_000_u32 {
+            raise.raise(Facts(1 << (round % 3)));
+        }
+    });
+    let mut seen = Facts(0);
+    while !raiser.is_finished() {
+        seen = Facts(seen.0 | take.take().0);
+    }
+    raiser.join().expect("the raiser ends");
+    seen = Facts(seen.0 | take.take().0);
+    assert_eq!(seen, Facts(0b111));
+}

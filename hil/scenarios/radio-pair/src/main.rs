@@ -496,6 +496,21 @@ const fn anomalies(counts: &service::Counts) -> u32 {
         .saturating_add(counts.doorbell_anomalies)
 }
 
+/// Whether the MAC handler ran over a window that gave frames: entered, its
+/// run measured, a receive taken from its latch, and no fatal assertion.
+fn handled(interrupts: &service::Interrupts) -> Result<(), String> {
+    if interrupts.entries == 0 || interrupts.longest_cycles == 0 {
+        return Err(format!("the handler never ran: {interrupts:?}"));
+    }
+    if interrupts.rx_success == 0 {
+        return Err(format!("no receive taken from the latch: {interrupts:?}"));
+    }
+    if interrupts.fatal != 0 || interrupts.fatal_word.is_some() {
+        return Err(format!("a fatal assertion: {interrupts:?}"));
+    }
+    Ok(())
+}
+
 /// `count` turns of `kind` on the receiver, kept as `<name>-turns`, then
 /// the receiver's counters as `counters-<name>`. Each turn passes R4's
 /// thresholds, whatever its kind; a tracked turn's conversions were all
@@ -610,6 +625,12 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
             });
             if !(long && anomalies == 0) {
                 failed.push(format!("R2: {chains:?}"));
+            }
+            // The MAC handler over the same window: its entries, its
+            // longest run in cycles and what the window took of its latch.
+            keep(cx, RECEIVER, "r1-r2-handler", &counts.interrupts);
+            if let Err(reason) = handled(&counts.interrupts) {
+                failed.push(format!("R1: {reason}"));
             }
         }
         other => failed.push(format!("R1 and R2: {other:?}")),
@@ -794,6 +815,32 @@ fn stop(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_handler_ran_only_with_entries_a_receive_and_no_fatal_assertion() {
+        let ran = service::Interrupts {
+            entries: 40,
+            longest_cycles: 300,
+            rx_success: 12,
+            ..service::Interrupts::default()
+        };
+        assert_eq!(handled(&ran), Ok(()));
+        assert!(
+            handled(&service::Interrupts::default()).is_err(),
+            "never ran"
+        );
+        let silent = service::Interrupts {
+            rx_success: 0,
+            ..ran
+        };
+        assert!(handled(&silent).is_err(), "no receive");
+        let fatal = service::Interrupts {
+            fatal: 1,
+            fatal_word: Some(0x0020_0000),
+            ..ran
+        };
+        assert!(handled(&fatal).is_err(), "a fatal assertion");
+    }
 
     fn word(item: service::Item, value: u32) -> service::Reading {
         service::Reading {

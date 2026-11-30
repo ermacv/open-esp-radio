@@ -53,7 +53,8 @@ extern crate std;
 use core::future::Future;
 
 use crate::radio::ieee80211::registers::{
-    MacInterruptRegisters as PacMacInterruptRegisters,
+    MacInterruptEnableRegisters as PacMacInterruptEnableRegisters,
+    MacInterruptEventRegisters as PacMacInterruptEventRegisters,
     MacPowerInterruptRegisters as PacMacPowerInterruptRegisters,
 };
 use crate::radio::phy::RadioPhyRegisters;

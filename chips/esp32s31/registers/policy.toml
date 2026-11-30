@@ -727,12 +727,19 @@ member = "wifi_interrupts"
 description = "Wi-Fi interrupt banks transferred from cold setup to the hard interrupt handlers."
 
 [[partitions.parts]]
-name = "WifiMacInterrupt"
+name = "WifiMacInterruptEnable"
 instance = "WIFI_MAC"
-registers = ["ENABLE", "RAW", "STATUS", "CLEAR"]
+registers = ["ENABLE"]
+description = "The MAC interrupt bank's enable word: the receive port's, which unmasks the bank at its start and masks it at its stop. The events part holds the status, raw and clear words."
+sources = ["BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT"]
+
+[[partitions.parts]]
+name = "WifiMacInterruptEvents"
+instance = "WIFI_MAC"
+registers = ["RAW", "STATUS", "CLEAR"]
 irq-side = true
 interrupt = "MODEM_WIFI_MAC"
-description = "The MAC interrupt bank: cold setup publishes its mask, then the MAC handler samples, acknowledges and masks its events."
+description = "The MAC interrupt bank's events: the MAC handler samples the raw and status words and acknowledges what it sampled. The enable part holds the enable word."
 sources = ["BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT"]
 
 [[partitions.parts]]
@@ -1753,13 +1760,6 @@ name = "capture_timg0_timer0"
 register = "TIMG0.T0UPDATE"
 value = 0x80000000
 sources = ["ESP_IDF_4D59230D_S31_TIMER0_LL"]
-
-[[fixed-register-images]]
-name = "mac_interrupt_clear"
-register = "WIFI_MAC.CLEAR"
-value = 0xffffffff
-masks = "WIFI_MAC.ENABLE"
-sources = ["BLOB_LIBPP_HAL_MAC_INTERRUPT_CLR_EVENT"]
 
 [[fixed-register-sequences]]
 name = "clear_he_mpdu_length_links"

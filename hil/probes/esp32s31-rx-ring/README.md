@@ -37,7 +37,7 @@ The cases, their thresholds and the verdict are
 | `snapshot-up` | the cold snapshot's words read again after the bring-up, the temperature code, the RF PLL's frequency block and the PHY's calibration results |
 | `receive-counters` | the MAC's receive counters, the walker's standing and every descriptor's control word, raw and as its fields read (armed, done with its `LENGTH`, other); no ring's state after a failed turn's stop |
 | `expect` | the sender's address: a unit is the sender's when it is to the station from that address, never learned from a first frame |
-| `window` | serves the ring for the given time: through the keeper: every single rebound for a spare (left until one is back), every chain joined into a long place, each checked; with chains recorded, each chain's descriptors and continuation words by position |
+| `window` | serves the ring for the given time: through the keeper: every single rebound for a spare (left until one is back), every chain joined into a long place, each checked; with chains recorded, each chain's descriptors and continuation words by position; and the MAC handler's: each round what its latch holds taken and counted by cause, the first fatal word it kept, and at the end its entries and its longest run in cycles, since the last window's end |
 | `stall` | leaves the ring unserved for the given time, then reads where the walker stands |
 | `hand-over` | nothing: the radio's owner reads the hart's cycle counter before it hands the command and after it has the answer, the radio level's task when it took the command and when it answers; the answer carries the three spans, `down`, `held` and `up` |
 | `turn` | a window, the stop (the walker's edge, the stop request and its hold, the reset after a stop, the release), the cold start, a window |
@@ -53,6 +53,17 @@ until the next boot. The stop takes the hardware down as after a pass; a
 turn that failed after its own stop has left the radio stopped, and the
 stop is then refused as `Down`. A bring-up that fails leaves only the cold
 snapshot.
+
+The MAC bank's events (its raw, status and clear words) are bound to their
+handler on line 19, P4, beside TIMG0 T0's; its enable word is the radio
+task's, which publishes the station mask at a ring's start and masks the
+bank first in its stop, with the bound handler as the authority of its
+enables. The handler samples RAW and STATUS, raises what they hold in a
+latch, and acknowledges the sample; a fatal assertion's RAW word is kept
+(the first until the window takes it) and the RAW sample acknowledged after
+it. Whether an acknowledged fatal cause rises again at once is not
+established. The handler raises no task: the window takes the latch each
+round. The power bank stays masked and is bound to no line.
 
 The radio work is the radio level's one task (a level task on line 17, P2,
 its timer TIMG0 T0 on line 18, P4), private to the radio's owner, which runs on the application

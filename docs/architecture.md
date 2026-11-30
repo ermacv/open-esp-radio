@@ -619,8 +619,10 @@ what has no such deadline lies on the application's level.
   the router's `Silent` proof instead. A part of several sources (a radio's
   interrupt banks and its doorbell) routes them all to its one line, and its
   handler learns which fired from the peripherals' status. A part is bound
-  once and its handler holds it for the image's life: a task asks the
-  handler for each bank transition, and the CPU route never changes.
+  once and its handler holds it for the image's life, and the CPU route
+  never changes. A bank whose enable word is a part of its own (TIMG0's
+  program, the Wi-Fi MAC's enable) leaves that word with its driver, which
+  enables the bank's events with the proof of their part.
   A binding is refused for nothing of the table's: an entry's membership,
   class, handler and cell are its table's by type, and the controller's
   writes name only its own line and sources, by an entry's number at compile
