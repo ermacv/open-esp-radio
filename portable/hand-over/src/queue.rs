@@ -107,32 +107,6 @@ pub struct AffineSpscQueue<T, const DEPTH: usize, C: SpscCursor = CachedSpscCurs
 // with no reservation that could overlap another local copy's publication.
 unsafe impl<T: Send, const DEPTH: usize, C: SpscCursor> Sync for AffineSpscQueue<T, DEPTH, C> {}
 
-impl<T, const DEPTH: usize> AffineSpscQueue<T, DEPTH> {
-    /// Construct an empty cached queue directly in its final storage.
-    /// Only cursor words are initialized; no queued payload exists yet.
-    #[inline]
-    #[allow(
-        unsafe_code,
-        reason = "the queue's two cursors are written in place, its slots stay uninitialized"
-    )]
-    pub fn init_in_place(storage: &mut MaybeUninit<Self>) -> &mut Self {
-        Self::check_capacity();
-        let place = storage.as_mut_ptr();
-        // SAFETY: `place` is the exclusive, aligned storage of one `Self`.
-        // Both cursors are written through raw field pointers, without a
-        // reference to an uninitialized field. `values` is an array of
-        // `UnsafeCell<MaybeUninit<T>>`, for which every byte pattern,
-        // uninitialized included, is a valid value, so after the two writes
-        // every field of `Self` holds a valid value and the storage may be
-        // lent as initialized for the borrow of `storage`.
-        unsafe {
-            (&raw mut (*place).producer).write(CachedSpscCursor(AtomicUsize::new(0)));
-            (&raw mut (*place).consumer).write(CachedSpscCursor(AtomicUsize::new(0)));
-            storage.assume_init_mut()
-        }
-    }
-}
-
 impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
     const fn check_capacity() {
         const {

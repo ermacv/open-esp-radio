@@ -9836,8 +9836,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/hand-over/src/queue.rs",
         "unsafe_code",
-        5,
-        "bounded SPSC cursor ownership serializes every value slot / queue drop releases every still-published affine value / the queue's two cursors are written in place, its slots stay uninitialized / the single consumer owns this published SPSC slot / the sole producer's permit retains its proven vacant cell",
+        4,
+        "bounded SPSC cursor ownership serializes every value slot / queue drop releases every still-published affine value / the single consumer owns this published SPSC slot / the sole producer's permit retains its proven vacant cell",
     ),
     (
         "portable/memory/src/arena.rs",

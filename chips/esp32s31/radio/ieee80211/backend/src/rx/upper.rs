@@ -55,7 +55,7 @@ pub(crate) struct RxFrameQueue<'a, const SLOTS: usize, const BUFFER: usize> {
 impl<'a, const SLOTS: usize, const BUFFER: usize> RxFrameQueue<'a, SLOTS, BUFFER> {
     pub(crate) fn init_in_place(storage: &mut core::mem::MaybeUninit<Self>) -> &mut Self {
         oer_portable_memory::init_in_place!(storage, Self {
-            frames => AffineSpscQueue::init_in_place,
+            frames: const { AffineSpscQueue::new() },
             waker: AtomicWaker::new(),
         })
     }

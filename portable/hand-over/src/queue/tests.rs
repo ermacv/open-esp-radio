@@ -242,11 +242,7 @@ fn dropping_a_vacant_permit_preserves_credit_and_refusal_returns_the_sender() {
 }
 
 #[test]
-#[allow(
-    unsafe_code,
-    reason = "destroy the one complete queue placed in test-owned storage"
-)]
-fn cached_placement_transfers_received_owners_and_drops_only_the_queued_owner() {
+fn received_owners_transfer_and_a_drop_releases_only_the_queued_owner() {
     struct Payload {
         id: usize,
         dropped: Arc<[AtomicUsize; 2]>,
@@ -257,10 +253,7 @@ fn cached_placement_transfers_received_owners_and_drops_only_the_queued_owner() 
         }
     }
     let dropped = Arc::new([const { AtomicUsize::new(0) }; 2]);
-    let mut storage = MaybeUninit::<AffineSpscQueue<Payload, 2>>::uninit();
-    let destination = storage.as_mut_ptr();
-    let queue = AffineSpscQueue::init_in_place(&mut storage);
-    assert!(core::ptr::eq(queue, destination));
+    let mut queue = AffineSpscQueue::<Payload, 2>::new();
     {
         let (sender, receiver) = queue.split();
         assert!(receiver.is_empty());
@@ -283,9 +276,7 @@ fn cached_placement_transfers_received_owners_and_drops_only_the_queued_owner() 
         assert_eq!(dropped[0].load(Ordering::SeqCst), 1);
         assert_eq!(dropped[1].load(Ordering::SeqCst), 0);
     }
-    // SAFETY: placement returned the complete queue at this address, every
-    // endpoint loan ended, and this scope owns its sole destruction right.
-    unsafe { storage.assume_init_drop() };
+    drop(queue);
     assert_eq!(dropped[0].load(Ordering::SeqCst), 1);
     assert_eq!(dropped[1].load(Ordering::SeqCst), 1);
 }

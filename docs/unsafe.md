@@ -655,9 +655,7 @@ and polls and drops it in place. Only the handle can move. Forgetting it
 permanently retains the backing; no safe reset or reuse path exists.
 
 `oer-portable-hand-over`'s `AffineSpscQueue` is its one `unsafe` home: its
-slots are entered by the side its cursors name, and its `init_in_place`
-writes the two cursors through raw field pointers, its slots left
-uninitialized. The latch and the question forbid `unsafe`. The queue
+slots are entered by the side its cursors name. The latch and the question forbid `unsafe`. The queue
 lends short local endpoints without new unsafe operations.
 The original endpoint remains exclusively borrowed. A local producer loan can
 be copied within its one context, supports only synchronous publication and

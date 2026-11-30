@@ -82,7 +82,7 @@ impl ReceiveControl {
         oer_portable_memory::init_in_place!(storage, Self {
             stop: AtomicBool::new(false),
             runner: PriorityWaker::new(),
-            exit => AffineSpscQueue::init_in_place,
+            exit: const { AffineSpscQueue::new() },
             reporter: AtomicWaker::new(),
         })
     }
