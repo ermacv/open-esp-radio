@@ -1,5 +1,5 @@
 #![no_std]
-use oer_portable_memory::AffineSpscQueue;
+use oer_portable_hand_over::AffineSpscQueue;
 
 fn send<T: Send>(_: T) {}
 pub fn endpoint() {

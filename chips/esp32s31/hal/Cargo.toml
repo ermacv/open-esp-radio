@@ -32,6 +32,7 @@ oer-chips-family-drivers-regi2c = { path = "../../family/drivers/regi2c" }
 oer-chips-family-registers-analog-i2c = { path = "../../family/registers/analog-i2c" }
 oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
 oer-portable-memory = { path = "../../../portable/memory" }
+oer-portable-hand-over = { path = "../../../portable/hand-over" }
 oer-portable-time = { path = "../../../portable/time" }
 oer-portable-settle = { path = "../../../portable/settle" }
 oer-chips-esp32s31-pac = { path = "../pac" }

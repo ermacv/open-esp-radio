@@ -27,6 +27,7 @@ bytemuck = { version = "1.25.2", default-features = false, features = ["derive"]
 oer-chips-esp32s31-hal = { path = "../../hal" }
 oer-chips-family-platform-runtime.workspace = true
 oer-portable-memory = { path = "../../../../portable/memory" }
+oer-portable-hand-over = { path = "../../../../portable/hand-over" }
 oer-portable-trace = { path = "../../../../portable/trace" }
 
 # The executor runs on the chip target only.
@@ -37,6 +38,7 @@ oer-portable-embassy-time = { path = "../../../../portable/embassy/time" }
 oer-chips-family-platform-interrupt-table = { path = "../../../family/platform/interrupt-table" }
 oer-chips-family-platform-port = { path = "../../../family/platform/port" }
 oer-portable-memory = { path = "../../../../portable/memory" }
+oer-portable-hand-over = { path = "../../../../portable/hand-over" }
 oer-portable-riscv = { path = "../../../../portable/riscv" }
 oer-portable-time = { path = "../../../../portable/time" }
 static_cell.workspace = true

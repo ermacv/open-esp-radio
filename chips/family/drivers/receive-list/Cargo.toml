@@ -13,7 +13,7 @@ readme = "README.md"
 oer-portable-receive-keeper = { workspace = true }
 
 [dev-dependencies]
-oer-portable-memory = { path = "../../../../portable/memory" }
+oer-portable-hand-over = { path = "../../../../portable/hand-over" }
 
 [lints]
 workspace = true

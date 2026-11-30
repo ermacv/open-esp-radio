@@ -150,7 +150,7 @@ impl<M: Member> Set<M> {
 
 /// A set is what a latch holds: its word is its bits, and a word taken
 /// from a latch keeps only the members' bits.
-impl<M: Member> oer_portable_memory::LatchSet for Set<M> {
+impl<M: Member> oer_portable_hand_over::LatchSet for Set<M> {
     fn word(self) -> u32 {
         self.bits
     }

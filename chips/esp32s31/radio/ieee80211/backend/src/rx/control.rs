@@ -8,7 +8,7 @@ use core::{
 };
 
 use crate::mac::rx::{RxRingError, pool::RxStageTransactionError};
-use oer_portable_memory::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
+use oer_portable_hand_over::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
 use oer_portable_sync::PriorityWaker;
 use oer_portable_waker::AtomicWaker;
 

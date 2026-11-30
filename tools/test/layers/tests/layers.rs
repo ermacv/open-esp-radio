@@ -114,6 +114,7 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
     "chips/family/platform/layout",
     "chips/family/platform/runtime",
     "chips/family/platform/executor",
+    "portable/hand-over",
     "portable/memory",
     "portable/mmio",
     "portable/riscv",
@@ -183,6 +184,7 @@ fn sans_io(package: &str) -> bool {
             && ![
                 "portable/mmio",
                 "portable/riscv",
+                "portable/hand-over",
                 "portable/memory",
                 "portable/waker",
             ]
@@ -9826,16 +9828,16 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unknown, to read",
     ),
     (
-        "portable/memory/src/affine_spsc.rs",
+        "portable/hand-over/src/queue.rs",
         "clippy::indexing_slicing",
         1,
         "internal invariant: a cursor reduced modulo DEPTH is below DEPTH",
     ),
     (
-        "portable/memory/src/affine_spsc.rs",
+        "portable/hand-over/src/queue.rs",
         "unsafe_code",
         5,
-        "bounded SPSC cursor ownership serializes every value slot / queue drop releases every still-published affine value / the audited placement macro initializes every queue field / the single consumer owns this published SPSC slot / the sole producer's permit retains its proven vacant cell",
+        "bounded SPSC cursor ownership serializes every value slot / queue drop releases every still-published affine value / the queue's two cursors are written in place, its slots stay uninitialized / the single consumer owns this published SPSC slot / the sole producer's permit retains its proven vacant cell",
     ),
     (
         "portable/memory/src/arena.rs",

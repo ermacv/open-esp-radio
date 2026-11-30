@@ -247,7 +247,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `&mut` ownership and typestate. `unsafe` stays in `portable/mmio` (volatile
   access; generated register code has none), `portable/riscv` (architectural
   instructions), `portable/memory` (cells, placement, DMA custody, typed symbol
-  exports), `portable/waker`, `portable/hot` (the hot-code attribute's
+  exports), `portable/hand-over` (the queue's slots), `portable/waker`, `portable/hot` (the hot-code attribute's
   section), Espressif interrupt bindings in
   `chips/family/platform/interrupt-table`, the PAC's one root claim, probe
   images, the placement constructor, the HAL's PSRAM owner (slice creation)

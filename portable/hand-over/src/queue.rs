@@ -71,7 +71,7 @@ pub enum AffineSpscTryReceiveError {
 /// a producer cannot manufacture another receiver.
 ///
 /// ```compile_fail,E0499
-/// use oer_portable_memory::AffineSpscQueue;
+/// use oer_portable_hand_over::AffineSpscQueue;
 /// let mut queue = AffineSpscQueue::<u8, 2>::new();
 /// let (first, consumer) = queue.split();
 /// let second = queue.split();
@@ -81,12 +81,12 @@ pub enum AffineSpscTryReceiveError {
 /// Capacity checks run at compile time even in an ordinary function call.
 ///
 /// ```compile_fail,E0080
-/// use oer_portable_memory::AffineSpscQueue;
+/// use oer_portable_hand_over::AffineSpscQueue;
 /// let queue = AffineSpscQueue::<u8, 0>::new();
 /// ```
 ///
 /// ```compile_fail,E0080
-/// use oer_portable_memory::AffineSpscQueue;
+/// use oer_portable_hand_over::AffineSpscQueue;
 /// let queue = AffineSpscQueue::<(), { usize::MAX / 2 + 1 }>::new();
 /// ```
 pub struct AffineSpscQueue<T, const DEPTH: usize, C: SpscCursor = CachedSpscCursor> {
@@ -113,18 +113,23 @@ impl<T, const DEPTH: usize> AffineSpscQueue<T, DEPTH> {
     #[inline]
     #[allow(
         unsafe_code,
-        reason = "the audited placement macro initializes every queue field"
+        reason = "the queue's two cursors are written in place, its slots stay uninitialized"
     )]
     pub fn init_in_place(storage: &mut MaybeUninit<Self>) -> &mut Self {
         Self::check_capacity();
-        crate::init_in_place!(
-            storage,
-            Self {
-                values: [const { UnsafeCell::new(MaybeUninit::uninit()) }; DEPTH],
-                producer: CachedSpscCursor(AtomicUsize::new(0)),
-                consumer: CachedSpscCursor(AtomicUsize::new(0)),
-            }
-        )
+        let place = storage.as_mut_ptr();
+        // SAFETY: `place` is the exclusive, aligned storage of one `Self`.
+        // Both cursors are written through raw field pointers, without a
+        // reference to an uninitialized field. `values` is an array of
+        // `UnsafeCell<MaybeUninit<T>>`, for which every byte pattern,
+        // uninitialized included, is a valid value, so after the two writes
+        // every field of `Self` holds a valid value and the storage may be
+        // lent as initialized for the borrow of `storage`.
+        unsafe {
+            (&raw mut (*place).producer).write(CachedSpscCursor(AtomicUsize::new(0)));
+            (&raw mut (*place).consumer).write(CachedSpscCursor(AtomicUsize::new(0)));
+            storage.assume_init_mut()
+        }
     }
 }
 
@@ -291,7 +296,7 @@ impl<'queue, T, const DEPTH: usize, C: SpscCursor> AffineSpscSender<'queue, T, D
     /// Neither refusal nor dropping a permit advances the producer cursor.
     ///
     /// ```compile_fail,E0502
-    /// use oer_portable_memory::AffineSpscQueue;
+    /// use oer_portable_hand_over::AffineSpscQueue;
     /// let mut queue = AffineSpscQueue::<u8, 1>::new();
     /// let (mut sender, receiver) = queue.split();
     /// let permit = sender.try_reserve().ok().unwrap();
@@ -300,7 +305,7 @@ impl<'queue, T, const DEPTH: usize, C: SpscCursor> AffineSpscSender<'queue, T, D
     /// ```
     ///
     /// ```
-    /// use oer_portable_memory::AffineSpscQueue;
+    /// use oer_portable_hand_over::AffineSpscQueue;
     /// let mut queue = AffineSpscQueue::<u8, 1>::new();
     /// let (mut sender, receiver) = queue.split();
     /// sender.try_reserve().ok().unwrap().send(1);

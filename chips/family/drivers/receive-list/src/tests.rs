@@ -608,7 +608,7 @@ fn a_doorbell_not_taken_in_a_walk_let_go_is_answered_by_the_next_walk_s_end() {
 
 #[test]
 fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a_spare() {
-    use oer_portable_memory::AffineSpscQueue;
+    use oer_portable_hand_over::AffineSpscQueue;
     use oer_portable_receive_keeper::{Down, Ends, Place, Stop};
 
     let mut model = Model::<N>::published();
@@ -677,7 +677,7 @@ fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a
 
 #[test]
 fn the_keeper_over_the_order_discards_a_chain_longer_than_its_places() {
-    use oer_portable_memory::AffineSpscQueue;
+    use oer_portable_hand_over::AffineSpscQueue;
     use oer_portable_receive_keeper::{Down, Ends, Place, Stop};
 
     const SHORT: usize = 300;
@@ -821,7 +821,7 @@ fn a_chain_ending_in_the_tail_is_given_once_the_walker_leaves_it() {
 
 #[test]
 fn the_keeper_over_the_order_counts_the_whole_list_chain_and_goes_on() {
-    use oer_portable_memory::AffineSpscQueue;
+    use oer_portable_hand_over::AffineSpscQueue;
     use oer_portable_receive_keeper::{Down, Ends, Place, Stop};
 
     const SHORT: usize = 300;

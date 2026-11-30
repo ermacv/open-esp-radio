@@ -1351,6 +1351,7 @@ dependencies = [
  "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-diagnostics",
+ "oer-portable-hand-over",
  "oer-portable-memory",
  "oer-portable-mmio",
  "oer-portable-riscv",
@@ -1431,6 +1432,7 @@ dependencies = [
  "oer-portable-clock",
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
+ "oer-portable-hand-over",
  "oer-portable-memory",
  "oer-portable-riscv",
  "oer-portable-time",
@@ -1495,7 +1497,7 @@ version = "0.1.0"
 name = "oer-chips-family-drivers-receive-list"
 version = "0.1.0"
 dependencies = [
- "oer-portable-memory",
+ "oer-portable-hand-over",
  "oer-portable-receive-keeper",
 ]
 
@@ -1846,6 +1848,7 @@ dependencies = [
  "oer-portable-cooperate",
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
+ "oer-portable-hand-over",
  "oer-portable-memory",
  "oer-portable-mmio",
  "oer-portable-receive-keeper",
@@ -2029,6 +2032,13 @@ name = "oer-portable-events"
 version = "0.1.0"
 
 [[package]]
+name = "oer-portable-hand-over"
+version = "0.1.0"
+dependencies = [
+ "oer-tools-test-ui-cases",
+]
+
+[[package]]
 name = "oer-portable-hot"
 version = "0.1.0"
 
@@ -2037,6 +2047,7 @@ name = "oer-portable-memory"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "oer-portable-hand-over",
  "oer-portable-sync",
  "oer-portable-waker",
  "oer-tools-test-ui-cases",
@@ -2054,7 +2065,7 @@ dependencies = [
 name = "oer-portable-receive-keeper"
 version = "0.1.0"
 dependencies = [
- "oer-portable-memory",
+ "oer-portable-hand-over",
 ]
 
 [[package]]

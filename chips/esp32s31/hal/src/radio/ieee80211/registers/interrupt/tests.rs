@@ -506,7 +506,7 @@ fn the_seen_set_names_each_observed_cause_and_side_event() {
 #[test]
 fn a_latched_word_keeps_only_the_seen_members() {
     use super::{MacInterruptSeen, MacInterruptSeenSet};
-    use oer_portable_memory::LatchSet;
+    use oer_portable_hand_over::LatchSet;
     let set = MacInterruptSeen::RxSuccess
         .set()
         .union(MacInterruptSeen::FatalAssertion.set());
