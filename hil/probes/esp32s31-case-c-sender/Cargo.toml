@@ -23,6 +23,7 @@ oer-chips-esp32s31-platform-board = { path = "../../../chips/esp32s31/platform/b
 oer-chips-family-platform-runtime = { path = "../../../chips/family/platform/runtime" }
 oer-chips-esp32s31-platform-runtime = { path = "../../../chips/esp32s31/platform/runtime" }
 oer-chips-family-platform-executor = { path = "../../../chips/family/platform/executor" }
+oer-chips-family-platform-port = { path = "../../../chips/family/platform/port" }
 oer-chips-family-drivers-usb-serial-jtag.workspace = true
 embedded-io-async = "0.7.0"
 oer-portable-embassy-time = { path = "../../../portable/embassy/time" }

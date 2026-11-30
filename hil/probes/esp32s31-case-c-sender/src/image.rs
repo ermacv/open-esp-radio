@@ -19,7 +19,7 @@ use oer_chips_esp32s31_hal::{
         efuse::{FactoryIdentity, Interface},
         software_interrupt::FromCpu0Irq,
         system_timer::SystimerAlarm1,
-        timg0_alarm::{MAX_DELAY_MICROS, Timg0AlarmInterrupt, Timg0AlarmProgram},
+        timg0_alarm::Timg0AlarmInterrupt,
     },
     radio::ieee80211::{
         dma::{
@@ -34,7 +34,7 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_esp32s31_radio_phy::{PhyCalibrationIdentity, phy_get_rf_cal_version};
-use oer_chips_family_platform_executor::{Executor, LevelAlarm, LevelNotify, Running};
+use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, SenderRequest};
 use oer_portable_clock::{Clock, Timer};
 use oer_portable_diagnostics::{Name, name};
@@ -97,9 +97,10 @@ pub type RadioNotify = LevelNotify<
     oer_chips_esp32s31_hal::system::platform::LinePend<'static, 0, 17>,
 >;
 /// The radio level's end of the hand-over.
-pub type RadioWork = crate::radio::Work<SenderCommand, Answer, RadioNotify>;
+pub type RadioWork = crate::radio::Work<SenderCommand, Outcome, RadioNotify>;
 
-/// What the radio level's task is started with.
+/// What the radio level's task is started with, and what its end gives
+/// back whole: a second start takes exactly what the first took.
 pub struct RadioStart {
     parts: SessionParts,
     work: RadioWork,
@@ -107,41 +108,22 @@ pub struct RadioStart {
     alarm: RadioAlarmProgram,
 }
 
+/// TIMG0 T0 as the radio task's alarm.
+pub type RadioAlarmProgram =
+    oer_chips_esp32s31_platform_runtime::level_alarm::Timg0LevelAlarm<RadioAlarm>;
+
 oer_chips_family_platform_executor::level_task! {
     RadioLevel: RadioTask, Esp32s31 {
-        start: RadioStart, future: SessionRun, output: core::convert::Infallible,
+        start: RadioStart, future: SessionRun, output: RadioStart,
     } = session_future;
 }
 
-/// TIMG0 T0 as the radio task's alarm: its program part and the proof that
-/// its interrupt is bound to its handler.
-pub struct RadioAlarmProgram {
-    program: Timg0AlarmProgram,
-    bound: oer_chips_family_platform_interrupt_table::Bound<RadioAlarm>,
-}
+/// The radio level's line, held in the owner's place.
+type RadioLine = LevelLine<RadioLevel, oer_chips_esp32s31_hal::system::platform::TaskControl<0>>;
 
-impl LevelAlarm for RadioAlarmProgram {
-    fn arm_after(&mut self, delay: Duration) {
-        // From one microsecond to the longest the alarm holds: a longer
-        // deadline is asked again when the alarm comes.
-        let micros = match delay.as_micros() {
-            0 => 1,
-            micros => micros.min(MAX_DELAY_MICROS),
-        };
-        if self
-            .program
-            .arm_after(Duration::from_micros(micros), &self.bound)
-            .is_err()
-        {
-            // Inside the alarm's range by the bounds above: no delay is
-            // refused, and the alarm stays as the last arm left it.
-            self.program.disarm();
-        }
-    }
-    fn disarm(&mut self) {
-        self.program.disarm();
-    }
-}
+/// The radio task's polls: the probe's own record for the case of a
+/// restart.
+static POLLS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// TIMG0 T0's handler: its alarm acknowledged, the radio task pended.
 pub fn radio_alarm(
@@ -255,7 +237,7 @@ fn main(
     let software = runtime_software_interrupts;
     // The radio level's task: its line bound disabled, TIMG0 T0's
     // interrupt bound to its handler above it.
-    let (radio_line, radio_bound) =
+    let (mut radio_line, resting, radio_bound) =
         oer_chips_family_platform_executor::level::bind::<RadioLevel, _, 0, _>(
             adopted.router(),
             interrupts.radio,
@@ -270,10 +252,8 @@ fn main(
     ) else {
         fail(name!("radio-alarm"; 32));
     };
-    let alarm = RadioAlarmProgram {
-        program: runtime_timg0.program,
-        bound: alarm_bound,
-    };
+    let alarm = RadioAlarmProgram::new(runtime_timg0.program, alarm_bound);
+    let pend = RadioPend::of_task(&radio_bound, pend_lines.line::<17>());
     let notifies = (
         RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>())),
         RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>())),
@@ -311,6 +291,7 @@ fn main(
                 observed,
                 platform,
                 pads.received(),
+                pair::debugger_attached(),
             )
         },
     };
@@ -323,7 +304,8 @@ fn main(
     };
     // The acceptance point: the radio level's task started, its line
     // enabled; its first entry comes once interrupts are enabled.
-    let running = radio_line.start(
+    radio_line.start(
+        resting,
         RadioStart {
             parts,
             work,
@@ -349,7 +331,9 @@ fn main(
         observing,
         owner: Owner {
             commands,
-            radio: running,
+            radio: radio_line,
+            pend,
+            hart: on_hart,
         },
     };
     let (mut router, hart) = match adopted.enable_interrupts() {
@@ -415,6 +399,7 @@ static WRITER: static_cell::ConstStaticCell<oer_hil_agent::Writer> =
 /// endpoint's answer, a refusal included. Its copy into the hand-over's
 /// place and out of it is a payload's copy.
 pub(crate) enum Answer {
+    LevelRestarted(service::LevelRestarted),
     SnapshotPage(service::SnapshotPage),
     BroughtUp(service::BroughtUp),
     Counters(service::Counters),
@@ -423,6 +408,12 @@ pub(crate) enum Answer {
     Sent(service::Sent),
     SentOne(service::SentOne),
     Bursted(service::Bursted),
+}
+
+impl From<service::LevelRestarted> for Answer {
+    fn from(answer: service::LevelRestarted) -> Self {
+        Self::LevelRestarted(answer)
+    }
 }
 
 impl From<service::SnapshotPage> for Answer {
@@ -479,6 +470,7 @@ impl oer_hil_agent::serve::Answer for Answer {
         frame: oer_hil_agent::serve::Frame<'f>,
     ) -> oer_hil_agent::serve::Written<'f> {
         match self {
+            Self::LevelRestarted(answer) => frame.write(answer),
             Self::SnapshotPage(answer) => frame.write(answer),
             Self::BroughtUp(answer) => frame.write(answer),
             Self::Counters(answer) => frame.write(answer),
@@ -495,13 +487,25 @@ impl oer_hil_agent::serve::Answer for Answer {
 /// it for each command, and it commands the radio level's task through the
 /// radio's hand-over, whose asking end it holds alone.
 pub(crate) struct Owner {
-    commands: crate::radio::Commands<SenderCommand, Answer, RadioNotify>,
-    /// The radio level's task, running: its retirement is the owner's.
-    #[expect(
-        dead_code,
-        reason = "kept for the retirement; the pair's end command, which takes it, removes this"
-    )]
-    radio: Running<RadioLevel, oer_chips_esp32s31_hal::system::platform::TaskControl<0>>,
+    commands: crate::radio::Commands<SenderCommand, Outcome, RadioNotify>,
+    /// The radio level's line, in the owner's place for the image's life.
+    radio: RadioLine,
+    /// The owner's own pend of the radio level's line: a restart's late
+    /// pend and its control.
+    pend: RadioPend,
+    /// The proof that the owner runs on hart 0, the radio level's.
+    hart: oer_portable_riscv::OnHart<0>,
+}
+
+/// What the radio level's task gives for a command through the hand-over:
+/// an answer, or the end a restart asked, answered at rest.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a message: the task builds its answer once and the owner takes it"
+)]
+pub(crate) enum Outcome {
+    Answer(Answer),
+    Ending,
 }
 
 impl oer_hil_agent::serve::Run<Owner> for SenderCommand {
@@ -509,11 +513,34 @@ impl oer_hil_agent::serve::Run<Owner> for SenderCommand {
     type Trap = core::convert::Infallible;
     async fn run(self, owner: &mut Owner) -> oer_hil_agent::serve::Ran<Answer, Self::Trap> {
         use oer_hil_agent::serve::{After, Unanswered};
+        let restart = match self {
+            SenderCommand::LevelRestart(request) => Some(request.disabled),
+            _ => None,
+        };
         // One command is in work at a time by the console's borrow of the
         // owner, so the command's place is free.
         owner.commands.hand(self).map_err(|_| Unanswered)?;
         match owner.commands.answered().await {
-            oer_portable_memory::Answered::Given(answer) => Ok((answer, After::Nothing)),
+            oer_portable_memory::Answered::Given(Outcome::Answer(answer)) => {
+                Ok((answer, After::Nothing))
+            }
+            // The radio level's task ended at rest: the owner retires it and
+            // starts it again with what it gave back.
+            oer_portable_memory::Answered::Given(Outcome::Ending) => {
+                let Some(disabled) = restart else {
+                    return Err(Unanswered);
+                };
+                let pend = &owner.pend;
+                let restarted = crate::radio::restart(
+                    &mut owner.radio,
+                    &owner.hart,
+                    |hart| pend.from_task(hart),
+                    &POLLS,
+                    disabled,
+                )
+                .await;
+                Ok((Answer::LevelRestarted(restarted), After::Nothing))
+            }
             // The radio level's task dropped its permit.
             oer_portable_memory::Answered::Unanswered => Err(Unanswered),
         }
@@ -533,7 +560,7 @@ impl service::SenderObserver for Observing {
 }
 
 /// The radio's hand-over between its owner and the radio level's task.
-static RADIO: static_cell::StaticCell<crate::radio::Handover<SenderCommand, Answer, RadioNotify>> =
+static RADIO: static_cell::StaticCell<crate::radio::Handover<SenderCommand, Outcome, RadioNotify>> =
     static_cell::StaticCell::new();
 
 /// What the host's link takes at boot: the console, this boot's identity,
@@ -589,10 +616,11 @@ mod amsdu;
 mod ccmp;
 mod transmit;
 
-type SessionRun = impl core::future::Future<Output = core::convert::Infallible>;
+type SessionRun = impl core::future::Future<Output = RadioStart>;
 
 /// The radio level's one task: the worker that drives the radio, each step
-/// as the host asks for it, under its timer's driver.
+/// as the host asks for it, under its timer's driver, its polls counted.
+/// Ended before its bring-up by a restart, it gives its start back whole.
 #[define_opaque(SessionRun)]
 fn session_future(start: RadioStart) -> SessionRun {
     async move {
@@ -603,14 +631,22 @@ fn session_future(start: RadioStart) -> SessionRun {
             mut alarm,
         } = start;
         let timer = TaskTimer::new(EmbassyClock);
-        let worked = oer_chips_family_platform_executor::level::drive(
-            &timer,
-            &mut alarm,
-            worker(parts, work, reset, &timer),
+        let worked = crate::radio::polls_counted(
+            &POLLS,
+            oer_chips_family_platform_executor::level::drive(
+                &timer,
+                &mut alarm,
+                worker(parts, work, reset, &timer),
+            ),
         )
         .await;
         match worked {
-            Ok(never) => never,
+            Ok((parts, work)) => RadioStart {
+                parts,
+                work,
+                reset,
+                alarm,
+            },
             Err(Ended::Console) => fail(name!("console"; 32)),
         }
     }
@@ -635,14 +671,14 @@ fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]>
 /// The permit of one command's result: the radio level's task names no
 /// part of the HIL agent, only the service's request and answer types as
 /// data.
-type Reply<'a> = crate::radio::Done<'a, Answer>;
+type Reply<'a> = crate::radio::Done<'a, Outcome>;
 
 /// Gives a command's result through its permit. A function of its own, so
 /// that the waker call of the hand-over keeps its inline scope and the image's
 /// stack analysis resolves it to the executor's vtable (`Fact::WakerVtables`).
 #[inline(never)]
 fn answer(done: Reply<'_>, body: impl Into<Answer>) {
-    done.answer(body.into());
+    done.answer(Outcome::Answer(body.into()));
 }
 
 /// Answer `request` with its endpoint's refusal.
@@ -660,6 +696,9 @@ fn refuse(identity: Reply<'_>, request: SenderCommand, refusal: Refusal) {
         SenderCommand::Round(_) => answer(identity, service::Sent::Refused(refusal)),
         SenderCommand::Single(_) => answer(identity, service::SentOne::Refused(refusal)),
         SenderCommand::Burst(_) => answer(identity, service::Bursted::Refused(refusal)),
+        SenderCommand::LevelRestart(_) => {
+            answer(identity, service::LevelRestarted::Refused(refusal));
+        }
     }
 }
 
@@ -688,12 +727,14 @@ fn next(sequence: &mut u16) -> u16 {
 }
 
 /// The sender's worker: each step the host asks for, in its order.
+/// A restart asked before the bring-up ends it, the session's parts and the
+/// hand-over's end given back.
 async fn worker(
     parts: SessionParts,
     mut inbox: RadioWork,
     reset: u32,
     waits: &TaskTimer,
-) -> Result<core::convert::Infallible, Ended> {
+) -> Result<(SessionParts, RadioWork), Ended> {
     let identity = parts.identity;
     let cycles = parts.cycles;
     let ap = parts.ap;
@@ -701,6 +742,11 @@ async fn worker(
         let (request, id) = inbox.next().await;
         match request {
             SenderCommand::BringUp(_) => break id,
+            // Before the bring-up: the end, answered before the task returns.
+            SenderCommand::LevelRestart(_) => {
+                id.answer(Outcome::Ending);
+                return Ok((parts, inbox));
+            }
             other => refuse(id, other, Refusal::NotUp),
         }
     };
@@ -821,7 +867,7 @@ async fn worker(
                 bring,
                 service::BroughtUp::Failed(service::Failure { phase, index }),
             );
-            return down(inbox).await;
+            return down(inbox).await.map(|never| match never {});
         }
     };
     answer(
@@ -844,6 +890,9 @@ async fn worker(
             SenderCommand::SnapshotUp(request) => answer(id, pair::page(&up, request.page)),
             SenderCommand::BringUp(_) => {
                 answer(id, service::BroughtUp::Refused(Refusal::AlreadyUp));
+            }
+            SenderCommand::LevelRestart(_) => {
+                answer(id, service::LevelRestarted::Refused(Refusal::AlreadyUp));
             }
             SenderCommand::ReceiveCounters(_) => answer(
                 id,
@@ -1047,7 +1096,7 @@ async fn worker(
                 )
                 .unwrap_or(u32::MAX);
                 answer(id, service::Stopped::Stopped { micros });
-                return down(inbox).await;
+                return down(inbox).await.map(|never| match never {});
             }
         }
     }

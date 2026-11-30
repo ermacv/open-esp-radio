@@ -9,17 +9,19 @@
 //!   makes one call of each.
 //! - **The bind** ([`bind`]) takes the entry's token: the router binds the
 //!   line disabled and gives its pend and its control, once; the pend goes
-//!   to the place's slot, and the owner's handle ([`TaskLine`]) holds the
-//!   control and a pend by value.
-//! - **A start** ([`TaskLine::start`]) writes the start into the place,
-//!   enables the line and pends it: the acceptance point.
+//!   to the place's slot. The owner's handle ([`LevelLine`]) holds the
+//!   place's owner side, the control and a pend, and stays in its owner's
+//!   place: every transition takes it by `&mut`, and the order is kept by
+//!   two zero-sized proofs, [`Resting`] and [`Ended`].
+//! - **A start** ([`LevelLine::start`]) takes [`Resting`], writes the start
+//!   into the place, enables the line and pends it: the acceptance point.
 //! - **The poll** ([`enter`]) is the place's one entry operation, under the
 //!   vector's witness: the future made in place from the start at the first
 //!   entry, polled with the level waker, and at its end dropped and its
 //!   output sent.
-//! - **The end** ([`Running::ended`]) gives the output with the proof
-//!   ([`Ended`]); **the retirement** ([`Running::retire`]) takes the proof,
-//!   disables the line, clears its pending byte and empties the place.
+//! - **The end** ([`LevelLine::ended`]) gives the output with [`Ended`];
+//!   **the retirement** ([`LevelLine::retire`]) takes it, disables the line,
+//!   clears its pending byte, empties the place and gives [`Resting`].
 //!
 //! The level waker's data is the address of the place's pend slot: even by
 //! the slot's alignment, which the place checks at build, where a task's
@@ -53,7 +55,7 @@ use oer_chips_family_platform_interrupt_table::{
     Here, Router, TaskController, TaskEntry, TaskLineControl, TaskLinePend,
 };
 use oer_portable_clock::{Clock, Timer};
-use oer_portable_memory::{LevelEnded, LevelResting, LevelRunning};
+use oer_portable_memory::{LevelEnded, LevelIdle, LevelOwner};
 use oer_portable_riscv::OnHart;
 use oer_portable_time::{Duration, Instant};
 
@@ -68,13 +70,17 @@ pub type PlaceOf<H> = LevelPlace<
     <H as LevelHost>::Output,
     <<H as LevelHost>::Binding as Wakes>::LevelPend,
 >;
-type RestingOf<H> = LevelResting<
+type OwnerOf<H> = LevelOwner<
     <H as LevelHost>::Start,
     <H as LevelHost>::Future,
     <H as LevelHost>::Output,
     <<H as LevelHost>::Binding as Wakes>::LevelPend,
 >;
-type RunningOf<H> = LevelRunning<
+
+/// The proof that level task `H`'s place is at rest, its line disabled and
+/// its pending byte cleared: made by the bind and by a retirement, taken by
+/// a start. Zero-sized; neither `Copy` nor `Clone`.
+pub type Resting<H> = LevelIdle<
     <H as LevelHost>::Start,
     <H as LevelHost>::Future,
     <H as LevelHost>::Output,
@@ -82,7 +88,7 @@ type RunningOf<H> = LevelRunning<
 >;
 
 /// The proof that level task `H`'s future returned and its output was
-/// taken: made only by [`Running::ended`]. Zero-sized; neither `Copy` nor
+/// taken: made only by [`LevelLine::ended`]. Zero-sized; neither `Copy` nor
 /// `Clone`.
 pub type Ended<H> = LevelEnded<
     <H as LevelHost>::Start,
@@ -110,35 +116,29 @@ pub trait LevelHost: Sized + 'static {
     fn make(start: Self::Start) -> Self::Future;
 }
 
-/// The line of level task `H`, bound and disabled: the place's resting
-/// handle, the line's control `K` and its pend. What the bind gives and a
-/// retirement gives back.
-#[must_use = "the task's line is started and retired only through its line"]
-pub struct TaskLine<H: LevelHost, K> {
-    place: RestingOf<H>,
+/// The line of level task `H`: the place's owner side, the line's control
+/// `K` and its pend. Made once by the bind; it stays in its owner's place,
+/// and every transition takes it by `&mut`.
+pub struct LevelLine<H: LevelHost, K> {
+    place: OwnerOf<H>,
     control: K,
     pend: <H::Binding as Wakes>::LevelPend,
 }
 
-/// Level task `H` started: its line enabled until the retirement.
-#[must_use = "a running task is retired only through this value"]
-pub struct Running<H: LevelHost, K> {
-    place: RunningOf<H>,
-    control: K,
-    pend: <H::Binding as Wakes>::LevelPend,
-}
+/// What a bind gives: the line, the proof of its rest and the proof of the
+/// bind, from which the task's pends are made.
+type Bound<H, K> = (
+    LevelLine<H, K>,
+    Resting<H>,
+    oer_chips_family_platform_interrupt_table::TaskBound<<H as LevelHost>::Entry>,
+);
 
 /// Bind level task `H`'s line: the router binds it disabled and gives its
 /// pend and control, once (the token); the pend goes to the place's slot.
-/// With the line, the proof of the bind, from which the task's pends are
-/// made.
 pub fn bind<H, C, const HART: u8, T>(
     router: &mut Router<C, HART, T>,
     token: H::Entry,
-) -> (
-    TaskLine<H, C::TaskControl>,
-    oer_chips_family_platform_interrupt_table::TaskBound<H::Entry>,
-)
+) -> Bound<H, C::TaskControl>
 where
     H: LevelHost,
     H::Entry: oer_chips_family_platform_interrupt_table::Entry<Table = T>,
@@ -148,65 +148,49 @@ where
     let (bound, pend, control) = router.bind_task_line(token);
     // SAFETY: the bind consumed the entry's token, so this is the place's
     // one bind; no other operation on it ran before: the entry runs only
-    // with its line enabled, which only the `TaskLine` this gives does, and
-    // a level waker exists only from an entry.
-    let place = unsafe { H::place().bind(pend.clone()) };
+    // with its line enabled, which only a start through the `LevelLine` this
+    // gives does, and a level waker exists only from an entry.
+    let (place, resting) = unsafe { H::place().bind(pend.clone()) };
     (
-        TaskLine {
+        LevelLine {
             place,
             control,
             pend,
         },
+        resting,
         bound,
     )
 }
 
-impl<H: LevelHost, K: TaskLineControl<0>> TaskLine<H, K> {
-    /// Start the task with `start`: the start into its place, its line
-    /// enabled and pended, the acceptance point. Refuses nothing.
-    pub fn start(self, start: H::Start, hart: &OnHart<0>) -> Running<H, K> {
-        let TaskLine {
-            place,
-            mut control,
-            pend,
-        } = self;
-        let place = place.start(start);
-        control.enable(hart);
-        pend.pend(hart);
-        Running {
-            place,
-            control,
-            pend,
-        }
+impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
+    /// Start the task with `start`, taking the proof of its rest: the start
+    /// into its place, its line enabled and pended, the acceptance point.
+    /// Refuses nothing.
+    pub fn start(&mut self, resting: Resting<H>, start: H::Start, hart: &OnHart<0>) {
+        self.place.start(resting, start);
+        self.control.enable(hart);
+        self.pend.pend(hart);
     }
-}
 
-impl<H: LevelHost, K: TaskLineControl<0>> Running<H, K> {
     /// The end of the task: once its future returned, its output with the
     /// proof of it.
+    ///
+    /// It belongs between a start and its retirement: at rest no future runs
+    /// and nothing ends it.
     pub async fn ended(&mut self) -> (Ended<H>, H::Output) {
         self.place.ended().await
     }
 
-    /// Retire the ended task: its line disabled and its pending byte
-    /// cleared, then its place empty.
-    pub fn retire(self, ended: Ended<H>, hart: &OnHart<0>) -> TaskLine<H, K> {
-        let Running {
-            place,
-            mut control,
-            pend,
-        } = self;
-        control.disable(hart);
-        control.clear(hart);
+    /// Retire the ended task, taking the proof of its end: its line disabled
+    /// and its pending byte cleared, then its place empty; the proof of its
+    /// rest.
+    pub fn retire(&mut self, ended: Ended<H>, hart: &OnHart<0>) -> Resting<H> {
+        self.control.disable(hart);
+        self.control.clear(hart);
         // SAFETY: the line is disabled by the store above, made by its
         // holder on its hart, where the owner runs below the entry: no entry
         // runs now or until the next start enables it.
-        let place = unsafe { place.rest(ended) };
-        TaskLine {
-            place,
-            control,
-            pend,
-        }
+        unsafe { self.place.rest(ended) }
     }
 }
 
