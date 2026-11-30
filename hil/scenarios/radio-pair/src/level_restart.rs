@@ -3,11 +3,11 @@
 //! the control once. The owner counts the task's polls: a pend of the ended
 //! line, still enabled, polls nothing; the start polls once. The control
 //! stores a pend while the retired line is disabled: the enable finds it,
-//! and the start polls twice. On the receiver, ten waits of 100 µs after
-//! each start show its timer back.
+//! and the start polls twice. On the receiver, one request's waits of
+//! 100 µs after each start show its timer back.
 
 use oer_hil_services_radio_pair::{
-    DisabledPend, LevelRestart, LevelRestarted, LevelWait, LevelWaited, Withdraw,
+    DisabledPend, LEVEL_WAITS, LevelRestart, LevelRestarted, LevelWait, LevelWaited, Withdraw,
 };
 use oer_tools_hil_harness::{Cx, Failure};
 
@@ -15,8 +15,7 @@ use crate::{RECEIVER, SENDER, STEP, keep};
 
 /// The restarts a board takes before its control.
 const ROUNDS: usize = 10;
-/// The waits after a receiver's start, and their length.
-const WAITS: u8 = 10;
+/// The length of each wait after a start.
 const WAIT_MICROS: u32 = 100;
 
 /// One restart of `role`'s task, kept as `name`.
@@ -56,10 +55,14 @@ fn verdict(late: u32, start: u32, disabled: DisabledPend) -> Result<(), String> 
 /// The receiver's waits after a start: none shorter than asked, one alarm
 /// each.
 fn waits_after(cx: &mut Cx<'_>, name: &str) -> Result<Result<(), String>, Failure> {
+    // One request's worth, the most the service answers at once, so that
+    // the count asked is the count answered.
+    let count = u8::try_from(LEVEL_WAITS)
+        .map_err(|_| Failure::Fail(format!("{LEVEL_WAITS} waits exceed a request's count")))?;
     let answer = cx.device(RECEIVER)?.call(
         LevelWait {
             micros: WAIT_MICROS,
-            count: WAITS,
+            count,
             withdraw: Withdraw::Alone,
         },
         STEP,
@@ -79,8 +82,8 @@ fn waits_after(cx: &mut Cx<'_>, name: &str) -> Result<Result<(), String>, Failur
             .find(|wait| wait.systimer_micros < WAIT_MICROS || wait.alarms != 1)
         {
             Some(wait) => Err(format!("a wait after the start took {wait:?}")),
-            None if waits.len() == usize::from(WAITS) => Ok(()),
-            None => Err(format!("{} waits of {WAITS}", waits.len())),
+            None if waits.len() == LEVEL_WAITS => Ok(()),
+            None => Err(format!("{} waits of {LEVEL_WAITS}", waits.len())),
         },
     )
 }
