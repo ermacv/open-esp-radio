@@ -39,9 +39,11 @@ use oer_chips_esp32s31_hal::{
             space::ChipDma,
         },
         init::MacColdStartConfig,
-        registers::WifiRxDmaRegisters,
+        registers::{MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters},
     },
-    system::owner::{MacInterruptRegisters, MacPowerInterruptRegisters, RadioAccess},
+    system::owner::{
+        MacInterruptEnable, MacInterruptEventRegisters, MacPowerInterruptRegisters, RadioAccess,
+    },
     system::root::Root,
 };
 use oer_chips_esp32s31_platform_board as board;
@@ -59,7 +61,10 @@ use oer_portable_clock::{Clock, Timer};
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
 use oer_portable_memory::arena::{Arena, Handle};
-use oer_portable_memory::{AffineSpscQueue, AffineSpscTrySendError};
+use oer_portable_memory::{
+    AffineSpscQueue, AffineSpscTrySendError, FirstKept, KeepFirst, Kept, Latch, LatchRaise,
+    LatchTake, TakeKept,
+};
 use oer_portable_receive_keeper::{self as keeper, Ends, Place};
 use oer_portable_settle::SettleCounter as _;
 use oer_portable_time::{Duration, Instant};
@@ -111,6 +116,7 @@ oer_chips_family_platform_interrupt_table::interrupt_table! {
     wake: WakeToken = FromCpu0Irq => oer_chips_family_platform_executor::wake_handler::<Esp32s31, 0, FromCpu0Irq>, line 40, context app, hart 0, Hardware;
     radio: RadioTask = oer_chips_family_platform_interrupt_table::TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
     radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
+    wifi: WifiIrq = WifiPart => wifi_interrupt, line 19, context radio_irq, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::usb::interrupt, line 41, context app, hart 0, Hardware;
     app_alarm: AppAlarm = SystimerAlarm1 => oer_chips_family_platform_executor::alarm_interrupt::<AppTasks, 1, SystimerAlarm1>, line 42, context app, hart 0, Hardware;
 }
@@ -184,6 +190,70 @@ pub fn radio_alarm(
         alarm.pend.from_handler(&here);
     }
 }
+/// The MAC bank's events with what their handler raises: the latch of what
+/// it saw and the first fatal word kept.
+pub type WifiPart =
+    oer_chips_family_platform_interrupt_table::WithPend<MacInterruptEventRegisters, MacRaise>;
+
+/// What the MAC handler raises.
+pub struct MacRaise {
+    seen: LatchRaise<MacInterruptSeenSet>,
+    fatal: KeepFirst,
+}
+
+/// What the MAC handler raised, as its reader takes it: the latch's end and
+/// the kept fatal word's.
+pub struct MacSeen {
+    seen: LatchTake<MacInterruptSeenSet>,
+    fatal: TakeKept,
+}
+
+/// The latch of what the MAC handler saw, and its first fatal word.
+static MAC_SEEN: static_cell::ConstStaticCell<Latch<MacInterruptSeenSet>> =
+    static_cell::ConstStaticCell::new(Latch::new());
+static MAC_FATAL: static_cell::ConstStaticCell<FirstKept> =
+    static_cell::ConstStaticCell::new(FirstKept::new());
+
+/// The MAC handler's entries and its longest run in CPU cycles, from its
+/// first statement to its last: the probe's own record, taken by each
+/// window.
+static MAC_ENTRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static MAC_LONGEST: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// The MAC bank's handler: RAW and STATUS sampled, what they hold latched,
+/// the sample acknowledged. A fatal assertion's RAW word is kept (the first
+/// until its reader takes it), and the RAW sample is acknowledged after it,
+/// so the line goes quiet with nothing observed lost. Not established:
+/// whether an acknowledged fatal cause rises again at once; if it does, this
+/// handler is entered without end until the bank's enable is masked. It
+/// raises no task: the radio task's window takes the latch each round.
+pub fn wifi_interrupt(part: &mut WifiPart) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let entered = oer_portable_riscv::cycle32();
+    let raw = part.part.mac_interrupt_raw();
+    let status = part.part.mac_interrupt_status();
+    let seen = status.observation().seen();
+    match raw.fatal_assertion_raw() {
+        Some(word) => {
+            let fatal = match part.pend.fatal.offer(word) {
+                Kept::Now => MacInterruptSeen::FatalAssertion.set(),
+                Kept::Earlier => MacInterruptSeen::FatalAssertion
+                    .set()
+                    .union(MacInterruptSeen::FatalWordNotKept.set()),
+            };
+            part.pend.seen.raise(seen.union(fatal));
+            // The RAW sample holds every status bit sampled with it.
+            part.part.acknowledge_mac_interrupt_raw(raw);
+        }
+        None => {
+            part.pend.seen.raise(seen);
+            part.part.acknowledge_mac_interrupts(status);
+        }
+    }
+    MAC_ENTRIES.fetch_add(1, Relaxed);
+    MAC_LONGEST.fetch_max(oer_portable_riscv::cycle32().wrapping_sub(entered), Relaxed);
+}
+
 oer_chips_family_platform_executor::tasks! {
     AppTasks: Executor<Esp32s31, 0> {
         watchdog(watchdog: ArmedRtcWatchdog<RwdtRegisters>) = feed_watchdog;
@@ -280,10 +350,37 @@ fn main(
     .unwrap_or_else(|failure| failure.reset());
     // No other executor binds an alarm: the readiness is not asked again.
     let _ = timer_ready;
-    // No Wi-Fi interrupt consumer is installed: the session polls.
-    let mut wifi_irqs = runtime_wifi_interrupts;
-    wifi_irqs.mac.mask_all_mac_interrupts();
-    wifi_irqs.power.mask_all_power_interrupts();
+    // The MAC bank's events bound to their handler above the radio task,
+    // which is the authority of its enables; the power bank masked, no line
+    // routing it.
+    let oer_chips_esp32s31_hal::system::owner::WifiInterruptBanks {
+        mac_enable: mut mac_masked,
+        mac_events,
+        power: mut power_irq,
+    } = runtime_wifi_interrupts;
+    mac_masked.mask_all_mac_interrupts();
+    power_irq.mask_all_power_interrupts();
+    let (Some(latch), Some(kept)) = (MAC_SEEN.try_take(), MAC_FATAL.try_take()) else {
+        fail(name!("mac-seen"; 32));
+    };
+    let ((seen_raise, seen_take), (keep, fatal_take)) = (latch.split(), kept.split());
+    let Ok(wifi_bound) = adopted.router().bind(
+        interrupts.wifi,
+        WifiPart {
+            part: mac_events,
+            pend: MacRaise {
+                seen: seen_raise,
+                fatal: keep,
+            },
+        },
+    ) else {
+        fail(name!("wifi-irq"; 32));
+    };
+    let mac_irq = mac_masked.with_events(&wifi_bound);
+    let mac_seen = MacSeen {
+        seen: seen_take,
+        fatal: fatal_take,
+    };
     let software = runtime_software_interrupts;
     // The radio level's task: its line bound disabled, TIMG0 T0's
     // interrupt bound to its handler above it.
@@ -317,8 +414,8 @@ fn main(
     let parts = SessionParts {
         radio: runtime_radio,
         identity,
-        mac_irq: wifi_irqs.mac,
-        power_irq: wifi_irqs.power,
+        mac_irq,
+        power_irq,
         seed,
         station,
         ap,
@@ -364,7 +461,7 @@ fn main(
     };
     // The ring's parts, claimed once: they ride in the start and come back
     // with the task's end.
-    let ring = match RingParts::claim() {
+    let ring = match RingParts::claim(mac_seen) {
         Ok(ring) => ring,
         Err(_) => fail(name!("ring"; 32)),
     };
@@ -460,6 +557,7 @@ struct Counts {
     doorbell_anomalies: u32,
     patterns: u32,
     pattern_written: u32,
+    interrupts: service::Interrupts,
 }
 
 impl Counts {
@@ -476,7 +574,51 @@ impl Counts {
             doorbell_anomalies: self.doorbell_anomalies,
             patterns: self.patterns,
             pattern_written: self.pattern_written,
+            interrupts: self.interrupts,
         }
+    }
+}
+
+/// What a window takes of the MAC handler's: each round's latch, the first
+/// fatal word kept, and at its end the handler's own record.
+trait TakeInterrupts {
+    fn take_round(&mut self, seen: &mut MacSeen);
+    fn take_record(&mut self);
+}
+
+impl TakeInterrupts for service::Interrupts {
+    /// One round's take: each member it holds counted once.
+    fn take_round(&mut self, seen: &mut MacSeen) {
+        let taken = seen.seen.take();
+        let count = |field: &mut u32, member: MacInterruptSeen| {
+            *field = field.saturating_add(u32::from(taken.contains(member)));
+        };
+        count(&mut self.tx_complete, MacInterruptSeen::TxComplete);
+        count(
+            &mut self.tx_queue_collision,
+            MacInterruptSeen::TxQueueCollision,
+        );
+        count(&mut self.rx_success, MacInterruptSeen::RxSuccess);
+        count(&mut self.tx_timeout, MacInterruptSeen::TxTimeout);
+        count(&mut self.auxiliary, MacInterruptSeen::Auxiliary);
+        count(&mut self.unhandled, MacInterruptSeen::Unhandled);
+        count(&mut self.fatal, MacInterruptSeen::FatalAssertion);
+        count(
+            &mut self.fatal_word_not_kept,
+            MacInterruptSeen::FatalWordNotKept,
+        );
+        // The window keeps the first word: a later one stays in the slot,
+        // and the handler tells of the next fatal sample as not kept.
+        if self.fatal_word.is_none() {
+            self.fatal_word = seen.fatal.take();
+        }
+    }
+
+    /// The handler's entries and its longest run since the last take.
+    fn take_record(&mut self) {
+        use core::sync::atomic::Ordering::Relaxed;
+        self.entries = MAC_ENTRIES.swap(0, Relaxed);
+        self.longest_cycles = MAC_LONGEST.swap(0, Relaxed);
     }
 }
 
@@ -629,6 +771,7 @@ struct Service<'a> {
     ring: &'a mut oer_portable_memory::Occupied<'static, Ring>,
     arena: Arena<RingRx, BYTES>,
     spares: &'a mut heapless::Vec<Handle<RingRx>, SPARES>,
+    seen: &'a mut MacSeen,
     station: [u8; 6],
     sender: [u8; 6],
 }
@@ -655,6 +798,7 @@ async fn window(
         ring,
         arena,
         spares: kept,
+        seen,
         station,
         sender,
     } = service;
@@ -734,8 +878,11 @@ async fn window(
                 }
             }
         }
+        counts.interrupts.take_round(seen);
         wait_micros(timer, 200).await;
     }
+    counts.interrupts.take_round(seen);
+    counts.interrupts.take_record();
     // Every spare back at rest.
     while let Ok(spare) = ends.spares.try_receive() {
         let _ = kept.push(spare);
@@ -1664,7 +1811,7 @@ async fn close_and_wake<'a, 't>(
 /// the registered PHY.
 struct Turns<'a> {
     access: Option<(RadioAccess, WifiClocksOn)>,
-    mac_irq: &'a mut MacInterruptRegisters,
+    mac_irq: &'a mut MacInterruptEnable,
     power_irq: &'a mut MacPowerInterruptRegisters,
     sources: &'a mut crate::radio::Sources,
     mac: MacColdStartConfig,
@@ -1852,11 +1999,14 @@ pub struct RingParts {
     handles: [Handle<RingRx>; RING],
     spares: heapless::Vec<Handle<RingRx>, SPARES>,
     place: &'static mut MaybeUninit<Ring>,
+    /// What the MAC handler raised, which each window takes.
+    seen: MacSeen,
 }
 
 impl RingParts {
-    /// The ring's parts, claimed once an image.
-    fn claim() -> Result<Self, Failure> {
+    /// The ring's parts, claimed once an image, with the reader's ends of
+    /// what the MAC handler raises.
+    fn claim(seen: MacSeen) -> Result<Self, Failure> {
         let table = RX_TABLE.take().ok_or((phase::RING, 0))?;
         let table = RxTable::place::<ChipDma>(table).map_err(|_| (phase::RING, 1))?;
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim().ok_or((phase::RING, 2))?;
@@ -1877,6 +2027,7 @@ impl RingParts {
             handles,
             spares,
             place,
+            seen,
         })
     }
 }
@@ -1890,6 +2041,7 @@ struct Resting {
     handles: [Handle<RingRx>; RING],
     spares: heapless::Vec<Handle<RingRx>, SPARES>,
     place: &'static mut MaybeUninit<Ring>,
+    seen: MacSeen,
 }
 
 impl Resting {
@@ -1901,6 +2053,7 @@ impl Resting {
             handles,
             spares,
             place,
+            seen,
         } = ring;
         Self {
             rest,
@@ -1909,6 +2062,7 @@ impl Resting {
             handles,
             spares,
             place,
+            seen,
         }
     }
 
@@ -1921,6 +2075,7 @@ impl Resting {
             handles,
             spares,
             place,
+            seen,
         } = self;
         (
             rest,
@@ -1930,6 +2085,7 @@ impl Resting {
                 handles,
                 spares,
                 place,
+                seen,
             },
         )
     }
@@ -2032,6 +2188,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         handles,
         mut spares,
         place,
+        mut seen,
     } = resting;
     let (ap, seed) = (rest.ap, rest.seed);
     let up = async {
@@ -2205,7 +2362,15 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     return Err(Down);
                 };
                 let began = EmbassyClock.now();
-                let _stopped = stop(open.radio(), &mut access, &clocks_on, ring, enabled, cycles);
+                let _stopped = stop(
+                    open.radio(),
+                    &mut access,
+                    turns.mac_irq,
+                    &clocks_on,
+                    ring,
+                    enabled,
+                    cycles,
+                );
                 // The PHY is taken down after the MAC's stop.
                 drop(open);
                 answer(
@@ -2248,8 +2413,15 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 drop(receiving);
                 // The ring stopped, Wi-Fi made cold and coexistence left by
                 // hand, so the PHY's take-down is the last of the radio.
-                let (_reset, parts, place) =
-                    stop(open.radio(), &mut access, &clocks_on, ring, enabled, cycles);
+                let (_reset, parts, place) = stop(
+                    open.radio(),
+                    &mut access,
+                    turns.mac_irq,
+                    &clocks_on,
+                    ring,
+                    enabled,
+                    cycles,
+                );
                 let domain = open.radio();
                 let powered = WifiClocked::from_running(access, clocks_on).release_clocks(domain);
                 let Some(coexisting) = held.coex.take() else {
@@ -2327,6 +2499,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         handles,
                         spares,
                         place,
+                        seen,
                     },
                 }));
             }
@@ -2373,6 +2546,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         ring: &mut ring,
                         arena,
                         spares: &mut spares,
+                        seen: &mut seen,
                         station,
                         sender,
                     };
@@ -2405,8 +2579,15 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     )
                 };
                 let began = EmbassyClock.now();
-                let (reset, parts, place) =
-                    stop(open.radio(), &mut access, &clocks_on, ring, enabled, cycles);
+                let (reset, parts, place) = stop(
+                    open.radio(),
+                    &mut access,
+                    turns.mac_irq,
+                    &clocks_on,
+                    ring,
+                    enabled,
+                    cycles,
+                );
                 let stopped = micros_since(began);
                 let handles = parts.ring.len() + spares.len();
                 // A power turn, or RF closed and woken, with the tracking pass
@@ -2520,6 +2701,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         ring: &mut ring,
                         arena,
                         spares: &mut spares,
+                        seen: &mut seen,
                         station,
                         sender,
                     };
@@ -2595,6 +2777,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                             ring,
                             arena,
                             spares: &mut spares,
+                            seen: &mut seen,
                             station,
                             sender,
                         };

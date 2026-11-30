@@ -1,16 +1,18 @@
-//! The MAC and WDEVPWR interrupt banks, which the radio interrupt handler
-//! holds for the image's life.
+//! The MAC and WDEVPWR interrupt banks.
 //!
-//! The event-status words are acknowledged only through the generated
-//! sample and acknowledgement. Epoch closure samples unmasked MAC RAW and
-//! acknowledges that same sample; WDEVPWR uses the generated masked
-//! clear-every-event image (`clear_all_mac_power_interrupts`). Every enable
-//! word is written by the bank's owner alone: no task-side owner of either
-//! bank exists.
+//! The MAC bank is two owners: its enable word, which the receive port
+//! publishes and masks, and its events (the raw, status and clear words),
+//! which the MAC handler samples and acknowledges for the image's life. The
+//! event-status words are acknowledged only through the generated sample and
+//! acknowledgement; WDEVPWR uses the generated masked clear-every-event image
+//! (`clear_all_mac_power_interrupts`).
 
 use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{
-    modem_pwr, modem_pwr::WifiMacPowerInterrupt, wifi_mac, wifi_mac::WifiMacInterrupt,
+    modem_pwr,
+    modem_pwr::WifiMacPowerInterrupt,
+    wifi_mac,
+    wifi_mac::{WifiMacInterruptEnable, WifiMacInterruptEvents},
 };
 use oer_portable_mmio::Placement;
 
@@ -92,7 +94,59 @@ impl MacInterruptObservation {
         self.side_events
             .includes(MacInterruptSideEvent::Unhandled.set())
     }
+
+    /// The observation as the set a latch holds.
+    pub fn seen(self) -> MacInterruptSeenSet {
+        let cause = |cause: MacInterruptCause, seen: MacInterruptSeen| {
+            Set::of_bit(self.work_events.contains(cause), seen)
+        };
+        cause(MacInterruptCause::TxComplete, MacInterruptSeen::TxComplete)
+            .union(cause(
+                MacInterruptCause::TxQueueCollision,
+                MacInterruptSeen::TxQueueCollision,
+            ))
+            .union(cause(
+                MacInterruptCause::RxSuccess,
+                MacInterruptSeen::RxSuccess,
+            ))
+            .union(cause(
+                MacInterruptCause::TxTimeout,
+                MacInterruptSeen::TxTimeout,
+            ))
+            .union(Set::of_bit(
+                self.has_auxiliary_event(),
+                MacInterruptSeen::Auxiliary,
+            ))
+            .union(Set::of_bit(
+                self.has_unhandled_event(),
+                MacInterruptSeen::Unhandled,
+            ))
+    }
 }
+
+members! {
+    /// What the MAC handler saw in its samples since its reader's last
+    /// take: the work causes, the side events, and the fatal assertion with
+    /// whether its word was kept.
+    pub enum MacInterruptSeen {
+        TxComplete,
+        TxQueueCollision,
+        RxSuccess,
+        TxTimeout,
+        /// An acknowledge-only auxiliary RX event.
+        Auxiliary,
+        /// A cause no driver handles.
+        Unhandled,
+        /// The fatal assertion, in RAW.
+        FatalAssertion,
+        /// A fatal sample whose word was not kept: a word kept earlier was
+        /// not yet taken.
+        FatalWordNotKept,
+    }
+}
+
+/// A set of what the MAC handler saw: what its latch holds.
+pub type MacInterruptSeenSet = Set<MacInterruptSeen>;
 
 /// One sampled MAC interrupt image which can be acknowledged exactly once:
 /// the generated sample of `STATUS`.
@@ -211,8 +265,15 @@ impl core::fmt::Debug for MacInterruptSnapshot {
     }
 }
 
-/// One unmasked MAC RAW sample, acknowledged at most once. A fatal sample
-/// is retained as diagnostic data instead of being acknowledged.
+/// One unmasked MAC RAW sample, acknowledged at most once. The handler keeps
+/// a fatal sample's word, then acknowledges the sample: the vendor's
+/// interrupt acknowledges its whole sample, the fatal bit with it, and the
+/// word kept loses nothing observed.
+///
+/// SOURCE: BLOB_LIBPP_WIFI_IRQ_FACTS_20261026 (the full-snapshot clear).
+/// Not established: whether an acknowledged fatal cause rises again at
+/// once. If it does, the handler is entered without end until the bank's
+/// enable is masked; no run of ours has made the cause.
 #[must_use = "inspect RAW for a fatal assertion before acknowledging the sample"]
 pub struct MacInterruptRawSnapshot(wifi_mac::MacInterruptRawSnapshot);
 
@@ -307,10 +368,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// SOURCE: complete `libpp[hal_mac.o]::hal_disable_sta_beacon_filter`
     /// clears CONTROL bits 2:0, then the matching interrupt-enable bit 15.
-    /// The enable word belongs to the interrupt handler: every image it
-    /// publishes holds bit 15 clear ([`publish_mac_interrupt_mask`]), and it
-    /// stays masked between epochs, so the source is masked before and after
-    /// this edge.
+    /// Every image the enable word's owner publishes holds bit 15 clear
+    /// ([`publish_mac_interrupt_mask`]), and it stays masked between epochs,
+    /// so the source is masked before and after this edge.
     pub fn prepare_connected_sta_without_power_save(
         &mut self,
     ) -> ConnectedStaWithoutPowerSavePrepared {
@@ -335,7 +395,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 /// INT1 BSS-color source is outside this primary mask.
 /// [`MacInterruptMask`] holds only those two images.
 fn publish_mac_interrupt_mask<P: Placement>(
-    interrupt: &mut WifiMacInterrupt<P>,
+    interrupt: &mut WifiMacInterruptEnable<P>,
     event_mask: MacInterruptMask,
 ) {
     let station = event_mask != MacInterruptMask::NONE;
@@ -404,8 +464,8 @@ fn mask_mac_power_interrupts<P: Placement>(power: &mut WifiMacPowerInterrupt<P>)
 
 /// The WDEVPWR interrupt bank: its enable, status and clear words.
 ///
-/// The radio interrupt handler holds it, beside [`MacInterruptRegisters`],
-/// for the image's life; no other owner of these words exists.
+/// The receive port holds it, beside [`MacInterruptEnableRegisters`]; no
+/// other owner of these words exists.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
 pub struct MacPowerInterruptRegisters<M: MacPlacement = Chip> {
     power: WifiMacPowerInterrupt<M::Power>,
@@ -472,20 +532,18 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
     }
 }
 
-/// The MAC interrupt bank: its enable, status and clear words.
-///
-/// The radio interrupt handler holds it, beside
-/// [`MacPowerInterruptRegisters`], for the image's life; no other owner of
-/// these words exists.
+/// The MAC interrupt bank's enable word, which the receive port holds: it
+/// publishes the bank's mask at its start and masks it at its stop. The
+/// events part ([`MacInterruptEventRegisters`]) has its other words.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
-pub struct MacInterruptRegisters<M: MacPlacement = Chip> {
-    pub(crate) mac: WifiMacInterrupt<M::Mac>,
+pub struct MacInterruptEnableRegisters<M: MacPlacement = Chip> {
+    pub(crate) enable: WifiMacInterruptEnable<M::Mac>,
 }
 
-impl<M: MacPlacement> MacInterruptRegisters<M> {
-    /// Take the bank. This performs no MMIO.
-    pub(crate) const fn new(mac: WifiMacInterrupt<M::Mac>) -> Self {
-        Self { mac }
+impl<M: MacPlacement> MacInterruptEnableRegisters<M> {
+    /// Take the enable word. This performs no MMIO.
+    pub(crate) const fn new(enable: WifiMacInterruptEnable<M::Mac>) -> Self {
+        Self { enable }
     }
 
     /// Mask every MAC interrupt source without acknowledging one.
@@ -499,20 +557,20 @@ impl<M: MacPlacement> MacInterruptRegisters<M> {
     ///
     /// SOURCE: `HW18_RX_MASK_STATUS_20261027` in the register model.
     pub fn mask_all_mac_interrupts(&mut self) {
-        publish_mac_interrupt_mask(&mut self.mac, MacInterruptMask::NONE);
+        publish_mac_interrupt_mask(&mut self.enable, MacInterruptMask::NONE);
         oer_portable_riscv::fence();
     }
 
     /// Publish one reviewed MAC interrupt mask, then order the write.
     pub fn publish_mac_interrupt_mask(&mut self, event_mask: MacInterruptMask) {
-        publish_mac_interrupt_mask(&mut self.mac, event_mask);
+        publish_mac_interrupt_mask(&mut self.enable, event_mask);
         oer_portable_riscv::fence();
     }
 
     /// Change only the selected RX delivery lanes, preserving every other lane.
     /// This is a mask operation and acknowledges nothing.
     pub fn set_mac_rx_interrupt_enable(&mut self, enabled: MacRxInterrupts) {
-        self.mac.modify_enable(|w| {
+        self.enable.modify_enable(|w| {
             w.set_rx_associated_auxiliary_5(if enabled.contains(MacRxLane::Auxiliary5) {
                 oer_chips_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Enabled
             } else {
@@ -534,49 +592,15 @@ impl<M: MacPlacement> MacInterruptRegisters<M> {
         oer_portable_riscv::fence();
     }
 
-    /// Sample RAW independently of the delivery mask. The epoch checks the
-    /// named fatal cause before acknowledging this same sample.
-    /// SOURCE: BLOB_LIBPP_WIFI_IRQ_FACTS_20261026, BLOB_LIBPP_ISR_REGISTER_DUMP.
-    pub fn mac_interrupt_raw(&self) -> MacInterruptRawSnapshot {
-        MacInterruptRawSnapshot(self.mac.sample_mac_interrupt_raw())
-    }
-
-    /// Acknowledge only this RAW sample, then order the write. A distinct
-    /// cause arriving after the sample is not selected by the clear word.
-    /// The caller retains fatal samples instead of acknowledging them.
-    pub fn acknowledge_mac_interrupt_raw(&mut self, snapshot: MacInterruptRawSnapshot) {
-        self.mac.acknowledge_mac_interrupt_raw(snapshot.0);
-        oer_portable_riscv::fence();
-    }
-
-    /// Sample the complete MAC interrupt status image.
-    ///
-    /// SOURCE: complete `libpp.a::hal_mac_interrupt_get_event` proves the
-    /// status address and complete `libpp[wdev.o]::wDev_ProcessFiq` consumes exactly this
-    /// status image. The runtime mask is configured before IRQ activation and
-    /// is not sampled by the vendor FIQ transaction.
-    pub fn mac_interrupt_status(&self) -> MacInterruptSnapshot {
-        MacInterruptSnapshot(self.mac.sample_mac_interrupt())
-    }
-
-    /// Acknowledge the complete sampled event image, then order the ISR edge.
-    ///
-    /// SOURCE: complete `libpp.a::hal_mac_interrupt_clr_event` is one
-    /// full-width store to the write-to-clear register.
-    pub fn acknowledge_mac_interrupts(&mut self, snapshot: MacInterruptSnapshot) {
-        self.mac.acknowledge_mac_interrupt(snapshot.0);
-        oer_portable_riscv::fence();
-    }
-
-    /// Temporarily suppress the observed RX delivery group without changing
-    /// any other member of the reviewed runtime mask.
+    /// Suppress the observed RX delivery group without changing any other
+    /// member of the reviewed runtime mask.
     ///
     /// This is a source-moderation operation, not an acknowledgement. The
-    /// hard ISR uses it before acknowledging the RX image. The group contains
-    /// RX_SUCCESS and the two auxiliary sources observed on every saturated
-    /// RX edge; TX and unrelated sources remain independently live.
+    /// group contains RX_SUCCESS and the two auxiliary sources observed on
+    /// every saturated RX edge; TX and unrelated sources remain
+    /// independently live.
     pub fn mask_rx_delivery_interrupts(&mut self) {
-        self.mac.modify_enable(|w| {
+        self.enable.modify_enable(|w| {
             w.set_rx_associated_auxiliary_5(
                 oer_chips_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Disabled,
             )
@@ -596,7 +620,7 @@ impl<M: MacPlacement> MacInterruptRegisters<M> {
     ///
     /// SOURCE: `HW18_RX_MASK_STATUS_20261027` in the register model.
     pub fn unmask_rx_delivery_interrupts(&mut self) {
-        self.mac.modify_enable(|w| {
+        self.enable.modify_enable(|w| {
             w.set_rx_associated_auxiliary_5(
                 oer_chips_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Enabled,
             )
@@ -605,6 +629,54 @@ impl<M: MacPlacement> MacInterruptRegisters<M> {
                 oer_chips_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Enabled,
             );
         });
+        oer_portable_riscv::fence();
+    }
+}
+
+/// The MAC interrupt bank's events: its raw, status and clear words, which
+/// the MAC handler holds for the image's life. The enable part
+/// ([`MacInterruptEnableRegisters`]) has its enable word.
+#[must_use = "dropping a radio partition permanently loses its register authority"]
+pub struct MacInterruptEventRegisters<M: MacPlacement = Chip> {
+    pub(crate) events: WifiMacInterruptEvents<M::Mac>,
+}
+
+impl<M: MacPlacement> MacInterruptEventRegisters<M> {
+    /// Take the event words. This performs no MMIO.
+    pub(crate) const fn new(events: WifiMacInterruptEvents<M::Mac>) -> Self {
+        Self { events }
+    }
+
+    /// Sample RAW independently of the delivery mask. The handler checks the
+    /// named fatal cause in it.
+    /// SOURCE: BLOB_LIBPP_WIFI_IRQ_FACTS_20261026, BLOB_LIBPP_ISR_REGISTER_DUMP.
+    pub fn mac_interrupt_raw(&self) -> MacInterruptRawSnapshot {
+        MacInterruptRawSnapshot(self.events.sample_mac_interrupt_raw())
+    }
+
+    /// Acknowledge only this RAW sample, then order the write. A distinct
+    /// cause arriving after the sample is not selected by the clear word.
+    pub fn acknowledge_mac_interrupt_raw(&mut self, snapshot: MacInterruptRawSnapshot) {
+        self.events.acknowledge_mac_interrupt_raw(snapshot.0);
+        oer_portable_riscv::fence();
+    }
+
+    /// Sample the complete MAC interrupt status image.
+    ///
+    /// SOURCE: complete `libpp.a::hal_mac_interrupt_get_event` proves the
+    /// status address and complete `libpp[wdev.o]::wDev_ProcessFiq` consumes exactly this
+    /// status image. The runtime mask is configured before IRQ activation and
+    /// is not sampled by the vendor FIQ transaction.
+    pub fn mac_interrupt_status(&self) -> MacInterruptSnapshot {
+        MacInterruptSnapshot(self.events.sample_mac_interrupt())
+    }
+
+    /// Acknowledge the complete sampled event image, then order the ISR edge.
+    ///
+    /// SOURCE: complete `libpp.a::hal_mac_interrupt_clr_event` is one
+    /// full-width store to the write-to-clear register.
+    pub fn acknowledge_mac_interrupts(&mut self, snapshot: MacInterruptSnapshot) {
+        self.events.acknowledge_mac_interrupt(snapshot.0);
         oer_portable_riscv::fence();
     }
 }

@@ -1,7 +1,8 @@
 //! Wi-Fi as a client of the shared radio domain.
 //!
 //! The concurrent split hands Wi-Fi its MAC partition (its interrupt banks
-//! belong to the radio interrupt handler, which the root hands them to);
+//! are the root's to hand out: the MAC bank's events to its handler, its
+//! enable word to the receive port);
 //! the modem clocks and every shared register stay with the radio domain.
 //! These owners follow ESP-IDF's bring-up: Wi-Fi's power-up (its power gate,
 //! its low-power clock, its block's reset), then
@@ -30,8 +31,8 @@ use crate::{
     system::root::WifiPartition,
 };
 
-/// The Wi-Fi MAC register set. The MAC's interrupt banks belong to the radio
-/// interrupt handler, and the receive walker's registers to the receive
+/// The Wi-Fi MAC register set. The MAC's interrupt banks are handed out by
+/// the root, and the receive walker's registers belong to the receive
 /// ring's parts ([`WifiCold::from_partition`]).
 struct WifiClientRegisters {
     mac: WifiRadioRegisters,

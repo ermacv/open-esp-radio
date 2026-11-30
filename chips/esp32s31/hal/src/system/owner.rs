@@ -492,42 +492,67 @@ impl RadioAccess {
     }
 }
 
-/// The Wi-Fi MAC's interrupt banks, for one binding of the image's
-/// interrupt table: the radio interrupt handler holds both for the image's
-/// life, and every write of their enable, status and clear words is its.
-#[must_use = "the Wi-Fi interrupt banks belong to the radio interrupt handler"]
+/// The Wi-Fi MAC's interrupt banks, as the root hands them out: the MAC
+/// bank's enable word, its events and the WDEVPWR bank, each one owner.
+#[must_use = "the Wi-Fi interrupt banks are the receive port's and the MAC handler's"]
 pub struct WifiInterruptBanks {
-    /// The MAC bank (`MODEM_WIFI_MAC`).
-    pub mac: MacInterruptRegisters,
+    /// The MAC bank's enable word (`MODEM_WIFI_MAC`): the receive port's.
+    pub mac_enable: MacInterruptEnableRegisters,
+    /// The MAC bank's events (`MODEM_WIFI_MAC`): the MAC handler's.
+    pub mac_events: MacInterruptEventRegisters,
     /// The WDEVPWR bank (`MODEM_WIFI_PWR`).
     pub power: MacPowerInterruptRegisters,
 }
 
 impl WifiInterruptBanks {
-    /// Take both banks from the root's partition. This performs no MMIO.
+    /// Take the banks from the root's partition. This performs no MMIO.
     pub(crate) fn new(
         partition: oer_chips_esp32s31_pac::ownership::WifiInterruptPeripherals,
     ) -> Self {
-        let (mac, power) = crate::radio::ieee80211::registers::interrupt_banks(partition);
+        let (enable, events, power) =
+            crate::radio::ieee80211::registers::interrupt_banks(partition);
         Self {
-            mac: MacInterruptRegisters { inner: mac },
+            mac_enable: MacInterruptEnableRegisters { inner: enable },
+            mac_events: MacInterruptEventRegisters { inner: events },
             power: MacPowerInterruptRegisters { inner: power },
         }
     }
 }
 
-/// The MAC interrupt bank (`MODEM_WIFI_MAC`), which the radio interrupt
-/// handler holds.
-pub struct MacInterruptRegisters {
-    pub(crate) inner: PacMacInterruptRegisters,
+/// The MAC interrupt bank's enable word as the root hands it out: it masks
+/// the bank, and enables causes only with the authority of its events
+/// ([`Self::with_events`]).
+#[must_use = "dropping a radio partition permanently loses its register authority"]
+pub struct MacInterruptEnableRegisters {
+    pub(crate) inner: PacMacInterruptEnableRegisters,
 }
 
-impl oer_portable_mmio::InterruptSource for MacInterruptRegisters {
-    const SOURCE: u16 =
-        <oer_chips_esp32s31_pac::wifi_mac::WifiMacInterrupt as oer_portable_mmio::InterruptSource>::SOURCE;
+impl MacInterruptEnableRegisters {
+    /// Mask every MAC source; nothing is acknowledged.
+    pub fn mask_all_mac_interrupts(&mut self) {
+        self.inner.mask_all_mac_interrupts();
+    }
+
+    /// The enable word with the authority of the bank's events: their part
+    /// bound to its handler, or no line receiving the source.
+    pub fn with_events(
+        self,
+        _authority: &impl oer_chips_family_platform_interrupt_table::EventAuthority<
+            MacInterruptEventRegisters,
+        >,
+    ) -> MacInterruptEnable {
+        MacInterruptEnable { inner: self.inner }
+    }
 }
 
-impl MacInterruptRegisters {
+/// The MAC interrupt bank's enable word, its events' authority given: the
+/// receive port's, which publishes the bank's mask and masks it.
+#[must_use = "dropping a radio partition permanently loses its register authority"]
+pub struct MacInterruptEnable {
+    inner: PacMacInterruptEnableRegisters,
+}
+
+impl MacInterruptEnable {
     /// Change only RX delivery enables; preserve other lanes and acknowledge nothing.
     pub fn set_mac_rx_interrupt_enable(
         &mut self,
@@ -546,24 +571,6 @@ impl MacInterruptRegisters {
         self.inner.publish_mac_interrupt_mask(event_mask);
     }
 
-    pub fn mac_interrupt_status(&self) -> MacInterruptSnapshot {
-        self.inner.mac_interrupt_status()
-    }
-
-    /// Sample unmasked MAC RAW for inspection and one acknowledgement.
-    pub fn mac_interrupt_raw(&self) -> MacInterruptRawSnapshot {
-        self.inner.mac_interrupt_raw()
-    }
-
-    /// Acknowledge only the sampled RAW events. Retain fatal samples instead.
-    pub fn acknowledge_mac_interrupt_raw(&mut self, snapshot: MacInterruptRawSnapshot) {
-        self.inner.acknowledge_mac_interrupt_raw(snapshot);
-    }
-
-    pub fn acknowledge_mac_interrupts(&mut self, snapshot: MacInterruptSnapshot) {
-        self.inner.acknowledge_mac_interrupts(snapshot);
-    }
-
     pub fn mask_rx_delivery_interrupts(&mut self) {
         self.inner.mask_rx_delivery_interrupts();
     }
@@ -573,8 +580,39 @@ impl MacInterruptRegisters {
     }
 }
 
-/// The WDEVPWR interrupt bank (`MODEM_WIFI_PWR`), which the radio interrupt
-/// handler holds.
+/// The MAC interrupt bank's events (`MODEM_WIFI_MAC`): its raw, status and
+/// clear words, which the MAC handler holds.
+#[must_use = "dropping a radio partition permanently loses its register authority"]
+pub struct MacInterruptEventRegisters {
+    pub(crate) inner: PacMacInterruptEventRegisters,
+}
+
+impl oer_portable_mmio::InterruptSource for MacInterruptEventRegisters {
+    const SOURCE: u16 =
+        <oer_chips_esp32s31_pac::wifi_mac::WifiMacInterruptEvents as oer_portable_mmio::InterruptSource>::SOURCE;
+}
+
+impl MacInterruptEventRegisters {
+    pub fn mac_interrupt_status(&self) -> MacInterruptSnapshot {
+        self.inner.mac_interrupt_status()
+    }
+
+    /// Sample unmasked MAC RAW for inspection and one acknowledgement.
+    pub fn mac_interrupt_raw(&self) -> MacInterruptRawSnapshot {
+        self.inner.mac_interrupt_raw()
+    }
+
+    /// Acknowledge only the sampled RAW events.
+    pub fn acknowledge_mac_interrupt_raw(&mut self, snapshot: MacInterruptRawSnapshot) {
+        self.inner.acknowledge_mac_interrupt_raw(snapshot);
+    }
+
+    pub fn acknowledge_mac_interrupts(&mut self, snapshot: MacInterruptSnapshot) {
+        self.inner.acknowledge_mac_interrupts(snapshot);
+    }
+}
+
+/// The WDEVPWR interrupt bank (`MODEM_WIFI_PWR`).
 pub struct MacPowerInterruptRegisters {
     pub(crate) inner: PacMacPowerInterruptRegisters,
 }

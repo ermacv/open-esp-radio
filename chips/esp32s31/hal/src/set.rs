@@ -148,6 +148,21 @@ impl<M: Member> Set<M> {
     }
 }
 
+/// A set is what a latch holds: its word is its bits, and a word taken
+/// from a latch keeps only the members' bits.
+impl<M: Member> oer_portable_memory::LatchSet for Set<M> {
+    fn word(self) -> u32 {
+        self.bits
+    }
+
+    fn of_word(word: u32) -> Self {
+        Self {
+            bits: word & Self::all().bits,
+            members: PhantomData,
+        }
+    }
+}
+
 impl<M: Member + core::fmt::Debug> core::fmt::Debug for Set<M> {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter.debug_set().entries(self.members()).finish()

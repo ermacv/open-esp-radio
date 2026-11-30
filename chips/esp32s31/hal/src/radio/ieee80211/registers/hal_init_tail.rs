@@ -33,9 +33,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// The typed calibration fits the complete vendor field before MMIO begins.
     /// The tail's first edge, the vendor's publication of the station
-    /// interrupt mask, is not this owner's: the MAC's interrupt banks belong
-    /// to the radio interrupt handler, which publishes the mask when it
-    /// activates an epoch.
+    /// interrupt mask, is not this owner's: the MAC bank's enable word is the
+    /// receive port's, which publishes the mask when it opens an epoch.
     pub fn initialize_mac_hal_tail(
         &mut self,
         rx_dma: &mut WifiRxDmaRegisters<M>,

@@ -837,6 +837,36 @@ pub struct Counts {
     /// The last such unit's bytes after its header, its frame rounded up to
     /// a word.
     pub pattern_written: u32,
+    /// What the MAC handler saw over the window.
+    pub interrupts: Interrupts,
+}
+
+/// What the MAC handler saw, as a window takes it: its latch each round
+/// and the handler's own record at the window's end, each since the last
+/// window's end.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Interrupts {
+    /// The handler's entries.
+    pub entries: u32,
+    /// The longest entry, from the handler's first statement to its last,
+    /// in CPU cycles.
+    pub longest_cycles: u32,
+    /// The rounds whose take held each cause or event.
+    pub tx_complete: u32,
+    pub tx_queue_collision: u32,
+    pub rx_success: u32,
+    pub tx_timeout: u32,
+    /// An acknowledge-only auxiliary RX event.
+    pub auxiliary: u32,
+    /// A cause no driver handles.
+    pub unhandled: u32,
+    /// The fatal assertion, in RAW.
+    pub fatal: u32,
+    /// A fatal sample whose word was not kept: an earlier one was not yet
+    /// taken.
+    pub fatal_word_not_kept: u32,
+    /// The first fatal RAW word taken.
+    pub fatal_word: Option<u32>,
 }
 
 /// One case's chains in a window.

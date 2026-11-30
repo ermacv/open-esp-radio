@@ -633,7 +633,7 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     ));
     // The irreducible acknowledgements render; ordinary transactions do not.
     for item in [
-        "pub fn mac_interrupt_clear(&mut self)",
+        "pub fn clear_all_mac_power_interrupts(&mut self)",
         "pub fn sample_mac_interrupt(&self)",
         "pub fn acknowledge_acknowledge_mac_tx_completion(",
         "pub fn frequency_parameter_0(&mut self)",
