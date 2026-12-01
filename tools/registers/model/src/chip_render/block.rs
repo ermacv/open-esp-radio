@@ -59,6 +59,9 @@ pub(super) struct Carried {
     ty: String,
     /// The bits the range's fields reach, unshifted.
     reach: u32,
+    /// Whether the range's word is narrower than the register's, so that
+    /// its value is widened before it is cut.
+    narrower: bool,
 }
 
 /// The ranges `field` carries, each with the bits its fields reach.
@@ -90,6 +93,7 @@ fn carried(field: &Field, layouts: &[crate::layouts::MemoryLayout]) -> Vec<Carri
                     crate::layouts::camel(unit)
                 ),
                 reach,
+                narrower: range.size < 4,
             })
         })
         .collect()
@@ -1269,8 +1273,16 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
                 field.stem,
                 field.write_type(None),
             );
-            for Carried { stem, ty, .. } in &field.carries {
-                let cut = format!("(u32::from(value.bits()) & 0x{:x})", field.ones());
+            for Carried {
+                stem, ty, narrower, ..
+            } in &field.carries
+            {
+                let word = if *narrower {
+                    "u32::from(value.bits())"
+                } else {
+                    "value.bits()"
+                };
+                let cut = format!("({word} & 0x{:x})", field.ones());
                 let positioned = if field.low == 0 {
                     cut
                 } else {
@@ -1393,7 +1405,9 @@ fn render_narrowed(
         Arithmetic::SymmetricSaturation => {
             let limit = (1_u64 << (field.width - 1)) - 1;
             (
-                format!("let value = value.max(-{limit}_{ty}).min({limit}_{ty});\n"),
+                format!(
+                    "#[expect(\n    clippy::manual_clamp,\n    reason = \"`Ord::clamp` asserts its bounds at run time; this form has no panic path\"\n)]\nlet value = if value < -{limit}_{ty} {{\n-{limit}_{ty}\n}} else if value > {limit}_{ty} {{\n{limit}_{ty}\n}} else {{\nvalue\n}};\n"
+                ),
                 "value".to_owned(),
                 format!("the `{ty}` clamped to ±{limit}, in two's complement"),
             )
@@ -1437,7 +1451,10 @@ fn render_narrowed(
 
 /// The field read as each layout range it carries.
 fn render_carried_getters(output: &mut String, field: &FieldPlan<'_>) {
-    for Carried { stem, ty, reach } in &field.carries {
+    for Carried {
+        stem, ty, reach, ..
+    } in &field.carries
+    {
         let shifted = if field.low == 0 {
             "self.0".to_owned()
         } else {

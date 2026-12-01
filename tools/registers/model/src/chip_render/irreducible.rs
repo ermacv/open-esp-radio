@@ -618,6 +618,12 @@ fn render_partition_image(
         .enumerate()
         .map(|(index, offset)| format!("{index} => Some(self.0.read::<0x{offset:x}>()),\n"))
         .collect::<String>();
+    // A part with no readable word answers `None` for every index.
+    let (index, lookup) = if offsets.is_empty() {
+        ("_index", "None".to_owned())
+    } else {
+        ("index", format!("match index {{\n{arms}_ => None,\n}}"))
+    };
     let sources = read.sources.join(", ");
     let _ = writeln!(
         body,
@@ -628,8 +634,7 @@ fn render_partition_image(
          /// readable words without a read side effect, at\n\
          /// [`Self::{constant}_OFFSETS`], whole and undecoded; `None` past\n\
          /// its end.\n///\n/// SOURCE: {sources}.\n\
-         pub fn {method}(&self, index: usize) -> Option<u32> {{\n\
-         match index {{\n{arms}_ => None,\n}}\n}}\n",
+         pub fn {method}(&self, {index}: usize) -> Option<u32> {{\n{lookup}\n}}\n",
         name = read.name,
         len = offsets.len(),
         method = names::ident(&read.name),
