@@ -81,27 +81,28 @@ fn decoded(line: &[u8]) -> (Topic, Vec<u32>) {
 fn a_note_that_fits_is_written_whole_and_flushed_once() {
     let fifo = Fake::with_room(4096);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::placement_pass());
+    FifoWriter::new(fifo.clone(), &lost, Patience::NONE)
+        .note(&Note::fatal_irq_pending(1, 2, 3, 4, 5, 6));
     assert_eq!(lost.pending(), 0);
     assert_eq!(fifo.0.borrow().flushes, 1);
     let written = fifo.drain(0);
     let lines = lines(&written);
     assert_eq!(lines.len(), 1);
-    assert_eq!(decoded(&lines[0]).0, Topic::PlacementPass);
+    assert_eq!(decoded(&lines[0]).0, Topic::FatalIrqPending);
 }
 
 #[test]
 fn a_full_fifo_drops_the_note_and_counts_every_byte() {
     let fifo = Fake::with_room(0);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::entropy_pass());
+    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::fatal_terminal(1, 42));
     let counted = lost.pending();
     assert!(counted > 0);
     assert!(fifo.drain(0).is_empty());
 
     // The same note into a roomy FIFO is as long as the count says.
     let roomy = Fake::with_room(4096);
-    FifoWriter::new(roomy.clone(), &Lost::new(), Patience::NONE).note(&Note::entropy_pass());
+    FifoWriter::new(roomy.clone(), &Lost::new(), Patience::NONE).note(&Note::fatal_terminal(1, 42));
     assert_eq!(roomy.drain(0).len(), counted as usize);
 }
 
@@ -109,7 +110,8 @@ fn a_full_fifo_drops_the_note_and_counts_every_byte() {
 fn a_note_is_written_in_parts_until_the_room_ends() {
     let fifo = Fake::with_room(20);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::placement_pass());
+    FifoWriter::new(fifo.clone(), &lost, Patience::NONE)
+        .note(&Note::fatal_irq_pending(1, 2, 3, 4, 5, 6));
     assert_eq!(fifo.drain(0).len(), 20);
     assert!(lost.pending() > 0);
 }
@@ -118,29 +120,30 @@ fn a_note_is_written_in_parts_until_the_room_ends() {
 fn the_loss_is_reported_before_the_next_note_and_then_cleared() {
     let fifo = Fake::with_room(0);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::entropy_pass());
+    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::fatal_terminal(1, 42));
     let counted = lost.pending();
 
     fifo.drain(4096);
-    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::placement_pass());
+    FifoWriter::new(fifo.clone(), &lost, Patience::NONE)
+        .note(&Note::fatal_irq_pending(1, 2, 3, 4, 5, 6));
     assert_eq!(lost.pending(), 0);
     let written = fifo.drain(0);
     let lines = lines(&written);
     assert_eq!(lines.len(), 2);
     assert_eq!(decoded(&lines[0]), (Topic::DiagLost, std::vec![counted]));
-    assert_eq!(decoded(&lines[1]).0, Topic::PlacementPass);
+    assert_eq!(decoded(&lines[1]).0, Topic::FatalIrqPending);
 }
 
 #[test]
 fn a_report_that_did_not_fit_keeps_the_count() {
     let fifo = Fake::with_room(0);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::entropy_pass());
+    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::fatal_terminal(1, 42));
     let counted = lost.pending();
 
     // Room for the start of the report only.
     fifo.drain(10);
-    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::entropy_pass());
+    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::fatal_terminal(1, 42));
     assert!(lost.pending() >= counted);
 }
 
@@ -158,17 +161,18 @@ fn a_writer_with_patience_gets_the_whole_note_when_room_appears_in_time() {
     let fifo = Fake::with_room(0);
     fifo.0.borrow_mut().drains_at = Some(500);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::polls(1_000)).note(&Note::placement_pass());
+    FifoWriter::new(fifo.clone(), &lost, Patience::polls(1_000)).note(&Note::fatal_terminal(1, 42));
     assert_eq!(lost.pending(), 0);
     let written = fifo.drain(0);
-    assert_eq!(decoded(&lines(&written)[0]).0, Topic::PlacementPass);
+    assert_eq!(decoded(&lines(&written)[0]).0, Topic::FatalTerminal);
 }
 
 #[test]
 fn a_writer_with_patience_drops_and_counts_when_room_never_comes_and_stops_polling() {
     let fifo = Fake::with_room(0);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::polls(100)).note(&Note::placement_pass());
+    FifoWriter::new(fifo.clone(), &lost, Patience::polls(100))
+        .note(&Note::fatal_irq_pending(1, 2, 3, 4, 5, 6));
     assert!(lost.pending() > 0);
     // The budget is per record: the polls of the one record are bounded by
     // it, plus one plain check per byte.
@@ -180,7 +184,8 @@ fn a_writer_with_patience_drops_and_counts_when_room_never_comes_and_stops_polli
 fn a_writer_without_patience_never_waits() {
     let fifo = Fake::with_room(0);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::NONE).note(&Note::placement_pass());
+    FifoWriter::new(fifo.clone(), &lost, Patience::NONE)
+        .note(&Note::fatal_irq_pending(1, 2, 3, 4, 5, 6));
     // One check per byte of the note and no more, and no flush before the
     // final one.
     assert!(lost.pending() > 0);
@@ -201,7 +206,7 @@ fn a_record_reports_the_bytes_it_dropped_and_only_none_is_whole() {
     assert!(!super::Written::of_dropped(dropped).is_whole());
     let _ = lost.take();
     let roomy = Fake::with_room(64);
-    let dropped = FifoWriter::new(roomy, &lost, Patience::NONE).note(&Note::placement_pass());
+    let dropped = FifoWriter::new(roomy, &lost, Patience::NONE).note(&Note::fatal_terminal(1, 42));
     assert_eq!(dropped, 0);
     assert!(super::Written::of_dropped(dropped).is_whole());
     for refused in [
