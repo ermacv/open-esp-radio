@@ -281,8 +281,8 @@ fn render_routes(output: &mut String, model: &ChipModel) -> Result<(), Error> {
     Ok(())
 }
 
-/// One register byte's read-safety: the epoch that admits a read and the
-/// comparison mask of its capture.
+/// Whether one register byte may be read: the epoch that admits a read and
+/// the comparison mask of its capture.
 struct Facts {
     address: (u8, u8),
     read_safe: Option<(String, Option<u32>)>,

@@ -32,7 +32,7 @@ macro_rules! init_in_place {
         let __pointer = __storage.as_mut_ptr();
         let __fields = ($($crate::init_in_place!(@field __pointer, $field $kind $value),)+);
         // All fields now belong to the complete value, not the cleanup guards.
-        $crate::__core::mem::forget(__fields);
+        $crate::__InitField::<()>::complete(__fields);
         // SAFETY: the checked initializer includes every field. Each was
         // initialized above, with no reference to uninitialized fields.
         unsafe { __storage.assume_init_mut() }
@@ -111,11 +111,21 @@ impl<T> __InitField<T> {
     /// # Safety
     ///
     /// `pointer` must address a valid initialized `T`, exclusively owned by
-    /// this guard until it is dropped or forgotten. Moving `T` out of this
+    /// this guard until it is dropped or completed. Moving `T` out of this
     /// place must be permitted; it must not be pinned. It may be unaligned.
     #[allow(unsafe_code, reason = "only the placement macro creates field guards")]
     pub unsafe fn new(pointer: *mut T) -> Self {
         Self(pointer)
+    }
+}
+
+impl __InitField<()> {
+    /// Give every field to the complete value, whose owner drops it: the
+    /// guards end without dropping their fields: what is returned is their
+    /// `ManuallyDrop`, which drops nothing.
+    #[inline(always)]
+    pub fn complete<G>(guards: G) -> impl Sized {
+        core::mem::ManuallyDrop::new(guards)
     }
 }
 

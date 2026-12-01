@@ -410,8 +410,14 @@ todo = "deny"
 unimplemented = "deny"
 arithmetic_side_effects = "deny"
 disallowed_macros = "deny"
-# Unsafe (CLAUDE.md): every `unsafe` block carries its `// SAFETY:` proof.
+# Unsafe (CLAUDE.md): every `unsafe` block carries its `// SAFETY:` proof,
+# of one operation, and `SAFETY:` names nothing that is not unsafe.
 undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+unnecessary_safety_comment = "deny"
+# A level is a guard: a guard is never forgotten; a value whose destructor
+# passes to another owner says so in a `ManuallyDrop`.
+mem_forget = "deny"
 # Unsafe: a pointer conversion names both its types and its constness.
 ptr_as_ptr = "deny"
 ptr_cast_constness = "deny"
@@ -429,7 +435,8 @@ dbg_macro = "deny"
 exit = "deny"
 # Runtime panics: an index is `get` and its `None`, never `get(..).unwrap()`.
 get_unwrap = "deny"
-# State stays in its place: what is larger than two words crosses by reference.
+# State stays in its place: an argument of a `Copy` type larger than 256 bytes
+# crosses by reference.
 large_types_passed_by_value = "deny"
 # One owner: no lock, and no borrow of a cell held across an `await`.
 mutex_atomic = "deny"

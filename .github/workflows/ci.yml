@@ -122,8 +122,7 @@ jobs:
         # Every package the chip builds: the libraries, the platform and
         # image packages, and the probes, the instrumented ones with their
         # cfgs. One JSON per run; a warning of a package outside tools/
-        # fails the step, but `large_futures`, which stays a report
-        # (tasks/548).
+        # fails the step, but `large_futures`, which stays a report.
         run: |
           : > "$RUNNER_TEMP/empty-runtime.bin"
           export PSRAM_RUNTIME_BIN="$RUNNER_TEMP/empty-runtime.bin"

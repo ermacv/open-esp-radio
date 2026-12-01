@@ -131,9 +131,12 @@ impl<T> ZeroedOnce<T> {
         if self.state.load(Ordering::Acquire) != ONCE_READY {
             return None;
         }
+        // SAFETY: the value is never written again after `ONCE_READY`, so a
+        // shared reference to the place aliases no write.
+        let place = unsafe { &*self.value.get() };
         // SAFETY: `ONCE_READY` is stored with Release only after the value
-        // was written, and the value is never written again.
-        Some(unsafe { (*self.value.get()).assume_init_ref() })
+        // was written, and this call observed it.
+        Some(unsafe { place.assume_init_ref() })
     }
 
     /// Write `value` if no one has, and answer it back otherwise: a value

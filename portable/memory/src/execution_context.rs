@@ -12,9 +12,9 @@ use core::marker::PhantomData;
 /// thread and `running` admits that thread's local execution. Implementations
 /// must not use scheduling or lifecycle assumptions as a substitute for this
 /// memory exclusion. Checks must remain valid until control leaves the caller.
+/// `Entered` rechecks it before `ContextCell` touches its non-atomic borrow
+/// flag.
 #[allow(unsafe_code, reason = "execution owners establish memory exclusion")]
-// SAFETY: implementations establish the context identity/exclusion above;
-// Entered rechecks it before ContextCell touches its non-atomic borrow flag.
 pub unsafe trait ExecutionContext: 'static {
     type Sharing: 'static;
     fn running() -> bool;

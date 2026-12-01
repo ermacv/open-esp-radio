@@ -10,6 +10,10 @@
     clippy::let_underscore_must_use,
     reason = "host tool: the rule covers the code an image reaches"
 )]
+#![expect(
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![cfg_attr(
     test,

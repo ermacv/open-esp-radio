@@ -97,9 +97,10 @@ impl<'a, T> Placed<'a, T> {
 
     #[doc(hidden)]
     pub fn __into_raw_parts(self) -> (NonNull<T>, PlaceLoan<'a>) {
-        let pointer = self.pointer;
-        mem::forget(self);
-        (pointer, PlaceLoan(PhantomData))
+        // The value's destruction passes with the pointer to the caller: the
+        // loan does not drop it.
+        let this = mem::ManuallyDrop::new(self);
+        (this.pointer, PlaceLoan(PhantomData))
     }
 
     /// # Safety
@@ -135,8 +136,11 @@ pub fn init_array<T, const N: usize>(
     impl<T> Drop for Prefix<T> {
         fn drop(&mut self) {
             for index in 0..self.count {
+                // SAFETY: `index` is below `count`, at most `N`: the entry
+                // lies inside the array.
+                let entry = unsafe { self.pointer.add(index) };
                 // SAFETY: exactly this initialized prefix belongs to us.
-                unsafe { self.pointer.add(index).drop_in_place() };
+                unsafe { entry.drop_in_place() };
             }
         }
     }
@@ -145,11 +149,15 @@ pub fn init_array<T, const N: usize>(
         count: 0,
     };
     for index in 0..N {
-        // SAFETY: index is in bounds and its entry has not been initialized.
-        unsafe { prefix.pointer.add(index).write(entry(index)) };
+        // SAFETY: index is in bounds of the array.
+        let slot = unsafe { prefix.pointer.add(index) };
+        // SAFETY: the entry has not been initialized: nothing is overwritten.
+        unsafe { slot.write(entry(index)) };
         prefix.count += 1;
     }
-    mem::forget(prefix);
+    // Every entry now belongs to the complete array, whose owner drops it:
+    // the prefix gives its entries up.
+    prefix.count = 0;
     // SAFETY: every array entry was initialized above.
     unsafe { storage.assume_init_mut() }
 }
@@ -178,13 +186,17 @@ impl<'a, A, B> Placed<'a, (A, B)> {
     /// Split the pair's ownership without moving either value.
     pub fn split(self) -> (Placed<'a, A>, Placed<'a, B>) {
         let (pointer, loan) = self.__into_raw_parts();
-        // SAFETY: distinct fields cover the pair, which has no Drop impl.
-        unsafe {
-            (
-                Placed::__field(ptr::addr_of_mut!((*pointer.as_ptr()).0), &loan),
-                Placed::__field(ptr::addr_of_mut!((*pointer.as_ptr()).1), &loan),
-            )
-        }
+        // SAFETY: the pointer names the live, initialized pair this loan
+        // owns, so its first field's place is in bounds.
+        let first = unsafe { ptr::addr_of_mut!((*pointer.as_ptr()).0) };
+        // SAFETY: the same, for the second field.
+        let second = unsafe { ptr::addr_of_mut!((*pointer.as_ptr()).1) };
+        // SAFETY: the first field is one initialized, exclusively owned field
+        // of the consumed pair, which has no Drop impl; it is projected once.
+        let first = unsafe { Placed::__field(first, &loan) };
+        // SAFETY: the second field, distinct from the first, likewise.
+        let second = unsafe { Placed::__field(second, &loan) };
+        (first, second)
     }
 }
 
@@ -266,8 +278,8 @@ impl<'a, F: Future> Future for PollPlaced<'a, '_, F> {
                 Poll::Pending
             }
             Poll::Ready(value) => {
-                // SAFETY: Ready owns its one output, the outer Poll has no
-                // destructor, and the loan retains the output storage.
+                // Ready owns its one output, the outer Poll has no destructor,
+                // and the loan retains the output storage: the loan owns it.
                 Poll::Ready(Placed {
                     pointer: NonNull::from(value),
                     loan: PhantomData,
@@ -284,9 +296,11 @@ impl<T> Placed<'_, T> {
     /// Replace an initialized destination directly, dropping its previous
     /// owner in this loan's storage. No whole-value temporary is constructed.
     pub fn replace_into(mut self, destination: &mut T) {
-        // SAFETY: the two exclusive loans own distinct initialized T values.
-        // Swapping transfers the destination's old destructor to this loan;
-        // even an unwinding destructor leaves destination fully initialized.
-        unsafe { ptr::swap_nonoverlapping(self.pointer.as_mut(), destination, 1) };
+        // SAFETY: the loan owns the only reference to its initialized T.
+        let own = unsafe { self.pointer.as_mut() };
+        // SAFETY: the two exclusive references name distinct initialized T
+        // values. Swapping transfers the destination's old destructor to this
+        // loan; even an unwinding destructor leaves destination initialized.
+        unsafe { ptr::swap_nonoverlapping(own, destination, 1) };
     }
 }

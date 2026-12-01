@@ -21,10 +21,9 @@ use core::{
 /// access on every thread/core; otherwise the cell is neither shareable nor
 /// transferable and its constructing thread is its context. A shared cell
 /// requires `T: Send` so initialization/destruction may cross contexts safely.
-/// This is a memory-safety promise, not a scheduling or lifecycle rule.
+/// This is a memory-safety promise, not a scheduling or lifecycle rule; the
+/// cell relies on it for its non-atomic borrow flag.
 #[allow(unsafe_code, reason = "the owner proves serialization of each cell")]
-// SAFETY: implementors establish the per-cell execution and payload-transfer
-// contract above; the cell relies on it for its non-atomic borrow flag.
 pub unsafe trait ContextProof {
     /// A `Sync` marker permits sharing cells; a non-`Sync` marker confines
     /// them to the constructing thread. Proofs themselves need not be `Sync`.

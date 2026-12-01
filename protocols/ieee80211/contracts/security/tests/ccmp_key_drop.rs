@@ -1,5 +1,8 @@
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
-#![allow(clippy::disallowed_macros, reason = "test code: a test may panic")]
+#![cfg_attr(
+    test,
+    allow(clippy::disallowed_macros, clippy::multiple_unsafe_ops_per_block)
+)]
 
 use core::mem::MaybeUninit;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;

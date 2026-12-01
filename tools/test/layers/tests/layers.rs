@@ -6706,7 +6706,7 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
         BY_EXCEPTION_PATH,
     ),
     ("portable/memory/src/init_in_place.rs", 1, IN_ITS_HOME),
-    ("portable/memory/src/placed.rs", 2, IN_ITS_HOME),
+    ("portable/memory/src/placed.rs", 1, IN_ITS_HOME),
     ("portable/waker/src/lib.rs", 4, IN_ITS_HOME),
 ];
 /// S7: compatibility layers (`#[serde(default)]`, `#[serde(alias)]`,
@@ -9678,8 +9678,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/hand-over/src/queue.rs",
         "unsafe_code",
-        4,
-        "bounded SPSC cursor ownership serializes every value slot / queue drop releases every still-published affine value / the single consumer owns this published SPSC slot / the sole producer's permit retains its proven vacant cell",
+        6,
+        "a cursor-visible slot holds one published affine value / bounded SPSC cursor ownership serializes every value slot / queue drop releases every still-published affine value / the producer's Release cursor published this slot's value / the single consumer owns this published SPSC slot / the sole producer's permit retains its proven vacant cell",
     ),
     (
         "portable/memory/src/arena.rs",
@@ -9768,8 +9768,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/src/once_value.rs",
         "unsafe_code",
-        4,
-        "Acquire observed the immutable initialized payload / exclusive reset owns the initialized retained value / one immutable value follows Release publication / the winning writer owns the unpublished cell",
+        5,
+        "Acquire observed the immutable initialized payload / READY ends every write of the cell / exclusive reset owns the initialized retained value / one immutable value follows Release publication / the winning writer owns the unpublished cell",
     ),
     (
         "portable/memory/src/pinned_tx.rs",
@@ -9792,8 +9792,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/memory/src/request_slot.rs",
         "unsafe_code",
-        5,
-        "ANSWERED grants the unique client the completed exchange / WORKING grants the server exclusive in-place access / the IDLE slot's token holder owns the request place / the slot's state protocol gives each payload place one accessor at a time / the state protocol grants exclusive access to the initialized request",
+        8,
+        "ANSWERED follows an initialized request / ANSWERED grants the unique client the completed exchange / POSTED follows an initialized request / WORKING grants the server exclusive in-place access / the IDLE slot's token holder owns the request place / the slot's state protocol gives each payload place one accessor at a time / the state protocol grants exclusive access to the request's place / the state protocol says the request is initialized",
     ),
     (
         "portable/memory/src/retained.rs",
@@ -11142,6 +11142,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/os/process/src/lib.rs",
         "clippy::let_underscore_must_use",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/process/src/lib.rs",
+        "clippy::multiple_unsafe_ops_per_block",
         1,
         "host tool: the rule covers the code an image reaches",
     ),

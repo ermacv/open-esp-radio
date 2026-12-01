@@ -90,7 +90,12 @@ Every `unsafe` block and `unsafe impl` below the boundary needs a
 prerequisites hold. A forwarding call inside an `unsafe fn` names the
 `# Safety` contract it relies on. Put the comment below any
 `#[allow(unsafe_code, ...)]` attribute: Clippy 1.97 does not accept a comment
-above an attribute that spans several lines.
+above an attribute that spans several lines. Each block holds one unsafe
+operation (`multiple_unsafe_ops_per_block`), so each comment proves one
+operation's prerequisites. An unsafe trait states its contract in its
+`# Safety` doc section; an unsafe attribute and an `unsafe extern` block state
+why they are sound in a plain comment above them, since Clippy reserves
+`// SAFETY:` for blocks and impls (`unnecessary_safety_comment`).
 
 `oer-portable-waker` holds one task's waker in an `UnsafeCell`. Its state word
 gives the cell to one context at a time; a `SAFETY:` comment at each access names
