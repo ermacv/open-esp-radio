@@ -833,7 +833,10 @@ mod tests {
         assert_eq!(places.get(number).and_then(Place::serial), Some(serial));
         // Another number names no command here.
         assert_eq!(places.take(number, serials.next()), None);
-        assert_eq!(places.take(number, serial), Some(Taken::Ended(Outcome::Accepted)));
+        assert_eq!(
+            places.take(number, serial),
+            Some(Taken::Ended(Outcome::Accepted))
+        );
         assert_eq!(places.get(number).and_then(Place::serial), None);
         assert!(places.idle());
     }
@@ -895,7 +898,10 @@ mod tests {
             places.start(vacant, serial, declared(3));
             places.end_declared(number, Outcome::Accepted);
             assert!(!places.end(number, Outcome::Unreachable, &mut pool));
-            assert_eq!(places.take(number, serial), Some(Taken::Ended(Outcome::Accepted)));
+            assert_eq!(
+                places.take(number, serial),
+                Some(Taken::Ended(Outcome::Accepted))
+            );
         });
     }
 }

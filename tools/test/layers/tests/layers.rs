@@ -10251,6 +10251,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::option_option",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -10830,6 +10836,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-decode/src/lib.rs",
+        "clippy::option_option",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/analysis/riscv-lift/src/lib.rs",
