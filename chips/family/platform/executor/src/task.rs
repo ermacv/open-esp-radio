@@ -357,10 +357,13 @@ struct Claim<M: MakeFuture + 'static, T: 'static> {
 impl<M: MakeFuture, T> Claim<M, T> {
     /// Write the start in place and publish it.
     fn publish(self, start: M) {
-        // SAFETY: the claim is the only access to the uninitialized slot;
-        // no reference to its contents is formed before it is written.
+        // SAFETY: the claim is the only access to the slot, so this
+        // reference to its `MaybeUninit` is the only one.
+        let slot = unsafe { &mut *self.task.stage.get() };
+        // SAFETY: the slot is uninitialized and owned: writing it drops and
+        // reads nothing.
         unsafe {
-            (*self.task.stage.get()).as_mut_ptr().write(Stage {
+            slot.as_mut_ptr().write(Stage {
                 start: ManuallyDrop::new(start),
             });
         }
@@ -407,10 +410,12 @@ unsafe fn poll_task<M: MakeFuture>(
         unsafe { make_in_place(stage) };
     }
     let future = stage.cast::<M::Future>();
-    // SAFETY: the caller's contract: the stage holds the future, which never
-    // moves and is accessed by this call alone (`ManuallyDrop` is
-    // transparent).
-    let pinned = unsafe { Pin::new_unchecked(&mut *future) };
+    // SAFETY: the caller's contract: the stage holds the future, accessed by
+    // this call alone (`ManuallyDrop` is transparent).
+    let future_mut = unsafe { &mut *future };
+    // SAFETY: the future lives in the task's static stage and never moves
+    // until it is dropped in place below.
+    let pinned = unsafe { Pin::new_unchecked(future_mut) };
     match pinned.poll(cx) {
         Poll::Ready(()) => {
             // SAFETY: the future finished; nothing polls or reads it again.
@@ -429,12 +434,18 @@ unsafe fn poll_task<M: MakeFuture>(
 /// `stage` holds the start, and the caller has the only access to it.
 #[inline(never)]
 unsafe fn make_in_place<M: MakeFuture>(stage: *mut Stage<M>) {
-    // SAFETY: the caller's contract: the start is read once here and
-    // replaced by the future it makes.
-    unsafe {
-        let start = ManuallyDrop::take(&mut (*stage).start);
-        (&raw mut (*stage).future).write(ManuallyDrop::new(start.make()));
-    }
+    // SAFETY: the caller's contract: the stage is valid and the caller has
+    // the only access to it.
+    let held = unsafe { &mut *stage };
+    // SAFETY: the stage holds the start (the caller's contract): the union
+    // field is the initialized one.
+    let start = unsafe { &mut held.start };
+    // SAFETY: the start is read once here and never read again: the stage
+    // is overwritten by the future below.
+    let start = unsafe { ManuallyDrop::take(start) };
+    // SAFETY: the field's place is valid for a write, and writing it drops
+    // nothing: the start was taken out.
+    unsafe { (&raw mut held.future).write(ManuallyDrop::new(start.make())) };
 }
 
 /// The bits of a task's index in its waker's word.

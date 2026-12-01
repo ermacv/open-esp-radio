@@ -91,10 +91,12 @@ impl<const FRAME_CAPACITY: usize, const HEADROOM: usize, const TRAILER: usize>
         reason = "TX slot exposes its contiguous storage to a typed lease"
     )]
     fn ethernet(&self) -> &[u8] {
-        // SAFETY: the caller holds the unique state-specific lease. The three
-        // byte-aligned repr(C) fields form one padding-free allocation.
+        // SAFETY: the caller holds the unique state-specific lease: no
+        // writer of the bytes exists while it is borrowed.
+        let bytes = unsafe { &*self.bytes.get() };
+        // SAFETY: the three byte-aligned repr(C) fields form one padding-free
+        // allocation, which `length()` does not exceed.
         unsafe {
-            let bytes = &*self.bytes.get();
             core::slice::from_raw_parts(ptr::addr_of!(bytes.ethernet).cast::<u8>(), self.length())
         }
     }

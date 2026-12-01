@@ -71,13 +71,19 @@ impl<Req> RequestSlot<Req> {
     fn take_request_payload(&self) -> Req {
         #[allow(
             unsafe_code,
-            reason = "the state protocol grants exclusive access to the initialized request"
+            reason = "the state protocol grants exclusive access to the request's place"
         )]
         // SAFETY: the unique client observed ANSWERED with Acquire and ended
-        // its validation borrow. The server cannot access the place in this
-        // phase; the current request is initialized and read once.
+        // its validation borrow; the server cannot access the place in this
+        // phase.
+        let place = unsafe { &*self.request.get() };
+        #[allow(
+            unsafe_code,
+            reason = "the state protocol says the request is initialized"
+        )]
+        // SAFETY: the current request is initialized, and read once here.
         unsafe {
-            (*self.request.get()).assume_init_read()
+            place.assume_init_read()
         }
     }
 
@@ -144,7 +150,11 @@ impl<Req> InPlaceClient<Req> {
         // SAFETY: the server's Release store of ANSWERED ended its mutable
         // borrow. Only this client can read the exchange or return it to IDLE;
         // the validation borrow ends before the payload is moved below.
-        let reply = unsafe { (&*self.slot.request.get()).assume_init_ref() };
+        let place = unsafe { &*self.slot.request.get() };
+        #[allow(unsafe_code, reason = "ANSWERED follows an initialized request")]
+        // SAFETY: ANSWERED follows the server's work on an initialized
+        // request, which stays initialized until it is moved below.
+        let reply = unsafe { place.assume_init_ref() };
         if let Err(error) = validate(reply) {
             return Some(Err(error));
         }
@@ -182,11 +192,14 @@ impl<Req> InPlaceServer<Req> {
             unsafe_code,
             reason = "WORKING grants the server exclusive in-place access"
         )]
-        // SAFETY: the Acquire CAS observed the client's Release publication
-        // of a fully initialized request and grants this server sole access.
-        // P2 cannot read or replace it before ANSWERED, stored after the
+        // SAFETY: the Acquire CAS grants this server sole access: P2 cannot
+        // read or replace the place before ANSWERED, stored after the
         // callback's borrow ends. An interrupted callback retains WORKING.
-        let request = unsafe { (&mut *self.slot.request.get()).assume_init_mut() };
+        let place = unsafe { &mut *self.slot.request.get() };
+        #[allow(unsafe_code, reason = "POSTED follows an initialized request")]
+        // SAFETY: the CAS observed the client's Release publication of a
+        // fully initialized request.
+        let request = unsafe { place.assume_init_mut() };
         process(request);
         self.slot.state.store(ANSWERED, Ordering::Release);
         true

@@ -84,9 +84,8 @@ pub enum SlotKind {
 /// of that ABI; it cannot replace compiler or language-runtime symbols.
 /// Every foreign reader must be sound for any safe
 /// definition of `Value`; additional memory-safety obligations must be enforced
-/// by its typed API. The linker rejects duplicate strong definitions.
-// SAFETY: implementations must attest the unique external name/kind/type
-// contract; every safe declaration and definition checks that attestation.
+/// by its typed API. The linker rejects duplicate strong definitions. Every
+/// safe declaration and definition checks this attestation.
 pub unsafe trait LinkSlot {
     type Value: Sync;
     const NAME: SlotName;
@@ -121,8 +120,9 @@ macro_rules! link_fn {
             }
             let _: Option<<$slot as $crate::LinkSlot>::Value> = None::<fn($($ty),*) $(-> $ret)?>;
         };
-        // SAFETY: the unsafe slot owner reserves this exact name for this
-        // ABI/signature with no caller precondition; both halves check it.
+        // The declaration is sound: the unsafe slot owner reserves this exact
+        // name for this ABI/signature with no caller precondition; both
+        // halves check it.
         unsafe extern "Rust" {
             $(#[$attribute])*
             safe fn $symbol($($argument: $ty),*) $(-> $ret)?;
@@ -151,8 +151,9 @@ macro_rules! link_fn {
     };
     (@function $slot:ty, $symbol:expr => $(#[$attribute:meta])* $vis:vis extern $abi:literal fn $name:ident($($argument:ident: $ty:ty),* $(,)?) $(-> $ret:ty)? $body:block) => {
         $(#[$attribute])*
-        // SAFETY: the unsafe slot owner reserves the exact name/kind/type;
-        // inline const checks reject any name, kind or signature mismatch.
+        // The export is sound: the unsafe slot owner reserves the exact
+        // name/kind/type; inline const checks reject any name, kind or
+        // signature mismatch.
         #[unsafe(export_name = $symbol)]
         $vis extern $abi fn $name($($argument: $ty),*) $(-> $ret)? {
             const {
@@ -178,8 +179,9 @@ macro_rules! link_fn {
             let _: Option<<$slot as $crate::LinkSlot>::Value> = None::<$ty>;
         };
         $(#[$attribute])*
-        // SAFETY: the unsafe slot owner reserves this exact name and static
-        // type; the const checks above reject another name, kind or type.
+        // The export is sound: the unsafe slot owner reserves this exact name
+        // and static type; the const checks above reject another name, kind
+        // or type.
         #[unsafe(export_name = $symbol)]
         $vis static $name: $ty = $value;
     };

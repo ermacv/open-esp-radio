@@ -100,6 +100,10 @@ impl Claim<'_> {
     pub fn commit(&self, cell: &RetainedCell<Record>, record: Record) -> Result<(), CommitError> {
         let mut slot = cell.try_lock().ok_or(CommitError::Held)?;
         slot.commit(record).map_err(CommitError::Record)?;
+        #[expect(
+            clippy::mem_forget,
+            reason = "the record keeps the cell's claim, so that no later commit of this boot overwrites it; the CPU exception path as one module"
+        )]
         core::mem::forget(slot);
         Ok(())
     }

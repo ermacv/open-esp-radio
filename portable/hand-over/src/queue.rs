@@ -223,9 +223,16 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
             unsafe_code,
             reason = "the single consumer owns this published SPSC slot"
         )]
+        // SAFETY: only the consumer reaches a published slot, and the
+        // producer writes it again only after the cursor below moves on.
+        let slot = unsafe { &*self.slot(consumer).get() };
+        #[allow(
+            unsafe_code,
+            reason = "the producer's Release cursor published this slot's value"
+        )]
         // SAFETY: the producer's Release cursor initialized this slot, and
         // only the consumer moves its affine value out before returning it.
-        let value = unsafe { (*self.slot(consumer).get()).assume_init_read() };
+        let value = unsafe { slot.assume_init_read() };
         self.consumer
             .counter()
             .store(Self::advance(consumer), Ordering::Release);
@@ -248,10 +255,17 @@ impl<T, const DEPTH: usize, C: SpscCursor> Drop for AffineSpscQueue<T, DEPTH, C>
                 unsafe_code,
                 reason = "queue drop releases every still-published affine value"
             )]
-            // SAFETY: exclusive queue ownership proves no endpoint exists;
-            // every cursor-visible slot still contains one initialized value.
+            // SAFETY: exclusive queue ownership proves no endpoint exists, so
+            // this reference to the slot is the only one.
+            let slot = unsafe { &mut *self.slot(consumer).get() };
+            #[allow(
+                unsafe_code,
+                reason = "a cursor-visible slot holds one published affine value"
+            )]
+            // SAFETY: every cursor-visible slot still contains one initialized
+            // value, dropped once here.
             unsafe {
-                (*self.slot(consumer).get()).assume_init_drop();
+                slot.assume_init_drop();
             }
             consumer = Self::advance(consumer);
         }

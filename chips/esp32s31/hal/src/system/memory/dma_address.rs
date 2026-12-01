@@ -41,8 +41,12 @@ pub const unsafe fn placed_link<L: DmaLayout>(address: u32) -> Option<DmaRef<L>>
     if address == 0 {
         return None;
     }
-    // SAFETY: the caller's promise is the constructors'.
-    Some(unsafe { DmaRef::new_unchecked(DmaWindowAddress::new_unchecked(address)) })
+    // SAFETY: the caller promises that `address` lies in the DMA window,
+    // the window address's contract.
+    let address = unsafe { DmaWindowAddress::new_unchecked(address) };
+    // SAFETY: the caller promises that it names placed storage of `L`, the
+    // reference's contract.
+    Some(unsafe { DmaRef::new_unchecked(address) })
 }
 
 /// A synthetic reference recorded by a host transaction model.

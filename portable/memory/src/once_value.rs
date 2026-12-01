@@ -79,13 +79,17 @@ impl<T> OnceValue<T> {
         if self.state.load(Ordering::Acquire) != READY {
             return None;
         }
+        #[allow(unsafe_code, reason = "READY ends every write of the cell")]
+        // SAFETY: no shared operation writes this cell after READY, so a
+        // shared reference to the place aliases no write.
+        let place = unsafe { &*self.value.get() };
         #[allow(
             unsafe_code,
             reason = "Acquire observed the immutable initialized payload"
         )]
         // SAFETY: READY follows initialization by the unique writer's Release
-        // store. T is Copy and no shared operation writes this cell again.
-        Some(unsafe { (*self.value.get()).assume_init_read() })
+        // store, observed here; T is Copy, so the read leaves the value.
+        Some(unsafe { place.assume_init_read() })
     }
 
     /// Begin a new epoch only after every old endpoint stopped borrowing it.

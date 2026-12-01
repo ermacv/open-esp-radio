@@ -134,10 +134,13 @@ impl<T> ClaimCell<T> {
     pub fn lend<R>(&self, f: impl FnOnce(&mut T) -> R) -> Result<R, Claim> {
         self.claim(LENT)?;
         // SAFETY: the exchange from FREE to LENT succeeded for this call
-        // alone; FREE was stored (Release) only after the value was written,
-        // and no other exchange admits a caller until LENT returns to FREE
-        // below, after the borrow of `f` ended.
-        let result = f(unsafe { (*self.value.get()).assume_init_mut() });
+        // alone, and no other exchange admits a caller until LENT returns to
+        // FREE below, after the borrow of `f` ended: this reference is the
+        // only one to the place.
+        let place = unsafe { &mut *self.value.get() };
+        // SAFETY: FREE was stored (Release) only after the value was written,
+        // and this call observed it (Acquire): the place holds the value.
+        let result = f(unsafe { place.assume_init_mut() });
         self.state.store(FREE, Ordering::Release);
         Ok(result)
     }
@@ -151,9 +154,12 @@ impl<T> ClaimCell<T> {
     pub fn take(&self) -> Result<T, Claim> {
         self.claim(TAKEN)?;
         // SAFETY: the exchange from FREE to TAKEN succeeded for this call
-        // alone and no exchange leaves TAKEN, so the initialized value is
-        // read out once and never reached again, dropped or not.
-        Ok(unsafe { (*self.value.get()).assume_init_read() })
+        // alone and no exchange leaves TAKEN: no other reference to the
+        // place exists, now or later.
+        let place = unsafe { &*self.value.get() };
+        // SAFETY: FREE followed the value's write, so the place holds it; it
+        // is read out once here and never reached again, dropped or not.
+        Ok(unsafe { place.assume_init_read() })
     }
 
     /// Keep the value in the cell for good and run `f` on it, once; the
@@ -167,8 +173,10 @@ impl<T> ClaimCell<T> {
         self.claim(SEALED)?;
         // SAFETY: the exchange from FREE to SEALED succeeded for this call
         // alone and no exchange leaves SEALED, so this is the last and only
-        // reference to the initialized value.
-        Ok(f(unsafe { (*self.value.get()).assume_init_mut() }))
+        // reference to the place.
+        let place = unsafe { &mut *self.value.get() };
+        // SAFETY: FREE followed the value's write, so the place holds it.
+        Ok(f(unsafe { place.assume_init_mut() }))
     }
 
     /// Keep the value in the cell for good for `key` and run `f` on it; a
@@ -208,11 +216,14 @@ impl<T> ClaimCell<T> {
                 Err(found) if found == LENT || found == ours + 1 => return Err(Claim::Lent),
                 Err(_) => return Err(Claim::Kept),
             };
-        // SAFETY: the exchange to `ours + 1` succeeded for this call alone,
-        // from FREE (the value written before FREE's Release store) or from
-        // `ours`, which only this method stores after a borrow ended; no
-        // other exchange admits a caller until `ours` is stored below.
-        let value = f(unsafe { (*self.value.get()).assume_init_mut() });
+        // SAFETY: the exchange to `ours + 1` succeeded for this call alone;
+        // no other exchange admits a caller until `ours` is stored below, so
+        // this reference is the only one to the place.
+        let place = unsafe { &mut *self.value.get() };
+        // SAFETY: the exchange came from FREE, stored after the value was
+        // written, or from `ours`, stored by this method after a borrow of
+        // the written value ended: the place holds the value.
+        let value = f(unsafe { place.assume_init_mut() });
         self.state.store(ours, Ordering::Release);
         Ok(Held { value, first })
     }

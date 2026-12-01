@@ -425,7 +425,8 @@ impl Vectors {
              }};\n\
              #[used]\n\
              #[allow(unsafe_code, reason = \"the runtime owns MTVT placement\")]\n\
-             // SAFETY: the linker reserves this immutable aligned table in .isr.text.\n\
+             // The link section is sound: the linker reserves this immutable aligned\n\
+             // table in .isr.text.\n\
              // _runtime_start copies it from __runtime_isr_load_start into SRAM\n\
              // before installing its vector CSRs or admitting runtime dispatch.\n\
              #[unsafe(link_section = \".trap.mtvt\")]\n\

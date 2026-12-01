@@ -138,13 +138,15 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
     /// Called once an image, before any other operation on the place.
     pub unsafe fn bind(&'static self, pend: P) -> Bound<S, F, O, P> {
         // SAFETY: the caller's contract: no other access to the place exists
-        // or has existed, so these are the only references to its parts.
-        let end = unsafe {
-            (*self.pend.get()).write(pend);
-            let (sender, receiver) = (*self.end.get()).split();
-            (*self.sender.get()).write(sender);
-            receiver
-        };
+        // or has existed, so this is the only reference to the pend's slot.
+        let pend_slot = unsafe { &mut *self.pend.get() };
+        pend_slot.write(pend);
+        // SAFETY: the same, for the end's channel.
+        let channel = unsafe { &mut *self.end.get() };
+        let (sender, end) = channel.split();
+        // SAFETY: the same, for the sender's slot.
+        let sender_slot = unsafe { &mut *self.sender.get() };
+        sender_slot.write(sender);
         (
             LevelOwner { place: self, end },
             LevelIdle {
@@ -188,16 +190,23 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
             Kind::Running => {}
             Kind::Idle => return,
         }
-        // SAFETY: the stage is `Running`, so the storage holds the future,
-        // which lies in the static place and is never moved: it is made
-        // there and dropped there.
-        let future = unsafe { Pin::new_unchecked((*self.future.get()).assume_init_mut()) };
+        // SAFETY: the entry's call alone reaches the storage while the stage
+        // is `Running`, so this reference to it is the only one.
+        let storage = unsafe { &mut *self.future.get() };
+        // SAFETY: the stage is `Running`, so the storage holds the future.
+        let future = unsafe { storage.assume_init_mut() };
+        // SAFETY: the future lies in the static place and is never moved: it
+        // is made there and dropped there.
+        let future = unsafe { Pin::new_unchecked(future) };
         if let Poll::Ready(output) = poll(future) {
             self.drop_in_place();
             // SAFETY: as above; the future's reference ended with the poll.
             unsafe { *self.stage.get() = Stage::Ended };
-            // SAFETY: the bind wrote the sender, which only the entry uses.
-            let sender = unsafe { (*self.sender.get()).assume_init_mut() };
+            // SAFETY: only the entry uses the sender's slot, so this
+            // reference to it is the only one.
+            let slot = unsafe { &mut *self.sender.get() };
+            // SAFETY: the bind wrote the sender.
+            let sender = unsafe { slot.assume_init_mut() };
             // The slot is free: one output a start, and the next start needs
             // the proof of rest, which the return to rest gives only for the
             // proof of the end, made only with the output received.
@@ -214,12 +223,14 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
     #[inline(never)]
     fn make_in_place(&self, make: impl FnOnce(S) -> F) {
         // SAFETY: the entry's call (`enter`), which holds no reference to the
-        // stage now; the stage was `Start`, so the storage holds no future.
-        unsafe {
-            if let Stage::Start(start) = core::mem::replace(&mut *self.stage.get(), Stage::Running)
-            {
-                (*self.future.get()).as_mut_ptr().write(make(start));
-            }
+        // stage now, so this reference to it is the only one.
+        let stage = unsafe { &mut *self.stage.get() };
+        if let Stage::Start(start) = core::mem::replace(stage, Stage::Running) {
+            // SAFETY: the same call; no reference to the storage exists.
+            let storage = unsafe { &mut *self.future.get() };
+            // SAFETY: the stage was `Start`, so the storage holds no future:
+            // the write drops nothing.
+            unsafe { storage.as_mut_ptr().write(make(start)) };
         }
     }
 
@@ -227,9 +238,12 @@ impl<S, F, O: 'static, P> LevelPlace<S, F, O, P> {
     /// large future's state-dependent drop stays out of the entry's frame.
     #[inline(never)]
     fn drop_in_place(&self) {
-        // SAFETY: the entry's call (`enter`) after the future returned, the
-        // stage still `Running`; the storage is not touched again.
-        unsafe { (*self.future.get()).assume_init_drop() };
+        // SAFETY: the entry's call (`enter`) after the future returned: no
+        // reference to the storage exists.
+        let storage = unsafe { &mut *self.future.get() };
+        // SAFETY: the stage is still `Running`, so the storage holds the
+        // future; it is dropped once and the storage not touched again.
+        unsafe { storage.assume_init_drop() };
     }
 }
 
@@ -285,6 +299,8 @@ impl<S: 'static, F: 'static, O: 'static, P: 'static> LevelOwner<S, F, O, P> {
 /// `data` is [`LevelPlace::wake_data`] of a bound place whose pend is a `P`.
 pub unsafe fn level_pend_at<P>(data: *const ()) -> &'static P {
     // SAFETY: the caller's contract: `data` is the pend slot of a `'static`
-    // bound place, written by its bind and never written again.
-    unsafe { (*data.cast::<MaybeUninit<P>>()).assume_init_ref() }
+    // bound place, never written again after its bind.
+    let slot = unsafe { &*data.cast::<MaybeUninit<P>>() };
+    // SAFETY: the bind wrote the pend.
+    unsafe { slot.assume_init_ref() }
 }
