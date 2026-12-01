@@ -53,7 +53,7 @@ fn a_note_is_written_as_one_whole_line() {
         refuse: false,
     };
     assert_eq!(
-        poll(pin!(write_note(&mut sink, &Note::w3_pass()))),
+        poll(pin!(write_note(&mut sink, &Note::fatal_terminal(1, 42)))),
         Poll::Ready(Ok(()))
     );
     assert!(sink.written.starts_with(b"\r\nOER-DIAG:01"));
@@ -67,7 +67,7 @@ fn a_refused_line_reports_the_writer_error() {
         refuse: true,
     };
     assert_eq!(
-        poll(pin!(write_note(&mut sink, &Note::w3_pass()))),
+        poll(pin!(write_note(&mut sink, &Note::fatal_terminal(1, 42)))),
         Poll::Ready(Err(NoteError::Write(embedded_io_async::ErrorKind::Other)))
     );
     assert!(sink.written.is_empty());
@@ -78,7 +78,7 @@ fn a_note_over_the_endpoint_waits_for_the_host_and_arrives_whole() {
     let block = Shared::default();
     let interrupt: &'static Interrupt<Host, Irq> = Box::leak(Box::new(Interrupt::for_host_test()));
     let mut endpoint = Endpoint::new(Task(block.clone()), interrupt.signal(), &silent());
-    let note = Note::w3_pass();
+    let note = Note::fatal_terminal(1, 42);
     let mut write = pin!(write_note(&mut endpoint, &note));
     loop {
         match poll(write.as_mut()) {

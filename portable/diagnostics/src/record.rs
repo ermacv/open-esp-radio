@@ -2,7 +2,6 @@
 //! with the record tag; callers put these exact bytes in their own frame.
 
 use crate::note::{MAX_NAME, MAX_NAME_BYTES, MAX_NAMES, MAX_WORDS, Note, Topic};
-use crate::path::{MAX_PATH_NAMES, MAX_PATH_WORDS};
 use oer_portable_trace::{Channel, Domain, Event, Kind};
 
 /// The largest payload after the tag: a previous panic is 16 + 48 + 64, a
@@ -365,8 +364,6 @@ pub fn decode(bytes: &[u8]) -> Result<Record<'_>, DecodeError> {
             // read; a line may say it overflowed.
             let (extra_words, extra_names) = if topic.is_line() {
                 (MAX_WORDS.saturating_sub(1), MAX_NAMES)
-            } else if topic.has_path() {
-                (MAX_PATH_WORDS, MAX_PATH_NAMES)
             } else {
                 (0, 0)
             };
@@ -385,7 +382,7 @@ pub fn decode(bytes: &[u8]) -> Result<Record<'_>, DecodeError> {
                     .contains(&names)
                 || words > MAX_WORDS
                 || names > MAX_NAMES
-                || (overflow && !topic.has_path() && !topic.is_line())
+                || (overflow && !topic.is_line())
             {
                 return Err(DecodeError::Payload);
             }

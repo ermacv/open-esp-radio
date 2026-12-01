@@ -269,14 +269,14 @@ fn failed_header_does_not_encode_or_sample_the_event() {
 
 #[test]
 fn the_longest_note_fits_the_line_bound() {
-    let mut path = crate::DiagPath::new();
-    for name in ["abcdefghijklmnop"; 6] {
-        path.name(name);
-    }
-    for word in 0..4 {
-        path.word(word);
-    }
-    let note = crate::Note::registration(true, &path);
+    // Every word and every name byte a note may carry: an application's
+    // line at its budgets.
+    let mut note = crate::Note::new(crate::note::Topic::Line);
+    note.words = [u32::MAX; crate::note::MAX_WORDS];
+    note.count = crate::note::MAX_WORDS as u8;
+    note.names = ["abcdefghijklmnop"; crate::note::MAX_NAMES];
+    note.name_count = crate::note::MAX_NAMES as u8;
+    note.name_bytes = crate::note::MAX_NAME_BYTES as u8;
     let mut line = Vec::new();
     Console::new(|bytes: &[u8]| {
         line.extend_from_slice(bytes);
@@ -365,7 +365,7 @@ fn shared_consoles_and_notes_take_increasing_numbers_of_one_sequence() {
         u32::from_le_bytes(bytes.try_into().unwrap())
     }
     let mut note = Vec::new();
-    crate::emit_note(&Note::placement_pass(), |bytes: &[u8]| {
+    crate::emit_note(&Note::fatal_terminal(1, 42), |bytes: &[u8]| {
         note.extend_from_slice(bytes);
         Ok::<(), ()>(())
     })

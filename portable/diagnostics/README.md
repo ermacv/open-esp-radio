@@ -66,8 +66,11 @@ definition shared with the line console below.
 
 A **note** is a typed HIL diagnostic: a `Topic` and its values, record tag 3.
 Each topic has a constructor on `Note` whose arguments the compiler checks
-(`Note::cca_register(point, register, raw)`), so the firmware never builds
-text. The words are 32-bit values in the topic's field order (a 64-bit value
+(`Note::fatal_fail(hart, reason)`), so the firmware never builds text. The
+topics are the fatal path's (the previous boot's exception, panic, failed
+check, interrupt vector and words, trap vectors and terminal number), the
+stack guard, the runtime's failed boot check and the writer's lost bytes;
+an application's line (`Line`) is the one topic of its own shape. The words are 32-bit values in the topic's field order (a 64-bit value
 is two words, low first), and a name is static text of a variant or register
 (at most 8 words, 6 names, 64 bytes a name and 96 bytes of names in a note).
 Fixed names use `Name<BYTES>`, a transparent static string whose byte budget
@@ -80,22 +83,21 @@ const-checks the sum of its fixed-name budgets against 96 bytes. Terminal
 reason producers return these bounded values, so terminal diagnostics are
 infallible. The decoder continues to borrow and validate arbitrary wire text.
 
-Payload: topic u16, word count u8, name count u8 (top bit: the path
+Payload: topic u16, word count u8, name count u8 (top bit: a line's path
 overflowed), the words, then each name as a length u8 and its bytes. The
-decoder accepts exactly the counts of the topic's layout and, for a topic that
-ends with a path, up to 4 more words and 6 more names.
+decoder accepts exactly the counts of the topic's layout; a line's shape gives
+its own.
 
 `DiagnosticPath` describes a nested error's variants without `core::fmt`: a
 type pushes its variant's name (`&'static str`, from an exhaustive `match`)
 and calls its payload's `push_path`; the numbers a variant carries are
-pushed as words. `DiagPath` keeps 6 names and 4 words (the deepest real chain
-is `Ok(Unavailable(Acquire(TrackingTime(TimeReversed(class)))))` with two
-64-bit numbers); anything beyond is not dropped silently but marked, and the
-host prints `path-truncated`.
+pushed as words. `DiagPath` keeps 6 names and 4 words; anything beyond is not
+dropped silently but marked. A line ends with at most one path, and the host
+prints `line-truncated` when something of it did not fit.
 
 With the `render` feature (host only; firmware never enables it)
 `render::note` prints a note as the text the firmware used to format
-(`OPEN_RADIO_HIL cca-register point=… name=… raw=0x…`; a path prints nested,
+(`fatal terminal hart=1 number=42`; a line's path prints nested,
 `Err(Failed(Run(Port(…))))`, then ` numbers=…`), and `render::Stream` decodes
 and numbers a boot's lines. `emit_note` writes a note as an `OER-DIAG:01`
 line numbered from the boot's one shared sequence, so notes from the ROM and

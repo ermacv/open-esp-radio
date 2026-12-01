@@ -137,7 +137,7 @@ mod tests {
         });
         for _ in 0..sequence {
             console
-                .note(&oer_portable_diagnostics::Note::placement_pass())
+                .note(&oer_portable_diagnostics::Note::fatal_terminal(1, 42))
                 .unwrap();
         }
         let skip = bytes.borrow().len();
@@ -148,9 +148,15 @@ mod tests {
     #[test]
     fn diagnostic_lines_between_binary_bytes_render_in_order_and_report_a_gap() {
         let mut stream = vec![0x00, 0x13, 0x0a, b'O', 0x00];
-        stream.extend(line(0, &oer_portable_diagnostics::Note::placement_pass()));
+        stream.extend(line(
+            0,
+            &oer_portable_diagnostics::Note::fatal_terminal(1, 42),
+        ));
         stream.extend([0x05, b'x', 0x00]);
-        stream.extend(line(2, &oer_portable_diagnostics::Note::placement_pass()));
+        stream.extend(line(
+            2,
+            &oer_portable_diagnostics::Note::fatal_terminal(1, 42),
+        ));
         let mut notes = Notes::new();
         let mut out = Vec::new();
         // Split mid-marker and mid-line to follow serial chunking.
@@ -174,7 +180,10 @@ mod tests {
         stream.push(0x00);
         stream.extend(b"\nprevious boot failure: wifi-failed\r\n");
         stream.extend(b"short\n");
-        stream.extend(line(0, &oer_portable_diagnostics::Note::placement_pass()));
+        stream.extend(line(
+            0,
+            &oer_portable_diagnostics::Note::fatal_terminal(1, 42),
+        ));
         stream.extend(b"\nrst:0x3 (SW_SYS_RESET),boot:0x7f\n");
         let mut notes = Notes::new();
         let mut out = Vec::new();
