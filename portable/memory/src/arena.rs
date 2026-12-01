@@ -44,7 +44,7 @@ pub const MAX_BUFFERS: usize = 128;
 /// The constants are the geometry of the place [`Brand::place`] names,
 /// and that place is a static no other brand names. Only
 /// [`arena!`](crate::arena!) implements this trait.
-#[allow(unsafe_code, reason = "a brand names its one place")]
+#[expect(unsafe_code, reason = "a brand names its one place")]
 pub unsafe trait Brand: Sized + 'static {
     /// The window the place lies in.
     type Window: DmaWindow;
@@ -69,10 +69,10 @@ pub unsafe trait Brand: Sized + 'static {
 /// [`PlacedStatic::claim`] gives the value of this static and no other, at
 /// most once, and the `DmaRef` it gives with it is that value's address in
 /// its window, for as long as the value lives.
-#[allow(unsafe_code, reason = "the placement proves the address of its static")]
+#[expect(unsafe_code, reason = "the placement proves the address of its static")]
 pub unsafe trait PlacedStatic<T: DmaLayout> {
     /// The value and its address, the first time; `None` once claimed.
-    #[allow(
+    #[expect(
         clippy::mut_from_ref,
         reason = "a claim-once static: the claim makes this the only reference"
     )]
@@ -112,7 +112,7 @@ pub struct ArenaPlace<B: Brand, const BYTES: usize> {
     brand: PhantomData<fn() -> B>,
 }
 
-#[allow(unsafe_code, reason = "the place's bytes are reached only by custody")]
+#[expect(unsafe_code, reason = "the place's bytes are reached only by custody")]
 // SAFETY: the place gives no access of its own. Its bytes are reached only
 // through an `Arena` built once from the place's one `&'static mut`, and a
 // buffer's bytes only through the one `Handle` of its index (neither `Copy`
@@ -160,7 +160,7 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     /// The CPU's bytes of a held buffer: its handle's span.
     pub fn bytes<'h>(&self, handle: &'h Handle<B>) -> &'h [u8] {
         let start = self.cpu_start(handle.index, handle.span);
-        #[allow(unsafe_code, reason = "a held buffer's CPU bytes")]
+        #[expect(unsafe_code, reason = "a held buffer's CPU bytes")]
         // SAFETY: `handle` is the one handle of its buffer (`Handle`), which
         // the hardware does not touch while a handle exists; the span lies in
         // buffer `index < COUNT` (`Span`: `FLOOR <= start <= end <= SIZE`),
@@ -175,7 +175,7 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     /// The CPU's bytes of a held buffer, to write: its handle's span.
     pub fn bytes_mut<'h>(&self, handle: &'h mut Handle<B>) -> &'h mut [u8] {
         let start = self.cpu_start(handle.index, handle.span);
-        #[allow(unsafe_code, reason = "a held buffer's CPU bytes")]
+        #[expect(unsafe_code, reason = "a held buffer's CPU bytes")]
         // SAFETY: as `bytes`; the slice lives while `handle` is borrowed
         // unique, so no other slice of the same bytes exists meanwhile.
         unsafe {
@@ -261,7 +261,7 @@ impl<B: Brand, const BYTES: usize> Floor<'_, B, BYTES> {
             .wrapping_add(buffer_offset::<B>(self.index) as usize);
         let mut copy = [0_u8; N];
         for (offset, byte) in copy.iter_mut().enumerate() {
-            #[allow(unsafe_code, reason = "a held buffer's floor, copied out")]
+            #[expect(unsafe_code, reason = "a held buffer's floor, copied out")]
             // SAFETY: the buffer `index < COUNT` is held by the handle this
             // view borrows (`Arena::floor`); a lent buffer has no handle. Its
             // first `FLOOR < SIZE` bytes lie inside it, inside the place
@@ -410,7 +410,7 @@ impl<B: Brand> Released<B> {
     /// will not until it is lent again: an observation of the one HAL atom
     /// that made it, citing its stand record. The bytes the hardware may
     /// still write after that observation lie outside `span`.
-    #[allow(unsafe_code, reason = "a release proof is a claim about the hardware")]
+    #[expect(unsafe_code, reason = "a release proof is a claim about the hardware")]
     pub unsafe fn assume(lent: Lent<B>, span: Span<B>) -> Self {
         Self {
             index: lent.index,
@@ -436,7 +436,7 @@ impl<'q, B: Brand> Quiet<'q, B> {
     /// until the returned value is dropped, and `span` lies inside what it
     /// wrote. The HAL atom that observed this calls it, citing its stand
     /// record, as for [`Released::assume`].
-    #[allow(unsafe_code, reason = "the borrowed release proof's one constructor")]
+    #[expect(unsafe_code, reason = "the borrowed release proof's one constructor")]
     pub const unsafe fn assume(lent: &'q Lent<B>, span: Span<B>) -> Self {
         Self { lent, span }
     }

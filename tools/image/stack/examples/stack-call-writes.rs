@@ -1,6 +1,14 @@
 //! Reproduce stack-word noninterference, including companion machine facts.
 //! PCs and a slot select diagnostic input; they do not select summary semantics.
 #![expect(
+    clippy::allow_attributes_without_reason,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::allow_attributes,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::wildcard_imports,
     reason = "host tool: the rule covers the code an image reaches"
 )]

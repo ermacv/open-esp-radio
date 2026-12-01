@@ -4,7 +4,8 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 //! The IRQ bank preserves sibling lanes when changing T0's enable.

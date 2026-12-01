@@ -199,7 +199,7 @@ pub enum PhyPowerControlPointAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(
+#[expect(
     clippy::enum_variant_names,
     reason = "each completion names the tone action it answers: ConfigureTone, ToneSar, StopTone"
 )]

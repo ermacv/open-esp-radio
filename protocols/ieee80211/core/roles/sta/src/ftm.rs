@@ -436,7 +436,7 @@ impl<const N: usize> FtmRequestTransmission<N> {
 
     /// Finish this exact transmission. A clock-range refusal returns the
     /// whole handle unchanged, so it can be cancelled or answered explicitly.
-    #[allow(
+    #[expect(
         clippy::result_large_err,
         reason = "refusal returns the complete affine session without allocation"
     )]
@@ -735,10 +735,6 @@ impl<const N: usize> FtmRequester<N> {
         self.config
     }
 
-    #[allow(
-        clippy::result_large_err,
-        reason = "validation returns the original requester"
-    )]
     pub fn start(
         mut self,
         peer: IndividualAddress,
@@ -814,7 +810,7 @@ impl<const N: usize> FtmSession<N> {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::result_large_err,
         reason = "scheduling refusal retains the complete session"
     )]

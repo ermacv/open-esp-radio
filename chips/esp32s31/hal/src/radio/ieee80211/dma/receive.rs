@@ -420,7 +420,7 @@ where
             ..
         } = ring;
         let release = |lent: Lent<B>| {
-            #[allow(
+            #[expect(
                 unsafe_code,
                 reason = "the receive ring's release proof: the block's reset"
             )]
@@ -675,7 +675,7 @@ where
         let (spare, buffer) = self.arena.lend(spare);
         let lent = replace(slot, spare);
         descriptor.publish_owned(RxRing::<B, BYTES, N, W>::ARMED, buffer, None);
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "the receive ring's release proof: a completed unit"
         )]
@@ -814,7 +814,7 @@ where
                 (_, true, Some(LastBytes::Beyond(span))) => (span, B::FLOOR),
                 _ => (Span::FULL, B::FLOOR),
             };
-            #[allow(
+            #[expect(
                 unsafe_code,
                 reason = "the receive ring's borrowed release: a completed unit"
             )]

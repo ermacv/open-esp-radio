@@ -444,7 +444,10 @@ pub fn write_channel_switch_count(template: &mut [u8], len: usize, count: u8) ->
 /// The strict profile qualifies management objects up to 1600 bytes. Expanding
 /// the maximum element count keeps this parser finite without a data-dependent
 /// control-flow cycle in either the submit or TX-done root.
-#[allow(unused_assignments)]
+#[expect(
+    unused_assignments,
+    reason = "the unrolled element walk assigns the reader after its last element too"
+)]
 pub fn dtim(bytes: &[u8]) -> Option<(usize, u8, u8)> {
     const FIXED_BEACON_LENGTH: usize = 24 + 8 + 2 + 2;
 

@@ -71,7 +71,9 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 #![expect(clippy::arithmetic_side_effects, reason = "a level's task")]
@@ -705,7 +707,7 @@ macro_rules! interrupt_table {
         )*
     ) => {
         /// The image's named execution levels. Entries select one by name.
-        #[allow(non_upper_case_globals, reason = "image contexts are named by role")]
+        #[expect(non_upper_case_globals, reason = "image contexts are named by role")]
         mod contexts {
             $(pub const $context_name: u8 = $context_level;)*
         }
@@ -721,7 +723,7 @@ macro_rules! interrupt_table {
                 type Table = InterruptTable;
                 const PROOF: $crate::__private::EntryProof<Self> = {
                     static CELL: $crate::HandlerCell<$part> = $crate::HandlerCell::new();
-                    #[allow(clippy::disallowed_methods, reason = "the table owns its handler and cell mapping")]
+                    #[expect(clippy::disallowed_methods, reason = "the table owns its handler and cell mapping")]
                     let proof = $crate::__private::EntryProof::new(Self::__handler, &CELL);
                     proof
                 };
@@ -788,7 +790,7 @@ macro_rules! interrupt_table {
         };
 
         /// Every token of the image's interrupt table.
-        #[allow(dead_code, reason = "an image without bindings takes no token")]
+        #[expect(dead_code, reason = "an image without bindings takes no token")]
         pub struct Interrupts {
             $($(#[cfg($cfg)])* pub $field: $token,)*
         }
@@ -804,7 +806,7 @@ macro_rules! interrupt_table {
                 }
                 ::core::option::Option::Some(Self {
                     $($(#[cfg($cfg)])* $field: $token({
-                        #[allow(
+                        #[expect(
                             clippy::disallowed_methods,
                             reason = "the table's once gate admits one token per entry and image"
                         )]
@@ -913,7 +915,7 @@ macro_rules! __interrupt_handler {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
             extern "C" fn __handler() {
-                #[allow(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
+                #[expect(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
                 $crate::__private::vector::<$token>(|part, _here| {
                     <$handler as $crate::ExecutorHandler<<$token as $crate::Entry>::Part>>::handle(part)
                 });
@@ -926,7 +928,7 @@ macro_rules! __interrupt_handler {
             $(#[$attribute])*
             extern "C" fn __handler() {
                 let handler: fn(&mut <$token as $crate::Entry>::Part, $crate::Here<'_, $token>) = $handler;
-                #[allow(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
+                #[expect(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
                 $crate::__private::vector::<$token>(handler);
             }
         }
@@ -936,7 +938,7 @@ macro_rules! __interrupt_handler {
             interrupt $crate::__private::InterruptHandlerSlot<$hart, $line>, hart $hart, line $line =>
             $(#[$attribute])*
             extern "C" fn __handler() {
-                #[allow(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
+                #[expect(clippy::disallowed_methods, reason = "the entry's vector is its entry point's one caller")]
                 $crate::__private::vector::<$token>(|part, _here| {
                     let handler: fn(&mut <$token as $crate::Entry>::Part) = $handler;
                     handler(part)
@@ -1081,7 +1083,7 @@ pub mod __private {
 
     /// The slot of the table of `B`s an image exports.
     pub struct TableSlot<B: TableElement>(core::marker::PhantomData<fn() -> B>);
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "the interrupt table owns its existing table ABIs"
     )]
@@ -1094,7 +1096,7 @@ pub mod __private {
         const KIND: crate::SlotKind = crate::SlotKind::Static;
     }
     pub enum InterruptHandlerSlot<const H: u8, const L: u8> {}
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "the interrupt table owns its existing vector ABI"
     )]
@@ -1111,7 +1113,7 @@ pub mod __private {
         const KIND: crate::SlotKind = crate::SlotKind::Function;
     }
     pub enum ExemptionSlot<const H: u8, const L: u8, const N: usize> {}
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "the interrupt table owns its existing exemption ABI"
     )]

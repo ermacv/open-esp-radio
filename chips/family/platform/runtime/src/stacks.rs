@@ -39,18 +39,18 @@ use core::{
 };
 
 #[cfg_attr(
-    not(target_arch = "riscv32"),
-    allow(dead_code, reason = "the hart's code alone guards")
+    all(not(target_arch = "riscv32"), not(test)),
+    expect(dead_code, reason = "the hart's code alone guards")
 )]
 mod guard;
 #[cfg_attr(
-    not(target_arch = "riscv32"),
-    allow(dead_code, reason = "the hart's vectors alone take the shift")
+    all(not(target_arch = "riscv32"), not(test)),
+    expect(dead_code, reason = "the hart's vectors alone take the shift")
 )]
 mod tcontrol;
 #[cfg_attr(
-    not(target_arch = "riscv32"),
-    allow(dead_code, reason = "the hart's code alone paints")
+    all(not(target_arch = "riscv32"), not(test)),
+    expect(dead_code, reason = "the hart's code alone paints")
 )]
 mod watermark;
 

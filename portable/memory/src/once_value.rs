@@ -23,7 +23,7 @@ pub struct OnceValue<T> {
     value: UnsafeCell<MaybeUninit<T>>,
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "one immutable value follows Release publication"
 )]
@@ -61,7 +61,7 @@ impl<T> OnceValue<T> {
             return Err(make);
         }
         let value = make();
-        #[allow(unsafe_code, reason = "the winning writer owns the unpublished cell")]
+        #[expect(unsafe_code, reason = "the winning writer owns the unpublished cell")]
         // SAFETY: this call alone changed EMPTY to WRITING; no reader accesses
         // the payload before READY and no other writer can enter this epoch.
         unsafe {
@@ -79,11 +79,11 @@ impl<T> OnceValue<T> {
         if self.state.load(Ordering::Acquire) != READY {
             return None;
         }
-        #[allow(unsafe_code, reason = "READY ends every write of the cell")]
+        #[expect(unsafe_code, reason = "READY ends every write of the cell")]
         // SAFETY: no shared operation writes this cell after READY, so a
         // shared reference to the place aliases no write.
         let place = unsafe { &*self.value.get() };
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "Acquire observed the immutable initialized payload"
         )]
@@ -96,7 +96,7 @@ impl<T> OnceValue<T> {
     pub fn reset(&mut self) {
         let ready = core::mem::replace(self.state.get_mut(), EMPTY) == READY;
         if ready {
-            #[allow(
+            #[expect(
                 unsafe_code,
                 reason = "exclusive reset owns the initialized retained value"
             )]

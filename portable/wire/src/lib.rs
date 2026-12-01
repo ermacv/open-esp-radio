@@ -8,7 +8,8 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
-        clippy::host_endian_bytes
+        clippy::host_endian_bytes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 

@@ -14,7 +14,9 @@
         clippy::let_underscore_untyped,
         clippy::wildcard_enum_match_arm,
         clippy::type_complexity,
-        clippy::else_if_without_else
+        clippy::else_if_without_else,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 #![cfg_attr(
@@ -23,7 +25,8 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 

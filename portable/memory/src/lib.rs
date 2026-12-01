@@ -9,7 +9,9 @@
         clippy::unreachable,
         clippy::arithmetic_side_effects,
         clippy::multiple_unsafe_ops_per_block,
-        clippy::mem_forget
+        clippy::mem_forget,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 #![expect(clippy::arithmetic_side_effects, reason = "transmit")]
@@ -113,7 +115,7 @@ pub use waking_spsc::{
 /// and all of its referenced backing at stable addresses. Hardware must not
 /// own the chain while a value implementing this trait exists. Safe code must
 /// not be able to construct an implementation independently of that owner.
-#[allow(
+#[expect(
     unsafe_code,
     reason = "TX prepare authority is implemented only by audited DMA owners"
 )]
@@ -133,7 +135,7 @@ pub unsafe trait PreparedTxDma<Address> {
 /// owns the complete descriptor chain and backing allocation. It must retain
 /// or quarantine that allocation until completion, a proven abort, or a full
 /// reset stops the DMA actor. Safe code must not be able to forge the token.
-#[allow(
+#[expect(
     unsafe_code,
     reason = "TX start authority is implemented only by audited DMA owners"
 )]
@@ -173,7 +175,7 @@ impl<'storage> StableDmaRange<'storage> {
     /// range. If a safe owner may be dropped or forgotten while DMA remains
     /// active, the backing allocation must remain valid independently (for
     /// example, static storage).
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "constructor is the audited DMA-address authority boundary"
     )]
@@ -247,7 +249,7 @@ impl<'a> StableDmaRegion<'a> {
     /// owner which returned this region is dropped or explicitly released.
     /// Forgetting that owner must leave the allocation live and exclusively
     /// reserved indefinitely, even after any borrows carried by the owner end.
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "constructor is the single stable-address proof boundary"
     )]
@@ -295,7 +297,7 @@ impl<'a> StableDmaRegion<'a> {
 /// run their destructors. Thus `Self: 'static` is not necessary; the allocation
 /// and its exclusion from reuse, rather than every field of `Self`, must
 /// survive an abandoned transaction.
-#[allow(
+#[expect(
     unsafe_code,
     reason = "implementing the stable-address invariant requires an audited pinned pool"
 )]

@@ -88,7 +88,10 @@ pub enum BluetoothTxPowerControlRestoreError {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-#[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_arch = "riscv32", test)),
+    expect(dead_code, reason = "chip's")
+)]
 pub(super) enum Restore {
     #[default]
     TemperatureIdle,

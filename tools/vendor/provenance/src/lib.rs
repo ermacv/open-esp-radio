@@ -8,6 +8,10 @@
 //! pairs functions across revisions by the same fingerprints.
 
 #![expect(
+    clippy::allow_attributes,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::print_stdout,
     reason = "host tool: the rule covers the code an image reaches"
 )]
@@ -34,7 +38,8 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 

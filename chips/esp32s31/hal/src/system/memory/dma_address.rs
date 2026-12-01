@@ -9,7 +9,7 @@
 //! stack's or a PSRAM buffer) has no source yet: it returns as a loan type,
 //! checked in the window where the loan is made, with the first such buffer.
 
-#![allow(
+#![expect(
     clippy::disallowed_methods,
     reason = "the one module that makes typed DMA addresses"
 )]
@@ -24,7 +24,7 @@ use crate::layouts::{DmaLayout, DmaRef, DmaWindowAddress};
 /// in the DMA window. The caller retains and pins that storage for the
 /// complete epoch in which hardware may follow the address. Native models
 /// use the corresponding synthetic address without dereferencing it.
-#[allow(unsafe_code, reason = "the placed source of typed DMA addresses")]
+#[expect(unsafe_code, reason = "the placed source of typed DMA addresses")]
 pub const unsafe fn placed(address: u32) -> DmaWindowAddress {
     // SAFETY: the caller's promise is the constructor's.
     unsafe { DmaWindowAddress::new_unchecked(address) }
@@ -36,7 +36,7 @@ pub const unsafe fn placed(address: u32) -> DmaWindowAddress {
 ///
 /// A zero `address`, or the address of an `L`, aligned as `L` requires, in
 /// storage as for [`placed`].
-#[allow(unsafe_code, reason = "the placed source of typed DMA addresses")]
+#[expect(unsafe_code, reason = "the placed source of typed DMA addresses")]
 pub const unsafe fn placed_link<L: DmaLayout>(address: u32) -> Option<DmaRef<L>> {
     if address == 0 {
         return None;
@@ -187,7 +187,7 @@ impl PlacementProjection {
         .map(|region| region.start())
     }
 
-    #[allow(unsafe_code, reason = "the checked subrange of the consumed Placed")]
+    #[expect(unsafe_code, reason = "the checked subrange of the consumed Placed")]
     fn checked_region(
         &self,
         cpu: usize,
@@ -243,7 +243,7 @@ impl PlacementProjection {
         self.link_at::<L>(core::ptr::from_ref(field).addr())
     }
 
-    #[allow(unsafe_code, reason = "a checked layout within the consumed Placed")]
+    #[expect(unsafe_code, reason = "a checked layout within the consumed Placed")]
     fn link_at<L: DmaLayout>(&self, cpu: usize) -> Result<DmaRef<L>, ProjectionError> {
         const {
             if !(size_of::<L>() > 0 && size_of::<L>() <= u32::MAX as usize) {
@@ -295,7 +295,7 @@ pub(crate) fn model_region(len: usize) -> Result<PlacedRegion, ProjectionError> 
     let len = u32::try_from(len).map_err(|_| ProjectionError::AddressWidth)?;
     let base = crate::radio::ieee80211::dma::space::HOST_ARENA_BASE;
     base.checked_add(len).ok_or(ProjectionError::AddressWidth)?;
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "synthetic host identities are never dereferenced"
     )]
@@ -368,7 +368,7 @@ impl<L: DmaLayout> PlacedTable<L> {
 
     /// A host model's table at the synthetic `base`, never dereferenced.
     #[cfg(any(test, feature = "test-support"))]
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "host model addresses are recorded, never dereferenced"
     )]
@@ -408,7 +408,7 @@ impl<L: DmaLayout> PlacedTable<L> {
     }
 
     /// Element `index`, or `None` past the table.
-    #[allow(unsafe_code, reason = "an element of a placed table")]
+    #[expect(unsafe_code, reason = "an element of a placed table")]
     pub const fn element(self, index: usize) -> Option<DmaRef<L>> {
         match self.address(index) {
             // SAFETY: the projection checked every initialized, aligned L
@@ -470,7 +470,7 @@ impl PlacedRegion {
     }
 
     /// The address `offset` bytes in, or `None` at or past the end.
-    #[allow(unsafe_code, reason = "a byte of a placed region")]
+    #[expect(unsafe_code, reason = "a byte of a placed region")]
     pub const fn at(self, offset: u32) -> Option<DmaWindowAddress> {
         if offset >= self.len {
             return None;
@@ -515,7 +515,7 @@ impl<const N: usize> PlacedAddresses<N> {
     }
 
     /// The address recorded for element `index`, if one was.
-    #[allow(unsafe_code, reason = "an address recorded from a typed one")]
+    #[expect(unsafe_code, reason = "an address recorded from a typed one")]
     pub fn get(&self, index: usize) -> Option<DmaWindowAddress> {
         let address = *self.0.get(index)?;
         if address == 0 {

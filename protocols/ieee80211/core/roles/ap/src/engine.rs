@@ -214,7 +214,7 @@ pub enum ApReceived<'f> {
 
 /// What an EAPOL-Key frame moved the handshake to.
 #[derive(Debug)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "the next message moves once, by value, to its transmission"
 )]
@@ -1240,7 +1240,7 @@ const fn legacy_rate(rate_500kbps: u8) -> oer_protocols_ieee80211_wire::phy::Leg
 
 /// A due handshake edge.
 #[derive(Debug)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "the retransmission moves once, by value, to its transmission"
 )]

@@ -764,10 +764,6 @@ pub enum PhyBbInitTransitionError {
     AlreadyComplete,
 }
 
-#[allow(
-    clippy::large_enum_variant,
-    reason = "the allocation-free PHY transition owns exactly one recovered child phase"
-)]
 enum PhyBbInitStep {
     EnableInitialization,
     SetCalibrationMode,

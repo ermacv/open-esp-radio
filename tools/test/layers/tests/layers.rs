@@ -4616,10 +4616,10 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 382, WIFI_DMA),
     ("radio/ieee80211/dma/receive.rs", 842, RX_RING_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
-    ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
+    ("radio/ieee80211/dma/tx_storage.rs", 537, WIFI_DMA),
     ("radio/phy/i2c.rs", 706, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 574, PHY_DRIVER),
-    ("radio/phy/restore.rs", 367, PHY_DRIVER),
+    ("radio/phy/restore.rs", 370, PHY_DRIVER),
     ("radio/phy/temperature.rs", 159, PHY_DRIVER),
     ("radio/phy/temperature/", 79, PHY_DRIVER),
 ];
@@ -8781,12 +8781,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
-        "clippy::result_large_err",
-        1,
-        "a refused pin returns its placement whole",
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
         "unsafe_code",
         2,
         "publication token retains the initialized software-owned descriptor / start token is exposed only after the owner records hardware ownership",
@@ -8802,12 +8796,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "dead_code",
         1,
         "the chip's calibrations alone make the restore variants; a host build without tests makes none",
-    ),
-    (
-        "chips/esp32s31/hal/src/set.rs",
-        "private_bounds",
-        1,
-        "the seal is this crate's alone",
     ),
     (
         "chips/esp32s31/hal/src/system/boot/psram.rs",
@@ -8922,18 +8910,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unused_variables",
         1,
         "only a trace build reports samples",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/calibration/baseband.rs",
-        "clippy::large_enum_variant",
-        1,
-        "the allocation-free PHY transition owns exactly one recovered child phase",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/calibration/estimator.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
     ),
     (
         "chips/esp32s31/radio/phy/src/calibration/registration.rs",
@@ -9072,12 +9048,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::cast_possible_truncation",
         1,
         BY_PUMP,
-    ),
-    (
-        "chips/family/app/src/lib.rs",
-        "dead_code",
-        2,
-        "unknown, to read",
     ),
     (
         "chips/family/boot/src/flash.rs",
@@ -9269,13 +9239,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "chips/family/platform/executor/src/task.rs",
         "unused_doc_comments",
         1,
-        "unknown, to read",
-    ),
-    (
-        "chips/family/platform/executor/src/task.rs",
-        "unused_variables",
-        1,
-        "unknown, to read",
+        "a task's attributes go on its poll branch for its `cfg`; its doc comment has no item there, and a set whose tasks carry none would leave an expectation unfulfilled",
     ),
     (
         "chips/family/platform/executor/src/time_driver.rs",
@@ -9382,8 +9346,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/family/platform/runtime/src/lib.rs",
         "unsafe_code",
-        8,
-        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the panic record lives in a fixed SRAM section the next boot reads / the runtime defines the stack-protector guard symbol / the stage-two reset entry is assembly / volatile reads of the installed vector table",
+        7,
+        "per-hart interrupt stacks and the trap entries switching onto them / terminal election is placed in boot-initialized SRAM / the critical-section implementation contract / the default trap handlers export linker-visible symbols / the runtime defines the stack-protector guard symbol / the stage-two reset entry is assembly / volatile reads of the installed vector table",
     ),
     (
         "chips/family/platform/runtime/src/lib.rs",
@@ -9400,8 +9364,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/family/platform/runtime/src/secondary.rs",
         "clippy::too_many_arguments",
-        2,
-        "the launch's ordered steps / the launch's owners and waits",
+        1,
+        "the launch's ordered steps",
     ),
     (
         "chips/family/platform/runtime/src/retained_fault.rs",
@@ -9490,8 +9454,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/probes/esp32s31-case-c-sender/src/main.rs",
         "dead_code",
-        1,
-        "the receiver's half is esp32s31-rx-ring's",
+        2,
+        "the receiver's half is esp32s31-rx-ring's / the two probes share the radio module, each reading its own part: the receive phase is the receive ring's",
     ),
     (
         "hil/probes/esp32s31-case-c-sender/src/main.rs",
@@ -9508,14 +9472,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/probes/esp32s31-case-c-sender/src/radio.rs",
         "clippy::too_many_arguments",
-        2,
-        "each is one owner the preparation borrows / each is one owner the start takes or borrows",
-    ),
-    (
-        "hil/probes/esp32s31-case-c-sender/src/radio.rs",
-        "dead_code",
-        2,
-        "the receive ring's probe stops; the sender holds its ring / the receive ring's probe's phase",
+        1,
+        "each is one owner the preparation borrows",
     ),
     (
         "hil/probes/esp32s31-light-sleep/src/main.rs",
@@ -9550,14 +9508,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/radio.rs",
         "clippy::too_many_arguments",
-        2,
-        "each is one owner the preparation borrows / each is one owner the start takes or borrows",
-    ),
-    (
-        "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/radio.rs",
-        "dead_code",
-        2,
-        "the receive ring's probe stops; the sender holds its ring / the receive ring's probe's phase",
+        1,
+        "each is one owner the preparation borrows",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
@@ -9598,8 +9550,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/probes/esp32s31-rx-ring/src/main.rs",
         "dead_code",
-        1,
-        "the sender's half is esp32s31-case-c-sender's",
+        2,
+        "the sender's half is esp32s31-case-c-sender's / the two probes share the radio module, each reading its own part: the sender's stop is not this probe's",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/main.rs",
@@ -9646,24 +9598,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/services/radio-pair/src/lib.rs",
         "clippy::large_enum_variant",
-        5,
-        "a message: the image builds its answer once and publishes it",
-    ),
-    (
-        "hil/services/timer-facts/src/lib.rs",
-        "clippy::large_enum_variant",
-        2,
+        4,
         "a message: the image builds its answer once and publishes it",
     ),
     (
         "portable/crypto/src/conformance.rs",
         "clippy::disallowed_macros",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "portable/crypto/src/conformance.rs",
-        "clippy::disallowed_methods",
         1,
         "unknown, to read",
     ),
@@ -9714,12 +9654,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::let_underscore_must_use",
         1,
         BY_UNOWNED_ROWS,
-    ),
-    (
-        "portable/diagnostics/src/note.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
     ),
     (
         "portable/hand-over/src/queue.rs",
@@ -9950,12 +9884,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
-        "protocols/hil/protocol/src/key.rs",
-        "unused_doc_comments",
-        1,
-        "unknown, to read",
-    ),
-    (
         "protocols/ieee80211/contracts/port/src/data.rs",
         "clippy::len_without_is_empty",
         1,
@@ -9964,7 +9892,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "protocols/ieee80211/contracts/port/src/lib.rs",
         "missing_docs",
-        3,
+        2,
         "preserve the carried service vocabulary's documentation coverage",
     ),
     (
@@ -10036,8 +9964,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "protocols/ieee80211/core/roles/sta/src/ftm.rs",
         "clippy::result_large_err",
-        3,
-        "refusal returns the complete affine session without allocation / scheduling refusal retains the complete session / validation returns the original requester",
+        2,
+        "refusal returns the complete affine session without allocation / scheduling refusal retains the complete session",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/lib.rs",
@@ -10131,12 +10059,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "protocols/ieee80211/testing/conformance/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        "the suite's checks are assertions over a test's port",
-    ),
-    (
-        "protocols/ieee80211/testing/conformance/src/lib.rs",
         "clippy::unwrap_used",
         1,
         "the suite's checks are assertions over a test's port",
@@ -10188,12 +10110,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::cast_possible_truncation",
         1,
         BY_PUMP,
-    ),
-    (
-        "protocols/network/runtime/src/service.rs",
-        "clippy::type_complexity",
-        1,
-        "the service's end hands on each owner it held",
     ),
     (
         "protocols/radio/port/src/pool.rs",
@@ -10278,6 +10194,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         1,
         "unknown, to read",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/analysis/blobray-application/src/lib.rs",
@@ -10725,6 +10653,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
         "clippy::cast_lossless",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11151,6 +11091,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/image/checks/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11334,6 +11286,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/image/stack/src/lib.rs",
@@ -11847,6 +11811,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/os/process/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/process/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11925,6 +11895,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/os/serial/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/serial/src/lib.rs",
         "unsafe_code",
         1,
         "adopts the port descriptor serialport hands over",
@@ -11934,6 +11910,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "dead_code",
         1,
         "the test assembles each suite for it",
+    ),
+    (
+        "tools/pins/artifacts/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/pins/artifacts/src/lib.rs",
@@ -12051,6 +12033,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/registers/model/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/model/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12141,6 +12129,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/vendor/cli/src/main.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12189,6 +12189,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/vendor/provenance/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/provenance/src/lib.rs",
         "clippy::cast_precision_loss",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12228,6 +12234,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         1,
         "unknown, to read",
+    ),
+    (
+        "tools/vendor/scenario/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/scenario/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/vendor/scenario/src/lib.rs",

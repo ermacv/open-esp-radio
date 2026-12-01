@@ -96,8 +96,8 @@ impl Handshake {
 
     /// Store a fault's observations, then `FAULT`.
     #[cfg_attr(
-        not(target_arch = "riscv32"),
-        allow(dead_code, reason = "the hart's code alone reports")
+        all(not(target_arch = "riscv32"), not(test)),
+        expect(dead_code, reason = "the hart's code alone reports")
     )]
     fn report_fault(&self, kind: u32, cause: u32, pc: u32, value: u32) {
         self.kind.store(kind, Ordering::Relaxed);
@@ -111,7 +111,7 @@ impl Handshake {
 crate::placed_static! {
     /// The one handshake of the boot: only the root's one-shot permit starts
     /// a hart, so no launch finds it used.
-    #[allow(unsafe_code, reason = "the handshake is placed in internal SRAM")]
+    #[expect(unsafe_code, reason = "the handshake is placed in internal SRAM")]
     pub(crate) static HANDSHAKE: Handshake = Handshake::new(), in critical_data "secondary_handshake";
 }
 
@@ -292,7 +292,7 @@ pub struct Mailbox<I, T> {
 
 impl<I, T> Mailbox<I, T> {
     /// The empty mailbox, which the image declares once.
-    #[allow(
+    #[expect(
         clippy::new_without_default,
         reason = "the one mailbox is a static, built in a const context"
     )]
@@ -313,7 +313,6 @@ impl<I, T> Mailbox<I, T> {
 /// [`LaunchFailure`] with its observations; the caller resets
 /// ([`LaunchFailure::reset`]).
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-#[allow(clippy::too_many_arguments, reason = "the launch's owners and waits")]
 pub fn launch<P, C, const H: u8, T>(
     cores: &mut P::Cores,
     permit: P::Permit,
@@ -359,8 +358,8 @@ where
 
 /// Move the hart's interrupt grant and its parts into `mailbox`.
 #[cfg_attr(
-    not(target_arch = "riscv32"),
-    allow(dead_code, reason = "the chip's launch hands over")
+    all(not(target_arch = "riscv32"), not(test)),
+    expect(dead_code, reason = "the chip's launch hands over")
 )]
 fn hand_over<I, T>(mailbox: &Mailbox<I, T>, interrupts: Option<I>, parts: T) -> Result<(), u32> {
     let interrupts = interrupts.ok_or(1_u32)?;
@@ -376,7 +375,7 @@ struct Stacks {
 /// The ordered launch over a handshake `view`: provisioning and a fresh
 /// handshake, the release, the entry, the boot word's retirement, the
 /// hand-over, a fence, the acknowledgement and the ready report.
-#[allow(clippy::too_many_arguments, reason = "the launch's ordered steps")]
+#[expect(clippy::too_many_arguments, reason = "the launch's ordered steps")]
 fn run<V, C, X, R, E>(
     view: &V,
     deadline: &oer_chips_family_boot::wait::BootDeadline<'_, C>,
@@ -573,7 +572,7 @@ where
 /// A refused installation's code.
 #[cfg_attr(
     not(target_arch = "riscv32"),
-    allow(dead_code, reason = "the hart's code alone reports")
+    expect(dead_code, reason = "the hart's code alone reports")
 )]
 const fn boot_error_code(error: crate::BootError) -> u32 {
     match error {

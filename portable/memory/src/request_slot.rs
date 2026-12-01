@@ -38,7 +38,7 @@ pub struct RequestSlot<Req> {
     request: UnsafeCell<MaybeUninit<Req>>,
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the slot's state protocol gives each payload place one accessor at a time"
 )]
@@ -53,7 +53,7 @@ impl<Req> RequestSlot<Req> {
     /// Write `request` and publish POSTED. The unique client calls
     /// this only while the slot is `IDLE`.
     fn post(&self, request: Req) {
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "the IDLE slot's token holder owns the request place"
         )]
@@ -69,7 +69,7 @@ impl<Req> RequestSlot<Req> {
 
     // Only the client in ANSWERED may consume the initialized request.
     fn take_request_payload(&self) -> Req {
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "the state protocol grants exclusive access to the request's place"
         )]
@@ -77,7 +77,7 @@ impl<Req> RequestSlot<Req> {
         // its validation borrow; the server cannot access the place in this
         // phase.
         let place = unsafe { &*self.request.get() };
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "the state protocol says the request is initialized"
         )]
@@ -143,7 +143,7 @@ impl<Req> InPlaceClient<Req> {
         if self.slot.state.load(Ordering::Acquire) != ANSWERED {
             return None;
         }
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "ANSWERED grants the unique client the completed exchange"
         )]
@@ -151,7 +151,7 @@ impl<Req> InPlaceClient<Req> {
         // borrow. Only this client can read the exchange or return it to IDLE;
         // the validation borrow ends before the payload is moved below.
         let place = unsafe { &*self.slot.request.get() };
-        #[allow(unsafe_code, reason = "ANSWERED follows an initialized request")]
+        #[expect(unsafe_code, reason = "ANSWERED follows an initialized request")]
         // SAFETY: ANSWERED follows the server's work on an initialized
         // request, which stays initialized until it is moved below.
         let reply = unsafe { place.assume_init_ref() };
@@ -188,7 +188,7 @@ impl<Req> InPlaceServer<Req> {
         {
             return false;
         }
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "WORKING grants the server exclusive in-place access"
         )]
@@ -196,7 +196,7 @@ impl<Req> InPlaceServer<Req> {
         // read or replace the place before ANSWERED, stored after the
         // callback's borrow ends. An interrupted callback retains WORKING.
         let place = unsafe { &mut *self.slot.request.get() };
-        #[allow(unsafe_code, reason = "POSTED follows an initialized request")]
+        #[expect(unsafe_code, reason = "POSTED follows an initialized request")]
         // SAFETY: the CAS observed the client's Release publication of a
         // fully initialized request.
         let request = unsafe { place.assume_init_mut() };

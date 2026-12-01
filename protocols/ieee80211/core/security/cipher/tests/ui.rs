@@ -1,4 +1,7 @@
-#![allow(clippy::disallowed_methods)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test code: what the in-tests options of clippy.toml do not cover"
+)]
 //! Each `tests/ui` case compiles as written and fails with its marked errors
 //! when `ui_reject` is set.
 

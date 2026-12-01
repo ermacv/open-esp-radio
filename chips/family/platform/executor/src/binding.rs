@@ -57,7 +57,7 @@ pub struct Storage<P: ExecutorPlatform> {
 
 impl<P: ExecutorPlatform> Storage<P> {
     /// The empty storage, which [`bind!`](crate::bind) declares once.
-    #[allow(
+    #[expect(
         clippy::new_without_default,
         reason = "the one storage is a static, built in a const context"
     )]
@@ -87,7 +87,7 @@ pub struct TimeDriver<B, O> {
 
 impl<B, O> TimeDriver<B, O> {
     /// The driver, which the image declares once.
-    #[allow(
+    #[expect(
         clippy::new_without_default,
         reason = "the one driver is a static, built in a const context"
     )]

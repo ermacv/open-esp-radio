@@ -3,7 +3,8 @@
     allow(
         clippy::disallowed_methods,
         clippy::disallowed_macros,
-        clippy::unreachable
+        clippy::unreachable,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 #![allow(

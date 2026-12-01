@@ -59,7 +59,7 @@ pub mod cpu;
 /// The observer of executor `SLOT`: none without `observe`.
 #[cfg_attr(
     not(oer_trace),
-    allow(
+    expect(
         dead_code,
         reason = "only a trace build asks a task set for its observer"
     )
@@ -520,7 +520,11 @@ pub fn start<S: Started, H: GroupStarted>(
     handoff: Handoff<Port>,
     boot: fn(Peripherals, Boot) -> Result<S, Error>,
     hart1: fn(GroupPeripherals, GroupBoot) -> Result<H, Error>,
-    #[cfg_attr(not(feature = "group"), allow(unused_variables))] mailbox: GroupMailbox,
+    #[cfg_attr(
+        not(feature = "group"),
+        expect(unused_variables, reason = "the second hart's group reads the mailbox")
+    )]
+    mailbox: GroupMailbox,
 ) -> ! {
     let previous = oer_chips_family_platform_runtime::panic::peek_previous();
     // Read before adoption prints and clears them.

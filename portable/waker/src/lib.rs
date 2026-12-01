@@ -6,7 +6,9 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 
@@ -58,7 +60,7 @@ pub struct AtomicWaker {
     waker: UnsafeCell<ManuallyDrop<Option<Waker>>>,
 }
 
-#[allow(unsafe_code, reason = "the waker is reached only under the state word")]
+#[expect(unsafe_code, reason = "the waker is reached only under the state word")]
 // SAFETY: a `Waker` is `Send + Sync`, and every access to `waker` holds
 // `REGISTERING` or `WAKING` won from `WAITING`, which exclude each other.
 unsafe impl Sync for AtomicWaker {}
@@ -86,7 +88,7 @@ impl AtomicWaker {
     ///
     /// A wake in progress, or one that comes during this call, wakes `waker`
     /// at once: the caller then checks its input and may look again.
-    #[allow(unsafe_code, reason = "the winning exchange holds the waker")]
+    #[expect(unsafe_code, reason = "the winning exchange holds the waker")]
     pub fn register(&self, waker: &Waker) {
         match self
             .state
@@ -130,7 +132,7 @@ impl AtomicWaker {
 
     /// Empty the cell and return its waker. While a registration is in
     /// progress this takes nothing and that registration wakes its task.
-    #[allow(unsafe_code, reason = "the winning fetch holds the waker")]
+    #[expect(unsafe_code, reason = "the winning fetch holds the waker")]
     pub fn take(&self) -> Option<Waker> {
         match self.state.fetch_or(WAKING, AcqRel) {
             WAITING => {
@@ -148,7 +150,7 @@ impl AtomicWaker {
     ///
     /// # Safety
     /// The caller holds the cell.
-    #[allow(unsafe_code, reason = "the caller holds the cell")]
+    #[expect(unsafe_code, reason = "the caller holds the cell")]
     unsafe fn store(&self, waker: &Waker) {
         self.waker.with_mut(|stored| {
             // SAFETY: the caller holds the cell, by this function's contract.
@@ -164,7 +166,7 @@ impl AtomicWaker {
     ///
     /// # Safety
     /// The caller holds the cell.
-    #[allow(unsafe_code, reason = "the caller holds the cell")]
+    #[expect(unsafe_code, reason = "the caller holds the cell")]
     unsafe fn take_stored(&self) -> Option<Waker> {
         self.waker.with_mut(|stored| {
             // SAFETY: the caller holds the cell, by this function's contract.
@@ -178,7 +180,7 @@ impl Drop for AtomicWaker {
     /// Drop the waker the cell holds, if any: the one place a cell's waker
     /// is dropped when the cell goes.
     #[inline(never)]
-    #[allow(unsafe_code, reason = "the destructor holds the cell exclusively")]
+    #[expect(unsafe_code, reason = "the destructor holds the cell exclusively")]
     fn drop(&mut self) {
         // SAFETY: `&mut self` excludes every registration and wake, so this
         // context holds the cell; the field is never read after this.

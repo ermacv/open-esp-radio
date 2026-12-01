@@ -3,7 +3,12 @@
 #![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![cfg_attr(
     test,
-    allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::let_underscore_untyped,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 #![cfg_attr(
     test,
@@ -12,7 +17,8 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
-        clippy::else_if_without_else
+        clippy::else_if_without_else,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 

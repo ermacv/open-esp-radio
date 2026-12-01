@@ -1470,10 +1470,6 @@ impl<
     /// each socket gets the request lane, with what the service never saw, and
     /// every owner comes back. Its owner calls this after [`Self::run`] ended
     /// or was cancelled.
-    #[allow(
-        clippy::type_complexity,
-        reason = "the service's end hands on each owner it held"
-    )]
     pub fn retire(
         self,
     ) -> Ended<'a, 'm, B, SIZE, SOCKETS, CREDITS, BLOCKS, DEPTH, LANE, P, L::Returned, L::Tag> {

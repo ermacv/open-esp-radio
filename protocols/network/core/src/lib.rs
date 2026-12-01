@@ -17,7 +17,8 @@
         clippy::arithmetic_side_effects,
         clippy::panic_in_result_fn,
         clippy::unwrap_in_result,
-        clippy::unused_result_ok
+        clippy::unused_result_ok,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 

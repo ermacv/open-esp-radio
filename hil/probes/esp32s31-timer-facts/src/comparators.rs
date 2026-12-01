@@ -41,11 +41,11 @@ pub(crate) struct Ticks(SystimerCounter);
 /// (`CONF.TARGET1_WORK_EN`, `CONF.TARGET2_WORK_EN`), comparator 1's
 /// interrupt enabled and comparator 2's left clear (`INT_ENA`).
 pub(crate) fn claim() -> (One, Two, Ticks) {
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "tasks/380: the probe's second claim of the system timer, approved by the architect"
     )]
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "tasks/380: the probe's second claim of the system timer, approved by the architect"
     )]

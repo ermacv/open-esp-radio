@@ -104,7 +104,7 @@ macro_rules! app_descriptor {
     ($version:expr, $project:expr, $page_bytes:expr) => {
         // SAFETY: the bootstrap linker owns this immutable metadata section;
         // exactly one invocation per image exports the loader ABI symbol.
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "application descriptor export and linker placement"
         )]

@@ -7,7 +7,7 @@ use core::ptr::addr_of;
 include!(concat!(env!("OUT_DIR"), "/stack-symbols.rs"));
 include!(concat!(env!("OUT_DIR"), "/vector-markers.rs"));
 
-#[allow(unsafe_code, reason = "the linker script symbols")]
+#[expect(unsafe_code, reason = "the linker script symbols")]
 // SAFETY: the runtime linker script and generated vectors define these address
 // markers. Zero-size byte arrays and repr(C) VectorEntry markers read no code,
 // stack memory or memory at an absolute symbol's value. The one sized item,

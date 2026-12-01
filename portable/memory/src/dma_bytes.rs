@@ -1,5 +1,5 @@
 //! Bytes a DMA engine reads and writes behind the CPU's back.
-#![allow(
+#![expect(
     unsafe_code,
     reason = "memory a DMA engine writes is reached only by volatile copies"
 )]

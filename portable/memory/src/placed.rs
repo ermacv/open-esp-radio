@@ -23,7 +23,7 @@
 //! let value = unpack_placed!(owner, Owner { value });
 //! drop(value);
 //! ```
-#![allow(
+#![expect(
     unsafe_code,
     reason = "the owner tracks initialization of borrowed storage"
 )]

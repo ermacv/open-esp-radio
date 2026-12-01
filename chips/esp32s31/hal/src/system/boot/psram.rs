@@ -50,7 +50,7 @@ impl PsramRegisters {
         let (registers, mapped) = mapped.into_parts();
         // Retire every remap authority before issuing the static loan.
         drop(registers);
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "the consumed HAL partition owns this PSRAM mapping"
         )]

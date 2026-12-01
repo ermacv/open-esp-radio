@@ -118,7 +118,7 @@ struct Slot {
 // Private to with_slot: no caller can apply a proof to a different slot.
 struct SlotContext(PhantomData<*mut ()>);
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the slot access proof replaces its Sync promise"
 )]

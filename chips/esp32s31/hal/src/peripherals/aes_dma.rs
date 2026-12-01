@@ -154,7 +154,7 @@ const _: () = {
 };
 
 crate::dma_static! {
-    #[allow(unsafe_code, reason = "DMA storage is placed through the HAL macro")]
+    #[expect(unsafe_code, reason = "DMA storage is placed through the HAL macro")]
     static STORAGE: AesDmaStorage = zeroed in ".dma.bss.aes";
 }
 

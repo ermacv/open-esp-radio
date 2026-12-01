@@ -107,7 +107,8 @@ mod tests {
     #![allow(
         clippy::disallowed_macros,
         clippy::disallowed_methods,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )]
     use super::*;
 

@@ -6,7 +6,8 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 //! The HIL timer facts service: targets loaded into a SYSTIMER comparator
@@ -287,10 +288,6 @@ pub enum New {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-#[allow(
-    clippy::large_enum_variant,
-    reason = "a message: the image builds its answer once and publishes it"
-)]
 pub enum Swept {
     Done(heapless::Vec<Attempt, MOST_ATTEMPTS>),
     Refused(Refusal),
@@ -325,10 +322,6 @@ pub struct Short {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-#[allow(
-    clippy::large_enum_variant,
-    reason = "a message: the image builds its answer once and publishes it"
-)]
 pub enum Shot {
     Done(heapless::Vec<Timed, MOST_ATTEMPTS>),
     Refused(Refusal),

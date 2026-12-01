@@ -80,7 +80,7 @@ impl<E: Entry> Here<'_, E> {
                 panic!("an entry's witness proves the entry's own hart")
             }
         };
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "the promise of an entry's vector, which runs on its hart by construction"
         )]

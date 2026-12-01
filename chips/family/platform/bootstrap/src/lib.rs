@@ -15,7 +15,8 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
-        clippy::host_endian_bytes
+        clippy::host_endian_bytes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 #![expect(
@@ -33,5 +34,5 @@ mod runtime;
 pub mod startup;
 pub use runtime::*;
 #[cfg(target_arch = "riscv32")]
-#[allow(unsafe_code, reason = "reset entry before the Rust stack exists")]
+#[expect(unsafe_code, reason = "reset entry before the Rust stack exists")]
 mod entry;

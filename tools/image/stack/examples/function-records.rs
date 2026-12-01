@@ -1,6 +1,14 @@
 //! Inspect the common engine's records for one linked function, independently
 //! of callback policy. Numerical addresses only select diagnostic input.
 #![expect(
+    clippy::allow_attributes_without_reason,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::allow_attributes,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::wildcard_imports,
     reason = "host tool: the rule covers the code an image reaches"
 )]

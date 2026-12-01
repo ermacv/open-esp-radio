@@ -44,7 +44,8 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 
@@ -105,7 +106,7 @@ mod sealed {
 /// fixed-register claim or an exclusive, extent-checked host borrow.
 struct DeviceWord(*mut u32);
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the two volatile operations on checked register words"
 )]
@@ -160,7 +161,7 @@ impl DeviceByte {
     }
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the two volatile operations on checked register bytes"
 )]
@@ -448,7 +449,7 @@ tuple_claims!(A, B, C, D, E, F, G, H);
 /// A hart-local word (each hart reaches its own copy at one address) is
 /// listed once per hart, and the block listing hart `h`'s copy is accessed
 /// only on hart `h`.
-#[allow(unsafe_code, reason = "the caller promises exclusive registers")]
+#[expect(unsafe_code, reason = "the caller promises exclusive registers")]
 pub unsafe fn assume_owned<C: Claim>() -> C {
     C::claimed(&sealed::Promise(()))
 }
@@ -827,7 +828,7 @@ macro_rules! divisions {
             const BYTES: &'static [PartBytes] =
                 &[$(($part::OWNED_BYTES, $part::OBSERVED_BYTES, $part::OBSERVED_SHARED_BYTES)),+];
 
-            #[allow(non_snake_case, reason = "one binding per part type")]
+            #[expect(non_snake_case, reason = "one binding per part type")]
             fn parts<P: Placement, R: Registers>(place: P) -> Self::Parts<P, R> {
                 $(let $part = Part {
                     place: place.duplicate(),
@@ -1045,7 +1046,7 @@ impl<'a, R: Registers> Block<Host<'a>, R> {
     /// checked to lie over the same memory; parts of two blocks are refused
     /// and returned. Together they own every word of the block, checked at
     /// compile time.
-    #[allow(
+    #[expect(
         clippy::type_complexity,
         reason = "the refusal returns both parts unchanged"
     )]

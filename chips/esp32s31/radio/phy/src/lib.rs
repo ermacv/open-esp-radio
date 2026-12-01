@@ -23,7 +23,7 @@
 // calls every binding. Dead code is enforced by the chip build.
 #![cfg_attr(
     not(target_arch = "riscv32"),
-    allow(
+    expect(
         dead_code,
         unused_imports,
         reason = "host builds type-check the graphs that only chip target ports drive"
@@ -38,7 +38,9 @@
         clippy::arithmetic_side_effects,
         clippy::else_if_without_else,
         clippy::panic_in_result_fn,
-        clippy::unwrap_in_result
+        clippy::unwrap_in_result,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 #![expect(

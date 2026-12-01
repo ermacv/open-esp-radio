@@ -7,6 +7,13 @@
 //! below `chips/`, `protocols/` or `portable/` declares a feature, explicit or
 //! implied by an optional dependency, whose name carries an instrumentation
 //! word.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::allow_attributes_without_reason,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 #![allow(clippy::expect_used)]
 
 use std::{

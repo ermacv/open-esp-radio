@@ -5,7 +5,8 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
-        clippy::unwrap_in_result
+        clippy::unwrap_in_result,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 #![allow(clippy::unwrap_used, reason = "test code: a test may panic")]

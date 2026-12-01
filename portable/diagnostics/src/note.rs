@@ -143,7 +143,6 @@ macro_rules! constructor {
         [$($original:tt)*] [$($args:tt)*] [$($bounds:ident)*]
         [$($names:ident)*] [$($paths:ident)*] [$($supply:ident)*] ;) => {
         $(#[$meta])*
-        #[allow(clippy::too_many_arguments)]
         pub fn $ctor<$(const $bounds: usize),*>($($args)*) -> Note<'a> {
             const { let bytes: usize = 0 $(+ $bounds)*; if bytes > MAX_NAME_BYTES {
                 panic!("a note's name budgets fit MAX_NAME_BYTES");

@@ -1,4 +1,4 @@
-#![allow(
+#![expect(
     unsafe_code,
     reason = "a level task's place is a static that its line's entry and its owner enter at disjoint times"
 )]

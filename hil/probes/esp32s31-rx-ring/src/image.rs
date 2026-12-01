@@ -1430,11 +1430,11 @@ fn taken_down_words(radio: &Radio) -> pair::PowerReadings {
 /// by the probe to read the modem's words after a take-down: a probe's
 /// means, outside every owner's contract.
 fn modem_bus_clock() -> oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio {
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest"
     )]
-    #[allow(
+    #[expect(
         clippy::disallowed_methods,
         reason = "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest"
     )]

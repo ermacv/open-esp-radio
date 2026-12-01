@@ -84,7 +84,7 @@ impl<T> __InitField<T> {
     /// valid for `T`. It need not be aligned; misalignment is rejected before
     /// a reference is created. The field must not be pinned.
     #[inline(always)]
-    #[allow(unsafe_code, reason = "the placement macro owns this field's storage")]
+    #[expect(unsafe_code, reason = "the placement macro owns this field's storage")]
     pub unsafe fn initialize(
         pointer: *mut T,
         initialize: impl for<'a> FnOnce(&'a mut core::mem::MaybeUninit<T>) -> &'a mut T,
@@ -113,14 +113,14 @@ impl<T> __InitField<T> {
     /// `pointer` must address a valid initialized `T`, exclusively owned by
     /// this guard until it is dropped or forgotten. Moving `T` out of this
     /// place must be permitted; it must not be pinned. It may be unaligned.
-    #[allow(unsafe_code, reason = "only the placement macro creates field guards")]
+    #[expect(unsafe_code, reason = "only the placement macro creates field guards")]
     pub unsafe fn new(pointer: *mut T) -> Self {
         Self(pointer)
     }
 }
 
 impl<T> Drop for __InitField<T> {
-    #[allow(unsafe_code, reason = "the guard owns this initialized field")]
+    #[expect(unsafe_code, reason = "the guard owns this initialized field")]
     fn drop(&mut self) {
         // SAFETY: the constructor's contract retains this initialized field
         // exclusively. Reading unaligned supports packed structs; the local

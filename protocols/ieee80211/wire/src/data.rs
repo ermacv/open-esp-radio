@@ -517,7 +517,10 @@ pub struct HeControlRequiresQos;
 /// Complete `libpp[pp_he.o]::ppCalSubFrameLength` accounts for the
 /// inserted bytes through DMA metadata byte seven bit zero; that chip-specific
 /// metadata remains outside this IEEE 802.11 encoder.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one field of the encapsulation the plan writes"
+)]
 pub const fn plan_data_encapsulation_with_he_control(
     role: DataInterfaceRole,
     bssid: Eui48,

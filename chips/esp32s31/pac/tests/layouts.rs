@@ -5,7 +5,9 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
-        clippy::multiple_unsafe_ops_per_block
+        clippy::multiple_unsafe_ops_per_block,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 //! The generated memory layouts as values and cells: the builders and

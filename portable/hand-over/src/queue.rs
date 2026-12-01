@@ -93,7 +93,7 @@ pub struct AffineSpscQueue<T, const DEPTH: usize, C: SpscCursor = CachedSpscCurs
     consumer: C,
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "bounded SPSC cursor ownership serializes every value slot"
 )]
@@ -219,14 +219,14 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
         if consumer == producer {
             return Err(AffineSpscTryReceiveError::Empty);
         }
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "the single consumer owns this published SPSC slot"
         )]
         // SAFETY: only the consumer reaches a published slot, and the
         // producer writes it again only after the cursor below moves on.
         let slot = unsafe { &*self.slot(consumer).get() };
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "the producer's Release cursor published this slot's value"
         )]
@@ -251,14 +251,14 @@ impl<T, const DEPTH: usize, C: SpscCursor> Drop for AffineSpscQueue<T, DEPTH, C>
         let mut consumer = *self.consumer.counter_mut().get_mut();
         let producer = *self.producer.counter_mut().get_mut();
         while consumer != producer {
-            #[allow(
+            #[expect(
                 unsafe_code,
                 reason = "queue drop releases every still-published affine value"
             )]
             // SAFETY: exclusive queue ownership proves no endpoint exists, so
             // this reference to the slot is the only one.
             let slot = unsafe { &mut *self.slot(consumer).get() };
-            #[allow(
+            #[expect(
                 unsafe_code,
                 reason = "a cursor-visible slot holds one published affine value"
             )]
@@ -342,7 +342,7 @@ pub struct AffineSpscSendPermit<'sender, T, const DEPTH: usize, C: SpscCursor = 
 impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscSendPermit<'_, T, DEPTH, C> {
     /// Publish into the reserved cell, transferring the complete owner.
     pub fn send(self, value: T) {
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "the sole producer's permit retains its proven vacant cell"
         )]

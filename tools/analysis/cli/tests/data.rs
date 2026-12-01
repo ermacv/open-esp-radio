@@ -1,4 +1,12 @@
 //! In-process export of exact captured data, named by content.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::allow_attributes,
+        clippy::allow_attributes_without_reason,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 #![expect(
     clippy::unwrap_in_result,
     reason = "host tool: the rule covers the code an image reaches"

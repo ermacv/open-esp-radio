@@ -76,7 +76,7 @@ impl PsramMapping {
     }
 }
 
-#[allow(unsafe_code, reason = "adopting the bootstrap's PSRAM mapping")]
+#[expect(unsafe_code, reason = "adopting the bootstrap's PSRAM mapping")]
 // SAFETY: `adopt` writes no register: it records the window the bootstrap
 // mapped and leaves PSRAM, the MMU and interrupts as it found them.
 unsafe impl oer_chips_family_platform_layout::handoff::AdoptsBootstrapMapping for BootstrapPsram {
