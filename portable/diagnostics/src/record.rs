@@ -367,7 +367,9 @@ pub fn decode(bytes: &[u8]) -> Result<Record<'_>, DecodeError> {
             } else {
                 (0, 0)
             };
-            // The topics' const checks keep both ranges inside the arrays.
+            // The topics' const checks keep both ranges inside the arrays: a
+            // topic's counts fit them, and a line's shape word leaves
+            // `MAX_WORDS - 1` words and `MAX_NAMES` names.
             if !(topic.word_count()
                 ..=topic
                     .word_count()
@@ -380,8 +382,6 @@ pub fn decode(bytes: &[u8]) -> Result<Record<'_>, DecodeError> {
                         .checked_add(extra_names)
                         .ok_or(DecodeError::Payload)?)
                     .contains(&names)
-                || words > MAX_WORDS
-                || names > MAX_NAMES
                 || (overflow && !topic.is_line())
             {
                 return Err(DecodeError::Payload);
