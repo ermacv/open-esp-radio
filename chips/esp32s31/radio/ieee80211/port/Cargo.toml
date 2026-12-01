@@ -12,12 +12,17 @@ readme = "README.md"
 [dependencies]
 oer-chips-esp32s31-hal = { path = "../../../hal" }
 oer-chips-family-drivers-receive-list = { workspace = true }
+oer-chips-family-platform-interrupt-table = { path = "../../../../family/platform/interrupt-table" }
 oer-chips-family-platform-port = { path = "../../../../family/platform/port" }
 oer-portable-hot = { path = "../../../../../portable/hot" }
 oer-portable-memory = { path = "../../../../../portable/memory" }
 oer-portable-hand-over = { path = "../../../../../portable/hand-over" }
 oer-portable-receive-keeper = { workspace = true }
 
+
+[dev-dependencies]
+oer-chips-family-platform-interrupt-table = { path = "../../../../family/platform/interrupt-table", features = ["host-signal"] }
+oer-portable-riscv = { path = "../../../../../portable/riscv", features = ["host-hart"] }
 
 [lints]
 workspace = true

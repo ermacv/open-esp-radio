@@ -4,6 +4,7 @@
 use oer_chips_esp32s31_hal::radio::ieee80211::registers::{MacInterruptSeen, MacInterruptSeenSet};
 use oer_chips_esp32s31_hal::system::owner::MacInterruptEventRegisters;
 use oer_chips_esp32s31_hal::types::{MacInterruptRawSnapshot, MacInterruptSnapshot};
+use oer_chips_family_platform_interrupt_table::{Entry, Here, Pend, PendLine};
 use oer_portable_hand_over::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSender, Latch, LatchRaise, LatchTake,
 };
@@ -62,11 +63,13 @@ impl MacEvents for MacInterruptEventRegisters {
 
 /// What the MAC handler raises: the latch of what it saw, the first fatal
 /// word (a queue of depth one: a reservation refused means an earlier word
-/// is kept), and the receive keeper's pend `K`.
-pub struct MacRaise<K> {
+/// is kept), and the receive keeper's pend: the keeper's level task `T`,
+/// raised by the handler of entry `R` and the task `X` below it, through
+/// line `L`.
+pub struct MacRaise<T, R, X, L> {
     seen: LatchRaise<MacInterruptSeenSet>,
     fatal: AffineSpscSender<'static, u32, 1>,
-    keeper: K,
+    keeper: Pend<T, R, X, L, 0>,
 }
 
 /// What the MAC handler raised, as its reader takes it.
@@ -89,11 +92,11 @@ impl MacSeen {
 
 /// The handler's two ends over their places, split once, with the keeper's
 /// pend.
-pub fn mac_hand_over<K>(
+pub fn mac_hand_over<T, R, X, L>(
     seen: &'static mut Latch<MacInterruptSeenSet>,
     fatal: &'static mut AffineSpscQueue<u32, 1>,
-    keeper: K,
-) -> (MacRaise<K>, MacSeen) {
+    keeper: Pend<T, R, X, L, 0>,
+) -> (MacRaise<T, R, X, L>, MacSeen) {
     let (raise, take) = seen.split();
     let (send, receive) = fatal.split();
     (
@@ -110,18 +113,24 @@ pub fn mac_hand_over<K>(
 }
 
 /// The MAC bank's handler: RAW and STATUS sampled, what they hold latched,
-/// the sample acknowledged, and the keeper pended (`pend`) for a receive
-/// (`RxSuccess` or `Auxiliary`). A fatal assertion's RAW word is kept, the
+/// the sample acknowledged, and the keeper pended from this handler's
+/// witness (`here`) for a receive (`RxSuccess` or `Auxiliary`). A fatal assertion's RAW word is kept, the
 /// first until its reader takes it, and the RAW sample is acknowledged after
 /// it, so the line goes quiet with nothing observed lost; a later one is
 /// seen as `FatalWordNotKept`. Not established: whether an acknowledged
 /// fatal cause rises again at once; if it does, this handler is entered
 /// without end until the bank's enable is masked.
-pub fn wifi_interrupt<E: MacEvents, K>(
+pub fn wifi_interrupt<E, T, R, X, L>(
     events: &mut E,
-    raise: &mut MacRaise<K>,
-    pend: impl FnOnce(&K),
-) {
+    raise: &mut MacRaise<T, R, X, L>,
+    here: Here<'_, R>,
+) where
+    E: MacEvents,
+    T: Entry,
+    R: Entry,
+    X: Entry,
+    L: PendLine<0>,
+{
     let raw = events.raw();
     let status = events.status();
     let seen = E::seen(&status);
@@ -146,7 +155,7 @@ pub fn wifi_interrupt<E: MacEvents, K>(
         }
     }
     if seen.contains(MacInterruptSeen::RxSuccess) || seen.contains(MacInterruptSeen::Auxiliary) {
-        pend(&raise.keeper);
+        raise.keeper.from_handler(&here);
     }
 }
 

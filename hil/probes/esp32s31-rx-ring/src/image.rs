@@ -187,7 +187,12 @@ pub fn radio_alarm(
 /// port's `MacRaise` over the keeper's pend.
 pub type WifiPart = oer_chips_family_platform_interrupt_table::WithPend<
     MacInterruptEventRegisters,
-    oer_chips_esp32s31_radio_ieee80211_port::MacRaise<crate::receive::KeeperPend>,
+    oer_chips_esp32s31_radio_ieee80211_port::MacRaise<
+        KeeperTask,
+        WifiIrq,
+        RadioTask,
+        oer_chips_esp32s31_hal::system::platform::LinePend<'static, 0, 20>,
+    >,
 >;
 /// What the MAC handler raised, as the window takes it.
 pub type MacSeen = oer_chips_esp32s31_radio_ieee80211_port::MacSeen;
@@ -206,8 +211,8 @@ static MAC_FATAL: static_cell::ConstStaticCell<AffineSpscQueue<u32, 1>> =
 static MAC_ENTRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static MAC_LONGEST: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-/// The MAC bank's handler: the receive port's (`wifi_interrupt`), the
-/// keeper pended from this handler's witness; around it the probe's own
+/// The MAC bank's handler: the receive port's (`wifi_interrupt`), which
+/// pends the keeper from this handler's witness; around it the probe's own
 /// record of the handler's entries and its longest run.
 pub fn wifi_interrupt(
     part: &mut WifiPart,
@@ -215,11 +220,7 @@ pub fn wifi_interrupt(
 ) {
     use core::sync::atomic::Ordering::Relaxed;
     let entered = oer_portable_riscv::cycle32();
-    oer_chips_esp32s31_radio_ieee80211_port::wifi_interrupt(
-        &mut part.part,
-        &mut part.pend,
-        |keeper| keeper.from_handler(&here),
-    );
+    oer_chips_esp32s31_radio_ieee80211_port::wifi_interrupt(&mut part.part, &mut part.pend, here);
     MAC_ENTRIES.fetch_add(1, Relaxed);
     MAC_LONGEST.fetch_max(oer_portable_riscv::cycle32().wrapping_sub(entered), Relaxed);
 }

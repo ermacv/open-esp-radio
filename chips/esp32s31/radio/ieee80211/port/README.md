@@ -32,8 +32,8 @@ The ESP32-S31 Wi-Fi port's receive side over the HAL's receive ring.
   the sample: the RAW one when it holds a fatal assertion, whose word is kept
   in a queue of depth one (a second while the first lies is latched as
   `FatalWordNotKept`), the STATUS one otherwise. For a receive (`RxSuccess`
-  or `Auxiliary`) it pends the keeper through the pend its composition
-  gives, from the handler's own witness. It reads the bank through
+  or `Auxiliary`) it pends the keeper's level task through its `Pend`, from
+  the handler's own witness (`Here`). It reads the bank through
   `MacEvents`, which the crate implements for the HAL's event registers.
 - **The MAC bank's enable word** is held as a guard of two states, `Masked`
   and `Unmasked`, over one core whose drop masks every source. A way out of
