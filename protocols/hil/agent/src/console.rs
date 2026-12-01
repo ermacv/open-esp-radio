@@ -367,7 +367,8 @@ where
                     }
                 }
             }
-            let Some(bytes) = chunk.get(start..end) else {
+            let unfed = start..end;
+            let Some(bytes) = chunk.get(unfed) else {
                 start = end;
                 continue;
             };

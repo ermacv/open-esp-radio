@@ -1,5 +1,9 @@
 //! In-process linking of captured objects named by content, with real ELF
 //! linkers and adversarial test linkers.
+#![expect(
+    clippy::unwrap_in_result,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     test,
     expect(

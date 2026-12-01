@@ -413,7 +413,7 @@ impl PhyTxCfrMmioBinding {
         let action = match action {
             PhyTxCfrAction::ReadStartIndex => PhyTxCfrMmioAction::ReadStartIndex,
             PhyTxCfrAction::ProgramEntry(v0) => PhyTxCfrMmioAction::ProgramEntry(v0),
-            _ => return Err(PhyTxCfrBindingError::TerminalAction),
+            PhyTxCfrAction::Complete(_) => return Err(PhyTxCfrBindingError::TerminalAction),
         };
         Ok(Self { action })
     }
@@ -1051,7 +1051,9 @@ impl PhyBbInitTransition {
                     self.step = PhyBbInitStep::DisableForcedDigitalGain;
                     PhyBbInitLocalStep::StateAdvanced
                 }
-                action => PhyBbInitLocalStep::External(PhyBbInitAction::PbusMemory(action)),
+                action @ crate::analog::pbus::memory::PhyPbusMemoryAction::Program(_) => {
+                    PhyBbInitLocalStep::External(PhyBbInitAction::PbusMemory(action))
+                }
             },
             PhyBbInitStep::TemperatureSecond(transition) => match transition.action() {
                 crate::analog::temperature::PhyTemperatureAction::Complete(outcome) => {

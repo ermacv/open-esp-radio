@@ -14,6 +14,32 @@
 //! absent is a [`CheckResult::MissingContract`], which fails an enforced check: a
 //! missing table never proves that a property does not apply.
 #![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::mixed_read_write_in_expression,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::string_slice,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::panic_in_result_fn,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::unwrap_in_result,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]

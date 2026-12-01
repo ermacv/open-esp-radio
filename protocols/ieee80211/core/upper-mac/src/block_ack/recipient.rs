@@ -440,6 +440,8 @@ impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SL
             self.gap = GapWait::Idle;
         } else if self.gap == GapWait::Idle {
             self.gap = GapWait::Until(next);
+        } else {
+            // A gap already waits: it keeps its deadline.
         }
     }
 

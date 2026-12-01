@@ -38,7 +38,7 @@ fn engine() -> Engine<Software, impl Fn(&Software) -> Option<EngineObservation>>
 fn hex(text: &str) -> heapless::Vec<u8, MAX_WRAPPED> {
     (0..text.len())
         .step_by(2)
-        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
+        .map(|at| u8::from_str_radix(text.get(at..at + 2).unwrap(), 16).unwrap())
         .collect()
 }
 

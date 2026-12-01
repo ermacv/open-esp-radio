@@ -51,6 +51,8 @@ pub(crate) fn move_within(
             *output = input;
             region = rest;
         }
+    } else {
+        // The destination is the source's start: nothing moves.
     }
     Ok(())
 }

@@ -296,7 +296,7 @@ const fn terminal_step(terminal: Terminal) -> Step {
 const fn preserve_failure(terminal: Terminal, transaction: PhyPbusForceTest) -> Terminal {
     match terminal {
         Terminal::Complete(_) => Terminal::Failed(PhyTxDcFailure::PbusTimedOut(transaction)),
-        failure => failure,
+        failure @ Terminal::Failed(_) => failure,
     }
 }
 

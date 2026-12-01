@@ -430,11 +430,13 @@ fn peer(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let Addresses { receiver, sender } = addresses()?;
     match cx.device(SENDER)?.call(Target { receiver }, STEP)? {
         Targeted::Targeted => {}
-        other => return Err(Failure::Fail(format!("sender: target: {other:?}"))),
+        other @ Targeted::Refused(_) => {
+            return Err(Failure::Fail(format!("sender: target: {other:?}")));
+        }
     }
     match cx.device(RECEIVER)?.call(Expect { sender }, STEP)? {
         Expecting::Expecting => Ok(()),
-        other => Err(Failure::Fail(format!("receiver: expect: {other:?}"))),
+        other @ Expecting::Refused(_) => Err(Failure::Fail(format!("receiver: expect: {other:?}"))),
     }
 }
 
@@ -469,7 +471,7 @@ fn hand_over(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 up.push(u);
                 rate = cycles_per_micro;
             }
-            other => {
+            other @ HandedOver::Refused(_) => {
                 return Err(Failure::Fail(format!(
                     "receiver: hand-over {round}: {other:?}"
                 )));
@@ -757,7 +759,7 @@ fn case_c(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 during.unwrap_or("no step")
             ));
         }
-        other => failed.push(format!("case C: {other:?}")),
+        other @ Sent::Refused(_) => failed.push(format!("case C: {other:?}")),
     }
     if failed.is_empty() {
         return Ok(());

@@ -1271,7 +1271,7 @@ fn a_gate_wait_has_no_expired_deadline() {
                 at: at(260),
             },
         );
-        let _ = run(&mut arbiter, &mut port, at(10));
+        drop(run(&mut arbiter, &mut port, at(10)));
         arbiter.access_point(at(250), AccessPointFact::SwitchDue(channel(6)));
         let Some(ArbiterAction::CloseGate { gate, .. }) = arbiter.poll_action(at(250)) else {
             panic!()

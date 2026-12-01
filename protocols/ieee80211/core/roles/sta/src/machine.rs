@@ -4533,6 +4533,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     StaCommand::BackgroundScan,
                     StaCommandOutcome::BackgroundScan { interrupted: None },
                 );
+            } else {
+                // The visit has its channel: the scan goes on.
             }
         }
     }
@@ -5765,7 +5767,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         now: Instant,
     ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
         if connected.transmission != Transmission::Free
-            || !self.link_up(&connected.power, &(*self.keys))
+            || !self.link_up(connected.power, &(*self.keys))
         {
             return None;
         }
@@ -5954,7 +5956,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         purpose: TxPurpose,
     ) -> Option<Result<Owed<'id, T, K>, StaDisconnectReason>> {
         if connected.transmission != Transmission::Free
-            || !self.link_up(&connected.power, &(*self.keys))
+            || !self.link_up(connected.power, &(*self.keys))
         {
             return None;
         }
@@ -6153,7 +6155,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 }
                 Rekey::Send(message)
                     if (connected.transmission == Transmission::Free)
-                        && self.link_up(&connected.power, &(*self.keys)) =>
+                        && self.link_up(connected.power, &(*self.keys)) =>
                 {
                     let message_kind = match message.frame.key_frame() {
                         Ok(frame) => frame.message(),
@@ -6306,6 +6308,8 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             // The access point buffers for an awake station: PM=0 again.
             connected.wake = Owing::Clear;
             power = Some((StaPowerManagement::Active, Sending::Wake));
+        } else {
+            // Nothing is owed to the access point now: no null frame.
         }
         if let Some((power_management, sending)) = power {
             match self.encode_null(bssid, power_management) {
@@ -6842,7 +6846,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
 
     /// Whether the connected link is up: the station is home and awake,
     /// and holds its pairwise key, itself or lent to its link.
-    fn link_up(&self, power: &PowerSaveView, keys: &Keys) -> bool {
+    fn link_up(&self, power: PowerSaveView, keys: &Keys) -> bool {
         self.absence.is_none() && !power.asleep() && keys.keyed()
     }
 

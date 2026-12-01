@@ -8,6 +8,18 @@
 //! there. [`report`] holds the reviewer reports and the command line the
 //! `oer-tools-vendor-scenario-cli` binary runs.
 #![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::panic_in_result_fn,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::string_slice,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::cast_precision_loss,
     reason = "host tool: the rule covers the code an image reaches"
 )]

@@ -162,7 +162,7 @@ impl Io {
                     .ok_or(Failure::Binding)?;
                 binding.into_completion()
             }
-            _ => return Err(Failure::Binding),
+            Binding::I2c(_) => return Err(Failure::Binding),
         })
     }
     pub(super) fn prepare_rfpll_command(

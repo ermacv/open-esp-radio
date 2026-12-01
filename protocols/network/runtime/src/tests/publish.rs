@@ -57,7 +57,7 @@ impl Planned {
     }
 }
 
-struct PlanBench<'n, B: 'n, D = ()> {
+struct PlanBench<'n, B, D = ()> {
     service: PlanService<'n, B, D>,
     sockets: [PlanSocket<'n, B>; 2],
     wire: WirePort,

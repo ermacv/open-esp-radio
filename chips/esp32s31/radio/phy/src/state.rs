@@ -1512,7 +1512,7 @@ impl PhyState {
                 }
                 Ok(())
             }
-            failure => Err(failure),
+            failure @ PhyRxSaturationOutcome::PbusTimedOut(_) => Err(failure),
         }
     }
 

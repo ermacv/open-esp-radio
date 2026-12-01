@@ -506,7 +506,7 @@ impl<'id, const P: usize, const W: usize> World<'id, P, W> {
             }
             self.advance_start(&held_before, waiting_before, delivered_before);
         }
-        let _ = (waited, services);
+        drop((waited, services));
         // P5: a round that finds a free place services the ring: a unit
         // the ring held at the step's start, or the one that landed, left
         // it.

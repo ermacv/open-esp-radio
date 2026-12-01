@@ -4,6 +4,32 @@
 //! Every value of the stand file that is secret (an SSID, the SSH target, an
 //! interface name, a passphrase) and every full MAC address stays out of
 //! messages, errors and `Debug`.
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::string_slice,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::panic_in_result_fn,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::unwrap_in_result,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![cfg_attr(
     test,
     expect(

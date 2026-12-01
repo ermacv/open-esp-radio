@@ -902,6 +902,8 @@ impl<
                 // the executor.
                 report(events, || ServiceEvent::Yielded);
                 yield_now().await;
+            } else {
+                // The wait waited: the next turn follows its wake.
             }
         }
     }
@@ -1700,6 +1702,8 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             dropped = true;
         } else if !abandoned {
             let _room_is_proven = answers.try_send(Answer::Stopped(requests));
+        } else {
+            // The client abandoned the socket: no answer is sent.
         }
         drop(ending);
         let mut loans = lent.map(LentEnd::into_late);

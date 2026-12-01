@@ -1,4 +1,12 @@
 //! Exercise the production SRAM layout with the pinned RISC-V linker.
+#![expect(
+    clippy::panic_in_result_fn,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::unwrap_in_result,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     test,
     expect(

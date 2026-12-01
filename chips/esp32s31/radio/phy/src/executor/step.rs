@@ -796,7 +796,7 @@ impl<
                             | PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
                                 Some(Some(job.first_wait))
                             }
-                            _ => None,
+                            PhyColdI2cAction::Complete(_) => None,
                         },
                         _ => None,
                     });
@@ -823,6 +823,8 @@ impl<
                             trace_checked(trace, *this.registers, now, first, step, resumed);
                         } else if job.first_wait {
                             trace.command_started(clock.now());
+                        } else {
+                            // Neither a sample nor the job's first wait: nothing is traced.
                         }
                     }
                     (step, now)

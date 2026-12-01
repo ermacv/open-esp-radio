@@ -4,7 +4,8 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        clippy::unwrap_in_result
     )
 )]
 #![allow(clippy::unwrap_used, reason = "test code: a test may panic")]

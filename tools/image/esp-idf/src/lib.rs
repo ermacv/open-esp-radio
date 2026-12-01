@@ -16,6 +16,10 @@
 //! change under it. A checkout's former `target/vendor-firmware/esp-idf` and
 //! `idf-tools` are removed on its first build from the cache. Outputs land in `target/vendor-firmware/<chip>/<app>/` with a
 //! `build.json` recording the pins and the image digest.
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     test,

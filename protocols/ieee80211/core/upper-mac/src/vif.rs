@@ -66,7 +66,7 @@ pub fn classify_sta_ap_rx(mpdu: &[u8], addresses: StaApRxAddresses) -> StaApRxRo
         ),
         FrameType::Management => classify_management(fields, addresses),
         FrameType::Data => classify_data(fields, addresses),
-        _ => StaApRxRoute::Foreign,
+        FrameType::Extension => StaApRxRoute::Foreign,
     }
 }
 

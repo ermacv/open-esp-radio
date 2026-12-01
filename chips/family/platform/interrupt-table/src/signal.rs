@@ -321,7 +321,7 @@ impl<E: SignalExecutor> PeerNotify<E> {
     /// end the poll already checked would go with its wake. A poll outside
     /// the signal's executor registers nothing; the composition places every
     /// end that notifies through a signal on that signal's executor.
-    fn register_task(&self, cx: &mut Context<'_>) {
+    fn register_task(self, cx: &mut Context<'_>) {
         let _registered = self.0.poll_register(cx);
     }
 }

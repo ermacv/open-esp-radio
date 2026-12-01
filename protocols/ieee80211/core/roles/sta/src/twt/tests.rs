@@ -518,3 +518,26 @@ fn a_demand_is_met_only_by_its_own_parameters() {
         );
     }
 }
+
+/// A peer's teardown of one flow names that flow's installed agreement, and
+/// a teardown of a flow that is not active names none; neither changes a
+/// flow.
+#[test]
+fn a_teardown_snapshot_names_only_the_installed_agreement_it_ends() {
+    let mut requester = IndividualTwtRequester::new(CONFIG);
+    let installed = agreement(2, 10_000, 1_024, 256);
+    let flow = IndividualTwtFlowId::new(2).unwrap();
+    *flow.select_mut(&mut requester.flows) = FlowPhase::Active(installed);
+
+    let one = requester.installed_for_teardown(IndividualTwtTeardown::one(flow));
+    assert_eq!(*flow.select(&one), Some(installed));
+    assert_eq!(one.iter().flatten().count(), 1);
+
+    let all = requester.installed_for_teardown(IndividualTwtTeardown::all());
+    assert_eq!(all, one);
+
+    let other = IndividualTwtFlowId::new(3).unwrap();
+    let none = requester.installed_for_teardown(IndividualTwtTeardown::one(other));
+    assert!(none.iter().all(Option::is_none));
+    assert_eq!(*flow.select(&requester.flows), FlowPhase::Active(installed));
+}

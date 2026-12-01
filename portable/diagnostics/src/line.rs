@@ -189,6 +189,8 @@ impl Line {
             // Bounded by MAX_NAMES and MAX_NAME_BYTES, both below 256.
             self.note.name_count = self.note.name_count.saturating_add(1);
             self.note.name_bytes = bytes as u8;
+        } else {
+            // A segment the note refuses: the text is not kept.
         }
         self
     }
@@ -210,6 +212,8 @@ impl Line {
             }
             // Bounded by MAX_WORDS.
             self.note.count = end as u8;
+        } else {
+            // A segment the note refuses: the words are not kept.
         }
         self
     }

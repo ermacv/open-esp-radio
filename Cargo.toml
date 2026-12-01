@@ -363,6 +363,11 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 unused_lifetimes = "deny"
 redundant_lifetimes = "deny"
 elided_lifetimes_in_paths = "deny"
+explicit_outlives_requirements = "deny"
+# A level is a guard: a value with a destructor is not let go by `let _`.
+let_underscore_drop = "deny"
+# Where code goes: every arm of a macro has a reader.
+unused_macro_rules = "deny"
 # Names: an identifier is ASCII, as the standards that name it write it.
 non_ascii_idents = "deny"
 # Compile time first: a macro's variables are checked where it is defined.
@@ -447,8 +452,25 @@ exit = "deny"
 # Runtime panics: an index is `get` and its `None`, never `get(..).unwrap()`.
 get_unwrap = "deny"
 # State stays in its place: an argument of a `Copy` type larger than 256 bytes
-# crosses by reference.
+# crosses by reference, and a small one by value.
 large_types_passed_by_value = "deny"
+trivially_copy_pass_by_ref = "deny"
+# Decisions are values: every case is named; an `else if` chain ends in its
+# `else`, and a wildcard never stands for one variant.
+else_if_without_else = "deny"
+match_wildcard_for_single_variants = "deny"
+# Errors stay errors: a function that returns `Result` returns its failures
+# and does not panic, and an error is not discarded by `.ok()`.
+unwrap_in_result = "deny"
+panic_in_result_fn = "deny"
+unused_result_ok = "deny"
+# Runtime panics: a string is not sliced by byte offsets.
+string_slice = "deny"
+# Terminal decisions: a loop that never ends says so at its function.
+infinite_loop = "deny"
+# Compile time first: no expression's value depends on the order in which
+# its parts are evaluated.
+mixed_read_write_in_expression = "deny"
 # One owner: no lock, and no borrow of a cell held across an `await`.
 mutex_atomic = "deny"
 rc_buffer = "deny"

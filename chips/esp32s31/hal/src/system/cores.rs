@@ -286,6 +286,10 @@ fn disable_interrupts() {
 }
 
 /// The terminal wait.
+#[expect(
+    clippy::infinite_loop,
+    reason = "the terminal wait: it returns `Infallible`, the type the fatal path's halt parameter takes"
+)]
 fn halt() -> core::convert::Infallible {
     #[cfg(target_arch = "riscv32")]
     oer_portable_riscv::disable_interrupts();
@@ -441,6 +445,10 @@ pub const RESET_UNPREPARED: oer_portable_diagnostics::Name<32> =
 /// fatal note ([`RESET_UNPREPARED`]) if the block is free and returns
 /// [`AwaitWatchdog`]: its hart then halts, masked, until an armed watchdog
 /// resets the chip. No second owner of the words is made.
+#[expect(
+    clippy::infinite_loop,
+    reason = "after the reset trigger the hart waits for the reset; the path that cannot reset returns `AwaitWatchdog`"
+)]
 pub fn software_reset(fatal: Fatal<'_>) -> AwaitWatchdog {
     let reset = match fatal.hart {
         Ok(hart) => {

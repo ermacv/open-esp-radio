@@ -3,6 +3,10 @@
 //! holds its lease by ([`client`]). `cargo fw`, `cargo hil` and `cargo
 //! stand` depend on this crate alone; the service's scheduler and drivers
 //! stay out of their builds.
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     test,
     expect(

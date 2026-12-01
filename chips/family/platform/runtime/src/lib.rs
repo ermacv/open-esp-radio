@@ -22,7 +22,8 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
-        clippy::multiple_unsafe_ops_per_block
+        clippy::multiple_unsafe_ops_per_block,
+        clippy::panic_in_result_fn
     )
 )]
 #![expect(

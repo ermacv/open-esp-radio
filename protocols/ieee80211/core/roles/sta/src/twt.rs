@@ -855,6 +855,8 @@ impl IndividualTwtRequester {
             }
         } else if let FlowPhase::Active(agreement) = *teardown.flow_id.select(&self.flows) {
             *teardown.flow_id.select_mut(&mut installed) = Some(agreement);
+        } else {
+            // The flow is not active: nothing of it is installed.
         }
         installed
     }

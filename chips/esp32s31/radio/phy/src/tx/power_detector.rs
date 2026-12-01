@@ -306,7 +306,7 @@ const fn terminal_after_pbus_timeout(
         PhyPwdetTerminal::Complete(_) => {
             PhyPwdetTerminal::Failed(PhyPwdetFailure::PbusTimedOut(transaction))
         }
-        failure => failure,
+        failure @ PhyPwdetTerminal::Failed(_) => failure,
     }
 }
 

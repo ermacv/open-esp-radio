@@ -1645,6 +1645,10 @@ fn refuse(identity: Reply<'_>, request: ReceiverCommand, refusal: Refusal) {
 
 /// After the bring-up's failure or the stop: every step is refused, until
 /// the next boot; the cold snapshot is the owner's and still answers.
+#[expect(
+    clippy::infinite_loop,
+    reason = "every step is refused until the next boot; the task's type is `Result<Infallible, Ended>`"
+)]
 async fn down(mut inbox: RadioWork) -> Result<core::convert::Infallible, Ended> {
     loop {
         let (request, identity) = inbox.next().await;

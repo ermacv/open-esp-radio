@@ -299,7 +299,7 @@ fn a_longer_frame_writes_past_the_run_and_another_frame_ends_it() {
             produce_next(stack, at(1), header_and_filler).unwrap(),
             Some((short, 15))
         );
-        let _ = stack.port_mut().sent.pop();
+        drop(stack.port_mut().sent.pop());
         let long = stack.declare(at(1), &local, peer(), 300, 16).unwrap();
         assert_eq!(
             produce_next(stack, at(1), header_and_filler).unwrap(),

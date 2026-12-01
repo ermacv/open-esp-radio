@@ -492,7 +492,9 @@ impl PhyPbusMemoryMmioBinding {
     pub fn new(action: PhyPbusMemoryAction) -> Result<Self, PhyPbusMemoryBindingError> {
         let action = match action {
             PhyPbusMemoryAction::Program(v0) => PhyPbusMemoryMmioAction::Program(v0),
-            _ => return Err(PhyPbusMemoryBindingError::UnsupportedAction),
+            PhyPbusMemoryAction::Complete(_) => {
+                return Err(PhyPbusMemoryBindingError::UnsupportedAction);
+            }
         };
         Ok(Self { action })
     }

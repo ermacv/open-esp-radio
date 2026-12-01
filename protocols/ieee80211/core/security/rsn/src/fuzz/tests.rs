@@ -106,9 +106,14 @@ fn key_data(count: usize) {
     let (_, plain) = message3();
     inputs(&[&plain], count, 200, |bytes| {
         for protection in [None, BIP] {
-            let _ = parse_gtk_key_data(bytes, &RSN_IE, &[], protection);
-            let _ = parse_gtk_key_data(bytes, &RSN_IE, &[0xf4, 1, 0x20], protection);
-            let _ = parse_group_gtk_key_data(bytes, protection);
+            drop(parse_gtk_key_data(bytes, &RSN_IE, &[], protection));
+            drop(parse_gtk_key_data(
+                bytes,
+                &RSN_IE,
+                &[0xf4, 1, 0x20],
+                protection,
+            ));
+            drop(parse_group_gtk_key_data(bytes, protection));
         }
     });
 }
@@ -160,7 +165,7 @@ fn key_unwrap(count: usize) {
     let (ptk, _) = message3();
     let wrapped = EapolKeyFrame::parse(&MESSAGE3).unwrap().key_data().to_vec();
     inputs(&[&wrapped], count, 200, |bytes| {
-        let _ = crate::test_unwrap_bytes(ptk.kek(), bytes);
+        drop(crate::test_unwrap_bytes(ptk.kek(), bytes));
     });
 }
 
@@ -327,7 +332,7 @@ fn sae_exchange(count: usize) {
             bytes,
             oer_protocols_ieee80211_wire::security::SaePwe::HuntingAndPecking,
         ) {
-            let _ = own.process(values);
+            drop(own.process(values));
         }
     });
 }

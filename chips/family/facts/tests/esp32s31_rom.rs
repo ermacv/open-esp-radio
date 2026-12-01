@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::else_if_without_else))]
 #![allow(
     clippy::disallowed_macros,
     clippy::expect_used,

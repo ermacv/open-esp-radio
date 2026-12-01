@@ -455,7 +455,7 @@ mod tests {
 
     type Socket<'n, B> = LendingSocket<'n, 'n, B, SIZE, 4, LANE, 2, Frame>;
 
-    struct Ends<'n, B: 'n> {
+    struct Ends<'n, B> {
         socket: Socket<'n, B>,
         end: ServiceEnd<'n, 'n, B, SIZE, 4, LANE, 2>,
         lent: LentEnd<'n, B, Frame, LANE>,

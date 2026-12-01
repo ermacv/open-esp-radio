@@ -6,6 +6,18 @@
 //! what, and which resources must be recovered first. Its drivers
 //! ([`service::Drivers`]) run the operations and the recoveries.
 #![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::infinite_loop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::exit,
     reason = "host tool: the rule covers the code an image reaches"
 )]

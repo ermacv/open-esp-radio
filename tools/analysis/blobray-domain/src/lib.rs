@@ -1,6 +1,10 @@
 //! Captured inventory, execution, comparison and request records over the
 //! identities and contracts of `oer-tools-analysis-riscv-model`. No filesystem access.
 #![expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]

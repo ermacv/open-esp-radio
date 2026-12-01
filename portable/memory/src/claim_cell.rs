@@ -192,6 +192,10 @@ impl<T> ClaimCell<T> {
     ///
     /// When `key` is not below [`KEYS`].
     #[inline(always)]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "a key not below KEYS is the caller's broken contract; the question of its type is open"
+    )]
     pub fn hold<R>(&self, key: u8, f: impl FnOnce(&mut T) -> R) -> Result<Held<R>, Claim> {
         assert!(key < KEYS, "a cell holds for keys below KEYS");
         let ours = held(key);

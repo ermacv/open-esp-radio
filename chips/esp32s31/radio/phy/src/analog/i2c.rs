@@ -1151,7 +1151,7 @@ impl PhyRfInitPrefixTransition {
                 FilterDcapAction::Complete => PhyRfInitPrefixAction::ReadParameter18e {
                     address: analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_VALUE.address(),
                 },
-                action => PhyRfInitPrefixAction::FilterDcap(action),
+                action @ FilterDcapAction::Configure(_) => PhyRfInitPrefixAction::FilterDcap(action),
             },
             PhyRfInitPrefixStep::Parameter18eRead { .. } => {
                 PhyRfInitPrefixAction::ReadParameter18e {
@@ -1165,7 +1165,7 @@ impl PhyRfInitPrefixTransition {
                 I2cInit1Action::Complete => PhyRfInitPrefixAction::RfpllChargePump(
                     RfpllChargePumpTransition::new().action(),
                 ),
-                action => PhyRfInitPrefixAction::I2cInit1(action),
+                action @ I2cInit1Action::Configure(_) => PhyRfInitPrefixAction::I2cInit1(action),
             },
             PhyRfInitPrefixStep::RfpllChargePump {
                 transition,

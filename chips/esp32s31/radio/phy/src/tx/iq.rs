@@ -370,7 +370,9 @@ impl PhyTxIqMisPowerTransition {
                     PhyTxIqLinearPowerAction::Failed(failure) => {
                         self.step = MisPowerStep::Failed(failure);
                     }
-                    _ => self.step = MisPowerStep::First(transition),
+                    PhyTxIqLinearPowerAction::ToneSar(_) => {
+                        self.step = MisPowerStep::First(transition)
+                    }
                 }
             }
             (
@@ -414,7 +416,9 @@ impl PhyTxIqMisPowerTransition {
                     PhyTxIqLinearPowerAction::Failed(failure) => {
                         self.step = MisPowerStep::Failed(failure);
                     }
-                    _ => self.step = MisPowerStep::Second(transition),
+                    PhyTxIqLinearPowerAction::ToneSar(_) => {
+                        self.step = MisPowerStep::Second(transition)
+                    }
                 }
             }
             (MisPowerStep::Complete | MisPowerStep::Failed(_), _) => {

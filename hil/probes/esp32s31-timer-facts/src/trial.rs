@@ -103,6 +103,8 @@ pub(crate) fn classify(seen: Seen, expected: u32, tolerance: u32) -> (bool, Opti
             early = true;
         } else if wide <= tolerance && on_time.is_none() {
             on_time = Some(deviation);
+        } else {
+            // A late deviation, or one after the first on time, changes neither.
         }
     }
     (early, on_time)

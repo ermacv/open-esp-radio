@@ -1255,7 +1255,7 @@ impl<'id, K: Ieee80211Capabilities, R: ReservationMode, Path: PoolPath> Arbiter<
     pub fn channel(&self) -> Option<SupportedChannel<K>> {
         match self.port {
             Port::On(channel) => Some(channel),
-            _ => None,
+            Port::Retuning => None,
         }
     }
 

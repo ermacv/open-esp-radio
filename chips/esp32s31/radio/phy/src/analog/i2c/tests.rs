@@ -455,7 +455,9 @@ fn drive_warm_channel_frequency(transition: &mut PhyRfInitPrefixTransition) {
                     PhyFrequencyI2cAction::ConfigureNumberAddresses(addresses) => {
                         PhyFrequencyI2cCompletion::NumberAddressesConfigured(addresses)
                     }
-                    action => panic!("unexpected terminal frequency-I2C action: {action:?}"),
+                    action @ PhyFrequencyI2cAction::Complete(_) => {
+                        panic!("unexpected terminal frequency-I2C action: {action:?}")
+                    }
                 };
                 PhyChannelFrequencyInitCompletion::I2c(completion)
             }

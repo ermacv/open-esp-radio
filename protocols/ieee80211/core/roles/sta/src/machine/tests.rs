@@ -353,7 +353,7 @@ impl Switches {
         self.0 &= !Self::bit(switch);
     }
 
-    const fn has(&self, switch: Switch) -> bool {
+    const fn has(self, switch: Switch) -> bool {
         self.0 & Self::bit(switch) != 0
     }
 
@@ -4846,7 +4846,7 @@ fn restarted<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
         .ok()
         .expect("the station's places came back")
         .into_parts();
-    let _ = world.station.restart(places);
+    drop(world.station.restart(places));
     world.arbiter = arbiter;
     world
 }

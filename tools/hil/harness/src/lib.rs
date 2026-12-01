@@ -17,6 +17,17 @@
 //! the scenario's verdict: 0 when every case passed, 1 when one failed, 2
 //! when one could not finish (the stand, the link, an unconfirmed request
 //! or a cancellation) and none failed, or when the finish was not clean.
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::else_if_without_else,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![cfg_attr(
     test,
     expect(

@@ -35,7 +35,10 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        clippy::else_if_without_else,
+        clippy::panic_in_result_fn,
+        clippy::unwrap_in_result
     )
 )]
 #![expect(

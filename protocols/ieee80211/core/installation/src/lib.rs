@@ -13,7 +13,8 @@
         clippy::let_underscore_must_use,
         clippy::let_underscore_untyped,
         clippy::wildcard_enum_match_arm,
-        clippy::type_complexity
+        clippy::type_complexity,
+        clippy::else_if_without_else
     )
 )]
 #![cfg_attr(

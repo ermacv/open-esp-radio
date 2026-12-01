@@ -138,9 +138,9 @@ mod tests {
             line.split_whitespace().next() == Some(name) && line.trim_end().ends_with(':')
         })?;
         let start = SCRIPT.find(header)? + header.len();
-        let open = start + SCRIPT[start..].find('{')?;
-        let close = open + SCRIPT[open..].find('}')?;
-        Some((header.contains("(NOLOAD)"), &SCRIPT[open + 1..close]))
+        let open = start + SCRIPT.get(start..)?.find('{')?;
+        let close = open + SCRIPT.get(open..)?.find('}')?;
+        Some((header.contains("(NOLOAD)"), SCRIPT.get(open + 1..close)?))
     }
 
     /// The input patterns of a section body: every name inside `*( … )`.
@@ -148,10 +148,16 @@ mod tests {
         let mut patterns = Vec::new();
         let mut rest = body;
         while let Some(at) = rest.find("*(") {
-            let inner = &rest[at + 2..];
+            let inner = rest.get(at + 2..).unwrap();
             let end = inner.find(')').unwrap();
-            patterns.extend(inner[..end].split_whitespace().map(String::from));
-            rest = &inner[end..];
+            patterns.extend(
+                inner
+                    .get(..end)
+                    .unwrap()
+                    .split_whitespace()
+                    .map(String::from),
+            );
+            rest = inner.get(end..).unwrap();
         }
         patterns
     }
