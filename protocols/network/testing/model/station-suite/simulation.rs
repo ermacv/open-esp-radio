@@ -109,7 +109,8 @@ const COMMANDS: usize = 2;
 /// The facade's group key slots.
 const GROUPS: usize = 1;
 
-/// The application's network geometry (`chips/esp32s31/app/src/wifi/network.rs`),
+/// The application's network geometry
+/// (`chips/esp32s31/app/src/wifi/network.rs` at `d59b35695`),
 /// with the channel socket alone.
 pub const BLOCK: usize = 1472;
 pub const BLOCKS: usize = 64;

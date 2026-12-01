@@ -6561,16 +6561,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/esp32s31/platform/runtime/src/radio_fault.rs::_committed",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
-        "chips/esp32s31/platform/runtime/src/radio_fault.rs::_reported",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
         "chips/esp32s31/platform/runtime/src/reset_causes.rs::_reported",
         1,
         BY_EXCEPTION_PATH,
@@ -6579,16 +6569,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "chips/esp32s31/platform/runtime/src/sampler.rs::_stale",
         1,
         "correct: the observation of an interrupt from before the timer's program: acknowledging it is the effect",
-    ),
-    (
-        "chips/esp32s31/platform/runtime/src/wifi_fault.rs::_committed",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
-        "chips/esp32s31/platform/runtime/src/wifi_fault.rs::_reported",
-        1,
-        BY_EXCEPTION_PATH,
     ),
     (
         "chips/family/drivers/usb-serial-jtag/src/ownership.rs::_dropped",

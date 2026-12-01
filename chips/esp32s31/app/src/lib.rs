@@ -546,8 +546,6 @@ pub fn start<S: Started, H: GroupStarted>(
             |hardware| {
                 let causes =
                     oer_chips_esp32s31_platform_runtime::reset_causes::read(hardware.reset_cause);
-                oer_chips_esp32s31_platform_runtime::wifi_fault::report_previous();
-                oer_chips_esp32s31_platform_runtime::radio_fault::report_previous();
                 oer_chips_esp32s31_platform_runtime::exception::report_previous();
                 if let Some(record) = previous {
                     let mut console =

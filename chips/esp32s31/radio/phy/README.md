@@ -4,9 +4,7 @@ This crate owns S31 RF algorithms, calibration state and finite hardware
 transitions. It consumes typed HAL operations; it does not link the vendor PHY
 library. Protocol runtimes own their MAC, descriptors, interrupt routes and
 connection state. In the built tree a probe holds the shared radio domain
-and calls the PHY's lifecycle, retune and tracking itself; the radio system,
-which owned the domain and serialized those calls, is a source outside the
-build.
+and calls the PHY's lifecycle, retune and tracking itself.
 
 The [chip overview](../../README.md) links protocol and coexistence scopes.
 The [tracking contract](src/tracking/README.md) is the

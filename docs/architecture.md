@@ -56,8 +56,7 @@ image                boot (chosen peripherals and services), application tasks
                      drivers and services with defaults, their interrupts,
                      executors and service tasks, record and reset on the
                      image's behalf
-  service / facade   radio system (one owner of the shared RF front-end),
-                     protocol facades, the chip's composition (`runtime`)
+  service / facade   protocol facades, the chip's composition (`runtime`)
   chip adapters      ESP32-S31 Wi-Fi backend
   drivers            block and subsystem operations: PHY (calibration,
                      tracking, channel, TX power; Rust port of libphy), boot
@@ -1204,7 +1203,7 @@ defines the scan's scope and limits.
   ([PAC](../chips/esp32s31/pac/README.md),
   [the thin PAC](../tools/registers/model/README.md#the-thin-pac)).
 - **Radio access.** The HAL root returns one `RadioHardware` by value.
-  Its split gives the radio system the shared `RadioDomain` and each
+  Its split gives the PHY's owner the shared `RadioDomain` and each
   protocol its partition. The Wi-Fi driver owns its `RadioAccess` through
   the runtime epoch and lends it with `&mut`. There is no shared register
   arena or dynamic borrow guard.
@@ -1249,9 +1248,7 @@ No built image owns the radio but probes. A probe holds the HAL's radio
 domain (`RadioDomain<B>`) and the PHY's one owner: the place of the PHY's
 state and the proofs of RF open and closed (the
 [PHY architecture](../chips/esp32s31/radio/phy/README.md), "The one owner").
-The radio system and its client contract (`chips/esp32s31/radio/{system,
-client}`) are sources outside the build, awaiting deletion at their
-successor; this section describes what the build holds.
+This section describes what the build holds.
 
 - **PHY.** Nothing calibrates before the owner's `register`, which fills the
   state's place and runs `run_phy_register` over it: cold calibration or the
@@ -1385,8 +1382,6 @@ its model and conformance case.
   reclaims exactly once. Event streams end with the uninstall.
 - The Wi-Fi port's stop always ends; the data's stop removes
   its keys and agreements by their own commands before a retirement.
-- No radio-system token crosses a port; PHY membership stays inside the
-  backend.
 
 ## Protocols
 

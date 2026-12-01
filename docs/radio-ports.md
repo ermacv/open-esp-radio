@@ -57,5 +57,4 @@ in the CCMP header, which retries retain.
   below a port.
 
 Shared-PHY work (calibration, tracking, retune) is not a lifecycle operation
-of a port. In the sources outside the build it belongs to the radio-system
-actor ([architecture](architecture.md#radio-system)); no built image has one.
+of a port: it is the PHY owner's ([architecture](architecture.md#radio-system)).

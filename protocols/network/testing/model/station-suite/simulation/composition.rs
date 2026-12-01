@@ -2,8 +2,8 @@
 //! S31 facade names for its port (`chips/esp32s31/radio/ieee80211/station`),
 //! here over `oer-protocols-ieee80211-testing-model`, and the network end's
 //! transmit memory as a pool of the station's own transmit end
-//! (`LocalTx`), as the application's (`chips/esp32s31/app/src/wifi/network.rs`)
-//! holds the S31's.
+//! (`LocalTx`), as the application's
+//! (`chips/esp32s31/app/src/wifi/network.rs` at `d59b35695`) held the S31's.
 
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;

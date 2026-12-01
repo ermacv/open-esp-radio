@@ -162,8 +162,6 @@ exclude = [
     "protocols/ieee80211/core/extensions/esp-now",
     "chips/esp32s31/radio/ieee80211/backend",
     "chips/esp32s31/radio/ieee80211/station",
-    "chips/esp32s31/radio/system",
-    "chips/esp32s31/radio/client",
     "hil/images/wifi-station",
     "hil/images/wifi-access-point",
     "examples/wifi-station",

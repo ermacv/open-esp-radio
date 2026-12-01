@@ -833,27 +833,14 @@ owners. MMIO outside the restricted PAC must use typed accessors. Missing
 register fields are reviewed in `chips/<chip>/registers/` and regenerated
 into the PAC, never reconstructed with local masks in a HAL or adapter.
 
-The Wi-Fi source120 fatal-assertion path keeps the full sampled RAW as
-an opaque diagnostic. It quarantines both interrupt banks before returning a
-named `irq::Fault` to the image. The image retains the preempted DMA owners and
-the handler's register owners through the chip composition's
-(`oer-chips-esp32s31-platform-runtime`) never-returning shared `wifi_fault::reset`, which
-calls the runtime's `fatal::reset_recording`,
-writes a twelve-byte record through the existing safe retained-cell API, and
-reports it at the next boot. The `wifi-fault` feature selects the one record
-for staged Wi-Fi images; no image defines a second copy. Every epoch clear
-checks RAW under the delivery mask before clearing either bank and acknowledges
-only that nonfatal MAC sample, preserving a later fatal arrival in RAW. Magic and
-checksum validate ordinary stored values, without a power-fail atomicity
-promise. No owner is released, reconstructed or taken over. The quarantined
-epoch refuses activation.
+The MAC bank's fatal assertion (RAW bit 21) is the receive port's handler's
+to keep: it keeps the first RAW word in a queue of depth one and
+acknowledges the RAW sample (`chips/esp32s31/radio/ieee80211/port`). No
+retained record and no reset follow it.
 BB watchdog reset-enable remains an independent hardware action: initialization
 sets it as the ROM does, preserves interrupt-enable, and its reset extent is
 unmeasured. It supplies no software retained-fault contract.
-Wi-Fi consumes and clears its retained record before console output and
-ignores output refusal; next-boot reporting is best effort, without replay
-after a failed write. Other codecs have their own claim and consumption
-rules ([fatal/reset limits](architecture.md#fatal-decisions-and-reset)).
+Each retained codec has its own claim and consumption rules ([fatal/reset limits](architecture.md#fatal-decisions-and-reset)).
 
 ## Active-owner lifetime
 

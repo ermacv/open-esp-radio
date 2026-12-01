@@ -31,10 +31,6 @@
 //! HAL's types and the runtime's retained memory and fatal path, so neither
 //! of them can hold them:
 //!
-//! - `wifi_fault` (feature `wifi-fault`): the Wi-Fi MAC's fatal assertion
-//!   record, its reset and the next boot's report;
-//! - `radio_fault` (feature `radio-fault`): the shared RF actor's failed
-//!   periodic PHY tracking, its record, reset and the next boot's report.
 //! - [`diagnostic_text`]: a variant path as a record's text, which those
 //!   records and the image's boot-failure reasons share;
 //! - [`exception`]: the exception hook every image passes to `entry!`,
@@ -89,15 +85,6 @@ impl oer_chips_family_platform_runtime::adoption::Binding for Esp32s31 {
         interrupts.into_controller()
     }
 }
-
-/// Shared retained/reset path selected only by staged Wi-Fi images.
-#[cfg(feature = "wifi-fault")]
-pub mod wifi_fault;
-
-/// The shared RF actor's retained tracking fault, selected by images that
-/// run the actor.
-#[cfg(feature = "radio-fault")]
-pub mod radio_fault;
 
 pub mod reset_causes;
 pub mod sampler;

@@ -92,8 +92,7 @@ Inside built packages, files stay as sources outside their
 crate's module tree:
 - the family application's observation counters
   (`chips/family/app/src/observe{.rs,/}`), whose one reader is
-  `hil/images/wifi-station`, and the S31 application's `observed.rs`,
-  `wifi.rs` and `wifi/`.
+  `hil/images/wifi-station`, and the S31 application's `observed.rs`.
 - the access point's SAE responder, until the access point's role serves
   SAE: `rsn`'s `authenticator/sae{.rs,/}`, the validity of a station's
   Commit and the anti-clogging tokens (`sae/access_point.rs`, with their
@@ -107,8 +106,6 @@ crate's module tree:
 Awaiting deletion at their successor:
 - the old Wi-Fi path, its backend and station
   (`chips/esp32s31/radio/ieee80211/{backend, station}/`);
-- the radio system and its client contract
-  (`chips/esp32s31/radio/{system, client}/`);
 - what stands on it: `examples/wifi-station/`,
   `hil/images/{wifi-station, wifi-access-point}/`,
   `hil/scenarios/{wifi-load, wifi-station}/`, `hil/services/{load, wifi-station}/`;
@@ -159,8 +156,8 @@ only for code proved neutral.
 `chips/<chip>/hal/src/` groups its modules in `system`, `power`, `peripherals`
 and `radio`; `peripherals` there holds a block's atoms, not its driver.
 `chips/<chip>/radio/` holds the crates above the HAL's radio atoms: the PHY
-driver, and (as sources not built) the radio system, its client, and under
-each protocol its backend and facade.
+driver, and under each protocol its port (`ieee80211/port`) and, as sources
+not built, its old backend and facade.
 
 ## Names
 

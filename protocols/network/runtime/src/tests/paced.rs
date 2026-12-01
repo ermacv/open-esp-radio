@@ -16,7 +16,7 @@ use oer_protocols_network_wire::address::Ipv4Address;
 use super::*;
 use crate::{RequestKind, ServiceEvent, TurnEnd};
 
-/// The device's geometry (`chips/esp32s31/app/src/wifi/network.rs`).
+/// The device's geometry (`chips/esp32s31/app/src/wifi/network.rs` at `d59b35695`).
 const PACED_BLOCKS: usize = 64;
 const PACED_CREDITS: usize = 32;
 const PACED_DEPTH: usize = 32;

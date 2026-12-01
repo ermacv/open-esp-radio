@@ -8,8 +8,6 @@ pub enum Domain {
     Platform = 1,
     Phy = 2,
     Ieee80211 = 3,
-    Bluetooth = 4,
-    Ieee802154 = 5,
 }
 
 impl Domain {
@@ -19,8 +17,6 @@ impl Domain {
             Self::Platform => (0, 8),
             Self::Phy => (8, 12),
             Self::Ieee80211 => (20, 20),
-            Self::Bluetooth => (40, 12),
-            Self::Ieee802154 => (52, 12),
         }
     }
 
@@ -29,8 +25,6 @@ impl Domain {
             1 => Self::Platform,
             2 => Self::Phy,
             3 => Self::Ieee80211,
-            4 => Self::Bluetooth,
-            5 => Self::Ieee802154,
             _ => return None,
         })
     }

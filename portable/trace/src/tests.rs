@@ -8,8 +8,6 @@ fn domain_channel_ranges_partition_the_mask() {
         Domain::Platform,
         Domain::Phy,
         Domain::Ieee80211,
-        Domain::Bluetooth,
-        Domain::Ieee802154,
     ];
     let mut next = 0;
     for domain in domains {
@@ -17,7 +15,7 @@ fn domain_channel_ranges_partition_the_mask() {
         assert_eq!(first, next, "{domain:?}");
         next = first + count;
     }
-    assert_eq!(next, 64);
+    assert_eq!(next, 40, "the mask's bits from 40 up are no domain's");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,8 +87,6 @@ fn channel_construction_returns_the_rejected_input_instead_of_panicking() {
         Domain::Platform,
         Domain::Phy,
         Domain::Ieee80211,
-        Domain::Bluetooth,
-        Domain::Ieee802154,
     ] {
         let (first, count) = domain.channels();
         for index in 0..=u8::MAX {
