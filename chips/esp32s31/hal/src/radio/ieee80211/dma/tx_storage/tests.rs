@@ -150,7 +150,7 @@ fn a_buffer_attaches_only_to_a_free_empty_descriptor_and_detaches_only_when_free
     // A second buffer is refused unchanged.
     let second = lease(pool, 1);
     let region = second.dma_region();
-    let refused = storage.attach(second).err().expect("one buffer");
+    let refused = storage.attach(second).expect_err("one buffer");
     assert_eq!(refused.dma_region(), region);
     drop(refused);
     free(&mut storage).reserve(layout(64)).unwrap();

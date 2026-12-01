@@ -1833,8 +1833,6 @@ macro_rules! __fake_table {
         pub fn on_timer(part: &mut TimerIrq) {
             part.handled += 1;
         }
-        /// The handler of the radio's entry.
-        pub fn on_radio(_: &mut RadioIrq) {}
         /// The handler of the pair's entry: one more call on its part.
         pub fn on_pair(part: &mut PairIrq) {
             part.handled += 1;

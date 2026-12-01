@@ -269,7 +269,7 @@ fn a_queue_across_harts_registers_and_tells_each_end_through_its_own_notify() {
 fn a_held_burst_tells_the_consumer_once_and_only_a_waiting_producer_hears_of_room() {
     let (consumer, producer) = (Counted::default(), Counted::default());
     let mut queue = WakingSpscQueue::<u8, 3, _, _>::across_harts(&consumer, &producer);
-    let (mut sender, mut receiver) = queue.split();
+    let (mut sender, receiver) = queue.split();
     let mut cx = Context::from_waker(Waker::noop());
 
     sender.flush();

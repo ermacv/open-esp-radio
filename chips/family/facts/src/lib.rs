@@ -665,12 +665,13 @@ pub(crate) mod tests {
 
     #[test]
     fn the_tracked_chips_resolve_from_their_boards() {
-        for (id, board, module, revision) in [(
-            "esp32s31",
-            "ESP32-S31-Function-CoreBoard-1",
-            "ESP32-S31-WROOM-3-N16R16",
-            "rev0",
-        )] {
+        {
+            let (id, board, module, revision) = (
+                "esp32s31",
+                "ESP32-S31-Function-CoreBoard-1",
+                "ESP32-S31-WROOM-3-N16R16",
+                "rev0",
+            );
             let layers = load(&mut tracked::Tracked, id).expect("the layers resolve");
             assert_eq!(
                 layers.files.len(),
@@ -705,11 +706,12 @@ pub(crate) mod tests {
     /// ROM's data.
     #[test]
     fn the_image_owns_the_internal_sram_and_the_bootstrap_ends_below_the_reserves() {
-        for (id, bootstrap, data) in [(
-            "esp32s31",
-            Region::new(0x2f00_0000, 0x0007_afc0).expect("valid region"),
-            0x2f07_e600,
-        )] {
+        {
+            let (id, bootstrap, data) = (
+                "esp32s31",
+                Region::new(0x2f00_0000, 0x0007_afc0).expect("valid region"),
+                0x2f07_e600,
+            );
             let facts = tracked(id);
             let memory = facts.memory.as_ref().expect("memory");
             assert_eq!(memory.sram, memory.internal_sram, "{id}");
@@ -938,7 +940,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_per_line_rule_numbers_every_vector_entry_line() {
-        for id in ["esp32s31"] {
+        {
+            let id = "esp32s31";
             let placement = tracked(id).placement.expect("placement");
             let entries = placement
                 .symbol

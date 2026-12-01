@@ -35,20 +35,6 @@ impl MacDelaySlot {
     }
 }
 
-/// The ACK and CTS OFDM rate tables `hal_he_set_ack_rate(0)` publishes:
-/// BPSK, QPSK and 16-QAM response rates.
-///
-/// SOURCE: complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_ack_rate`,
-/// BLOB_LIBPP_MAC_TXRX_CALLBACKS.
-const OFDM_RESPONSE_RATES: [u8; 3] = [0x0b, 0x0a, 0x09];
-
-/// The ACK and CTS CCK rate tables `hal_he_set_ack_rate(0)` publishes
-/// (`0x00050100`): 1M, 2M and short-preamble 2M.
-///
-/// SOURCE: complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_ack_rate`,
-/// BLOB_LIBPP_MAC_TXRX_CALLBACKS.
-const CCK_RESPONSE_RATES: [u8; 3] = [0x00, 0x01, 0x05];
-
 impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Apply all eighteen direct RMW edges before the first HE callback.
     ///

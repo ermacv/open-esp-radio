@@ -19,7 +19,6 @@ fn registration_epoch_persists_in_the_domain() {
     };
     let domain = &mut radio;
     assert_eq!(domain.registration_epoch(), Some(epoch));
-    drop(domain);
     let (_registers, phy) = radio.into_parts();
     assert_eq!(phy.registration_epoch(), Some(epoch));
 }
@@ -133,7 +132,6 @@ fn the_phy_grant_protect_request_cannot_be_withdrawn_before_it_is_programmed() {
         domain.release_phy_grant_protect(),
         Err(crate::radio::coex::PhyGrantProtectError::NotProtected)
     );
-    drop(domain);
     let _parts = radio.into_parts();
 }
 

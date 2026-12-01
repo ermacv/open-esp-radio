@@ -882,7 +882,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::clone_on_copy, reason = "the clone is what is checked")]
     fn a_span_is_compared_hashed_and_cloned_by_its_microseconds() {
         use core::cmp::Ordering;
         use std::{

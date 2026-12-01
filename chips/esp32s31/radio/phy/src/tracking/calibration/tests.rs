@@ -761,7 +761,7 @@ fn tx_dc_pwdet_parent_selects_the_complete_hardware_graph() {
         });
         while !matches!(
             transition.action(),
-            PhyCalibrationTrackingAction::CalibrateTxDcPwdet { .. }
+            PhyCalibrationTrackingAction::CalibrateTxDcPwdet
         ) {
             let action = transition.action();
             transition.advance(completion(action)).unwrap();
@@ -792,7 +792,7 @@ fn tx_gain_publication_captures_the_pending_dco() {
         });
         while !matches!(
             transition.action(),
-            PhyCalibrationTrackingAction::CalibrateTxDcPwdet { .. }
+            PhyCalibrationTrackingAction::CalibrateTxDcPwdet
         ) {
             let action = transition.action();
             transition.advance(completion(action)).unwrap();
@@ -833,7 +833,7 @@ fn tx_dc_pwdet_failure_runs_outer_force_frequency_and_gain_cleanup() {
     });
     while !matches!(
         transition.action(),
-        PhyCalibrationTrackingAction::CalibrateTxDcPwdet { .. }
+        PhyCalibrationTrackingAction::CalibrateTxDcPwdet
     ) {
         let action = transition.action();
         transition.advance(completion(action)).unwrap();

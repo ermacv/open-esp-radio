@@ -974,6 +974,10 @@ pub enum TurnedRf {
 
 /// The answer to [`Turn`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a message: the image builds its answer once and publishes it"
+)]
 pub enum Turned {
     Turned {
         before: Counts,

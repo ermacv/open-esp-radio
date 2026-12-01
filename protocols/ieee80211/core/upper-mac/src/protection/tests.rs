@@ -361,7 +361,7 @@ fn leaving_the_bss_keeps_only_the_local_length_threshold() {
         RtsThreshold::At(RtsLengthThreshold::new(2346))
     );
     assert_eq!(
-        TxReceiver::from_address1(Eui48::new(*&[0xff; 6])),
+        TxReceiver::from_address1(Eui48::new([0xff; 6])),
         TxReceiver::Group
     );
 }

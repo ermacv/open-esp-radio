@@ -485,7 +485,7 @@ impl MacLegacyTxProgram {
         dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
         parameters: MacLegacyTxParameters,
     ) -> Option<Self> {
-        let Some(fields) = QueueFields::new(
+        let fields = QueueFields::new(
             parameters.timeout,
             parameters.scheduler_priority,
             parameters.packet_priority,
@@ -493,9 +493,7 @@ impl MacLegacyTxProgram {
             parameters.aifsn,
             parameters.contention_window,
             parameters.hardware_key_selector,
-        ) else {
-            return None;
-        };
+        )?;
         let Ok(signal) = Bits::new(u32::from(parameters.signal)) else {
             return None;
         };
@@ -729,7 +727,7 @@ impl MacHtTxProgram {
         dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
         parameters: MacHtTxParameters,
     ) -> Option<Self> {
-        let Some(fields) = QueueFields::new(
+        let fields = QueueFields::new(
             parameters.timeout,
             parameters.scheduler_priority,
             parameters.packet_priority,
@@ -737,9 +735,7 @@ impl MacHtTxProgram {
             parameters.aifsn,
             parameters.contention_window,
             parameters.hardware_key_selector,
-        ) else {
-            return None;
-        };
+        )?;
         if parameters.length == 0
             || parameters.descriptor_count == 0
             || u32::from(parameters.descriptor_count)
@@ -882,7 +878,7 @@ impl MacHeTxProgram {
         dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
         parameters: MacHeTxParameters,
     ) -> Option<Self> {
-        let Some(fields) = QueueFields::new(
+        let fields = QueueFields::new(
             parameters.timeout,
             parameters.scheduler_priority,
             parameters.packet_priority,
@@ -890,9 +886,7 @@ impl MacHeTxProgram {
             parameters.aifsn,
             parameters.contention_window,
             parameters.hardware_key_selector,
-        ) else {
-            return None;
-        };
+        )?;
         if parameters.apep_length == 0
             || parameters.descriptor_count == 0
             || parameters.descriptor_count > 32
@@ -1257,7 +1251,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             key_entry_index: byte(plcp1.key_entry_index()),
             bssid_select: byte(plcp1.bssid_select()),
             vector_format: byte(plcp1.vector_format()),
-            interface: MacInterface::from(config.interface()),
+            interface: config.interface(),
             aifsn: byte(config.aifsn()),
             contention_window: halfword(config.contention_window()),
             scheduler_priority: byte(config.scheduler_priority()),

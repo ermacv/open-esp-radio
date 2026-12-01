@@ -319,6 +319,7 @@ crate::bitfield! {
 fn whole_and_unaligned_fields_read_and_write_without_truncation() {
     let field = Whole32::from_bytes(u32::MAX.to_le_bytes());
     assert_eq!(field.value(), u32::MAX);
+    assert_eq!(field.to_bytes(), u32::MAX.to_le_bytes());
     assert_eq!(Whole32::from_bytes([0; 4]).with_value(field.value()), field);
     for raw in [0, 1, 0x0123_4567_89ab_cdef, u64::MAX] {
         let original = WholeBigSpan::from_bytes([0xa5; 9]);

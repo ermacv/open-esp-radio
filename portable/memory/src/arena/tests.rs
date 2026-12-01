@@ -295,7 +295,6 @@ fn a_borrowed_release_reads_the_lent_buffer_s_bytes_in_place() {
         (5..13).collect::<Vec<u8>>(),
         "the lent buffer's own bytes, its span"
     );
-    drop(quiet);
     // The buffer is still lent: its release gives it back.
     let handle = arena.reclaim(release(lent, 0, 16));
     assert_eq!(arena.bytes(&handle), &(1..17).collect::<Vec<u8>>()[..]);

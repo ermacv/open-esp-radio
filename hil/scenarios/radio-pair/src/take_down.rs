@@ -454,6 +454,41 @@ pub(crate) fn warm_reset(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
 }
 
+/// The radio level's task ended after a take-down, its ring's parts with
+/// it: a fresh pair, traffic, a take-down from RF open, then the receiver's
+/// ten restarts and the control, then a bring-up again and traffic, every
+/// frame the receiver acknowledged given.
+pub(crate) fn level_restart_after_take_down(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let (receiver, _) = fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    let mut refuted = Vec::new();
+    if let Err(reason) = traffic(cx)? {
+        refuted.push(format!("the first traffic: {reason}"));
+    }
+    let taken = cx.device(RECEIVER)?.call(
+        TakeDown {
+            kind: TakeDownKind::FromOpen,
+        },
+        BRING_UP,
+    )?;
+    keep(cx, RECEIVER, "level-restart-after-take-down/taken", &taken);
+    if !matches!(taken, TakenDown::Down { .. }) {
+        return Err(Failure::Fail(format!("receiver: take-down: {taken:?}")));
+    }
+    crate::level_restart::rounds(cx, RECEIVER, "after-take-down/", &mut refuted)?;
+    let next = again(cx, sender)?;
+    keep(cx, RECEIVER, "level-restart-after-take-down/next", &next);
+    if let Err(reason) = next {
+        refuted.push(format!("after the restarts: {reason}"));
+    }
+    if refuted.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(refuted.join("; ")))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -617,40 +652,5 @@ mod tests {
         assert_eq!(moments, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
         assert!((0..MOMENTS).all(|at| moment(3, at) >= 1 && moment(3, at) < 3));
         assert!((0..MOMENTS).all(|at| moment(0, at) == 1));
-    }
-}
-
-/// The radio level's task ended after a take-down, its ring's parts with
-/// it: a fresh pair, traffic, a take-down from RF open, then the receiver's
-/// ten restarts and the control, then a bring-up again and traffic, every
-/// frame the receiver acknowledged given.
-pub(crate) fn level_restart_after_take_down(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let sender = fresh_sender(cx, None)?;
-    let (receiver, _) = fresh_receiver(cx, sender)?;
-    target(cx, receiver)?;
-    let mut refuted = Vec::new();
-    if let Err(reason) = traffic(cx)? {
-        refuted.push(format!("the first traffic: {reason}"));
-    }
-    let taken = cx.device(RECEIVER)?.call(
-        TakeDown {
-            kind: TakeDownKind::FromOpen,
-        },
-        BRING_UP,
-    )?;
-    keep(cx, RECEIVER, "level-restart-after-take-down/taken", &taken);
-    if !matches!(taken, TakenDown::Down { .. }) {
-        return Err(Failure::Fail(format!("receiver: take-down: {taken:?}")));
-    }
-    crate::level_restart::rounds(cx, RECEIVER, "after-take-down/", &mut refuted)?;
-    let next = again(cx, sender)?;
-    keep(cx, RECEIVER, "level-restart-after-take-down/next", &next);
-    if let Err(reason) = next {
-        refuted.push(format!("after the restarts: {reason}"));
-    }
-    if refuted.is_empty() {
-        Ok(())
-    } else {
-        Err(Failure::Fail(refuted.join("; ")))
     }
 }

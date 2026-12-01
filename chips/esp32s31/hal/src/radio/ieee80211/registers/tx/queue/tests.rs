@@ -103,10 +103,7 @@ fn edca_publishes_three_fields_of_the_reversed_bank() {
     let config = control.read_config(bank(MacTxQueueIndex::constant::<1>()));
     assert_eq!(config.aifsn().get(), 0x7);
     assert_eq!(config.contention_window().get(), 0x3ff);
-    assert_eq!(
-        MacInterface::from(config.interface()),
-        MacInterface::AccessPoint
-    );
+    assert_eq!(config.interface(), MacInterface::AccessPoint);
     for other in [
         MacTxQueueIndex::Zero,
         MacTxQueueIndex::Two,

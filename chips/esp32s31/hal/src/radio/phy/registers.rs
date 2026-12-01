@@ -206,6 +206,10 @@ impl<'a> RadioPlacement for HostPlacement<'a> {
 }
 
 /// The physical PHY and modem parts retained by the shared radio owner.
+#[expect(
+    dead_code,
+    reason = "the recovered and ADC-dump blocks are held so that no other owner takes them; no operation reads them"
+)]
 pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     pub(crate) phy_agc_oracle: AgcRegisters<P>,
     pub(crate) phy_baseband_config_oracle: BasebandRegisters<P>,
@@ -335,20 +339,6 @@ impl RadioPhyRegisters {
 }
 
 impl<P: RadioPlacement> RadioPhyRegisters<P> {
-    /// The AGC oracle's `WIFI_BB` words, lent to the Wi-Fi MAC's HE
-    /// initialization prefix, which reads them.
-    pub(crate) fn phy_agc_oracle_wifi_bb(&self) -> &wifi_bb::PhyAgcOracleWifiBb<P::WifiBb> {
-        &self.peripherals.phy_agc_oracle.wifi_bb
-    }
-
-    /// The frequency-channel oracle's `WIFI_MAC` words, lent to the Wi-Fi
-    /// MAC's HE initialization suffix.
-    pub(crate) fn phy_frequency_channel_oracle_wifi_mac_mut(
-        &mut self,
-    ) -> &mut wifi_mac::PhyFrequencyChannelOracleWifiMac<P::WifiMac> {
-        &mut self.peripherals.phy_frequency_channel_oracle.wifi_mac
-    }
-
     /// Sample the microsecond counter used by the SDM stability deadline.
     pub fn sample_sdm_deadline_counter(&self) -> u32 {
         self.mac_local_time.now()

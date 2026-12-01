@@ -62,7 +62,6 @@ fn the_i2c_number_prefix_is_one_rmw_and_the_address_words_are_written_whole() {
         3,
         "the RMW keeps the read mode"
     );
-    drop(registers);
     let difference = changed(&before, &after);
     // The prefix word and the three address words, each from all ones.
     assert_eq!(difference.len(), 4);

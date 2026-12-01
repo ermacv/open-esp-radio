@@ -286,11 +286,11 @@ impl<'registers> WifiMacHal<'registers> {
     }
 
     fn pac(&self) -> &WifiRadioRegisters {
-        &self.registers
+        self.registers
     }
 
     fn pac_mut(&mut self) -> &mut WifiRadioRegisters {
-        &mut self.registers
+        self.registers
     }
 
     /// Clock the MAC core with its runtime stop held, after a completed cold

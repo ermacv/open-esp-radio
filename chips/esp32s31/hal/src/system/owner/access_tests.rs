@@ -19,7 +19,7 @@ fn moving_the_radio_owner_preserves_its_runtime_state_through_handoff() {
         owner.station_wake_hal().set_station_tbtt_interval(100),
         Err(StaTbttScheduleError::NotScheduled),
     );
-    drop(owner.wifi_mac_hal());
+    let _mac = owner.wifi_mac_hal();
     let clocked = WifiClocked::from_running(owner, clocks);
     let (mut owner, _clocks) = clocked.into_running();
     assert_eq!(

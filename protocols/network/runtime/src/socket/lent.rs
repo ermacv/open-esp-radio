@@ -505,9 +505,9 @@ mod tests {
 
     /// What each receive gave: `true` for the copy.
     fn order<'n, B: 'n>(
-        mut receive: impl FnMut() -> Option<Received<'n, 'n, B, SIZE, Frame>>,
+        receive: impl FnMut() -> Option<Received<'n, 'n, B, SIZE, Frame>>,
     ) -> Vec<bool> {
-        core::iter::from_fn(|| receive())
+        core::iter::from_fn(receive)
             .map(|received| matches!(received, Received::Copied(_)))
             .collect()
     }

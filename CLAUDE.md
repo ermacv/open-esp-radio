@@ -464,7 +464,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   notes; nothing else is hashed or inventoried. `target/` holds only output
   that can be rebuilt.
 - **Checks on the host:** `cargo test -p <pkg>`, `cargo clippy -p <pkg>
-  --all-targets` and `cargo fmt --check` for what you changed, plus `cargo
+  --all-targets -- -D warnings` and `cargo fmt --check` for what you changed, plus `cargo
   test -p oer-tools-test-layers`. A pull request that changes a sans-IO
   crate also runs `cargo mutants --in-diff` over its own diff for that
   crate, and lists every missed mutant with its outcome: a test added, the

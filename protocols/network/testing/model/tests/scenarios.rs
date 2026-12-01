@@ -3,8 +3,7 @@
     allow(
         clippy::disallowed_methods,
         clippy::disallowed_macros,
-        clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::unreachable
     )
 )]
 //! The real sockets, service, core and policy on one shared medium.

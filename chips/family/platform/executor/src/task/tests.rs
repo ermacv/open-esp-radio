@@ -583,6 +583,10 @@ fn an_extending_set_numbers_its_tasks_after_its_base_and_polls_both() {
     ready(EXECUTOR).expect("a test executor").mark(0);
     assert!(!round::<Application>(current));
     assert_eq!(seen.load(Ordering::Relaxed), 11);
+    // The base's second task, not started yet, starts through the base.
+    Library::other(&spawner.base(), seen).expect("the second library task");
+    assert!(!round::<Application>(current));
+    assert_eq!(seen.load(Ordering::Relaxed), 12);
 }
 
 /// A thread-mode executor's signal side on the test thread, made of the same

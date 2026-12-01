@@ -40,7 +40,7 @@ impl<const N: usize> Ordinal<N> {
     /// The position in a table of `W` entries, each covering `N / W` of these.
     pub(crate) const fn coarse<const W: usize>(self) -> Ordinal<W> {
         const {
-            if W == 0 || N % W != 0 {
+            if W == 0 || !N.is_multiple_of(W) {
                 panic!("a coarse table divides this one evenly");
             }
             let () = Ordinal::<W>::SIZE;

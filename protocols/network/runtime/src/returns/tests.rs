@@ -70,8 +70,7 @@ fn moving_the_end_closes_nothing() {
     with_local_network(|right| {
         let (mut pool, returner, end) = sides(right);
         let block = marked(&mut pool, 1);
-        let moved = Some(end);
-        let end = moved.unwrap();
+        let end = core::convert::identity(end);
         returner.give(block).ok().unwrap();
         assert!(end.take_home(&mut pool));
         assert_eq!(pool.outstanding(), 0);

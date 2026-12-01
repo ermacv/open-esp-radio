@@ -53,6 +53,9 @@ fn decrypted() -> RxMeta {
     ))
 }
 
+/// A frame's MSDUs delivered and the EAPOL frames the station answered.
+type Admitted<'f> = (Vec<MsduDelivery<'f>>, Vec<&'f [u8]>);
+
 /// What `link` takes from `frame`, which `meta` describes, while it
 /// carries data or is held (`carriage`): the network's MSDUs and the EAPOL packets it handed the
 /// station, which answers `eapol`.
@@ -62,7 +65,7 @@ fn admitted<'f>(
     meta: &RxMeta,
     carriage: crate::link::Carriage,
     eapol: StaEapol,
-) -> Result<(Vec<MsduDelivery<'f>>, Vec<&'f [u8]>), StaRxError<core::convert::Infallible>> {
+) -> Result<Admitted<'f>, StaRxError<core::convert::Infallible>> {
     let header = DecodedHeader::decode(frame).ok_or(RxDropReason::Header)?;
     let mut data = Vec::new();
     let mut station = Vec::new();

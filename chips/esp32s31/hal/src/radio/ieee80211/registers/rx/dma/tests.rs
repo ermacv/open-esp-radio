@@ -103,7 +103,6 @@ fn the_next_descriptor_observation_keeps_the_complete_word_zero_predicate() {
     let owners = words.owners();
     let next = owners.rx_dma.mac_rx_next_descriptor();
     assert!(next.is_zero() && !next.has_unknown_upper_state());
-    drop(owners);
 
     let mut words = HostWords::filled(u32::MAX);
     let owners = words.owners();

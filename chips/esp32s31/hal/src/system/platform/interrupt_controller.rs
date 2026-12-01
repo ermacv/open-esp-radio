@@ -35,8 +35,6 @@
 //! claimed observer and its CLIC is reachable only from hart 1, so a fatal
 //! path of hart 1 gets no view.
 
-use core::marker::PhantomData;
-
 use oer_chips_esp32s31_pac::{
     clic::{self, Clic, ClicEnables, ClicObserver, ClicPending},
     instances,

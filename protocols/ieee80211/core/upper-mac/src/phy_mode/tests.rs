@@ -66,7 +66,7 @@ fn wpa2_rsn() -> SelectedRsn {
         },
         // SPP A-MSDU capable.
         oer_protocols_ieee80211_wire::security::rsn::RsnCapabilities::from_bytes(
-            (0x0400 as u16).to_le_bytes(),
+            0x0400_u16.to_le_bytes(),
         ),
         None,
     )

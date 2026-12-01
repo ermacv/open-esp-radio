@@ -181,5 +181,8 @@ impl oer_protocols_radio_port::PoolSet for ArbiterPool {
 #[derive(Debug)]
 #[must_use = "construct the arbiter exactly once with its initial gate"]
 pub struct ArbiterAuthority<'id, Path: PoolPath = Root<oer_protocols_radio_port::LocalId<'id>>> {
-    brand: core::marker::PhantomData<fn(&'id (), Path) -> (&'id (), Path)>,
+    brand: core::marker::PhantomData<AuthorityBrand<'id, Path>>,
 }
+
+/// The brand of an installation and its pool path, invariant in both.
+type AuthorityBrand<'id, Path> = fn(&'id (), Path) -> (&'id (), Path);

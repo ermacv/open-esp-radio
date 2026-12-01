@@ -355,7 +355,6 @@ fn tx_block_ack_results_are_read_by_vendor_queue() {
         .expect("an ordinary queue");
     assert!(!observation.block_ack_received);
 
-    drop(owners);
     assert_eq!(before.changes(&words), []);
 }
 
@@ -443,7 +442,7 @@ fn extra_softap_rx_block_ack_entry_snapshot<M: MacPlacement>(
             && control.bits_10_11_opaque().get() == 0
             && control.bits_16_29_opaque().get() == 0,
         peer: [h0, h1, h2, h3, t0, t1],
-        interface: MacInterface::from(peer_tail_and_policy.interface()),
+        interface: peer_tail_and_policy.interface(),
         window: byte(peer_tail_and_policy.window()),
         starting_sequence: halfword(starting_sequence),
         bitmap: block_ack_bitmap(bitmap_low, bitmap_high),

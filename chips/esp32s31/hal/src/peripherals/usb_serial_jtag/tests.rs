@@ -118,7 +118,6 @@ fn the_received_words_are_read_from_each_block_and_nothing_is_written() {
         received.phy_clock_reset.sys_usb_device_rst_en(),
         oer_chips_esp32s31_pac::dictionaries::Reset::Asserted
     );
-    drop(usb_pads);
     assert_eq!(pads[0x18 / 4], 1 << 14);
     assert_eq!(bus[0x144 / 4], 1);
     assert_eq!(phy[0x34 / 4], 1 << 31);
@@ -158,7 +157,6 @@ fn a_duplicate_console_is_a_typed_root_failure_and_retains_the_first_owner() {
     assert_eq!(error, super::Installed);
     let (mut endpoint, _, _) = parts(ownership.retire().unwrap());
     endpoint.push(0x42);
-    drop(endpoint);
     drop(ownership);
     assert_eq!(first[0], 0x42, "the original owner remains installed");
     assert_eq!(second[0], 0, "the refused owner is never used");

@@ -782,7 +782,7 @@ fn a_selection_encodes_one_suite_and_the_chosen_capabilities() {
             crate::security::ManagementProtection::Disabled,
         ),
         crate::security::rsn::RsnCapabilities::from_bytes(
-            (capabilities(crate::security::ManagementProtection::Disabled) as u16).to_le_bytes(),
+            capabilities(crate::security::ManagementProtection::Disabled).to_le_bytes(),
         ),
         None,
     );
@@ -805,7 +805,7 @@ fn a_selection_encodes_one_suite_and_the_chosen_capabilities() {
             crate::security::ManagementProtection::Required,
         ),
         crate::security::rsn::RsnCapabilities::from_bytes(
-            (capabilities(crate::security::ManagementProtection::Required) as u16).to_le_bytes(),
+            capabilities(crate::security::ManagementProtection::Required).to_le_bytes(),
         ),
         Some(h2e()),
     );
@@ -829,7 +829,7 @@ fn a_resumed_sae_selection_lists_its_pmkid_before_the_rsnxe_once() {
             crate::security::ManagementProtection::Required,
         ),
         crate::security::rsn::RsnCapabilities::from_bytes(
-            (capabilities(crate::security::ManagementProtection::Required) as u16).to_le_bytes(),
+            capabilities(crate::security::ManagementProtection::Required).to_le_bytes(),
         ),
         Some(h2e()),
     );
@@ -851,8 +851,7 @@ fn a_resumed_sae_selection_lists_its_pmkid_before_the_rsnxe_once() {
                 crate::security::ManagementProtection::Disabled
             ),
             crate::security::rsn::RsnCapabilities::from_bytes(
-                (capabilities(crate::security::ManagementProtection::Disabled) as u16)
-                    .to_le_bytes()
+                capabilities(crate::security::ManagementProtection::Disabled).to_le_bytes()
             ),
             None,
         )

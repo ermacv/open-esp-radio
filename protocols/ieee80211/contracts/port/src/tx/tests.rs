@@ -157,9 +157,9 @@ fn a_plan_past_its_first_stage_keeps_the_rest_in_order_and_ends() {
         transmissions: core::num::NonZeroU8::MIN,
         protection: Protection::None,
     };
-    let plan = RetryPlan::new(stage(1)).then(stage(2)).ok().expect("room");
-    let plan = plan.then(stage(3)).ok().expect("room");
-    let plan = plan.then(stage(4)).ok().expect("room");
+    let plan = RetryPlan::new(stage(1)).then(stage(2)).expect("room");
+    let plan = plan.then(stage(3)).expect("room");
+    let plan = plan.then(stage(4)).expect("room");
     let mut rates = [0; RETRY_STAGES];
     let mut rest = Some(plan);
     for rate in &mut rates {

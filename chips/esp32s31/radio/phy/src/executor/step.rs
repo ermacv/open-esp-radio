@@ -214,10 +214,10 @@ impl<'a> Job<'a> {
     }
 
     pub(crate) fn code_value(&self) -> Result<u8, Failure> {
-        if let Work::Code(Some(value)) = self.work {
-            if self.finished {
-                return Ok(value);
-            }
+        if let Work::Code(Some(value)) = self.work
+            && self.finished
+        {
+            return Ok(value);
         }
         Err(Failure::Binding)
     }
@@ -657,9 +657,8 @@ impl<
         } = self.project().route.project()
         {
             let terminal = job.finished;
-            match &mut job.work {
-                Work::Channel { gain, .. } => gain.observe(timing, terminal),
-                _ => {}
+            if let Work::Channel { gain, .. } = &mut job.work {
+                gain.observe(timing, terminal)
             }
         }
     }
@@ -723,18 +722,18 @@ impl<
         let batch_started = started.unwrap_or_else(|| clock.now());
         let result = loop {
             if *this.gate == Gate::Yield {
-                if let Some(trace) = this.trace.as_deref_mut() {
-                    if let RouteProj::Transport { wait_at, .. } = &route {
-                        trace.yield_resumed(
-                            clock.now().saturating_duration_since(**wait_at).as_micros(),
-                        );
-                    }
+                if let Some(trace) = this.trace.as_deref_mut()
+                    && let RouteProj::Transport { wait_at, .. } = &route
+                {
+                    trace.yield_resumed(
+                        clock.now().saturating_duration_since(**wait_at).as_micros(),
+                    );
                 }
-                if T::COUNTS {
-                    if let RouteProj::Transport { waited_from, .. } = &route {
-                        let taken = clock.now().saturating_duration_since(**waited_from);
-                        this.timer.waited(Waited::Yield, 0, taken.as_micros());
-                    }
+                if T::COUNTS
+                    && let RouteProj::Transport { waited_from, .. } = &route
+                {
+                    let taken = clock.now().saturating_duration_since(**waited_from);
+                    this.timer.waited(Waited::Yield, 0, taken.as_micros());
                 }
                 *this.gate = Gate::Idle;
             }
@@ -765,16 +764,13 @@ impl<
                     break Poll::Pending;
                 }
                 resumed = Some((at, clock.now()));
-                if T::COUNTS {
-                    if let RouteProj::Transport { waited_from, .. } = &route {
-                        let asked = at.saturating_duration_since(**waited_from);
-                        let taken = clock.now().saturating_duration_since(**waited_from);
-                        this.timer.waited(
-                            Waited::EngineRetry,
-                            asked.as_micros(),
-                            taken.as_micros(),
-                        );
-                    }
+                if T::COUNTS
+                    && let RouteProj::Transport { waited_from, .. } = &route
+                {
+                    let asked = at.saturating_duration_since(**waited_from);
+                    let taken = clock.now().saturating_duration_since(**waited_from);
+                    this.timer
+                        .waited(Waited::EngineRetry, asked.as_micros(), taken.as_micros());
                 }
                 *this.gate = Gate::Idle;
             }
@@ -804,11 +800,11 @@ impl<
                             Err(error) => step = Step::Failure(error),
                         }
                     }
-                    if stats.is_some() {
-                        if let Some(at) = job.ready_started.take() {
-                            let at = *ready_started.get_or_insert(at);
-                            ready_elapsed = Some(clock.now().saturating_duration_since(at));
-                        }
+                    if stats.is_some()
+                        && let Some(at) = job.ready_started.take()
+                    {
+                        let at = *ready_started.get_or_insert(at);
+                        ready_elapsed = Some(clock.now().saturating_duration_since(at));
                     }
                     if let (Some(trace), Some(sample)) = (this.trace.as_deref_mut(), sample) {
                         if let Some(first) = sample {
@@ -862,15 +858,15 @@ impl<
                     }
                     *this.gate = Gate::Yield;
                     context.waker().wake_by_ref();
-                    if this.trace.is_some() {
-                        if let RouteProj::Transport { wait_at, .. } = &mut route {
-                            **wait_at = clock.now();
-                        }
+                    if this.trace.is_some()
+                        && let RouteProj::Transport { wait_at, .. } = &mut route
+                    {
+                        **wait_at = clock.now();
                     }
-                    if T::COUNTS {
-                        if let RouteProj::Transport { waited_from, .. } = &mut route {
-                            **waited_from = clock.now();
-                        }
+                    if T::COUNTS
+                        && let RouteProj::Transport { waited_from, .. } = &mut route
+                    {
+                        **waited_from = clock.now();
                     }
                     break Poll::Pending;
                 }

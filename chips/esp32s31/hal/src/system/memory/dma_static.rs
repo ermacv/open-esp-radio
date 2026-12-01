@@ -132,6 +132,15 @@ impl<T: 'static> core::fmt::Debug for Placed<T> {
     }
 }
 
+/// A bound allocation: the storage, its complete DMA range, its projection
+/// and the binding computed from them.
+type Bound<T, R> = (
+    &'static mut T,
+    oer_portable_memory::StableDmaRange<'static>,
+    crate::system::memory::dma_address::PlacementProjection,
+    R,
+);
+
 impl<T: 'static> Placed<T> {
     /// Bind the allocation in space `S`: its complete DMA range and its
     /// projection, then `bind`'s binding computed from them. A refusal of
@@ -147,15 +156,7 @@ impl<T: 'static> Placed<T> {
             &oer_portable_memory::StableDmaRange<'static>,
             &crate::system::memory::dma_address::PlacementProjection,
         ) -> Result<R, E>,
-    ) -> Result<
-        (
-            &'static mut T,
-            oer_portable_memory::StableDmaRange<'static>,
-            crate::system::memory::dma_address::PlacementProjection,
-            R,
-        ),
-        (DmaBindRefusal<E>, Self),
-    > {
+    ) -> Result<Bound<T, R>, (DmaBindRefusal<E>, Self)> {
         let (storage, projection) =
             match crate::system::memory::dma_address::PlacementProjection::take::<S, _>(self) {
                 Ok(taken) => taken,

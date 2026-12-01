@@ -2,7 +2,6 @@
     test,
     expect(
         clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
         clippy::let_underscore_must_use,
         reason = "test code: a cast or a dropped result in a test loses no product's value"
     )

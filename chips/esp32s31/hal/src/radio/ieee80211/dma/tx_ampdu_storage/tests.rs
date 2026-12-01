@@ -813,7 +813,7 @@ fn a_failed_insertion_between_successes_preserves_backing_indices() {
     let drops = Rc::new(Cell::new(0));
     let mut owner = retained_owner();
     owner.begin().unwrap();
-    let mut tag = |owner: &mut RetainedAmpduDma<'static, TestBacking, 2, 0>, value: u8| {
+    let tag = |owner: &mut RetainedAmpduDma<'static, TestBacking, 2, 0>, value: u8| {
         push_at(
             owner,
             TestBacking::new(drops.clone()),
@@ -1114,7 +1114,6 @@ fn a_model_follows_a_published_chain_to_its_last_descriptor() {
     assert_eq!(seen, [(40, 0x11), (48, 0x22)]);
 
     // A chain of one ends at its first descriptor, whatever follows it.
-    drop(publication);
     let mut seen = 0;
     let mut publication = owner.publish_retained_chain(1).unwrap();
     assert_eq!(publication.read_chain(&mut |_| seen += 1), Ok(()));

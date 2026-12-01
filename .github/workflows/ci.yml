@@ -31,8 +31,8 @@ jobs:
             chips/esp32s31/vendor/artifacts.toml)
       - name: Clippy
         run: |
-          # One JSON run: its errors fail the step, its warnings are only
-          # counted per package.
+          # One JSON run: its errors fail the step, and so does a warning of a
+          # package outside tools/; every warning is counted per package.
           status=0
           cargo clippy --all-targets --locked --message-format=json \
             > "$RUNNER_TEMP/clippy.json" || status=$?
@@ -53,6 +53,16 @@ jobs:
             | (["package", "warnings"], .[], ["total", (map(.[1]) | add // 0)])
             | @tsv' "$RUNNER_TEMP/clippy.json" \
             | awk -F '\t' '{ printf "%-40s %s\n", $1, $2 }' || true
+          gated=$(jq -rs --arg tools "$PWD/tools/" '
+            [ .[]
+              | select(.reason == "compiler-message" and .message.level == "warning")
+              | select(.manifest_path | startswith($tools) | not)
+              | .message.rendered ]
+            | unique | length' "$RUNNER_TEMP/clippy.json")
+          if [ "$gated" -ne 0 ]; then
+            echo "Clippy warnings outside tools/: $gated"
+            status=1
+          fi
           exit "$status"
       - name: Tests
         # The default members: every package but the chip-only firmware ones.
@@ -63,7 +73,7 @@ jobs:
           # The workspace run unifies features: sta and the S31 driver are built
           # with test-support. This list records the other sets.
           cargo test --locked -p oer-chips-esp32s31-radio-phy --features radio-health
-          cargo clippy --locked -p oer-chips-esp32s31-radio-phy --features radio-health --all-targets
+          cargo clippy --locked -p oer-chips-esp32s31-radio-phy --features radio-health --all-targets -- -D warnings
           cargo test --locked -p oer-protocols-ieee80211-core-roles-sta
           cargo test --locked -p oer-portable-time --features serde
           cargo test --locked -p oer-portable-time --features schema

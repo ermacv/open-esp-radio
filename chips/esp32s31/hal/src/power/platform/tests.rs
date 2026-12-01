@@ -51,7 +51,6 @@ fn a_hold_opens_the_radio_s_gate_and_its_release_closes_it_keeping_every_other_b
             "{clock:?}: a free clock stays free"
         );
     }
-    drop(clocks);
     let lpcon = ModemLpconChipClocks::host(&mut lpcon).expect("memory holds the word");
     assert_eq!(lpcon.read_clk_conf().record_word(), 0xa5a5_a5a0);
 }

@@ -238,42 +238,13 @@ pub fn byte(case: Case, sender: [u8; 6], receiver: [u8; 6], counter: u32, offset
 /// sender seals them in software (`CcmpAssociation`, SPP not negotiated, as
 /// the access point of 2026-11-01); the receiver's MAC decrypts them under
 /// the same pairwise key installed through the HAL.
-/// Cell F's control: the frames of the aggregates of 2 subframes, then those
-/// of the aggregates of 8, numbered in one run.
-pub const CELL_F_PAIRS: u32 = 600;
-pub const CELL_F_OCTETS: u32 = 150;
-pub const CELL_F_FRAMES: u32 = 2 * CELL_F_PAIRS + 8 * CELL_F_OCTETS;
-/// Cell F's A-MSDU stage: each A-MSDU case's frames, half in aggregates of 2
-/// and half in aggregates of 8 (the long one in aggregates of 2 alone: eight
-/// would outlast an HT MCS0 PPDU).
-pub const CELL_F_AMSDU_FRAMES: u32 = 1_200;
-/// The frames cell F sends of `case`.
-pub const fn cell_f_frames(case: Case) -> u32 {
-    match case {
-        Case::Control => CELL_F_FRAMES,
-        Case::Amsdu1 | Case::Amsdu2 | Case::AmsduLong => CELL_F_AMSDU_FRAMES,
-        Case::Provenance700 | Case::Provenance1500 => 0,
-    }
-}
-/// Cell G's control: single MPDUs sealed by the sender's MAC, of each of
-/// these, before the aggregates.
-pub const CELL_G_SINGLES: u32 = 200;
-/// The frames cell G sends of `case`: its singles first (the control and
-/// the A-MSDU of two short subframes), then cell F's aggregates, numbered on.
-pub const fn cell_g_frames(case: Case) -> u32 {
-    match case {
-        Case::Control | Case::Amsdu2 => CELL_G_SINGLES + cell_f_frames(case),
-        _ => cell_f_frames(case),
-    }
-}
-/// Cell E's rounds: at least 1 000 frames of each QoS case.
-pub const CELL_ROUNDS: u32 = 1_100;
 pub const CCMP_HEADER: usize = 8;
 pub const CCMP_MIC: usize = 8;
 /// Frame Control's Protected Frame flag (IEEE 802.11-2020 9.2.4.1.9).
 pub const PROTECTED: u8 = 0x40;
 /// The cell's temporal key, shared by both probes; a probe's own constant,
-/// protecting nothing.
+/// protecting nothing. The chip build's sealing reads it.
+#[cfg(target_arch = "riscv32")]
 pub const TEMPORAL_KEY: [u8; 16] = *b"oer-probe-cell-e";
 
 impl Case {

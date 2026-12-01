@@ -832,6 +832,10 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
     /// idle: the data stops, and the plane with it. `Err` gives the plane
     /// back whole while a chain holds frames or is on the air; its caller
     /// asks [`DataPlane::givable`] first, so that a "not yet" moves nothing.
+    #[expect(
+        clippy::result_large_err,
+        reason = "the refusal gives the plane back by value: a move of state the rule \"State stays in its place\" counts as debt"
+    )]
     pub fn into_rights(self) -> Result<(LongPair<'id, SLOTS>, [Queue<'id>; 4]), Self> {
         let Self {
             linkage,
@@ -1228,7 +1232,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
         match on_side!(self, side, |right, _queues| {
             write_in(right, port, length, msdu.memory, front)
         }) {
-            Written::Written => {}
+            Written::Placed => {}
             // Its slots are full: the next settlement frees one.
             Written::Full(memory) => {
                 return Intake::Wait(
@@ -1789,7 +1793,7 @@ fn reopen<'id, P, M, const SLOTS: usize>(
 /// What a write into a chain did with the memory.
 enum Written<M> {
     /// The frame is in its place.
-    Written,
+    Placed,
     /// The chain has no free place: the memory comes back.
     Full(M),
     /// The front could not be made: the memory comes back, refused.
@@ -1819,7 +1823,7 @@ where
     match front() {
         Ok(front) => {
             frame.write(memory, front);
-            Written::Written
+            Written::Placed
         }
         Err(reason) => Written::Refused(memory, reason),
     }

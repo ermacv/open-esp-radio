@@ -130,7 +130,6 @@ fn each_failed_binding_retains_owners_and_stops_before_later_writes() {
         error.fault.diagnostic(),
         (BindFaultCode::StorageClaimed, [20, 0, 0, 0])
     );
-    drop(error);
     assert_eq!(storage_drops.load(Ordering::Relaxed), 0);
     assert!(observed.lock().unwrap().writes.is_empty());
 
@@ -143,7 +142,6 @@ fn each_failed_binding_retains_owners_and_stops_before_later_writes() {
         error.fault.diagnostic(),
         (BindFaultCode::StorageClaimed, [22, 0, 0, 0])
     );
-    drop(error);
     assert_eq!(task_drops.load(Ordering::Relaxed), 0);
     assert!(observed.lock().unwrap().writes.is_empty());
 }
