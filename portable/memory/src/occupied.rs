@@ -1,5 +1,5 @@
 //! A place in which a value stays, and the handle that says it is there.
-#![allow(
+#![expect(
     unsafe_code,
     reason = "the handle's borrow of its place is the proof that the place holds a value"
 )]

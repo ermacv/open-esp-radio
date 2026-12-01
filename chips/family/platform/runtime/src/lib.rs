@@ -9,7 +9,7 @@
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(
     not(target_arch = "riscv32"),
-    allow(
+    expect(
         dead_code,
         reason = "the host builds the chip-independent parts for their tests"
     )
@@ -23,7 +23,8 @@
         clippy::unreachable,
         clippy::arithmetic_side_effects,
         clippy::multiple_unsafe_ops_per_block,
-        clippy::panic_in_result_fn
+        clippy::panic_in_result_fn,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 #![expect(
@@ -61,10 +62,13 @@
 //! the chip HAL's fatal-path proof); the interrupt table's router writes the
 //! routes and the CLIC lines through the chip's controller.
 pub mod adoption;
-#[allow(unsafe_code, reason = "the critical-section implementation contract")]
+#[cfg_attr(
+    target_arch = "riscv32",
+    expect(unsafe_code, reason = "the critical-section implementation contract")
+)]
 mod critical;
 #[cfg(target_arch = "riscv32")]
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the default trap handlers export linker-visible symbols"
 )]
@@ -72,7 +76,7 @@ mod default_handlers;
 pub mod diagnostics;
 #[cfg(chip_vectors)]
 pub mod fatal;
-#[allow(
+#[expect(
     unsafe_code,
     reason = "terminal election is placed in boot-initialized SRAM"
 )]
@@ -80,7 +84,7 @@ pub mod retained_fault;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 pub use fatal::{fatal_halt, reset, reset_recording};
 #[cfg(target_arch = "riscv32")]
-#[allow(unsafe_code, reason = "the stage-two reset entry is assembly")]
+#[expect(unsafe_code, reason = "the stage-two reset entry is assembly")]
 mod entry;
 #[cfg(chip_vectors)]
 mod hart;
@@ -99,10 +103,6 @@ mod vectors {
 }
 #[cfg(target_arch = "riscv32")]
 pub mod layout;
-#[allow(
-    unsafe_code,
-    reason = "the panic record lives in a fixed SRAM section the next boot reads"
-)]
 pub mod panic;
 pub mod placement;
 pub mod secondary;
@@ -111,12 +111,15 @@ pub use secondary::launch;
 pub use secondary::{EarlyFault, LaunchFailure, LaunchWaits, Mailbox};
 #[cfg(chip_vectors)]
 pub use secondary::{Running, SecondaryHandoff};
-#[allow(
+#[expect(
     unsafe_code,
     reason = "per-hart interrupt stacks and the trap entries switching onto them"
 )]
 pub mod stacks;
-#[allow(unsafe_code, reason = "volatile reads of the installed vector table")]
+#[cfg_attr(
+    target_arch = "riscv32",
+    expect(unsafe_code, reason = "volatile reads of the installed vector table")
+)]
 pub mod trap;
 
 #[doc(hidden)]
@@ -483,7 +486,7 @@ macro_rules! secondary_entry {
 }
 
 /// The stack-protector ABI's read-only guard, in SRAM critical data.
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the runtime defines the stack-protector guard symbol"
 )]

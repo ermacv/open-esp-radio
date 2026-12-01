@@ -4,7 +4,7 @@
 //! against a simulated access point with a DHCP server and a peer behind it,
 //! all under virtual time ([`simulation`]).
 
-#![allow(
+#![expect(
     clippy::arithmetic_side_effects,
     clippy::disallowed_macros,
     clippy::disallowed_methods,

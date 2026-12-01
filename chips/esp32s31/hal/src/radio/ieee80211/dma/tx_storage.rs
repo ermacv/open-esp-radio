@@ -79,10 +79,6 @@ impl TxDmaStorage {
     ///
     /// The storage has no DMA address in space `S`: the placement comes
     /// back whole beside the cause, nothing bound.
-    #[allow(
-        clippy::result_large_err,
-        reason = "a refused pin returns its placement whole"
-    )]
     pub fn pin<S: DmaSpace, L>(
         placed: Placed<Self>,
     ) -> Result<PinnedTxDmaStorage<L>, (TxDmaStorageError, Placed<Self>)> {
@@ -141,7 +137,7 @@ impl TxDmaStart<'_> {
     }
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "start token is exposed only after the owner records hardware ownership"
 )]
@@ -469,7 +465,7 @@ impl<L> TxDmaPublication<'_, L> {
     }
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "publication token retains the initialized software-owned descriptor"
 )]

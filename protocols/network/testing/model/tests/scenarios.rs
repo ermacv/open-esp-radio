@@ -5,7 +5,8 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::use_debug,
-        clippy::print_stdout
+        clippy::print_stdout,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 //! The real sockets, service, core and policy on one shared medium.

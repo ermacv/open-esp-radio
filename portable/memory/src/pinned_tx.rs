@@ -86,7 +86,7 @@ impl<const FRAME_CAPACITY: usize, const HEADROOM: usize, const TRAILER: usize>
         self.length.load(Ordering::Acquire)
     }
 
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "TX slot exposes its contiguous storage to a typed lease"
     )]
@@ -112,7 +112,7 @@ impl<const FRAME_CAPACITY: usize, const HEADROOM: usize, const TRAILER: usize>
 
 // SAFETY: all access to the UnsafeCell is gated by the atomic state machine
 // and by non-Clone state-specific leases.
-#[allow(unsafe_code, reason = "TX slot state machine is its Sync boundary")]
+#[expect(unsafe_code, reason = "TX slot state machine is its Sync boundary")]
 unsafe impl<const FRAME_CAPACITY: usize, const HEADROOM: usize, const TRAILER: usize> Sync
     for PinnedTxSlot<FRAME_CAPACITY, HEADROOM, TRAILER>
 {
@@ -318,7 +318,7 @@ impl<const FRAME_CAPACITY: usize, const HEADROOM: usize, const TRAILER: usize>
         // owner, and `&mut self` makes this the only borrow of its bytes. No
         // radio lease can exist before `publish_ready`, which consumes the
         // lease. The frame bytes lie inside the slot's padding-free storage.
-        #[allow(unsafe_code, reason = "network lease uniquely initializes its TX slot")]
+        #[expect(unsafe_code, reason = "network lease uniquely initializes its TX slot")]
         unsafe {
             core::slice::from_raw_parts_mut(
                 self.slot.storage_mut_ptr().wrapping_add(HEADROOM),
@@ -446,7 +446,7 @@ impl<
 
     fn view_mut(&mut self, offset: usize, length: usize) -> &mut [u8] {
         // SAFETY: `&mut self` borrows the unique non-Clone SLOT_RADIO lease.
-        #[allow(unsafe_code, reason = "radio lease uniquely owns its pinned TX slot")]
+        #[expect(unsafe_code, reason = "radio lease uniquely owns its pinned TX slot")]
         unsafe {
             core::slice::from_raw_parts_mut(
                 self.slot.storage_mut_ptr().wrapping_add(offset),
@@ -482,7 +482,7 @@ impl<
     }
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "radio lease proves the stable DMA backing contract"
 )]
@@ -503,7 +503,7 @@ unsafe impl<
 {
     fn stable_dma_region(&mut self) -> StableDmaRegion<'_> {
         // SAFETY: the Radio lease exclusively retains this pinned allocation.
-        #[allow(unsafe_code, reason = "radio lease retains the pinned allocation")]
+        #[expect(unsafe_code, reason = "radio lease retains the pinned allocation")]
         unsafe {
             StableDmaRegion::new(self.storage_mut())
         }
@@ -578,7 +578,7 @@ impl<T, B> DerefMut for TaggedStableDmaBacking<T, B> {
     }
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "metadata wrapper retains the same audited stable DMA owner"
 )]
@@ -616,7 +616,7 @@ impl<B: IndexedStableDmaLease, R: DmaIndexReturn> Deref for ReturningStableDmaBa
     }
 }
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "wrapper retains the same audited stable DMA owner"
 )]

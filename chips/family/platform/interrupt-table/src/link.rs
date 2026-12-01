@@ -1,5 +1,5 @@
 //! Typed ownership of symbols used by foreign declarations and image tools.
-#![allow(
+#![expect(
     unsafe_code,
     reason = "slot owners attest symbol names, kinds and exact ABI types"
 )]

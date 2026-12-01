@@ -51,13 +51,13 @@ it:
   that the ban covers the code an image reaches; code built only for the
   chip, under `cfg_attr(target_arch = "riscv32", …)`); `SILENCED` counts
   each. Tests may panic: Clippy's in-tests options cover `unwrap`,
-  `expect`, `panic!` and indexing in a test, and a crate root with unit
-  tests carries the one line
-  `cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros, clippy::unreachable, clippy::arithmetic_side_effects))`;
+  `expect`, `panic!`, indexing and printing in a test, and a crate root with
+  unit tests carries the one line
+  `cfg_attr(test, allow(clippy::disallowed_methods, clippy::disallowed_macros, clippy::unreachable, clippy::arithmetic_side_effects, reason = "…"))`;
   an integration test file whose helpers need it, and a test-support
-  module, allow at their top. `disallowed_methods` is otherwise allowed
-  only at a banned method's own home, with its reason, and never
-  expected; `SILENCED` counts every such attribute.
+  module, allow at their top. `disallowed_methods` is otherwise expected
+  only at a banned method's own home, with its reason, and never at a crate
+  root; `SILENCED` counts every such attribute.
   The root `clippy.toml` is the catalogue: assertion macros, panicking core
   methods and `core::task::Waker::noop`.
   A sans-IO package (testing packages aside) has no local `clippy.toml`
@@ -89,7 +89,7 @@ Every `unsafe` block and `unsafe impl` below the boundary needs a
 `// SAFETY:` comment on the lines immediately before it, stating why its
 prerequisites hold. A forwarding call inside an `unsafe fn` names the
 `# Safety` contract it relies on. Put the comment below any
-`#[allow(unsafe_code, ...)]` attribute: Clippy 1.97 does not accept a comment
+`#[expect(unsafe_code, ...)]` attribute: Clippy 1.97 does not accept a comment
 above an attribute that spans several lines. Each block holds one unsafe
 operation (`multiple_unsafe_ops_per_block`), so each comment proves one
 operation's prerequisites. An unsafe trait states its contract in its

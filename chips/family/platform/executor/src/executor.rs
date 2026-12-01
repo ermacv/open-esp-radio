@@ -31,7 +31,7 @@ const UNASSIGNED_CORE: usize = usize::MAX;
 #[repr(transparent)]
 struct WorkPending([AtomicU8; SOFTWARE_INTERRUPT_COUNT]);
 
-#[allow(unsafe_code, reason = "zero wake flags are zero bytes")]
+#[expect(unsafe_code, reason = "zero wake flags are zero bytes")]
 // SAFETY: `portable_atomic::AtomicU8` has the in-memory representation of
 // `u8` (its documented guarantee). Zero means a clear wake flag.
 unsafe impl bytemuck::Zeroable for WorkPending {}
@@ -45,7 +45,7 @@ oer_portable_memory::zeroed_static! {
 /// The registered hart in geometry-derived low bits, plus the current task
 /// poll timestamp in the remaining bits. All low bits set mean unassigned.
 #[used]
-#[allow(
+#[expect(
     unsafe_code,
     reason = "board linker owns this exported executor core-state section"
 )]
@@ -55,7 +55,7 @@ static EXECUTOR_CORE: [AtomicUsize; SOFTWARE_INTERRUPT_COUNT] =
 
 /// Each executor's ready tasks, one bit each.
 #[used]
-#[allow(
+#[expect(
     unsafe_code,
     reason = "board linker owns this exported executor core-state section"
 )]
@@ -69,7 +69,7 @@ static READY: [Ready; SOFTWARE_INTERRUPT_COUNT] =
 /// hardware interrupt that preempts it runs at a higher level, which is no
 /// executor's context ([`crate::context`]).
 #[used]
-#[allow(
+#[expect(
     unsafe_code,
     reason = "board linker owns this exported executor core-state section"
 )]
@@ -282,7 +282,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
     /// # Errors
     /// A refused route returns its token and part in quarantine. A foreign
     /// hart's entry fails at compile time; duplicate startup records a fault.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "each is one capability the run consumes"
     )]
@@ -378,7 +378,7 @@ pub struct InterruptContext<const SWI: u8>(());
 /// `SWI`, whatever its binding.
 pub struct ThreadContext<const SWI: u8>(());
 
-#[allow(unsafe_code, reason = "the executor's signal context contract")]
+#[expect(unsafe_code, reason = "the executor's signal context contract")]
 // SAFETY: signal_context is true only during this executor's polling
 // handler on its claimed hart. running_context() excludes preempting
 // higher-level handlers and other harts; the handler cannot reenter itself.
@@ -399,7 +399,7 @@ fn thread_context<const SWI: u8>() -> bool {
             .is_some_and(|interrupt_mode| !interrupt_mode.load(Ordering::Acquire))
 }
 
-#[allow(unsafe_code, reason = "the executor's signal context contract")]
+#[expect(unsafe_code, reason = "the executor's signal context contract")]
 // SAFETY: thread_context is true only in this executor's run loop on
 // its claimed hart. running_context() excludes preempting handlers, other
 // executors and other harts. One owned software line starts this one

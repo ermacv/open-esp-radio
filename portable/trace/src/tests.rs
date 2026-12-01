@@ -157,7 +157,13 @@ struct Owner<O: crate::Observer = crate::Noop> {
 impl<O: crate::Observer> Owner<O> {
     /// Advances the owner; `evaluated` counts evaluations of the event, so
     /// it is read only inside the observation point.
-    #[cfg_attr(not(oer_trace), allow(unused_variables))]
+    #[cfg_attr(
+        not(oer_trace),
+        allow(
+            unused_variables,
+            reason = "the observation that reads it is compiled out"
+        )
+    )]
     fn step(&mut self, evaluated: &core::cell::Cell<u32>) -> u32 {
         self.steps = self.steps.wrapping_add(1);
         crate::observe!(self.observer, {
@@ -172,7 +178,13 @@ impl<O: crate::Observer> Owner<O> {
 struct Child<'a, O: crate::Observer>(&'a O);
 
 impl<O: crate::Observer> Child<'_, O> {
-    #[cfg_attr(not(oer_trace), allow(unused_variables))]
+    #[cfg_attr(
+        not(oer_trace),
+        allow(
+            unused_variables,
+            reason = "the observation that reads it is compiled out"
+        )
+    )]
     fn report(&self, evaluated: &core::cell::Cell<u32>) {
         crate::observe!(self.0, {
             evaluated.set(evaluated.get() + 1);

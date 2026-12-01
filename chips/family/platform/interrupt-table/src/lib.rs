@@ -71,7 +71,9 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 #![expect(clippy::arithmetic_side_effects, reason = "a level's task")]
@@ -1081,7 +1083,7 @@ pub mod __private {
 
     /// The slot of the table of `B`s an image exports.
     pub struct TableSlot<B: TableElement>(core::marker::PhantomData<fn() -> B>);
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "the interrupt table owns its existing table ABIs"
     )]
@@ -1094,7 +1096,7 @@ pub mod __private {
         const KIND: crate::SlotKind = crate::SlotKind::Static;
     }
     pub enum InterruptHandlerSlot<const H: u8, const L: u8> {}
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "the interrupt table owns its existing vector ABI"
     )]
@@ -1111,7 +1113,7 @@ pub mod __private {
         const KIND: crate::SlotKind = crate::SlotKind::Function;
     }
     pub enum ExemptionSlot<const H: u8, const L: u8, const N: usize> {}
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "the interrupt table owns its existing exemption ABI"
     )]

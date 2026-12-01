@@ -1,5 +1,5 @@
 //! A `&'static T` published once and read lock-free.
-#![allow(
+#![expect(
     unsafe_code,
     reason = "an atomic pointer is the lock-free form of a static reference"
 )]

@@ -48,13 +48,13 @@ pub struct HandlerCell<T> {
     _owns: PhantomData<*mut T>,
 }
 
-#[allow(unsafe_code, reason = "the cell lends its value to one call at a time")]
+#[expect(unsafe_code, reason = "the cell lends its value to one call at a time")]
 // SAFETY: the only access to the value is `with`, whose READY -> BUSY
 // exchange admits one call at a time on any core; the installing context
 // hands the value to whichever context calls `with`, which `T: Send` permits.
 unsafe impl<T: Send> Sync for HandlerCell<T> {}
 
-#[allow(unsafe_code, reason = "the cell carries a reference to its value")]
+#[expect(unsafe_code, reason = "the cell carries a reference to its value")]
 // SAFETY: moving the cell moves the access to a `&'static mut T` with it,
 // which `T: Send` permits.
 unsafe impl<T: Send> Send for HandlerCell<T> {}
@@ -98,7 +98,7 @@ impl<T> HandlerCell<T> {
     ///
     /// When `f` unwinds, the value stays lent: later calls get `None`.
     #[inline(always)]
-    #[allow(unsafe_code, reason = "the winning exchange lends the only reference")]
+    #[expect(unsafe_code, reason = "the winning exchange lends the only reference")]
     pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
         if self
             .state

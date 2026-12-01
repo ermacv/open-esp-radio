@@ -1,4 +1,10 @@
-#![cfg_attr(test, allow(clippy::else_if_without_else))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::else_if_without_else,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 #![allow(
     clippy::disallowed_macros,
     clippy::expect_used,

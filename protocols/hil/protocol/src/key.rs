@@ -91,8 +91,7 @@ macro_rules! messages {
         $($crate::__message!($(#[$meta])* $kind $name = $path $(=> $response)?);)*
 
         /// The keys of this module's messages, in declaration order.
-        #[allow(unused_doc_comments)]
-        pub const KEYS: &[$crate::Key] = &[$($(#[$meta])* <$name as $crate::Message>::KEY,)*];
+        pub const KEYS: &[$crate::Key] = &[$(<$name as $crate::Message>::KEY,)*];
     };
 }
 

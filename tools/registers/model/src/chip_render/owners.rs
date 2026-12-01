@@ -871,9 +871,10 @@ fn render_division(output: &mut String, division: &Division, owners: &[Owner<'_>
          #[inline]\npub fn {snake}_divide<P: oer_portable_mmio::Placement>(block: oer_portable_mmio::Block<P, {name}>) -> ({parts},) {{\n\
          let ({},) = block.divide::<({words},)>();\n\
          ({wrapped},)\n}}\n\n\
+         /// The parts over host memory: one owner per part.\n\
+         pub type {name}HostParts<'w> = ({},);\n\n\
          /// The parts over host memory, for tests of their accessors.\n\
-         #[allow(clippy::type_complexity, reason = \"one owner per part\")]\n\
-         pub fn {snake}_host(words: &mut [u32]) -> Result<({},), oer_portable_mmio::HostTooSmall> {{\n\
+         pub fn {snake}_host(words: &mut [u32]) -> Result<{name}HostParts<'_>, oer_portable_mmio::HostTooSmall> {{\n\
          oer_portable_mmio::Block::host(words).map({snake}_divide)\n}}\n",
         division.instance,
         members
@@ -890,7 +891,7 @@ fn render_division(output: &mut String, division: &Division, owners: &[Owner<'_>
         bindings.join(", "),
         members
             .iter()
-            .map(|owner| format!("{}<oer_portable_mmio::Host<'_>>", owner.name()))
+            .map(|owner| format!("{}<oer_portable_mmio::Host<'w>>", owner.name()))
             .collect::<Vec<_>>()
             .join(", "),
     );

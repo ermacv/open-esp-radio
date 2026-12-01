@@ -30,7 +30,7 @@
 //! poll as a direct call of one, and fail on an inlined boundary or an image
 //! whose executor polls without one. A task set whose executor the image
 //! never runs links no boundary and none of its tasks' code.
-#![allow(
+#![expect(
     unsafe_code,
     reason = "task slots hold their futures in static storage polled in place, and the \
               executor's one waker vtable"
@@ -855,7 +855,7 @@ macro_rules! tasks {
             )?
             const EXECUTOR: u8 = $executor;
             const COUNT: u8 = Self::FIRST_TASK $(+ { let _ = stringify!($name); 1 })*;
-            #[allow(unused_doc_comments, unused_variables)]
+            #[allow(unused_doc_comments, unused_variables, reason = "test code: what the in-tests options of clippy.toml do not cover")]
             fn poll(
                 index: u8,
                 token: &$crate::task::PollToken<Self>,

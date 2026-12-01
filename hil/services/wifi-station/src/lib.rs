@@ -21,7 +21,8 @@
         clippy::panic,
         clippy::arithmetic_side_effects,
         clippy::disallowed_macros,
-        clippy::disallowed_methods
+        clippy::disallowed_methods,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 //! The HIL Wi-Fi station service: the host has the image's station join a

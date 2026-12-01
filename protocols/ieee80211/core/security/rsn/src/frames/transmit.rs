@@ -244,7 +244,10 @@ impl<const N: usize> RsnTxFrame<N> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )]
     fn build(
         interface: RsnInterface,
         peer: Eui48,

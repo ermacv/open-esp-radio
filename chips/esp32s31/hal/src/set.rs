@@ -17,7 +17,6 @@ pub(crate) mod sealed {
 
 /// The members of one enum, in their order. Sealed: only [`members!`]
 /// implements it, so each member has its own place.
-#[allow(private_bounds, reason = "the seal is this crate's alone")]
 pub trait Member: sealed::Sealed + Copy + 'static {
     /// Every member, in its place's order.
     const ALL: &'static [Self];

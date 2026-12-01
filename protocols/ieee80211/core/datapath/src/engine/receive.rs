@@ -512,7 +512,7 @@ impl<'id> Receive<'id> {
 
     /// Deliver what the reorder released, in its order, behind what waits;
     /// a held link's is refused.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the round, the reorder, the network's room and end, the controller and the links"
     )]
@@ -552,7 +552,7 @@ impl<'id> Receive<'id> {
     /// A unit the reorder let go in order: EAPOL to the controller, read in
     /// place and back; data offered to the pressure rule with its need and
     /// link, and what it decides carried out.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the round, the unit, the network's room and end, the controller, the links, the clock and its place"
     )]

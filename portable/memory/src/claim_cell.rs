@@ -11,7 +11,7 @@
 //! another hart, or one it interrupted) is refused at once and never waits,
 //! so an interrupt handler or a fatal path may call it. A taken or sealed
 //! cell never lends again; a held one lends only to its key.
-#![allow(
+#![expect(
     unsafe_code,
     reason = "the cell lends or moves its value under one winning exchange"
 )]

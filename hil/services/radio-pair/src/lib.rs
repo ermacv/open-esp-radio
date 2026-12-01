@@ -6,7 +6,8 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 //! The HIL radio pair's services: two boards of one chip, a sender and a
@@ -236,7 +237,7 @@ pub struct SnapshotUp {
 
 /// The answer to a snapshot request.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "a message: the image builds its answer once and publishes it"
 )]
@@ -473,7 +474,7 @@ pub struct ReceiveCounters;
 /// holds them (cumulative, wrapping) and the ring's state, absent once a
 /// failed turn's stop took the ring down.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "a message: the image builds its answer once and publishes it"
 )]
@@ -631,7 +632,7 @@ pub struct Round {
 
 /// The answer to [`Round`]: per case, by the frame before it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "a message: the image builds its answer once and publishes it"
 )]
@@ -807,10 +808,6 @@ pub enum Record {
 
 /// The answer to [`Window`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-#[allow(
-    clippy::large_enum_variant,
-    reason = "a message: the image builds its answer once and publishes it"
-)]
 pub enum Windowed {
     Counted {
         counts: Counts,

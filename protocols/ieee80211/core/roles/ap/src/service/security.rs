@@ -667,7 +667,10 @@ fn announces_sae_h2e(rsnxe: &[u8]) -> bool {
 
 #[cfg(test)]
 mod invariant_tests {
-    #![allow(clippy::disallowed_macros)]
+    #![allow(
+        clippy::disallowed_macros,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )]
     use super::*;
     use oer_protocols_ieee80211_wire::security::rsn::RsnSyntaxError;
 

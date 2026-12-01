@@ -445,6 +445,11 @@ as_underscore = "deny"
 # Air formats: a byte order is named; no value is read or written in the
 # host's.
 host_endian_bytes = "deny"
+# Panic lints: a lint is silenced by an expectation that names its reason and
+# fails when the lint no longer fires; a crate root's inner test line is the
+# one `allow`, which this lint does not read.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 # Static call graph: no `core::fmt` call outside tests and host tools: no
 # `Debug` formatting, and no printing but a host program's own output.
 dbg_macro = "deny"

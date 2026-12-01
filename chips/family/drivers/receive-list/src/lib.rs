@@ -30,7 +30,8 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::arithmetic_side_effects,
-        clippy::cast_possible_truncation
+        clippy::cast_possible_truncation,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 

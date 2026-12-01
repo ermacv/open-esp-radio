@@ -38,7 +38,8 @@ mod tests {
         clippy::disallowed_macros,
         clippy::disallowed_methods,
         clippy::arithmetic_side_effects,
-        clippy::unreachable
+        clippy::unreachable,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )]
     use super::*;
 

@@ -122,7 +122,6 @@ pub(crate) mod phase {
     pub const CHANNEL: u32 = 8;
     pub const MAC_COLD: u32 = 10;
     pub const RING: u32 = 11;
-    #[allow(dead_code, reason = "the receive ring's probe's phase")]
     pub const RECEIVE: u32 = 12;
     pub const CEILING: u32 = 19;
 }
@@ -488,7 +487,7 @@ pub(crate) async fn bring_up<'a, 't>(
 /// The cold preparation (S5) with the walker's registers lent, then the
 /// channel (S6): the preparation's proof, which the core's opening takes.
 /// A failed preparation gives none, and RF's proof does not come back.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "each is one owner the preparation borrows"
 )]
@@ -549,10 +548,6 @@ fn open_epoch(power_irq: &mut MacPowerInterruptRegisters) {
 /// opened by the preparation's proof, the cold publication, the open
 /// receive and the epoch, the walker, the MAC's receive. The ring is sized
 /// for units of `LONGEST` bytes.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "each is one owner the start takes or borrows"
-)]
 pub(crate) fn begin<'p, B, const BYTES: usize, const N: usize, const LONGEST: usize>(
     access: &mut RadioAccess,
     power_irq: &mut MacPowerInterruptRegisters,
@@ -576,10 +571,6 @@ where
     (ring, enabled)
 }
 
-#[allow(
-    dead_code,
-    reason = "the sender stops its ring by its walker's edge; the receiver's keeper makes the edge"
-)]
 /// The stop in its order (T1 to T4): the MAC bank masked, the walker's
 /// edge, then [`stop_after_edge`].
 pub(crate) fn stop<'p, B, const BYTES: usize, const N: usize>(

@@ -213,7 +213,7 @@ enum TailStep {
     ReleaseSecondDelay,
 }
 
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "the heap-free registration owner retains exactly one complete calibration phase"
 )]
@@ -346,7 +346,7 @@ impl PhyRegisterTransition {
 
     /// The cache of a completed transition, when the registration made
     /// one. Every non-success path returns the transition unchanged.
-    #[allow(
+    #[expect(
         clippy::result_large_err,
         reason = "failure must return the unique allocation-free registration owner"
     )]

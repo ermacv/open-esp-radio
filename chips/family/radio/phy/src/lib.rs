@@ -23,7 +23,8 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
-        clippy::panic_in_result_fn
+        clippy::panic_in_result_fn,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 

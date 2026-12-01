@@ -9,7 +9,7 @@ use core::cell::UnsafeCell;
 #[derive(bytemuck::Zeroable)]
 pub struct VolatileCell<T>(UnsafeCell<T>);
 
-#[allow(unsafe_code, reason = "the volatile accesses of a cell's own value")]
+#[expect(unsafe_code, reason = "the volatile accesses of a cell's own value")]
 impl<T: Copy> VolatileCell<T> {
     /// A cell holding `value`.
     pub const fn new(value: T) -> Self {

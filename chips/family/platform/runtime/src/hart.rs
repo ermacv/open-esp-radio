@@ -28,7 +28,7 @@ impl<const H: u8> Hart<H> {
 
     /// The proof that the code runs on hart `H`, for the tasks the hart
     /// starts: the identity the hand-off minted is the proof.
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "the hand-off's identity of the hart is the promise `assume` asks"
     )]

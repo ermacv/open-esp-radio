@@ -5,7 +5,7 @@
 /// behind the borrow, such as a received frame whose bytes are checked for a
 /// foreign write.
 pub fn read_volatile<T: Copy>(value: &T) -> T {
-    #[allow(unsafe_code, reason = "a volatile load of a shared borrow")]
+    #[expect(unsafe_code, reason = "a volatile load of a shared borrow")]
     // SAFETY: `value` is a shared borrow, so the place is valid, aligned and
     // initialized for the read; a volatile read only reads it.
     unsafe {
@@ -16,7 +16,7 @@ pub fn read_volatile<T: Copy>(value: &T) -> T {
 /// Store `value` through an exclusive borrow with a volatile write.
 /// The compiler keeps the store even when no ordinary read observes it.
 pub fn write_volatile<T: Copy>(destination: &mut T, value: T) {
-    #[allow(unsafe_code, reason = "a volatile store through an exclusive borrow")]
+    #[expect(unsafe_code, reason = "a volatile store through an exclusive borrow")]
     // SAFETY: the exclusive borrow is valid and aligned for T, and Copy
     // has no destructor that replacing the previous value could skip.
     unsafe {

@@ -4,7 +4,11 @@
 #![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![cfg_attr(
     test,
-    allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::let_underscore_untyped,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 #![cfg_attr(
     test,
@@ -13,7 +17,8 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
-        clippy::use_debug
+        clippy::use_debug,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 
@@ -132,17 +137,13 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
-#[allow(
+#[expect(
     missing_docs,
     reason = "preserve the carried service vocabulary's documentation coverage"
 )]
 pub mod contract;
-#[allow(
-    missing_docs,
-    reason = "preserve the carried service vocabulary's documentation coverage"
-)]
 pub mod edca;
-#[allow(
+#[expect(
     missing_docs,
     reason = "preserve the carried service vocabulary's documentation coverage"
 )]

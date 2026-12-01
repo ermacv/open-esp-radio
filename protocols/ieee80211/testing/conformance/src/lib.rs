@@ -5,14 +5,13 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
-#![allow(
+#![expect(
     clippy::arithmetic_side_effects,
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     clippy::panic,
     clippy::expect_used,
     clippy::unwrap_used,
-    clippy::unreachable,
     clippy::indexing_slicing,
     reason = "the suite's checks are assertions over a test's port"
 )]

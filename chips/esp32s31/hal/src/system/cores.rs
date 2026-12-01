@@ -311,7 +311,7 @@ fn halt() -> core::convert::Infallible {
         #[cfg(target_arch = "riscv32")]
         oer_portable_riscv::wait_for_interrupt();
         #[cfg(not(target_arch = "riscv32"))]
-        #[allow(
+        #[expect(
             clippy::disallowed_methods,
             reason = "the host has no WFI; this fatal path is terminal"
         )]
@@ -482,7 +482,7 @@ pub fn software_reset(fatal: Fatal<'_>) -> AwaitWatchdog {
             #[cfg(target_arch = "riscv32")]
             oer_portable_riscv::wait_for_interrupt();
             #[cfg(not(target_arch = "riscv32"))]
-            #[allow(
+            #[expect(
                 clippy::disallowed_methods,
                 reason = "the host has no WFI; this reset path is terminal"
             )]

@@ -15,7 +15,8 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 #![cfg_attr(target_arch = "riscv32", no_main)]
@@ -37,7 +38,7 @@
 #[path = "../../esp32s31-case-c-sender/src/case_c.rs"]
 #[cfg_attr(
     not(test),
-    allow(dead_code, reason = "the sender's half is esp32s31-case-c-sender's")
+    expect(dead_code, reason = "the sender's half is esp32s31-case-c-sender's")
 )]
 mod case_c;
 #[cfg(target_arch = "riscv32")]
@@ -51,6 +52,10 @@ mod pair;
 #[cfg(target_arch = "riscv32")]
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/radio.rs"]
+#[expect(
+    dead_code,
+    reason = "the two probes share the radio module, each reading its own part: the sender's stop is not this probe's"
+)]
 mod radio;
 #[cfg(target_arch = "riscv32")]
 mod receive;

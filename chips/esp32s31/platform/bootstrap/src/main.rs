@@ -7,7 +7,13 @@
 
 //! S31 cold boot: one reset root, bounded boot sequences, then stage two.
 
-#[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "riscv32"),
+    expect(
+        dead_code,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 mod profile;
 
 #[cfg(target_arch = "riscv32")]

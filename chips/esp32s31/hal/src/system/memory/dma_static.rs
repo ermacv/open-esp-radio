@@ -46,7 +46,7 @@ impl<T: Zeroable> DmaStatic<T> {
     /// image linked with the runtime's linker script: only
     /// [`dma_static!`](crate::dma_static!) calls this.
     #[doc(hidden)]
-    #[allow(unsafe_code, reason = "the caller promises the placement")]
+    #[expect(unsafe_code, reason = "the caller promises the placement")]
     pub const unsafe fn placed() -> Self {
         Self(ZeroedStatic::new())
     }
@@ -66,7 +66,7 @@ type ClaimSpace = crate::radio::ieee80211::dma::space::ChipDma;
 #[cfg(not(target_arch = "riscv32"))]
 type ClaimSpace = crate::radio::ieee80211::dma::space::HostDma;
 
-#[allow(
+#[expect(
     unsafe_code,
     reason = "the placement constructor's claim: a DMA static gives its value once, with its address"
 )]
@@ -87,7 +87,7 @@ where
         use crate::radio::ieee80211::dma::space::DmaSpace as _;
         let value = self.take()?.into_inner();
         let address = ClaimSpace::address(&*value, core::ptr::from_ref(&*value))?;
-        #[allow(
+        #[expect(
             unsafe_code,
             reason = "the placed source of the claimed value's address"
         )]
@@ -148,7 +148,7 @@ impl<T: 'static> Placed<T> {
     /// allocation, which `bind` saw only through a borrow, and nothing was
     /// published to hardware. A refusal's cause is `Copy`, so it carries no
     /// range proof of the allocation out beside the placement.
-    #[allow(unsafe_code, reason = "the consumed Placed proves static DMA storage")]
+    #[expect(unsafe_code, reason = "the consumed Placed proves static DMA storage")]
     pub(crate) fn bind_dma<S: crate::radio::ieee80211::dma::space::DmaSpace, R, E: Copy>(
         self,
         bind: impl FnOnce(
@@ -335,7 +335,7 @@ impl<L> core::ops::Deref for PlacedTxLease<L> {
     }
 }
 
-#[allow(unsafe_code, reason = "the stability is the wrapped lease's")]
+#[expect(unsafe_code, reason = "the stability is the wrapped lease's")]
 // SAFETY: immutable region metadata does not change the wrapped lease's
 // stability. The backing cannot be replaced through the wrapper.
 unsafe impl<L: StableDmaBacking> StableDmaBacking for PlacedTxLease<L> {

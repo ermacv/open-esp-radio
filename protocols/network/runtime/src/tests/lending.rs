@@ -64,7 +64,10 @@ fn lending<'n, B: Brand + 'n>(
 }
 
 /// As [`lending`], the service counting into `diagnostics`.
-#[allow(clippy::type_complexity)]
+#[allow(
+    clippy::type_complexity,
+    reason = "test code: what the in-tests options of clippy.toml do not cover"
+)]
 fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
     right: NetworkClaim<B>,
     buffers: usize,

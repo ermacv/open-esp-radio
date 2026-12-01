@@ -184,7 +184,8 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 
@@ -209,7 +210,7 @@ pub fn take() -> Option<ownership::Partitions> {
     if TAKEN.swap(true, Ordering::AcqRel) {
         return None;
     }
-    #[allow(
+    #[expect(
         unsafe_code,
         clippy::disallowed_methods,
         reason = "the PAC root takes its one claim"

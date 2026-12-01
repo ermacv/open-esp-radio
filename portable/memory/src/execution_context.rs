@@ -14,7 +14,7 @@ use core::marker::PhantomData;
 /// memory exclusion. Checks must remain valid until control leaves the caller.
 /// `Entered` rechecks it before `ContextCell` touches its non-atomic borrow
 /// flag.
-#[allow(unsafe_code, reason = "execution owners establish memory exclusion")]
+#[expect(unsafe_code, reason = "execution owners establish memory exclusion")]
 pub unsafe trait ExecutionContext: 'static {
     type Sharing: 'static;
     fn running() -> bool;
@@ -32,7 +32,7 @@ impl<X: ExecutionContext> Entered<X> {
     }
 }
 
-#[allow(unsafe_code, reason = "checked execution entry proves cell access")]
+#[expect(unsafe_code, reason = "checked execution entry proves cell access")]
 // SAFETY: construction and each cell access check X::running. X's contract
 // excludes concurrency for shareable cells; local cells cannot leave their
 // constructing thread. The raw-pointer marker keeps the proof !Send/!Sync.
@@ -45,7 +45,7 @@ unsafe impl<X: ExecutionContext> ContextProof for Entered<X> {
 
 /// An execution context that cannot be entered.
 pub enum Never {}
-#[allow(unsafe_code, reason = "an unavailable context admits no cell access")]
+#[expect(unsafe_code, reason = "an unavailable context admits no cell access")]
 // SAFETY: running is always false, so neither entry nor access is admitted.
 unsafe impl ExecutionContext for Never {
     type Sharing = ();
@@ -60,7 +60,7 @@ unsafe impl ExecutionContext for Never {
 #[cfg(any(test, feature = "host-context"))]
 pub enum HostContext {}
 #[cfg(any(test, feature = "host-context"))]
-#[allow(
+#[expect(
     unsafe_code,
     reason = "non-shareable cells stay on their creating thread"
 )]

@@ -473,7 +473,7 @@ impl RadioHardware {
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn for_host_test() -> Self {
-        #[allow(
+        #[expect(
             unsafe_code,
             clippy::disallowed_methods,
             reason = "a host-test root claims the typed blocks of its fictitious chip"

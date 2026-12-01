@@ -1,4 +1,7 @@
-#![allow(clippy::disallowed_methods)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test code: what the in-tests options of clippy.toml do not cover"
+)]
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::disallowed_macros,

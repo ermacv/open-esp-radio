@@ -64,7 +64,7 @@ impl<const H: u8> OnHart<H> {
     /// The caller runs on hart `H` by construction. The proof's type keeps
     /// it there: neither `Send` nor `Sync`, it reaches no code of another
     /// hart.
-    #[allow(
+    #[expect(
         unsafe_code,
         reason = "the promise of code that runs on its hart by construction"
     )]

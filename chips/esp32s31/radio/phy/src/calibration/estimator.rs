@@ -253,7 +253,10 @@ impl PhyDcIqTargetTransaction {
     /// timeout still executes measurement-disable, settle and start-disable
     /// before returning its typed failure completion.
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )]
     #[inline(always)]
     pub(crate) fn execute_with<C, E>(
         self,
@@ -657,7 +660,10 @@ impl PhyDcIqMmioBinding {
 
     /// Start and observe the first edge without yielding inside the enable sequence.
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )]
     pub(crate) fn capture_with<C, E>(
         self,
         context: &mut C,
@@ -682,7 +688,6 @@ impl PhyDcIqMmioBinding {
     }
 
     #[cfg(any(target_arch = "riscv32", test))]
-    #[allow(clippy::too_many_arguments)]
     fn capture_request<C, E>(
         request: PhyDcIqEstimateRequest,
         context: &mut C,

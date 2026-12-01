@@ -219,7 +219,7 @@ impl<H> Pressure<H> {
     /// later unit could be lent where the waiting one cannot be copied),
     /// else it is delivered; a newcomer at the last free place keeps no
     /// place.
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the unit, its need, link and place, the port's places, the clock and the room"
     )]

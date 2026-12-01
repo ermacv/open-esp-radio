@@ -499,7 +499,7 @@ mod chip {
         /// The interrupt: the image's table entry calls it with its part.
         #[cfg_attr(
             not(oer_trace),
-            allow(unused_variables, reason = "only a trace build reports samples")
+            expect(unused_variables, reason = "only a trace build reports samples")
         )]
         pub fn interrupt(&self, part: &mut T::Interrupt) {
             // SOURCE: RISC-V CLIC specification 3f8ee744, "mcause" (`mpil`

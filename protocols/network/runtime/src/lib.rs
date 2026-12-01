@@ -19,7 +19,9 @@
         clippy::unreachable,
         clippy::arithmetic_side_effects,
         clippy::mem_forget,
-        clippy::panic_in_result_fn
+        clippy::panic_in_result_fn,
+        clippy::allow_attributes,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 

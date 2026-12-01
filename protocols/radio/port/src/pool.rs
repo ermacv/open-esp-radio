@@ -101,7 +101,7 @@ pub use path::{Child, PoolPath, Root};
 
 /// The index of a token of a pool of at most 256, which `Mint` asserts at
 /// compile time.
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     reason = "a pool holds at most 256 tokens"
 )]

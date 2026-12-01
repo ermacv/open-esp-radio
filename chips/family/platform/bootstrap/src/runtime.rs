@@ -208,7 +208,7 @@ pub fn stage<'a>(
 /// ends; the header's own entry must equal it or the bootstrap halts with an
 /// error instead of jumping.
 #[cfg(target_arch = "riscv32")]
-#[allow(unsafe_code, reason = "publishes and enters the stage-two image")]
+#[expect(unsafe_code, reason = "publishes and enters the stage-two image")]
 pub fn hand_off<C: EarlyText, const ENTRY: usize>(
     staged: Staged<'_>,
     published: oer_chips_family_boot::cache::PublishedCode,

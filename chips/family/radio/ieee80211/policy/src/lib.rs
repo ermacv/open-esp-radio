@@ -11,7 +11,11 @@
 #![deny(clippy::let_underscore_must_use, clippy::let_underscore_untyped)]
 #![cfg_attr(
     test,
-    allow(clippy::let_underscore_must_use, clippy::let_underscore_untyped)
+    allow(
+        clippy::let_underscore_must_use,
+        clippy::let_underscore_untyped,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
 #![cfg_attr(
     test,
@@ -21,7 +25,8 @@
         clippy::unreachable,
         clippy::arithmetic_side_effects,
         clippy::float_arithmetic,
-        clippy::cast_precision_loss
+        clippy::cast_precision_loss,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
 

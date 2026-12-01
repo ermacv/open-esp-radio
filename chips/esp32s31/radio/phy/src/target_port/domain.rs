@@ -99,9 +99,12 @@ where
 
 /// Run the registration over `state`, which its owner's place holds.
 #[must_use = "PHY registration must be driven to a terminal result"]
-#[allow(
-    private_bounds,
-    reason = "the sealed physical routes use the private shared engine"
+#[cfg_attr(
+    not(target_arch = "riscv32"),
+    expect(
+        private_bounds,
+        reason = "the sealed physical routes use the private shared engine"
+    )
 )]
 pub(super) async fn register_state<P, R, D, O>(
     timer: &(

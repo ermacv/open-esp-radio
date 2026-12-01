@@ -24,7 +24,7 @@ impl<W: DmaWindow> DmaWindowAddress<W> {
     /// `address` lies inside `W::RANGE`, in a static placed there or a
     /// buffer lent to the hardware, which stays reserved for as long as the
     /// hardware may read the address.
-    #[allow(unsafe_code, reason = "the caller promises a placed address")]
+    #[expect(unsafe_code, reason = "the caller promises a placed address")]
     pub const unsafe fn new_unchecked(address: u32) -> Self {
         Self {
             address,
@@ -89,7 +89,7 @@ impl<L: DmaLayout> DmaRef<L> {
     ///
     /// An `L`, aligned as `L` requires, lies at `address` for as long as the
     /// hardware may follow the reference.
-    #[allow(unsafe_code, reason = "the caller promises a placed layout")]
+    #[expect(unsafe_code, reason = "the caller promises a placed layout")]
     pub const unsafe fn new_unchecked(address: DmaWindowAddress<L::Window>) -> Self {
         Self {
             address,

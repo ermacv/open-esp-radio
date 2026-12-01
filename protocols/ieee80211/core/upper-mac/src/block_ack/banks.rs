@@ -690,7 +690,7 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
     /// association first ends every agreement of the previous one, its
     /// retained frames to `released`.
     #[inline(never)]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the validated action's fields, the caller's event sink and where released frames go"
     )]
@@ -984,7 +984,7 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
     /// a frame that would be retained has a place. The metadata is read for
     /// the length of the call.
     #[inline(never)]
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the frame's owner, view and metadata, the caller's room and event sink"
     )]
@@ -1059,7 +1059,7 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
         ))
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "the frame's owner, view and metadata, the caller's room and event sink"
     )]

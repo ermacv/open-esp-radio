@@ -242,11 +242,7 @@ impl<const WIDTH: u32> From<Bits<WIDTH>> for u32 {
 }
 
 /// The chip's interrupt-matrix sources.
-#[allow(
-    non_camel_case_types,
-    clippy::upper_case_acronyms,
-    reason = "the vendor's source names"
-)]
+#[expect(non_camel_case_types, reason = "the vendor's source names")]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[repr(u16)]
 pub enum Interrupt {
@@ -836,11 +832,9 @@ pub mod instances {
         pub const SIZE: usize = 0x1000;
 
         /// The interrupt source of the output `PRIMARY`.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const MODEM_BT_MAC: super::super::Interrupt = super::super::Interrupt::MODEM_BT_MAC;
 
         /// The interrupt source of the output `NRT`.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const MODEM_BT_MAC_INT1: super::super::Interrupt =
             super::super::Interrupt::MODEM_BT_MAC_INT1;
     }
@@ -855,11 +849,9 @@ pub mod instances {
         pub const SIZE: usize = 0xc3c;
 
         /// The interrupt source of the output `PRIMARY`.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const MODEM_BT_BB: super::super::Interrupt = super::super::Interrupt::MODEM_BT_BB;
 
         /// The interrupt source of the output `NMI`.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const MODEM_BT_BB_NMI: super::super::Interrupt =
             super::super::Interrupt::MODEM_BT_BB_NMI;
     }
@@ -874,7 +866,6 @@ pub mod instances {
         pub const SIZE: usize = 0x184;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const MODEM_ZB_MAC: super::super::Interrupt = super::super::Interrupt::MODEM_ZB_MAC;
     }
 
@@ -888,11 +879,9 @@ pub mod instances {
         pub const SIZE: usize = 0x2000;
 
         /// The interrupt source of the output `PRIMARY`.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const MODEM_WIFI_MAC: super::super::Interrupt = super::super::Interrupt::MODEM_WIFI_MAC;
 
         /// The interrupt source of the output `NMI`.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const MODEM_WIFI_MAC_NMI: super::super::Interrupt =
             super::super::Interrupt::MODEM_WIFI_MAC_NMI;
     }
@@ -907,7 +896,6 @@ pub mod instances {
         pub const SIZE: usize = 0xd50;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const MODEM_WIFI_BB: super::super::Interrupt = super::super::Interrupt::MODEM_WIFI_BB;
     }
 
@@ -991,11 +979,9 @@ pub mod instances {
         pub const SIZE: usize = 0x8d4;
 
         /// The interrupt source of the output `WIFI_PWR`.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const MODEM_WIFI_PWR: super::super::Interrupt = super::super::Interrupt::MODEM_WIFI_PWR;
 
         /// The interrupt source of the output `LP_TIMER`.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const MODEM_LP_TIMER: super::super::Interrupt = super::super::Interrupt::MODEM_LP_TIMER;
     }
 
@@ -1019,7 +1005,6 @@ pub mod instances {
         pub const SIZE: usize = 0xdc;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const MODEM_COEX: super::super::Interrupt = super::super::Interrupt::MODEM_COEX;
     }
 
@@ -1033,7 +1018,6 @@ pub mod instances {
         pub const SIZE: usize = 0x40;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const MODEM_I2C_MST: super::super::Interrupt = super::super::Interrupt::MODEM_I2C_MST;
     }
 
@@ -1057,7 +1041,6 @@ pub mod instances {
         pub const SIZE: usize = 0xa0;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const UART0: super::super::Interrupt = super::super::Interrupt::UART0;
     }
 
@@ -1071,7 +1054,6 @@ pub mod instances {
         pub const SIZE: usize = 0x84;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const USB_SERIAL_JTAG: super::super::Interrupt =
             super::super::Interrupt::USB_SERIAL_JTAG;
     }
@@ -1096,17 +1078,14 @@ pub mod instances {
         pub const SIZE: usize = 0x100;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const SYSTIMER_TARGET0: super::super::Interrupt =
             super::super::Interrupt::SYSTIMER_TARGET0;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const SYSTIMER_TARGET1: super::super::Interrupt =
             super::super::Interrupt::SYSTIMER_TARGET1;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const SYSTIMER_TARGET2: super::super::Interrupt =
             super::super::Interrupt::SYSTIMER_TARGET2;
     }
@@ -1161,15 +1140,12 @@ pub mod instances {
         pub const SIZE: usize = 0x100;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const TIMERGRP0_T0: super::super::Interrupt = super::super::Interrupt::TIMERGRP0_T0;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const TIMERGRP0_T1: super::super::Interrupt = super::super::Interrupt::TIMERGRP0_T1;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const TIMERGRP0_WDT: super::super::Interrupt = super::super::Interrupt::TIMERGRP0_WDT;
     }
 
@@ -1183,15 +1159,12 @@ pub mod instances {
         pub const SIZE: usize = 0x100;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const TIMERGRP1_T0: super::super::Interrupt = super::super::Interrupt::TIMERGRP1_T0;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const TIMERGRP1_T1: super::super::Interrupt = super::super::Interrupt::TIMERGRP1_T1;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const TIMERGRP1_WDT: super::super::Interrupt = super::super::Interrupt::TIMERGRP1_WDT;
     }
 
@@ -1235,27 +1208,22 @@ pub mod instances {
         pub const SIZE: usize = 0x33c;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const CPU_INTR_FROM_CPU_0: super::super::Interrupt =
             super::super::Interrupt::CPU_INTR_FROM_CPU_0;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const CPU_INTR_FROM_CPU_1: super::super::Interrupt =
             super::super::Interrupt::CPU_INTR_FROM_CPU_1;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const CPU_INTR_FROM_CPU_2: super::super::Interrupt =
             super::super::Interrupt::CPU_INTR_FROM_CPU_2;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const CPU_INTR_FROM_CPU_3: super::super::Interrupt =
             super::super::Interrupt::CPU_INTR_FROM_CPU_3;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const HP_SYSREG: super::super::Interrupt = super::super::Interrupt::HP_SYSREG;
     }
 
@@ -1319,7 +1287,6 @@ pub mod instances {
         pub const SIZE: usize = 0x400;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const LP_ANAPERI: super::super::Interrupt = super::super::Interrupt::LP_ANAPERI;
     }
 
@@ -1333,11 +1300,9 @@ pub mod instances {
         pub const SIZE: usize = 0x400;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const PMU_REG_0: super::super::Interrupt = super::super::Interrupt::PMU_REG_0;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const PMU_REG_1: super::super::Interrupt = super::super::Interrupt::PMU_REG_1;
     }
 
@@ -1381,7 +1346,6 @@ pub mod instances {
         pub const SIZE: usize = 0x400;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const LP_WDT: super::super::Interrupt = super::super::Interrupt::LP_WDT;
     }
 
@@ -1395,7 +1359,6 @@ pub mod instances {
         pub const SIZE: usize = 0x100;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const LP_TRNG: super::super::Interrupt = super::super::Interrupt::LP_TRNG;
     }
 
@@ -1409,7 +1372,6 @@ pub mod instances {
         pub const SIZE: usize = 0x38;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const LP_TSENS: super::super::Interrupt = super::super::Interrupt::LP_TSENS;
     }
 
@@ -1433,7 +1395,6 @@ pub mod instances {
         pub const SIZE: usize = 0x400;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const CACHE: super::super::Interrupt = super::super::Interrupt::CACHE;
     }
 
@@ -1457,7 +1418,6 @@ pub mod instances {
         pub const SIZE: usize = 0xd8;
 
         /// The interrupt source of the instance.
-        #[allow(non_upper_case_globals, reason = "the vendor's source name")]
         pub const AES: super::super::Interrupt = super::super::Interrupt::AES;
     }
 }
@@ -1470,10 +1430,6 @@ pub mod dictionaries {
     /// SOURCE: S31_MODEM_SYSCON_STRUCT, S31_ESP_PACS_SVD, IDF_S31_TSENS_POWER_LIFECYCLE.
     /// The declared values of the `RESET` dictionary.
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-    #[allow(
-        clippy::enum_variant_names,
-        reason = "the variants are the model's value names"
-    )]
     pub enum Reset {
         /// The block's reset is released.
         Released = 0x0,
@@ -1733,10 +1689,6 @@ pub mod aes {
 
         /// The declared values of the `MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Mode {
             Encrypt128 = 0x0,
             Encrypt256 = 0x2,
@@ -1940,10 +1892,6 @@ pub mod aes {
 
         /// The declared values of the `STATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum State {
             Idle = 0x0,
             Work = 0x1,
@@ -2241,10 +2189,6 @@ pub mod aes {
 
         /// The declared values of the `BLOCK_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BlockMode {
             Ecb = 0x0,
             Cbc = 0x1,
@@ -4195,10 +4139,6 @@ pub mod axi_dma {
 
         /// The declared values of the `PERI_IN_SEL_CH0` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum PeriInSelCh0 {
             Aes = 0x4,
             None = 0x3f,
@@ -5226,10 +5166,6 @@ pub mod axi_dma {
 
         /// The declared values of the `PERI_OUT_SEL_CH0` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum PeriOutSelCh0 {
             Aes = 0x4,
             None = 0x3f,
@@ -24996,10 +24932,6 @@ pub mod bt_mac {
 
         /// The declared values of the `COMMAND` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Command {
             /// Request scheduler execution after a hardware-list head publication.
             Run = 0x1,
@@ -25062,10 +24994,6 @@ pub mod bt_mac {
 
         /// The declared values of the `VALUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Value {
             Request = 0x1,
         }
@@ -25135,10 +25063,6 @@ pub mod bt_mac {
 
         /// The declared values of the `COMMAND` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Command {
             Command1 = 0x1,
         }
@@ -25208,10 +25132,6 @@ pub mod bt_mac {
 
         /// The declared values of the `COMMAND` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Command {
             Command1 = 0x1,
         }
@@ -25281,10 +25201,6 @@ pub mod bt_mac {
 
         /// The declared values of the `COMMAND` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Command {
             Command1 = 0x1,
         }
@@ -29339,10 +29255,6 @@ pub mod bt_mac {
 
         /// The declared values of the `SELECTION` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Selection {
             /// Lane zero selects the scheduler status signal; lanes one to three select signal zero.
             SchedulerStatus = 0x38,
@@ -29411,10 +29323,6 @@ pub mod bt_mac {
 
         /// The declared values of the `PROGRESS_STATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ProgressState {
             UnsettledLow = 0x1,
             ProgressState2 = 0x2,
@@ -29462,10 +29370,6 @@ pub mod bt_mac {
 
         /// The declared values of the `STAGE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Stage {
             Stage1 = 0x1,
         }
@@ -29516,10 +29420,6 @@ pub mod bt_mac {
 
         /// The declared values of the `VALUE_0_HIGH_4` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Value0High4 {
             UnsettledHigh = 0x1,
         }
@@ -57416,17 +57316,16 @@ pub mod cache {
         (CacheBusObserver(cache_bus_observer), CacheBoot(cache_boot))
     }
 
+    /// The parts over host memory: one owner per part.
+    pub type CacheDivisionHostParts<'w> = (
+        CacheBusObserver<oer_portable_mmio::Host<'w>>,
+        CacheBoot<oer_portable_mmio::Host<'w>>,
+    );
+
     /// The parts over host memory, for tests of their accessors.
-    #[allow(clippy::type_complexity, reason = "one owner per part")]
     pub fn cache_host(
         words: &mut [u32],
-    ) -> Result<
-        (
-            CacheBusObserver<oer_portable_mmio::Host<'_>>,
-            CacheBoot<oer_portable_mmio::Host<'_>>,
-        ),
-        oer_portable_mmio::HostTooSmall,
-    > {
+    ) -> Result<CacheDivisionHostParts<'_>, oer_portable_mmio::HostTooSmall> {
         oer_portable_mmio::Block::host(words).map(cache_divide)
     }
 }
@@ -57786,10 +57685,6 @@ pub mod clic {
 
         /// The declared values of the `TRIG` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Trig {
             PositiveLevel = 0x0,
             PositiveEdge = 0x1,
@@ -58402,17 +58297,16 @@ pub mod clic {
         (Clic(clic), ClicObserver(clic_observer))
     }
 
+    /// The parts over host memory: one owner per part.
+    pub type ClicDivisionHostParts<'w> = (
+        Clic<oer_portable_mmio::Host<'w>>,
+        ClicObserver<oer_portable_mmio::Host<'w>>,
+    );
+
     /// The parts over host memory, for tests of their accessors.
-    #[allow(clippy::type_complexity, reason = "one owner per part")]
     pub fn clic_host(
         words: &mut [u32],
-    ) -> Result<
-        (
-            Clic<oer_portable_mmio::Host<'_>>,
-            ClicObserver<oer_portable_mmio::Host<'_>>,
-        ),
-        oer_portable_mmio::HostTooSmall,
-    > {
+    ) -> Result<ClicDivisionHostParts<'_>, oer_portable_mmio::HostTooSmall> {
         oer_portable_mmio::Block::host(words).map(clic_divide)
     }
 }
@@ -58590,10 +58484,6 @@ pub mod coex {
         /// SOURCE: BLOB_LIBCOEX_EXTERNAL.
         /// The declared values of the `EXTERNAL_COEX_ENABLE` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ExternalCoexEnable {
             /// hal_disable_extern_coex: external coexistence is disabled.
             Disabled = 0x0,
@@ -58659,10 +58549,6 @@ pub mod coex {
 
         /// The declared values of the `PARAMETER_1` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Parameter1 {
             PhyGrantProtect = 0x0,
         }
@@ -59081,10 +58967,6 @@ pub mod coex {
 
         /// The declared values of the `WORK_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum WorkMode {
             Leader = 0x0,
             Follower = 0x2,
@@ -59345,10 +59227,6 @@ pub mod coex {
 
         /// The declared values of the `VALIDATE_HIGH` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ValidateHigh {
             /// hal_set_extern_coex_validity(false): the external grant is valid low.
             ValidLow = 0x0,
@@ -71032,10 +70910,6 @@ pub mod fe {
 
         /// The declared values of the `BITS_0_15_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bits0_15Opaque {
             /// The only low-halfword image proved by coex_pti_v2.
             ReviewedImage = 0x10,
@@ -71073,10 +70947,6 @@ pub mod fe {
 
         /// The declared values of the `BITS_16_31_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bits16_31Opaque {
             /// The only high-halfword image proved by coex_pti_v2.
             ReviewedImage = 0x640,
@@ -71249,10 +71119,6 @@ pub mod fe {
 
         /// The declared values of the `HARDWARE_FREQUENCY_DISABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum HardwareFrequencyDisable {
             /// Permit hardware-owned frequency updates.
             Hardware = 0x0,
@@ -71587,10 +71453,6 @@ pub mod fe {
 
         /// The declared values of the `BASEBAND_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BasebandMode {
             Idle = 0x0,
             Calibration = 0x2,
@@ -72170,10 +72032,6 @@ pub mod fe {
 
         /// The declared values of the `FORCE_DIGITAL_GAIN_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ForceDigitalGainEnable {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -72219,10 +72077,6 @@ pub mod fe {
 
         /// The declared values of the `FORCE_POWER_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ForcePowerEnable {
             /// Disable the forced PHY power index.
             Disabled = 0x0,
@@ -72853,10 +72707,6 @@ pub mod fe {
 
         /// The declared values of the `TONE_ENABLE_OR_ARM` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ToneEnableOrArm {
             /// Do not arm the power-detector tone sample.
             Disarmed = 0x0,
@@ -73101,10 +72951,6 @@ pub mod fe {
 
         /// The declared values of the `SELECTOR_HIGH` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum SelectorHigh {
             Cleared = 0x0,
         }
@@ -73141,10 +72987,6 @@ pub mod fe {
 
         /// The declared values of the `BITS_8_9_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bits8_9Opaque {
             Cleared = 0x0,
         }
@@ -73181,10 +73023,6 @@ pub mod fe {
 
         /// The declared values of the `NEGATED_STEP_OR_ATTENUATION` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum NegatedStepOrAttenuation {
             Cleared = 0x0,
         }
@@ -73228,10 +73066,6 @@ pub mod fe {
 
         /// The declared values of the `BITS_19_27_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bits19_27Opaque {
             Cleared = 0x0,
         }
@@ -73471,10 +73305,6 @@ pub mod fe {
 
         /// The declared values of the `BITS_5_6_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bits5_6Opaque {
             /// Common phy_set_rx_gain_cal_dc cleanup value.
             Disabled = 0x0,
@@ -74234,10 +74064,6 @@ pub mod fe {
 
         /// The declared values of the `BIT_0_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bit0Opaque {
             /// Select the low PHY ADC rate.
             Low = 0x0,
@@ -74278,10 +74104,6 @@ pub mod fe {
 
         /// The declared values of the `BIT_1_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bit1Opaque {
             /// Select the low PHY ADC rate.
             Low = 0x0,
@@ -74460,10 +74282,6 @@ pub mod fe {
 
         /// The declared values of the `START_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum StartEnable {
             /// Disable the selected IQ-estimator phase.
             Disabled = 0x0,
@@ -74504,10 +74322,6 @@ pub mod fe {
 
         /// The declared values of the `MEASUREMENT_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum MeasurementEnable {
             /// Disable the selected IQ-estimator phase.
             Disabled = 0x0,
@@ -75004,10 +74818,6 @@ pub mod fe {
 
         /// The declared values of the `BITS_0_1_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bits0_1Opaque {
             Closed = 0x0,
             Open = 0x3,
@@ -76774,10 +76584,6 @@ pub mod fe {
 
         /// The declared values of the `DEBUG_MODE_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum DebugModeEnable {
             /// Disable the selected PBus control.
             Disabled = 0x0,
@@ -77004,10 +76810,6 @@ pub mod fe {
 
         /// The declared values of the `WORK_MODE_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum WorkModeEnable {
             /// Disable the selected PBus control.
             Disabled = 0x0,
@@ -77143,10 +76945,6 @@ pub mod fe {
 
         /// The declared values of the `BITS_8_11_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bits8_11Opaque {
             /// First force-TX/RX enable write in complete phy_force_txrx_off.
             EnableInitialPhase = 0x8,
@@ -77193,10 +76991,6 @@ pub mod fe {
 
         /// The declared values of the `BIT_14_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bit14Opaque {
             /// Disable the selected PBus control.
             Disabled = 0x0,
@@ -77237,10 +77031,6 @@ pub mod fe {
 
         /// The declared values of the `BIT_15_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bit15Opaque {
             /// Disable the selected PBus control.
             Disabled = 0x0,
@@ -77281,10 +77071,6 @@ pub mod fe {
 
         /// The declared values of the `TX_CLOCK_ENABLE_PAIR` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum TxClockEnablePair {
             /// Disable both recovered TX clock bits.
             Disabled = 0x0,
@@ -92691,10 +92477,6 @@ pub mod hp_sys_clkrst {
 
         /// The declared values of the `REG_SOC_CLK_SEL` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum RegSocClkSel {
             Xtal = 0x0,
             Cpll = 0x1,
@@ -94728,10 +94510,6 @@ pub mod hp_sys_clkrst {
 
         /// The declared values of the `REG_MODEM_CLK_EN` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum RegModemClkEn {
             /// The selected MODEM_SYSCON clock gate is disabled.
             Disabled = 0x0,
@@ -103555,10 +103333,6 @@ pub mod hp_sys_clkrst {
 
         /// The declared values of the `REG_TIMERGRP0_T0_SRC_SEL` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum RegTimergrp0T0SrcSel {
             Xtal = 0x0,
             RcFast = 0x1,
@@ -103978,10 +103752,6 @@ pub mod hp_sys_clkrst {
 
         /// The declared values of the `REG_TIMERGRP1_T0_SRC_SEL` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum RegTimergrp1T0SrcSel {
             Xtal = 0x0,
             RcFast = 0x1,
@@ -104029,10 +103799,6 @@ pub mod hp_sys_clkrst {
 
         /// The declared values of the `REG_TIMERGRP1_T1_SRC_SEL` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum RegTimergrp1T1SrcSel {
             Xtal = 0x0,
             RcFast = 0x1,
@@ -104080,10 +103846,6 @@ pub mod hp_sys_clkrst {
 
         /// The declared values of the `REG_TIMERGRP1_WDT_SRC_SEL` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum RegTimergrp1WdtSrcSel {
             Xtal = 0x0,
         }
@@ -111476,10 +111238,6 @@ pub mod i2c_ana_mst {
         /// SOURCE: S31_ESP_PACS_SVD.
         /// The declared values of the `READ_WRITE` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ReadWrite {
             /// The command reads the addressed analog byte.
             Read = 0x0,
@@ -112111,10 +111869,6 @@ pub mod i2c_ana_mst {
 
         /// The declared values of the `BBPLL_CAL_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BbpllCalMode {
             Disabled = 0x1,
             Enabled = 0x2,
@@ -112182,10 +111936,6 @@ pub mod i2c_ana_mst {
 
         /// The declared values of the `PHY_REGISTER_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum PhyRegisterMode {
             RegisterMode = 0x2,
         }
@@ -113697,10 +113447,6 @@ pub mod i2c_ana_mst_mem {
 
         /// The declared values of the `BLOCK` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Block {
             Sar1 = 0x10,
             Ulp = 0x61,
@@ -113891,10 +113637,6 @@ pub mod ieee802154 {
 
         /// The declared values of the `OPCODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Opcode {
             TxStart = 0x41,
             RxStart = 0x42,
@@ -115157,10 +114899,6 @@ pub mod ieee802154 {
 
         /// The declared values of the `ED_SAMPLE_RATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum EdSampleRate {
             OnePerUs = 0x0,
             TwoPerUs = 0x1,
@@ -115203,10 +114941,6 @@ pub mod ieee802154 {
 
         /// The declared values of the `ED_SAMPLE_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum EdSampleMode {
             Maximum = 0x0,
             Average = 0x1,
@@ -115245,10 +114979,6 @@ pub mod ieee802154 {
 
         /// The declared values of the `CCA_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum CcaMode {
             Carrier = 0x0,
             EnergyDetection = 0x1,
@@ -117584,10 +117314,6 @@ pub mod ieee802154 {
 
         /// The declared values of the `NOTIFY_IMAGE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum NotifyImage {
             GenerateDone = 0x1,
         }
@@ -117668,10 +117394,6 @@ pub mod ieee802154 {
 
         /// The declared values of the `ABORT_REASON` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum AbortReason {
             RxStop = 0x1,
             SfdTimeout = 0x2,
@@ -117738,10 +117460,6 @@ pub mod ieee802154 {
 
         /// The declared values of the `STATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum State {
             ReceiveSfd = 0x1,
         }
@@ -117877,10 +117595,6 @@ pub mod ieee802154 {
 
         /// The declared values of the `ABORT_REASON` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum AbortReason {
             RxAckStop = 0x1,
             RxAckSfdTimeout = 0x2,
@@ -117945,10 +117659,6 @@ pub mod ieee802154 {
 
         /// The declared values of the `SECURITY_ERROR` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum SecurityError {
             FrameControlNotSet = 0x1,
             ReservedSecurityLevel = 0x2,
@@ -120733,17 +120443,16 @@ pub mod ieee802154 {
         )
     }
 
+    /// The parts over host memory: one owner per part.
+    pub type Ieee802154DivisionHostParts<'w> = (
+        Ieee802154MacTask<oer_portable_mmio::Host<'w>>,
+        Ieee802154MacIrq<oer_portable_mmio::Host<'w>>,
+    );
+
     /// The parts over host memory, for tests of their accessors.
-    #[allow(clippy::type_complexity, reason = "one owner per part")]
     pub fn ieee802154_host(
         words: &mut [u32],
-    ) -> Result<
-        (
-            Ieee802154MacTask<oer_portable_mmio::Host<'_>>,
-            Ieee802154MacIrq<oer_portable_mmio::Host<'_>>,
-        ),
-        oer_portable_mmio::HostTooSmall,
-    > {
+    ) -> Result<Ieee802154DivisionHostParts<'_>, oer_portable_mmio::HostTooSmall> {
         oer_portable_mmio::Block::host(words).map(ieee802154_divide)
     }
 }
@@ -120781,10 +120490,6 @@ pub mod interrupt_core {
 
         /// The declared values of the `MAP` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Map {
             Disconnected = 0x0,
         }
@@ -122048,17 +121753,16 @@ pub mod interrupt_core {
         )
     }
 
+    /// The parts over host memory: one owner per part.
+    pub type InterruptCore0DivisionHostParts<'w> = (
+        InterruptCore0<oer_portable_mmio::Host<'w>>,
+        InterruptCore0Observer<oer_portable_mmio::Host<'w>>,
+    );
+
     /// The parts over host memory, for tests of their accessors.
-    #[allow(clippy::type_complexity, reason = "one owner per part")]
     pub fn interrupt_core0_host(
         words: &mut [u32],
-    ) -> Result<
-        (
-            InterruptCore0<oer_portable_mmio::Host<'_>>,
-            InterruptCore0Observer<oer_portable_mmio::Host<'_>>,
-        ),
-        oer_portable_mmio::HostTooSmall,
-    > {
+    ) -> Result<InterruptCore0DivisionHostParts<'_>, oer_portable_mmio::HostTooSmall> {
         oer_portable_mmio::Block::host(words).map(interrupt_core0_divide)
     }
 }
@@ -125812,10 +125516,6 @@ pub mod lp_aonclkrst {
 
         /// The declared values of the `LP_AONCLKRST_FAST_CLK_SEL` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum FastClkSel {
             /// Fast RC oscillator.
             RcFast = 0x0,
@@ -129850,10 +129550,6 @@ pub mod lp_peri_clkrst {
 
         /// The declared values of the `LP_TSENS_CLK_EN` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum LpTsensClkEn {
             /// Last temperature owner disables the peripheral clock before releasing SAR-I2C.
             Disabled = 0x0,
@@ -132186,10 +131882,6 @@ pub mod modem_etm {
 
         /// The declared values of the `ID` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Id {
             Ieee802154Timer1Overflow = 0x4f,
             Ieee802154Timer0Overflow = 0x50,
@@ -132303,10 +131995,6 @@ pub mod modem_etm {
 
         /// The declared values of the `ID` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Id {
             Ieee802154EdTrigTx = 0x54,
             Ieee802154RxStart = 0x55,
@@ -133120,18 +132808,17 @@ pub mod modem_etm {
         )
     }
 
+    /// The parts over host memory: one owner per part.
+    pub type ModemEtmDivisionHostParts<'w> = (
+        ModemEtmIeee802154<oer_portable_mmio::Host<'w>>,
+        ModemEtmBluetoothPhy<oer_portable_mmio::Host<'w>>,
+        ModemEtmBluetooth<oer_portable_mmio::Host<'w>>,
+    );
+
     /// The parts over host memory, for tests of their accessors.
-    #[allow(clippy::type_complexity, reason = "one owner per part")]
     pub fn modem_etm_host(
         words: &mut [u32],
-    ) -> Result<
-        (
-            ModemEtmIeee802154<oer_portable_mmio::Host<'_>>,
-            ModemEtmBluetoothPhy<oer_portable_mmio::Host<'_>>,
-            ModemEtmBluetooth<oer_portable_mmio::Host<'_>>,
-        ),
-        oer_portable_mmio::HostTooSmall,
-    > {
+    ) -> Result<ModemEtmDivisionHostParts<'_>, oer_portable_mmio::HostTooSmall> {
         oer_portable_mmio::Block::host(words).map(modem_etm_divide)
     }
 }
@@ -136291,10 +135978,6 @@ pub mod modem_pwr {
         /// SOURCE: BLOB_LIBPP_HAL_TSF_TIMER, BLOB_LIBPP_HAL_TSF_TBTT_20260927, BLOB_S31_PWR_ENABLE_LANE_BOUNDS_20261027, BLOB_LIBPP_S31_PWR17_19_CONTROL_20261027.
         /// The declared values of the `EVENT_ENABLE` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum EventEnable {
             /// The lane's event is masked.
             Disabled = 0x0,
@@ -136325,10 +136008,6 @@ pub mod modem_pwr {
         /// SOURCE: BLOB_LIBPP_HAL_TSF_TIMER, BLOB_LIBPP_S31_TSF_TIMER_GATES_20261027, BLOB_LIBPP_HAL_TSF_TBTT_20260927, BLOB_LIBPP_S31_TBTT_DOMAIN_CONTROLS_20261027.
         /// The declared values of the `RUN` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Run {
             /// The timer or TBTT producer is stopped.
             Stopped = 0x0,
@@ -136359,10 +136038,6 @@ pub mod modem_pwr {
         /// SOURCE: BLOB_S31_TSF_COUNTER_SELECT_20261027, ROM_REV0_HAL_GET_STA_TSF, BLOB_LIBPP_AP_TSF_SNAPSHOT_20261015.
         /// The declared values of the `SNAPSHOT` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Snapshot {
             /// The counter is not selected for the snapshot.
             Unselected = 0x0,
@@ -136410,10 +136085,6 @@ pub mod modem_pwr {
 
         /// The declared values of the `COMMAND` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Command {
             /// Start the runtime timer during controller hardware enable.
             Start = 0x1,
@@ -136746,10 +136417,6 @@ pub mod modem_pwr {
 
         /// The declared values of the `LOW_BYTE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum LowByte {
             SoftwarePending = 0x1,
         }
@@ -139252,10 +138919,6 @@ pub mod modem_pwr {
 
         /// The declared values of the `ACTIVE_LINK` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ActiveLink {
             /// REGDMA link selected by the qualified Wi-Fi no-power-save restart.
             WifiNoPowerSave = 0x4,
@@ -139849,10 +139512,6 @@ pub mod modem_pwr {
 
         /// The declared values of the `STA_TSF_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum StaTsfMode {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -140635,10 +140294,6 @@ pub mod modem_pwr {
 
         /// The declared values of the `TSF_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum TsfMode {
             Disabled = 0x0,
             Enabled = 0x4,
@@ -141068,10 +140723,6 @@ pub mod modem_pwr {
 
         /// The declared values of the `TSF_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum TsfMode {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -141798,10 +141449,6 @@ pub mod modem_pwr {
 
         /// The declared values of the `BITS_0_31_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bits0_31Opaque {
             RxBeacon = 0x1,
         }
@@ -145238,10 +144885,6 @@ pub mod modem_syscon {
         /// SOURCE: S31_MODEM_SYSCON_STRUCT, S31_ESP_PACS_SVD.
         /// The declared values of the `CLOCK_GATE` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ClockGate {
             /// The selected MODEM_SYSCON clock gate is disabled.
             Disabled = 0x0,
@@ -145610,10 +145253,6 @@ pub mod modem_syscon {
 
         /// The declared values of the `CLK_I2C_MST_SEL_160M` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ClkI2cMstSel160m {
             /// The reset value (default 1'b0): the 160 MHz input is not selected; no source names the input this leaves.
             Default = 0x0,
@@ -148077,10 +147716,6 @@ pub mod modem_syscon {
 
         /// The declared values of the `WIFI_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum WifiEnable {
             /// The selected MODEM_SYSCON function is disabled.
             Disabled = 0x0,
@@ -148121,10 +147756,6 @@ pub mod modem_syscon {
 
         /// The declared values of the `BSS_CBW_40_DIGITAL` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BssCbw40Digital {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -148177,10 +147808,6 @@ pub mod modem_syscon {
 
         /// The declared values of the `BITS_11_13_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bits11_13Opaque {
             Initialization = 0x1,
             RegisterUpdatesEnabled = 0x7,
@@ -148226,10 +147853,6 @@ pub mod modem_syscon {
 
         /// The declared values of the `BIT_28_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bit28Opaque {
             /// The selected MODEM_SYSCON function is disabled.
             Disabled = 0x0,
@@ -149660,10 +149283,6 @@ pub mod pmu {
 
         /// The declared values of the `HP_ACTIVE_DIG_ICG_MODEM_CODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum HpActiveDigIcgModemCode {
             /// SDK HP_SLEEP bitmap position (`pmu_types.h` `PMU_HP_ICG_MODEM_CODE_SLEEP`).
             Sleep = 0x0,
@@ -153918,10 +153537,6 @@ pub mod pmu {
 
         /// The declared values of the `HP_SLEEP_DIG_ICG_MODEM_CODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum HpSleepDigIcgModemCode {
             /// SDK sleep-state bitmap position.
             Sleep = 0x0,
@@ -155161,10 +154776,6 @@ pub mod pmu {
 
         /// The declared values of the `HP_SLEEP_DIG_SYS_CLK_SEL` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum HpSleepDigSysClkSel {
             /// The main crystal.
             Xtal = 0x0,
@@ -160079,10 +159690,6 @@ pub mod pmu {
 
         /// The declared values of the `SLEEP_PRT_SEL` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum SleepPrtSel {
             /// Both the HP and the LP system's sleep.
             HpLpSleep = 0x2,
@@ -160693,10 +160300,6 @@ pub mod pmu {
 
         /// The declared values of the `XPD_RF_CIRCUIT` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum XpdRfCircuit {
             /// Clear every reviewed RF circuit power-control bit.
             PoweredOff = 0x0,
@@ -168704,10 +168307,6 @@ pub mod rtc_wdt {
 
         /// The declared values of the `WDT_WKEY` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum WdtWkey {
             Unlock = 0x50d83aa1,
             Lock = 0x0,
@@ -206555,10 +206154,6 @@ pub mod spi1_mem_c {
 
         /// The declared values of the `SPI_MEM_USR_COMMAND_VALUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum UsrCommandValue {
             QioRead = 0xeb,
             DioRead = 0xbb,
@@ -235255,10 +234850,6 @@ pub mod spi_mem_s {
 
         /// The declared values of the `CACHE_SRAM_USR_RD_CMD_VALUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum CacheSramUsrRdCmdValue {
             SyncRead = 0x0,
         }
@@ -235387,10 +234978,6 @@ pub mod spi_mem_s {
 
         /// The declared values of the `CACHE_SRAM_USR_WR_CMD_VALUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum CacheSramUsrWrCmdValue {
             SyncWrite = 0x8080,
         }
@@ -244637,10 +244224,6 @@ pub mod systimer {
         /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SYSTIMER_REG_H.
         /// The declared values of the `COMPARATOR_WORK` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ComparatorWork {
             /// The comparator is disabled.
             Disabled = 0x0,
@@ -244671,10 +244254,6 @@ pub mod systimer {
         /// SOURCE: ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SYSTIMER_REG_H.
         /// The declared values of the `COMPARATOR_INTERRUPT` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ComparatorInterrupt {
             /// The comparator's interrupt is disabled.
             Disabled = 0x0,
@@ -246826,18 +246405,17 @@ pub mod systimer {
         )
     }
 
+    /// The parts over host memory: one owner per part.
+    pub type SystimerDivisionHostParts<'w> = (
+        SystimerAlarm0<oer_portable_mmio::Host<'w>>,
+        SystimerAlarm1<oer_portable_mmio::Host<'w>>,
+        SystimerAlarm2<oer_portable_mmio::Host<'w>>,
+    );
+
     /// The parts over host memory, for tests of their accessors.
-    #[allow(clippy::type_complexity, reason = "one owner per part")]
     pub fn systimer_host(
         words: &mut [u32],
-    ) -> Result<
-        (
-            SystimerAlarm0<oer_portable_mmio::Host<'_>>,
-            SystimerAlarm1<oer_portable_mmio::Host<'_>>,
-            SystimerAlarm2<oer_portable_mmio::Host<'_>>,
-        ),
-        oer_portable_mmio::HostTooSmall,
-    > {
+    ) -> Result<SystimerDivisionHostParts<'_>, oer_portable_mmio::HostTooSmall> {
         oer_portable_mmio::Block::host(words).map(systimer_divide)
     }
 }
@@ -248603,10 +248181,6 @@ pub mod timg {
 
         /// The declared values of the `T0_INT_ENA` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum T0IntEna {
             /// The TIMG_T0_INT interrupt is disabled.
             Disabled = 0x0,
@@ -250249,17 +249823,16 @@ pub mod timg {
         )
     }
 
+    /// The parts over host memory: one owner per part.
+    pub type Timg1DivisionHostParts<'w> = (
+        Timg1InterruptBank<oer_portable_mmio::Host<'w>>,
+        Timg1Timer1Interrupt<oer_portable_mmio::Host<'w>>,
+    );
+
     /// The parts over host memory, for tests of their accessors.
-    #[allow(clippy::type_complexity, reason = "one owner per part")]
     pub fn timg1_host(
         words: &mut [u32],
-    ) -> Result<
-        (
-            Timg1InterruptBank<oer_portable_mmio::Host<'_>>,
-            Timg1Timer1Interrupt<oer_portable_mmio::Host<'_>>,
-        ),
-        oer_portable_mmio::HostTooSmall,
-    > {
+    ) -> Result<Timg1DivisionHostParts<'_>, oer_portable_mmio::HostTooSmall> {
         oer_portable_mmio::Block::host(words).map(timg1_divide)
     }
 }
@@ -251777,17 +251350,16 @@ pub mod trng {
         (TrngInit(trng_init), Trng(trng))
     }
 
+    /// The parts over host memory: one owner per part.
+    pub type TrngDivisionHostParts<'w> = (
+        TrngInit<oer_portable_mmio::Host<'w>>,
+        Trng<oer_portable_mmio::Host<'w>>,
+    );
+
     /// The parts over host memory, for tests of their accessors.
-    #[allow(clippy::type_complexity, reason = "one owner per part")]
     pub fn trng_host(
         words: &mut [u32],
-    ) -> Result<
-        (
-            TrngInit<oer_portable_mmio::Host<'_>>,
-            Trng<oer_portable_mmio::Host<'_>>,
-        ),
-        oer_portable_mmio::HostTooSmall,
-    > {
+    ) -> Result<TrngDivisionHostParts<'_>, oer_portable_mmio::HostTooSmall> {
         oer_portable_mmio::Block::host(words).map(trng_divide)
     }
 }
@@ -251873,10 +251445,6 @@ pub mod tsens {
 
         /// The declared values of the `POWER_UP` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum PowerUp {
             /// Bit twenty-two cleared by complete ROM phy_set_tsens_power_ for argument zero.
             Disabled = 0x0,
@@ -261777,17 +261345,16 @@ pub mod usb_serial_jtag {
         )
     }
 
+    /// The parts over host memory: one owner per part.
+    pub type UsbDeviceDivisionHostParts<'w> = (
+        UsbSerialJtagTask<oer_portable_mmio::Host<'w>>,
+        UsbSerialJtagIrq<oer_portable_mmio::Host<'w>>,
+    );
+
     /// The parts over host memory, for tests of their accessors.
-    #[allow(clippy::type_complexity, reason = "one owner per part")]
     pub fn usb_device_host(
         words: &mut [u32],
-    ) -> Result<
-        (
-            UsbSerialJtagTask<oer_portable_mmio::Host<'_>>,
-            UsbSerialJtagIrq<oer_portable_mmio::Host<'_>>,
-        ),
-        oer_portable_mmio::HostTooSmall,
-    > {
+    ) -> Result<UsbDeviceDivisionHostParts<'_>, oer_portable_mmio::HostTooSmall> {
         oer_portable_mmio::Block::host(words).map(usb_device_divide)
     }
 }
@@ -262223,10 +261790,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `FORCED_GAIN_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ForcedGainEnable {
             /// Disable the selected runtime AGC behavior.
             Disabled = 0x0,
@@ -263850,10 +263413,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `BIT_11_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bit11Opaque {
             /// Disable the recovered antenna-diversity path.
             Disabled = 0x0,
@@ -265081,10 +264640,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `TRACK_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum TrackEnable {
             /// Disable PHY baseband TX-power tracking.
             Disabled = 0x0,
@@ -265578,10 +265133,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Enable {
             /// Disable HCCFR processing.
             Disabled = 0x0,
@@ -265793,10 +265344,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `FORCE_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ForceEnable {
             /// Use the ordinary ICCFR value path.
             Disabled = 0x0,
@@ -265844,10 +265391,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `FORCE_MODE_LOW` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ForceModeLow {
             /// Publish the zero forced-ICCFR mode image.
             Low = 0x0,
@@ -265888,10 +265431,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `FORCE_MODE_HIGH` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ForceModeHigh {
             /// Publish the zero forced-ICCFR mode image.
             Low = 0x0,
@@ -266058,10 +265597,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `GATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Gate {
             /// Enable ICCFR through the recovered zero gate image.
             Enabled = 0x0,
@@ -267880,10 +267415,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `WATCHDOG_TIMEOUT_CLEAR_REQUEST` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum WatchdogTimeoutClearRequest {
             /// No clear of the watchdog timeout is requested.
             Idle = 0x0,
@@ -267924,10 +267455,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `WATCHDOG_INTERRUPT_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum WatchdogInterruptEnable {
             /// The BB watchdog interrupt is disabled.
             Disabled = 0x0,
@@ -267968,10 +267495,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `WATCHDOG_RESET_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum WatchdogResetEnable {
             /// A watchdog timeout does not reset the BB.
             Disabled = 0x0,
@@ -268410,10 +267933,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `STATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         #[repr(u32)]
         pub enum State {
             Closed = 0x0,
@@ -268986,10 +268505,6 @@ pub mod wifi_bb {
 
         /// The declared values of the `ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Enable {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -270953,10 +270468,6 @@ pub mod wifi_bb_brx {
         /// SOURCE: ROM_REV0_PHY_LOW_RATE, S31_ESP_PACS_SVD.
         /// The declared values of the `LOW_RATE` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum LowRate {
             /// Disable the selected PHY low-rate control edge.
             Disabled = 0x0,
@@ -272094,10 +271605,6 @@ pub mod wifi_mac {
         /// SOURCE: BLOB_LIBPP_HAL_HE_INIT_SUFFIX, BLOB_LIBPP_HAL_BF_CONFIG.
         /// The declared values of the `ERSU_ACK_RATE` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ErsuAckRate {
             /// The ordinary ACK rate (hal_he_set_ersu_ack_rate argument zero).
             Ordinary = 0x80,
@@ -272135,10 +271642,6 @@ pub mod wifi_mac {
         /// SOURCE: BLOB_LIBPP_HAL_MAC_TX, BLOB_LIBCOEX_PTI_TABLE, BLOB_LIBPP_HAL_MAC_RX_BLOCK_ACK, BLOB_LIBPP_HAL_CRYPTO.
         /// The declared values of the `INTERFACE` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Interface {
             /// The infrastructure-station context, traced from the vendor's station callers.
             Station = 0x0,
@@ -272175,10 +271678,6 @@ pub mod wifi_mac {
         /// SOURCE: BLOB_LIBPP_HAL_HE_BSR_DEBUG, BLOB_LIBPP_MAC_TX_SET_TB, ROM_REV0_MAC_TX_SET_TB, BLOB_LIBNET80211_HE_TID_BITMAP.
         /// The declared values of the `TRIGGER_BASED_TID` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum TriggerBasedTid {
             /// The TID takes no part in trigger-based BSR handling (hal_he_clr_tid_bitmap).
             Disabled = 0x0,
@@ -272209,10 +271708,6 @@ pub mod wifi_mac {
         /// SOURCE: BLOB_LIBPP_SPP_AMSDU.
         /// The declared values of the `SPP_AMSDU` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum SppAmsdu {
             /// The A-MSDU-present bit is not authenticated.
             Unauthenticated = 0x0,
@@ -272243,10 +271738,6 @@ pub mod wifi_mac {
         /// SOURCE: BLOB_LIBPP_HAL_HE_INIT_PREFIX, BLOB_LIBPP_HAL_BF_CONFIG.
         /// The declared values of the `BF_REPORT_DCM` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BfReportDcm {
             /// The report response uses no DCM.
             Disabled = 0x0,
@@ -272277,10 +271768,6 @@ pub mod wifi_mac {
         /// SOURCE: BLOB_LIBPP_HAL_HE_INIT_PREFIX, BLOB_LIBPP_HAL_BF_CONFIG.
         /// The declared values of the `BF_REPORT_ERSU` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BfReportErsu {
             /// The report response is no extended-range SU PPDU.
             Disabled = 0x0,
@@ -272414,10 +271901,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `ADDRESS_CHECK_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum AddressCheckEnable {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -272617,10 +272100,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `BSS_COLOR_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BssColorEnable {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -272659,10 +272138,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `PARTIAL_BSS_COLOR_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum PartialBssColorEnable {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -272701,10 +272176,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `BSSID_SELECT` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BssidSelect {
             Interface0 = 0x0,
         }
@@ -273736,10 +273207,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RX_POLICY_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum RxPolicyEnable {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -273952,10 +273419,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `WALKER_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum WalkerEnable {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -274445,10 +273908,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `BITS_0_7_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bits0_7Opaque {
             Initialized = 0x1,
         }
@@ -274485,10 +273944,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `BITS_8_15_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bits8_15Opaque {
             Initialized = 0x1,
         }
@@ -274532,10 +273987,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `CSI_APPEND_ENABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum CsiAppendEnable {
             Enabled = 0x1,
         }
@@ -275100,10 +274551,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `INTERFACE_SELECTION` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum InterfaceSelection {
             Station = 0x1,
             SoftAp = 0x2,
@@ -278171,10 +277618,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `EXTRA_SOFTAP_READBACK_LATCH` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ExtraSoftapReadbackLatch {
             Released = 0x0,
             Latched = 0x1,
@@ -280836,10 +280279,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RATE_INDEX` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum RateIndex {
             Rate00 = 0x0,
             Rate01 = 0x1,
@@ -280900,10 +280339,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `SIG_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum SigMode {
             Format0 = 0x0,
             Format2 = 0x2,
@@ -281650,10 +281085,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `BPSK_RATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BpskRate {
             Ofdm6m = 0xb,
         }
@@ -281698,10 +281129,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `QPSK_RATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum QpskRate {
             Ofdm12m = 0xa,
         }
@@ -281746,10 +281173,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `QAM16_RATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Qam16Rate {
             Ofdm24m = 0x9,
         }
@@ -281937,10 +281360,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RATE_1M` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Rate1m {
             Dsss1m = 0x0,
         }
@@ -281985,10 +281404,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RATE_2M` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Rate2m {
             Dsss2m = 0x1,
         }
@@ -282033,10 +281448,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RATE_2M_SHORT_PREAMBLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Rate2mShortPreamble {
             Dsss2mShort = 0x5,
         }
@@ -282378,10 +281789,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `BPSK_RATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BpskRate {
             Ofdm6m = 0xb,
         }
@@ -282426,10 +281833,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `QPSK_RATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum QpskRate {
             Ofdm12m = 0xa,
         }
@@ -282474,10 +281877,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `QAM16_RATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Qam16Rate {
             Ofdm24m = 0x9,
         }
@@ -282665,10 +282064,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RATE_1M` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Rate1m {
             Dsss1m = 0x0,
         }
@@ -282713,10 +282108,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RATE_2M` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Rate2m {
             Dsss2m = 0x1,
         }
@@ -282761,10 +282152,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RATE_2M_SHORT_PREAMBLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Rate2mShortPreamble {
             Dsss2mShort = 0x5,
         }
@@ -283054,10 +282441,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `BPSK_RATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BpskRate {
             NormalizedRate0 = 0x0,
         }
@@ -283102,10 +282485,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `BPSK_SIGNAL_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BpskSignalMode {
             Mode1 = 0x1,
         }
@@ -283164,10 +282543,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `QPSK_RATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum QpskRate {
             NormalizedRate0 = 0x0,
         }
@@ -283212,10 +282587,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `QPSK_SIGNAL_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum QpskSignalMode {
             Mode1 = 0x1,
         }
@@ -283274,10 +282645,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `QAM16_RATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Qam16Rate {
             NormalizedRate0 = 0x0,
         }
@@ -283322,10 +282689,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `QAM16_SIGNAL_MODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Qam16SignalMode {
             Mode1 = 0x1,
         }
@@ -286904,10 +286267,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `BITS_4_7_OPAQUE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bits4_7Opaque {
             /// Clear all four disable gates.
             Enabled = 0x0,
@@ -287511,10 +286870,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RX_ASSOCIATED_AUXILIARY_5` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum RxAssociatedAuxiliary5 {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -287602,10 +286957,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RX_SUCCESS` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum RxSuccess {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -287693,10 +287044,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RX_ASSOCIATED_AUXILIARY_24` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum RxAssociatedAuxiliary24 {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -289618,10 +288965,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `BSR_ACI_HIGH_COMPARISON_METHOD` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum BsrAciHighComparisonMethod {
             Method1 = 0x1,
         }
@@ -289722,10 +289065,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `AUTO_ACK_ALLOW_ERSU` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum AutoAckAllowErsu {
             Disallowed = 0x0,
             Allowed = 0x1,
@@ -289771,10 +289110,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `TB_CARE_CCA_AND_NAV` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum TbCareCcaAndNav {
             Disabled = 0x0,
             Enabled = 0x1,
@@ -290325,10 +289660,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `UL_MU_DATA_DISABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum UlMuDataDisable {
             Enabled = 0x0,
             Disabled = 0x1,
@@ -290367,10 +289698,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `UL_MU_DISABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum UlMuDisable {
             Enabled = 0x0,
             Disabled = 0x1,
@@ -291879,10 +291206,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `POWER_SAVE_TX_BLOCK` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum PowerSaveTxBlock {
             /// The TX queues run.
             Run = 0x0,
@@ -291923,10 +291246,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `TX_BLOCK_STOP_REQUEST_HIGH` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum TxBlockStopRequestHigh {
             Run = 0x0,
             StopAll = 0xf,
@@ -293380,10 +292699,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `SOFTWARE_RTS` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum SoftwareRts {
             /// No hardware-generated RTS precedes the PPDU.
             None = 0x0,
@@ -293424,10 +292739,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `SOFTWARE_CTS` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum SoftwareCts {
             /// No hardware-generated CTS precedes the PPDU.
             None = 0x0,
@@ -293777,10 +293088,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `PLCP_FORMAT` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum PlcpFormat {
             NoResponse = 0x0,
             AckResponse = 0x1,
@@ -293802,13 +293109,22 @@ pub mod wifi_mac {
             }
 
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HtSingleMpdu: Self = Self::AckResponse;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HtAmpdu: Self = Self::BlockAckResponse;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HeSmpdu: Self = Self::AckResponse;
             /// The declared value `bits`, if it is one.
             #[inline]
@@ -296973,10 +296289,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `GLOBAL_DISABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum GlobalDisable {
             Enabled = 0x0,
             Disabled = 0x1,
@@ -297015,10 +296327,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `CLASS_DISABLE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum ClassDisable {
             AllEnabled = 0x0,
             AllDisabled = 0x1f,
@@ -301224,10 +300532,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Rate {
             Dsss1mLong = 0x0,
             Dsss2mLong = 0x1,
@@ -301274,40 +300578,76 @@ pub mod wifi_mac {
             }
 
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HtShortMcs6: Self = Self::Dsss1mLong;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HtShortMcs7: Self = Self::Dsss2mLong;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HeMcs0: Self = Self::HtShortMcs0;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HeMcs1: Self = Self::HtShortMcs1;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HeMcs2: Self = Self::HtShortMcs2;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HeMcs3: Self = Self::HtShortMcs3;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HeMcs4: Self = Self::HtShortMcs4;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HeMcs5: Self = Self::HtShortMcs5;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HeMcs6: Self = Self::Dsss1mLong;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HeMcs7: Self = Self::Dsss2mLong;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HeMcs8: Self = Self::Cck5m5Long;
             /// Context-specific name for the same field image.
-            #[allow(non_upper_case_globals)]
+            #[expect(
+                non_upper_case_globals,
+                reason = "a context's name of the model's value"
+            )]
             pub const HeMcs9: Self = Self::Cck11mLong;
             /// The declared value `bits`, if it is one.
             #[inline]
@@ -301378,10 +300718,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `VECTOR_FORMAT` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum VectorFormat {
             Legacy = 0x0,
             Ht = 0x1,
@@ -301761,10 +301097,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `TXOP` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Txop {
             /// The PPDU holds no TXOP: descriptor word-zero bit 29 clear.
             None = 0x0,
@@ -302036,10 +301368,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `MCS` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Mcs {
             Mcs0 = 0x0,
             Mcs1 = 0x1,
@@ -302140,10 +301468,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `STBC` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Stbc {
             None = 0x0,
         }
@@ -302784,10 +302108,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `MCS` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Mcs {
             Mcs0 = 0x0,
             Mcs1 = 0x1,
@@ -302878,10 +302198,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `BANDWIDTH` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Bandwidth {
             Mhz20 = 0x0,
         }
@@ -302926,10 +302242,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `GI_LTF` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum GiLtf {
             OneLtf800ns = 0x0,
             TwoLtf800ns = 0x1,
@@ -302972,10 +302284,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `NSTS_AND_MIDAMBLE_PERIODICITY` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum NstsAndMidamblePeriodicity {
             OneStreamNoMidamble = 0x0,
         }
@@ -303588,10 +302896,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `LINK_INDEX` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum LinkIndex {
             End = 0x7f,
         }
@@ -303980,10 +303284,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `HT40_MCS` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Ht40Mcs {
             Mcs0 = 0x0,
             Mcs1 = 0x1,
@@ -304200,10 +303500,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `RTS_RATE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum RtsRate {
             Dsss1mLong = 0x0,
             Dsss2mLong = 0x1,
@@ -304297,10 +303593,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `TXOP_LIST_SELECT` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum TxopListSelect {
             List0 = 0x0,
             List1 = 0x1,
@@ -306430,10 +305722,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `NEXT_LINK` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum NextLink {
             End = 0x7f,
         }
@@ -306631,10 +305919,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `ALGORITHM` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Algorithm {
             Wep = 0x1,
             Tkip = 0x2,
@@ -306687,10 +305971,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `DIRECTION` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Direction {
             Pairwise = 0x3,
             Group = 0x6,
@@ -306758,10 +306038,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `LOGICAL_KEY_INDEX` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum LogicalKeyIndex {
             Pairwise = 0x0,
             WithoutFlag = 0x3,
@@ -307471,10 +306747,6 @@ pub mod wifi_mac {
 
         /// The declared values of the `STREAM_0_CODE` field.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        #[allow(
-            clippy::enum_variant_names,
-            reason = "the variants are the model's value names"
-        )]
         pub enum Stream0Code {
             SaturatedOrInvalid = 0x7f,
         }

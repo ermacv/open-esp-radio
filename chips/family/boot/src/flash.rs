@@ -480,7 +480,7 @@ where
 
 /// The candidates' reads, fetch suspended on entry; on return `suspended`
 /// holds the suspension if one is in force.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "one sweep over the owners, the references and its waits"
 )]

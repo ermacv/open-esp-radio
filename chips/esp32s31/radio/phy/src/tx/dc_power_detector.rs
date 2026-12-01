@@ -692,7 +692,7 @@ enum RootTerminal {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "the allocation-free calibration root retains one bounded search transition"
 )]

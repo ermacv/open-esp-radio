@@ -41,7 +41,7 @@
 //! parameter on the host, the hart's controller giving its task lines
 //! (`TaskController<1>`), and a binding's pend of hart 1 for the waker,
 //! whose `level_hart` then proves hart 1.
-#![allow(
+#![expect(
     unsafe_code,
     reason = "the level waker is made from the place's pend slot and reads it back from its word, and the place's bind, entry and return to rest are called under their contracts"
 )]

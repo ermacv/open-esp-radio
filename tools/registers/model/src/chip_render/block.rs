@@ -1582,7 +1582,6 @@ fn render_values(output: &mut String, label: &str, values: &Values, ones: u32, l
         output,
         "/// The declared values of {label}.\n\
          #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]\n\
-         #[allow(clippy::enum_variant_names, reason = \"the variants are the model's value names\")]\n\
          {repr}pub enum {name} {{"
     );
     let mut unique = BTreeMap::new();
@@ -1619,7 +1618,7 @@ fn render_values(output: &mut String, label: &str, values: &Values, ones: u32, l
             }
             let _ = writeln!(
                 output,
-                "/// Context-specific name for the same field image.\n#[allow(non_upper_case_globals)]\npub const {variant}: Self = Self::{first};"
+                "/// Context-specific name for the same field image.\n#[expect(non_upper_case_globals, reason = \"a context's name of the model's value\")]\npub const {variant}: Self = Self::{first};"
             );
         } else {
             canonical.insert(*value, variant);

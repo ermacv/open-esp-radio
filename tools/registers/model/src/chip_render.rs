@@ -272,7 +272,7 @@ fn render_interrupts(output: &mut String, model: &ChipModel) {
     }
     output.push_str(
         "/// The chip's interrupt-matrix sources.\n\
-         #[allow(non_camel_case_types, clippy::upper_case_acronyms, reason = \"the vendor's source names\")]\n\
+         #[expect(non_camel_case_types, reason = \"the vendor's source names\")]\n\
          #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]\n\
          #[repr(u16)]\npub enum Interrupt {\n",
     );
@@ -322,7 +322,6 @@ fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&st
             let _ = writeln!(
                 output,
                 "/// The interrupt source of {}.\n\
-                 #[allow(non_upper_case_globals, reason = \"the vendor's source name\")]\n\
                  pub const {}: super::super::Interrupt = super::super::Interrupt::{};\n",
                 interrupt.output.as_ref().map_or_else(
                     || "the instance".to_owned(),

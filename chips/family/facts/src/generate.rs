@@ -424,7 +424,7 @@ impl Vectors {
              if core::mem::size_of::<VectorTable>() != VECTOR_TABLE_WORDS * 4 {{ panic!(\"vector table size disagrees with its geometry\"); }}\n\
              }};\n\
              #[used]\n\
-             #[allow(unsafe_code, reason = \"the runtime owns MTVT placement\")]\n\
+             #[expect(unsafe_code, reason = \"the runtime owns MTVT placement\")]\n\
              // The link section is sound: the linker reserves this immutable aligned\n\
              // table in .isr.text.\n\
              // _runtime_start copies it from __runtime_isr_load_start into SRAM\n\

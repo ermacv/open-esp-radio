@@ -11,9 +11,12 @@
 //! supplies only any remaining settle. Memory entries retain a whole read/write.
 //! The entry settle remains 2 µs; direct I2C keeps its named 20-µs settle.
 
-#![allow(
-    private_bounds,
-    reason = "probe entries use the closed transport engine routes"
+#![cfg_attr(
+    not(target_arch = "riscv32"),
+    expect(
+        private_bounds,
+        reason = "probe entries use the closed transport engine routes"
+    )
 )]
 
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
