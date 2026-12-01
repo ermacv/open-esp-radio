@@ -1,7 +1,10 @@
 //! Unsigned values whose width is admitted once, before field insertion.
 
+/// `narrow` turns the extracted `u64` into the raw type and `widen` the raw
+/// value into the inserted `u64`: an `as` for a narrower type, nothing for
+/// `u64` itself.
 macro_rules! unsigned {
-    ($name:ident, $raw:ty) => {
+    ($name:ident, $raw:ty, narrow: [$($narrow:tt)*], widen: [$($widen:tt)*]) => {
         /// A value of exactly `WIDTH` bits, with no invalid public constructor.
         #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
         #[repr(transparent)]
@@ -68,7 +71,7 @@ macro_rules! unsigned {
                 }
                 // Extraction returns exactly END-START bits; the const proof
                 // makes this narrowing lossless, without a second mask.
-                Self(crate::__private::get::<START, END, LITTLE, N>(bytes) as $raw)
+                Self(crate::__private::get::<START, END, LITTLE, N>(bytes) $($narrow)*)
             }
 
             pub const fn get(self) -> $raw {
@@ -97,7 +100,7 @@ macro_rules! unsigned {
                         panic!("invalid wire field geometry or value");
                     }
                 }
-                crate::__private::set::<START, END, LITTLE, N>(bytes, self.0 as u64);
+                crate::__private::set::<START, END, LITTLE, N>(bytes, self.0 $($widen)*);
             }
 
             /// Widen a proof without validating the same value again.
@@ -113,10 +116,10 @@ macro_rules! unsigned {
     };
 }
 
-unsigned!(U8, u8);
-unsigned!(U16, u16);
-unsigned!(U32, u32);
-unsigned!(U64, u64);
+unsigned!(U8, u8, narrow: [as u8], widen: [as u64]);
+unsigned!(U16, u16, narrow: [as u16], widen: [as u64]);
+unsigned!(U32, u32, narrow: [as u32], widen: [as u64]);
+unsigned!(U64, u64, narrow: [], widen: []);
 
 impl<const WIDTH: usize> U64<WIDTH> {
     /// The value in 32 bits. It is lossless: a width of at most 32 bits is

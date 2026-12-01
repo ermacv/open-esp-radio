@@ -22,6 +22,14 @@
 //! the ROM's reset lines ([`rom`]), the reference peers' lines ([`peer_line`]),
 //! `uhubctl`'s report ([`hubs`]) and the equipment reports ([`equipment`]).
 
+#![expect(
+    clippy::cast_precision_loss,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::float_arithmetic,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     test,

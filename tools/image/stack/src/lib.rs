@@ -22,6 +22,10 @@
 //! unresolved. Otherwise [`Bound::reasons`] counts what is, by reason, and
 //! [`Reason::needs`] names the proof that would close it.
 #![expect(
+    clippy::cast_lossless,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]

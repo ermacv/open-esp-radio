@@ -72083,7 +72083,7 @@ pub mod fe {
                 self,
             ) -> super::super::layouts::PhyFrequencyMemoryRecordCapAndSdm {
                 super::super::layouts::PhyFrequencyMemoryRecordCapAndSdm::from_bits(
-                    (self.0 & 0xffffff) as _,
+                    self.0 & 0xffffff,
                 )
             }
         }

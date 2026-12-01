@@ -342,7 +342,7 @@ pub fn phy_linear_to_db(value: i32, scale: u8) -> i32 {
     } else {
         value >> (u32::from(scale - 3) & 0x1f)
     };
-    let exponent = (28_i32.wrapping_sub((scaled as u32).leading_zeros() as i32)) as i8 as i32;
+    let exponent = i32::from((28_i32.wrapping_sub((scaled as u32).leading_zeros() as i32)) as i8);
     let (exponent, fraction) = if exponent > 0 {
         (
             exponent,
@@ -354,7 +354,7 @@ pub fn phy_linear_to_db(value: i32, scale: u8) -> i32 {
     let result = (exponent as u16)
         .wrapping_mul(48)
         .wrapping_add(u16::from(LINEAR_TO_DB_FRACTION[fraction]));
-    result as i16 as i32
+    i32::from(result as i16)
 }
 
 /// Convert the three exact accumulator words read after the ready edge.

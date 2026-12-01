@@ -244,7 +244,7 @@ impl PhyTxDcPwdetSearchTransition {
                     match kind {
                         MeasurementKind::PrecheckPositive => {
                             self.positive_sample = measured;
-                            self.set_component_delta(-(self.negative_step as i16));
+                            self.set_component_delta(-i16::from(self.negative_step));
                             self.program(MeasurementKind::PrecheckNegative);
                         }
                         MeasurementKind::PrecheckNegative => self.after_precheck(measured),
@@ -329,7 +329,7 @@ impl PhyTxDcPwdetSearchTransition {
         self.boundary = 0;
         self.minimum = u16::MAX;
         self.sample_count = 0;
-        self.set_component_delta(self.positive_step as i16);
+        self.set_component_delta(i16::from(self.positive_step));
         self.program(MeasurementKind::Scan);
     }
 
@@ -346,7 +346,7 @@ impl PhyTxDcPwdetSearchTransition {
         if self.precheck == PRECHECK_LIMIT {
             self.begin_scan();
         } else {
-            self.set_component_delta(self.positive_step as i16);
+            self.set_component_delta(i16::from(self.positive_step));
             self.program(MeasurementKind::PrecheckPositive);
         }
     }
@@ -369,9 +369,9 @@ impl PhyTxDcPwdetSearchTransition {
         if keep_scanning {
             self.scan_offset += 1;
             let delta = if self.direction == 0 {
-                self.positive_step as i16 + self.scan_offset as i16
+                i16::from(self.positive_step) + i16::from(self.scan_offset)
             } else {
-                -(self.negative_step as i16 + self.scan_offset as i16)
+                -(i16::from(self.negative_step) + i16::from(self.scan_offset))
             };
             self.set_component_delta(delta);
             self.program(MeasurementKind::Scan);
@@ -380,7 +380,7 @@ impl PhyTxDcPwdetSearchTransition {
             self.direction = 1;
             self.scan_offset = 0;
             self.minimum = u16::MAX;
-            self.set_component_delta(-(self.negative_step as i16));
+            self.set_component_delta(-i16::from(self.negative_step));
             self.program(MeasurementKind::Scan);
         } else {
             self.finish_component();
@@ -421,19 +421,19 @@ impl PhyTxDcPwdetSearchTransition {
         let threshold = first.abs_diff(first_negative).max(20);
         let minimum = first.min(first_negative);
         let base = self.component_of(self.request.initial) as i16;
-        let mut upper = base.wrapping_add(self.positive_step as i16);
-        let low_bound = base.wrapping_sub(self.negative_step as i16);
+        let mut upper = base.wrapping_add(i16::from(self.positive_step));
+        let low_bound = base.wrapping_sub(i16::from(self.negative_step));
         let mut lower = low_bound;
         for (index, sample) in self.samples.iter().take(count).enumerate() {
             if *sample <= minimum.wrapping_add(threshold) {
                 let mut candidate = base
                     .wrapping_add(boundary as i16)
                     .wrapping_add(1)
-                    .wrapping_sub(self.negative_step as i16)
+                    .wrapping_sub(i16::from(self.negative_step))
                     .wrapping_sub(index as i16);
                 if index <= boundary {
                     upper = base
-                        .wrapping_add(self.positive_step as i16)
+                        .wrapping_add(i16::from(self.positive_step))
                         .wrapping_add(index as i16);
                     candidate = low_bound;
                 }
@@ -564,7 +564,7 @@ impl PhyTxDcPwdetSearchTransition {
                         match kind {
                             MeasurementKind::PrecheckPositive => {
                                 self.positive_sample = outcome.sample;
-                                self.set_component_delta(-(self.negative_step as i16));
+                                self.set_component_delta(-i16::from(self.negative_step));
                                 self.program(MeasurementKind::PrecheckNegative);
                             }
                             MeasurementKind::PrecheckNegative => {

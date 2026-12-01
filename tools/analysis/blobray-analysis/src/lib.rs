@@ -2,6 +2,10 @@
 //! register-access navigation. No filesystem,
 //! project or ISA implementation.
 #![expect(
+    clippy::cast_lossless,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::large_types_passed_by_value,
     elided_lifetimes_in_paths,
     reason = "host tool: the rule covers the code an image reaches"

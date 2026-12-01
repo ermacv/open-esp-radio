@@ -905,7 +905,7 @@ fn region_constant(region: &str) -> String {
 }
 
 /// The unsigned type holding `bits` bits.
-fn storage(bits: u32) -> &'static str {
+pub(crate) fn storage(bits: u32) -> &'static str {
     match bits {
         0..=8 => "u8",
         9..=16 => "u16",

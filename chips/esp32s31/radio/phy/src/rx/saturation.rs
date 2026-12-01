@@ -162,7 +162,7 @@ impl PhyRxSaturationTransition {
                     active,
                 },
             ) if completed_index == sample_index => {
-                let saturated_samples = saturated_samples.wrapping_add(active as u8);
+                let saturated_samples = saturated_samples.wrapping_add(u8::from(active));
                 let next = sample_index + 1;
                 if next == PHY_RX_SATURATION_SAMPLE_COUNT {
                     PhyRxSaturationStep::WorkMode(PhyRxSaturationOutcome::Measured {

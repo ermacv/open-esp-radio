@@ -611,7 +611,14 @@ mod tests {
 
     #[test]
     fn durations_and_elapsed_spans_cover_the_full_unsigned_range() {
-        for micros in [0, 1, 42, u32::MAX as u64, u32::MAX as u64 + 1, u64::MAX] {
+        for micros in [
+            0,
+            1,
+            42,
+            u64::from(u32::MAX),
+            u64::from(u32::MAX) + 1,
+            u64::MAX,
+        ] {
             let span = duration(micros);
             let end = instant(micros);
             assert_eq!(span.as_micros(), micros);
@@ -653,7 +660,7 @@ mod tests {
         for (left, right, expected) in [
             (0, 0, Some(0)),
             (20, 30, Some(50)),
-            (u32::MAX as u64, 1, Some(u32::MAX as u64 + 1)),
+            (u64::from(u32::MAX), 1, Some(u64::from(u32::MAX) + 1)),
             (u64::MAX, 0, Some(u64::MAX)),
             (u64::MAX - 1, 1, Some(u64::MAX)),
             (u64::MAX - 1, 2, None),
@@ -670,7 +677,7 @@ mod tests {
         for (left, right, expected) in [
             (0, 0, Some(0)),
             (50, 20, Some(30)),
-            (u32::MAX as u64 + 1, 1, Some(u32::MAX as u64)),
+            (u64::from(u32::MAX) + 1, 1, Some(u64::from(u32::MAX))),
             (u64::MAX, 0, Some(u64::MAX)),
             (u64::MAX, u64::MAX, Some(0)),
             (0, 1, None),
@@ -686,16 +693,16 @@ mod tests {
     #[test]
     fn duration_products_accept_exact_limits_and_reject_the_next_product() {
         // (2^32 - 1) * (2^32 + 1) is exactly u64::MAX.
-        let factor = u32::MAX as u64 + 2;
+        let factor = u64::from(u32::MAX) + 2;
         for (micros, count, expected) in [
             (0, u64::MAX, Some(0)),
             (u64::MAX, 0, Some(0)),
             (u64::MAX, 1, Some(u64::MAX)),
             (7, 3, Some(21)),
-            (u32::MAX as u64 + 1, 1, Some(u32::MAX as u64 + 1)),
+            (u64::from(u32::MAX) + 1, 1, Some(u64::from(u32::MAX) + 1)),
             (1, u64::MAX, Some(u64::MAX)),
-            (u32::MAX as u64, factor, Some(u64::MAX)),
-            (u32::MAX as u64, factor + 1, None),
+            (u64::from(u32::MAX), factor, Some(u64::MAX)),
+            (u64::from(u32::MAX), factor + 1, None),
             (u64::MAX / 2, 2, Some(u64::MAX - 1)),
             (u64::MAX / 2 + 1, 2, None),
             (u64::MAX, 2, None),
@@ -754,7 +761,7 @@ mod tests {
                 Err(WindowError::Overflow)
             );
         }
-        for micros in [1, u32::MAX as u64, u32::MAX as u64 + 1, u64::MAX] {
+        for micros in [1, u64::from(u32::MAX), u64::from(u32::MAX) + 1, u64::MAX] {
             let whole = window(0, micros);
             assert_eq!(whole.start(), instant(0));
             assert_eq!(whole.duration(), duration(micros));

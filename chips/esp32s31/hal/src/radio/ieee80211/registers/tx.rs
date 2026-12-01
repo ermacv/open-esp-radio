@@ -747,8 +747,8 @@ impl MacHtTxProgram {
         }
 
         let (Ok(length), Ok(descriptor_count)) = (
-            Bits::new(parameters.length as u32),
-            Bits::new(parameters.descriptor_count as u32),
+            Bits::new(u32::from(parameters.length)),
+            Bits::new(u32::from(parameters.descriptor_count)),
         ) else {
             return None;
         };
@@ -896,10 +896,10 @@ impl MacHeTxProgram {
             return None;
         }
         let (Ok(descriptor_count), Ok(bss_color), Ok(spatial_reuse), Ok(protection_spacing)) = (
-            Bits::new(parameters.descriptor_count as u32),
-            Bits::new(parameters.bss_color as u32),
-            Bits::new(parameters.spatial_reuse as u32),
-            Bits::new(parameters.protection_spacing as u32),
+            Bits::new(u32::from(parameters.descriptor_count)),
+            Bits::new(u32::from(parameters.bss_color)),
+            Bits::new(u32::from(parameters.spatial_reuse)),
+            Bits::new(u32::from(parameters.protection_spacing)),
         ) else {
             return None;
         };
