@@ -44,8 +44,41 @@ const HELD: u8 = 8;
 /// The keys a cell holds for: `0..KEYS`.
 pub const KEYS: u8 = (u8::MAX - HELD) / 2;
 
-const fn held(key: u8) -> u8 {
-    HELD + 2 * key
+const fn held(key: HoldKey) -> u8 {
+    HELD + 2 * key.0
+}
+
+/// A key a cell holds for ([`ClaimCell::hold`]): an index below [`KEYS`].
+/// A fixed key is made in a const item, where a refused index does not
+/// build.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HoldKey(u8);
+
+/// An index not below [`KEYS`], refused as a [`HoldKey`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct KeyOutOfRange {
+    /// The refused index.
+    pub index: u8,
+}
+
+impl HoldKey {
+    /// The key `index`, refused when it is not below [`KEYS`].
+    ///
+    /// # Errors
+    ///
+    /// [`KeyOutOfRange`] for an index not below [`KEYS`].
+    pub const fn new(index: u8) -> Result<Self, KeyOutOfRange> {
+        if index < KEYS {
+            Ok(Self(index))
+        } else {
+            Err(KeyOutOfRange { index })
+        }
+    }
+
+    /// The key's index.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
 }
 
 /// Why a cell refused a caller.
@@ -187,17 +220,8 @@ impl<T> ClaimCell<T> {
     ///
     /// The cell is empty, lent now (to a lend or to an enclosing call of
     /// this key), taken, sealed, or held for another key.
-    ///
-    /// # Panics
-    ///
-    /// When `key` is not below [`KEYS`].
     #[inline(always)]
-    #[expect(
-        clippy::panic_in_result_fn,
-        reason = "a key not below KEYS is the caller's broken contract; the question of its type is open"
-    )]
-    pub fn hold<R>(&self, key: u8, f: impl FnOnce(&mut T) -> R) -> Result<Held<R>, Claim> {
-        assert!(key < KEYS, "a cell holds for keys below KEYS");
+    pub fn hold<R>(&self, key: HoldKey, f: impl FnOnce(&mut T) -> R) -> Result<Held<R>, Claim> {
         let ours = held(key);
         let first =
             match self

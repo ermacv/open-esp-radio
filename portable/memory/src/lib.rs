@@ -74,7 +74,7 @@ pub mod zeroed;
 
 pub use request_slot::{InPlaceClient, InPlaceServer, RequestSlot};
 
-pub use claim_cell::{Claim, ClaimCell, Held, KEYS};
+pub use claim_cell::{Claim, ClaimCell, Held, HoldKey, KEYS, KeyOutOfRange};
 pub use context_cell::{ContextCell, ContextProof};
 pub use dma_address::{DmaLayout, DmaRef, DmaWindow, DmaWindowAddress};
 pub use dma_bytes::DmaBytes;

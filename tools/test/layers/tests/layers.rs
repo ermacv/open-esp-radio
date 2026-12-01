@@ -9729,12 +9729,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "portable/memory/src/claim_cell.rs",
-        "clippy::panic_in_result_fn",
-        1,
-        "a key not below KEYS is the caller's broken contract; the question of its type is open",
-    ),
-    (
-        "portable/memory/src/claim_cell.rs",
         "unsafe_code",
         1,
         "the cell lends or moves its value under one winning exchange",

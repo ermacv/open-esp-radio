@@ -57,7 +57,7 @@ use oer_chips_family_boot::drivers::cores::{
     self as driver, CoreState, STALL_POLLS, Stopped, Unconfirmed,
 };
 use oer_portable_diagnostics::Note;
-use oer_portable_memory::{Claim, ClaimCell, Held};
+use oer_portable_memory::{Claim, ClaimCell, Held, HoldKey};
 use oer_portable_mmio::Placement;
 
 use crate::system::platform::core_control::{CoreControlRegisters, Uart0ClockRegisters};
@@ -73,14 +73,28 @@ pub use oer_chips_family_platform_port::SecondaryEntry;
 /// Keeps a value on the hart that made it: not `Send`.
 type ThisHart = PhantomData<*const ()>;
 
-/// A fatal path's key of its hart in the cells.
-pub(crate) const fn key(hart: Hart) -> u8 {
-    const {
-        if !(HARTS <= oer_portable_memory::KEYS as usize) {
+/// Every hart's fatal key in the cells, made from its index by the
+/// constructor that refuses an index not below the cells' keys: a hart
+/// without a key does not build.
+const HART_KEYS: [HoldKey; HARTS] = {
+    let Ok(boot) = HoldKey::new(BOOT_HART.get() as u8) else {
+        panic!("every hart has a fatal election key")
+    };
+    let mut keys = [boot; HARTS];
+    let mut at = 0;
+    while at < HARTS {
+        let Ok(key) = HoldKey::new(Hart::ALL[at].get() as u8) else {
             panic!("every hart has a fatal election key")
         };
+        keys[at] = key;
+        at += 1;
     }
-    hart.get() as u8
+    keys
+};
+
+/// A fatal path's key of its hart in the cells.
+pub(crate) const fn key(hart: Hart) -> HoldKey {
+    *hart.at(&HART_KEYS)
 }
 
 /// The chip's core-control words, installed once by the reset root.
