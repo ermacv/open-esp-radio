@@ -18,6 +18,18 @@
 //! when one could not finish (the stand, the link, an unconfirmed request
 //! or a cancellation) and none failed, or when the finish was not clean.
 #![expect(
+    clippy::use_debug,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::print_stdout,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]

@@ -316,9 +316,14 @@ impl fmt::Display for WifiConfigError {
                 formatter.write_str("the Wi-Fi service exposes no channel context")
             }
             Self::UnsupportedMonitorTap(tap) => {
+                let tap = match tap {
+                    MonitorTapPoint::Raw => "raw",
+                    MonitorTapPoint::Normalized => "normalized",
+                    MonitorTapPoint::ProtocolValidated => "protocol-validated",
+                };
                 write!(
                     formatter,
-                    "the Wi-Fi service does not implement the {tap:?} monitor tap"
+                    "the Wi-Fi service does not implement the {tap} monitor tap"
                 )
             }
             Self::UnsupportedStandaloneMonitor => formatter

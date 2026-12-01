@@ -2,7 +2,7 @@
 //! ascending top-of-range chain over the family's `[pma]` CSRs, rendered as
 //! the straight-line assembly its generated entry runs.
 
-use super::*;
+use super::{Facts, Result, String, Vec, format};
 use crate::{PmaAccess, PmaCsrs, PmaRange, PmaRegion, RegionAccess};
 
 /// One programmed entry: its byte end (the address CSR holds it shifted) and
@@ -193,6 +193,7 @@ fn resolve(range: &PmaRange, memory: &crate::Memory) -> Result<(u32, u32, PmaAcc
 mod tests {
     use super::*;
     use crate::PmaBounds;
+    use crate::generate::ToString;
     use crate::tests::tracked;
 
     #[test]

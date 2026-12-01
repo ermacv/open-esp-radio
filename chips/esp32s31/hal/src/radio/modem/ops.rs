@@ -1,6 +1,6 @@
 //! Register-local modem operations over the physical generated parts.
 #![forbid(unsafe_code)]
-use super::values::*;
+use super::values::ModemLowPowerClockDivider;
 use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::dictionaries::{IcgState, Reset};
 use oer_chips_esp32s31_pac::modem_syscon::dictionaries::ClockGate;

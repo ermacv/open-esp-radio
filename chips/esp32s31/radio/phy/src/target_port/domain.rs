@@ -4,7 +4,12 @@
 //! used by the target port and the caller's calibration inputs. The owner's
 //! `register` lends it the state in its place.
 
-use super::*;
+use super::{
+    PhyCalibrationCache, PhyCalibrationIdentity, PhyInitializationAccess, PhyRegisterOutcome,
+    PhyRegisterRunError, PhyRegisterTransition, PhyShortDelay, PhyState, PhyTargetObserver,
+    PhyTargetPortCounters, PhyTargetPortError, TargetPhyRegisterError, TargetPhyRegisterPort,
+    TargetRegistrationWitness, run_phy_register,
+};
 
 /// Caller-owned inputs for one production common-PHY registration.
 ///

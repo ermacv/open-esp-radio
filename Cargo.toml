@@ -406,7 +406,7 @@ let_underscore_must_use = "deny"
 # package with sites left expects a lint at its crate root, naming the step
 # that removes them; a host tool expects with the reason "host tool". Tests
 # may panic: Clippy's in-tests options (`clippy.toml`) cover `unwrap`,
-# `expect`, `panic!` and indexing in a test, and a crate root carries one
+# `expect`, `panic!`, indexing and printing in a test, and a crate root carries one
 # `cfg_attr(test, allow(…))` line for the rest. `disallowed_macros` refuses
 # what the root `clippy.toml` lists, or a crate's local one.
 unwrap_used = "deny"
@@ -445,8 +445,15 @@ as_underscore = "deny"
 # Air formats: a byte order is named; no value is read or written in the
 # host's.
 host_endian_bytes = "deny"
-# Static call graph: no `core::fmt` call outside tests and host tools.
+# Static call graph: no `core::fmt` call outside tests and host tools: no
+# `Debug` formatting, and no printing but a host program's own output.
 dbg_macro = "deny"
+use_debug = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+# Where code goes: an item is imported by its name, never by a glob.
+wildcard_imports = "deny"
+enum_glob_use = "deny"
 # Terminal decisions: no process end; a reset is the hardware level's.
 exit = "deny"
 # Runtime panics: an index is `get` and its `None`, never `get(..).unwrap()`.

@@ -1,7 +1,7 @@
 //! The PHY's registers and books, lent from the radio domain for the length
 //! of one operation. A loan is a borrow: letting it go gives nothing back,
 //! because nothing left the domain.
-use super::*;
+use super::{ChipPhy, CoexPtiTable, PhyRouteState, PhyStateRight, RadioDomain, SharedRadioState};
 use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
 
 /// The PHY's registers and its route state (registration epoch and

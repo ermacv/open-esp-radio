@@ -1,5 +1,17 @@
 //! Inspect a call's write summaries. Addresses select input; never semantics.
 #![expect(
+    clippy::wildcard_imports,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::use_debug,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::print_stdout,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]

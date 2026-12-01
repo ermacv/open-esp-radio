@@ -1,6 +1,13 @@
 //! Streaming structural inventory over captured byte sources. No path access.
 //! Archive framing and ELF inspection have one implementation each; consumers
 //! choose storage or presentation through synchronous borrowed-record ports.
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![expect(
     clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"

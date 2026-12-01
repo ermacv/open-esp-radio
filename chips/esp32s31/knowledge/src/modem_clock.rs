@@ -110,7 +110,11 @@ impl ModemClockModule {
 
     /// The module's exact vendor dependency set.
     pub const fn dependencies(self) -> &'static [Dependency] {
-        use Dependency::*;
+        use Dependency::{
+            AnalogI2cMaster, BtApbAndSecurity, BtIeee802154CommonBaseband, BtMac, BtPeripheral,
+            Coexistence, Etm, Ieee802154ApbAndMac, ModemAdcCommonFe, ModemPrivateFe,
+            Pll160AndModemSource, WifiApb, WifiBb, WifiBb44m, WifiBb80x1, WifiMac,
+        };
         match self {
             Self::AnalogI2cMaster => &[AnalogI2cMaster],
             Self::Phy => &[

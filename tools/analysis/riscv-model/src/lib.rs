@@ -4,6 +4,20 @@
 //! Executables are identified by the SHA-256 of their content. Physical
 //! identities retain archive ordinals and ELF table section/index pairs; names
 //! are lossless metadata, never identity keys.
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::enum_glob_use,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![expect(
     clippy::cast_lossless,
     reason = "host tool: the rule covers the code an image reaches"

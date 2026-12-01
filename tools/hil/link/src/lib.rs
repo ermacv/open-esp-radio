@@ -20,6 +20,10 @@
 //! wait in [`OUTBOUND_CAPACITY`] places and a full queue refuses a request
 //! before it leaves.
 #![expect(
+    clippy::use_debug,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]

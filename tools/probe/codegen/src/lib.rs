@@ -3,6 +3,10 @@
 //! This host-only tool owns verification ABI publication, never production
 //! behavior. Generated files live in Cargo's output directory. The catalog
 //! describes declared Rust boundary types; it does not infer private layouts.
+#![expect(
+    clippy::print_stdout,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     test,
     expect(

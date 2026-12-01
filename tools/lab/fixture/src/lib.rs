@@ -8,6 +8,10 @@
 //! (`tools/lab/fixture-helpers`) with the same types. The programs
 //! are packages without a library.
 #![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"
 )]

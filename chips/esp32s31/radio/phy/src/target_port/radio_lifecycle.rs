@@ -1,6 +1,11 @@
 //! Target execution for whole-PHY close and retained-wake transactions.
 
-use super::*;
+use super::{
+    HARDWARE_EDGE_LIMIT, Kind, PhyInitializationAccess, PhyShortDelay, PhyState,
+    PhyTargetPortError, PhyTemperatureAction, PhyTemperatureExternalBinding,
+    PhyTemperatureTransition, RF_OPERATION_LIMIT, SharedPhyAccess, TargetCompleter, delay,
+    write_i2c_direct,
+};
 use crate::lifecycle::{PhyRfCloseOperation, drive_rf_close};
 
 /// Why the current-vendor temperature observation that immediately precedes

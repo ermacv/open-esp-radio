@@ -15,6 +15,14 @@
 //! selection, at the offsets of the chip's [`FlashMap`]. A flash only writes
 //! a bundle's files (`ImageBundle::segments`).
 #![expect(
+    clippy::use_debug,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]

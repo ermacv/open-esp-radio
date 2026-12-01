@@ -1,5 +1,12 @@
 //! Borrowed RV32 static ELF image. No loading, relocation or environment models.
 #![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![cfg_attr(
     test,
     expect(
         clippy::unwrap_in_result,

@@ -1,6 +1,9 @@
 //! Bounded PBKDF2-HMAC-SHA1 work for the WPA2 passphrase mapping.
 
-use super::*;
+use super::{
+    Mac, PSK_PASSPHRASE_MAX_LEN, PSK_PASSPHRASE_MIN_LEN, PSK_PBKDF2_ITERATIONS, PSK_SSID_MAX_LEN,
+    Pmk, PskDerivationError, Zeroize, ZeroizeOnDrop,
+};
 
 /// One owner of a pending PMK derivation. Each `step` evaluates at most one
 /// HMAC; the caller schedules/yields between steps. Drop (including async
@@ -125,6 +128,7 @@ mod tests {
         clippy::unreachable
     )]
     use super::*;
+    use sha1::Sha1;
 
     #[test]
     fn rfc6070_and_previous_implementation_agree_one_hmac_per_step() {

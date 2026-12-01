@@ -1,5 +1,10 @@
 //! Owned adapters of the family adoption driver. Startup order is not HAL policy.
-use super::*;
+use super::{
+    CacheCounters, ConsoleRegisters, CoreControlRegisters, EfuseRegisters, EntropyRegisters,
+    InterruptBlocks, Mwdt0Registers, RadioHardware, ResetCauseRegisters, RwdtRegisters,
+    SoftwareInterrupts, SwdRegisters, SystemTimer, Timg0AlarmParts, Timg1AlarmParts,
+    Uart0ClockRegisters, WifiInterruptBanks,
+};
 use crate::system::cores;
 use oer_chips_esp32s31_pac::ownership::DebugPeripherals;
 use oer_chips_family_boot::adoption::{self, InitError, Port};

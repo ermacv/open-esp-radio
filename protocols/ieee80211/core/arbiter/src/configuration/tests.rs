@@ -165,3 +165,19 @@ fn distinguishes_standalone_monitor_from_concurrent_interface_tap() {
         Err(WifiConfigError::UnsupportedMonitorWithInterfaces)
     );
 }
+
+/// A refused monitor tap's message names the tap.
+#[test]
+fn an_unsupported_tap_reads_its_name() {
+    use std::string::ToString;
+    for (tap, name) in [
+        (MonitorTapPoint::Raw, "raw"),
+        (MonitorTapPoint::Normalized, "normalized"),
+        (MonitorTapPoint::ProtocolValidated, "protocol-validated"),
+    ] {
+        assert_eq!(
+            WifiConfigError::UnsupportedMonitorTap(tap).to_string(),
+            std::format!("the Wi-Fi service does not implement the {name} monitor tap")
+        );
+    }
+}

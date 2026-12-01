@@ -1,6 +1,13 @@
 //! Linux adapters of in-process linking: the external ELF linkers behind the
 //! application's `LinkerHost` port. The CLI does not link, so it does not
 //! depend on this crate.
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![expect(
     clippy::unwrap_in_result,
     reason = "host tool: the rule covers the code an image reaches"

@@ -422,6 +422,9 @@ allow-panic-in-tests = true
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-indexing-slicing-in-tests = true
+# A test's printing is its report; `print_stdout` and `print_stderr` hold
+# the code an image or a host program runs.
+allow-print-in-tests = true
 
 # Check runtime-accessible const functions as well as ordinary code.
 suppress-restriction-lint-in-const = false

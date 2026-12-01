@@ -6,7 +6,11 @@ use crate::management::{AuthenticationAlgorithm, AuthenticationTransaction};
 use crate::status::{ReasonCode, StatusCode};
 use oer_protocols_ieee802_wire::Eui48;
 
-use super::*;
+use super::{
+    ACTION_FRAME_CONTROL, CCMP_HEADER_LEN, DEAUTHENTICATION_FRAME_CONTROL,
+    OPEN_AUTHENTICATION_FRAME_CONTROL, SequenceNumber, StationFrameError, management_header,
+    split_received_management,
+};
 use crate::address::{Bssid, OwnAddress};
 
 /// An Open System request distinguishes the transmitter from the BSS.

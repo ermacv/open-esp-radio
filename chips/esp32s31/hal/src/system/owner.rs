@@ -11,7 +11,10 @@ use crate::{
     },
 };
 
-use crate::*;
+use crate::{
+    Future, PacMacInterruptEnableRegisters, PacMacInterruptEventRegisters,
+    PacMacPowerInterruptRegisters, RadioPhyRegisters, types,
+};
 
 use crate::radio::ieee80211::registers::WifiRadioRegisters;
 use crate::radio::phy::registers::RadioPhyParts;

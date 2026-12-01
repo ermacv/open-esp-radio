@@ -1,5 +1,9 @@
 //! A workspace compiler wrapper. Reporting never changes the compiler verdict.
 #![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]

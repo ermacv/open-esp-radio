@@ -2,7 +2,7 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use super::*;
+use super::{RSN_ASSOC_SECURITY_IES_CAPACITY, RSN_IE_CAPACITY, RsnFrameError};
 use oer_protocols_ieee80211_wire::element::Element;
 use oer_protocols_ieee80211_wire::element::ElementId;
 

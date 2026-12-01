@@ -4,6 +4,14 @@
 //! measurement is compared by name; a snapshot's readings by item and index,
 //! every other value leaf by leaf. Exit 0 when the two agree, 1 when they
 //! differ, 2 when a file cannot be read.
+#![expect(
+    clippy::print_stdout,
+    reason = "the differences it prints are its output"
+)]
+#![expect(
+    clippy::print_stderr,
+    reason = "its usage and read errors are its output"
+)]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     test,

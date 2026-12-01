@@ -8,6 +8,10 @@
 //! service's state, the lease history and the board journal live in one
 //! directory ([`Arbiter`], the stand model's `paths::arbiter`).
 #![expect(
+    clippy::use_debug,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "host tool: the rule covers the code an image reaches"
 )]
