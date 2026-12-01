@@ -43,6 +43,13 @@ const SEALED: u8 = 5;
 const HELD: u8 = 8;
 /// The keys a cell holds for: `0..KEYS`.
 pub const KEYS: u8 = (u8::MAX - HELD) / 2;
+const _: () = {
+    // The last key's held state and the lent state after it, counted in a
+    // type that does not overflow.
+    if HELD as u16 + 2 * KEYS as u16 > u8::MAX as u16 + 1 {
+        panic!("every key's two states fit the state byte")
+    }
+};
 
 const fn held(key: HoldKey) -> u8 {
     HELD + 2 * key.0
