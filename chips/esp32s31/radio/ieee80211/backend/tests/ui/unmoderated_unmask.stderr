@@ -1,5 +1,0 @@
-error[E0599]: no method named `unmask_rx_after_drain` found for mutable reference `&mut InterruptEpoch<Unmoderated>` in the current scope
- --> tests/ui/unmoderated_unmask.rs:7:33
-  |
-7 |     let _restored = unmoderated.unmask_rx_after_drain(); // ui-error: E0599
-  |                                 ^^^^^^^^^^^^^^^^^^^^^ method not found in `&mut InterruptEpoch<Unmoderated>`

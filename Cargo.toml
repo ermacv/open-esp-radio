@@ -155,13 +155,11 @@ members = [
     "hil/probes/esp32s31-boot-smoke",
 ]
 # Host builds and tests: every member but the chip-only firmware packages.
-# Not built. Awaiting deletion at their successor: the old Wi-Fi path (its backend, the
-# station, the radio system and its client contract) and what stands on it.
+# Not built. Awaiting deletion at their successor: what stood on the old Wi-Fi
+# path (tag `legacy-wifi-2026-11-20`).
 exclude = [
     "hil/services/load",
     "protocols/ieee80211/core/extensions/esp-now",
-    "chips/esp32s31/radio/ieee80211/backend",
-    "chips/esp32s31/radio/ieee80211/station",
     "hil/images/wifi-station",
     "hil/images/wifi-access-point",
     "examples/wifi-station",

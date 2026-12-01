@@ -11,8 +11,8 @@ The chip implementation, from its facts up to the application entry, on the
 | HAL | [`hal/`](hal/README.md) | Owners and hardware atoms: `system`, `power`, `peripherals`, `radio` |
 | Platform | [`platform/layout/`](platform/layout/README.md), [`platform/board/`](platform/board/README.md), [`platform/bootstrap/`](platform/bootstrap/README.md) | The address map, the board's settings, cold boot |
 | Drivers | [`drivers/aes/`](drivers/aes/README.md), [`radio/phy/`](radio/phy/README.md) | Typical AES; calibration, tracking, retained state and RF lifecycle |
-| Backend (sources outside the build) | [`radio/ieee80211/backend/`](radio/ieee80211/backend/README.md) | The protocol's port over the HAL: DMA, interrupts and lower MAC |
-| Facade and composition | [`radio/ieee80211/station/`](radio/ieee80211/station/README.md) (outside the build), [`platform/runtime/`](platform/runtime/README.md) | The Wi-Fi station; the image's chip platform and retained faults |
+| Port | [`radio/ieee80211/port/`](radio/ieee80211/port/README.md) | The receive port over the HAL: the ring's keeper, the MAC bank's handler |
+| Composition | [`platform/runtime/`](platform/runtime/README.md) | The image's chip platform and retained faults |
 | Application entry | [`app/`](app/README.md) | Boot, interrupt layout, executors and service tasks behind `oer` |
 
 `hal/src/radio/` holds the radio's atoms; `radio/` holds the crates above

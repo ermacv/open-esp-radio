@@ -4,11 +4,7 @@ use crate::{Domain, Kind, Record};
 
 #[test]
 fn domain_channel_ranges_partition_the_mask() {
-    let domains = [
-        Domain::Platform,
-        Domain::Phy,
-        Domain::Ieee80211,
-    ];
+    let domains = [Domain::Platform, Domain::Phy, Domain::Ieee80211];
     let mut next = 0;
     for domain in domains {
         let (first, count) = domain.channels();
@@ -83,11 +79,7 @@ fn records_are_described_by_their_set_or_generically() {
 #[test]
 fn channel_construction_returns_the_rejected_input_instead_of_panicking() {
     use crate::{Channel, InvalidChannel};
-    for domain in [
-        Domain::Platform,
-        Domain::Phy,
-        Domain::Ieee80211,
-    ] {
+    for domain in [Domain::Platform, Domain::Phy, Domain::Ieee80211] {
         let (first, count) = domain.channels();
         for index in 0..=u8::MAX {
             let channel = Channel::new(domain, index);

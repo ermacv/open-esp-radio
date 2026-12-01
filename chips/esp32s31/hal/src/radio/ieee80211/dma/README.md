@@ -132,6 +132,7 @@ compiled vendor comparison and do not establish physical DMA quiescence or
 memory-ordering sufficiency on silicon.
 
 The [storage tests](tx_storage/tests.rs) exercise publication authority and
-quarantine. The [MAC ownership tests](../../../../../radio/ieee80211/backend/tests/cases/tx_ownership.rs) exercise
-repeated generations, retained payload, stale release and failed detach. These
-are host models with explicit completion/detach inputs.
+quarantine. The old backend's MAC ownership tests
+(`chips/esp32s31/radio/ieee80211/backend/tests/cases/tx_ownership.rs` at the
+tag `legacy-wifi-2026-11-20`) exercised repeated generations, retained payload, stale release
+and failed detach.

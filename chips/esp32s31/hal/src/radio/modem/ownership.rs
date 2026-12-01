@@ -38,7 +38,7 @@ pub struct ForeignWifiMacWords {
     pub init_bit_31: bool,
 }
 
-/// Shared register ownership retained by the radio-system actor.
+/// Shared register ownership held by the radio domain (`RadioDomain`).
 pub struct SharedRadioRegisters {
     pub(crate) radio_phy: RadioPhyRegisters,
     pub(crate) coexistence: CoexistencePeripherals,

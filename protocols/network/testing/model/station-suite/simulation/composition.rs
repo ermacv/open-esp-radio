@@ -1,5 +1,6 @@
 //! The station's composition on the model's data port: the types the
-//! S31 facade names for its port (`chips/esp32s31/radio/ieee80211/station`),
+//! S31 facade named for its port (`chips/esp32s31/radio/ieee80211/station`
+//! at the tag `legacy-wifi-2026-11-20`),
 //! here over `oer-protocols-ieee80211-testing-model`, and the network end's
 //! transmit memory as a pool of the station's own transmit end
 //! (`LocalTx`), as the application's

@@ -1340,8 +1340,8 @@ its model and conformance case.
   their radio's owner on P1, called by the HIL console, and the radio's
   task on P2.
 - The Wi-Fi port is two traits of one owner, the task that holds it (the
-  contract; its S31 backend, `chips/esp32s31/radio/ieee80211/backend`, is a
-  source outside the build, awaiting deletion at its successor): the
+  contract; on the S31 its receive side is the port crate,
+  `chips/esp32s31/radio/ieee80211/port`): the
   radio's life (`RadioPort`: start, retune, stop, retire, release) and the
   data path (`DataPort`: chains, commands, the gate; `ReceivePort`:
   receive as a round). It is the owner of its hardware in the sense of

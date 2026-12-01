@@ -104,9 +104,8 @@ crate's module tree:
   monitor channel sequence and policy (`monitor/channels.rs`).
 
 Awaiting deletion at their successor:
-- the old Wi-Fi path, its backend and station
-  (`chips/esp32s31/radio/ieee80211/{backend, station}/`);
-- what stands on it: `examples/wifi-station/`,
+- what stood on the old Wi-Fi path (its backend, station, radio system and
+  client at the tag `legacy-wifi-2026-11-20`): `examples/wifi-station/`,
   `hil/images/{wifi-station, wifi-access-point}/`,
   `hil/scenarios/{wifi-load, wifi-station}/`, `hil/services/{load, wifi-station}/`;
 - what served only those images: `hil/services/{fault, sdk-station,
@@ -114,8 +113,8 @@ Awaiting deletion at their successor:
 - the old backend's retained trace recorder (`portable/trace-recorder/`).
 
 The station's acceptance suite
-(`protocols/network/testing/model/station-suite/`) is kept beside its package
-and returns to its `tests/` with the station.
+(`protocols/network/testing/model/station-suite/`) is kept beside its package;
+the station it was written for is at the tag `legacy-wifi-2026-11-20`.
 
 ## Data and supporting files
 
@@ -156,8 +155,7 @@ only for code proved neutral.
 `chips/<chip>/hal/src/` groups its modules in `system`, `power`, `peripherals`
 and `radio`; `peripherals` there holds a block's atoms, not its driver.
 `chips/<chip>/radio/` holds the crates above the HAL's radio atoms: the PHY
-driver, and under each protocol its port (`ieee80211/port`) and, as sources
-not built, its old backend and facade.
+driver, and under each protocol its port (`ieee80211/port`).
 
 ## Names
 

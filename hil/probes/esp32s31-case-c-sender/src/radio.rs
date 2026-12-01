@@ -42,7 +42,8 @@ use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 /// The stand's busy channel, 20 MHz.
 pub(crate) const CHANNEL: u8 = 13;
 /// The channel's lowered width: the PHY's channel-or-frequency argument by
-/// number and CBW 0 (`radio-system` `channel::lower_ghz2_4_channel`).
+/// number and CBW 0 (`radio-system` `channel::lower_ghz2_4_channel`, at the
+/// tag `legacy-wifi-2026-11-20`).
 pub(crate) const CBW: u8 = 0;
 
 pub(crate) type Radio = RadioDomain;
@@ -143,7 +144,8 @@ pub(crate) struct SessionParts {
 /// The platform values the MAC cold start reads.
 ///
 /// SOURCE: `oer-chips-esp32s31-radio-client` `wifi::MacColdSources` and
-/// `MAC_COEX_EVENTS` (the four events in `MacColdCoexPti::query` order).
+/// `MAC_COEX_EVENTS` (the four events in `MacColdCoexPti::query` order), at
+/// the tag `legacy-wifi-2026-11-20`.
 pub(crate) struct Sources {
     pti: [MacCoexPti; 4],
     pub(crate) tx_power: PhyTxTargetPowerProfile,
