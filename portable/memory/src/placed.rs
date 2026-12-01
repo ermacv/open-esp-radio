@@ -208,8 +208,15 @@ macro_rules! unpack_placed {
         let __value = $value;
         __value.__check(|value| { let $($ty)::+ { $($field),+ } = value; drop(($($field),+)); });
         let (__pointer, __loan) = __value.__into_raw_parts();
-        // SAFETY: the complete Rust-checked pattern names every field once.
-        unsafe { ($($crate::Placed::__field($crate::__core::ptr::addr_of_mut!((*__pointer.as_ptr()).$field), &__loan)),+) }
+        $(
+            // SAFETY: the pointer names the live, initialized value the
+            // consumed loan owned, so this field's place is in bounds.
+            let $field = unsafe { $crate::__core::ptr::addr_of_mut!((*__pointer.as_ptr()).$field) };
+            // SAFETY: the complete Rust-checked pattern names every field
+            // once: this one is projected once, from the consumed parent.
+            let $field = unsafe { $crate::Placed::__field($field, &__loan) };
+        )+
+        ($($field),+)
     }};
 }
 

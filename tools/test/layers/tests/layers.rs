@@ -9382,6 +9382,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the launch's ordered steps / the launch's owners and waits",
     ),
     (
+        "chips/family/platform/runtime/src/retained_fault.rs",
+        "clippy::mem_forget",
+        1,
+        "the record keeps the cell's claim, so that no later commit of this boot overwrites it; the CPU exception path as one module",
+    ),
+    (
         "chips/family/platform/runtime/src/secondary.rs",
         "dead_code",
         3,

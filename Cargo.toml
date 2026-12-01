@@ -415,8 +415,7 @@ disallowed_macros = "deny"
 undocumented_unsafe_blocks = "deny"
 multiple_unsafe_ops_per_block = "deny"
 unnecessary_safety_comment = "deny"
-# A level is a guard: a guard is never forgotten; a value whose destructor
-# passes to another owner says so in a `ManuallyDrop`.
+# A level is a guard: a guard is never forgotten.
 mem_forget = "deny"
 # Unsafe: a pointer conversion names both its types and its constness.
 ptr_as_ptr = "deny"

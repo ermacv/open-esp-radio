@@ -98,13 +98,14 @@ impl Claim<'_> {
     /// Several observation slots may belong to one terminal (panic plus its
     /// image hook). Each uses this same format, and each stays held until reset.
     pub fn commit(&self, cell: &RetainedCell<Record>, record: Record) -> Result<(), CommitError> {
-        // A refused record is refused before the claim, which it never takes.
-        record.peek().map_err(CommitError::Record)?;
-        // The committed record keeps its claim: no later claim of this boot
-        // overwrites it, and the reset that follows every terminal zeroes
-        // the claim's section. The claim is never released before it.
-        let mut slot = core::mem::ManuallyDrop::new(cell.try_lock().ok_or(CommitError::Held)?);
-        slot.commit(record).map_err(CommitError::Record)
+        let mut slot = cell.try_lock().ok_or(CommitError::Held)?;
+        slot.commit(record).map_err(CommitError::Record)?;
+        #[expect(
+            clippy::mem_forget,
+            reason = "the record keeps the cell's claim, so that no later commit of this boot overwrites it; the CPU exception path as one module"
+        )]
+        core::mem::forget(slot);
+        Ok(())
     }
 }
 

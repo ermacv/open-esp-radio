@@ -32,7 +32,7 @@ macro_rules! init_in_place {
         let __pointer = __storage.as_mut_ptr();
         let __fields = ($($crate::init_in_place!(@field __pointer, $field $kind $value),)+);
         // All fields now belong to the complete value, not the cleanup guards.
-        $crate::__InitField::<()>::complete(__fields);
+        $crate::__core::mem::forget(__fields);
         // SAFETY: the checked initializer includes every field. Each was
         // initialized above, with no reference to uninitialized fields.
         unsafe { __storage.assume_init_mut() }
@@ -41,24 +41,24 @@ macro_rules! init_in_place {
         // Keep caller expressions outside this macro's unsafe context.
         let __value = $value;
         // SAFETY: the destination is exclusively borrowed and valid for
-        // the struct. This field exists and is written exactly once.
-        // Raw, unaligned access also admits repr(packed) structs.
-        unsafe {
-            let __field = $crate::__core::ptr::addr_of_mut!((*$pointer).$field);
-            __field.write_unaligned(__value);
-            $crate::__InitField::new(__field)
-        }
+        // the struct, and this field exists: its place is in bounds.
+        let __field = unsafe { $crate::__core::ptr::addr_of_mut!((*$pointer).$field) };
+        // SAFETY: the field's place is valid for a write and written exactly
+        // once. Raw, unaligned access also admits repr(packed) structs.
+        unsafe { __field.write_unaligned(__value) };
+        // SAFETY: the field now holds an initialized value, owned by this
+        // guard alone until the value is complete.
+        unsafe { $crate::__InitField::new(__field) }
     }};
     (@field $pointer:ident, $field:ident => $initializer:expr) => {{
         let __initialize = $crate::__InitField::initializer($initializer);
-        // SAFETY: the checked struct initializer proves the field exists;
-        // its storage is exclusively borrowed and has not been initialized.
-        // initialize checks alignment and the returned reference's address
-        // before granting the initialized-field destruction guard.
-        unsafe {
-            let __field = $crate::__core::ptr::addr_of_mut!((*$pointer).$field);
-            $crate::__InitField::initialize(__field, __initialize)
-        }
+        // SAFETY: the checked struct initializer proves the field exists in
+        // the exclusively borrowed destination: its place is in bounds.
+        let __field = unsafe { $crate::__core::ptr::addr_of_mut!((*$pointer).$field) };
+        // SAFETY: the field's storage is exclusively borrowed and has not
+        // been initialized. initialize checks alignment and the returned
+        // reference's address before granting the destruction guard.
+        unsafe { $crate::__InitField::initialize(__field, __initialize) }
     }};
 }
 
@@ -111,21 +111,11 @@ impl<T> __InitField<T> {
     /// # Safety
     ///
     /// `pointer` must address a valid initialized `T`, exclusively owned by
-    /// this guard until it is dropped or completed. Moving `T` out of this
+    /// this guard until it is dropped or forgotten. Moving `T` out of this
     /// place must be permitted; it must not be pinned. It may be unaligned.
     #[allow(unsafe_code, reason = "only the placement macro creates field guards")]
     pub unsafe fn new(pointer: *mut T) -> Self {
         Self(pointer)
-    }
-}
-
-impl __InitField<()> {
-    /// Give every field to the complete value, whose owner drops it: the
-    /// guards end without dropping their fields: what is returned is their
-    /// `ManuallyDrop`, which drops nothing.
-    #[inline(always)]
-    pub fn complete<G>(guards: G) -> impl Sized {
-        core::mem::ManuallyDrop::new(guards)
     }
 }
 
