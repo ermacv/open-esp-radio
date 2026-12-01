@@ -27,6 +27,14 @@ The ESP32-S31 Wi-Fi port's receive side over the HAL's receive ring.
   keeper's line as the platform's contract gives it (`LevelTaskLine` of
   `oer-chips-family-platform-port`), which the executor implements for its
   level task's line.
+- **The MAC bank's handler** (`wifi_interrupt`) samples RAW, then STATUS,
+  ORs what they hold into its latch (`MacRaise`, `MacSeen`) and acknowledges
+  the sample: the RAW one when it holds a fatal assertion, whose word is kept
+  in a queue of depth one (a second while the first lies is latched as
+  `FatalWordNotKept`), the STATUS one otherwise. For a receive (`RxSuccess`
+  or `Auxiliary`) it pends the keeper's level task through its `Pend`, from
+  the handler's own witness (`Here`). It reads the bank through
+  `MacEvents`, which the crate implements for the HAL's event registers.
 - **The MAC bank's enable word** is held as a guard of two states, `Masked`
   and `Unmasked`, over one core whose drop masks every source. A way out of
   any scope masks the bank.
