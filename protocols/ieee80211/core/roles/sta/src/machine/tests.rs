@@ -764,7 +764,7 @@ fn transmitted(record: Record<'_>, mut transmit: StaTransmit<'_, Caps>, sealing:
     let qos = subtype & 0x0080 != 0;
     let ether_type = 30 + usize::from(qos) * 2 + usize::from(protected) * 8;
     let eapol = subtype & 0x000c == 0x0008
-        && frame.get(ether_type..ether_type + 2) == Some(&[0x88, 0x8e][..]);
+        && frame[..length].get(ether_type..ether_type + 2) == Some(&[0x88, 0x8e][..]);
     if eapol {
         record.eapol.push((protected, keyed));
     }

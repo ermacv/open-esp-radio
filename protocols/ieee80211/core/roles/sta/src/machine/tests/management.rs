@@ -527,3 +527,103 @@ fn a_sealed_disconnect_is_the_link_s_only_by_every_address() {
         assert!(!received(Some(at), 0), "address at {at}");
     }
 }
+
+/// Send `StaCommand::BackgroundScan` and run until the station is away from
+/// its BSS's channel: the link holds its data for the absence.
+fn away(world: &mut World<'_>, now: Instant) -> Instant {
+    world.link_actions.clear();
+    world.command(now, 81, StaCommand::BackgroundScan).unwrap();
+    world.run(now);
+    let mut at = now;
+    while !world.link_actions.contains(&LinkSeen::Hold) {
+        at = world.advance();
+    }
+    assert!(!world.link_actions.contains(&LinkSeen::Release));
+    at
+}
+
+/// Run until the station is home again: the link releases its data.
+fn home(world: &mut World<'_>) -> Instant {
+    let mut at = world.advance();
+    while !world.link_actions.contains(&LinkSeen::Release) {
+        at = world.advance();
+    }
+    at
+}
+
+fn is_sa_query_request(frame: &[u8]) -> bool {
+    frame.get(..2) == Some(&[0xd0, 0x40][..]) && frame.get(32..34) == Some(&[8, 0][..])
+}
+
+/// An SA Query that starts while the station is away from its BSS's channel
+/// (IEEE 802.11-2020, 11.13: the request goes to the AP) waits for the
+/// station's return: nothing reaches the AP while the station listens
+/// elsewhere, and the request goes once it is home.
+#[test]
+fn an_sa_query_begun_away_waits_for_the_stations_return() {
+    installed(|mint| {
+        let (mut world, _, _) = connected(mint);
+        let now = away(&mut world, at(40));
+        let before = world.frames.len();
+        world.receive(now, &plain_disconnect(0xc0, 7));
+        assert!(world.station.is_connected());
+        assert!(
+            !world.frames[before..]
+                .iter()
+                .any(|frame| is_sa_query_request(frame)),
+            "no SA Query Request while away"
+        );
+        let back = home(&mut world);
+        world.run(back);
+        assert!(
+            world.frames[before..]
+                .iter()
+                .any(|frame| is_sa_query_request(frame)),
+            "the SA Query Request once home"
+        );
+        assert!(world.station.is_connected());
+    });
+}
+
+/// A repeated Message 3 that arrives while the station is away (IEEE
+/// 802.11-2020, 12.7.6.4: the Supplicant answers it with Message 4) gets its
+/// Message 4 once the station is home, not while it listens elsewhere.
+#[test]
+fn a_repeated_message_3_received_away_is_answered_once_home() {
+    installed(|mint| {
+        let (mut world, _, m3) = connected(mint);
+        let now = away(&mut world, at(40));
+        let before = world.eapol.len();
+        world.receive(now, &m3);
+        assert!(world.station.is_connected());
+        assert_eq!(world.eapol.len(), before, "no Message 4 while away");
+        let back = home(&mut world);
+        world.run(back);
+        assert_eq!(world.eapol.len(), before + 1, "one Message 4 once home");
+        assert!(world.station.is_connected());
+    });
+}
+
+/// A group key handshake's Message 1 that arrives while the station is away
+/// (IEEE 802.11-2020, 12.7.7.2: the Supplicant answers it with Message 2)
+/// gets its Message 2 once the station is home, not while it listens
+/// elsewhere.
+#[test]
+fn a_group_rekey_received_away_is_answered_once_home() {
+    installed(|mint| {
+        let (mut world, ptk, _) = connected(mint);
+        let now = away(&mut world, at(40));
+        let before = world.eapol.len();
+        world.receive_verified(now, &rekey(&ptk, 3, 0x55, 0x77));
+        assert!(world.station.is_connected());
+        assert_eq!(world.eapol.len(), before, "no group Message 2 while away");
+        let back = home(&mut world);
+        world.run(back);
+        assert_eq!(
+            world.eapol.len(),
+            before + 1,
+            "one group Message 2 once home"
+        );
+        assert!(world.station.is_connected());
+    });
+}

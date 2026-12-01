@@ -254,3 +254,93 @@ fn contending_lends_and_keyed_holds_publish_complete_changes() {
         );
     }
 }
+
+/// While one key's call is inside, another key is refused; once that call
+/// ended, the holding key reaches the value again and the other is still
+/// refused.
+#[test]
+fn another_key_is_refused_while_the_holders_call_is_inside() {
+    let cell = ClaimCell::new();
+    cell.install(7_u32).expect("an empty cell installs");
+    let inner = cell.hold(KEY_0, |_| cell.hold(KEY_1, |value| *value));
+    assert_eq!(
+        inner,
+        Ok(Held {
+            value: Err(Claim::Kept),
+            first: true
+        })
+    );
+    assert_eq!(
+        cell.hold(KEY_0, |value| *value),
+        Ok(Held {
+            value: 7,
+            first: false
+        }),
+        "the holder reaches it again"
+    );
+    assert_eq!(cell.hold(KEY_1, |value| *value), Err(Claim::Kept));
+}
+
+/// Every key below `KEYS` holds a free cell of its own for good, reaches it
+/// again, and is refused by a cell taken, sealed or held by another key:
+/// no two keys share a state, and no key's state is another claim's.
+#[test]
+fn every_key_holds_its_own_cell_and_no_state_of_another_claim() {
+    for index in 0..KEYS {
+        let key = HoldKey::new(index).expect("a key below KEYS");
+        let other = HoldKey::new((index + 1) % KEYS).expect("a key below KEYS");
+
+        let held = ClaimCell::new();
+        held.install(u32::from(index))
+            .expect("an empty cell installs");
+        assert_eq!(
+            held.hold(key, |value| *value),
+            Ok(Held {
+                value: u32::from(index),
+                first: true
+            }),
+            "key {index} takes the free cell"
+        );
+        assert_eq!(
+            held.hold(key, |value| *value).map(|held| held.first),
+            Ok(false),
+            "key {index} reaches its cell again"
+        );
+        assert_eq!(
+            held.hold(other, |value| *value),
+            Err(Claim::Kept),
+            "key {index}'s cell refuses another key"
+        );
+        assert_eq!(
+            held.hold(key, |_| {
+                (
+                    held.hold(key, |value| *value),
+                    held.hold(other, |value| *value),
+                )
+            }),
+            Ok(Held {
+                value: (Err(Claim::Lent), Err(Claim::Kept)),
+                first: false
+            }),
+            "key {index}'s second call is lent alone: its own key waits, another is refused"
+        );
+
+        let taken = ClaimCell::new();
+        taken.install(0_u32).expect("an empty cell installs");
+        taken.take().expect("a free cell is taken");
+        assert_eq!(
+            taken.hold(key, |value| *value),
+            Err(Claim::Kept),
+            "key {index} on a taken cell"
+        );
+
+        let sealed = ClaimCell::new();
+        sealed.install(0_u32).expect("an empty cell installs");
+        sealed.seal(|_| ()).expect("a free cell is sealed");
+        assert_eq!(
+            sealed.hold(key, |value| *value),
+            Err(Claim::Kept),
+            "key {index} on a sealed cell"
+        );
+    }
+}
