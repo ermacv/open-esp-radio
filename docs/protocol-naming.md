@@ -61,7 +61,7 @@ Chip AP profile selection is separate from portable advertisement encoding.
 Public exports may retain chip/protocol prefixes to distinguish backends.
 Reexports expose an API without creating another owner. Application code can
 use the public `oer` library and context-specific local names such as
-`RadioSystem` or `NetworkRunner`. Keep meaningful lifecycle names such as
+`Console` or `AesEngine`. Keep meaningful lifecycle names such as
 `MacPrepared`, `Running`, `RfOpen` and `RfClosed`, including precise failure
 owners.
 

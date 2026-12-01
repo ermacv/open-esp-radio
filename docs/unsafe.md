@@ -70,11 +70,7 @@ Sans-IO code contains no `unsafe` and no runtime panic paths, including
 `panic!`, `unreachable!`, `todo!`, `unimplemented!`, assertions and debug
 assertions, `unwrap`/`expect`, indexing or slicing that can
 panic, arithmetic overflow or invalid division, and panicking core methods.
-Those paths return typed errors. HIL completion receiver exhaustion is a
-terminal-barrier refusal: the image retains the receiver-limit
-observations in the existing named-fault slot, keeps the operation's owners
-quarantined and resets through `fatal::reset_recording`, without executing the
-guarded action. Sans-IO crates do not depend on fatal, reset or retained-record
+Those paths return typed errors. Sans-IO crates do not depend on fatal, reset or retained-record
 owners and do not reset: reset belongs to the image or HAL owner. Their
 explicitly selected finite reset deadlines are enforced by the platform
 watchdog owner, outside sans-IO; the portable deadline policy only takes time
@@ -852,8 +848,9 @@ Each retained codec has its own claim and consumption rules ([fatal/reset limits
 
 A level's destructor is its stop: its writes and their bounded settles, with
 no wait. An end that must wait (the proof that the interrupt, receive,
-transmit and the queues are quiet) is an awaited call beside the destructor;
-a destructor that runs without it makes the last resort, and what its writes
+transmit and the queues are quiet) is an awaited call beside the destructor:
+the receive port has it (`port.rs`); the transmit path has none yet. A
+destructor that runs without it makes the last resort, and what its writes
 observed goes to the diagnostic record. It never panics and never reports a
 shutdown it did not see. Memory the hardware may still reach comes back only
 by its release proof. A forgotten owner (safe Rust permits `mem::forget`)

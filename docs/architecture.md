@@ -841,8 +841,10 @@ what has no such deadline lies on the application's level.
   A fault no stop can take down (a CPU exception, an invalid hart, a
   peripheral whose own reset a stand run refuted) ends in a named fault and
   `fatal::reset_recording`, its owners not released before the reset. That
-  is the terminal sequence, not a state an owner is left in: what its owner
-  can take down is stopped. Watchdog expiry is not an explicit fault
+  is the terminal sequence, not a state an owner is left in. What its owner
+  can take down is stopped, three owners excepted today: a refused
+  binding's token and part, a peer's client after a late answer, and the
+  single-frame transmit lease. Watchdog expiry is not an explicit fault
   transition.
 - Packet pools accept `oer-portable-memory::FrameLen<CAP>` at publication and prefix
   access. Runtime construction validates input; constants are checked at

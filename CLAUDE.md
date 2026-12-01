@@ -138,7 +138,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   exactly what exists in it: two fields that are not independent are one
   enum, and a fact that can be derived is not stored. An `Option` is a
   datum that may be absent, with one meaning; it is never a slot that is
-  filled and taken. A `bool` is one independent fact; a parameter or a
+  filled and taken. The one exception is an owner a destructor or a poll
+  gives away through `&mut self`, which says so at its site. A `bool` is one independent fact; a parameter or a
   field that selects behaviour is an enum of two names. What answers at
   once is asked inside a core's step, which is resumed with the answer;
   only what comes later is an input, so neither a core nor its pump keeps
@@ -306,8 +307,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
 - **Static call graph.** Library code an image's roots reach (drivers,
   protocols, runtimes, the platform, the application entry) makes no
   indirect call but through the executor's one waker vtable, the generated
-  interrupt table and a compiler jump table, and never reaches `core::fmt`:
-  no trait object, no function pointer chosen at run time, no `write!`,
+  interrupt table and a compiler jump table, makes no recursive call,
+  direct or through a cycle of calls, but a direct one the image's stack
+  analysis bounds: it proves that the call's own call cannot recur, and
+  never reaches `core::fmt`: no trait object, no function pointer chosen at run time, no `write!`,
   `format_args!` or `Debug`/`Display` call outside tests and host tools. A
   `dyn` the optimizer happens to devirtualize is still one. A closed set is
   a generic parameter, an enum or a tuple; diagnostics are binary records
