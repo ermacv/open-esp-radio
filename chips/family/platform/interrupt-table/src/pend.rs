@@ -195,8 +195,12 @@ pub trait PendLine<const H: u8>: Sync {
 /// of `T`'s line. Checked at build ([`Pend::new`]).
 pub struct Pend<T, R, X, L, const H: u8> {
     line: L,
-    _raisers: PhantomData<fn() -> (T, R, X)>,
+    _raisers: PhantomData<Raisers<T, R, X>>,
 }
+
+/// A pend's three entries: the task it wakes, the handler above it and the
+/// executor below it.
+type Raisers<T, R, X> = fn() -> (T, R, X);
 
 impl<T, R, X, L, const H: u8> core::fmt::Debug for Pend<T, R, X, L, H> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

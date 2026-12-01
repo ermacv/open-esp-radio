@@ -577,12 +577,12 @@ where
     /// The unit's run: its slots from `first` to the ring's end, then from
     /// its start; `None` is not a case (an `Index<N>` is below `N` and a
     /// unit's count is at most `N`), the language cannot see that.
-    fn run(&self, unit: &Completed<N>) -> Option<(&[Lent<B>], &[Lent<B>])> {
+    fn run(&self, unit: &Completed<N>) -> Option<[&[Lent<B>]; 2]> {
         let (b, a) = self.slots.split_at_checked(unit.first().get())?;
         let in_a = a.len().min(unit.count());
         let (run_a, _) = a.split_at_checked(in_a)?;
         let (run_b, _) = b.split_at_checked(unit.count().saturating_sub(in_a))?;
-        Some((run_a, run_b))
+        Some([run_a, run_b])
     }
 
     fn doorbell(&mut self) -> Result<(), Unsettled> {
@@ -772,7 +772,7 @@ where
     B: Brand<Window = DmaWindow>,
 {
     arena: &'f Arena<B, BYTES>,
-    lents: (&'f [Lent<B>], &'f [Lent<B>]),
+    lents: [&'f [Lent<B>]; 2],
     /// The first buffer's span: the unit's frame for a single unit, the
     /// whole buffer above the floor for a chain.
     first: Span<B>,
@@ -806,7 +806,7 @@ where
     /// copied.
     pub fn copy_to(&self, out: &mut [u8]) -> usize {
         let mut copied = 0;
-        for (offset, lent) in self.lents.0.iter().chain(self.lents.1).enumerate() {
+        for (offset, lent) in self.lents.into_iter().flatten().enumerate() {
             let last = offset + 1 == self.count;
             let (span, below) = match (offset, last, self.last) {
                 (0, _, _) => (self.first, 0),

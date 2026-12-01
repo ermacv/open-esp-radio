@@ -31,7 +31,6 @@ fn the_runtime_channel_capability_borrows_the_lease() {
     let (mut runtime, _clocks) = clocked.into_running();
     let domain = &mut radio;
     let mut platform = ();
-    let channel = runtime.channel_hal(&mut platform, domain, &mut right);
-    drop(channel);
+    let _channel = runtime.channel_hal(&mut platform, domain, &mut right);
     let _mac = runtime.wifi_mac_hal();
 }

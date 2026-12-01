@@ -146,7 +146,6 @@ pub(crate) fn with_registers_memory<R>(
         mac_local_time,
     };
     let result = run(&mut registers);
-    drop(registers);
     memory.push(("mac_local_time", local_time));
     (result, memory)
 }

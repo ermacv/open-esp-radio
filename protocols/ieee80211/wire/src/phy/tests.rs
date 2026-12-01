@@ -388,8 +388,7 @@ fn every_const_rate_and_symbol_fraction_matches_the_standard_formula() {
                             assert_eq!(
                                 u64::from(rate.nominal_kbps()),
                                 numerator * 1_000_000
-                                    / (denominator
-                                        * (12_800 + u64::from(gi.guard_interval().get())))
+                                    / (denominator * (12_800 + gi.guard_interval().get()))
                             );
                         }
                     }
@@ -526,11 +525,11 @@ fn the_ppdu_ends_after_its_last_octet_by_tail_padding_and_signal_extension_only(
                 .psdu_octet_sent(octets - 1)
                 .map(Nanoseconds::get)
                 .unwrap();
-            let end = u64::from(
-                rate.max_ppdu_duration(octets)
-                    .map(Duration::as_micros)
-                    .unwrap(),
-            ) * 1_000;
+            let end = rate
+                .max_ppdu_duration(octets)
+                .map(Duration::as_micros)
+                .unwrap()
+                * 1_000;
             // The signal extension, then at most one more symbol for the
             // tail bits and the short guard interval's 4-us rounding.
             assert!(last + 6_000 <= end, "{rate:?} {octets}: {last} {end}");

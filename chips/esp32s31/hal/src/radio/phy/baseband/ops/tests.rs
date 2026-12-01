@@ -22,7 +22,6 @@ fn a_restored_tone_control_capture_reproduces_the_word() {
         let captured = TxIqToneControlFields::capture(&block);
         captured.restore(&mut block);
         assert_eq!(TxIqToneControlFields::capture(&block), captured);
-        drop(block);
         assert!(changed(&before, &after).is_empty(), "{fill:#x}");
     }
 }
@@ -54,7 +53,6 @@ fn a_tone_path_edge_zeroes_both_reserved_lanes_and_keeps_the_high_nibble() {
     assert_eq!(control.bits_8_9_opaque().get(), 0);
     assert_eq!(control.bits_22_23_opaque().get(), 0);
     assert_eq!(control.bits_28_31_opaque().get(), 0xf, "the RMW keeps it");
-    drop(block);
     assert_eq!(changed(&before, &after).len(), 1);
 }
 
@@ -97,7 +95,6 @@ fn rx_gain_dc_calibration_writes_its_named_state_and_keeps_the_word() {
         // calibration graph and 0b00 in its cleanup.
         assert_eq!(control.bits_5_6_opaque().get(), expected, "{fill:#x}");
         assert_eq!(control.bits_5_6_opaque_variant(), Some(state));
-        drop(block);
         // Only those two bits of the one word may change.
         for bits in changed(&before, &after) {
             assert_eq!(bits & !(0b11 << 5), 0, "{fill:#x}: {bits:#x}");

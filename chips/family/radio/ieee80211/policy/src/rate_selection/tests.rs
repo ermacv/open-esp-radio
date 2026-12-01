@@ -10,12 +10,9 @@ use oer_protocols_ieee80211_contracts_port::{
     BandSet, HardwareServices, LowerMacCapabilities, PhyFormatSet, RETRY_STAGES, RateSupport,
     ReceiveFilter, WidthSet,
 };
-use {
-    oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode,
-    oer_protocols_ieee80211_wire::{
-        ht::ht_peer_capabilities,
-        phy::{HeMcs, HtMcs},
-    },
+use oer_protocols_ieee80211_wire::{
+    ht::ht_peer_capabilities,
+    phy::{HeMcs, HtMcs},
 };
 
 use super::*;

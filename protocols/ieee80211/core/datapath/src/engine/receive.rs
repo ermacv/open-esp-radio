@@ -55,7 +55,6 @@ use pressure::{Decision, Link, Need, Pressure, Taken};
 /// The Action subtype of a management frame.
 ///
 /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1 (Action is subtype 13).
-
 /// The most MSDUs one received A-MSDU is delivered as; an aggregate of more
 /// is refused, counted ([`RxRefusal::AmsduTooLong`]). A policy value: a
 /// received unit is one DMA buffer, and 32 subframes of a TCP

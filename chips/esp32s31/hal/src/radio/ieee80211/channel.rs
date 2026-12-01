@@ -31,7 +31,7 @@ struct ChannelRegisters<'radio> {
 )]
 impl ChannelRegisters<'_> {
     fn mac_mut(&mut self) -> &mut WifiRadioRegisters {
-        &mut self.mac
+        self.mac
     }
 
     fn radio_phy(&self) -> &RadioPhyRegisters {

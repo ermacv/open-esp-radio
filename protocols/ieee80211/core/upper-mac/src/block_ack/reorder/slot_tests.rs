@@ -200,7 +200,7 @@ fn backing_slot_id_is_independent_of_reorder_window_index() {
     )
     .unwrap();
     let highest_valid = u8::try_from(34 - 1).unwrap();
-    let first_invalid = 34 as u8;
+    let first_invalid = 34_u8;
     assert_eq!(
         reorder
             .ingest(frame(1, highest_valid))

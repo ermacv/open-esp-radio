@@ -248,7 +248,6 @@ mod tests {
         let failure = Failure::<(), _>::new(Fault::CounterLatchStuck, Owner(&drops));
         let failure = failure.map_owners(|owner| (owner, 7));
         assert_eq!(failure.fault, Fault::CounterLatchStuck);
-        drop(failure);
         assert_eq!(
             drops.get(),
             0,

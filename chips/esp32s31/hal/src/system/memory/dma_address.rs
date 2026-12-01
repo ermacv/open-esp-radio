@@ -74,6 +74,21 @@ pub(crate) struct PlacementProjection {
     base: u32,
 }
 
+/// A pinned pool's projection: the pool and each buffer's placed region, or
+/// the refusal with the placement whole.
+type PoolRegions<const F: usize, const H: usize, const T: usize, const N: usize, P> = Result<
+    (
+        &'static mut oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
+        [PlacedRegion; N],
+    ),
+    (
+        ProjectionError,
+        crate::system::memory::dma_static::Placed<
+            oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
+        >,
+    ),
+>;
+
 impl PlacementProjection {
     /// Consume the only placement authority; callers cannot supply an address.
     pub(crate) fn take<S: crate::radio::ieee80211::dma::space::DmaSpace, T>(
@@ -194,18 +209,7 @@ impl PlacementProjection {
         placed: crate::system::memory::dma_static::Placed<
             oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
         >,
-    ) -> Result<
-        (
-            &'static mut oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
-            [PlacedRegion; N],
-        ),
-        (
-            ProjectionError,
-            crate::system::memory::dma_static::Placed<
-                oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
-            >,
-        ),
-    > {
+    ) -> PoolRegions<F, H, T, N, P> {
         const {
             if !(F + H + T > 0 && F + H + T <= u32::MAX as usize) {
                 panic!("build-time check: F + H + T > 0 && F + H + T <= u32::MAX as usize")
@@ -290,6 +294,7 @@ impl PlacementProjection {
             .ok_or(ProjectionError::AddressWidth)
     }
 
+    #[cfg(test)]
     pub(crate) fn region(&self, bytes: &[u8]) -> Result<PlacedRegion, ProjectionError> {
         self.checked_region(bytes.as_ptr().addr(), bytes.len(), 1)
     }

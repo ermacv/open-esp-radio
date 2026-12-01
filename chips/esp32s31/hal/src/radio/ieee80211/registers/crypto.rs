@@ -229,7 +229,7 @@ fn store_peer_control<P: Placement>(
             .set_bit_17_opaque(false)
             .set_algorithm(value.algorithm)
             .set_direction(value.direction)
-            .set_interface(value.interface.into())
+            .set_interface(value.interface)
             .set_gcmp_256_bit_key(false)
             .set_logical_index_not_three(value.logical_index_not_three)
             .set_logical_key_index(value.logical_key_index);

@@ -167,7 +167,7 @@ fn store_rx_block_ack_peer<P: Placement>(
     });
     block.modify_rx_block_ack_entry_peer_tail_and_policy(entry, |w| {
         w.set_peer_address_tail(tail)
-            .set_interface(interface.into())
+            .set_interface(interface)
             .set_window(window.field())
             .set_bits_25_31_opaque(Bits::constant::<0>());
     });
@@ -420,7 +420,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         });
         block.modify_extra_softap_rx_block_ack_peer_tail_and_policy(|w| {
             w.set_peer_address_tail(peer_tail)
-                .set_interface(interface.into())
+                .set_interface(interface)
                 .set_window(window.field())
                 .set_bits_25_31_opaque(Bits::constant::<0>());
         });
@@ -459,7 +459,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         observed_peer_head == peer_head
             && peer_tail_and_policy.peer_address_tail() == peer_tail
-            && MacInterface::from(peer_tail_and_policy.interface()) == interface
+            && peer_tail_and_policy.interface() == interface
             && peer_tail_and_policy.window().get() == window.get()
             && peer_tail_and_policy.bits_25_31_opaque().get() == 0
             && observed_starting_sequence.get() == starting_sequence.get()
@@ -560,7 +560,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             control_unknown_clear: control.bits_1_11_opaque().get() == 0
                 && control.bits_16_29_opaque().get() == 0,
             peer: [h0, h1, h2, h3, t0, t1],
-            interface: MacInterface::from(peer_tail_and_policy.interface()),
+            interface: peer_tail_and_policy.interface(),
             window: byte(peer_tail_and_policy.window()),
             current_sequence: halfword(
                 block

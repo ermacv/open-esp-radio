@@ -209,7 +209,6 @@ fn closing_promiscuous_receive_restores_queue_three_filtering_and_auto_ack() {
     assert!(filter.dump_broadcast_check_bssid() && filter.abort_group());
     assert!(filter.receive_unicast_check_bssid());
     assert!(filter.receive_broadcast_check_bssid() && filter.receive_unicast_check_da());
-    drop(owners);
     assert_eq!(before.changes(&after).len(), 1);
 }
 

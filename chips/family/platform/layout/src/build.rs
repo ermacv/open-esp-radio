@@ -231,7 +231,7 @@ fn stack_allocation(
 
 fn image_stack_bytes(value: &str, memory: u32) -> Result<u32, &'static str> {
     let bytes: u32 = value.parse().map_err(|_| "stack allocation is not a u32")?;
-    if bytes % 16 != 0 || bytes >= memory {
+    if !bytes.is_multiple_of(16) || bytes >= memory {
         return Err("stack allocation must be aligned to 16 bytes and fit its memory");
     }
     Ok(bytes)

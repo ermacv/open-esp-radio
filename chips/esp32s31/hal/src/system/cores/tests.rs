@@ -408,7 +408,7 @@ mod launch {
     use crate::peripherals::reset_cause::{ResetCauseRegisters, ResetCauses};
     use crate::system::cores::launch::{LaunchPermit, retire_with, start_with};
     use crate::system::cores::{SecondaryEntry, SecondaryHart, StartError};
-    use core::cell::Cell;
+
     use oer_chips_esp32s31_pac::Bits;
     use oer_chips_esp32s31_pac::{instances, interrupt_core::InterruptCore1};
     use oer_portable_bounded::Index;

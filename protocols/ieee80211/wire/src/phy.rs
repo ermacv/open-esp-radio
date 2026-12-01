@@ -546,7 +546,8 @@ impl HeRate {
 pub const HT_MIXED_MAX_TXTIME: Duration = const {
     // L-STF, L-LTF and L-SIG, then 4 us symbols of 24 data bits carrying
     // SERVICE, LENGTH octets and the tail (17.4.3).
-    let symbols = (16_u64 + 8 * 4_095 + 6 + 23) / 24;
+    let bits = 16_u64 + 8 * 4_095 + 6;
+    let symbols = bits / 24 + if bits.is_multiple_of(24) { 0 } else { 1 };
     Duration::from_micros(20 + 4 * symbols)
 };
 

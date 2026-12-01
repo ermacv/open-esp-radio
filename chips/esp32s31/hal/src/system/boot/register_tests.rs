@@ -26,7 +26,7 @@ use super::{
     MemDivider, PsramRegisters, PsramSupplyLevel,
 };
 use oer_chips_esp32s31_pac::{
-    cache::CacheBoot as Cache, cache::cache_host, hp_alive_sys::HpAliveSysPllClock as HpAliveSys,
+    cache::cache_host, hp_alive_sys::HpAliveSysPllClock as HpAliveSys,
     hp_sys_clkrst::HpSysClkrstBootClock as HpSysClkrst, instances,
     iomux_mspi_pin::IomuxMspiPsramPins as IomuxMspiPin,
     lp_aonclkrst::LpAonClkrstCpll as LpAonClkrst, pmu::PmuBootClock as Pmu,
@@ -449,16 +449,12 @@ fn each_read_mode_writes_its_rom_opcode_address_bits_and_dummy_cycles() {
         assert_eq!(user2.usr_command_value(), opcode, "{mode:?}");
         assert_eq!(user2.usr_command_bitlen().get(), 7, "an eight-bit command");
         let user1 = view.read_user1();
-        assert_eq!(
-            u32::from(user1.usr_addr_bitlen().get()) + 1,
-            address_bits,
-            "{mode:?}"
-        );
+        assert_eq!(user1.usr_addr_bitlen().get() + 1, address_bits, "{mode:?}");
         let user = view.read_user();
         assert_eq!(user.usr_dummy(), dummy_cycles > 0, "{mode:?}");
         if dummy_cycles > 0 {
             assert_eq!(
-                u32::from(user1.usr_dummy_cyclelen().get()) + 1,
+                user1.usr_dummy_cyclelen().get() + 1,
                 dummy_cycles,
                 "{mode:?}"
             );

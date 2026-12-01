@@ -123,7 +123,7 @@ fn refusing_a_projection_returns_the_exact_unchanged_placement() {
         _,
         _,
     >(placed, |_, projection| projection.region(&[0; 128]));
-    let (error, returned) = result.err().expect("foreign region is refused");
+    let (error, returned) = result.expect_err("foreign region is refused");
     assert_eq!(error, super::ProjectionError::OutsideAllocation);
     assert_eq!(core::ptr::from_ref(returned.as_ref()).addr(), original);
     assert_eq!(*returned.into_inner(), [7; 4]);

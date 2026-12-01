@@ -71778,7 +71778,7 @@ pub mod fe {
                 &mut self,
                 value: super::super::layouts::PhyFrequencyMemoryRecordCapAndSdm,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xff000000) | (u32::from(value.bits()) & 0xffffff);
+                self.0 = (self.0 & 0xff000000) | (value.bits() & 0xffffff);
                 self
             }
 
@@ -71789,7 +71789,7 @@ pub mod fe {
                 &mut self,
                 value: super::super::layouts::PhyFrequencyMemoryRecordSdmHigh,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xff000000) | (u32::from(value.bits()) & 0xffffff);
+                self.0 = (self.0 & 0xff000000) | (value.bits() & 0xffffff);
                 self
             }
 
@@ -71800,7 +71800,7 @@ pub mod fe {
                 &mut self,
                 value: super::super::layouts::PhyFrequencyMemoryRecordXtalDuty,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xff000000) | (u32::from(value.bits()) & 0xffffff);
+                self.0 = (self.0 & 0xff000000) | (value.bits() & 0xffffff);
                 self
             }
 
@@ -71811,7 +71811,7 @@ pub mod fe {
                 &mut self,
                 value: super::super::layouts::PhyFrequencyI2cCommandCommand,
             ) -> &mut Self {
-                self.0 = (self.0 & 0xff000000) | (u32::from(value.bits()) & 0xffffff);
+                self.0 = (self.0 & 0xff000000) | (value.bits() & 0xffffff);
                 self
             }
 
@@ -78544,7 +78544,17 @@ pub mod fe {
             /// SOURCE: ROM_REV0_PHY_IQ_COEFFICIENTS.
             #[inline]
             pub fn set_tx_iq_gain_coefficient_saturated(&mut self, value: i8) -> &mut Self {
-                let value = value.max(-31_i8).min(31_i8);
+                #[expect(
+                    clippy::manual_clamp,
+                    reason = "`Ord::clamp` asserts its bounds at run time; this form has no panic path"
+                )]
+                let value = if value < -31_i8 {
+                    -31_i8
+                } else if value > 31_i8 {
+                    31_i8
+                } else {
+                    value
+                };
                 self.0 = (self.0 & 0xffffffc0) | (u32::from(value.cast_unsigned()) & 0x3f);
                 self
             }
@@ -78561,7 +78571,17 @@ pub mod fe {
             /// SOURCE: ROM_REV0_PHY_IQ_COEFFICIENTS.
             #[inline]
             pub fn set_tx_iq_phase_coefficient_saturated(&mut self, value: i8) -> &mut Self {
-                let value = value.max(-63_i8).min(63_i8);
+                #[expect(
+                    clippy::manual_clamp,
+                    reason = "`Ord::clamp` asserts its bounds at run time; this form has no panic path"
+                )]
+                let value = if value < -63_i8 {
+                    -63_i8
+                } else if value > 63_i8 {
+                    63_i8
+                } else {
+                    value
+                };
                 self.0 = (self.0 & 0xffffe03f) | ((u32::from(value.cast_unsigned()) & 0x7f) << 6);
                 self
             }
@@ -270571,10 +270591,8 @@ pub mod wifi_bb {
         /// its end.
         ///
         /// SOURCE: HIL_VENDOR_CALIBRATION_REGISTERS_2026_09_27.
-        pub fn radio_phy_register_image(&self, index: usize) -> Option<u32> {
-            match index {
-                _ => None,
-            }
+        pub fn radio_phy_register_image(&self, _index: usize) -> Option<u32> {
+            None
         }
     }
 

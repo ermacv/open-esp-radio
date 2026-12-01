@@ -122,6 +122,13 @@ impl Io<'_> {
 
     /// The original channel command/completion body keeps its own poll frame.
     #[inline(never)]
+    #[cfg_attr(
+        not(target_arch = "riscv32"),
+        expect(
+            clippy::extra_unused_type_parameters,
+            reason = "`D` is the chip build's short delay; the host build has no direct route"
+        )
+    )]
     fn channel_direct<
         D: super::super::wait::PhyShortDelay,
         C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
@@ -335,8 +342,10 @@ impl Io<'_> {
                 let limit =
                     crate::executor::wait::short_limit::<D>(remaining).ok_or(Failure::Binding)?;
                 D::settle(clock, limit);
+                // A test build has one route, the tests' own.
                 #[cfg(test)]
-                if let Self::Test(io) = self {
+                {
+                    let Self::Test(io) = self;
                     io.rfpll::<D>(Action::Search(search::Action::DelayMicros(
                         remaining as u32,
                     )))?;
@@ -396,8 +405,10 @@ impl Io<'_> {
                     search::Action::ReadStatus => Kind::Status,
                     _ => return Err(Failure::Binding),
                 };
+                // A test build has one route, the tests' own.
                 #[cfg(test)]
-                if let Self::Test(io) = self {
+                {
+                    let Self::Test(io) = self;
                     io.prepare_rfpll_command(kind);
                 }
                 sample = super::rfpll::direct_i2c(
@@ -448,8 +459,10 @@ impl Io<'_> {
                     }
                     _ => return Err(Failure::Binding),
                 };
+                // A test build has one route, the tests' own.
                 #[cfg(test)]
-                if let Self::Test(io) = self {
+                {
+                    let Self::Test(io) = self;
                     io.rfpll::<D>(action)?;
                 }
                 Completion::Search(done)

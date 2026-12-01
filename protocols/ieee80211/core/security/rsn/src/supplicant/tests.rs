@@ -228,7 +228,7 @@ fn resolves_m1_through_typed_install_and_authenticated_m4() {
     };
     assert_eq!(request.replay_counter().get(), 2);
     assert_eq!(request.plain_key_data_len(), plain.as_bytes().len());
-    assert_eq!(request.pairwise().peer(), Eui48::new(*&AP));
+    assert_eq!(request.pairwise().peer(), Eui48::new(AP));
     assert_eq!(
         request.pairwise().key().as_bytes(),
         expected_ptk.temporal_key().as_bytes()

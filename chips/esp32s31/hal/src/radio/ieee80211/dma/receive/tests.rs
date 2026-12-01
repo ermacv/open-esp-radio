@@ -628,9 +628,8 @@ fn the_view_ends_at_last_and_after_a_dropped_unit() {
     let rung = bench.ring.walker.rings;
     let units = serve(&mut bench.ring, &clock, |view| {
         let mut units = 0;
-        while let Some(unit) = view.next_unit() {
+        while view.next_unit().is_some() {
             units += 1;
-            drop(unit);
         }
         units
     })
@@ -731,12 +730,15 @@ fn a_chain_is_copied_from_its_continuations_first_bytes_and_re_armed_after() {
     assert_eq!(bench.ring.walker.rings, 2);
 }
 
+/// What a served view handed the keeper, or the anomaly with it.
+type Served<B> = Result<Option<Handle<B>>, (RingAnomaly, Option<Handle<B>>)>;
+
 /// Serve one view in which the keeper lends the first single unit, or
 /// copies nothing: what it was handed.
 fn lend_first<B: Brand<Window = DmaWindow> + 'static>(
     bench: &mut Bench<B>,
     clock: &impl SettleCounter,
-) -> Result<Option<Handle<B>>, (RingAnomaly, Option<Handle<B>>)> {
+) -> Served<B> {
     let spare = bench.spares.pop().unwrap();
     serve(&mut bench.ring, clock, |view| match view.next_unit() {
         Some(Offered::Single(unit)) => Some(lend(unit, spare)),
@@ -832,7 +834,7 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
     bench.cursor(Some(0), Some(1));
     let spare = bench.spares.pop().unwrap();
     let clock = VirtualCounter::new(0, 0);
-    let lent = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
+    let _lent = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
         Some(Offered::Single(unit)) => Some(lend(unit, spare)),
         _ => None,
     })
@@ -858,7 +860,6 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
         COUNT,
         "the lent unit is out, every other buffer back"
     );
-    drop(lent);
     let (again, _start) = RxRing::publish_cold::<LONGEST>(place, parts, core_open());
     let buffers: Vec<u32> = again
         .table
@@ -968,7 +969,6 @@ fn serve_copying_or_anomaly<B: Brand<Window = DmaWindow> + 'static>(
         let mut given = 0;
         while let Some(unit) = view.next_unit() {
             if take == Some(given) {
-                drop(unit);
                 break;
             }
             match unit {

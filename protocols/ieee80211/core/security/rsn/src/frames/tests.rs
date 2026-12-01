@@ -167,7 +167,7 @@ fn message2_is_bound_to_its_peer_nonce_and_association_ies() {
         oer_protocols_ieee80211_wire::eapol::Nonce::new([3; 32]),
         &security_ies,
     );
-    assert_eq!(m2.peer(), Eui48::new(*&[2; 6]));
+    assert_eq!(m2.peer(), Eui48::new([2; 6]));
     let key = m2.key_frame().unwrap();
     assert_eq!(
         key.nonce(),

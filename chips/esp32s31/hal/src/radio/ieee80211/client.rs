@@ -238,7 +238,7 @@ impl WifiClocked {
     /// `modem_clock_module_disable(PERIPH_WIFI_MODULE)` switches off only
     /// the dependencies no other module holds. The caller has recovered the
     /// task owner into this value; its hold is the release's.
-    pub fn release_clocks(mut self, radio: &mut RadioDomain) -> WifiPowered {
+    pub fn release_clocks(self, radio: &mut RadioDomain) -> WifiPowered {
         radio.release_wifi_clocks(&self.registers.mac);
         let WifiClocksOn { _private: () } = self.clocks;
         WifiPowered {

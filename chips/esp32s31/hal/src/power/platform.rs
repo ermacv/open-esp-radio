@@ -232,7 +232,7 @@ impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
         ChipClockWords {
             hp_sys_clkrst_ref_160m_ctrl0: self.pll_f160m.read_ref_160m_ctrl0().record_word(),
             modem_lpcon_clk_conf: match bus {
-                ModemBus::Open { proof: _, .. } => Some(self.lpcon.read_clk_conf().record_word()),
+                ModemBus::Open { .. } => Some(self.lpcon.read_clk_conf().record_word()),
                 ModemBus::Closed => None,
             },
         }

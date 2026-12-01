@@ -37,8 +37,12 @@ use crate::Entry;
 /// };
 /// ```
 pub struct Here<'call, E> {
-    _call: PhantomData<(&'call (), *mut (), fn() -> E)>,
+    _call: PhantomData<CallMarks<'call, E>>,
 }
+
+/// A witness's marks: the call it lives in, a pointer that is neither `Send`
+/// nor `Sync`, and the entry it names.
+type CallMarks<'call, E> = (&'call (), *mut (), fn() -> E);
 
 impl<E> core::fmt::Debug for Here<'_, E> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

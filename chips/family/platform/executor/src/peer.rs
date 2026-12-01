@@ -122,6 +122,9 @@ pub struct PeerServer<Req: 'static, S: SignalExecutor, C: SignalExecutor> {
     reply: &'static IrqSignal<C>,
 }
 
+/// The two ends of a peer: the client and the server.
+type Peers<Req, S, C> = (PeerClient<Req, S, C>, PeerServer<Req, S, C>);
+
 /// Claim `slot`'s two endpoints with the server executor's `request` signal
 /// and the client executor's `reply` signal; every request the client posts
 /// is watched in `watch`, a seat the liveness supervisor of executor `C`
@@ -132,7 +135,7 @@ pub fn pair<Req, S: SignalExecutor, C: SignalExecutor>(
     request: &'static IrqSignal<S>,
     reply: &'static IrqSignal<C>,
     watch: Watch<C>,
-) -> Option<(PeerClient<Req, S, C>, PeerServer<Req, S, C>)> {
+) -> Option<Peers<Req, S, C>> {
     claim(slot, request, reply, Some(watch))
 }
 
@@ -141,7 +144,7 @@ fn claim<Req, S: SignalExecutor, C: SignalExecutor>(
     request: &'static IrqSignal<S>,
     reply: &'static IrqSignal<C>,
     watch: Option<Watch<C>>,
-) -> Option<(PeerClient<Req, S, C>, PeerServer<Req, S, C>)> {
+) -> Option<Peers<Req, S, C>> {
     let (client, server) = slot.claim_in_place()?;
     Some((
         PeerClient {

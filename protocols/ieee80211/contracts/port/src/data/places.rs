@@ -12,8 +12,8 @@ use oer_portable_time::Instant;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 
 use super::{
-    AggregatePpdu, ArenaOutcome, Brand, Complete, DataPort, Ended, FrameSet, HEADROOM, HeaderLen,
-    Layout, LongChain, LongIn, QUEUES, Queue, Sealed, TxFacts,
+    AggregatePpdu, Brand, Complete, DataPort, Ended, FrameSet, HEADROOM, HeaderLen, Layout,
+    LongChain, LongIn, QUEUES, Queue, Sealed, TxFacts,
 };
 use crate::{GateOpen, InterfaceRole, MpduLength, PortRate, RetryPlan, SingleOutcome};
 
@@ -613,7 +613,7 @@ impl<'p, 'id, M, const SLOTS: usize> LongOnAir<'p, 'id, M, SLOTS> {
         port: &'a mut P,
         facts: TxFacts,
         now: Instant,
-    ) -> Option<&'a Ended<ArenaOutcome<P::Ack, P::BlockAck, P::Denial>>>
+    ) -> Option<&'a crate::data::LongEnded<P::Ack, P::BlockAck, P::Denial>>
     where
         M: LongIn<<P::Layout as Layout>::Longs>,
     {

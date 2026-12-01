@@ -457,17 +457,17 @@ fn rx_interrupt_enable<P: Placement>(
     use super::{MacRxInterrupts, MacRxLane};
     let value = interrupt.read_enable();
     MacRxInterrupts::of_bit(
-        (value.rx_associated_auxiliary_5()
-            == oer_chips_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Enabled),
+        value.rx_associated_auxiliary_5()
+            == oer_chips_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary5::Enabled,
         MacRxLane::Auxiliary5,
     )
     .union(MacRxInterrupts::of_bit(
-        (value.rx_success() == oer_chips_esp32s31_pac::wifi_mac::enable::RxSuccess::Enabled),
+        value.rx_success() == oer_chips_esp32s31_pac::wifi_mac::enable::RxSuccess::Enabled,
         MacRxLane::Success,
     ))
     .union(MacRxInterrupts::of_bit(
-        (value.rx_associated_auxiliary_24()
-            == oer_chips_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Enabled),
+        value.rx_associated_auxiliary_24()
+            == oer_chips_esp32s31_pac::wifi_mac::enable::RxAssociatedAuxiliary24::Enabled,
         MacRxLane::Auxiliary24,
     ))
 }

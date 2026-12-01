@@ -8,7 +8,7 @@ fn a_message_owns_its_peer_and_the_mic_it_was_given() {
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(9),
     );
     m4.set_mic(&[0xa5; 16]);
-    assert_eq!(m4.peer(), Eui48::new(*&[1; 6]));
+    assert_eq!(m4.peer(), Eui48::new([1; 6]));
     assert_eq!(&m4.as_bytes()[81..97], &[0xa5; 16]);
 }
 

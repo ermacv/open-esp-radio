@@ -32,7 +32,7 @@ fn cold_rx_borrows_one_program_and_rejects_an_external_leaf_completion() {
         std::format!("{:?}", parent.rx_program_mut().expect("same program")),
         before
     );
-    assert!(!(&parent_state).rx_gain_init_parameters().tables_initialized);
+    assert!(!parent_state.rx_gain_init_parameters().tables_initialized);
     Oracle::default().run(parent.rx_program_mut().expect("same program"));
     assert_eq!(
         parent
@@ -40,7 +40,7 @@ fn cold_rx_borrows_one_program_and_rejects_an_external_leaf_completion() {
             .expect("terminal child handoff"),
         super::PhyBbInitLocalStep::StateAdvanced
     );
-    assert!((&parent_state).rx_gain_init_parameters().tables_initialized);
+    assert!(parent_state.rx_gain_init_parameters().tables_initialized);
     assert!(parent.rx_program_mut().is_none());
 }
 
@@ -265,7 +265,6 @@ fn complete_parent_enters_or_skips_the_guarded_calibration_prefix() {
 
     let mut retained_state = crate::state::PhyState::default();
     retained_state.mark_baseband_calibration_complete();
-    let mut retained_state = retained_state;
     let mut retained = super::PhyBbInitTransition::new();
     complete_parent_mmio(
         &mut retained,

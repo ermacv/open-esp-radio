@@ -169,14 +169,6 @@ impl<'id> PortKey<'id> {
     }
 }
 
-#[cfg(test)]
-impl PortKey<'_> {
-    /// A key for this crate's tests.
-    pub(crate) const fn new_for_tests() -> Self {
-        Self { brand: PhantomData }
-    }
-}
-
 /// A port's key, the radio stopped and the stop's right, made without an
 /// installation's mint: for the tests of a core that holds rights, never a
 /// product build.

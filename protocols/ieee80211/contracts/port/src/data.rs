@@ -530,6 +530,10 @@ impl<P> TxSlot<P> {
     }
 
     /// The slot's octets.
+    #[expect(
+        clippy::len_without_is_empty,
+        reason = "a slot holds at least its MPDU's header and body: it is never empty"
+    )]
     pub const fn len(self) -> usize {
         self.len
     }
@@ -634,6 +638,9 @@ pub struct Ended<E> {
     /// The frames the response acknowledged.
     pub acknowledged: FrameSet,
 }
+
+/// A long chain's end: its [`ArenaOutcome`] with the frames that went.
+pub(crate) type LongEnded<A, B, D> = Ended<ArenaOutcome<A, B, D>>;
 
 /// A command in progress: its kind and the rights its end returns, `H`
 /// (the gate, a slot, an installed key or agreement), the port's until its
@@ -1004,7 +1011,7 @@ pub trait DataPort<'id>: RadioPort<'id> {
         sent: u8,
         facts: TxFacts,
         now: Instant,
-    ) -> Option<&Ended<ArenaOutcome<Self::Ack, Self::BlockAck, Self::Denial>>>;
+    ) -> Option<&LongEnded<Self::Ack, Self::BlockAck, Self::Denial>>;
 
     /// Settle the ended `chain`, whose first `sent` frames went: the frames
     /// of `keep` and those that did not go stay in their places, every other

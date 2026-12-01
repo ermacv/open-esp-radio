@@ -610,12 +610,9 @@ mod seam {
     use oer_protocols_ieee80211_core_upper_mac::rate_control::{
         AmpduUnavailable, MpduOutcome, RateControl, RatePeer,
     };
-    use {
-        oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode,
-        oer_protocols_ieee80211_wire::{
-            ht::ht_peer_capabilities,
-            phy::{HtMcs, HtRate, PhyRate, PpduBandwidth},
-        },
+    use oer_protocols_ieee80211_wire::{
+        ht::ht_peer_capabilities,
+        phy::{HtMcs, PhyRate, PpduBandwidth},
     };
 
     use super::{NonZeroU16, tally};

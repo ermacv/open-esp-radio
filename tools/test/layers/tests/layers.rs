@@ -4607,7 +4607,7 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 382, WIFI_DMA),
     ("radio/ieee80211/dma/receive.rs", 842, RX_RING_ATOMS),
-    ("radio/ieee80211/dma/space.rs", 97, WIFI_DMA),
+    ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
     ("radio/ieee80211/dma/tx_ampdu_storage.rs", 1375, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 556, WIFI_DMA),
     ("radio/phy/i2c.rs", 706, PHY_DRIVER),
@@ -8829,6 +8829,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "publication token retains the initialized software-owned descriptor / start token is exposed only after the owner records hardware ownership",
     ),
     (
+        "chips/esp32s31/hal/src/radio/phy/registers.rs",
+        "dead_code",
+        16,
+        "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition (11); a block only the chip build's programs read (5)",
+    ),
+    (
         "chips/esp32s31/hal/src/radio/phy/restore.rs",
         "dead_code",
         1,
@@ -8971,6 +8977,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::result_large_err",
         1,
         "failure must return the unique allocation-free registration owner",
+    ),
+    (
+        "chips/esp32s31/radio/phy/src/executor/step/io.rs",
+        "clippy::extra_unused_type_parameters",
+        1,
+        "`D` is the chip build's short delay; the host build has no direct route",
     ),
     (
         "chips/esp32s31/radio/phy/src/lib.rs",
@@ -9617,7 +9629,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/services/radio-pair/src/lib.rs",
         "clippy::large_enum_variant",
-        4,
+        5,
         "a message: the image builds its answer once and publishes it",
     ),
     (
@@ -9927,6 +9939,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unknown, to read",
     ),
     (
+        "protocols/ieee80211/contracts/port/src/data.rs",
+        "clippy::len_without_is_empty",
+        1,
+        "a slot holds at least its MPDU's header and body: it is never empty",
+    ),
+    (
         "protocols/ieee80211/contracts/port/src/lib.rs",
         "missing_docs",
         3,
@@ -9961,6 +9979,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::cast_possible_truncation",
         1,
         BY_CONTROLLER,
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/plane.rs",
+        "clippy::result_large_err",
+        1,
+        "the refusal gives the plane back by value: a move of state the rule \"State stays in its place\" counts as debt",
     ),
     (
         "protocols/ieee80211/core/datapath/src/plane.rs",

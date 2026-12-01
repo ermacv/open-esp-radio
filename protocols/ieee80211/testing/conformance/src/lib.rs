@@ -1361,14 +1361,13 @@ fn four_kinds<'id, P: DataPort<'id>>(port: &P) -> [OnePpdu<'id, P::Caps>; 4] {
         })
         .expect("a group header");
     let length = |octets: usize| MpduLength::new(octets).expect("an MPDU's length");
-    let legacy = rate.legacy().ok().expect("6 Mb/s is non-HT");
+    let legacy = rate.legacy().expect("6 Mb/s is non-HT");
     [
         OnePpdu::Acked(alone(port)),
         OnePpdu::NoAck {
             frame: SizedFrame::new(individual, length(QOS_DATA.len() + 4)).expect("a sized frame"),
             rate: rate
                 .no_ack()
-                .ok()
                 .expect("6 Mb/s carries a frame without an ACK"),
         },
         OnePpdu::Group {

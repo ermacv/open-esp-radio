@@ -427,7 +427,6 @@ fn a_binding_whose_handler_cell_is_occupied_keeps_its_owners_and_writes_nothing(
         error.fault.diagnostic(),
         (BindFaultCode::HandlerOccupied, [19, 0, 0, 0])
     );
-    drop(error);
     // Nothing written and nothing routed; the installed part stays.
     assert_eq!(router.controller.writes.len(), before);
     assert_eq!(router.controller.routes[2], None);

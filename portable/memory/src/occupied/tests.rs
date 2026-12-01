@@ -38,10 +38,17 @@ fn a_filled_place_gives_its_value_by_reference_and_back_on_vacating() {
 fn a_handle_let_go_leaves_its_value_in_the_place() {
     let drops = Cell::new(0);
     let mut place = MaybeUninit::uninit();
-    drop(Occupied::fill(&mut place, Counted(&drops, 5)));
+    let handle = Occupied::fill(&mut place, Counted(&drops, 5));
+    // The handle has no destructor: letting it go runs no code.
+    assert!(!needs_drop(&handle));
     assert_eq!(drops.get(), 0, "no drop of the value: it stays where it is");
     // SAFETY: the test reads back what the dropped handle left.
     #[allow(unsafe_code, reason = "the test checks the place's bytes")]
     let left = unsafe { place.assume_init_read() };
     assert_eq!(left.1, 5);
+}
+
+/// Whether letting a value of `T` go runs code.
+fn needs_drop<T>(_: &T) -> bool {
+    core::mem::needs_drop::<T>()
 }

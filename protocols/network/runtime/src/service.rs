@@ -97,6 +97,21 @@ enum Returned {
 /// The lane that stops a service: whoever holds its sender asks once.
 pub type StopLane = WakingSpscQueue<(), 1>;
 
+/// What a lending bind answers: the socket, or the refusal with its storage.
+type LendingBind<
+    'a,
+    'm,
+    B,
+    const SIZE: usize,
+    const DEPTH: usize,
+    const LANE: usize,
+    const CREDITS: usize,
+    H,
+> = Result<
+    LendingSocket<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>,
+    BindRefused<'a, LendingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>>,
+>;
+
 /// What a service does when memory runs out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MemoryPolicy {
@@ -811,10 +826,7 @@ impl<
         dscp: Dscp,
         group: Group<B>,
         storage: &'a mut LendingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>,
-    ) -> Result<
-        LendingSocket<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>,
-        BindRefused<'a, LendingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>>,
-    > {
+    ) -> LendingBind<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held> {
         const {
             if CREDIT == 0 || CREDIT > LANE {
                 panic!("a lending socket's credit is at least one, and its lane holds it");

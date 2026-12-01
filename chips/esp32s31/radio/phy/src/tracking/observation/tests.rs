@@ -56,9 +56,11 @@ fn calibration_names_remain_correlated_with_the_poll_and_atom_they_measure() {
     let mut execution = RxGainExecution::default();
     let mut timing = EngineTiming::default();
     for (action, poll, atom) in [(0x95, 48, 40), (24, 44, 41), (21, 48, 39)] {
-        let mut sample = EngineTiming::default();
-        sample.maximum_micros = poll;
-        sample.maximum_ready_micros = atom;
+        let sample = EngineTiming {
+            maximum_micros: poll,
+            maximum_ready_micros: atom,
+            ..EngineTiming::default()
+        };
         timing.merge(&sample);
         execution.observe_engine(&timing, action);
     }

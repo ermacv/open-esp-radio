@@ -4,9 +4,11 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{ClockRegisters, PhyPlacement};
+#[cfg(any(test, target_arch = "riscv32"))]
 use oer_chips_esp32s31_pac::Bits;
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_chips_esp32s31_pac::fe::PhyMemory;
+#[cfg(any(test, target_arch = "riscv32"))]
 use oer_portable_bounded::Index;
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_portable_mmio::Placement;
