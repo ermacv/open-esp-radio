@@ -8831,8 +8831,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/radio/phy/registers.rs",
         "dead_code",
-        1,
-        "the recovered and ADC-dump blocks are held so that no other owner takes them; no operation reads them",
+        16,
+        "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition (11); a block only the chip build's programs read (5)",
     ),
     (
         "chips/esp32s31/hal/src/radio/phy/restore.rs",

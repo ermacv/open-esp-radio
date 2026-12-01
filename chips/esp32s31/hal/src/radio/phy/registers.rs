@@ -206,10 +206,6 @@ impl<'a> RadioPlacement for HostPlacement<'a> {
 }
 
 /// The physical PHY and modem parts retained by the shared radio owner.
-#[expect(
-    dead_code,
-    reason = "the recovered and ADC-dump blocks are held so that no other owner takes them; no operation reads them"
-)]
 pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     pub(crate) phy_agc_oracle: AgcRegisters<P>,
     pub(crate) phy_baseband_config_oracle: BasebandRegisters<P>,
@@ -225,25 +221,73 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         oer_chips_esp32s31_pac::modem_syscon::ModemSysconRadio<P::ModemSyscon>,
     pub(crate) modem_syscon_clock_reset:
         oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset<P::ModemSyscon>,
+    #[expect(
+        dead_code,
+        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
+    )]
     pub(crate) phy_agc_recovered_gaps:
         oer_chips_esp32s31_pac::wifi_bb::PhyAgcRecoveredGaps<P::WifiBb>,
+    #[expect(
+        dead_code,
+        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
+    )]
     pub(crate) phy_bb_recovered_gaps:
         oer_chips_esp32s31_pac::wifi_bb::PhyBbRecoveredGaps<P::WifiBb>,
+    #[expect(
+        dead_code,
+        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
+    )]
     pub(crate) phy_brx_recovered_gaps:
         oer_chips_esp32s31_pac::wifi_bb_brx::PhyBrxRecoveredGaps<P::WifiBbBrx>,
+    #[expect(
+        dead_code,
+        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
+    )]
     pub(crate) phy_btagc_recovered: oer_chips_esp32s31_pac::bt_bb::PhyBtagcRecovered<P::BtBb>,
+    #[expect(
+        dead_code,
+        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
+    )]
     pub(crate) phy_fectrl_recovered: oer_chips_esp32s31_pac::fe::PhyFectrlRecovered<P::Fe>,
+    #[expect(
+        dead_code,
+        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
+    )]
     pub(crate) phy_adc_dump_recovered_fe: oer_chips_esp32s31_pac::fe::PhyAdcDumpRecoveredFe<P::Fe>,
+    #[expect(
+        dead_code,
+        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
+    )]
     pub(crate) phy_adc_dump_recovered_bt_bb:
         oer_chips_esp32s31_pac::bt_bb::PhyAdcDumpRecoveredBtBb<P::BtBb>,
+    #[expect(
+        dead_code,
+        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
+    )]
     pub(crate) phy_adc_dump_recovered_wifi_bb:
         oer_chips_esp32s31_pac::wifi_bb::PhyAdcDumpRecoveredWifiBb<P::WifiBb>,
+    #[expect(
+        dead_code,
+        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
+    )]
     pub(crate) phy_adc_dump_recovered_modem_datadump:
         oer_chips_esp32s31_pac::modem_datadump::PhyAdcDumpRecoveredModemDatadump<P::ModemDatadump>,
+    #[cfg_attr(
+        not(target_arch = "riscv32"),
+        expect(dead_code, reason = "a block only the chip build's programs read")
+    )]
     pub(crate) phy_fedata_recovered: oer_chips_esp32s31_pac::fe::PhyFedataRecovered<P::Fe>,
+    #[expect(
+        dead_code,
+        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
+    )]
     pub(crate) phy_fedata_wifi_recovered: oer_chips_esp32s31_pac::fe::PhyFedataWifiRecovered<P::Fe>,
     pub(crate) phy_i2c_command_ram:
         oer_chips_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam<P::I2cRam>,
+    #[cfg_attr(
+        not(target_arch = "riscv32"),
+        expect(dead_code, reason = "a block only the chip build's programs read")
+    )]
     pub(crate) phy_iq_estimator_oracle: oer_chips_esp32s31_pac::fe::PhyIqEstimatorOracle<P::Fe>,
     pub(crate) bluetooth_lp_timer_clock:
         oer_chips_esp32s31_pac::modem_lpcon::BluetoothLpTimerClock<P::ModemLpcon>,
@@ -257,10 +301,26 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     pub(crate) lp_periclkrst: oer_chips_esp32s31_pac::lp_peri_clkrst::LpPericlkrst<P::LpPeri>,
     pub(crate) lp_tsens: oer_chips_esp32s31_pac::tsens::LpTsens<P::Tsens>,
     pub(crate) i2c_ana_mst: oer_chips_esp32s31_pac::i2c_ana_mst::I2cAnaMst<P::I2c>,
+    #[cfg_attr(
+        not(target_arch = "riscv32"),
+        expect(dead_code, reason = "a block only the chip build's programs read")
+    )]
     pub(crate) phy_memory: oer_chips_esp32s31_pac::fe::PhyMemory<P::Fe>,
+    #[expect(
+        dead_code,
+        reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
+    )]
     pub(crate) phy_nrx_recovered_gaps:
         oer_chips_esp32s31_pac::wifi_bb::PhyNrxRecoveredGaps<P::WifiBb>,
+    #[cfg_attr(
+        not(target_arch = "riscv32"),
+        expect(dead_code, reason = "a block only the chip build's programs read")
+    )]
     pub(crate) phy_pbus: oer_chips_esp32s31_pac::fe::PhyPbus<P::Fe>,
+    #[cfg_attr(
+        not(target_arch = "riscv32"),
+        expect(dead_code, reason = "a block only the chip build's programs read")
+    )]
     pub(crate) phy_rx_dco_oracle: oer_chips_esp32s31_pac::fe::PhyRxDcoOracle<P::Fe>,
 }
 
