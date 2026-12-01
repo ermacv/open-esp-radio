@@ -9609,12 +9609,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "portable/crypto/src/conformance.rs",
-        "clippy::disallowed_methods",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "portable/crypto/src/conformance.rs",
         "clippy::expect_used",
         1,
         "unknown, to read",

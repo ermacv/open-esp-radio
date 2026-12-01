@@ -1,6 +1,5 @@
 #![allow(
     clippy::disallowed_macros,
-    clippy::disallowed_methods,
     clippy::panic,
     clippy::expect_used,
     clippy::unwrap_used,
@@ -72,7 +71,9 @@ where
     assert_eq!(changed, [0; 24], "an integrity failure clears the buffer");
 
     let mut short = [0; 16];
-    short.copy_from_slice(&RFC3394_4_1_CIPHERTEXT[..16]);
+    for (to, from) in short.iter_mut().zip(RFC3394_4_1_CIPHERTEXT) {
+        *to = from;
+    }
     assert_eq!(
         unwrap(engine, &kek, &mut short).err(),
         Some(KeyUnwrapError::InvalidLength),
@@ -80,7 +81,9 @@ where
     );
 
     let mut odd = [0; 25];
-    odd[..24].copy_from_slice(&RFC3394_4_1_CIPHERTEXT);
+    for (to, from) in odd.iter_mut().zip(RFC3394_4_1_CIPHERTEXT) {
+        *to = from;
+    }
     assert_eq!(
         unwrap(engine, &kek, &mut odd).err(),
         Some(KeyUnwrapError::InvalidLength),
