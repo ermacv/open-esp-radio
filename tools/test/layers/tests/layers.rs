@@ -33,8 +33,8 @@ fn the_name_follows_the_path() {
             "oer-protocols-ieee80211-core-roles-sta",
         ),
         (
-            "chips/esp32s31/radio/ieee80211/backend",
-            "oer-chips-esp32s31-radio-ieee80211-backend",
+            "chips/esp32s31/radio/ieee80211/port",
+            "oer-chips-esp32s31-radio-ieee80211-port",
         ),
         (
             "hil/probes/esp32s31-boot-smoke",
@@ -146,7 +146,7 @@ fn the_boundary_is_named_by_package_or_domain() {
         assert!(below_the_boundary(package), "{package}");
     }
     for package in [
-        "chips/esp32s31/radio/ieee80211/backend",
+        "chips/esp32s31/radio/ieee80211/port",
         "chips/esp32s31/radio/phy",
         "portable/trace",
         "portable/embassy/net",
@@ -2825,17 +2825,17 @@ serde = "1"
             &[],
         )
     };
-    let facade = Member {
+    let port = Member {
         dependencies,
         ..member(
-            "chips/esp32s31/radio/ieee80211/station",
-            "oer-chips-esp32s31-radio-ieee80211-station",
+            "chips/esp32s31/radio/ieee80211/port",
+            "oer-chips-esp32s31-radio-ieee80211-port",
             Built::Library,
             &[],
         )
     };
     assert_eq!(
-        ieee80211_foreign_edges(&[runtime, facade]),
+        ieee80211_foreign_edges(&[runtime, port]),
         [
             "oer-protocols-hil-agent",
             "oer-protocols-network-wire",
@@ -3475,10 +3475,10 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
             (Role::HardwareDriver, "chips/esp32s31/radio/phy", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/backend",
+                "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
-            (Role::Service, "chips/esp32s31/radio/system", false),
+            (Role::Service, "a service (no package)", false),
             (Role::Platform, "chips/family/platform/runtime", false),
             (Role::SharedVocabulary, "protocols/radio/coex", false),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
@@ -3513,13 +3513,9 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
         (Role::Pac, "chips/esp32s31/pac", false),
         (Role::HardwareAccess, "portable/mmio", false),
         (Role::Platform, "chips/family/platform/runtime", false),
-        (Role::Service, "chips/esp32s31/radio/system", false),
+        (Role::Service, "a service (no package)", false),
         (Role::Composition, "chips/esp32s31/platform/runtime", false),
-        (
-            Role::Facade,
-            "chips/esp32s31/radio/ieee80211/station",
-            false,
-        ),
+        (Role::Facade, "a facade (no package)", false),
         (Role::HilAgent, "protocols/hil/agent", false),
     ];
     for from in [
@@ -3539,7 +3535,7 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
         (Role::Service, true),
     ] {
         assert_eq!(
-            role_allows(from, Role::ServiceClient, "chips/esp32s31/radio/client"),
+            role_allows(from, Role::ServiceClient, "a service client (no package)"),
             allowed,
             "{from:?}"
         );
@@ -3547,12 +3543,12 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
     assert!(role_allows(
         Role::ChipAdapter,
         Role::ChipAdapter,
-        "chips/esp32s31/radio/ieee80211/backend"
+        "chips/esp32s31/radio/ieee80211/port"
     ));
     assert!(!role_allows(
         Role::Service,
         Role::ChipAdapter,
-        "chips/esp32s31/radio/ieee80211/backend"
+        "chips/esp32s31/radio/ieee80211/port"
     ));
 }
 
@@ -3575,7 +3571,7 @@ fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() 
             (Role::Hal, "chips/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/backend",
+                "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
@@ -3593,10 +3589,10 @@ fn only_a_composition_and_a_facade_assemble_runtimes_and_backends() {
                 (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", true),
                 (
                     Role::ChipAdapter,
-                    "chips/esp32s31/radio/ieee80211/backend",
+                    "chips/esp32s31/radio/ieee80211/port",
                     true,
                 ),
-                (Role::Service, "chips/esp32s31/radio/system", true),
+                (Role::Service, "a service (no package)", true),
                 (Role::Platform, "chips/family/platform/executor", true),
                 (Role::Pac, "chips/esp32s31/pac", false),
                 (Role::HilAgent, "protocols/hil/agent", false),
@@ -3614,7 +3610,7 @@ fn only_a_composition_and_a_facade_assemble_runtimes_and_backends() {
     assert!(!role_allows(
         Role::Composition,
         Role::Facade,
-        "chips/esp32s31/radio/ieee80211/station"
+        "a facade (no package)"
     ));
     for keeps in [
         Role::Facts,
@@ -3669,7 +3665,7 @@ fn an_observation_contract_names_values_and_no_owner() {
             (Role::Hal, "chips/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/backend",
+                "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
             (Role::Platform, "chips/family/platform/runtime", false),
@@ -3696,7 +3692,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/backend",
+                "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
             (Role::HardwareAccess, "portable/mmio", false),
@@ -3711,11 +3707,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
             (Role::Platform, "chips/family/platform/runtime", true),
             (Role::HardwareAccess, "portable/riscv", true),
             (Role::HardwareAccess, "portable/mmio", false),
-            (
-                Role::Facade,
-                "chips/esp32s31/radio/ieee80211/station",
-                false,
-            ),
+            (Role::Facade, "a facade (no package)", false),
             (Role::HilBinding, "hil/services/sdk-station", false),
             (Role::Hal, "chips/esp32s31/hal", false),
         ],
@@ -3724,7 +3716,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
         Role::HilBinding,
         &[
             (Role::HilAgent, "protocols/hil/agent", true),
-            (Role::Facade, "chips/esp32s31/radio/ieee80211/station", true),
+            (Role::Facade, "a facade (no package)", true),
             (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", true),
             (Role::Portable, "portable/memory", true),
             (Role::Portable, "portable/time", true),
@@ -3733,7 +3725,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
             (Role::Hal, "chips/esp32s31/hal", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/backend",
+                "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
         ],
@@ -3746,11 +3738,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
             (Role::HilSdkAgent, "hil/agent", true),
             (Role::EmbassyAdapter, "portable/embassy/net", true),
             (Role::Composition, "chips/esp32s31/platform/runtime", false),
-            (
-                Role::Facade,
-                "chips/esp32s31/radio/ieee80211/station",
-                false,
-            ),
+            (Role::Facade, "a facade (no package)", false),
             (Role::Platform, "chips/family/platform/executor", false),
             (
                 Role::ObservationContract,
@@ -3762,10 +3750,10 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
             (Role::HardwareDriver, "chips/esp32s31/radio/phy", false),
             (
                 Role::ChipAdapter,
-                "chips/esp32s31/radio/ieee80211/backend",
+                "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
-            (Role::Service, "chips/esp32s31/radio/system", false),
+            (Role::Service, "a service (no package)", false),
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", false),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
@@ -3937,7 +3925,7 @@ pac = { package = "oer-chips-esp32s31-pac", version = "1" }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 phy = { package = "oer-chips-esp32s31-radio-phy", version = "1", optional = true }
 [dev-dependencies]
-adapter = { package = "oer-chips-esp32s31-radio-ieee80211-backend", version = "1" }
+adapter = { package = "oer-chips-esp32s31-radio-ieee80211-port", version = "1" }
 "#,
             ),
             ..member(
@@ -5664,13 +5652,9 @@ fn enum_at(tokens: &[TokenTree], at: usize) -> Option<(String, Vec<String>)> {
     Some((name, variants))
 }
 
-/// S1: the packages of the claims, the entry and the facade.
+/// S1: the packages of the claims: the entry.
 fn claims_scope(path: &str) -> bool {
-    [
-        "chips/esp32s31/app",
-        "chips/esp32s31/radio/ieee80211/station",
-    ]
-    .contains(&path)
+    ["chips/esp32s31/app"].contains(&path)
 }
 
 /// S1: a place claimed at run time: `try_take`, `try_init`, `try_uninit`
@@ -6561,16 +6545,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_EXCEPTION_PATH,
     ),
     (
-        "chips/esp32s31/platform/runtime/src/radio_fault.rs::_committed",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
-        "chips/esp32s31/platform/runtime/src/radio_fault.rs::_reported",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
         "chips/esp32s31/platform/runtime/src/reset_causes.rs::_reported",
         1,
         BY_EXCEPTION_PATH,
@@ -6579,16 +6553,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "chips/esp32s31/platform/runtime/src/sampler.rs::_stale",
         1,
         "correct: the observation of an interrupt from before the timer's program: acknowledging it is the effect",
-    ),
-    (
-        "chips/esp32s31/platform/runtime/src/wifi_fault.rs::_committed",
-        1,
-        BY_EXCEPTION_PATH,
-    ),
-    (
-        "chips/esp32s31/platform/runtime/src/wifi_fault.rs::_reported",
-        1,
-        BY_EXCEPTION_PATH,
     ),
     (
         "chips/family/drivers/usb-serial-jtag/src/ownership.rs::_dropped",

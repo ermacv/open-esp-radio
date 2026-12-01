@@ -29,7 +29,7 @@ oer-portable-embassy-time = { path = "../../../portable/embassy/time" }
 oer-portable-time = { path = "../../../portable/time" }
 oer-chips-family-boot = { path = "../../family/boot" }
 oer-chips-esp32s31-platform-board = { path = "../platform/board" }
-oer-chips-esp32s31-platform-runtime = { path = "../platform/runtime", features = ["wifi-fault", "radio-fault"] }
+oer-chips-esp32s31-platform-runtime = { path = "../platform/runtime" }
 oer-chips-esp32s31-hal = { path = "../hal" }
 oer-chips-family-platform-executor = { path = "../../family/platform/executor" }
 oer-chips-family-platform-interrupt-table = { path = "../../family/platform/interrupt-table" }

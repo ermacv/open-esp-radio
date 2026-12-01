@@ -51,9 +51,6 @@ pub enum Domain {
     InvalidHart = 3,
     Phy = 4,
     Wifi = 5,
-    BluetoothGate = 6,
-    BluetoothRelease = 7,
-    Ieee802154 = 8,
     Hil = 9,
     RxChain = 10,
     Postmortem = 11,
@@ -289,7 +286,7 @@ mod tests {
     fn reboot_peek_output_refusal_and_success() {
         let first = Record::new(
             Class::UnexpectedHardware,
-            Domain::BluetoothGate,
+            Domain::Phy,
             11,
             u32::MAX,
             3,

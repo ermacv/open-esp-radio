@@ -11,18 +11,8 @@ invalid-hart = "HW_PANIC_SOURCE: chips/esp32s31/facts/chip.toml [interrupts], SO
 # chips/esp32s31/platform/runtime/src/exception.rs
 "chips/esp32s31/platform/runtime/src/exception.rs:crate::exception:retained-slot:retained_static:1" = { owner = "chips/esp32s31/platform/runtime", classes = ["cpu-exception"] }
 
-# chips/esp32s31/platform/runtime/src/radio_fault.rs
-"chips/esp32s31/platform/runtime/src/radio_fault.rs:crate::radio_fault::impl Failure::reset:terminal-entry:reset:1" = { owner = "chips/esp32s31/platform/runtime", classes = ["unexpected-hardware", "software-invariant", "exhaustion"] }
-"chips/esp32s31/platform/runtime/src/radio_fault.rs:crate::radio_fault::impl Failure::reset:terminal-reference:reset_recording:1" = { owner = "chips/esp32s31/platform/runtime", classes = ["unexpected-hardware", "software-invariant", "exhaustion"] }
-"chips/esp32s31/platform/runtime/src/radio_fault.rs:crate::radio_fault:retained-slot:retained_static:1" = { owner = "chips/esp32s31/platform/runtime", classes = ["unexpected-hardware", "software-invariant", "exhaustion"] }
-
 # chips/esp32s31/platform/runtime/src/secondary.rs
 "chips/esp32s31/platform/runtime/src/secondary.rs:crate::secondary::impl Hart1Failure::reset:terminal-entry:reset:1" = { owner = "chips/esp32s31/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"] }
-
-# chips/esp32s31/platform/runtime/src/wifi_fault.rs
-"chips/esp32s31/platform/runtime/src/wifi_fault.rs:crate::wifi_fault:retained-slot:retained_static:1" = { owner = "chips/esp32s31/platform/runtime", classes = ["unexpected-hardware"] }
-"chips/esp32s31/platform/runtime/src/wifi_fault.rs:crate::wifi_fault::reset:terminal-entry:reset:1" = { owner = "chips/esp32s31/platform/runtime", classes = ["unexpected-hardware"] }
-"chips/esp32s31/platform/runtime/src/wifi_fault.rs:crate::wifi_fault::reset:terminal-reference:reset_recording:1" = { owner = "chips/esp32s31/platform/runtime", classes = ["unexpected-hardware"] }
 
 # chips/esp32s31/hal/src/system/cores.rs
 "chips/esp32s31/hal/src/system/cores.rs:crate::system::cores::fatal:terminal-entry:fatal:1" = { owner = "chips/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "exhaustion", "cancellation", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart" }

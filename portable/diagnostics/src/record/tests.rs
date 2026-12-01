@@ -77,13 +77,7 @@ fn raw_panic_round_trip_is_independent_of_any_frame() {
 
 #[test]
 fn raw_events_round_trip_with_their_trace_identity_and_both_words() {
-    for domain in [
-        Domain::Platform,
-        Domain::Phy,
-        Domain::Ieee80211,
-        Domain::Bluetooth,
-        Domain::Ieee802154,
-    ] {
+    for domain in [Domain::Platform, Domain::Phy, Domain::Ieee80211] {
         for event in [0, 1, u8::MAX] {
             for words in [[0, 0], [u32::MAX, 0], [0, u32::MAX]] {
                 let record = Record::Event {

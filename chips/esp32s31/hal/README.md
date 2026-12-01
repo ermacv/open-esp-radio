@@ -263,7 +263,7 @@ the generated ordinary-queue geometry. Raw input is admitted with `new`;
 fixed identities use `constant`, checked during monomorphization. Bank selection
 and event acknowledgement match that domain exhaustively.
 The reserved-TXOP-slot adjustment is a known vendor difference, documented in
-[the old driver](../radio/ieee80211/backend/README.md#tx-control-bit-22), a source outside the build
+the old driver (`chips/esp32s31/radio/ieee80211/backend/README.md`, "TX control bit 22", at the tag `legacy-wifi-2026-11-20`)
 (`VENDOR_WIFI_TXOP_DESCRIPTOR_CLASS`).
 FE `+0x8d0[21:20]` remains opaque: its nonzero sample contributes diagnostic
 and RX-saturation observations, while estimator completion uses READY.

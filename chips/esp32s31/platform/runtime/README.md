@@ -7,9 +7,6 @@ Images choose their interrupt table, task set, credentials and terminal policy.
 entropy owner, paired P2/P1 timer installation, interrupt part types, the trace
 clock and the unanswered-request reset binding. Its methods consume the actual
 owned partitions; they do not claim replacement hardware or hide a fallback.
-`radio_fault::Failure` (feature `radio-fault`) carries the shared RF actor's
-failed periodic tracking, its fault class and variant path, to the same kind
-of retained reset; the next boot prints it once its whole line was written.
 
 `exception::capture` is the exception hook every S31 image passes to
 `entry!`. The runtime has already retained the trap frame before it stopped

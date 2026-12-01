@@ -57,16 +57,6 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
     // also catches another raw field added to a previously reviewed file.
     let expected = [
         ("chips/esp32s31/app/src/lib.rs", 2),
-        ("chips/esp32s31/app/src/wifi/network.rs", 1),
-        (
-            "chips/esp32s31/radio/ieee80211/backend/src/rx/control.rs",
-            6,
-        ),
-        (
-            "chips/esp32s31/radio/ieee80211/backend/src/rx/counters/stall.rs",
-            3,
-        ),
-        ("chips/esp32s31/radio/ieee80211/backend/src/rx/upper.rs", 6),
         ("chips/family/app/src/channel.rs", 3),
         ("hil/images/wifi-station/src/udp.rs", 5),
         ("hil/probes/esp32s31-case-c-sender/src/radio.rs", 6),
@@ -89,19 +79,4 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         actual, expected,
         "review raw waker additions against docs/execution-wakes.md"
     );
-}
-
-#[test]
-fn upward_notification_fields_use_the_shared_primitive() {
-    for (source, fields) in [(
-        include_str!("../../../../chips/esp32s31/radio/ieee80211/backend/src/rx/control.rs"),
-        &["runner: PriorityWaker,"][..],
-    )] {
-        for field in fields {
-            assert!(
-                source.contains(field),
-                "upward notification must retain {field}"
-            );
-        }
-    }
 }
