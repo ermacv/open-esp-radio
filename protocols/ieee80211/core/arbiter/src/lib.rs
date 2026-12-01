@@ -65,9 +65,9 @@
 //!   access point stops during an absence, the lease is cancelled
 //!   ([`CancelReason::AccessPointStopped`]) and the port returns.
 //! - **A refused move** onto a lease's channel cancels that lease
-//!   ([`CancelReason::Refused`]) and the port returns; a failed return, or
-//!   a poisoned port, stops the station and the access point
-//!   ([`LeaveReason::PortFailed`]).
+//!   ([`CancelReason::Refused`]) and the port returns; a failed return,
+//!   whose retune stops the port's radio, stops the station and the access
+//!   point ([`LeaveReason::PortFailed`]).
 //! - **The air reservation** is the arbiter's type parameter
 //!   ([`ReservationMode`]): an arbiter that reserves the access point's air
 //!   for an absence asks to close the gate with one last frame, a
@@ -365,8 +365,9 @@ pub enum LeaveReason {
     /// The upstream moved where the access point may not follow, and the
     /// policy keeps the access point.
     Unservable,
-    /// The port could not return to the access point's channel, or it is
-    /// poisoned: the station and the access point stop.
+    /// The port could not return to the access point's channel: its retune
+    /// failed and stopped the radio, and the station and the access point
+    /// stop.
     PortFailed,
 }
 

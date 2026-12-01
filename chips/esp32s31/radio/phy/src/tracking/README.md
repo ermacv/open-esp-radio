@@ -137,8 +137,8 @@ the request is programmed in every configuration, including Wi-Fi alone. The
 hooks do not themselves wait for a grant acknowledgement or prove MAC/DMA
 quiescence. OER retains the exclusive mutable radio-domain borrow through the
 complete call; the current pending-state admission supplies no additional
-hard-window or exclusive-grant check. A failed branch leaves the request
-programmed with the rest of the poisoned epoch.
+hard-window or exclusive-grant check. A failed branch ends the pass with its
+error and leaves the request programmed.
 
 The vendor composition combines archive request/event mapping with ROM release
 and timer operations. Its initializer installs the new mapper in the callback

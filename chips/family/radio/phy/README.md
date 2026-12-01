@@ -14,8 +14,8 @@ chip, PAC, executor or terminal owner:
 
 The S31 binding owns the retained-wake pair profile. The HAL supplies atom ports,
 fixed vendor write series, exclusive register custody and restore backing.
-Registration, SAR transfer, exact consuming reunion, quarantine and cancellation
-remain obligations of those affine owners. The family driver owns no fatal slot
+Registration, SAR transfer, exact consuming reunion and cancellation remain
+obligations of those affine owners. The family driver owns no fatal slot
 or reset callback. Calibration and tracking orchestration retain their current
 S31 bindings.
 

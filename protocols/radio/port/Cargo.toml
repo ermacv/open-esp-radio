@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The vocabulary every radio port shares: capacity as values, refusals and poisoning, event loss and the radio clock"
+description = "The vocabulary every radio port shares: capacity as values and the radio clock"
 readme = "README.md"
 
 [dependencies]

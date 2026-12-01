@@ -18,7 +18,7 @@ use crate::radio::phy::{
 /// Preparing TX-DC PWDET was rejected before any register access.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TxDcPwdetPrepareError {
-    /// The physical temperature/SAR-I2C owner is idle or poisoned.
+    /// The physical temperature/SAR-I2C owner is idle (`TemperatureIdle`).
     TemperatureUnavailable,
     /// Another calibration still owns the one pending restore operation.
     RestorePending,
@@ -40,7 +40,7 @@ pub enum TxDcPwdetLifecycleError {
 /// Preparing a TX-IQ tone-control restore was rejected before register access.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TxIqToneControlPrepareError {
-    /// The physical temperature/SAR-I2C owner is idle or poisoned.
+    /// The physical temperature/SAR-I2C owner is idle (`TemperatureIdle`).
     TemperatureUnavailable,
     /// Another calibration still owns the pending restore operation.
     RestorePending,
@@ -56,7 +56,7 @@ pub enum TxIqToneControlRestoreError {
 /// Preparing an RX-DCO control restore was rejected before register access.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RxDcoControlPrepareError {
-    /// The physical temperature/SAR-I2C owner is idle or poisoned.
+    /// The physical temperature/SAR-I2C owner is idle (`TemperatureIdle`).
     TemperatureUnavailable,
     /// A different calibration owns the shared restore slot.
     RestorePending,
@@ -74,7 +74,7 @@ pub enum RxDcoControlRestoreError {
 /// Preparing the Bluetooth TX-power analog-control restore was rejected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BluetoothTxPowerControlPrepareError {
-    /// The physical temperature/SAR-I2C owner is idle or poisoned.
+    /// The physical temperature/SAR-I2C owner is idle (`TemperatureIdle`).
     TemperatureUnavailable,
     /// Another calibration still owns the shared restore slot.
     RestorePending,

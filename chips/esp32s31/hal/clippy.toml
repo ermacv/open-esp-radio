@@ -1,7 +1,7 @@
-# Removed by R2, which cleans the HAL by area (tasks/323): its five
+# Removed by R2, which cleans the HAL by area (tasks/323): its four
 # run-time `debug_assert!`s
-# (power/clock/executor.rs 2, dma/tx_ampdu_storage.rs, modem/platform.rs,
-# phy/restore.rs). The root's configuration without what the HAL still calls.
+# (power/clock/executor.rs 2, modem/platform.rs, phy/restore.rs). The root's
+# configuration without what the HAL still calls.
 disallowed-methods = [
     # Only the interrupt table's once gate constructs entry tokens. Binding
     # independently checks table membership and refuses claimed storage.

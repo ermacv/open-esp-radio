@@ -321,17 +321,6 @@ impl<L> PlacedTxLease<L> {
         Self { lease, region }
     }
 
-    #[cfg(test)]
-    pub(crate) fn host_refused(
-        lease: L,
-        error: crate::system::memory::dma_address::ProjectionError,
-    ) -> Self {
-        Self {
-            lease,
-            region: Err(error),
-        }
-    }
-
     /// The lease.
     pub fn into_inner(self) -> L {
         self.lease

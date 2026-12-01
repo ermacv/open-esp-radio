@@ -254,8 +254,8 @@ runtime link uses `--orphan-handling=error`, so a mistyped section name
 cannot leave a static unplaced. A storage that publishes its own addresses
 binds from a `Placed` value: the receive ring's descriptor table is
 projected once (`RxTable::place`) and its buffers are an arena over a placed
-static (`arena!` over `dma_static!`); the TX storages pin only placed storage
-(`TxDmaStorage::pin`, `AmpduDmaStorage::pin`). Host models use `Placed::host` (test support).
+static (`arena!` over `dma_static!`); the TX storage pins only placed storage
+(`TxDmaStorage::pin`). Host models use `Placed::host` (test support).
 `DmaSpace` and `StableDmaRange` stay. The run-time window checks and the
 firmware placement warning's DMA rules are gone: the link proves what they
 checked. `cargo fw` refuses an image that enables `test-support`.

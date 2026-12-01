@@ -75,8 +75,6 @@ fn projections_keep_each_field_in_the_consumed_allocation() {
     let table = projection.table::<WifiTxDmaDescriptor>(&storage.0).unwrap();
     assert_eq!(table.first(), first);
     assert_eq!(table.element(1), projection.link(&storage.0[1]).ok());
-    let slots = projection.slots(&storage.0).unwrap();
-    assert_eq!(slots.slot(1), table.element(1).map(|link| link.address()));
     let region = projection.region(&storage.1).unwrap();
     assert_eq!(region.len(), 16);
     assert_eq!(region.at(15).unwrap().get(), region.start().get() + 15);
@@ -91,7 +89,6 @@ fn projections_refuse_foreign_fields_empty_extents_and_noncontiguous_tables() {
     assert_eq!(projection.link(&foreign), Err(OutsideAllocation));
     assert_eq!(projection.region(&[1; 32]), Err(OutsideAllocation));
     assert_eq!(projection.region(&[]), Err(Empty));
-    assert_eq!(projection.slots::<[u8; 0]>(&[[]]), Err(Empty));
     assert_eq!(projection.table::<WifiTxDmaDescriptor>(&[]), Err(Empty));
     assert_eq!(
         projection.table([&storage.0[1], &storage.0[0]]),

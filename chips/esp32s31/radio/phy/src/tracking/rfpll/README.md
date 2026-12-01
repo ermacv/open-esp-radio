@@ -102,7 +102,7 @@ sequenceDiagram
         PHY-->>Owner: Correction outcome
     else Hardware failure
         PHY-->>Owner: Error, no restoration write
-        Note over Owner: Retain/quarantine physical owner
+        Note over Owner: The core, dropped with the error, takes the PHY down
     end
 ```
 
