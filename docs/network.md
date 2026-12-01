@@ -41,20 +41,6 @@ executor. A socket lives on its network's hart.
 | `oer-protocols-bridges-ieee80211-ethernet` (`protocols/bridges/ieee80211-ethernet`) | the requested WMM user priority of an outgoing frame from its VLAN PCP or IP DSCP | the final priority, which the station decides from its link |
 | the radio runner (P2) | VIF/peer generations, power-save eligibility, rate and retry state, BA sessions, DMA descriptors, physical credits, terminal TX receipts | sockets |
 
-## TX cost model
-
-The tree has none. The model (`PpduTiming`, `TxCost`, the `MacTxWork`
-receipts) lived in the old Wi-Fi backend's `mac::tx_cost` and `mac::tx_work`
-(`chips/esp32s31/radio/ieee80211/backend` at the tag
-`legacy-wifi-2026-11-20`).
-
-## Transmit memory
-
-The S31 backend's transmit memory (an arena attempt's `TxEstimate`, the
-single MPDU's `Completed::cost`, the `TxLease` of a buffer and its home) is
-at the tag `legacy-wifi-2026-11-20`, with the backend; the tree's transmit
-path is the contract's one chain of frames on a queue.
-
 ## RX and wakes
 
 - A socket's receive mode is explicit at its bind

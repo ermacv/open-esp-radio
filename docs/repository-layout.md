@@ -92,7 +92,7 @@ Inside built packages, files stay as sources outside their
 crate's module tree:
 - the family application's observation counters
   (`chips/family/app/src/observe{.rs,/}`), whose one reader is
-  `hil/images/wifi-station`, and the S31 application's `observed.rs`.
+  `hil/images/wifi-station`.
 - the access point's SAE responder, until the access point's role serves
   SAE: `rsn`'s `authenticator/sae{.rs,/}`, the validity of a station's
   Commit and the anti-clogging tokens (`sae/access_point.rs`, with their
