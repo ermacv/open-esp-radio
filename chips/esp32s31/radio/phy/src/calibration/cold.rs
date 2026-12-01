@@ -24,7 +24,7 @@ use crate::{
             OpenI2cXpdCompletion, PhyRfInitPrefixAction, PhyRfInitPrefixCompletion,
             PhyRfInitPrefixOutcome, PhyRfInitPrefixTransition, PhyRfInitPrefixTransitionError,
             RcCalibrationAction, RcCalibrationCompletion, RfpllChargePumpAction,
-            RfpllChargePumpCompletion, analog_i2c,
+            RfpllChargePumpCompletion,
         },
         pbus::{PhyPbusClearAction, PhyPbusClearCompletion, PhyPbusForceTest},
         rfpll::{RfpllFrequencyAction, RfpllFrequencyCompletion},

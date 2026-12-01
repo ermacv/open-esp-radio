@@ -286,8 +286,8 @@ macro_rules! topics {
             )*
         }
 
-        // The fixed part of every topic fits a note; a path fills what is
-        // left, and the decoder refuses a count past the arrays.
+        // Every topic's words and names fit a note; the decoder refuses a
+        // count outside its topic's range.
         $(const _: () = {
             let words: usize = 0 $(+ words_of!($kind))*;
             let names: usize = 0 $(+ names_of!($kind))*;

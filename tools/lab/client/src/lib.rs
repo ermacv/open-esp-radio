@@ -3,6 +3,14 @@
 //! holds its lease by ([`client`]). `cargo fw`, `cargo hil` and `cargo
 //! stand` depend on this crate alone; the service's scheduler and drivers
 //! stay out of their builds.
+#![cfg_attr(
+    test,
+    expect(
+        clippy::get_unwrap,
+        clippy::large_types_passed_by_value,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![expect(
     clippy::let_underscore_must_use,
     reason = "host tool: the rule covers the code an image reaches"

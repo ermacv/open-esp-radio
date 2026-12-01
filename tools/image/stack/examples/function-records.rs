@@ -1,6 +1,10 @@
 //! Inspect the common engine's records for one linked function, independently
 //! of callback policy. Numerical addresses only select diagnostic input.
 #![expect(
+    clippy::exit,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]

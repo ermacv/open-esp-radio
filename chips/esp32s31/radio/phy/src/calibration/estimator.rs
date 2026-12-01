@@ -212,26 +212,26 @@ enum PhyDcIqTerminal {
 /// one-microsecond settles and the readiness loop inside this narrow value;
 /// the state transition is committed once after hardware cleanup.
 #[derive(Debug, Eq, PartialEq)]
-#[cfg(any(target_arch = "riscv32", test))]
+#[cfg(test)]
 pub(crate) struct PhyDcIqTargetTransaction {
     request: PhyDcIqEstimateRequest,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg(any(target_arch = "riscv32", test))]
+#[cfg(test)]
 pub(crate) struct PhyDcIqTargetCompletion {
     request: PhyDcIqEstimateRequest,
     terminal: PhyDcIqTerminal,
     operations: u16,
 }
 
-#[cfg(any(target_arch = "riscv32", test))]
+#[cfg(test)]
 impl PhyDcIqTargetCompletion {
     pub(crate) const fn operations(&self) -> u16 {
         self.operations
     }
 
-    #[cfg(any(target_arch = "riscv32", test))]
+    #[cfg(test)]
     pub(crate) const fn into_terminal(self) -> Result<PhyDcIqEstimateOutcome, PhyDcIqFailure> {
         match self.terminal {
             PhyDcIqTerminal::Complete(outcome) => Ok(outcome),
@@ -240,7 +240,7 @@ impl PhyDcIqTargetCompletion {
     }
 }
 
-#[cfg(any(target_arch = "riscv32", test))]
+#[cfg(test)]
 impl PhyDcIqTargetTransaction {
     pub(crate) const fn new(request: PhyDcIqEstimateRequest) -> Self {
         Self { request }
@@ -252,7 +252,7 @@ impl PhyDcIqTargetTransaction {
     /// A finite readiness bound is the sole intentional safety extension. A
     /// timeout still executes measurement-disable, settle and start-disable
     /// before returning its typed failure completion.
-    #[cfg(any(target_arch = "riscv32", test))]
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     pub(crate) fn execute_with<C, E>(
@@ -644,6 +644,7 @@ impl PhyDcIqMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> PhyDcIqAction {
         match self.action {
             PhyDcIqMmioAction::Configure(v0) => PhyDcIqAction::Configure(v0),

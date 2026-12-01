@@ -10,15 +10,17 @@ pub(crate) use io::Registers;
 use oer_portable_cooperate::CooperativeTimer as Timer;
 
 use crate::executor::wait::Waited;
+#[cfg(test)]
 use crate::{
     analog::pbus::{
         PhyPbusClearAction, PhyPbusClearCompletion, PhyPbusClearOutcome, PhyPbusClearTransition,
         PhyPbusForceTest, PhyPbusHardwareAction, PhyPbusHardwareBinding,
         PhyPbusHardwareObservation,
     },
-    calibration::cold::{
-        PhyColdI2cAction, PhyColdI2cObservation, PhyColdI2cOutcome, PhyColdI2cTransaction,
-    },
+    calibration::cold::PhyColdI2cOutcome,
+};
+use crate::{
+    calibration::cold::{PhyColdI2cAction, PhyColdI2cObservation, PhyColdI2cTransaction},
     tracking::observation::{EngineTiming, ReadinessTrace},
 };
 use core::{
@@ -45,6 +47,8 @@ pub(crate) const T7_ANSWER_MICROS: u64 = 100;
 
 #[derive(Clone, Copy)]
 pub(crate) enum I2cTiming {
+    /// The step tests' plain transaction timing.
+    #[cfg(test)]
     Direct,
     Temperature,
 }
@@ -57,6 +61,7 @@ pub(crate) enum Failure {
     #[cfg(target_arch = "riscv32")]
     Target(crate::target_executor::PhyTargetPortError),
 }
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Outcome {
     I2c(PhyColdI2cOutcome),
@@ -92,7 +97,9 @@ enum Work<'a> {
     CountedI2c(i2c::Counted<'a>),
     I2c(&'a mut PhyColdI2cTransaction),
     Code(Option<u8>),
+    #[cfg(test)]
     Pbus(&'a mut PhyPbusHardwareBinding),
+    #[cfg(test)]
     PbusClear {
         transition: &'a mut PhyPbusClearTransition,
         command: Option<PhyPbusHardwareBinding>,
@@ -193,12 +200,14 @@ impl<'a> Job<'a> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn pbus(
         binding: &'a mut PhyPbusHardwareBinding,
         now: Instant,
     ) -> Result<Self, Failure> {
         Self::new(Work::Pbus(binding), now, false)
     }
+    #[cfg(test)]
     pub(crate) fn clear_pbus(
         transition: &'a mut PhyPbusClearTransition,
         now: Instant,
@@ -221,6 +230,7 @@ impl<'a> Job<'a> {
         }
         Err(Failure::Binding)
     }
+    #[cfg(test)]
     pub(crate) fn outcome(&self) -> Option<Outcome> {
         if !self.finished {
             return None;
@@ -447,6 +457,7 @@ impl<'a> Job<'a> {
                     }
                 }
             }
+            #[cfg(test)]
             Work::Pbus(binding) => {
                 if matches!(binding.action(), PhyPbusHardwareAction::Complete(_)) {
                     return Ok(Step::Complete);
@@ -470,6 +481,7 @@ impl<'a> Job<'a> {
                     return Ok(Step::Complete);
                 }
             }
+            #[cfg(test)]
             Work::PbusClear {
                 transition,
                 command,

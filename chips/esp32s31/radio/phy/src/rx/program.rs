@@ -299,6 +299,7 @@ impl RxProgram {
         }
     }
 
+    #[cfg(test)]
     pub fn with_initialized_tables() -> Self {
         Self::new(PhyRxGainInitParameters {
             dc_calibrated: true,

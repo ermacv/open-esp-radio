@@ -1,4 +1,11 @@
 //! Borrowed RV32 static ELF image. No loading, relocation or environment models.
+#![cfg_attr(
+    test,
+    expect(
+        elided_lifetimes_in_paths,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"

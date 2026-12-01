@@ -1,5 +1,9 @@
 //! Inspect a call's write summaries. Addresses select input; never semantics.
 #![expect(
+    clippy::exit,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::let_underscore_must_use,
     reason = "host tool: the rule covers the code an image reaches"
 )]

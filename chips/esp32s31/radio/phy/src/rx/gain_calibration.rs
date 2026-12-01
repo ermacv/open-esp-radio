@@ -240,8 +240,6 @@ pub(crate) const WIFI_CALIBRATION_GAIN: [u16; 8] = [0x40, 0x41, 0x43, 0x6e, 0x78
 pub(crate) const SHARED_CALIBRATION_GAIN: [u16; 11] = [
     0x40, 0x41, 0x42, 0x43, 0x6e, 0x78, 0x79, 0x7b, 0x027f, 0x017f, 0x007f,
 ];
-const RX_ON_COUNT: u8 = 7;
-const RX_OFF_COUNT: u8 = 3;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxGainDcBank {
     Wifi,

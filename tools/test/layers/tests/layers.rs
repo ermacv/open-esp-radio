@@ -1,3 +1,7 @@
+#![expect(
+    elided_lifetimes_in_paths,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::expect_used,
@@ -6714,11 +6718,6 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/app/src/lib.rs", 2, BY_PUMP),
     ("chips/esp32s31/radio/phy/src/lib.rs", 1, BY_PHY_PROGRAMS),
     (
-        "chips/esp32s31/radio/phy/src/target_port.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/tracking.rs",
         2,
         BY_PHY_PROGRAMS,
@@ -8923,7 +8922,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/calibration/estimator.rs",
         "clippy::too_many_arguments",
-        2,
+        1,
         "unknown, to read",
     ),
     (
@@ -9431,6 +9430,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_PROBE,
     ),
     (
+        "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs",
+        "clippy::manual_clamp",
+        1,
+        "`Ord::clamp` asserts its bounds at run time; this form has no panic path",
+    ),
+    (
         "hil/probes/esp32s31-case-c-sender/src/main.rs",
         "clippy::cast_possible_truncation",
         1,
@@ -9523,8 +9528,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "clippy::large_enum_variant",
-        2,
-        "the hand-over's outcome is one answer by value or the hand-over's two cycle marks; its place is sized for the answer / a state is a sum: the parts at rest lie in the worker's frame either way",
+        3,
+        "the hand-over's outcome is one answer by value or the hand-over's two cycle marks; its place is sized for the answer / a state is a sum: the parts at rest lie in the worker's frame either way / a message: the level's task builds its answer once and hands it over",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
@@ -10181,6 +10186,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::large_types_passed_by_value",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "elided_lifetimes_in_paths",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
         "tools/analysis/blobray-application/src/code_coverage.rs",
         "clippy::too_many_arguments",
         1,
@@ -10489,6 +10506,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/analysis/riscv-analysis/src/lib.rs",
         "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::large_types_passed_by_value",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
@@ -10968,6 +10991,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/lab/cli/src/main.rs",
+        "clippy::exit",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11077,6 +11106,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/lab/service/src/lib.rs",
         "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/service/src/lib.rs",
+        "clippy::exit",
         1,
         "host tool: the rule covers the code an image reaches",
     ),

@@ -1,9 +1,8 @@
 //! Closed hardware routes; all dispatch is static or an enum match.
 use super::{Failure, Job, Step};
-use crate::{
-    analog::pbus::{PhyPbusHardwareBinding, PhyPbusHardwareObservation},
-    calibration::cold::{PhyColdI2cError, PhyColdI2cObservation, PhyColdI2cTransaction},
-};
+#[cfg(test)]
+use crate::analog::pbus::{PhyPbusHardwareBinding, PhyPbusHardwareObservation};
+use crate::calibration::cold::{PhyColdI2cError, PhyColdI2cObservation, PhyColdI2cTransaction};
 use oer_portable_time::Instant;
 
 pub(crate) trait Registers {
@@ -590,6 +589,7 @@ impl Io<'_> {
             }
         }
     }
+    #[cfg(test)]
     pub(super) fn pbus(
         &mut self,
         binding: &mut PhyPbusHardwareBinding,
@@ -636,6 +636,7 @@ impl Io<'_> {
             Self::Test(io) => io.temperature_code(),
         }
     }
+    #[cfg(test)]
     pub(super) fn pbus_control<K: oer_portable_settle::SettleCounter + ?Sized>(
         &mut self,
         counter: &K,
