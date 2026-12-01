@@ -358,6 +358,17 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     "cfg(oer_fault_injection)",
     "cfg(oer_cpu_load)",
 ] }
+# State stays in its place: every lifetime is used, none is a second name of
+# another, and none is hidden in a path, so a borrow is seen where it is.
+unused_lifetimes = "deny"
+redundant_lifetimes = "deny"
+elided_lifetimes_in_paths = "deny"
+# Names: an identifier is ASCII, as the standards that name it write it.
+non_ascii_idents = "deny"
+# Compile time first: a macro's variables are checked where it is defined.
+meta_variable_misuse = "deny"
+# Where code goes: a macro is imported by its path, never by `#[macro_use]`.
+macro_use_extern_crate = "deny"
 
 [workspace.lints.clippy]
 # A mutable call inside `debug_assert!` disappears from optimized firmware.
@@ -399,6 +410,32 @@ todo = "deny"
 unimplemented = "deny"
 arithmetic_side_effects = "deny"
 disallowed_macros = "deny"
+# Unsafe (CLAUDE.md): every `unsafe` block carries its `// SAFETY:` proof.
+undocumented_unsafe_blocks = "deny"
+# Unsafe: a pointer conversion names both its types and its constness.
+ptr_as_ptr = "deny"
+ptr_cast_constness = "deny"
+ref_as_ptr = "deny"
+cast_ptr_alignment = "deny"
+transmute_ptr_to_ptr = "deny"
+fn_to_numeric_cast_any = "deny"
+# Hardware dictionaries and geometry: values are exact; a float is never
+# compared for equality nor written with digits it cannot hold.
+float_cmp = "deny"
+lossy_float_literal = "deny"
+# Static call graph: no `core::fmt` call outside tests and host tools.
+dbg_macro = "deny"
+# Terminal decisions: no process end; a reset is the hardware level's.
+exit = "deny"
+# Runtime panics: an index is `get` and its `None`, never `get(..).unwrap()`.
+get_unwrap = "deny"
+# State stays in its place: what is larger than two words crosses by reference.
+large_types_passed_by_value = "deny"
+# One owner: no lock, and no borrow of a cell held across an `await`.
+mutex_atomic = "deny"
+rc_buffer = "deny"
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
 
 [profile.release]
 opt-level = 3

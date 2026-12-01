@@ -1,3 +1,7 @@
+#![expect(
+    elided_lifetimes_in_paths,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::expect_used,
@@ -10182,6 +10186,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::large_types_passed_by_value",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
+        "elided_lifetimes_in_paths",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
         "tools/analysis/blobray-application/src/code_coverage.rs",
         "clippy::too_many_arguments",
         1,
@@ -10490,6 +10506,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/analysis/riscv-analysis/src/lib.rs",
         "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::large_types_passed_by_value",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
@@ -10969,6 +10991,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/lab/cli/src/main.rs",
+        "clippy::exit",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/cli/src/main.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11078,6 +11106,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/lab/service/src/lib.rs",
         "clippy::cast_possible_truncation",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/service/src/lib.rs",
+        "clippy::exit",
         1,
         "host tool: the rule covers the code an image reaches",
     ),

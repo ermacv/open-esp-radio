@@ -1,3 +1,7 @@
+#![expect(
+    elided_lifetimes_in_paths,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     test,
     expect(
