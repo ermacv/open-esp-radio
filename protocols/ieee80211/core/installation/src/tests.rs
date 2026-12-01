@@ -479,17 +479,27 @@ fn refusal(name: &str, answer: &str) -> bool {
     matches!((name, answer), ("start", "refused") | ("retune", "failed"))
 }
 
+/// What an answer does to the right held.
+enum Gives {
+    /// The answer leaves the right as it is.
+    Kept,
+    /// The right becomes this one.
+    Becomes(&'static str),
+    /// The right is given up.
+    Released,
+}
+
 /// The right an answer gives.
-fn gives(name: &str, answer: &str) -> Option<Option<&'static str>> {
+fn gives(name: &str, answer: &str) -> Gives {
     match (name, answer) {
-        ("start", "started") | ("retune", "retuned") => Some(Some("running")),
-        ("start", "pending") => Some(Some("starting")),
-        ("retune", "pending") => Some(Some("retuning")),
-        ("start", "refused") | ("retune", "failed") | ("stop", "ok") => Some(Some("stopped")),
-        ("stop", "pending") => Some(Some("stopping")),
-        ("retire", "ok") => Some(Some("retired")),
-        ("release", "ok") => Some(None),
-        _ => None,
+        ("start", "started") | ("retune", "retuned") => Gives::Becomes("running"),
+        ("start", "pending") => Gives::Becomes("starting"),
+        ("retune", "pending") => Gives::Becomes("retuning"),
+        ("start", "refused") | ("retune", "failed") | ("stop", "ok") => Gives::Becomes("stopped"),
+        ("stop", "pending") => Gives::Becomes("stopping"),
+        ("retire", "ok") => Gives::Becomes("retired"),
+        ("release", "ok") => Gives::Released,
+        _ => Gives::Kept,
     }
 }
 
@@ -800,8 +810,10 @@ fn explore(budget: Budget, gate: &GateClosed<'_>) -> Search {
                             }
                         }
                         Item::Answer { name, answer } => {
-                            if let Some(given) = gives(name, answer) {
-                                held = given;
+                            match gives(name, answer) {
+                                Gives::Kept => {}
+                                Gives::Becomes(right) => held = Some(right),
+                                Gives::Released => held = None,
                             }
                             if (*name, *answer) == ("units_home", "home") {
                                 home = true;

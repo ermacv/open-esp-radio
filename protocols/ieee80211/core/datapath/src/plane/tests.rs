@@ -295,9 +295,9 @@ impl<'id> World<'id> {
 
     /// The holes of the aggregate that ended, as its settlement reports them.
     fn settled_holes(&mut self) -> Option<u64> {
-        let mut holes = Holes(Some(None));
+        let mut holes = Holes(None);
         self.settle_with(&mut holes);
-        holes.0.flatten()
+        holes.0
     }
 
     fn returned_sequences(&mut self) -> Vec<u16> {
@@ -310,13 +310,13 @@ impl<'id> World<'id> {
 }
 
 /// The holes of the settlement it saw.
-struct Holes(Option<Option<u64>>);
+struct Holes(Option<u64>);
 
 impl EventSink<DataEvent> for Holes {
     const ENABLED: bool = true;
     fn event(&mut self, event: DataEvent) {
         if let DataEvent::AggregateSettled(settled) = event {
-            self.0 = Some(settled.holes);
+            self.0 = settled.holes;
         }
     }
 }

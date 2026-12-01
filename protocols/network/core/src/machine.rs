@@ -1561,8 +1561,8 @@ impl<
             .and_then(|socket| socket.places.take(command.place, command.serial));
         match taken {
             None => CommandState::Gone,
-            Some(Some(outcome)) => CommandState::Finished(outcome),
-            Some(None) => CommandState::Running(command),
+            Some(crate::places::Taken::Ended(outcome)) => CommandState::Finished(outcome),
+            Some(crate::places::Taken::Running) => CommandState::Running(command),
         }
     }
 

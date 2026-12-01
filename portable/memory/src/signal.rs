@@ -177,7 +177,10 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
     ) -> Option<()> {
         self.owned(token, |owned| {
             if !owned.linked {
-                owned.next = list.push(self, token)?;
+                match list.push(self, token) {
+                    Ok(previous) => owned.next = previous,
+                    Err(AccessRefused) => return None,
+                }
                 owned.linked = true;
             }
             owned.task = Some(task);
@@ -262,12 +265,19 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalList<T, X> {
         }
     }
 
+    /// Make `signal` the head and answer the head it replaces, if any.
+    ///
+    /// # Errors
+    ///
+    /// The context's cell refused its entry or a nested borrow.
     fn push(
         &self,
         signal: &'static SignalCore<T, X>,
         token: &Entered<X>,
-    ) -> Option<Option<&'static SignalCore<T, X>>> {
-        self.head.with(token, |head| head.replace(signal))
+    ) -> Result<Option<&'static SignalCore<T, X>>, AccessRefused> {
+        self.head
+            .with(token, |head| head.replace(signal))
+            .ok_or(AccessRefused)
     }
 
     /// Observe facts without consuming them; `None` refuses context/nesting.
