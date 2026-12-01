@@ -1,6 +1,9 @@
 //! A station's data MPDU prefix, built once per association.
 
-use super::*;
+use super::{
+    Bssid, CCMP_HEADER_LEN, DataInterfaceRole, LinkProtection, MsduHeader, OwnAddress, PeerQos,
+    QosAckPolicy, SequenceNumber, WmmUserPriority, plan_data_encapsulation,
+};
 use crate::data::{
     IEEE80211_LEGACY_DATA_HEADER_LEN, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN,
     RFC1042_LLC_SNAP_PREFIX,
@@ -197,6 +200,7 @@ impl StaDataHeaderTemplate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::station::data::{StaOpenDataFrame, StaProtectedDataFrame};
     use oer_protocols_ieee802_wire::IndividualAddress;
 
     const LOCAL: [u8; 6] = [2, 0, 0, 0, 0, 1];

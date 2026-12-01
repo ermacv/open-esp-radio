@@ -1,7 +1,12 @@
 //! Peer authentication, association, sequence spaces and closure.
 //! Every method borrows the same service and peer storage; no second owner exists.
 
-use super::*;
+use super::{
+    AccessPointClientLimit, AccessPointService, ApAssociationCapabilities,
+    ApAssociationSecurityError, ApAssociationSecurityObservation, ApHandshake, ApMlmeAction,
+    ApPeer, ApPeerBinding, ApPeerClose, ApPeerCloseKind, ApPeerPhase, ApSecurityPolicy,
+    ApServiceError, LinkProtection, Pmk, Pmksa, RsnApStart, SppScope, management,
+};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::management::AssociationId;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;

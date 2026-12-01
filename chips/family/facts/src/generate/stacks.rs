@@ -1,6 +1,6 @@
 //! Per-hart stack placement, symbol tables and exact assembly coverage.
 
-use super::*;
+use super::{Result, String, Vec, Vectors, entry_symbols, format};
 
 impl Vectors {
     /// Linker output sections and assertions, indexed by the complete geometry.
@@ -147,6 +147,7 @@ impl Vectors {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generate::tracked;
 
     #[test]
     fn an_optimized_generated_table_can_observe_an_omitted_guard() {

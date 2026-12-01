@@ -1,5 +1,12 @@
 //! Concrete RV32 execution over `oer-tools-analysis-riscv-lift`'s decoding and lifting; no
 //! I/O authority.
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![expect(
     clippy::cast_lossless,
     reason = "host tool: the rule covers the code an image reaches"

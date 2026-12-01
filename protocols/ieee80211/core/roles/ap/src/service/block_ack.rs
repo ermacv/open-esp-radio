@@ -7,7 +7,11 @@
 //! a request that did not leave, routes the peer's actions, and expires the
 //! negotiations whose response is overdue.
 
-use super::*;
+use super::{
+    AP_TX_BLOCK_ACK_TID, AccessPointService, AddbaRequest, ApPeerPhase, ApServiceError,
+    BlockAckAction, LinkProtection, PeerQos, SppScope, TxBlockAckResponse,
+    TxBlockAckResponseDisposition, TxBlockAckRetry,
+};
 
 impl<'peers, S: SppScope> AccessPointService<'peers, S> {
     /// Queue the TID-0 TX Block Ack offer to an authorized HT QoS peer of a

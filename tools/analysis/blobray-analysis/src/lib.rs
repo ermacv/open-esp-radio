@@ -1,6 +1,20 @@
 //! Blobray analyses over `oer-tools-analysis-riscv-analysis`: execution-coverage closures,
 //! register-access navigation. No filesystem,
 //! project or ISA implementation.
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::enum_glob_use,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![expect(
     clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"

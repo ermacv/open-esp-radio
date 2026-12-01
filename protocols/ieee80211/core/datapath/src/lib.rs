@@ -16,7 +16,8 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
-        clippy::else_if_without_else
+        clippy::else_if_without_else,
+        clippy::use_debug
     )
 )]
 

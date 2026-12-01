@@ -2,6 +2,9 @@ extern crate std;
 
 use super::*;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
+use oer_protocols_ieee80211_wire::fragmentation::{
+    parse_ccmp_data_fragment, parse_open_data_fragment, parse_open_data_identity,
+};
 
 const DATA: u16 = 0x0008;
 const QOS_DATA: u16 = 0x0088;

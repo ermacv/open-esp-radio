@@ -1,6 +1,10 @@
 //! Typed physical leaves, shared by production and validation owners.
 #[cfg(target_arch = "riscv32")]
-use super::*;
+use super::{
+    Clock, ControlCommand, Hardware, PhyColdI2cAction, PhyColdI2cObservation,
+    PhyColdI2cTransaction, PhyDcIqAction, PhyDcIqCompletion, PhyGainMemoryEntry, PhyPbusForceTest,
+    PhyShortDelay, RfpllFrequencyAction, RfpllFrequencyCompletion, RxError,
+};
 
 #[cfg(target_arch = "riscv32")]
 impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Hardware for R {

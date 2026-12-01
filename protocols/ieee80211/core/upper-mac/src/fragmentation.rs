@@ -4,7 +4,11 @@
 use oer_protocols_ieee80211_wire::data::DataInterfaceRole;
 
 use oer_protocols_ieee80211_wire::{
-    ccmp::CcmpPacketNumber, data::LLC_SNAP_HEADER_LEN, fragmentation::*,
+    ccmp::CcmpPacketNumber,
+    data::LLC_SNAP_HEADER_LEN,
+    fragmentation::{
+        DataFragmentProtection, OpenDataFragment, OpenDataFragmentError, OpenDataFragmentIdentity,
+    },
 };
 
 mod reassembly;

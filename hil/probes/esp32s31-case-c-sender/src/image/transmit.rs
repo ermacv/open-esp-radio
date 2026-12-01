@@ -1,7 +1,7 @@
 //! The sender's transmit half: frames of case C (`tasks/154`, `159`) or of
 //! cell E (`tasks/161`) on the ordinary queue, each awaited, to the peer
 //! the session learned, with the direct-MPDU profile at 6 Mb/s.
-use super::*;
+use super::{Duration, Failure, Timer, service, wait_micros};
 use crate::radio::Sources;
 use oer_chips_esp32s31_hal::radio::ieee80211::tx_frame::{TxCapacity, TxEntry, TxFrame};
 use oer_chips_esp32s31_hal::{

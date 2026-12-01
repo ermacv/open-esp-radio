@@ -106,3 +106,42 @@ fn every_channel_selects_its_own_cell_of_an_exact_table() {
     assert!(Channel::ghz5(255, ChannelWidth::Mhz40Above).is_err());
     assert!(Ghz2_4Channel::mhz20(0).is_err());
 }
+
+/// A refusal's message names the band and the width as people write them.
+#[test]
+fn a_channel_refusal_reads_its_band_and_width() {
+    use std::string::ToString;
+    assert_eq!(
+        ChannelError::InvalidNumber {
+            band: Band::Ghz5,
+            number: 3
+        }
+        .to_string(),
+        "no 5 GHz channel 3"
+    );
+    assert_eq!(
+        ChannelError::InvalidWidth {
+            band: Band::Ghz2_4,
+            number: 14,
+            width: ChannelWidth::Mhz40Above
+        }
+        .to_string(),
+        "2.4 GHz channel 14 cannot use 40 MHz above geometry"
+    );
+    assert_eq!(
+        Ghz2_4ChannelError::InvalidSecondary {
+            primary: 1,
+            width: ChannelWidth::Mhz40Below
+        }
+        .to_string(),
+        "primary channel 1 cannot use 40 MHz below secondary-channel geometry"
+    );
+    assert_eq!(
+        Ghz2_4ChannelError::InvalidSecondary {
+            primary: 13,
+            width: ChannelWidth::Mhz20
+        }
+        .to_string(),
+        "primary channel 13 cannot use 20 MHz secondary-channel geometry"
+    );
+}

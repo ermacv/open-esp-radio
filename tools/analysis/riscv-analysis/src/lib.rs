@@ -1,4 +1,18 @@
 //! Bounded local control-flow exploration. No filesystem, project or ISA implementation.
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::enum_glob_use,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![expect(
     clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"

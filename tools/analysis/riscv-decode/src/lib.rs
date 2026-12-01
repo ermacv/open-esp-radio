@@ -12,6 +12,13 @@
 //!
 //! Encodings: the unprivileged ISA, <https://docs.riscv.org/reference/isa/unpriv/>.
 #![cfg_attr(
+    not(test),
+    expect(
+        clippy::enum_glob_use,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![cfg_attr(
     test,
     expect(
         clippy::cast_sign_loss,

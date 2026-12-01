@@ -7,6 +7,13 @@
 //! parsing `llvm-nm` or `llvm-objdump` output or walking `object` itself.
 //! It depends on no other repository package, so Blobray's standalone
 //! extraction takes it by path.
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::wildcard_imports,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     test,

@@ -12,6 +12,10 @@
 //! publishes the whole bundle's receipt after; `cargo fw` therefore leaves
 //! no stale image state for the stand or HIL, without depending on them.
 #![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]

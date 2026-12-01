@@ -3,7 +3,9 @@
     allow(
         clippy::disallowed_methods,
         clippy::disallowed_macros,
-        clippy::unreachable
+        clippy::unreachable,
+        clippy::use_debug,
+        clippy::print_stdout
     )
 )]
 //! The real sockets, service, core and policy on one shared medium.

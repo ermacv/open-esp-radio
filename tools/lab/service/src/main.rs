@@ -1,6 +1,10 @@
 //! `oer-tools-lab-service --root REPOSITORY`: the LAB service of this host,
 //! as its systemd user unit runs it (`cargo stand install`). REPOSITORY is
 //! the clone it was built from: its chip profiles describe the boards.
+#![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     test,

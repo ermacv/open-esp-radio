@@ -58,6 +58,6 @@ mod radio;
 #[cfg(target_arch = "riscv32")]
 mod usb;
 #[cfg(target_arch = "riscv32")]
-use image::*;
+use image::{ConsoleUsb, InterruptTable, WakeToken};
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}

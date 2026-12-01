@@ -1,6 +1,6 @@
 //! The RSN element and RSNXE of a station's association request.
 
-use super::*;
+use super::{PMKID_LIST_LEN, SELECTED_RSN_IE_LEN, SELECTED_SECURITY_IES_CAPACITY};
 
 use crate::security::{AssociationAkm, AssociationSecurity, Pmkid, RsnAssociation};
 

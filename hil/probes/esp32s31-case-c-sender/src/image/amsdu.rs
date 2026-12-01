@@ -5,7 +5,7 @@
 use super::transmit::{Descriptor, Frames};
 #[cfg(not(feature = "ccmp"))]
 use super::transmit::{ORDINARY_SLOT, TIMEOUT, await_completion, start};
-use super::*;
+use super::{Failure, RadioAccess, Timer, service};
 #[cfg(not(feature = "ccmp"))]
 use crate::case_c::{CASES, before_index, byte, order};
 

@@ -6,6 +6,14 @@
 //! is its verdict (0 pass, 1 fail, 2 incomplete). The program runs in a
 //! process group the tool owns: a signal to the tool stops the group after
 //! [`SCENARIO_SHUTDOWN`], and the group dies with the tool however it ends.
+#![expect(
+    clippy::print_stdout,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     test,
     expect(

@@ -1,6 +1,10 @@
 //! `cargo regdb <db.txt> <revision> <out.rs>`: writes the regulatory tables of
 //! `oer-protocols-radio-regulatory` from a wireless-regdb `db.txt`.
 #![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::float_arithmetic,
     reason = "host tool: the rule covers the code an image reaches"
 )]

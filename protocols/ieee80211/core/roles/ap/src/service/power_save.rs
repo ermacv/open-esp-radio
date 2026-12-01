@@ -1,7 +1,12 @@
 //! Power-save admission, TIM counts and affine release completion.
 //! Every method borrows the same service and peer storage; no second owner exists.
 
-use super::*;
+use super::{
+    AP_TIM_VIRTUAL_BITMAP_OCTETS, AccessPointService, ApAssociationIdentity,
+    ApBufferedGroupRelease, ApBufferedUnicastRelease, ApDownlinkAdmission, ApDownlinkDisposition,
+    ApPeerBinding, ApPeerPhase, ApPeerPowerState, ApPowerSaveAction, ApPowerSaveObservation,
+    ApServiceError, BufferedEnd, BufferedRelease, SppScope, TimBitmapError, TimVirtualBitmap,
+};
 
 impl<'peers, S: SppScope> AccessPointService<'peers, S> {
     /// Decide ownership of a newly arrived downlink unicast frame.

@@ -2,7 +2,7 @@
 //! effects are values; key installation, CCMP integrity and TX are executed
 //! by the service through the lower-MAC port.
 
-use super::*;
+use super::{AccessPointSecurityMaterial, AccessPointService, SppScope};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpReplayFrontier;
 use oer_protocols_ieee80211_wire::bip::MANAGEMENT_MIC_ELEMENT_LEN;

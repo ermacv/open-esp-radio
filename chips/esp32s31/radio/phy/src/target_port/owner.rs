@@ -14,7 +14,13 @@ use oer_chips_esp32s31_hal::radio::domain::{Owed, PhyTakeDown, RadioDomain, Writ
 use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
 
 use super::domain::{PhyRegisterFailed, register_state};
-use super::*;
+use super::{
+    PhyCalibrationCache, PhyParamTrackingOutcome, PhyParamTrackingTransition, PhyRegisterConfig,
+    PhyRegisterOutcome, PhyRfCloseTemperatureFailure, PhyShortDelay, PhyState, PhyTargetObserver,
+    PhyTargetPortCounters, PhyTargetPortError, SharedPhyAccess, TargetPhyParamTrackingError,
+    TargetPhyParamTrackingPort, radio_lifecycle, read_i2c_direct, run_phy_param_tracking,
+    select_phy_channel_with_hal, switch_phy_channel_with_hal_and_mac_restart, write_i2c_direct,
+};
 use crate::owner::{ChipPhy, Core, Parts, PhyStateRight};
 
 /// The parts the PHY's registration borrows from its owner's frame for the

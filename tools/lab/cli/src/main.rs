@@ -4,6 +4,18 @@
 //! commands are `cargo hil`, which builds on the stand's libraries; this
 //! binary links none of HIL.
 #![expect(
+    clippy::use_debug,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::print_stdout,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::print_stderr,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::string_slice,
     reason = "host tool: the rule covers the code an image reaches"
 )]

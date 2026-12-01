@@ -36,6 +36,10 @@ impl Link {
     }
 
     /// The build script's directives for binary `bin`.
+    #[expect(
+        clippy::print_stdout,
+        reason = "the directives it prints are the build script's output to Cargo"
+    )]
     pub fn print(&self, bin: &str) {
         for file in &self.files {
             println!("cargo:rerun-if-changed={}", file.display());
