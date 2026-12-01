@@ -109,7 +109,6 @@ invalid-hart = "HW_PANIC_SOURCE: chips/esp32s31/facts/chip.toml [interrupts], SO
 "chips/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::RouteForeignRoute:1" = { owner = "chips/family/platform/runtime", classes = ["configuration-boot"] }
 "chips/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::RouteWrongLine:1" = { owner = "chips/family/platform/runtime", classes = ["configuration-boot"] }
 "chips/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::RouteNoSuchLevel:1" = { owner = "chips/family/platform/runtime", classes = ["configuration-boot"] }
-"chips/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::HilReceiverLimit:1" = { owner = "chips/family/platform/runtime", classes = ["exhaustion"] }
 "chips/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::HilConsole:1" = { owner = "chips/family/platform/runtime", classes = ["software-invariant"] }
 "chips/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::HilCheckpoint:1" = { owner = "chips/family/platform/runtime", classes = ["software-invariant"] }
 "chips/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::HilRateOverflow:1" = { owner = "chips/family/platform/runtime", classes = ["exhaustion"] }
