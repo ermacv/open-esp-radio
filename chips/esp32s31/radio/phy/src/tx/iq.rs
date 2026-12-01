@@ -1591,8 +1591,9 @@ pub enum PhyTxIqBindingError {
 
 /// A TX-IQ restore-slot invariant was violated by target execution.
 ///
-/// This is not a model completion. The target runner must retain and poison
-/// the unique hardware epoch instead of attempting ordinary cleanup.
+/// This is not a model completion. The calibration ends with this error
+/// instead of attempting ordinary cleanup, and the take-down writes back
+/// what the restore slot owed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxIqHardwareInvariant {
     /// A second calibration tried to replace a pending restore image.

@@ -9,5 +9,4 @@ pub mod descriptor;
 mod descriptor_publish_tests;
 pub mod receive;
 pub mod space;
-pub mod tx_ampdu_storage;
 pub mod tx_storage;

@@ -391,11 +391,7 @@ pub struct TargetPhyParamTrackingPort<'a, 'l, P, D, T, O = NoopPhyTargetObserver
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TargetPhyParamTrackingError {
-    /// The registration no longer describes the borrowed PHY partition; the
-    /// request was poisoned before any hardware access.
-    EpochMismatch,
     Run(PhyParamTrackingRunError<PhyParamTrackingPortError>),
-    MissingCompletedOwner,
 }
 
 /// How one child of a periodic parameter-tracking request failed.
@@ -431,12 +427,10 @@ impl oer_portable_diagnostics::DiagnosticPath for PhyParamTrackingPortError {
 impl oer_portable_diagnostics::DiagnosticPath for TargetPhyParamTrackingError {
     fn push_path(&self, path: &mut oer_portable_diagnostics::DiagPath) {
         match self {
-            Self::EpochMismatch => path.name("EpochMismatch"),
             Self::Run(error) => {
                 path.name("Run");
                 oer_portable_diagnostics::DiagnosticPath::push_path(error, path);
             }
-            Self::MissingCompletedOwner => path.name("MissingCompletedOwner"),
         }
     }
 }

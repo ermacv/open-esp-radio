@@ -1357,8 +1357,9 @@ pub enum PhyTxDcPwdetBindingError {
 
 /// A TX-DC hardware binding invariant was violated by target execution.
 ///
-/// This is not a model completion: the outer target runner must poison the
-/// unique hardware epoch instead of advancing or attempting ordinary cleanup.
+/// This is not a model completion: the calibration ends with this error
+/// instead of advancing or attempting ordinary cleanup, and the take-down
+/// writes back what the restore slot owed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxDcPwdetHardwareInvariant {
     /// A second calibration reached prepare before the first restored state.

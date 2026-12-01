@@ -149,8 +149,7 @@ only. A protocol contract (`protocols/<protocol>/contracts/*`) owns what a
 protocol installs and a backend programs, apart from the codecs and the
 cores; it depends on portable support alone. The IEEE 802.11 security
 contract owns the CCMP-128 temporal key: no `Clone` or owned extraction,
-redacted `Debug`, zeroized on an ordinary drop and retained by a
-quarantined owner until the chip resets.
+redacted `Debug`, and zeroized on its drop however the owner is let go.
 
 Each format belongs to its codec. IEEE 802.11 codecs carry an MSDU as its
 fields: destination, source, the EtherType of its RFC 1042 LLC/SNAP header

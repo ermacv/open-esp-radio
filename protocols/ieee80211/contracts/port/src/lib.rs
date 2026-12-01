@@ -104,7 +104,7 @@ pub use extensions::{
     TSF_RELATION, TbttEvent, TsfArithmeticError, TsfGeneration, TsfProjectionError, TsfSample,
     TsfVifMismatch, VifTsf,
 };
-pub use oer_protocols_radio_port::{ClockInfo, EventsLost, Poisoned, PortResult};
+pub use oer_protocols_radio_port::ClockInfo;
 pub use operation::{ConnectionFrame, Operation, TxOperation};
 pub use owner::{
     AccessPoint, AckHeader, AmpduRate, FrameHeader, HeaderSpec, Ieee80211Capabilities,

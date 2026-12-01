@@ -27,7 +27,7 @@ in the CCMP header, which retries retain.
 | Part | Semantics |
 | --- | --- |
 | Submission | Immediate admission of one request with a caller-chosen correlation identity. A refusal is the call's result, never a later event, and a value, not a fault. Synchronous when the backend can decide without waiting; asynchronous only if the backend needs a fresh hardware reading, with a bounded wait that depends on no other submission or event |
-| Events | One asynchronous stream of owned events with exactly one consumer; loss is reported (`EventsLost`), never silent |
+| Events | One asynchronous stream of owned events with exactly one consumer; loss is counted, never silent (the receive port's keeper counts each frame it had no place for) |
 | Capabilities | What the backend supports and does autonomously, read before submission |
 | Lifecycle | Enable, disable and cancellation of submitted work, each with a terminal event; disable ends the work in flight first |
 | Clock | The backend's radio time with its resolution and its relation to monotonic time (`ClockInfo`), see [time](time.md) |

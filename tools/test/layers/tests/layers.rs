@@ -4608,8 +4608,7 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 382, WIFI_DMA),
     ("radio/ieee80211/dma/receive.rs", 842, RX_RING_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
-    ("radio/ieee80211/dma/tx_ampdu_storage.rs", 1375, WIFI_DMA),
-    ("radio/ieee80211/dma/tx_storage.rs", 556, WIFI_DMA),
+    ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
     ("radio/phy/i2c.rs", 706, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 574, PHY_DRIVER),
     ("radio/phy/restore.rs", 367, PHY_DRIVER),
@@ -4765,11 +4764,6 @@ const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
         2,
-        "product: `&mut dyn FnMut(&[u8])` of `read_chain`, removed by transmit",
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_ampdu_storage.rs",
-        1,
         "product: `&mut dyn FnMut(&[u8])` of `read_chain`, removed by transmit",
     ),
     (
@@ -6665,13 +6659,8 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 /// list only shrinks.
 const KEPT_OUT: &[(&str, usize, &str)] = &[
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_ampdu_storage.rs",
-        11,
-        BY_TRANSMIT,
-    ),
-    (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
-        12,
+        5,
         BY_TRANSMIT,
     ),
     ("chips/family/platform/executor/src/executor.rs", 2, BY_PUMP),
@@ -6715,12 +6704,6 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
     ("portable/memory/src/init_in_place.rs", 1, IN_ITS_HOME),
     ("portable/memory/src/placed.rs", 2, IN_ITS_HOME),
     ("portable/waker/src/lib.rs", 4, IN_ITS_HOME),
-    (
-        "protocols/ieee80211/contracts/port/src/lib.rs",
-        1,
-        BY_PHY_OWNER,
-    ),
-    ("protocols/radio/port/src/lib.rs", 2, BY_PHY_OWNER),
 ];
 /// S7: compatibility layers (`#[serde(default)]`, `#[serde(alias)]`,
 /// `#[deprecated]`, a renamed re-export `pub use … as …`), by file with
@@ -6729,11 +6712,6 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/app/src/console.rs", 1, BY_PUMP),
     ("chips/esp32s31/app/src/cpu.rs", 1, BY_PUMP),
     ("chips/esp32s31/app/src/lib.rs", 2, BY_PUMP),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
-        1,
-        BY_TRANSMIT,
-    ),
     ("chips/esp32s31/radio/phy/src/lib.rs", 1, BY_PHY_PROGRAMS),
     (
         "chips/esp32s31/radio/phy/src/target_port.rs",
@@ -8799,24 +8777,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the receive ring's borrowed release: a completed unit / the receive ring's release proof: a completed unit / the receive ring's release proof: the block's reset",
     ),
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_ampdu_storage.rs",
-        "clippy::mem_forget",
-        1,
-        "a backing the hardware may still read is leaked, never returned or freed",
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_ampdu_storage.rs",
-        "clippy::result_large_err",
-        2,
-        "a refused pin returns its placement whole / unknown, to read",
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_ampdu_storage.rs",
-        "unsafe_code",
-        3,
-        "publication token is coupled to the owner retaining every external lease / publication token retains a validated internal aggregate chain / start token exists only after aggregate hardware ownership is recorded",
-    ),
-    (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
         "clippy::result_large_err",
         1,
@@ -8867,8 +8827,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/system/memory/dma_address.rs",
         "unsafe_code",
-        10,
-        "a byte of a placed region / a checked layout within the consumed Placed / a slot of placed storage / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced / synthetic host identities are never dereferenced / the checked subrange of the consumed Placed / the placed source of typed DMA addresses",
+        9,
+        "a byte of a placed region / a checked layout within the consumed Placed / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced / synthetic host identities are never dereferenced / the checked subrange of the consumed Placed / the placed source of typed DMA addresses",
     ),
     (
         "chips/esp32s31/hal/src/system/memory/dma_static.rs",

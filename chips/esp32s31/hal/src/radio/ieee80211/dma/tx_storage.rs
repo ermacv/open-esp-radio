@@ -33,7 +33,6 @@ pub enum TxDmaState {
     Reserved,
     HardwareOwned,
     Completed,
-    ResetRequired,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -166,8 +165,8 @@ struct Attached<L> {
 /// Unique movable owner of one permanently located TX descriptor and the
 /// buffer lease attached to it.
 ///
-/// The allocation, descriptor state and quarantine marker outlive this
-/// movable capability. Dropping a hardware-owned capability performs no
+/// The allocation and its descriptor state outlive this movable
+/// capability. Dropping a hardware-owned capability performs no
 /// implicit detach and never unwinds; the descriptor remains unavailable
 /// until the queue is explicitly detached or the radio is reset, and the
 /// attached lease is leaked, never returned, since the hardware may still
@@ -185,7 +184,6 @@ pub enum TxDmaAccess<'owner, L> {
     Reserved,
     HardwareOwned,
     Completed,
-    ResetRequired,
 }
 
 /// Exclusive software authority over one free TX descriptor and its buffer.
@@ -223,7 +221,6 @@ impl<L> PinnedTxDmaStorage<L> {
             TxDmaState::Reserved => TxDmaAccess::Reserved,
             TxDmaState::HardwareOwned => TxDmaAccess::HardwareOwned,
             TxDmaState::Completed => TxDmaAccess::Completed,
-            TxDmaState::ResetRequired => TxDmaAccess::ResetRequired,
         }
     }
 
@@ -276,19 +273,6 @@ impl<L> PinnedTxDmaStorage<L> {
             .releases(self.binding.descriptor_head.address().get())
             .map_err(|_| TxDmaStorageError::Address)?;
         self.transition_to_free(TxDmaState::HardwareOwned)
-    }
-
-    pub fn require_reset(&mut self) -> Result<(), TxDmaStorageError> {
-        self.transition(TxDmaState::HardwareOwned, TxDmaState::ResetRequired)
-    }
-
-    /// Fail closed after an impossible completion sequence or failed detach.
-    ///
-    /// Quarantine deliberately has no recovery edge. It is valid from every
-    /// state because retaining otherwise idle backing is safe, while guessing
-    /// that an asynchronously observed queue no longer references it is not.
-    pub fn quarantine(&mut self) {
-        *self.storage.as_mut().project().state = TxDmaState::ResetRequired;
     }
 
     fn transition(
@@ -373,7 +357,7 @@ impl<L> Drop for PinnedTxDmaStorage<L> {
             }
             // The hardware may still read the buffer: the lease is leaked,
             // its allocation never reused.
-            TxDmaState::HardwareOwned | TxDmaState::Completed | TxDmaState::ResetRequired => {
+            TxDmaState::HardwareOwned | TxDmaState::Completed => {
                 let _leaked = attached;
             }
         }
@@ -413,6 +397,7 @@ mod sealed {
     /// Held by the owners of this crate alone.
     pub trait Owner {}
 }
+#[cfg(test)]
 pub(crate) use sealed::Owner as CommitOwner;
 
 /// A prepared chain that hands itself to the hardware.

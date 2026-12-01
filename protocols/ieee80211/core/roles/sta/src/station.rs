@@ -40,9 +40,10 @@ pub enum StaFaultCause {
     Resources,
     /// The radio's RF power state.
     RfState,
-    /// The lower-MAC port the station is a client of was lost: it is
-    /// poisoned, or it refused or failed a lifecycle command. The station
-    /// held no hardware; only the port's owner restores the port.
+    /// The lower-MAC port the station is a client of was lost: it refused a
+    /// lifecycle command, or a start or retune failed and stopped its radio.
+    /// The station held no hardware; only the port's owner restores the
+    /// port.
     PortLost,
 }
 

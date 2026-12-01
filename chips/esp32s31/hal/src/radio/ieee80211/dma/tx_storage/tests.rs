@@ -228,39 +228,6 @@ fn detach_proof_must_name_the_active_descriptor() {
 }
 
 #[test]
-fn reset_required_storage_remains_quarantined() {
-    let mut storage = storage();
-    free(&mut storage).reserve(layout(64)).unwrap();
-    storage.publication().unwrap().commit(|_| {});
-    storage.require_reset().unwrap();
-
-    assert_eq!(storage.state(), TxDmaState::ResetRequired);
-    assert!(!matches!(storage.access(), TxDmaAccess::Free(_)));
-    assert_eq!(storage.mark_completed(), Err(TxDmaStorageError::State));
-    assert_eq!(
-        storage.release_aborted(MacTxQueueDetached::new_model(DESCRIPTOR_ADDRESS)),
-        Err(TxDmaStorageError::State)
-    );
-    assert!(matches!(storage.access(), TxDmaAccess::ResetRequired));
-    // Letting the movable capability leave scope must not unwind. The
-    // permanently located backing remains quarantined until reset.
-}
-
-#[test]
-fn impossible_sequence_can_only_quarantine_backing() {
-    let mut storage = storage();
-    storage.quarantine();
-
-    assert_eq!(storage.state(), TxDmaState::ResetRequired);
-    assert!(!matches!(storage.access(), TxDmaAccess::Free(_)));
-    assert_eq!(storage.cancel_reservation(), Err(TxDmaStorageError::State));
-    assert_eq!(
-        storage.release_completed(MacTxQueueDetached::new_model(DESCRIPTOR_ADDRESS)),
-        Err(TxDmaStorageError::State)
-    );
-}
-
-#[test]
 fn zeroed_storage_is_the_free_storage_new_builds() {
     let zeroed = oer_portable_memory::zeroed::zeroed::<TxDmaStorage>();
     let new = TxDmaStorage::new();

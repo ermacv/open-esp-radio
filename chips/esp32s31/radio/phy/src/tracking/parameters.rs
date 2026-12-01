@@ -5,8 +5,9 @@
 //! RFPLL precedes Wi-Fi I2C/power, one combined RX/TX
 //! calibration child, then temperature acquisition. The finite graph is
 //! separate from physical admission and child hardware equivalence. The
-//! registered owner is retained across every child and poisoned on incomplete
-//! hardware execution. Vendor grant hooks protect individual RFPLL, RX and TX
+//! registered owner is retained across every child; an incomplete hardware
+//! execution ends the pass with its error, and the PHY's core, dropped with
+//! it, takes the PHY down. Vendor grant hooks protect individual RFPLL, RX and TX
 //! regions, and the RFPLL and calibration children emit them at the same
 //! positions; OER also retains its wider exclusive maintenance boundary.
 
@@ -772,7 +773,7 @@ impl<'state> PhyParamTrackingWifiI2cTransition<'state> {
 /// Final temperature child selected by the outer periodic transition.
 ///
 /// A failed or incomplete sensor transaction retains this owner and cannot
-/// mint `TemperatureRead`; the caller must poison the outer scheduler epoch.
+/// mint `TemperatureRead`; the pass ends with its error.
 pub struct PhyParamTrackingTemperatureTransition<'state> {
     child: crate::analog::temperature::PhyTemperatureTransition,
     state: &'state mut crate::state::PhyState,

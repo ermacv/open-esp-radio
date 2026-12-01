@@ -62,12 +62,11 @@
 //!
 //! Registration, tracking, RF close, and retained wake are hardware
 //! transactions. A failure returns its leaf cause and has consumed its proof
-//! of RF; the owner can vacate the place, and the PHY's clock modules stay
-//! held as the failure left them, so a registration into it ends in its
-//! clock's refusal. The lifecycle and
-//! tracking futures consume the radio domain and return it with their typed
-//! result. Dropping them, including before the first poll, quarantines
-//! the owned transaction and records a named fault before reset.
+//! of RF. The lifecycle and tracking futures consume the radio domain and
+//! return it with their typed result. A failure, or a future let go before
+//! its end, drops the PHY's core, whose destructor takes the PHY down
+//! ([`owner`]): the take-down asks the restore slot what it owed and writes
+//! it back.
 //!
 //! Timing types identify raw ticks, microseconds, or absolute deadlines at
 //! their owning API. [`HARDWARE_EDGE_LIMIT`] is an observation-attempt limit,

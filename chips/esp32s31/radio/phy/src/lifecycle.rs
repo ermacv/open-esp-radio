@@ -225,8 +225,8 @@ pub(crate) const PHY_RF_CLOSE_OPERATIONS: [PhyRfCloseOperation; 13] = [
 /// Drive the complete close graph through one target-owned operation port.
 ///
 /// The caller supplies the hardware binding. Returning an error stops before
-/// every later edge, so the outer owner can retain the exact poisoned
-/// frontier instead of inventing cleanup after an ambiguous write.
+/// every later edge: no cleanup is invented after an ambiguous write, and
+/// the PHY's core, dropped with the error, takes the PHY down.
 pub(crate) fn drive_rf_close<E>(
     mut execute: impl FnMut(PhyRfCloseOperation) -> Result<(), E>,
 ) -> Result<(), E> {

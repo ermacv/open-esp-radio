@@ -280,20 +280,6 @@ impl PlacementProjection {
         PlacedTable::new(first, len).ok_or(ProjectionError::AddressWidth)
     }
 
-    pub(crate) fn slots<B>(&self, fields: &[B]) -> Result<PlacedSlots, ProjectionError> {
-        const {
-            if !(size_of::<B>() <= u32::MAX as usize) {
-                panic!("build-time check: size_of::<B>() <= u32::MAX as usize")
-            };
-        }
-        if size_of::<B>() == 0 {
-            return Err(ProjectionError::Empty);
-        }
-        let first = self.address(fields)?;
-        PlacedSlots::new(first, size_of::<B>() as u32, fields.len())
-            .ok_or(ProjectionError::AddressWidth)
-    }
-
     #[cfg(test)]
     pub(crate) fn region(&self, bytes: &[u8]) -> Result<PlacedRegion, ProjectionError> {
         self.checked_region(bytes.as_ptr().addr(), bytes.len(), 1)
@@ -488,67 +474,6 @@ impl PlacedRegion {
         // SAFETY: the projection checked the complete placed byte extent;
         // the sum fits, as `new` checked the end.
         Some(unsafe { placed(self.start.get() + offset) })
-    }
-}
-
-/// `len` placed slots of `stride` bytes each (buffers of one arena), typed
-/// once where their placement is proved.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PlacedSlots {
-    first: DmaWindowAddress,
-    stride: u32,
-    len: u32,
-}
-
-impl PlacedSlots {
-    /// Geometry of slots whose starting address is already proved.
-    const fn new(first: DmaWindowAddress, stride: u32, len: usize) -> Option<Self> {
-        if len == 0 || len > u32::MAX as usize || stride == 0 {
-            return None;
-        }
-        let len = len as u32;
-        let Some(bytes) = len.checked_mul(stride) else {
-            return None;
-        };
-        if first.get().checked_add(bytes).is_none() {
-            return None;
-        }
-        Some(Self { first, stride, len })
-    }
-
-    /// The first slot's address, as the hardware reads it.
-    pub const fn base(self) -> u32 {
-        self.first.get()
-    }
-
-    /// The number of slots.
-    pub const fn len(self) -> usize {
-        self.len as usize
-    }
-
-    /// Whether there is no slot; a slot list is never empty.
-    pub const fn is_empty(self) -> bool {
-        self.len == 0
-    }
-
-    /// The address of slot `index`, as the hardware reads it.
-    pub const fn address(self, index: usize) -> Option<u32> {
-        if index >= self.len as usize {
-            return None;
-        }
-        // In range: `new` checked that the end fits the width.
-        Some(self.first.get() + index as u32 * self.stride)
-    }
-
-    /// Slot `index`, or `None` past the list.
-    #[allow(unsafe_code, reason = "a slot of placed storage")]
-    pub const fn slot(self, index: usize) -> Option<DmaWindowAddress> {
-        match self.address(index) {
-            // SAFETY: the projection checked the complete placed slice;
-            // `new` checked its extent and `address` admits only its indices.
-            Some(address) => Some(unsafe { placed(address) }),
-            None => None,
-        }
     }
 }
 
