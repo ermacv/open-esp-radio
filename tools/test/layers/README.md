@@ -27,26 +27,22 @@ other `portable/` support, firmware images and tools.
 | `Pac` | `esp32s31/pac` | facts, portable, hardware access |
 | `Hal` | `esp32s31/hal` | PAC, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access |
 | `HardwareDriver` | `espressif/{analog,boot,coex,modem-clock,usb-serial-jtag,watchdog}`, `esp32s31/{boot,crypto,phy}` | HAL, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher |
-| `ChipAdapter` | none built (the three radio backends are outside the build) | as a hardware driver, and chip adapters and service clients |
+| `ChipAdapter` | `esp32s31/radio/ieee80211/port` | as a hardware driver, and chip adapters |
 | `CoreSidePolicy` | `espressif/ieee80211-policy` | wire, port, cipher, cores, facts, observation contracts, portable, shared vocabulary |
-| `ServiceClient` | none | as a hardware driver |
-| `Service` | none | as a hardware driver, and service clients |
 | `PlatformContract` | `espressif/{interrupt-table,platform-port,platform-layout}` | platform contracts, facts, portable, hardware access |
 | `Platform` | `espressif/{executor,platform-bootstrap,platform-runtime}`, `esp32s31/{board,layout}` | platform, platform contracts, family hardware drivers, facts, shared vocabulary, portable, hardware access |
-| `Composition` | `esp32s31/compose` | every chip role but PAC, composition and facade, every protocol role, portable, Embassy adapters, hardware access; no HIL |
-| `Facade` | `esp32s31/wifi` | as a composition, and the composition |
+| `Composition` | `esp32s31/platform/runtime` | every chip role but PAC and composition, every protocol role, portable, Embassy adapters, hardware access; no HIL |
 | `ObservationContract` | `protocols/*/instrumentation` | observation contracts, facts, shared vocabulary, portable, wire, port |
 | `HilProtocol` | `protocols/hil/protocol` | portable |
 | `HilAgent` | `protocols/hil/agent` | HIL protocol, portable |
-| `HilBinding` | Wi-Fi, network, Bluetooth, conformance, PHY probe and radio-health dictionaries | HIL protocol and agent, facades, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/clock` and `portable/time-virtual` (the values of `portable/time`, not its ports) |
+| `HilBinding` | `hil/services/{aes,radio-pair,timer-facts}`: the AES service's dictionary and handler over the crypto engine contract, and the pair probes' and the timer probe's dictionaries | HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without `portable/clock` and `portable/time-virtual` (the values of `portable/time`, not its ports) |
 | `HilImage` | `hil/images/*` | the application entry (each depends on it), the HIL agent on the entry, HIL bindings, agent and protocol, portable, Embassy adapters |
 
 Roles outside this table keep their own rules. The backend rule holds for
-facts, PAC, HAL, drivers, adapters, service and client, platform, platform
-contracts, observation contracts and protocol models: no normal path, direct
-or transitive, reaches a protocol core, runtime or core-side policy. Only
-`Composition` and `Facade` assemble runtimes with backends. The radio
-service reaches no chip adapter by any path.
+facts, PAC, HAL, drivers, adapters, platform, platform contracts, observation
+contracts and protocol models: no normal path, direct or transitive, reaches a
+protocol core, runtime or core-side policy. Only `Composition` assembles
+runtimes with backends.
 
 `portable/settle`, the one busy-wait a driver may make, is hardware code's: the
 chip's HAL, drivers and radio crates, the family's drivers and radio crates, the probes and
@@ -85,7 +81,7 @@ is gone both fail, so every list only shrinks:
 - the rules' lists, each counted by file (or by variant) over production
   code, each entry with what removes it, which a package that removes one
   corrects (`t8c_print`, ignored, prints them from the tree):
-  - `CLAIMS`: places claimed at run time in the entry and the facade
+  - `CLAIMS`: places claimed at run time in the entry
     (`try_take`, `try_init`, `try_uninit`, an option's `take()` answered by
     a refusal);
   - `ERROR_STATES`: error types with a variant that names the caller's

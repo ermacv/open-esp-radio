@@ -126,7 +126,7 @@ sink its composition chose (`O: StationEvents`, by default `()`) and lends it
 to each call of its cores. One fact is reported in one place: a refusal or
 result a call returns is its caller's to count, and an owner reports only what
 it decides and absorbs. What an event becomes, the time it is bound to and
-how it leaves the device belong to the facade or image; `()` keeps nothing and
+how it leaves the device belong to the composition or image; `()` keeps nothing and
 builds no event. No IEEE 802.11 package depends on `oer-portable-trace`, transport
 serialization or HIL. Counts that decide protocol behaviour (packet numbers,
 replay frontiers, retry and probe budgets, beacon deadlines) stay in their

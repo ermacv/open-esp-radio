@@ -56,7 +56,7 @@ image                boot (chosen peripherals and services), application tasks
                      drivers and services with defaults, their interrupts,
                      executors and service tasks, record and reset on the
                      image's behalf
-  service / facade   protocol facades, the chip's composition (`runtime`)
+  composition        the chip's composition (`platform/runtime`)
   chip adapters      ESP32-S31 Wi-Fi backend
   drivers            block and subsystem operations: PHY (calibration,
                      tracking, channel, TX power; Rust port of libphy), boot
@@ -112,9 +112,9 @@ dependencies ([layer tests](../tools/test/layers/README.md)).
 | HAL | `Hal` | the root and its partitions, owners, typestate, routing; atoms; implementations of the family drivers' register ports and of the platform contracts; the DMA memory core | waits, polls, deadlines, `async`, retries, error policy, reference counts and membership, algorithms, startup order; chip drivers, services, protocols |
 | Driver | `HardwareDriver`, `ChipAdapter` | sequences over register ports or HAL atoms, waits that yield to the executor (named boot waits before it), typed errors, stop and recovery, calibration and scheduling algorithms | the PAC, raw pointers, protocol cores and runtimes, the platform runtime |
 | Platform | `PlatformContract`, `Platform` | startup order, the boot deadline, staging, handoff and adoption, entry and trap ABI, interrupt table, executor, fatal policy | register access past the HAL; chip knowledge past the platform port |
-| Service / facade | `ServiceClient`, `Service`, `Composition`, `Facade` | one owner of a resource for its clients; a composition or facade assembles a protocol runtime with its backend | the PAC, a second claim, diagnostic counters in a product API |
+| Composition | `Composition` | the chip's side of an image: it assembles a protocol runtime with its backend | the PAC, a second claim, diagnostic counters in a product API |
 | Application entry | `Sdk` | the default interrupt layout, executors and service tasks of the drivers and services an image selects; their terminal policy on the image's behalf | the PAC, register access, policy the image did not delegate to it |
-| Image | firmware | profile, board, interrupt table, tasks, chosen facades, instrumentation cfgs | copies of driver or platform logic |
+| Image | firmware | profile, board, interrupt table, tasks, the entry's capabilities it selects, instrumentation cfgs | copies of driver or platform logic |
 
 A HAL atom is one field or word access through a PAC accessor, one sampled
 acknowledgement or trigger, a typestate transition matching one such write,
@@ -126,10 +126,11 @@ implements it; a `ChipAdapter` implements a protocol port or a family engine
 contract over the HAL. Family policy chosen with the cores is
 `CoreSidePolicy` and counts as a core; an instrumentation event vocabulary
 is an `ObservationContract` and depends on no owner. No other chip role
-except `Composition` and `Facade` reaches a protocol core or runtime by any
+except `Composition` reaches a protocol core or runtime by any
 normal path. HIL has `HilProtocol` (framing and message skeleton), `HilAgent` (the
-device library), `HilBinding` (the dictionary beside one facade or one
-test-only service) and `HilImage`, an application of the entry (`Sdk`) with
+device library), `HilBinding` (the dictionary of one HIL service: its
+requests, answers and, where it is generic, its handler over a product
+contract) and `HilImage`, an application of the entry (`Sdk`) with
 the HIL agent on the entry (`HilSdkAgent`), the bindings and the agent. HAL files whose production code waits are a per-file list in the
 layer tests that only shrinks, and so are the HAL's files and directories
 that decide (the Wi-Fi DMA's machines, the PHY's
@@ -185,8 +186,8 @@ its stop is `Infallible`). A protocol's synchronous software primitive
 lives in its `cipher`. The chip composition chooses the engine as a static type.
 The S31 Typical AES engine lives in `chips/esp32s31/drivers/aes`, over the HAL's
 `peripherals::aes` atoms and exclusive crypto clock/reset word. The shared
-`runtime::crypto` selects it and supplies it to the Wi-Fi facade in
-`Resources`. The image's composition places the AES owner on a hart: the
+chip composition's `crypto` (`oer-chips-esp32s31-platform-runtime`) selects
+it and gives it to the application entry (`aes_engine`). The image's composition places the AES owner on a hart: the
 boot hart takes it from `Hardware` (Wi-Fi images), or an image that
 launches hart 1 moves `AesParts` into hart 1's launch parts and builds the
 engine there over hart 1's router (boot-smoke). Its `Silent` proof holds on
@@ -329,7 +330,7 @@ and unanswered request resets bind through that same platform.
 The application entry is three crates. `oer` is what an image uses: the
 chip's implementation selected by a feature (`esp32s31`) that the image
 pipeline sets from the board, its re-exports and `entry!`. A chip's
-`chips/<chip>/app` implements it above the chip's compositions and facades
+`chips/<chip>/app` implements it above the chip's composition
 (boot sequence, interrupt table, executors, service tasks, peripherals and
 the Wi-Fi, AES and console API); `chips/family/app` holds what every chip's
 entry shares (boot identity, the typed channel between task groups, the IP
@@ -361,8 +362,8 @@ takes the same entry and drivers and runs its scenarios' logic on them,
 controlled at runtime by its host program, adding only the entry's features
 it needs (`console`, `observe`), explicit settings and the handlers of its
 services, which it serves through the HIL agent on the entry (`hil/agent`).
-An image on the entry depends on nothing the entry places (compositions,
-facades, platform, interrupt table) besides it; `oer-tools-test-layers`
+An image on the entry depends on nothing the entry places (the composition,
+platform, interrupt table) besides it; `oer-tools-test-layers`
 checks these direct dependencies. Every HIL image is an image on the entry;
 `oer-tools-test-layers` checks that each depends on it. Probes select their
 entries, priorities and task spawning through the compositions directly.
@@ -1435,7 +1436,8 @@ result.
 `()` is the empty sink: no event is built and the point leaves no code. IEEE
 802.11 packages depend on no `oer-portable-trace`, transport serialization or HIL;
 `oer-tools-test-layers` checks it. A runtime holds its composition's sink and lends
-it to its cores; a facade maps protocol events into its image's collection.
+it to its cores; the composition or the image maps protocol events into the
+image's collection.
 
 `oer-portable-trace` contains only event values, encoding, decoding, ordering of
 caller-owned record slices and the observer contract

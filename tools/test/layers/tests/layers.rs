@@ -684,57 +684,6 @@ fn lint_catalogue_comparison_accepts_tables_and_strings_and_rejects_missing_path
     );
 }
 
-#[test]
-fn radio_system_boundary_rejects_optional_target_and_transitive_driver_paths() {
-    let manifest: toml::Value = toml::from_str(
-        r#"
-[dependencies]
-bluetooth = { package = "bluetooth-driver", version = "1", optional = true }
-client = "1"
-[target.'cfg(target_arch = "riscv32")'.dependencies]
-wifi = { workspace = true }
-[dev-dependencies]
-test-driver = "1"
-[build-dependencies]
-build-driver = "1"
-"#,
-    )
-    .expect("manifest");
-    let workspace: toml::Value =
-        toml::from_str("[dependencies]\nwifi = { package = 'wifi-driver', version = '1' }")
-            .expect("workspace");
-    let graph = BTreeMap::from([
-        ("system".into(), normal_dependencies(&manifest, &workspace)),
-        (
-            "client".into(),
-            BTreeSet::from(["hal".into(), "phy".into()]),
-        ),
-        (
-            "phy".into(),
-            BTreeSet::from(["client".into(), "ieee802154-driver".into()]),
-        ),
-        ("allowed".into(), BTreeSet::from(["hal".into()])),
-    ]);
-    let roles = BTreeMap::from([
-        ("bluetooth-driver", Role::ChipAdapter),
-        ("wifi-driver", Role::ChipAdapter),
-        ("ieee802154-driver", Role::ChipAdapter),
-        ("client", Role::ServiceClient),
-        ("phy", Role::HardwareDriver),
-        ("hal", Role::Hal),
-    ]);
-    let driver = |name: &str| roles.get(name) == Some(&Role::ChipAdapter);
-    assert_eq!(
-        forbidden_paths(&graph, "system", driver),
-        [
-            "system -> bluetooth-driver",
-            "system -> client -> phy -> ieee802154-driver",
-            "system -> wifi-driver",
-        ]
-    );
-    assert!(forbidden_paths(&graph, "allowed", driver).is_empty());
-}
-
 /// Protocol roles follow the leaf directory, including nested protocols such
 /// as ieee80211. Shared radio, network and HIL vocabulary and the bridges
 /// between formats are infrastructure.
@@ -805,10 +754,6 @@ enum Role {
     ChipAdapter,
     /// Family policy that sits above the backend with the protocol cores.
     CoreSidePolicy,
-    /// The client contract of a chip service.
-    ServiceClient,
-    /// The one owner of a shared resource for its clients.
-    Service,
     /// Family platform contracts that the HAL implements or names: the
     /// platform port, the interrupt table and the staged layout.
     PlatformContract,
@@ -816,10 +761,8 @@ enum Role {
     Platform,
     /// The chip's side of an image: it may assemble runtimes and backends.
     Composition,
-    /// A product facade over a protocol runtime and its chip backend.
-    Facade,
     /// A family's application entry: for the chip its feature selects, it
-    /// places drivers, services, facades and their tasks for an image.
+    /// places drivers, the composition and their tasks for an image.
     Sdk,
     /// An instrumentation event vocabulary: values, no owner.
     ObservationContract,
@@ -827,7 +770,7 @@ enum Role {
     HilProtocol,
     /// The device-side HIL library: transport, services, lifecycle.
     HilAgent,
-    /// The HIL dictionary beside one facade.
+    /// The dictionary of one HIL service.
     HilBinding,
     /// The HIL agent on a family's application entry: the console, boot
     /// evidence and request hand-over of a test image built on the SDK.
@@ -960,7 +903,7 @@ fn role(path: &str) -> Option<Role> {
 fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
     use ProtocolRole::{Cipher, Contract, Core, Port, Runtime, Wire};
     let family_driver = to == Role::HardwareDriver && to_path.starts_with("chips/family/");
-    // What a driver, an adapter or a service stands on.
+    // What a driver or an adapter stands on.
     let below_a_driver = matches!(
         to,
         Role::Hal
@@ -979,8 +922,6 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             | Role::HardwareDriver
             | Role::ChipAdapter
             | Role::CoreSidePolicy
-            | Role::ServiceClient
-            | Role::Service
             | Role::PlatformContract
             | Role::Platform
             | Role::Facts
@@ -1022,11 +963,8 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                         | Role::HardwareAccess
                 )
         }
-        Role::HardwareDriver | Role::ServiceClient => below_a_driver,
-        Role::ChipAdapter => {
-            below_a_driver || matches!(to, Role::ChipAdapter | Role::ServiceClient)
-        }
-        Role::Service => below_a_driver || to == Role::ServiceClient,
+        Role::HardwareDriver => below_a_driver,
+        Role::ChipAdapter => below_a_driver || to == Role::ChipAdapter,
         Role::CoreSidePolicy => matches!(
             to,
             Role::Protocol(Wire | Port | Cipher | Contract | Core)
@@ -1049,10 +987,9 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 )
         }
         Role::Composition => assembled,
-        Role::Facade => assembled || to == Role::Composition,
         // The entry (`oer`) selects a chip's application crate, which builds
         // on the family's.
-        Role::Sdk => assembled || matches!(to, Role::Composition | Role::Facade | Role::Sdk),
+        Role::Sdk => assembled || matches!(to, Role::Composition | Role::Sdk),
         Role::HilProtocol => to == Role::Portable,
         Role::HilAgent => matches!(to, Role::HilProtocol | Role::Portable),
         // The one agent of probes and images, below the entry: it serves the
@@ -1083,7 +1020,6 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 to,
                 Role::HilProtocol
                     | Role::HilAgent
-                    | Role::Facade
                     | Role::ObservationContract
                     | Role::SharedVocabulary
                     | Role::Protocol(Wire | Port | Runtime)
@@ -1114,7 +1050,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
 }
 
 /// Whether a package of `role` keeps the backend rule: no normal path to a
-/// protocol core or runtime. Only a composition and a facade assemble them.
+/// protocol core or runtime. Only a composition assembles them.
 fn keeps_the_backend_rule(role: Role) -> bool {
     matches!(
         role,
@@ -1123,8 +1059,6 @@ fn keeps_the_backend_rule(role: Role) -> bool {
             | Role::Hal
             | Role::HardwareDriver
             | Role::ChipAdapter
-            | Role::ServiceClient
-            | Role::Service
             | Role::PlatformContract
             | Role::Platform
             | Role::ObservationContract
@@ -2564,7 +2498,7 @@ embassy-sync = "1"
 /// What an IEEE 802.11 protocol package never takes as a direct normal
 /// dependency: trace records, transport serialization, HIL and the network
 /// codec. Its owners report to the sink their caller lends a call
-/// (`oer-portable-events`); a facade or an image chooses what an event becomes and how
+/// (`oer-portable-events`); a composition or an image chooses what an event becomes and how
 /// it leaves the device. Network fields reach it only through the bridge
 /// (`protocols/bridges/ieee80211-ethernet`).
 fn ieee80211_foreign_dependency(dependency: &str) -> bool {
@@ -3478,7 +3412,6 @@ fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
                 "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
-            (Role::Service, "a service (no package)", false),
             (Role::Platform, "chips/family/platform/runtime", false),
             (Role::SharedVocabulary, "protocols/radio/coex", false),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
@@ -3513,40 +3446,16 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
         (Role::Pac, "chips/esp32s31/pac", false),
         (Role::HardwareAccess, "portable/mmio", false),
         (Role::Platform, "chips/family/platform/runtime", false),
-        (Role::Service, "a service (no package)", false),
         (Role::Composition, "chips/esp32s31/platform/runtime", false),
-        (Role::Facade, "a facade (no package)", false),
         (Role::HilAgent, "protocols/hil/agent", false),
     ];
-    for from in [
-        Role::HardwareDriver,
-        Role::ChipAdapter,
-        Role::ServiceClient,
-        Role::Service,
-    ] {
+    for from in [Role::HardwareDriver, Role::ChipAdapter] {
         for (to, path, allowed) in below {
             assert_eq!(role_allows(from, to, path), allowed, "{from:?} -> {path}");
         }
     }
-    for (from, allowed) in [
-        (Role::HardwareDriver, false),
-        (Role::ChipAdapter, true),
-        (Role::ServiceClient, false),
-        (Role::Service, true),
-    ] {
-        assert_eq!(
-            role_allows(from, Role::ServiceClient, "a service client (no package)"),
-            allowed,
-            "{from:?}"
-        );
-    }
     assert!(role_allows(
         Role::ChipAdapter,
-        Role::ChipAdapter,
-        "chips/esp32s31/radio/ieee80211/port"
-    ));
-    assert!(!role_allows(
-        Role::Service,
         Role::ChipAdapter,
         "chips/esp32s31/radio/ieee80211/port"
     ));
@@ -3580,46 +3489,31 @@ fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() 
 }
 
 #[test]
-fn only_a_composition_and_a_facade_assemble_runtimes_and_backends() {
-    for from in [Role::Composition, Role::Facade] {
-        assert_role_cases(
-            from,
-            &[
-                (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", true),
-                (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", true),
-                (
-                    Role::ChipAdapter,
-                    "chips/esp32s31/radio/ieee80211/port",
-                    true,
-                ),
-                (Role::Service, "a service (no package)", true),
-                (Role::Platform, "chips/family/platform/executor", true),
-                (Role::Pac, "chips/esp32s31/pac", false),
-                (Role::HilAgent, "protocols/hil/agent", false),
-                (Role::HilImage, "hil/images/aes", false),
-                (Role::Image, "hil/probes/esp32s31-radio-root", false),
-            ],
-        );
-        assert!(!keeps_the_backend_rule(from), "{from:?}");
-    }
-    assert!(role_allows(
-        Role::Facade,
+fn only_a_composition_assembles_runtimes_and_backends() {
+    assert_role_cases(
         Role::Composition,
-        "chips/esp32s31/platform/runtime"
-    ));
-    assert!(!role_allows(
-        Role::Composition,
-        Role::Facade,
-        "a facade (no package)"
-    ));
+        &[
+            (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", true),
+            (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", true),
+            (
+                Role::ChipAdapter,
+                "chips/esp32s31/radio/ieee80211/port",
+                true,
+            ),
+            (Role::Platform, "chips/family/platform/executor", true),
+            (Role::Pac, "chips/esp32s31/pac", false),
+            (Role::HilAgent, "protocols/hil/agent", false),
+            (Role::HilImage, "hil/images/aes", false),
+            (Role::Image, "hil/probes/esp32s31-radio-root", false),
+        ],
+    );
+    assert!(!keeps_the_backend_rule(Role::Composition));
     for keeps in [
         Role::Facts,
         Role::Pac,
         Role::Hal,
         Role::HardwareDriver,
         Role::ChipAdapter,
-        Role::ServiceClient,
-        Role::Service,
         Role::PlatformContract,
         Role::Platform,
         Role::ObservationContract,
@@ -3631,14 +3525,14 @@ fn only_a_composition_and_a_facade_assemble_runtimes_and_backends() {
     let roles = BTreeMap::from([
         ("adapter".into(), Role::ChipAdapter),
         ("driver".into(), Role::HardwareDriver),
-        ("facade".into(), Role::Facade),
+        ("composition".into(), Role::Composition),
         ("runtime".into(), PROTOCOL_RUNTIME),
     ]);
     let graph = BTreeMap::from([
         ("adapter".into(), BTreeSet::from(["driver".into()])),
         ("driver".into(), BTreeSet::from(["runtime".into()])),
         (
-            "facade".into(),
+            "composition".into(),
             BTreeSet::from(["adapter".into(), "runtime".into()]),
         ),
     ]);
@@ -3674,7 +3568,7 @@ fn an_observation_contract_names_values_and_no_owner() {
 }
 
 #[test]
-fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
+fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
     assert_role_cases(
         Role::HilProtocol,
         &[
@@ -3707,7 +3601,6 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
             (Role::Platform, "chips/family/platform/runtime", true),
             (Role::HardwareAccess, "portable/riscv", true),
             (Role::HardwareAccess, "portable/mmio", false),
-            (Role::Facade, "a facade (no package)", false),
             (Role::HilBinding, "hil/services/sdk-station", false),
             (Role::Hal, "chips/esp32s31/hal", false),
         ],
@@ -3716,7 +3609,6 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
         Role::HilBinding,
         &[
             (Role::HilAgent, "protocols/hil/agent", true),
-            (Role::Facade, "a facade (no package)", true),
             (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", true),
             (Role::Portable, "portable/memory", true),
             (Role::Portable, "portable/time", true),
@@ -3738,7 +3630,6 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
             (Role::HilSdkAgent, "hil/agent", true),
             (Role::EmbassyAdapter, "portable/embassy/net", true),
             (Role::Composition, "chips/esp32s31/platform/runtime", false),
-            (Role::Facade, "a facade (no package)", false),
             (Role::Platform, "chips/family/platform/executor", false),
             (
                 Role::ObservationContract,
@@ -3753,7 +3644,6 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
                 "chips/esp32s31/radio/ieee80211/port",
                 false,
             ),
-            (Role::Service, "a service (no package)", false),
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", false),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
@@ -3763,7 +3653,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_facade() {
 }
 
 /// What an image built on the application entry may take besides it. The
-/// entry places the compositions, facades, platform and interrupt table,
+/// entry places the composition, platform and interrupt table,
 /// so an example and a HIL test image of one function build it the same
 /// way; a HIL image adds only the HIL agent on the entry, the HIL protocol
 /// and agent, and its services' dictionaries.
@@ -3809,10 +3699,8 @@ fn an_image_on_the_application_entry_takes_nothing_the_entry_places() {
         (Role::Image, Role::Sdk, true),
         (Role::Image, Role::HilSdkAgent, false),
         (Role::HilImage, Role::Composition, false),
-        (Role::HilImage, Role::Facade, false),
         (Role::HilImage, Role::Platform, false),
         (Role::HilImage, Role::PlatformContract, false),
-        (Role::Image, Role::Facade, false),
     ] {
         assert_eq!(beside_the_entry(from, to), allowed, "{from:?} -> {to:?}");
     }
@@ -6128,7 +6016,7 @@ fn remover_name(file: &str) -> &'static str {
 /// A place no step of the plan names: the plan is changed first.
 const NO_STEP: &str = "no step: name it in the plan";
 
-/// S1: places claimed at run time in the entry and the facade (`try_take`,
+/// S1: places claimed at run time in the entry (`try_take`,
 /// `try_init`, `try_uninit`, an option's `take()` answered by a refusal), by
 /// file with their count. The list only shrinks.
 const CLAIMS: &[(&str, usize, &str)] = &[("chips/esp32s31/app/src/lib.rs", 1, BY_PUMP)];
