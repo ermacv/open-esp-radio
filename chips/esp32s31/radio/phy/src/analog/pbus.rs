@@ -214,6 +214,7 @@ impl Default for PhyPbusClearTransition {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyPbusHardwareAction {
     Start(PhyPbusForceTest),
@@ -261,6 +262,7 @@ impl PhyPbusHardwareBinding {
         }
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> PhyPbusHardwareAction {
         match self.phase {
             PhyPbusHardwarePhase::Start => PhyPbusHardwareAction::Start(self.transaction),

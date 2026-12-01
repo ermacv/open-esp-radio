@@ -1,8 +1,6 @@
 //! Stable action identities for calibration timing. Bit 7 marks the first
 //! occurrence of an RX action in its retained execution region, not cache state.
-use crate::{
-    calibration::estimator::PhyDcIqAction as Iq, channel::PhyChipChannelAction as Channel,
-};
+use crate::channel::PhyChipChannelAction as Channel;
 
 pub(crate) fn channel(action: &Channel) -> u8 {
     match action {

@@ -11,7 +11,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("cargo sets OUT_DIR")?);
     let geometry = oer_chips_family_facts::generate::Vectors::of(&facts)?;
-    std::fs::write(out.join("interrupts.rs"), geometry.rust()?)?;
+    std::fs::write(
+        out.join("interrupts.rs"),
+        geometry.rust()? + &geometry.clic_bits(),
+    )?;
     std::fs::write(out.join("pending.rs"), pending_banks(geometry.harts)?)?;
     Ok(())
 }

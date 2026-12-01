@@ -1074,6 +1074,7 @@ impl PhyCalibrationDcodeTransition {
         self.child.action()
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: crate::analog::dcode::PhyDcodeCompletion,

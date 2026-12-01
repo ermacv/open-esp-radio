@@ -22,7 +22,7 @@ use crate::{
     analog::frequency::PhyFrequencyCapMemoryExternalBinding,
     executor::wait::PhyShortDelay,
     target_executor::PhyTargetPortError,
-    tracking::rfpll::{self, search::Action},
+    tracking::rfpll::{self},
 };
 
 /// Run the bounded search while retaining the caller's exclusive PHY borrow.

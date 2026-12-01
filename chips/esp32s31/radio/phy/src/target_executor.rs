@@ -185,35 +185,6 @@ pub(crate) fn reset_clock_generator_direct<
     Ok(())
 }
 
-/// Finite allowance shared by nested work in one direct PHY transaction.
-///
-/// The budget counts typed hardware operations reported by a completed child;
-/// it is not a wall-clock deadline. A child receives only the remaining
-/// allowance and must leave hardware untouched when that allowance cannot fit
-/// one complete operation envelope.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct DirectOperationBudget {
-    remaining: u32,
-}
-
-impl DirectOperationBudget {
-    pub(crate) const fn new(limit: u32) -> Self {
-        Self { remaining: limit }
-    }
-
-    pub(crate) const fn remaining(&self) -> u32 {
-        self.remaining
-    }
-
-    pub(crate) fn consume(&mut self, operations: u32) -> bool {
-        let Some(remaining) = self.remaining.checked_sub(operations) else {
-            return false;
-        };
-        self.remaining = remaining;
-        true
-    }
-}
-
 /// Production PHY delay provider: a named settle on the adopted rate's
 /// counter.
 #[derive(Clone, Copy, Debug, Default)]
@@ -257,9 +228,6 @@ pub enum PhyTargetPortError {
     HardwareInvariant,
     RfOperationLimit,
     UnexpectedBinding,
-    /// A registration held apart from its hardware no longer describes the
-    /// borrowed PHY partition; the operation touched no hardware.
-    RegistrationEpochMismatch,
     DeadlineOverflow,
 }
 
@@ -271,7 +239,6 @@ impl oer_portable_diagnostics::DiagnosticPath for PhyTargetPortError {
             Self::HardwareInvariant => "HardwareInvariant",
             Self::RfOperationLimit => "RfOperationLimit",
             Self::UnexpectedBinding => "UnexpectedBinding",
-            Self::RegistrationEpochMismatch => "RegistrationEpochMismatch",
             Self::DeadlineOverflow => "DeadlineOverflow",
         });
     }
@@ -373,10 +340,10 @@ macro_rules! define_i2c_executor {
     };
 }
 
-/// RX gain I2C command loop, using the immediate status observations in rev0
-/// phy_chip_i2c_readReg_org / phy_chip_i2c_writeReg. No settle is specified
-/// between command publication and status reads. Publication and terminal
-/// recognition share one named settle.
+// RX gain I2C command loop, using the immediate status observations in rev0
+// phy_chip_i2c_readReg_org / phy_chip_i2c_writeReg. No settle is specified
+// between command publication and status reads. Publication and terminal
+// recognition share one named settle.
 
 // These bindings model a PBus timeout as an ordinary completion consumed by
 // their parent transition. Keep the finite wait and the timeout conversion in

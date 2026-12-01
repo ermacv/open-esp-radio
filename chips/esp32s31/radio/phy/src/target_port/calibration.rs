@@ -98,7 +98,7 @@ impl<F: core::future::Future<Output = Result<Option<bool>, PhyTargetPortError>>>
 /// Run the borrowed D-code cursor through its terminal edge. The caller keeps
 /// the affine child and commits it only after this future has completed.
 /// Hardware ownership and cancellation obligations remain with that caller.
-pub fn dcode<
+pub async fn dcode<
     'a,
     D: PhyShortDelay + 'a,
     P,
@@ -112,19 +112,17 @@ pub fn dcode<
     registers: &'a mut (impl SharedPhyAccess + crate::executor::step::Registers),
     mut observe: impl FnMut(bool) + 'a,
     mut timing: Option<&'a mut crate::tracking::observation::EngineTiming>,
-) -> impl core::future::Future<Output = Result<(), PhyTargetPortError>> + 'a {
-    async move {
-        for _ in 0..RF_OPERATION_LIMIT {
-            if let Some(locked) =
-                dcode_poll::<D, _, _>(clock, child, registers, timing.as_deref_mut()).await?
-            {
-                observe(locked);
-            } else {
-                return Ok(());
-            }
+) -> Result<(), PhyTargetPortError> {
+    for _ in 0..RF_OPERATION_LIMIT {
+        if let Some(locked) =
+            dcode_poll::<D, _, _>(clock, child, registers, timing.as_deref_mut()).await?
+        {
+            observe(locked);
+        } else {
+            return Ok(());
         }
-        Err(PhyTargetPortError::RfOperationLimit)
     }
+    Err(PhyTargetPortError::RfOperationLimit)
 }
 
 // The poll boundary has no observer or platform type parameter. Diagnostic
@@ -203,15 +201,6 @@ fn short_settle<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized
     Ok(())
 }
 
-fn terminal_event<T, E>(result: &Result<T, E>) -> crate::tracking::observation::Event {
-    use crate::tracking::observation::Event;
-    if result.is_ok() {
-        Event::Completed
-    } else {
-        Event::Failed
-    }
-}
-
 /// Execute the complete TX-DC/PWDET root as one admitted transaction,
 /// including measurement and restoration. SAR conversions run inline
 /// on the caller's timer; every other child remains local. Returning a target error or a
@@ -277,7 +266,7 @@ fn tx_settle<D: PhyShortDelay, O: PhyTargetObserver>(
     result
 }
 
-/// Restore the operating channel without acquiring or releasing physical access.
+// Restore the operating channel without acquiring or releasing physical access.
 pin_project_lite::pin_project! { struct Channel<F> { #[pin] inner: F } }
 impl<F: core::future::Future<Output = Result<(), PhyTargetPortError>>> core::future::Future
     for Channel<F>

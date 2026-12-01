@@ -340,6 +340,10 @@ pub(super) async fn probe_request(
     sequence: u16,
     timer: &impl Timer,
 ) -> Result<Ended, Failure> {
+    #[expect(
+        clippy::manual_clamp,
+        reason = "`Ord::clamp` asserts its bounds at run time; this form has no panic path"
+    )]
     let length = length.max(PROBE_LENGTH).min(FRAME);
     let extra = length.saturating_sub(PROBE_LENGTH);
     let mut frame = [0_u8; PROBE_LENGTH];

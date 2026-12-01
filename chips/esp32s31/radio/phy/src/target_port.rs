@@ -15,7 +15,6 @@ use core::marker::PhantomData;
 pub mod calibration;
 pub mod rfpll;
 mod step;
-pub(crate) use step::port_error as engine_error;
 
 use crate::{
     HARDWARE_EDGE_LIMIT, PhyParamTrackingRunError, PhyRegisterRunError,
@@ -455,31 +454,28 @@ impl<
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
 > TargetCompleter<'_, D, T>
 {
-    fn complete_rfpll<'a>(
+    async fn complete_rfpll<'a>(
         &'a self,
         binding: RfpllFrequencyExternalBinding,
         registers: &'a mut (impl SharedPhyAccess + crate::executor::step::Registers),
-    ) -> impl core::future::Future<Output = Result<RfpllFrequencyCompletion, PhyTargetPortError>> + 'a
-    {
-        async move {
-            match binding {
-                RfpllFrequencyExternalBinding::I2c(mut binding) => {
-                    use crate::executor::step::{Job, drive};
-                    {
-                        let mut job = Job::counted_i2c(binding.transaction_mut(), self.timer.now())
-                            .map_err(step::port_error)?;
-                        drive::<D, _, _>(&mut job, registers, self.timer, None, None, None)
-                            .await
-                            .map_err(step::port_error)?;
-                    }
-                    binding
-                        .into_completion()
-                        .map_err(|_| PhyTargetPortError::UnexpectedBinding)
+    ) -> Result<RfpllFrequencyCompletion, PhyTargetPortError> {
+        match binding {
+            RfpllFrequencyExternalBinding::I2c(mut binding) => {
+                use crate::executor::step::{Job, drive};
+                {
+                    let mut job = Job::counted_i2c(binding.transaction_mut(), self.timer.now())
+                        .map_err(step::port_error)?;
+                    drive::<D, _, _>(&mut job, registers, self.timer, None, None, None)
+                        .await
+                        .map_err(step::port_error)?;
                 }
-                binding => registers
-                    .rfpll_atom::<D, _>(self.timer, binding)
-                    .map_err(step::port_error),
+                binding
+                    .into_completion()
+                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)
             }
+            binding => registers
+                .rfpll_atom::<D, _>(self.timer, binding)
+                .map_err(step::port_error),
         }
     }
 
@@ -1774,30 +1770,55 @@ impl<
             .map_err(|_| PhyTargetPortError::UnexpectedBinding)
     }
 
-    fn run_param_rfpll<'a, O: PhyTargetObserver>(
+    async fn run_param_rfpll<'a, O: PhyTargetObserver>(
         &'a self,
         mut child: PhyParamTrackingRfpllTransition<'a>,
         registers: &'a mut (impl SharedPhyAccess + crate::executor::step::Registers),
         grant: &'a mut impl PhyGrantProtectPort,
         observer: &'a mut O,
-    ) -> impl core::future::Future<Output = Result<PhyParamTrackingCompletion, PhyTargetPortError>> + 'a
-    {
-        async move {
-            let mut timing = crate::tracking::observation::EngineTiming::default();
-            let sample_age_micros = O::OBSERVE_RFPLL_AGE
-                .then(|| self.timer.now().as_micros())
-                .and_then(|now| {
-                    match child
-                        .state()
-                        .temperature_observation()
-                        .freshness(now, u64::MAX)
-                    {
-                        crate::tracking::temperature::Freshness::Fresh { age_micros } => {
-                            Some(age_micros)
-                        }
-                        _ => None,
+    ) -> Result<PhyParamTrackingCompletion, PhyTargetPortError> {
+        let mut timing = crate::tracking::observation::EngineTiming::default();
+        let sample_age_micros = O::OBSERVE_RFPLL_AGE
+            .then(|| self.timer.now().as_micros())
+            .and_then(|now| {
+                match child
+                    .state()
+                    .temperature_observation()
+                    .freshness(now, u64::MAX)
+                {
+                    crate::tracking::temperature::Freshness::Fresh { age_micros } => {
+                        Some(age_micros)
                     }
-                });
+                    _ => None,
+                }
+            });
+        rfpll::envelope::<D, _>(
+            self.timer,
+            child.transition_mut(),
+            registers,
+            grant,
+            observer,
+        )?;
+        if let Some(correction) = child.transition_mut().correction_mut() {
+            {
+                use crate::executor::step::{Job, drive, rfpll::Cursor};
+                let mut job = Job::rfpll(Cursor::Correction(correction), self.timer.now())
+                    .map_err(step::port_error)?;
+                drive::<D, _, _>(
+                    &mut job,
+                    registers,
+                    self.timer,
+                    O::OBSERVE_ENGINE_POLLS.then_some(&mut timing),
+                    None,
+                    observer.rfpll_engine_trace(),
+                )
+                .await
+                .map_err(step::port_error)?;
+            }
+            child
+                .transition_mut()
+                .finish_correction()
+                .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
             rfpll::envelope::<D, _>(
                 self.timer,
                 child.transition_mut(),
@@ -1805,51 +1826,23 @@ impl<
                 grant,
                 observer,
             )?;
-            if let Some(correction) = child.transition_mut().correction_mut() {
-                {
-                    use crate::executor::step::{Job, drive, rfpll::Cursor};
-                    let mut job = Job::rfpll(Cursor::Correction(correction), self.timer.now())
-                        .map_err(step::port_error)?;
-                    drive::<D, _, _>(
-                        &mut job,
-                        registers,
-                        self.timer,
-                        O::OBSERVE_ENGINE_POLLS.then_some(&mut timing),
-                        None,
-                        observer.rfpll_engine_trace(),
-                    )
-                    .await
-                    .map_err(step::port_error)?;
-                }
-                child
-                    .transition_mut()
-                    .finish_correction()
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-                rfpll::envelope::<D, _>(
-                    self.timer,
-                    child.transition_mut(),
-                    registers,
-                    grant,
-                    observer,
-                )?;
-            }
-            let crate::tracking::rfpll::thermal::Action::Complete(outcome) = child.action() else {
-                return Err(PhyTargetPortError::UnexpectedBinding);
-            };
-            let request = child.request();
-            let completion = child
-                .commit()
-                .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-            observer.rfpll_completed(crate::tracking::rfpll::Observation {
-                request,
-                outcome,
-                sample_age_micros,
-            });
-            if O::OBSERVE_ENGINE_POLLS {
-                observer.engine_completed(crate::tracking::observation::Operation::Rfpll, timing);
-            }
-            Ok(completion)
         }
+        let crate::tracking::rfpll::thermal::Action::Complete(outcome) = child.action() else {
+            return Err(PhyTargetPortError::UnexpectedBinding);
+        };
+        let request = child.request();
+        let completion = child
+            .commit()
+            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
+        observer.rfpll_completed(crate::tracking::rfpll::Observation {
+            request,
+            outcome,
+            sample_age_micros,
+        });
+        if O::OBSERVE_ENGINE_POLLS {
+            observer.engine_completed(crate::tracking::observation::Operation::Rfpll, timing);
+        }
+        Ok(completion)
     }
 }
 
@@ -1939,17 +1932,14 @@ impl<
                     .set_grant_protect(enabled)?;
                 PhyCalibrationTrackingCompletion::GrantProtectSet { enabled }
             }
-            PhyCalibrationTrackingAction::ClearPbus => {
-                let completed = calibration::clear_pbus::<D, _, _>(
-                    self.timer,
-                    transition
-                        .begin_pbus_clear()
-                        .map_err(|_| PhyTargetPortError::UnexpectedBinding)?,
-                    self.physical.hardware_mut(),
-                    &mut *self.observer,
-                )?;
-                completed
-            }
+            PhyCalibrationTrackingAction::ClearPbus => calibration::clear_pbus::<D, _, _>(
+                self.timer,
+                transition
+                    .begin_pbus_clear()
+                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)?,
+                self.physical.hardware_mut(),
+                &mut *self.observer,
+            )?,
             PhyCalibrationTrackingAction::CalibrateDcode => {
                 use crate::tracking::observation::{Event, Operation};
                 self.observer
