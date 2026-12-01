@@ -2,7 +2,7 @@
 
 A HIL scenario tests the devices under test from the host. The HIL core
 (`protocols/hil`, `tools/hil`) only carries data and commands; everything a
-scenario knows lives here or beside the facade it uses.
+scenario knows lives here or beside the product contract it uses.
 
 A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent.
 
@@ -10,7 +10,7 @@ A probe differs from a scenario only in what it is allowed to use. A probe may u
 | --- | --- |
 | `images/` | RPC images on the `oer` application entry: the HIL agent and the handlers of the services the image mounts. Several scenarios share one image. An image builds the same `boot` as the example of its function and differs only by features, explicit settings and its handlers. |
 | `probes/` | Images below the entry. A probe whose manifest declares `console = "hil"` serves its services through the same agent; the others still print console lines ending in `OER-RESULT:`. |
-| `services/` | Test-only service vocabularies: requests, responses and, where it is generic, the handler over a product contract. A product facade's vocabulary lives beside the facade. |
+| `services/` | Test-only service vocabularies: requests, responses and, where it is generic, the handler over a product contract. A product contract's vocabulary lives beside the contract. |
 | [`agent`](agent/README.md) | The HIL agent: what a probe or an image on the `oer` entry serves besides its handlers, below the entry. |
 | `<scenario>/` | One host program per scenario: its cases, its independent reference and its verdict, over `oer-tools-hil-harness`. |
 
