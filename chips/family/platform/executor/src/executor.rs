@@ -144,6 +144,11 @@ pub fn ready_peers<B: Binding>() -> bool {
 fn stamp_poll<B: Binding>(swi: u8) {
     let state = &EXECUTOR_CORE[usize::from(swi)];
     let now = crate::chip::now::<B>();
+    // ORDERING: the load is Relaxed: the executor's core reads its own word,
+    // which only it writes after its claim. The store is Release, stronger
+    // than it needs: the stamp keeps the word's core, and the other harts'
+    // readers (`pend`, `admit_wake`) read only the core, which the claim's
+    // exchange published.
     state.store(
         ChipStamp::poll_stamp(state.load(Ordering::Relaxed), now),
         Ordering::Release,
@@ -169,12 +174,17 @@ pub(crate) fn should_yield<B: Binding>() -> bool {
         || signal_pending::<B>(identity)
         || {
             let now = crate::chip::now::<B>();
+            // ORDERING: Acquire, stronger than it needs: the running executor
+            // reads the stamp its own core stored.
             ChipStamp::poll_elapsed(state.load(Ordering::Acquire), now)
                 >= crate::poll_stamp::POLL_ADMISSION_MICROS
         }
 }
 fn signal_pending<B: Binding>(swi: SoftwareInterrupt) -> bool {
     use oer_chips_family_platform_interrupt_table::signal::has_pending;
+    // ORDERING: Acquire: pairs with the start's `Release` store of `true`,
+    // made after the core's claim and the urgent sources; `false` is the
+    // zeroed start of a thread-mode executor.
     let interrupt_mode = swi.at(&INTERRUPT_MODE).load(Ordering::Acquire);
     let pending = match (interrupt_mode, swi) {
         (true, SoftwareInterrupt::Zero) => has_pending::<InterruptExecutor<B, 0>>(),
@@ -244,6 +254,10 @@ fn poll_tasks<B: Binding, T: Tasks<Binding = B>, R: crate::task::Roots>(roots: &
 ///
 /// A duplicate claim records its original poll stamp and resets.
 fn claim_core<B: Binding>(swi: u8) {
+    // ORDERING: AcqRel on success: the `Release` half publishes the core to
+    // the other harts' `Acquire` loads in `pend` and `admit_wake`; the
+    // `Acquire` half reads nothing, the word being unassigned before. Acquire
+    // on failure, stronger than it needs: the stamp found is only recorded.
     EXECUTOR_CORE[usize::from(swi)]
         .compare_exchange(
             UNASSIGNED_CORE,
@@ -336,6 +350,17 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
             ready.mark(root);
         }
         loop {
+            // ORDERING: Release: the flag only keeps `wait_for_work` from
+            // sleeping; the round reads the ready marks and the signals
+            // themselves. A pend on this hart is an interrupt, in sequence
+            // with this code. A pend from another hart publishes its mark,
+            // then the flag, then raises this executor's line behind `fence
+            // w, o` (`software_line::raise`). If this clear overwrites that
+            // flag, the line is raised, or its handler has lowered it behind
+            // `fence o, rw` (`wake_handler`), and `wait_for_work`'s reading of
+            // the ready marks follows that fence: it finds the mark and does
+            // not sleep. Across harts this rests on the software line's two
+            // hardware preconditions (`software_line.rs`), as every raise does.
             WORK_PENDING.0[usize::from(SWI)].store(0, Ordering::Release);
             as_running::<B, T>(SWI, || {
                 crate::time_driver::service::<B, T>(const { SoftwareInterrupt::constant::<SWI>() });
@@ -353,6 +378,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
 /// its handler's poll on this core, not a hardware interrupt preempting it.
 fn signal_context<const SWI: u8>() -> bool {
     running_context() == SWI
+        // ORDERING: Acquire: pairs with the start's `Release` store of `true`.
         && INTERRUPT_MODE
             .get(usize::from(SWI))
             .is_some_and(|interrupt_mode| interrupt_mode.load(Ordering::Acquire))
@@ -394,6 +420,8 @@ unsafe impl<const SWI: u8> ExecutionContext for InterruptContext<SWI> {
 /// run loop on its core, at thread level, not an interrupt preempting it.
 fn thread_context<const SWI: u8>() -> bool {
     running_context() == SWI
+        // ORDERING: Acquire: pairs with an interrupt-mode start's `Release`
+        // store of `true`; `false` is the zeroed start.
         && INTERRUPT_MODE
             .get(usize::from(SWI))
             .is_some_and(|interrupt_mode| !interrupt_mode.load(Ordering::Acquire))
@@ -460,6 +488,9 @@ impl<B: Binding, const SWI: u8> InterruptExecutor<B, SWI> {
             .unwrap_or_else(|_| Fault::UrgentPublished { executor: SWI }.reset::<PortOf<B>>());
         // Published before the source is enabled, so the first handler polls
         // and a pend raises its interrupt.
+        // ORDERING: Release: the core's claim and the urgent sources, set
+        // above, are seen by a round or a pend on any hart whose `Acquire`
+        // load finds `true`.
         INTERRUPT_MODE[usize::from(SWI)].store(true, Ordering::Release);
         let _bound = router
             .bind(wake, part)
@@ -613,6 +644,7 @@ fn interrupt_handler<
 /// One round of the interrupt-mode executor `swi`.
 fn round<B: Binding, T: Tasks<Binding = B, Mode = InterruptMode>>(swi: SoftwareInterrupt) {
     use oer_chips_family_platform_interrupt_table::signal::service;
+    // ORDERING: Acquire: pairs with the start's `Release` store of `true`.
     if !swi.at(&INTERRUPT_MODE).load(Ordering::Acquire) {
         return;
     }
@@ -640,11 +672,16 @@ pub(crate) fn pend<B: Binding>(swi: SoftwareInterrupt) {
     let mode = swi.at(&INTERRUPT_MODE);
     let work = swi.at(&WORK_PENDING.0);
     let core = swi.at(&EXECUTOR_CORE);
+    // ORDERING: Acquire: pairs with the start's `Release` store of `true`.
     if mode.load(Ordering::Acquire) {
         raise_interrupt::<B>(swi);
         return;
     }
+    // ORDERING: Release: what the waker wrote before (a task's ready mark) is
+    // seen by the executor whose `Acquire` load in `wait_for_work` finds 1.
     work.store(1, Ordering::Release);
+    // ORDERING: Acquire: pairs with the claim's `Release` half, so the core
+    // read is the claimer's.
     let target_core = ChipStamp::assigned_core(core.load(Ordering::Acquire));
     if target_core.is_some_and(|core| core != current_core::<B>()) {
         raise_interrupt::<B>(swi);
@@ -655,6 +692,8 @@ pub(crate) fn pend<B: Binding>(swi: SoftwareInterrupt) {
 /// stays on its executor's hart; a wake on another records
 /// `WakerCrossedHarts` and resets, before the task is marked.
 pub(crate) fn admit_wake<B: Binding>(swi: SoftwareInterrupt) {
+    // ORDERING: Acquire: pairs with the claim's `Release` half, so the core
+    // read is the claimer's.
     let owner = ChipStamp::assigned_core(swi.at(&EXECUTOR_CORE).load(Ordering::Acquire));
     if let Some(fault) = crate::Fault::crossed_wake(swi as u8, owner, current_core::<B>()) {
         fault.reset::<PortOf<B>>();
@@ -684,6 +723,8 @@ pub(crate) fn pend_task<B: Binding>(swi: SoftwareInterrupt) {
 
 fn wait_for_work<B: Binding, T: Tasks<Binding = B>, const SWI: u8>() {
     oer_portable_riscv::interrupt_free(|| {
+        // ORDERING: Acquire: pairs with a pend's `Release` store of 1, so the
+        // ready mark the waker wrote before it is seen by `any` below.
         if WORK_PENDING.0[usize::from(SWI)].load(Ordering::Acquire) == 0
             && !READY[usize::from(SWI)].any()
         {

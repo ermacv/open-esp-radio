@@ -311,6 +311,9 @@ impl<M: MakeFuture, T: Tasks> Task<M, T> {
 
     /// Take the empty slot for one start.
     fn claim(&'static self) -> Result<Claim<M, T>, AlreadyStarted> {
+        // ORDERING: Acquire on success, stronger than it needs: nothing is
+        // published before a start, and the poll waits for `STARTED`, stored
+        // with `Release`. Relaxed on failure: a refused start reads nothing.
         self.state
             .compare_exchange(EMPTY, CLAIMED, Ordering::Acquire, Ordering::Relaxed)
             .map(|_| Claim { task: self })
@@ -321,6 +324,9 @@ impl<M: MakeFuture, T: Tasks> Task<M, T> {
     /// make its future in place at its first poll, and drop it in place
     /// when it finishes.
     pub fn poll(&self, _: &PollToken<T>, cx: &mut Context<'_>) {
+        // ORDERING: Acquire on success: pairs with the last poll's `Release`
+        // store of `LIVE`, so the future it left is seen. Relaxed on failure:
+        // the state found decides only the next exchange or the return.
         let first =
             match self
                 .state
@@ -328,6 +334,9 @@ impl<M: MakeFuture, T: Tasks> Task<M, T> {
             {
                 Ok(_) => false,
                 Err(STARTED) => {
+                    // ORDERING: Acquire on success: pairs with the starter's
+                    // `Release` store of `STARTED`, so the start written
+                    // before it is seen. Relaxed on failure: nothing is read.
                     if self
                         .state
                         .compare_exchange(STARTED, POLLING, Ordering::Acquire, Ordering::Relaxed)
@@ -344,6 +353,8 @@ impl<M: MakeFuture, T: Tasks> Task<M, T> {
         // first poll and the future made from it (`LIVE`) after; the slot is
         // static, so the future never moves.
         let finished = unsafe { poll_task::<M>(PollBoundary, self.stage.get().cast(), first, cx) };
+        // ORDERING: Release: the poll's writes to the slot are seen by the next
+        // poll, whose exchange takes `LIVE` with `Acquire`.
         self.state
             .store(if finished { DONE } else { LIVE }, Ordering::Release);
     }
@@ -367,6 +378,8 @@ impl<M: MakeFuture, T> Claim<M, T> {
                 start: ManuallyDrop::new(start),
             });
         }
+        // ORDERING: Release: the start written above is seen by the first
+        // poll, whose exchange takes `STARTED` with `Acquire`.
         self.task.state.store(STARTED, Ordering::Release);
     }
 }
@@ -554,18 +567,26 @@ impl Ready {
     /// Mark the task at `index` ready.
     pub(crate) fn mark(&self, index: u8) {
         if let Some(bit) = 1u32.checked_shl(u32::from(index)) {
+            // ORDERING: Release: what the waker wrote before the mark is seen by
+            // the round whose `AcqRel` take clears it.
             self.0.fetch_or(bit, Ordering::Release);
         }
     }
 
     /// Whether any task is ready.
     pub(crate) fn any(&self) -> bool {
+        // ORDERING: Acquire: pairs with a mark's `Release`, so a wait that
+        // finds a task ready does not sleep, and the round that follows takes
+        // the mark with its own `AcqRel`.
         self.0.load(Ordering::Acquire) != 0
     }
 
     /// Take the mark of the task at `index`: whether it was ready.
     fn take(&self, index: u8) -> bool {
         let bit = 1u32 << index;
+        // ORDERING: AcqRel: the `Acquire` half pairs with the mark's `Release`,
+        // so what the waker wrote is seen by the poll; the `Release` half
+        // orders nothing a reader needs.
         self.0.fetch_and(!bit, Ordering::AcqRel) & bit != 0
     }
 }
@@ -582,6 +603,8 @@ impl Current {
 
     /// The task polled now, when `waker` is its waker.
     pub(crate) fn matching<W: Wakes>(&self, executor: u8, waker: &Waker) -> Option<TaskId> {
+        // ORDERING: Relaxed: only this executor's context writes and reads the
+        // word.
         let current = self.0.load(Ordering::Relaxed);
         TaskId::of::<W>(waker)
             .filter(|task| task.executor as u8 == executor && task.index == current)
@@ -620,11 +643,15 @@ pub(crate) fn poll_round<T: Tasks, R: Roots>(
     mut before_poll: impl FnMut(),
 ) -> bool {
     let token = PollToken::<T>::new();
+    // ORDERING: Acquire, stronger than it needs: the round's set only selects
+    // which marks to take, and each take carries its own `AcqRel`.
     let round = ready.0.load(Ordering::Acquire);
     for index in 0..root_end::<T, R>() {
         if round & (1 << index) == 0 || !ready.take(index) {
             continue;
         }
+        // ORDERING: Relaxed: only this executor's context writes and reads the
+        // word.
         current.0.store(index, Ordering::Relaxed);
         before_poll();
         let waker = TaskId {
@@ -642,6 +669,7 @@ pub(crate) fn poll_round<T: Tasks, R: Roots>(
             None => T::poll(index, &token, cx),
             Some(root) => roots.poll(root, cx),
         }
+        // ORDERING: Relaxed: as the store above.
         current.0.store(NO_TASK, Ordering::Relaxed);
     }
     ready.any()

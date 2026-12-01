@@ -95,7 +95,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   contexts that preempt each other the one shared thing is an owner's
   private hand-over to its own level's task, a primitive of `portable/`
   in its home; a level's task talks to its owner alone, and the owner
-  runs on the application's level. A static that several contexts
+  runs on the application's level. An atomic operation ordered weaker
+  than sequentially consistent carries its reason at its site
+  (`// ORDERING:`): what the other side reads and why the weaker order
+  suffices. A static that several contexts
   enter behind a lock, a critical section or a claim that can be refused
   at run time is debt to remove, never a precedent to repeat.
 - **A machine stays on its task.** A machine (a state whose
@@ -135,7 +138,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   exactly what exists in it: two fields that are not independent are one
   enum, and a fact that can be derived is not stored. An `Option` is a
   datum that may be absent, with one meaning; it is never a slot that is
-  filled and taken. A `bool` is one independent fact; a parameter or a
+  filled and taken. The one exception is an owner a destructor or a poll
+  gives away through `&mut self`, which says so at its site. A `bool` is one independent fact; a parameter or a
   field that selects behaviour is an enum of two names. What answers at
   once is asked inside a core's step, which is resumed with the answer;
   only what comes later is an input, so neither a core nor its pump keeps
@@ -303,8 +307,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
 - **Static call graph.** Library code an image's roots reach (drivers,
   protocols, runtimes, the platform, the application entry) makes no
   indirect call but through the executor's one waker vtable, the generated
-  interrupt table and a compiler jump table, and never reaches `core::fmt`:
-  no trait object, no function pointer chosen at run time, no `write!`,
+  interrupt table and a compiler jump table, makes no recursive call,
+  direct or through a cycle of calls, but a direct one the image's stack
+  analysis bounds: it proves that the call's own call cannot recur, and
+  never reaches `core::fmt`: no trait object, no function pointer chosen at run time, no `write!`,
   `format_args!` or `Debug`/`Display` call outside tests and host tools. A
   `dyn` the optimizer happens to devirtualize is still one. A closed set is
   a generic parameter, an enum or a tuple; diagnostics are binary records
@@ -423,6 +429,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
 | Fatal policy, terminal-site classes and reset owners | [Fatal decisions and reset](docs/architecture.md#fatal-decisions-and-reset), [terminal-site registry](tools/test/layers/README.md#terminal-site-registry) |
 | WT/WTC triggers, `read-observed` and `zero-register-writes` words | [register model](tools/registers/model/README.md) |
 | Runtime-switchable network-core diagnostics, the one exception to zero-cost instrumentation | [Switchable network-core diagnostics](docs/architecture.md#switchable-network-core-diagnostics) |
+| Each rule above and what holds it: the build, a stand run, a report, review or nothing | [docs/rules-and-their-checks.md](docs/rules-and-their-checks.md) |
 
 ## Work
 

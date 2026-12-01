@@ -801,6 +801,9 @@ macro_rules! interrupt_table {
             pub fn take() -> ::core::option::Option<Self> {
                 static TAKEN: ::core::sync::atomic::AtomicBool =
                     ::core::sync::atomic::AtomicBool::new(false);
+                // ORDERING: AcqRel, stronger than it needs: the tokens are
+                // taken once and never given back, so no earlier holder's
+                // writes are to be seen; only one swap answers `false`.
                 if TAKEN.swap(true, ::core::sync::atomic::Ordering::AcqRel) {
                     return ::core::option::Option::None;
                 }
@@ -1795,6 +1798,8 @@ macro_rules! __fake_pend {
         impl $crate::PendLine<0> for FakePendLine {
             const LINE: u8 = $line;
             fn pend(&self, _hart: &oer_portable_riscv::OnHart<0>) {
+                // ORDERING: Relaxed: a test's count of pends, read after the
+                // calls on the same thread; it publishes nothing.
                 PENDS.fetch_add(1, ::core::sync::atomic::Ordering::Relaxed);
             }
         }

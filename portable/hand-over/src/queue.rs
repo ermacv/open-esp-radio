@@ -153,6 +153,9 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
     }
 
     fn len(&self) -> usize {
+        // ORDERING: Acquire on both cursors, stronger than a count needs: the
+        // length is a snapshot that decides no access to a slot; `vacant_slot`
+        // and `try_receive` take their own loads.
         let consumer = self.consumer.counter().load(Ordering::Acquire);
         let producer = self.producer.counter().load(Ordering::Acquire);
         Self::cursor_distance(consumer, producer).min(DEPTH)
@@ -191,7 +194,12 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
     }
 
     fn vacant_slot(&self) -> Option<AffineSpscSendPermit<'_, T, DEPTH, C>> {
+        // ORDERING: Relaxed: the producer reads its own cursor, which only it
+        // writes.
         let producer = self.producer.counter().load(Ordering::Relaxed);
+        // ORDERING: Acquire: pairs with the consumer's `Release` store after
+        // its read of a slot, so the slot the cursor frees is read before this
+        // side writes it.
         let consumer = self.consumer.counter().load(Ordering::Acquire);
         if Self::cursor_distance(consumer, producer) >= DEPTH {
             return None;
@@ -214,7 +222,11 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
 
     #[inline]
     fn try_receive(&self) -> Result<T, AffineSpscTryReceiveError> {
+        // ORDERING: Relaxed: the consumer reads its own cursor, which only it
+        // writes.
         let consumer = self.consumer.counter().load(Ordering::Relaxed);
+        // ORDERING: Acquire: pairs with the producer's `Release` store after
+        // its write of a slot, so the value read below is the one it wrote.
         let producer = self.producer.counter().load(Ordering::Acquire);
         if consumer == producer {
             return Err(AffineSpscTryReceiveError::Empty);
@@ -233,6 +245,9 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
         // SAFETY: the producer's Release cursor initialized this slot, and
         // only the consumer moves its affine value out before returning it.
         let value = unsafe { slot.assume_init_read() };
+        // ORDERING: Release: the read of the slot above comes before it, so the
+        // producer, which loads this cursor by `Acquire`, writes the slot after
+        // the read.
         self.consumer
             .counter()
             .store(Self::advance(consumer), Ordering::Release);
@@ -354,6 +369,9 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscSendPermit<'_, T, DEPTH, C>
         unsafe {
             (*self.queue.slot(self.producer).get()).write(value);
         }
+        // ORDERING: Release: the write of the slot above comes before it, so
+        // the consumer, which loads this cursor by `Acquire`, reads the value
+        // written.
         self.queue.producer.counter().store(
             AffineSpscQueue::<T, DEPTH, C>::advance(self.producer),
             Ordering::Release,

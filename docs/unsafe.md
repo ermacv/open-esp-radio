@@ -70,11 +70,7 @@ Sans-IO code contains no `unsafe` and no runtime panic paths, including
 `panic!`, `unreachable!`, `todo!`, `unimplemented!`, assertions and debug
 assertions, `unwrap`/`expect`, indexing or slicing that can
 panic, arithmetic overflow or invalid division, and panicking core methods.
-Those paths return typed errors. HIL completion receiver exhaustion is a
-terminal-barrier refusal: the image retains the receiver-limit
-observations in the existing named-fault slot, keeps the operation's owners
-quarantined and resets through `fatal::reset_recording`, without executing the
-guarded action. Sans-IO crates do not depend on fatal, reset or retained-record
+Those paths return typed errors. Sans-IO crates do not depend on fatal, reset or retained-record
 owners and do not reset: reset belongs to the image or HAL owner. Their
 explicitly selected finite reset deadlines are enforced by the platform
 watchdog owner, outside sans-IO; the portable deadline policy only takes time
@@ -196,7 +192,7 @@ constructors to the table macro. This policy requires an explicit lint waiver
 to bypass; it cannot validate scheduling metadata supplied under such a waiver.
 An entry's membership of its router's table, its class and its vector/cell
 identity are the table's by type; its source, line, level and hart are
-checked at compile time. Claimed storage retains owners in quarantine. Memory cells enforce
+checked at compile time. A binding refused after its storage is claimed keeps its owners, which are not released before the reset. Memory cells enforce
 exclusive access independently of entry metadata. The memory core owns the
 symbol-export attributes. Chip crates and firmware consume the bindings directly.
 An entry's vector reaches its part and the witness of the call (`Here<'_, E>`,
@@ -445,8 +441,9 @@ without a panicking initialization path or additional unsafe code.
 
 `Router::bind` refuses nothing of the table's and makes controller writes
 that cannot fail. Storage and handler installation failures return a named
-`BindFault`; the token and the uninstalled part stay in `Quarantined`, whose
-private `ManuallyDrop` fields have no recovery API. Placed parts retain their
+`BindFault`; the token and the uninstalled part stay in `Quarantined` and are
+not released before the reset: its private `ManuallyDrop` fields have no
+recovery API. Placed parts retain their
 claimed static allocation. No failed binding issues `Bound` or enables a driver.
 The image keeps its router and all interrupted owners while the staged
 runtime's binding reporter records the binding's line and hart (which name its one entry) and the
@@ -849,12 +846,15 @@ Each retained codec has its own claim and consumption rules ([fatal/reset limits
 
 ## Active-owner lifetime
 
-Normal stop proves IRQ, RX, TX and queue quiescence before returning reusable
-storage. `Drop` cannot perform that asynchronous proof: abnormal drop retains
-or quarantines active static storage and faults the lifecycle. It must not
-reset hardware, panic as a release mechanism or claim successful shutdown.
-Because safe Rust permits `mem::forget`, forgetting an owner must remain a
-harmless leak rather than release memory still accessible by hardware.
+A level's destructor is its stop: its writes and their bounded settles, with
+no wait. An end that must wait (the proof that the interrupt, receive,
+transmit and the queues are quiet) is an awaited call beside the destructor:
+the receive port has it (`port.rs`); the transmit path has none yet. A
+destructor that runs without it makes the last resort, and what its writes
+observed goes to the diagnostic record. It never panics and never reports a
+shutdown it did not see. Memory the hardware may still reach comes back only
+by its release proof. A forgotten owner (safe Rust permits `mem::forget`)
+leaks its memory and releases nothing.
 
 Radio port cancellation cleanup belongs to the backend's P2 registration
 guard. The guard survives portable driver loans and performs its mandatory

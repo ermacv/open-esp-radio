@@ -64,6 +64,8 @@ impl<Req> RequestSlot<Req> {
         unsafe {
             (*self.request.get()).write(request);
         }
+        // ORDERING: Release: the request written above is seen by the server,
+        // whose exchange takes POSTED with `Acquire`.
         self.state.store(POSTED, Ordering::Release);
     }
 
@@ -98,6 +100,9 @@ impl<Req> RequestSlot<Req> {
 
     /// Claim both unique endpoints. An abandoned seat cannot be reclaimed.
     pub fn claim_in_place(&'static self) -> Option<(InPlaceClient<Req>, InPlaceServer<Req>)> {
+        // ORDERING: AcqRel: `Acquire` pairs with the `Release` store of `false`
+        // at the last reunion, so the last pair's accesses come before this
+        // pair's; `Release` orders nothing a reader needs.
         if self.claimed.swap(true, Ordering::AcqRel) {
             return None;
         }
@@ -130,6 +135,8 @@ impl<Req> InPlaceClient<Req> {
 
     /// Whether there is no request or reply retained by this client.
     pub fn is_idle(&self) -> bool {
+        // ORDERING: Acquire, stronger than it needs: only this client stores
+        // IDLE, so it reads its own store.
         self.slot.state.load(Ordering::Acquire) == IDLE
     }
 
@@ -140,6 +147,9 @@ impl<Req> InPlaceClient<Req> {
         &mut self,
         validate: impl FnOnce(&Req) -> Result<(), E>,
     ) -> Option<Result<Req, E>> {
+        // ORDERING: Acquire: pairs with the server's `Release` store of
+        // ANSWERED, so its work on the request is seen before the request is
+        // read.
         if self.slot.state.load(Ordering::Acquire) != ANSWERED {
             return None;
         }
@@ -159,6 +169,9 @@ impl<Req> InPlaceClient<Req> {
             return Some(Err(error));
         }
         let reply = self.slot.take_request_payload();
+        // ORDERING: Release, stronger than it needs: only this client acts on
+        // IDLE, and the server reaches the place only after the next POSTED,
+        // stored with `Release`.
         self.slot.state.store(IDLE, Ordering::Release);
         Some(Ok(reply))
     }
@@ -169,6 +182,8 @@ impl<Req> InPlaceClient<Req> {
         if !core::ptr::eq(self.slot, server.slot) || !self.is_idle() {
             return Err((self, server));
         }
+        // ORDERING: Release: this pair's accesses come before the next claim,
+        // which swaps with `Acquire`.
         self.slot.claimed.store(false, Ordering::Release);
         Ok(())
     }
@@ -180,6 +195,9 @@ impl<Req> InPlaceServer<Req> {
     /// Release publishes ANSWERED. Duplicate or nested service does nothing.
     /// The caller publishes its external reply notification on `true`.
     pub fn service(&mut self, process: impl FnOnce(&mut Req)) -> bool {
+        // ORDERING: Acquire on success: pairs with the client's `Release`
+        // store of POSTED, so the request written before it is seen. Relaxed
+        // on failure: a refused service reads nothing.
         if self
             .slot
             .state
@@ -201,6 +219,8 @@ impl<Req> InPlaceServer<Req> {
         // fully initialized request.
         let request = unsafe { place.assume_init_mut() };
         process(request);
+        // ORDERING: Release: the work on the request above is seen by the
+        // client, whose load of ANSWERED takes `Acquire`.
         self.slot.state.store(ANSWERED, Ordering::Release);
         true
     }

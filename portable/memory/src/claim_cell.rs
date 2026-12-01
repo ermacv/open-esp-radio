@@ -146,6 +146,10 @@ impl<T> ClaimCell<T> {
     /// The cell had a value (or one is being installed): `value` comes
     /// back unchanged.
     pub fn install(&self, value: T) -> Result<(), T> {
+        // ORDERING: Acquire on success, stronger than it needs: nothing is
+        // published before an install, and no other caller reaches the place
+        // before FREE is stored with `Release`. Relaxed on failure: a refused
+        // install reads nothing.
         if self
             .state
             .compare_exchange(EMPTY, INSTALLING, Ordering::Acquire, Ordering::Relaxed)
@@ -157,7 +161,8 @@ impl<T> ClaimCell<T> {
         // and no other exchange admits a caller before FREE is stored below,
         // so no reference to the slot exists.
         unsafe { (*self.value.get()).write(value) };
-        // Publishes the value to the exchange that takes FREE with Acquire.
+        // ORDERING: Release: the value written above is seen by the claim
+        // that takes FREE with `Acquire`.
         self.state.store(FREE, Ordering::Release);
         Ok(())
     }
@@ -181,6 +186,8 @@ impl<T> ClaimCell<T> {
         // SAFETY: FREE was stored (Release) only after the value was written,
         // and this call observed it (Acquire): the place holds the value.
         let result = f(unsafe { place.assume_init_mut() });
+        // ORDERING: Release: what `f` wrote to the value is seen by the next
+        // claim, which takes FREE with `Acquire`.
         self.state.store(FREE, Ordering::Release);
         Ok(result)
     }
@@ -230,6 +237,11 @@ impl<T> ClaimCell<T> {
     #[inline(always)]
     pub fn hold<R>(&self, key: HoldKey, f: impl FnOnce(&mut T) -> R) -> Result<Held<R>, Claim> {
         let ours = held(key);
+        // ORDERING: Acquire on success: pairs with the `Release` store of FREE
+        // (the install's write, a lend's end) or of `ours` (this key's last
+        // call), so the value is the one written. Acquire on failure, stronger
+        // than it needs: the state found decides only the refusal or the
+        // second exchange, which takes its own `Acquire`.
         let first =
             match self
                 .state
@@ -237,6 +249,10 @@ impl<T> ClaimCell<T> {
             {
                 Ok(_) => true,
                 Err(found) if found == ours => {
+                    // ORDERING: Acquire on success: pairs with the `Release`
+                    // store of `ours` at this key's last call. Acquire on
+                    // failure, stronger than it needs: a failure is a refusal
+                    // and reads nothing.
                     match self.state.compare_exchange(
                         ours,
                         ours + 1,
@@ -259,6 +275,8 @@ impl<T> ClaimCell<T> {
         // written, or from `ours`, stored by this method after a borrow of
         // the written value ended: the place holds the value.
         let value = f(unsafe { place.assume_init_mut() });
+        // ORDERING: Release: what `f` wrote is seen by this key's next call,
+        // whose exchange from `ours` takes `Acquire`.
         self.state.store(ours, Ordering::Release);
         Ok(Held { value, first })
     }
@@ -266,6 +284,9 @@ impl<T> ClaimCell<T> {
     /// Move the cell from FREE to `next`, or say why not.
     #[inline(always)]
     fn claim(&self, next: u8) -> Result<(), Claim> {
+        // ORDERING: Acquire on success: pairs with the `Release` store of FREE,
+        // so the value written before it is seen. Acquire on failure, stronger
+        // than it needs: the state found names the refusal and nothing is read.
         match self
             .state
             .compare_exchange(FREE, next, Ordering::Acquire, Ordering::Acquire)

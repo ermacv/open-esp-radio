@@ -72,6 +72,9 @@ impl<const W: usize> Asker<W> {
     /// Ask, with the permit: the question is out until its answer is taken.
     pub fn ask(&mut self, ask: Ask) -> Asked {
         let Ask(()) = ask;
+        // ORDERING: Release: the asker's loads of the last answer's words come
+        // before it, so the answerer, which sees `ASKED` by `Acquire`, writes
+        // the next answer after them.
         self.place.state.store(ASKED, Ordering::Release);
         Asked(())
     }
@@ -83,15 +86,23 @@ impl<const W: usize> Asker<W> {
     ///
     /// Not answered yet: the question, still out.
     pub fn answer(&mut self, asked: Asked) -> Result<([u32; W], Ask), Asked> {
+        // ORDERING: Acquire: pairs with the answerer's `Release` store of
+        // `ANSWERED`, so the words it stored before are seen by the loads
+        // below.
         if self.place.state.load(Ordering::Acquire) != ANSWERED {
             return Err(asked);
         }
         let Asked(()) = asked;
+        // ORDERING: Relaxed: the `Acquire` load of `ANSWERED` above orders
+        // these loads after the answerer's stores of the words.
         let words = self
             .place
             .words
             .each_ref()
             .map(|word| word.load(Ordering::Relaxed));
+        // ORDERING: Release, stronger than it needs: the answerer acts only on
+        // `ASKED`, whose `Release` store publishes the loads above; on `IDLE`
+        // it reads nothing.
         self.place.state.store(IDLE, Ordering::Release);
         Ok((words, Ask(())))
     }
@@ -101,6 +112,9 @@ impl<const W: usize> Answerer<W> {
     /// The question, when one is out and not yet answered, with the permit
     /// of its answer.
     pub fn question(&mut self) -> Option<AnswerPermit<'_, W>> {
+        // ORDERING: Acquire: pairs with the asker's `Release` store of `ASKED`,
+        // so the asker's loads of the previous answer come before the words
+        // this side writes.
         (self.place.state.load(Ordering::Acquire) == ASKED)
             .then_some(AnswerPermit { place: self.place })
     }
@@ -110,8 +124,12 @@ impl<const W: usize> AnswerPermit<'_, W> {
     /// Answer `words`: the answer is in, for the asker to take.
     pub fn answer(self, words: [u32; W]) {
         for (word, value) in self.place.words.iter().zip(words) {
+            // ORDERING: Relaxed: the `Release` store of `ANSWERED` below
+            // publishes the words.
             word.store(value, Ordering::Relaxed);
         }
+        // ORDERING: Release: the words stored above are seen by the asker's
+        // `Acquire` load of `ANSWERED`.
         self.place.state.store(ANSWERED, Ordering::Release);
     }
 }

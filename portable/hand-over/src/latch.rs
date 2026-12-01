@@ -60,6 +60,8 @@ impl<S: LatchSet> LatchRaise<S> {
     /// Add `set` to what the latch holds. What the raiser wrote before it is
     /// seen by the reader whose take holds it (`Release`).
     pub fn raise(&self, set: S) {
+        // ORDERING: Release: what the raiser wrote before the raise is seen by
+        // the reader whose `Acquire` take holds these bits.
         self.latch.word.fetch_or(set.word(), Ordering::Release);
     }
 }
@@ -68,6 +70,8 @@ impl<S: LatchSet> LatchTake<S> {
     /// Everything raised since the last take, the latch empty again. What a
     /// raiser wrote before its raise is seen after the take (`Acquire`).
     pub fn take(&mut self) -> S {
+        // ORDERING: Acquire: pairs with each raise's `Release`, so what a
+        // raiser wrote before the bits it raised is seen after the take.
         S::of_word(self.latch.word.swap(0, Ordering::Acquire))
     }
 }

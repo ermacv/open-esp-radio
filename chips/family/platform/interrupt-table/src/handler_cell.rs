@@ -79,6 +79,10 @@ impl<T> HandlerCell<T> {
         &'static self,
         value: &'static mut T,
     ) -> Result<Installed<'static, T>, &'static mut T> {
+        // ORDERING: Acquire on success, stronger than it needs: nothing is
+        // published before an install, and `with` waits for READY, stored
+        // with `Release` below. Relaxed on failure: a refused install reads
+        // nothing.
         if self
             .state
             .compare_exchange(EMPTY, INSTALLING, Ordering::Acquire, Ordering::Relaxed)
@@ -86,9 +90,11 @@ impl<T> HandlerCell<T> {
         {
             return Err(value);
         }
+        // ORDERING: Relaxed: the `Release` store of READY below publishes the
+        // pointer.
         self.value.store(value, Ordering::Relaxed);
-        // Publishes the pointer and the value's bytes to the `with` that
-        // takes READY with Acquire.
+        // ORDERING: Release: the pointer and the value's bytes are seen by the
+        // `with` that takes READY with `Acquire`.
         self.state.store(READY, Ordering::Release);
         Ok(Installed { cell: self })
     }
@@ -100,6 +106,10 @@ impl<T> HandlerCell<T> {
     #[inline(always)]
     #[expect(unsafe_code, reason = "the winning exchange lends the only reference")]
     pub fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        // ORDERING: Acquire on success: pairs with the `Release` store of READY
+        // (the install, or the last call's end), so the pointer and what the
+        // last call wrote are seen. Relaxed on failure: a refused call reads
+        // nothing.
         if self
             .state
             .compare_exchange(READY, BUSY, Ordering::Acquire, Ordering::Relaxed)
@@ -107,6 +117,8 @@ impl<T> HandlerCell<T> {
         {
             return None;
         }
+        // ORDERING: Relaxed: the `Acquire` exchange above orders this load
+        // after the install's store of the pointer.
         let value = self.value.load(Ordering::Relaxed);
         // SAFETY: READY was stored (Release) only after `install` stored a
         // pointer from a `&'static mut T` it consumed, so `value` is valid
@@ -115,6 +127,8 @@ impl<T> HandlerCell<T> {
         // alone, and no other call creates a reference until BUSY returns to
         // READY below, after the borrow of `f` ended.
         let result = f(unsafe { &mut *value });
+        // ORDERING: Release: what `f` wrote is seen by the next call, whose
+        // exchange takes READY with `Acquire`.
         self.state.store(READY, Ordering::Release);
         Some(result)
     }
