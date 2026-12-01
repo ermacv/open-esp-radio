@@ -55,10 +55,7 @@ use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequ
 use oer_portable_clock::{Clock, Timer};
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
-use oer_portable_hand_over::{
-    AffineSpscQueue, AffineSpscReceiver, AffineSpscSender, AffineSpscTrySendError, Latch,
-    LatchRaise, LatchTake,
-};
+use oer_portable_hand_over::{AffineSpscQueue, Latch};
 use oer_portable_memory::arena::{Arena, Handle};
 use oer_portable_receive_keeper as keeper;
 use oer_portable_settle::SettleCounter as _;
@@ -186,25 +183,14 @@ pub fn radio_alarm(
         alarm.pend.from_handler(&here);
     }
 }
-/// The MAC bank's events with what their handler raises: the latch of what
-/// it saw and the first fatal word kept.
-pub type WifiPart =
-    oer_chips_family_platform_interrupt_table::WithPend<MacInterruptEventRegisters, MacRaise>;
-
-/// What the MAC handler raises: the latch of what it saw, the first fatal
-/// word, and the keeper's line for a receive.
-pub struct MacRaise {
-    seen: LatchRaise<MacInterruptSeenSet>,
-    fatal: AffineSpscSender<'static, u32, 1>,
-    keeper: crate::receive::KeeperPend,
-}
-
-/// What the MAC handler raised, as its reader takes it: the latch's end and
-/// the kept fatal word's.
-pub struct MacSeen {
-    seen: LatchTake<MacInterruptSeenSet>,
-    fatal: AffineSpscReceiver<'static, u32, 1>,
-}
+/// The MAC bank's events with what their handler raises: the receive
+/// port's `MacRaise` over the keeper's pend.
+pub type WifiPart = oer_chips_family_platform_interrupt_table::WithPend<
+    MacInterruptEventRegisters,
+    oer_chips_esp32s31_radio_ieee80211_port::MacRaise<crate::receive::KeeperPend>,
+>;
+/// What the MAC handler raised, as the window takes it.
+pub type MacSeen = oer_chips_esp32s31_radio_ieee80211_port::MacSeen;
 
 /// The latch of what the MAC handler saw, and its first fatal word: a
 /// queue of depth one, which keeps the first word sent until its reader
@@ -220,47 +206,20 @@ static MAC_FATAL: static_cell::ConstStaticCell<AffineSpscQueue<u32, 1>> =
 static MAC_ENTRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static MAC_LONGEST: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-/// The MAC bank's handler: RAW and STATUS sampled, what they hold latched,
-/// the sample acknowledged, and the keeper pended for a receive. A fatal
-/// assertion's RAW word is kept (the first until its reader takes it), and
-/// the RAW sample is acknowledged after it, so the line goes quiet with
-/// nothing observed lost. Not established: whether an acknowledged fatal
-/// cause rises again at once; if it does, this handler is entered without
-/// end until the bank's enable is masked. The radio task's window takes the
-/// latch each round.
+/// The MAC bank's handler: the receive port's (`wifi_interrupt`), the
+/// keeper pended from this handler's witness; around it the probe's own
+/// record of the handler's entries and its longest run.
 pub fn wifi_interrupt(
     part: &mut WifiPart,
     here: oer_chips_family_platform_interrupt_table::Here<'_, WifiIrq>,
 ) {
     use core::sync::atomic::Ordering::Relaxed;
     let entered = oer_portable_riscv::cycle32();
-    let raw = part.part.mac_interrupt_raw();
-    let status = part.part.mac_interrupt_status();
-    let seen = status.observation().seen();
-    match raw.fatal_assertion_raw() {
-        Some(word) => {
-            // A reservation refused: an earlier word is kept.
-            let fatal = match part.pend.fatal.try_reserve() {
-                Ok(permit) => {
-                    permit.send(word);
-                    MacInterruptSeen::FatalAssertion.set()
-                }
-                Err(_) => MacInterruptSeen::FatalAssertion
-                    .set()
-                    .union(MacInterruptSeen::FatalWordNotKept.set()),
-            };
-            part.pend.seen.raise(seen.union(fatal));
-            // The RAW sample holds every status bit sampled with it.
-            part.part.acknowledge_mac_interrupt_raw(raw);
-        }
-        None => {
-            part.pend.seen.raise(seen);
-            part.part.acknowledge_mac_interrupts(status);
-        }
-    }
-    if seen.contains(MacInterruptSeen::RxSuccess) || seen.contains(MacInterruptSeen::Auxiliary) {
-        part.pend.keeper.from_handler(&here);
-    }
+    oer_chips_esp32s31_radio_ieee80211_port::wifi_interrupt(
+        &mut part.part,
+        &mut part.pend,
+        |keeper| keeper.from_handler(&here),
+    );
     MAC_ENTRIES.fetch_add(1, Relaxed);
     MAC_LONGEST.fetch_max(oer_portable_riscv::cycle32().wrapping_sub(entered), Relaxed);
 }
@@ -376,7 +335,6 @@ fn main(
     let (Some(latch), Some(kept)) = (MAC_SEEN.try_take(), MAC_FATAL.try_take()) else {
         fail(name!("mac-seen"; 32));
     };
-    let ((seen_raise, seen_take), (keep, fatal_take)) = (latch.split(), kept.split());
     let pend_lines = runtime_pend_lines;
     // The receive keeper's level task (P3): its line bound disabled; its
     // pend by the MAC handler above it and by the radio task below it.
@@ -385,24 +343,21 @@ fn main(
             adopted.router(),
             interrupts.keeper,
         );
+    let (mac_raise, mac_seen) = oer_chips_esp32s31_radio_ieee80211_port::mac_hand_over(
+        latch,
+        kept,
+        crate::receive::KeeperPend::of_task(&keeper_bound, pend_lines.line::<20>()),
+    );
     let Ok(wifi_bound) = adopted.router().bind(
         interrupts.wifi,
         WifiPart {
             part: mac_events,
-            pend: MacRaise {
-                seen: seen_raise,
-                fatal: keep,
-                keeper: crate::receive::KeeperPend::of_task(&keeper_bound, pend_lines.line::<20>()),
-            },
+            pend: mac_raise,
         },
     ) else {
         fail(name!("wifi-irq"; 32));
     };
     let mac_irq = mac_masked.with_events(&wifi_bound);
-    let mac_seen = MacSeen {
-        seen: seen_take,
-        fatal: fatal_take,
-    };
     let software = runtime_software_interrupts;
     // The radio level's task: its line bound disabled, TIMG0 T0's
     // interrupt bound to its handler above it.
@@ -615,7 +570,7 @@ trait TakeInterrupts {
 impl TakeInterrupts for service::Interrupts {
     /// One round's take: each member it holds counted once.
     fn take_round(&mut self, seen: &mut MacSeen) {
-        let taken = seen.seen.take();
+        let taken = seen.take();
         let count = |field: &mut u32, member: MacInterruptSeen| {
             *field = field.saturating_add(u32::from(taken.contains(member)));
         };
@@ -636,7 +591,7 @@ impl TakeInterrupts for service::Interrupts {
         // The window keeps the first word: a later one stays in the slot,
         // and the handler tells of the next fatal sample as not kept.
         if self.fatal_word.is_none() {
-            self.fatal_word = seen.fatal.try_receive().ok();
+            self.fatal_word = seen.fatal_word();
         }
     }
 
