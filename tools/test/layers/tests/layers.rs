@@ -10163,6 +10163,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-analysis/src/lib.rs",
+        "clippy::cast_lossless",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-analysis/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -10208,6 +10214,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         1,
         "unknown, to read",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::cast_lossless",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/analysis/blobray-application/src/lib.rs",
@@ -10385,6 +10397,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-riscv/src/lib.rs",
+        "clippy::cast_lossless",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-riscv/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -10412,6 +10430,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-riscv/src/lib.rs",
+        "trivial_numeric_casts",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-verification/src/lib.rs",
+        "clippy::cast_lossless",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/analysis/blobray-verification/src/lib.rs",
@@ -10496,6 +10526,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::cast_lossless",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/analysis/riscv-analysis/src/lib.rs",
@@ -10646,6 +10682,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::unwrap_used",
         1,
         "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-model/src/lib.rs",
+        "clippy::cast_lossless",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/analysis/riscv-model/src/lib.rs",
@@ -10889,6 +10931,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/image/stack/src/lib.rs",
+        "clippy::cast_lossless",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -10949,6 +10997,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/lab/arbiter/src/lib.rs",
+        "clippy::cast_precision_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/arbiter/src/lib.rs",
+        "clippy::float_arithmetic",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/arbiter/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -10958,6 +11018,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
+    ),
+    (
+        "tools/lab/board/src/lib.rs",
+        "clippy::as_underscore",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/lab/board/src/lib.rs",
@@ -11092,6 +11158,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
+        "tools/lab/model/src/lib.rs",
+        "clippy::cast_precision_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/lab/model/src/lib.rs",
+        "clippy::float_arithmetic",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
         "tools/lab/router/src/lib.rs",
         "clippy::let_underscore_must_use",
         1,
@@ -11142,6 +11220,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/os/process/src/lib.rs",
         "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/process/src/lib.rs",
+        "clippy::host_endian_bytes",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
@@ -11254,6 +11338,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
+        "tools/regulatory/generate/src/main.rs",
+        "clippy::float_arithmetic",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
         "tools/test/ui-cases/src/lib.rs",
         "clippy::expect_used",
         1,
@@ -11296,6 +11386,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
+        "tools/vendor/provenance/src/lib.rs",
+        "clippy::cast_precision_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/provenance/src/lib.rs",
+        "clippy::float_arithmetic",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
         "tools/vendor/provenance/src/registry.rs",
         "clippy::type_complexity",
         1,
@@ -11321,7 +11423,19 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/vendor/scenario/src/lib.rs",
+        "clippy::cast_precision_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/scenario/src/lib.rs",
         "clippy::cast_sign_loss",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/scenario/src/lib.rs",
+        "clippy::float_arithmetic",
         1,
         "host tool: the rule covers the code an image reaches",
     ),

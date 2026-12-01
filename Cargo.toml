@@ -369,6 +369,9 @@ non_ascii_idents = "deny"
 meta_variable_misuse = "deny"
 # Where code goes: a macro is imported by its path, never by `#[macro_use]`.
 macro_use_extern_crate = "deny"
+# Hardware dictionaries and geometry: values are exact; no value is cast to
+# its own type.
+trivial_numeric_casts = "deny"
 
 [workspace.lints.clippy]
 # A mutable call inside `debug_assert!` disappears from optimized firmware.
@@ -425,9 +428,18 @@ cast_ptr_alignment = "deny"
 transmute_ptr_to_ptr = "deny"
 fn_to_numeric_cast_any = "deny"
 # Hardware dictionaries and geometry: values are exact; a float is never
-# compared for equality nor written with digits it cannot hold.
+# compared for equality nor written with digits it cannot hold, no product
+# code computes in floating point or turns an integer into a float that
+# cannot hold it, a lossless conversion is `From`, and a cast names its type.
 float_cmp = "deny"
 lossy_float_literal = "deny"
+float_arithmetic = "deny"
+cast_precision_loss = "deny"
+cast_lossless = "deny"
+as_underscore = "deny"
+# Air formats: a byte order is named; no value is read or written in the
+# host's.
+host_endian_bytes = "deny"
 # Static call graph: no `core::fmt` call outside tests and host tools.
 dbg_macro = "deny"
 # Terminal decisions: no process end; a reset is the hardware level's.

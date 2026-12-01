@@ -148,8 +148,8 @@ fn never_dry<'n, B: Brand + 'n>(right: NetworkClaim<B>, per_batch: usize) {
     let reserves = asked.len();
     let asked_blocks: usize = asked.iter().map(|blocks| usize::from(*blocks)).sum();
     std::eprintln!(
-        "paced: {sent} datagrams, {reserves} reservations: {:.3} messages per datagram, {} refused",
-        (sent + reserves) as f64 / sent as f64,
+        "paced: {sent} datagrams, {reserves} reservations: {} messages per thousand datagrams, {} refused",
+        (sent + reserves) * 1000 / sent.max(1),
         seen.refused_at.len()
     );
     assert_eq!(sent, BATCHES * per_batch);

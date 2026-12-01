@@ -7,7 +7,8 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        clippy::host_endian_bytes
     )
 )]
 
@@ -85,7 +86,7 @@ macro_rules! bitfield {
             if !($width > 0 && $width <= $raw::BITS) {
                 panic!("closed wire enum width must fit its integer");
             }
-            if !$crate::__private::names_every_value(&[$($value as u64),+], $width) {
+            if !$crate::__private::names_every_value(&[$($value),+], $width) {
                 panic!("closed wire enum must name every value of its width once");
             }
         };
@@ -171,8 +172,25 @@ macro_rules! bitfield {
             pub const fn $encode(self) -> $raw {
                 match self { $(Self::$variant => $value,)* Self::Reserved(raw) => raw }
             }
+            /// The value of a field's extracted bits, which the field's
+            /// geometry bounds to `$raw`'s width.
+            #[doc(hidden)]
+            pub const fn __from_wire(bits: u64) -> Self {
+                Self::$decode($crate::bitfield!(@narrow $raw, bits))
+            }
+            /// The encoding widened for insertion.
+            #[doc(hidden)]
+            pub const fn __to_wire(self) -> u64 {
+                $crate::bitfield!(@widen $raw, self.$encode())
+            }
         }
     };
+    // A conversion between a field's `u64` bits and its integer: `as` for a
+    // narrower integer, nothing for `u64` itself.
+    (@narrow u64, $bits:expr) => { $bits };
+    (@narrow $ty:ident, $bits:expr) => { $bits as $ty };
+    (@widen u64, $value:expr) => { $value };
+    (@widen $ty:ident, $value:expr) => { $value as u64 };
     ($(#[$meta:meta])* $vis:vis struct $name:ident [$size:literal] ($order:ident) {
         $($(#[$field_meta:meta])* $fvis:vis $get:ident, $set:ident : $ty:tt = $start:literal .. $end:literal $(, $view:ident)?;)*
     }) => {
@@ -278,11 +296,11 @@ macro_rules! bitfield {
         $vis const fn $get(self) -> $ty {
             const { if !($start < $end && $end <= $size * 8 && $end - $start == $ty::BITS as usize && $ty::MIN == 0) { panic!("invalid wire field geometry or value"); } }
             // The extraction returns exactly the type's bits: lossless.
-            $crate::__private::get::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&self.0) as $ty
+            $crate::bitfield!(@narrow $ty, $crate::__private::get::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&self.0))
         }
         $vis const fn $set(mut self, value: $ty) -> Self {
             const { if !($start < $end && $end <= $size * 8 && $end - $start == $ty::BITS as usize && $ty::MIN == 0) { panic!("invalid wire field geometry or value"); } }
-            $crate::__private::set::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&mut self.0, value as u64);
+            $crate::__private::set::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&mut self.0, $crate::bitfield!(@widen $ty, value));
             self
         }
     };
@@ -291,10 +309,10 @@ macro_rules! bitfield {
         $(#[$meta])*
         $vis const fn $get(self) -> $ty {
             const { if !($start < $end && $end <= $size * 8 && $end - $start <= 64) { panic!("invalid wire field geometry or value"); } }
-            $ty::from_encoding($crate::__private::get::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&self.0) as _)
+            $ty::__from_wire($crate::__private::get::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&self.0))
         }
         $vis const fn $set(mut self, value: $ty) -> Result<Self, $crate::Error> {
-            let raw = value.encoding() as u64;
+            let raw = value.__to_wire();
             if !$crate::__private::fits(raw, $end - $start) { return Err($crate::Error::ValueOutOfRange); }
             $crate::__private::set::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&mut self.0, raw);
             Ok(self)
@@ -305,12 +323,12 @@ macro_rules! bitfield {
         $(#[$meta])*
         $vis const fn $get(self) -> $ty {
             const { if !($start < $end && $end <= $size * 8 && $end - $start <= $ty::BITS as usize && $ty::MIN == 0) { panic!("invalid wire field geometry or value"); } }
-            $crate::__private::get::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&self.0) as $ty
+            $crate::bitfield!(@narrow $ty, $crate::__private::get::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&self.0))
         }
         $vis const fn $set(mut self, value: $ty) -> Result<Self, $crate::Error> {
             const { if !($start < $end && $end <= $size * 8 && $end - $start <= $ty::BITS as usize && $ty::MIN == 0) { panic!("invalid wire field geometry or value"); } }
-            if !$crate::__private::fits(value as u64, $end - $start) { return Err($crate::Error::ValueOutOfRange); }
-            $crate::__private::set::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&mut self.0, value as u64);
+            if !$crate::__private::fits($crate::bitfield!(@widen $ty, value), $end - $start) { return Err($crate::Error::ValueOutOfRange); }
+            $crate::__private::set::<$start, $end, {$crate::bitfield!(@order $order)}, $size>(&mut self.0, $crate::bitfield!(@widen $ty, value));
             Ok(self)
         }
     };

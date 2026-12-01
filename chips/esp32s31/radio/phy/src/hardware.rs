@@ -218,7 +218,7 @@ pub(crate) fn configure_phy_calibration_tone(
     selector: u8,
     step: u8,
 ) {
-    configure_phy_calibration_tone_wide(registers, enabled, selector as u16, step);
+    configure_phy_calibration_tone_wide(registers, enabled, u16::from(selector), step);
 }
 
 /// Program the enabled path of rev0 ROM `phy_start_tx_tone_step`.

@@ -296,7 +296,7 @@ impl PhyPbusBoundaryRestoreTransition {
                     PhyPbusBoundaryRestoreStep::Restore {
                         group: group + 1,
                         header_accumulator: header_accumulator
-                            .wrapping_add(group_count(group) as u32),
+                            .wrapping_add(u32::from(group_count(group))),
                     }
                 }
             }
@@ -453,7 +453,7 @@ impl PhyPbusMemoryTransition {
                         group: group + 1,
                         index: 0,
                         header_accumulator: header_accumulator
-                            .wrapping_add(group_count(group) as u32),
+                            .wrapping_add(u32::from(group_count(group))),
                         command_accumulator: next_accumulator,
                     }
                 } else {

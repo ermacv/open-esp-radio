@@ -587,8 +587,8 @@ impl PhyTxIqCoverTransition {
                 let phase_average = self.phase_accumulator.wrapping_add(2) >> 2;
                 self.gain = self.gain.wrapping_sub(gain_average);
                 self.phase = self.phase.wrapping_sub(phase_average);
-                self.gain = txiq_coefficient(self.gain as i16, PhyTxIqCoefficientKind::Gain);
-                self.phase = txiq_coefficient(self.phase as i16, PhyTxIqCoefficientKind::Phase);
+                self.gain = txiq_coefficient(i16::from(self.gain), PhyTxIqCoefficientKind::Gain);
+                self.phase = txiq_coefficient(i16::from(self.phase), PhyTxIqCoefficientKind::Phase);
                 self.step = CoverStep::FinalGain;
                 return;
             }
@@ -612,7 +612,8 @@ impl PhyTxIqCoverTransition {
                 },
             ) if identity == self.request.identity
                 && iteration == self.iteration
-                && value == txiq_coefficient(self.gain as i16, PhyTxIqCoefficientKind::Gain) =>
+                && value
+                    == txiq_coefficient(i16::from(self.gain), PhyTxIqCoefficientKind::Gain) =>
             {
                 self.gain = value;
                 self.step = CoverStep::Phase;
@@ -627,7 +628,8 @@ impl PhyTxIqCoverTransition {
                 },
             ) if identity == self.request.identity
                 && iteration == self.iteration
-                && value == txiq_coefficient(self.phase as i16, PhyTxIqCoefficientKind::Phase) =>
+                && value
+                    == txiq_coefficient(i16::from(self.phase), PhyTxIqCoefficientKind::Phase) =>
             {
                 self.phase = value;
                 self.step = CoverStep::GainMis(self.mis(0));
@@ -1162,9 +1164,11 @@ impl PhyTxIqCalibrationTransition {
                 match transition.action() {
                     PhyTxIqCoverAction::Complete(outcome) => {
                         self.gain =
-                            txiq_coefficient(outcome.gain as i16, PhyTxIqCoefficientKind::Gain);
-                        self.phase =
-                            txiq_coefficient(outcome.phase as i16, PhyTxIqCoefficientKind::Phase);
+                            txiq_coefficient(i16::from(outcome.gain), PhyTxIqCoefficientKind::Gain);
+                        self.phase = txiq_coefficient(
+                            i16::from(outcome.phase),
+                            PhyTxIqCoefficientKind::Phase,
+                        );
                         self.step = CalibrationStep::Exit {
                             terminal: CalibrationTerminal::Complete,
                             transition: PhyTxCalibrationEnvironmentTransition::exit(

@@ -492,12 +492,14 @@ pub fn adjusted_txiq_coefficient(
     };
     let frequency =
         (i32::from(0x985_u16) - i32::from(channel_to_frequency(parameters.current_channel))) / 5;
-    let phase = frequency
-        .wrapping_add(i32::from(coefficient[1]))
-        .wrapping_add(second_low)
-        .wrapping_add(second_high)
-        .wrapping_add(i32::from(temperature_correction))
-        .wrapping_add(first) as i16 as i32;
+    let phase = i32::from(
+        frequency
+            .wrapping_add(i32::from(coefficient[1]))
+            .wrapping_add(second_low)
+            .wrapping_add(second_high)
+            .wrapping_add(i32::from(temperature_correction))
+            .wrapping_add(first) as i16,
+    );
     coefficient[1] = crate::calibration::math::saturate_signed(phase, 60, -60) as i8;
     coefficient
 }

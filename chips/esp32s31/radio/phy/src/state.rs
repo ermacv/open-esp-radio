@@ -768,7 +768,7 @@ impl PhyState {
             pbus_power_path_value: self.config.bluetooth_power_path,
             pbus_tx_path_value: self.config.bluetooth_tx_path,
             dco: self.bluetooth.tx_dco[0],
-            tone_selector: self.config.tone_selector as u16,
+            tone_selector: u16::from(self.config.tone_selector),
         }
     }
 
@@ -1783,17 +1783,17 @@ impl PhyState {
         const PRIMARY: [u8; 2] = [0x14, 0x28];
         const AUX: [u8; 4] = [0x24, 0x28, 0x16, 0x20];
         let bounded = if result > 45 { 50 } else { result };
-        let base = bounded as i32 + 56;
+        let base = i32::from(bounded) + 56;
         self.common.rc_result = result;
         let mut index = 0;
         while index != PRIMARY.len() {
-            let value = base * 82 / (PRIMARY[index] as i32 * 10) - 8;
+            let value = base * 82 / (i32::from(PRIMARY[index]) * 10) - 8;
             self.common.filter_dcap[index] = saturate_phy_value(value, UPPER[index], 2);
             index += 1;
         }
         index = 0;
         while index != AUX.len() {
-            let value = base * 0x334 / (AUX[index] as i32 * 104) - 8;
+            let value = base * 0x334 / (i32::from(AUX[index]) * 104) - 8;
             let slot = match index {
                 0 => 2,
                 1 => 3,

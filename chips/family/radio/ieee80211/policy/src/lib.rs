@@ -19,7 +19,9 @@
         clippy::disallowed_methods,
         clippy::disallowed_macros,
         clippy::unreachable,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        clippy::float_arithmetic,
+        clippy::cast_precision_loss
     )
 )]
 

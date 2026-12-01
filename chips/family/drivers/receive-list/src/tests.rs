@@ -207,7 +207,7 @@ fn a_chain_is_joined_and_its_descriptors_re_armed_in_order() {
     assert_eq!(ended, Ok(()));
     assert_eq!(
         served.joined,
-        [(chain as u8 as u32, (FLOOR + 600).div_ceil(SIZE))]
+        [(u32::from(chain as u8), (FLOOR + 600).div_ceil(SIZE))]
     );
     assert_eq!(served.rebound, [single]);
     assert_eq!(model.armed(), N);
@@ -670,7 +670,7 @@ fn the_keeper_over_the_order_sends_every_frame_down_in_order_and_stops_without_a
     assert_eq!(walk.end(), Ok(()));
     assert_eq!((served.rebound, served.stop), (1, Stop::Walked));
     drain(&mut given);
-    assert_eq!(given, [a, b as u8 as u32, c, d]);
+    assert_eq!(given, [a, u32::from(b as u8), c, d]);
     assert_eq!(model.armed(), N);
     assert!(fenced(&model, &list));
 }
@@ -814,7 +814,7 @@ fn a_chain_ending_in_the_tail_is_given_once_the_walker_leaves_it() {
     assert!(fenced(&model, &list));
     model.doorbell = Doorbell::Taken;
     let (served, _) = serve(&mut list, &mut model, Keep::Spares(3), &mut spare);
-    assert_eq!(served.joined, [(chain as u8 as u32, 4)]);
+    assert_eq!(served.joined, [(u32::from(chain as u8), 4)]);
     assert!(fenced(&model, &list));
     assert!(model.can_store());
 }

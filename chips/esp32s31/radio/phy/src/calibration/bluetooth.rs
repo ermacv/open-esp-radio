@@ -547,7 +547,7 @@ impl PhyBluetoothTxPowerTransition {
                 crate::analog::pbus::PhyPbusForceTest::new(
                     5,
                     1,
-                    self.parameters.pbus_power_path_value as u16 + 0x1c0,
+                    u16::from(self.parameters.pbus_power_path_value) + 0x1c0,
                 ),
                 PhyBluetoothTxPowerStep::ForceRxPath,
             )?,
@@ -574,7 +574,7 @@ impl PhyBluetoothTxPowerTransition {
                 crate::analog::pbus::PhyPbusForceTest::new(
                     4,
                     2,
-                    (self.parameters.pbus_tx_path_value as u16) << 3,
+                    u16::from(self.parameters.pbus_tx_path_value) << 3,
                 ),
                 PhyBluetoothTxPowerStep::ProgramDco(0),
             )?,

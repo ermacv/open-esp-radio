@@ -10,7 +10,7 @@ fn absolute_temperature_matches_rv32_wrapping_abs() {
 #[test]
 fn signed_saturation_preserves_rom_comparison_order() {
     for raw in 0..=u16::MAX {
-        let value = raw as i16 as i32;
+        let value = i32::from(raw as i16);
         assert_eq!(saturate_signed(value, 80, -60), value.clamp(-60, 80));
         assert_eq!(saturate_signed(value, 105, -60), value.clamp(-60, 105));
     }

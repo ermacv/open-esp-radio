@@ -1,6 +1,14 @@
 //! Concrete RV32 execution over `oer-tools-analysis-riscv-lift`'s decoding and lifting; no
 //! I/O authority.
 #![expect(
+    clippy::cast_lossless,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    trivial_numeric_casts,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]

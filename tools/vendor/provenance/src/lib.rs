@@ -7,6 +7,14 @@
 //! revisions of an archive function by function, and `oer-tools-vendor-lineage`
 //! pairs functions across revisions by the same fingerprints.
 
+#![expect(
+    clippy::cast_precision_loss,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::float_arithmetic,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     test,

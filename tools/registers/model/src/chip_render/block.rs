@@ -59,9 +59,9 @@ pub(super) struct Carried {
     ty: String,
     /// The bits the range's fields reach, unshifted.
     reach: u32,
-    /// Whether the range's word is narrower than the register's, so that
-    /// its value is widened before it is cut.
-    narrower: bool,
+    /// The range's word type: narrower than the register's `u32`, its value
+    /// is widened before it is cut and narrowed when it is read.
+    word: &'static str,
 }
 
 /// The ranges `field` carries, each with the bits its fields reach.
@@ -93,7 +93,7 @@ fn carried(field: &Field, layouts: &[crate::layouts::MemoryLayout]) -> Vec<Carri
                     crate::layouts::camel(unit)
                 ),
                 reach,
-                narrower: range.size < 4,
+                word: crate::layouts::storage(8 * range.size),
             })
         })
         .collect()
@@ -1273,11 +1273,8 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
                 field.stem,
                 field.write_type(None),
             );
-            for Carried {
-                stem, ty, narrower, ..
-            } in &field.carries
-            {
-                let word = if *narrower {
+            for Carried { stem, ty, word, .. } in &field.carries {
+                let word = if *word != "u32" {
                     "u32::from(value.bits())"
                 } else {
                     "value.bits()"
@@ -1452,7 +1449,10 @@ fn render_narrowed(
 /// The field read as each layout range it carries.
 fn render_carried_getters(output: &mut String, field: &FieldPlan<'_>) {
     for Carried {
-        stem, ty, reach, ..
+        stem,
+        ty,
+        reach,
+        word,
     } in &field.carries
     {
         let shifted = if field.low == 0 {
@@ -1460,12 +1460,17 @@ fn render_carried_getters(output: &mut String, field: &FieldPlan<'_>) {
         } else {
             format!("(self.0 >> {})", field.low)
         };
+        let read = if *word == "u32" {
+            format!("{shifted} & 0x{reach:x}")
+        } else {
+            format!("({shifted} & 0x{reach:x}) as {word}")
+        };
         let _ = writeln!(
             output,
             "/// `{}` read as a `{ty}` word: only the bits the range's fields\n\
              /// reach, so a wider field's other bits stay out of it.\n#[inline]\n\
              pub const fn {}_{stem}(self) -> super::super::layouts::{ty} {{\n\
-             super::super::layouts::{ty}::from_bits(({shifted} & 0x{reach:x}) as _)\n}}\n",
+             super::super::layouts::{ty}::from_bits({read})\n}}\n",
             field.field.name, field.stem,
         );
     }

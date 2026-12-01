@@ -84,7 +84,8 @@ fn default_ip_priority_ignores_ecn_version_and_flow_label() {
         );
         for version in [0, 6, 15] {
             for flow_label in [0, 0x000f_ffff] {
-                let prefix = (version * 0x1000_0000) + (services as u32 * 0x0010_0000) + flow_label;
+                let prefix =
+                    (version * 0x1000_0000) + (u32::from(services) * 0x0010_0000) + flow_label;
                 assert_eq!(user_priority(ETHER_TYPE_IPV6, None, Some(prefix)), priority);
             }
         }

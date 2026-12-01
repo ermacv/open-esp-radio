@@ -183,7 +183,7 @@ fn two_reference_measurements_poll_without_spinning_and_restore() {
                 100 + u16::from(measurement_index) + u16::from(sample_index) * 2,
             );
         }
-        let average = 103 + measurement_index as u16;
+        let average = 103 + u16::from(measurement_index);
         expected_references[measurement_index as usize] = average as i16;
     }
     assert_eq!(

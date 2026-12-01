@@ -5,6 +5,10 @@
 //! identities retain archive ordinals and ELF table section/index pairs; names
 //! are lossless metadata, never identity keys.
 #![expect(
+    clippy::cast_lossless,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]

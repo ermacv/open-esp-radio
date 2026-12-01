@@ -1,5 +1,9 @@
 //! Bounded local control-flow exploration. No filesystem, project or ISA implementation.
 #![expect(
+    clippy::cast_lossless,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::large_types_passed_by_value,
     reason = "host tool: the rule covers the code an image reaches"
 )]

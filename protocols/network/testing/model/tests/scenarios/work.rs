@@ -189,17 +189,17 @@ struct Account {
 }
 
 impl Account {
-    /// `count` per frame the port took.
-    fn per_frame(&self, count: u64) -> f64 {
-        count as f64 / self.moved.accepted.max(1) as f64
+    /// `count` per frame the port took, in thousandths.
+    fn per_frame(&self, count: u64) -> Thousandths {
+        Thousandths(count.saturating_mul(1000) / self.moved.accepted.max(1))
     }
 
     fn report(&self) {
         let d = &self.diagnosis;
         println!(
-            "frames {} carried {} turns {} | per frame: turns {:.3} waits {:.3} ready {:.3} yields {:.3} \
-             walked {:.3} told {:.3} materialised {:.3} | producer per frame: offers {:.3} fills {:.3} \
-             currents {:.3} generations {:.3} registers {:.3} ended {:.3} refused {}",
+            "frames {} carried {} turns {} | per frame: turns {} waits {} ready {} yields {} \
+             walked {} told {} materialised {} | producer per frame: offers {} fills {} \
+             currents {} generations {} registers {} ended {} refused {}",
             self.moved.accepted,
             self.carried,
             self.moved.turns,
@@ -218,6 +218,15 @@ impl Account {
             self.per_frame(self.asked.ended),
             self.asked.refused,
         );
+    }
+}
+
+/// A ratio in thousandths, printed with three decimals.
+struct Thousandths(u64);
+
+impl std::fmt::Display for Thousandths {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{:03}", self.0 / 1000, self.0 % 1000)
     }
 }
 

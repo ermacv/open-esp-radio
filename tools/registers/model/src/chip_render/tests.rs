@@ -2804,7 +2804,8 @@ fn a_carried_word_is_cut_to_its_field_and_read_back_to_its_range_s_bits() {
         "{rendered}"
     );
     // The getter hands the range only the bit its field reaches.
-    assert!(rendered.contains(
-        "super::super::layouts::RxDescriptorControl::from_bits(((self.0 >> 4) & 0x8) as _)"
-    ));
+    assert!(
+        rendered
+            .contains("super::super::layouts::RxDescriptorControl::from_bits((self.0 >> 4) & 0x8)")
+    );
 }

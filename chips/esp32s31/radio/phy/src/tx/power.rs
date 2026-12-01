@@ -325,7 +325,7 @@ impl PhyPowerControlPointTransition {
     fn finish_measurement(&mut self, second_power: i16) {
         let measured = average_measured_power(self.first_power, second_power);
         let error = crate::calibration::math::saturate_signed(
-            measured.wrapping_sub(self.request.target) as i32,
+            i32::from(measured.wrapping_sub(self.request.target)),
             24,
             -24,
         ) as i16;
@@ -706,10 +706,10 @@ impl PhyTxPowerTransition {
         let base_attenuation = self.mode.base_attenuation();
         PhyPowerControlPointTransition::new(PhyPowerControlPointRequest {
             identity: self.channel.get(),
-            target: 56_i16.wrapping_sub(self.parameters.target_adjustment as i16),
+            target: 56_i16.wrapping_sub(i16::from(self.parameters.target_adjustment)),
             tone_selector: self.mode.tone_selector(),
             base_attenuation,
-            initial_serial_error: (self.attenuation as i16).wrapping_sub(base_attenuation),
+            initial_serial_error: i16::from(self.attenuation).wrapping_sub(base_attenuation),
             power_offset: self.parameters.power_offset,
             reference_codes: self.reference_codes,
             // `phy_tx_pwctrl_init_cal_new` forces the vendor's
@@ -719,10 +719,10 @@ impl PhyTxPowerTransition {
     }
 
     fn finish_points(&mut self) {
-        let first = self.power_curve[0] as i16;
+        let first = i16::from(self.power_curve[0]);
         let adjustment = if !self.mode.accepted_first_power().contains(&first) {
             crate::calibration::math::saturate_signed(
-                (first - self.mode.adjustment_center()) as i32,
+                i32::from(first - self.mode.adjustment_center()),
                 40,
                 -40,
             ) as i8
@@ -730,8 +730,8 @@ impl PhyTxPowerTransition {
             0
         };
         self.power_adjustment = (56_i16
-            .wrapping_sub(self.parameters.target_adjustment as i16)
-            .wrapping_add(adjustment as i16)) as i8;
+            .wrapping_sub(i16::from(self.parameters.target_adjustment))
+            .wrapping_add(i16::from(adjustment))) as i8;
         if adjustment != 0 {
             let mut index = 0;
             while index != self.power_curve.len() {
