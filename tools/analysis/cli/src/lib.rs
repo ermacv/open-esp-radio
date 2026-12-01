@@ -1,5 +1,13 @@
 //! JSON wire documents and renderers of the `blobray` CLI.
 #![expect(
+    clippy::match_wildcard_for_single_variants,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::cast_possible_wrap,
     reason = "host tool: the rule covers the code an image reaches"
 )]

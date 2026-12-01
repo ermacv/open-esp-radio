@@ -1,4 +1,8 @@
 //! In-process export of exact captured data, named by content.
+#![expect(
+    clippy::unwrap_in_result,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     test,
     expect(

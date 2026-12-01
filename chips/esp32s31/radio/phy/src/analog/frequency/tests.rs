@@ -633,7 +633,9 @@ fn i2c_completion(action: PhyFrequencyI2cAction) -> PhyFrequencyI2cCompletion {
         PhyFrequencyI2cAction::ConfigureNumberAddresses(addresses) => {
             PhyFrequencyI2cCompletion::NumberAddressesConfigured(addresses)
         }
-        action => panic!("unexpected terminal I2C action: {action:?}"),
+        action @ PhyFrequencyI2cAction::Complete(_) => {
+            panic!("unexpected terminal I2C action: {action:?}")
+        }
     }
 }
 

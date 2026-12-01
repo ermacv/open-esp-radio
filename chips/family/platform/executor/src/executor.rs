@@ -286,6 +286,10 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
         clippy::too_many_arguments,
         reason = "each is one capability the run consumes"
     )]
+    #[expect(
+        clippy::infinite_loop,
+        reason = "the executor runs for good once set up; its `Result<Infallible, Failure>` is the set-up's refusal"
+    )]
     pub fn run<T, R: crate::task::Roots, W, C, const H: u8, IT, U: UrgentSources>(
         self,
         _hart: &Hart<H>,

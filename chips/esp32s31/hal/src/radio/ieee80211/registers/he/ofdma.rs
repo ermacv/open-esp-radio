@@ -308,9 +308,9 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 .set_high_cleared_by_tb_setup(Bits::constant::<0>());
         });
 
-        for (position, length) in mpdu_lengths.iter().enumerate().skip(1) {
-            let position =
-                u8::try_from(position).expect("a reservation holds at most 120 positions");
+        // The lengths are the reservation's count, checked above: their
+        // positions are the count's.
+        for (position, length) in (1..reservation.count).zip(mpdu_lengths.iter().skip(1)) {
             self.write_he_mpdu_length_link(reservation, position, *length);
         }
 

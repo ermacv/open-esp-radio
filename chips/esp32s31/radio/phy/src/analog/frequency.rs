@@ -1681,12 +1681,14 @@ impl PhyChannelFrequencyInitTransition {
                             self.request.front_end_parameter_bit,
                         )),
                     },
-                    _ => PhyChannelFrequencyInitStep::Table {
-                        nominal,
-                        low,
-                        high,
-                        transition,
-                    },
+                    PhyFrequencyTableAction::WriteMemory { .. } => {
+                        PhyChannelFrequencyInitStep::Table {
+                            nominal,
+                            low,
+                            high,
+                            transition,
+                        }
+                    }
                 }
             }
             (

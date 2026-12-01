@@ -1,4 +1,16 @@
 #![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::unwrap_in_result,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::host_endian_bytes,
     reason = "host tool: the rule covers the code an image reaches"
 )]

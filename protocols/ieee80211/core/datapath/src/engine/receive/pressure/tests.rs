@@ -291,7 +291,7 @@ impl World {
             }
         }
         self.copy = room.copy;
-        self.closed(&room, problems);
+        self.closed(room, problems);
     }
 
     /// `unit` closes the hole: offered as a newcomer, then what the reorder
@@ -469,7 +469,7 @@ impl World {
     }
 
     /// The properties of a round's close, and of every state.
-    fn closed(&self, room: &Room, problems: &mut Problems) {
+    fn closed(&self, room: Room, problems: &mut Problems) {
         if self.flow == Flow::Flowing && self.places_taken() >= self.staging {
             problems.push("P6 a round closed with no place free");
         }

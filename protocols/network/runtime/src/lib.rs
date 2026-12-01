@@ -18,7 +18,8 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
-        clippy::mem_forget
+        clippy::mem_forget,
+        clippy::panic_in_result_fn
     )
 )]
 

@@ -19,6 +19,10 @@
 //! whether the part of its interval it has not read lost a message. Every queue is bounded: the host's frames
 //! wait in [`OUTBOUND_CAPACITY`] places and a full queue refuses a request
 //! before it leaves.
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     test,
     expect(

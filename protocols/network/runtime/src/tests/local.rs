@@ -495,7 +495,7 @@ type Served<'n, B, const C: usize> = Service<
 
 /// A service with a producer on [`LOCAL_PORT`] and a channel socket on
 /// [`CHANNEL_PORT`], and the test's handles.
-struct Bench<'n, B: 'n, const C: usize = 2> {
+struct Bench<'n, B, const C: usize = 2> {
     service: Served<'n, B, C>,
     socket: Channel<'n, B, C>,
     line: LocalPort,

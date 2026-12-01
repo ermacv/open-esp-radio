@@ -1,5 +1,24 @@
 //! Bounded local control-flow exploration. No filesystem, project or ISA implementation.
 #![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::match_wildcard_for_single_variants,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::unwrap_in_result,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::panic_in_result_fn,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
+#![expect(
     clippy::cast_lossless,
     reason = "host tool: the rule covers the code an image reaches"
 )]

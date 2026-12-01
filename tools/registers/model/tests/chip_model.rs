@@ -1,3 +1,7 @@
+#![expect(
+    clippy::panic_in_result_fn,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 //! The block-type / chip-root model on synthetic fixtures: one chip that
 //! uses every construct, and one rejection per load-time rule.
 

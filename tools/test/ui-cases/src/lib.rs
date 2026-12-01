@@ -18,6 +18,17 @@
 //!
 //! `ui_reject` needs no check-cfg registration: case files are no target of
 //! any ordinary build, and both generated copies have the cfg rewritten.
+#![expect(
+    clippy::else_if_without_else,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        let_underscore_drop,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![forbid(unsafe_code)]
 #![expect(
     clippy::panic,

@@ -149,7 +149,7 @@ impl TxWindow {
     /// SOURCE: IEEE Std 802.11-2020, 10.25.6 (HT-immediate block ack: the
     /// originator transmits within WinStartO to WinStartO + WinSizeO - 1)
     /// and 10.24.7 (the half-space horizon of sequence comparisons).
-    fn ahead(&self, sequence: SequenceNumber) -> bool {
+    fn ahead(self, sequence: SequenceNumber) -> bool {
         let distance = self.head.forward_distance(sequence);
         distance >= self.size && distance < SequenceNumber::HALF_SPACE
     }

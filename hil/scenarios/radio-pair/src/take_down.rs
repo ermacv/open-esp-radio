@@ -161,7 +161,7 @@ pub(crate) fn fresh_receiver(
     let up = brought(cx)?.map_err(|reason| Failure::Fail(format!("receiver: {reason}")))?;
     match cx.device(RECEIVER)?.call(Expect { sender }, STEP)? {
         Expecting::Expecting => Ok(up),
-        other => Err(Failure::Fail(format!("receiver: expect: {other:?}"))),
+        other @ Expecting::Refused(_) => Err(Failure::Fail(format!("receiver: expect: {other:?}"))),
     }
 }
 
@@ -177,7 +177,7 @@ pub(crate) fn again(
     };
     match cx.device(RECEIVER)?.call(Expect { sender }, STEP)? {
         Expecting::Expecting => {}
-        other => return Ok(Err(format!("expect: {other:?}"))),
+        other @ Expecting::Refused(_) => return Ok(Err(format!("expect: {other:?}"))),
     }
     Ok(traffic(cx)?.map(|()| registration))
 }
@@ -375,7 +375,7 @@ fn reset_once(
     let receiver = cx.device(RECEIVER)?;
     match receiver.call(WarmReset { kind }, STEP)? {
         Resetting::Resetting => {}
-        other => {
+        other @ Resetting::Refused(_) => {
             return Ok((
                 serde_json::json!({ "kind": kind, "answer": other }),
                 Err(format!("{kind:?}: {other:?}")),

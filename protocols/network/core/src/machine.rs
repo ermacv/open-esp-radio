@@ -262,7 +262,7 @@ impl<T: Copy> Frame<'_, T> {
                 headers,
                 reply,
                 data,
-            } => write_echo(slot, headers, reply, data),
+            } => write_echo(slot, headers, *reply, data),
             Self::Datagram { headers, data } => {
                 let (head, rest, sum) = headers.open(slot)?;
                 // One read of the stored data: its copy and its sum.
@@ -344,13 +344,13 @@ fn write_dhcp(
 fn write_echo(
     slot: &mut [u8],
     headers: &[u8; ECHO_HEADERS],
-    reply: &[u8; icmp::ECHO_HEADER_LEN],
+    reply: [u8; icmp::ECHO_HEADER_LEN],
     data: &[u8],
 ) -> Result<(), FillFailed> {
     let mut writer = Writer::new(slot);
     writer
         .write(headers)
-        .and_then(|()| writer.write(reply))
+        .and_then(|()| writer.write(&reply))
         .and_then(|()| writer.write(data))
         .map_err(|_| FillFailed::SlotTooShort)
 }

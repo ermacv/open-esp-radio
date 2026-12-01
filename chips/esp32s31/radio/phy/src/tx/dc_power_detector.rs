@@ -1261,6 +1261,8 @@ impl PhyTxDcPwdetTransition {
                             self.step = RootStep::ForceTxPath;
                         }
                     }
+                } else {
+                    // Neither failed nor complete: the row stays where it is.
                 }
             }
             (

@@ -360,7 +360,7 @@ fn shared_consoles_and_notes_take_increasing_numbers_of_one_sequence() {
             + PREFIX.len();
         let hex = core::str::from_utf8(&line[start..start + 8]).unwrap();
         let bytes: Vec<u8> = (0..4)
-            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .map(|i| u8::from_str_radix(hex.get(2 * i..2 * i + 2).unwrap(), 16).unwrap())
             .collect();
         u32::from_le_bytes(bytes.try_into().unwrap())
     }

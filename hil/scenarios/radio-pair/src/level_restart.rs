@@ -45,7 +45,9 @@ fn restart(
             late_polls,
             start_polls,
         } => Ok((late_polls, start_polls)),
-        other => Err(Failure::Fail(format!("{role}: level restart: {other:?}"))),
+        other @ LevelRestarted::Refused(_) => {
+            Err(Failure::Fail(format!("{role}: level restart: {other:?}")))
+        }
     }
 }
 

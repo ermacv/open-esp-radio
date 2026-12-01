@@ -39,7 +39,7 @@ impl EventSink<NetEvent> for Asked {
 
 /// A holder in the shared group, and two sockets in groups of their own,
 /// limited to `limits`.
-struct Three<'n, B: 'n> {
+struct Three<'n, B> {
     service: Svc<'n, B>,
     holder: Sock<'n, B>,
     first: Sock<'n, B>,

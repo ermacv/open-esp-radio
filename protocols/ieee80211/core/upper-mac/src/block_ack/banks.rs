@@ -973,6 +973,8 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
                     Ok(None) => {}
                     Err(_) => self.stop(index, AgreementStop::InvalidGap, events),
                 }
+            } else {
+                // No active agreement at this index: no gap expires.
             }
         }
     }

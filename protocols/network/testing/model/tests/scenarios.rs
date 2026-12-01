@@ -285,7 +285,7 @@ impl EventSink<ServiceEvent> for Turns {
     }
 }
 
-struct Report<'n, B: 'n, const N: usize> {
+struct Report<'n, B, const N: usize> {
     ended: Run<'n, B, N>,
     /// Each turn of the service.
     turns: Vec<TurnCount>,

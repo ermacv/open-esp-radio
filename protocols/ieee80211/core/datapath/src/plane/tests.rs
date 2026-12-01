@@ -1340,7 +1340,7 @@ fn give_back(model: Installed<'_>) {
         ),
         "an open chain holds its frame"
     );
-    let _ = world.publish();
+    drop(world.publish());
     assert!(
         matches!(
             world.plane.givable(),

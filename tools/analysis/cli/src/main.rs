@@ -1,5 +1,9 @@
 //! Command-line adapter for Blobray operations that run in this process.
 #![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]

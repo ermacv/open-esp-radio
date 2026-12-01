@@ -329,6 +329,8 @@ impl<'id> Receive<'id> {
                 agreements.clear(&mut (), |handle| round.release(handle));
             } else if flow == Flow::Flowing {
                 agreements.tick(now, &mut ());
+            } else {
+                // Neither ended nor flowing: the agreements stay as they are.
             }
         }
         // What waits goes first, from its head, as the core decides with

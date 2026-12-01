@@ -806,7 +806,9 @@ fn crystal_search_window_tracks_seed_boundaries_and_stays_in_hardware_domain() {
                     complete_search_measurement(&mut transition, 64)
                 }
                 XtalDutySearchAction::Complete(_) => break,
-                action => panic!("unexpected search action: {action:?}"),
+                action @ XtalDutySearchAction::Failed(_) => {
+                    panic!("unexpected search action: {action:?}")
+                }
             }
         }
         assert_eq!(candidates.first(), Some(&first));

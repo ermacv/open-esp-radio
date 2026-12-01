@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: a hold key lies below KEYS
+  --> tests/ui/hold_key_lies_below_keys.rs:11:15
+   |
+11 |     Err(_) => panic!("a hold key lies below KEYS"), // ui-error: E0080: evaluation panicked: a hold key lies below KEYS
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `KEY` failed here

@@ -175,6 +175,8 @@ impl Search {
                     (Phase::Down, Status::Increase) | (Phase::Up, Status::Decrease)
                 ) {
                     self.boundaries += 1;
+                } else {
+                    // Another status moves neither the sum nor the boundaries.
                 }
                 self.offset += 1;
                 if self.offset == SAMPLES_PER_DIRECTION || self.boundaries == 2 {

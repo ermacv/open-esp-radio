@@ -14,6 +14,17 @@
 //! the application, the bootloader, the partition table and the OTA
 //! selection, at the offsets of the chip's [`FlashMap`]. A flash only writes
 //! a bundle's files (`ImageBundle::segments`).
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::unwrap_in_result,
+        reason = "host tool: the rule covers the code an image reaches"
+    )
+)]
 #![cfg_attr(
     test,
     expect(

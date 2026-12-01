@@ -2,6 +2,14 @@
 //! application's `LinkerHost` port. The CLI does not link, so it does not
 //! depend on this crate.
 #![expect(
+    clippy::unwrap_in_result,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::let_underscore_must_use,
     reason = "host tool: the rule covers the code an image reaches"
 )]

@@ -86,7 +86,7 @@ impl<F: Switch> Switches<F> {
         self.bits &= !switch.bit();
     }
 
-    pub(crate) fn has(&self, switch: F) -> bool {
+    pub(crate) fn has(self, switch: F) -> bool {
         self.bits & switch.bit() != 0
     }
 
@@ -525,7 +525,7 @@ type TestService<'n, B> =
 type TestEnded<'n, B> = Ended<'n, 'n, B, SIZE, 1, CREDITS, BLOCKS, DEPTH, RECEIVED, WirePort>;
 
 /// A stack of brand `B`, its one socket, and the test's handles.
-struct Bench<'n, B: 'n> {
+struct Bench<'n, B> {
     service: TestService<'n, B>,
     socket: TestSocket<'n, B>,
     wire: WirePort,

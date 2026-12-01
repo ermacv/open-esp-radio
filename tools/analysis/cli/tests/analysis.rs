@@ -1,5 +1,9 @@
 //! Function analysis of captured libraries in process: graphs, values,
 //! references, gaps and budgets of one function `entry`.
+#![expect(
+    clippy::unwrap_in_result,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     test,
     expect(

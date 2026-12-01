@@ -185,6 +185,8 @@ impl<B, const SOCKETS: usize> Loans<B, SOCKETS> {
             self.old = self.old.saturating_sub(1);
         } else if let Some(held) = self.held.get_mut(loan.socket) {
             *held = held.saturating_sub(1);
+        } else {
+            // A socket the table has no slot for holds no loan: nothing is counted.
         }
     }
 

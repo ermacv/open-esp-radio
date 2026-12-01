@@ -270,7 +270,7 @@ impl StaSaeAuthentication {
                 }),
                 Err(error) => StaSaeEvent::Failed(StaSaeFailure::Protocol(error)),
             },
-            _ => StaSaeEvent::Irrelevant(self),
+            StaSaePhase::Committed { .. } => StaSaeEvent::Irrelevant(self),
         }
     }
 

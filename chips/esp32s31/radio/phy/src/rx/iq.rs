@@ -1522,7 +1522,9 @@ impl PhyRxIqGainTransition {
                             coefficient: outcome.coefficient,
                         };
                     }
-                    _ => self.step = GainStep::AdjustTx(transition),
+                    PhyRxIqAdjustedTxAction::ReadI2cMasked { .. } => {
+                        self.step = GainStep::AdjustTx(transition)
+                    }
                 }
             }
             (
@@ -1655,7 +1657,7 @@ impl PhyRxIqGainTransition {
                     PhyRxIqDataAction::Failed(failure) => {
                         self.step = GainStep::Failed(PhyRxIqGainFailure::Estimator(failure));
                     }
-                    _ => self.step = GainStep::Data(transition),
+                    PhyRxIqDataAction::Calibration(_) => self.step = GainStep::Data(transition),
                 }
             }
             (GainStep::Complete(_) | GainStep::Failed(_), _) => {

@@ -167,7 +167,7 @@ pub(crate) fn fresh_receiver(cx: &mut Cx<'_>, sender: [u8; 6]) -> Result<[u8; 6]
     };
     match receiver.call(Expect { sender }, STEP)? {
         Expecting::Expecting => Ok(station),
-        other => Err(Failure::Fail(format!("receiver: expect: {other:?}"))),
+        other @ Expecting::Refused(_) => Err(Failure::Fail(format!("receiver: expect: {other:?}"))),
     }
 }
 
@@ -189,7 +189,7 @@ pub(crate) fn fresh_sender(cx: &mut Cx<'_>, receiver: Option<[u8; 6]>) -> Result
 pub(crate) fn target(cx: &mut Cx<'_>, receiver: [u8; 6]) -> Result<(), Failure> {
     match cx.device(SENDER)?.call(Target { receiver }, STEP)? {
         Targeted::Targeted => Ok(()),
-        other => Err(Failure::Fail(format!("sender: target: {other:?}"))),
+        other @ Targeted::Refused(_) => Err(Failure::Fail(format!("sender: target: {other:?}"))),
     }
 }
 

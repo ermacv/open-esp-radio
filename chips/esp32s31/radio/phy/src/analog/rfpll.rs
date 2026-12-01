@@ -776,6 +776,8 @@ impl RfpllFrequencyTransition {
                         | (CapSearchPhase::Up, CAP_STATUS_DECREASE)
                 ) {
                     search.boundaries += 1;
+                } else {
+                    // Another status moves neither the sum nor the boundaries.
                 }
                 search.phase_attempts += 1;
                 if search.phase_attempts == CAP_SEARCH_SAMPLES_PER_DIRECTION

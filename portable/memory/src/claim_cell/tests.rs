@@ -5,6 +5,22 @@ use std::sync::{Barrier, atomic::AtomicUsize};
 
 use super::*;
 
+const KEY_0: HoldKey = match HoldKey::new(0) {
+    Ok(key) => key,
+    Err(_) => panic!("key 0 lies below KEYS"),
+};
+const KEY_1: HoldKey = match HoldKey::new(1) {
+    Ok(key) => key,
+    Err(_) => panic!("key 1 lies below KEYS"),
+};
+
+#[test]
+fn a_hold_key_is_refused_from_keys_on() {
+    assert_eq!(HoldKey::new(KEYS - 1).map(HoldKey::get), Ok(KEYS - 1));
+    assert_eq!(HoldKey::new(KEYS), Err(KeyOutOfRange { index: KEYS }));
+    assert_eq!(HoldKey::new(u8::MAX), Err(KeyOutOfRange { index: u8::MAX }));
+}
+
 #[test]
 fn an_empty_cell_refuses_every_claim() {
     let cell = ClaimCell::<u32>::new();
@@ -105,7 +121,7 @@ fn a_held_value_lends_again_to_its_key_alone() {
     let cell = ClaimCell::new();
     cell.install(1_u32).expect("an empty cell installs");
     assert_eq!(
-        cell.hold(0, |value| {
+        cell.hold(KEY_0, |value| {
             *value += 1;
             *value
         }),
@@ -115,7 +131,7 @@ fn a_held_value_lends_again_to_its_key_alone() {
         })
     );
     assert_eq!(
-        cell.hold(0, |value| *value),
+        cell.hold(KEY_0, |value| *value),
         Ok(Held {
             value: 2,
             first: false
@@ -123,7 +139,7 @@ fn a_held_value_lends_again_to_its_key_alone() {
         "the key reaches it again"
     );
     assert_eq!(
-        cell.hold(1, |value| *value),
+        cell.hold(KEY_1, |value| *value),
         Err(Claim::Kept),
         "no other key"
     );
@@ -136,8 +152,11 @@ fn a_held_value_lends_again_to_its_key_alone() {
 fn a_held_value_is_lent_to_one_call_of_its_key_at_a_time() {
     let cell = ClaimCell::new();
     cell.install(5_u32).expect("an empty cell installs");
-    let inner = cell.hold(1, |_| {
-        (cell.hold(1, |value| *value), cell.hold(0, |value| *value))
+    let inner = cell.hold(KEY_1, |_| {
+        (
+            cell.hold(KEY_1, |value| *value),
+            cell.hold(KEY_0, |value| *value),
+        )
     });
     assert_eq!(
         inner,
@@ -147,7 +166,7 @@ fn a_held_value_is_lent_to_one_call_of_its_key_at_a_time() {
         })
     );
     assert_eq!(
-        cell.hold(1, |value| *value).map(|held| held.value),
+        cell.hold(KEY_1, |value| *value).map(|held| held.value),
         Ok(5),
         "held again once the call ended"
     );
@@ -156,14 +175,17 @@ fn a_held_value_is_lent_to_one_call_of_its_key_at_a_time() {
 #[test]
 fn a_hold_is_refused_while_a_lend_runs_and_before_the_install() {
     let cell = ClaimCell::new();
-    assert_eq!(cell.hold(0, |value: &mut u32| *value), Err(Claim::Empty));
+    assert_eq!(
+        cell.hold(KEY_0, |value: &mut u32| *value),
+        Err(Claim::Empty)
+    );
     cell.install(3).expect("an empty cell installs");
     assert_eq!(
-        cell.lend(|_| cell.hold(0, |value| *value)),
+        cell.lend(|_| cell.hold(KEY_0, |value| *value)),
         Ok(Err(Claim::Lent))
     );
     assert_eq!(
-        cell.hold(0, |value| *value).map(|held| held.first),
+        cell.hold(KEY_0, |value| *value).map(|held| held.first),
         Ok(true)
     );
 }
@@ -174,7 +196,7 @@ fn the_cell_drops_a_held_value() {
     {
         let cell = ClaimCell::new();
         cell.install(Rc::clone(&value)).expect("installs");
-        cell.hold(0, |_| ()).expect("a free cell holds");
+        cell.hold(KEY_0, |_| ()).expect("a free cell holds");
     }
     assert_eq!(Rc::strong_count(&value), 1);
 }
@@ -198,7 +220,7 @@ fn contending_lends_and_keyed_holds_publish_complete_changes() {
                             value[1] += 1;
                         };
                         let result = if keyed {
-                            cell.hold(0, change).map(|held| held.value)
+                            cell.hold(KEY_0, change).map(|held| held.value)
                         } else {
                             cell.lend(change)
                         };
@@ -220,7 +242,7 @@ fn contending_lends_and_keyed_holds_publish_complete_changes() {
         assert!(completed > 0, "at least one caller changed the value");
         let value = if keyed {
             assert_eq!(cell.take(), Err(Claim::Kept));
-            cell.hold(0, |value| *value)
+            cell.hold(KEY_0, |value| *value)
                 .expect("the same key still holds the cell")
                 .value
         } else {

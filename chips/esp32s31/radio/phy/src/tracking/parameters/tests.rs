@@ -265,7 +265,7 @@ fn measured_rfpll_reference_waits_for_restoration_and_parent_commit() {
                     search::Action::WriteCap(value) => search::Completion::CapWritten(value),
                     search::Action::DelayMicros(value) => search::Completion::DelayElapsed(value),
                     search::Action::ReadStatus => search::Completion::Status(search::Status::Other),
-                    _ => panic!("unexpected search terminal"),
+                    search::Action::Complete(_) => panic!("unexpected search terminal"),
                 };
                 child
                     .transition_mut()
@@ -570,11 +570,11 @@ impl PhyTrackingDiagnostics {
 }
 
 impl PhyParamTrackingCalibrationCompletion {
-    pub(crate) const fn common_updated(&self) -> bool {
+    pub(crate) const fn common_updated(self) -> bool {
         self.common_updated
     }
 
-    pub(crate) const fn transmit_updated(&self) -> bool {
+    pub(crate) const fn transmit_updated(self) -> bool {
         self.transmit_updated
     }
 }

@@ -1,5 +1,9 @@
 //! Privileged, finite probe generator. It never reconfigures the managed peer.
 #![expect(
+    let_underscore_drop,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]

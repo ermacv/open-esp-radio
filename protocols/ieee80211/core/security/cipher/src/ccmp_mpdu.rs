@@ -109,8 +109,14 @@ impl CcmpAssociation {
         let mic = mic
             .first_chunk::<MIC_LEN>()
             .ok_or(CcmpMpduError::Truncated)?;
-        if let Err(error) = ccm::open(engine, key.aes_key(), &blocks.nonce, &blocks.aad, body, mic)
-        {
+        if let Err(error) = ccm::open(
+            engine,
+            key.aes_key(),
+            &blocks.nonce,
+            &blocks.aad,
+            body,
+            *mic,
+        ) {
             body.zeroize();
             return Err(error.into());
         }

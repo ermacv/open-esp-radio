@@ -558,7 +558,7 @@ mod tests {
         let record = encode_panic(0, false, 0, &details).unwrap();
         let decoded = decode_panic(record.peek().unwrap().decode(Domain::Panic).unwrap()).unwrap();
         assert!(decoded.file().ends_with("/lib.rs"));
-        assert_eq!(decoded.message(), Some(&message[..MESSAGE_BYTES - 1]));
+        assert_eq!(decoded.message(), message.get(..MESSAGE_BYTES - 1));
     }
     #[test]
     fn every_numeric_fault_preserves_exact_words() {

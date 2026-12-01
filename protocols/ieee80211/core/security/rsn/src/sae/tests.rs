@@ -8,7 +8,9 @@ const PASSWORD: &[u8] = b"mekmitasdigoat";
 
 fn hex<const N: usize>(text: &str) -> [u8; N] {
     let text: std::string::String = text.split_whitespace().collect();
-    core::array::from_fn(|index| u8::from_str_radix(&text[2 * index..2 * index + 2], 16).unwrap())
+    core::array::from_fn(|index| {
+        u8::from_str_radix(text.get(2 * index..2 * index + 2).unwrap(), 16).unwrap()
+    })
 }
 
 const LOCAL_RAND: &str = "992465fd3daa3c60aa6565b7f62a2a7f2e12dd12f198faf4fbed89d7ff1ace94";

@@ -1,3 +1,7 @@
+#![expect(
+    clippy::string_slice,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
