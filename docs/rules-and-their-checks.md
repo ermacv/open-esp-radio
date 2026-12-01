@@ -48,6 +48,7 @@ fails it, and so does a stale entry.
 | DMA memory | Custody's types (`oer-portable-memory`, the HAL's release proofs); `clippy.toml` bans `DmaWindowAddress::new_unchecked` and `DmaRef::new_unchecked` | build |
 | | `sync_impls.rs` `memory_ownership_does_not_extend_to_other_packages_even_in_tests` | build |
 | A state is a sum | Lints: `struct_excessive_bools`, `fn_params_excessive_bools`, with the root `clippy.toml`'s thresholds (`layers.rs` `every_clippy_config_holds_the_rules_thresholds`, `no_source_allows_or_expects_a_bool_lint`) | build |
+| | The lint `option_option`: an `Option` of an `Option` is an enum that names its cases | build |
 | | `layers.rs`: `hidden_flags_are_listed_and_only_shrink`, `hidden_bool_parameters_are_listed_and_only_shrink`, `option_slots_are_listed_and_only_shrink` | build |
 | Set up, take down | `hil/scenarios/radio-pair`'s level restarts (`level_restart.rs`): ten restarts of each board's task, each judged | stand |
 | | That a stop leaves the state its start begins from, and every split has its reunion | review |
@@ -91,7 +92,7 @@ fails it, and so does a stale entry.
 | | That each field names its clause | review |
 | Tests | That a test is hermetic, checks behaviour and takes its time from `oer-portable-time-virtual` | review |
 | Generated files | The build scripts' outputs, made at every build | build |
-| | The PAC (`generated.rs`) and `dma-window.x` against the model: `cargo registers generate --chip <chip> --check` fails on a difference; no CI step or test runs it | nothing |
+| | The PAC (`generated.rs`) and `dma-window.x` against the model: `tools/registers/generate/tests/committed_outputs.rs` renders them and fails on a difference | build |
 | Sources | `effective_licenses.rs`: the license of every crate an Apache consumer reaches | build |
 | | No vendor binary, disassembly or credential in git; facts only from unlicensed sources | review |
 | Where code goes | `layers.rs`: `the_name_follows_the_path`, `every_package_is_named_by_its_path`, the role tables (`every_chip_and_hil_package_has_a_listed_role`, `every_chip_and_hil_package_depends_only_on_what_its_role_allows`), the edge rules (`portable_depends_on_no_protocol_and_no_chip_except_the_embassy_adapters`, `the_espressif_family_depends_on_no_chip`, `no_normal_edge_reaches_an_image_or_a_program`), `the_name_rule_tells_libraries_from_programs_by_their_binary_targets` | build |
