@@ -6714,11 +6714,6 @@ const COMPATIBILITY: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/app/src/lib.rs", 2, BY_PUMP),
     ("chips/esp32s31/radio/phy/src/lib.rs", 1, BY_PHY_PROGRAMS),
     (
-        "chips/esp32s31/radio/phy/src/target_port.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/tracking.rs",
         2,
         BY_PHY_PROGRAMS,
@@ -8923,7 +8918,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/calibration/estimator.rs",
         "clippy::too_many_arguments",
-        2,
+        1,
         "unknown, to read",
     ),
     (
@@ -9431,6 +9426,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_PROBE,
     ),
     (
+        "hil/probes/esp32s31-case-c-sender/src/image/transmit.rs",
+        "clippy::manual_clamp",
+        1,
+        "`Ord::clamp` asserts its bounds at run time; this form has no panic path",
+    ),
+    (
         "hil/probes/esp32s31-case-c-sender/src/main.rs",
         "clippy::cast_possible_truncation",
         1,
@@ -9523,8 +9524,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "clippy::large_enum_variant",
-        2,
-        "the hand-over's outcome is one answer by value or the hand-over's two cycle marks; its place is sized for the answer / a state is a sum: the parts at rest lie in the worker's frame either way",
+        3,
+        "the hand-over's outcome is one answer by value or the hand-over's two cycle marks; its place is sized for the answer / a state is a sum: the parts at rest lie in the worker's frame either way / a message: the level's task builds its answer once and hands it over",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",

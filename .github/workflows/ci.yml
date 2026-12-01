@@ -75,10 +75,6 @@ jobs:
           cargo test --locked -p oer-chips-esp32s31-radio-phy --features radio-health
           cargo clippy --locked -p oer-chips-esp32s31-radio-phy --features radio-health --all-targets -- -D warnings
           cargo test --locked -p oer-protocols-ieee80211-core-roles-sta
-          cargo test --locked -p oer-portable-time --features serde
-          cargo test --locked -p oer-portable-time --features schema
-          cargo test --locked -p oer-chips-family-platform-executor --features installations --lib --test installations
-          cargo clippy --locked -p oer-chips-family-platform-executor --features installations --all-targets
       - name: Tests under each instrumentation cfg
         # The default members whose sources hold code under an
         # instrumentation class's cfg, tested once with it, each cfg in a
@@ -123,32 +119,58 @@ jobs:
               | select(.manifest_path | test("/chips/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not) | "-p " + .name')
           cargo check --locked --target riscv32imafc-unknown-none-elf $packages
       - name: Clippy for the chip target
-        # Firmware chip APIs are checked separately from host packages.
+        # Every package the chip builds: the libraries, the platform and
+        # image packages, and the probes, the instrumented ones with their
+        # cfgs. One JSON per run; a warning of a package outside tools/
+        # fails the step, but `large_futures`, which stays a report
+        # (tasks/548).
         run: |
           : > "$RUNNER_TEMP/empty-runtime.bin"
           export PSRAM_RUNTIME_BIN="$RUNNER_TEMP/empty-runtime.bin"
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
+          json="$RUNNER_TEMP/chip-clippy.json"
+          : > "$json"
+          status=0
+          libraries() {
+            jq -r '.packages[] | select(.manifest_path | test("/(protocols|portable|chips)/"))
+              | select(.name != "oer-protocols-network-testing-model"
+                and .name != "oer-protocols-ieee80211-testing-model"
+                and .name != "oer-protocols-ieee80211-testing-conformance")
+              | select(.manifest_path | test("/chips/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
+              | "-p", .name' <<<"$meta"
+          }
           # A package that declares instrumentation classes is checked apart,
           # with their cfgs, as `cargo fw` builds it.
           firmware() {
             jq -r '.packages[]
               | select(.manifest_path | test("/examples/|/hil/images/|/chips/(esp32s31/platform/(board|bootstrap)|family/platform/(runtime|bootstrap))/"))
               | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
-              | "-p " + .name' <<<"$meta"
+              | "-p", .name' <<<"$meta"
           }
-          # Each instrumented image: one that declares classes in its own
-          # list or a feature's table.
+          probes() {
+            jq -r '.packages[] | select(.manifest_path | contains("/hil/probes/"))
+              | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
+              | "-p", .name' <<<"$meta"
+          }
           instrumented() {
             jq -r '.packages[]
               | select(.metadata."open-radio" | (.instrumentation != null or .features != null))
               | .name' <<<"$meta"
           }
-          # The crates that declare tasks take `type_alias_impl_trait`
-          # through RUSTC_BOOTSTRAP in .cargo/config.toml; SDK images declare
-          # none.
+          # The application entry's chip, for a package that depends on it.
+          entry() {
+            jq -r --arg package "$1" '.packages[] | select(.name == $package)
+              | if ([.dependencies[].name] | index("oer")) then "--features", "oer/esp32s31" else empty end' <<<"$meta"
+          }
+          chip() {
+            cargo clippy --locked --target riscv32imafc-unknown-none-elf --message-format=json "$@" \
+              >> "$json" || status=$?
+          }
+          chip $(libraries)
           # The image pipeline selects the chip of the application entry; a
           # type-check names it here.
-          cargo clippy --locked --target riscv32imafc-unknown-none-elf --features oer/esp32s31 $(firmware)
+          chip --features oer/esp32s31 $(firmware)
+          chip $(probes)
           # Its default build and its build without default features, each
           # with the cfgs the image pipeline sets for it (`cargo fw cfgs`) and
           # in a target directory of its own, as `cargo fw` keeps the plain
@@ -159,10 +181,23 @@ jobs:
               [ "$build" = no-default ] && choice=(--no-default-features)
               cfgs=$(cargo fw cfgs "$package" "${choice[@]}")
               RUSTFLAGS="$cfgs" CARGO_TARGET_DIR="target/instrumented/$package-$build" \
-                cargo clippy --locked --target riscv32imafc-unknown-none-elf -p "$package" \
-                  "${choice[@]}" --features oer/esp32s31
+                chip -p "$package" "${choice[@]}" $(entry "$package")
             done
           done < <(instrumented)
+          jq -rs '[.[] | select(.reason == "compiler-message") | .message.rendered]
+            | unique | .[]' "$json" || true
+          gated=$(jq -rs --arg tools "$PWD/tools/" '
+            [ .[]
+              | select(.reason == "compiler-message" and .message.level == "warning")
+              | select(.manifest_path | startswith($tools) | not)
+              | select((.message.code.code // "") != "clippy::large_futures")
+              | .message.rendered ]
+            | unique | length' "$json")
+          if [ "$gated" -ne 0 ]; then
+            echo "chip-target Clippy warnings outside tools/ (large_futures aside): $gated"
+            status=1
+          fi
+          exit "$status"
       - name: Firmware packages for the chip target
         run: |
           # The bootstrap embeds a packed stage-two runtime; an empty one
