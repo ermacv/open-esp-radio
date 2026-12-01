@@ -75,6 +75,9 @@ impl<T> ZeroedStatic<T> {
         reason = "a take-once cell: the swap of `taken` makes this the only reference"
     )]
     pub fn try_take(&'static self) -> Option<&'static mut T> {
+        // ORDERING: AcqRel, stronger than it needs: the static is claimed once
+        // and never given back, so no earlier holder's writes are to be seen;
+        // only one swap answers `false`.
         if self.taken.swap(true, Ordering::AcqRel) {
             return None;
         }
@@ -128,6 +131,8 @@ impl<T> ZeroedOnce<T> {
     #[inline(always)]
     #[expect(unsafe_code, reason = "the value is read only after its publication")]
     pub fn get(&self) -> Option<&T> {
+        // ORDERING: Acquire: pairs with the writer's `Release` store of
+        // `ONCE_READY`, so the reference below reads the written value.
         if self.state.load(Ordering::Acquire) != ONCE_READY {
             return None;
         }
@@ -147,6 +152,10 @@ impl<T> ZeroedOnce<T> {
     /// The cell is taken: `value` comes back.
     #[expect(unsafe_code, reason = "the winning exchange is the only writer")]
     pub fn publish(&self, value: T) -> Result<(), T> {
+        // ORDERING: Acquire on success, stronger than it needs: nothing is
+        // published before the write, and readers wait for `ONCE_READY`,
+        // stored with `Release` below. Relaxed on failure: a refused writer
+        // reads nothing.
         if self
             .state
             .compare_exchange(
@@ -162,6 +171,8 @@ impl<T> ZeroedOnce<T> {
         // SAFETY: the exchange to `ONCE_WRITING` succeeded once; no reader
         // sees the value before `ONCE_READY`.
         unsafe { (*self.value.get()).write(value) };
+        // ORDERING: Release: the value written above is seen by a reader whose
+        // `Acquire` load finds `ONCE_READY`.
         self.state.store(ONCE_READY, Ordering::Release);
         Ok(())
     }

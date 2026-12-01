@@ -25,12 +25,13 @@ impl Running {
     /// Run `poll` as executor `swi`'s context, which the core runs at
     /// interrupt level `level`, and restore the context it preempted.
     pub(crate) fn enter(&self, swi: u8, level: u8, poll: impl FnOnce()) {
-        // Relaxed: only this core reads it, and a context that preempts
-        // this one restores it before this one runs again.
+        // ORDERING: Relaxed: only this core reads the word, and a context that
+        // preempts this one restores it before this one runs again.
         let preempted = self
             .0
             .swap(u16::from_le_bytes([swi, level]), Ordering::Relaxed);
         poll();
+        // ORDERING: Relaxed: as the swap above, the word is this core's alone.
         self.0.store(preempted, Ordering::Relaxed);
     }
 
@@ -38,6 +39,8 @@ impl Running {
     /// the one that entered at that level, or [`NO_EXECUTOR`] for code that
     /// preempts it at a higher level, or that runs where none entered.
     pub(crate) fn at(&self, level: u8) -> u8 {
+        // ORDERING: Relaxed: the word is this core's alone, written only by
+        // `enter` on it, which a preempting context sees whole (one word).
         let [swi, entered] = self.0.load(Ordering::Relaxed).to_le_bytes();
         if entered == level { swi } else { NO_EXECUTOR }
     }

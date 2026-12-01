@@ -18,9 +18,8 @@
 /// The byte owner needs no C layout or word alignment: backends encode the
 /// borrowed octets into register words instead of casting this object.
 ///
-/// `Drop` zeroizes its storage, however the owner is let go: no place of the
-/// build keeps an owner without its drop. Zeroization covers the owner's
-/// storage, not copies the compiler may make while moving it.
+/// `Drop` zeroizes its storage. Zeroization covers the owner's storage, not
+/// copies the compiler may make while moving it.
 #[derive(zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
 #[must_use]
 pub struct Ccmp128Key {

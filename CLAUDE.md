@@ -95,7 +95,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   contexts that preempt each other the one shared thing is an owner's
   private hand-over to its own level's task, a primitive of `portable/`
   in its home; a level's task talks to its owner alone, and the owner
-  runs on the application's level. A static that several contexts
+  runs on the application's level. An atomic operation ordered weaker
+  than sequentially consistent carries its reason at its site
+  (`// ORDERING:`): what the other side reads and why the weaker order
+  suffices. A static that several contexts
   enter behind a lock, a critical section or a claim that can be refused
   at run time is debt to remove, never a precedent to repeat.
 - **A machine stays on its task.** A machine (a state whose
@@ -423,6 +426,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
 | Fatal policy, terminal-site classes and reset owners | [Fatal decisions and reset](docs/architecture.md#fatal-decisions-and-reset), [terminal-site registry](tools/test/layers/README.md#terminal-site-registry) |
 | WT/WTC triggers, `read-observed` and `zero-register-writes` words | [register model](tools/registers/model/README.md) |
 | Runtime-switchable network-core diagnostics, the one exception to zero-cost instrumentation | [Switchable network-core diagnostics](docs/architecture.md#switchable-network-core-diagnostics) |
+| Each rule above and what holds it: the build, a stand run, a report, review or nothing | [docs/rules-and-their-checks.md](docs/rules-and-their-checks.md) |
 
 ## Work
 

@@ -38,8 +38,12 @@ impl IdleAccount {
     pub fn record(&self, span_us: u32) {
         let total = self.idle_us().wrapping_add(u64::from(span_us));
         let [low, high] = &self.idle;
+        // ORDERING: Relaxed, here and below: the account is written and read
+        // on one hart, and its words publish no other data.
         low.store(total as u32, Ordering::Relaxed);
+        // ORDERING: Relaxed: as the low half.
         high.store((total >> 32) as u32, Ordering::Relaxed);
+        // ORDERING: Relaxed: as the halves.
         self.wakes.store(
             self.wakes.load(Ordering::Relaxed).wrapping_add(1),
             Ordering::Relaxed,
@@ -50,12 +54,14 @@ impl IdleAccount {
     pub fn read(&self) -> IdleReading {
         IdleReading {
             idle_us: self.idle_us(),
+            // ORDERING: Relaxed: read on the writer's hart; publishes nothing.
             wakes: self.wakes.load(Ordering::Relaxed),
         }
     }
 
     fn idle_us(&self) -> u64 {
         let [low, high] = &self.idle;
+        // ORDERING: Relaxed: read on the writer's hart; publishes nothing.
         u64::from(high.load(Ordering::Relaxed)) << 32 | u64::from(low.load(Ordering::Relaxed))
     }
 }

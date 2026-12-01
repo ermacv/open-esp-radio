@@ -62,7 +62,8 @@ Public exports may retain chip/protocol prefixes to distinguish backends.
 Reexports expose an API without creating another owner. Application code can
 use the public `oer` library and context-specific local names such as
 `RadioSystem` or `NetworkRunner`. Keep meaningful lifecycle names such as
-`Prepared`, `Running` and `Quarantined`, including precise failure owners.
+`MacPrepared`, `Running`, `RfOpen` and `RfClosed`, including precise failure
+owners.
 
 Vendor/upstream register names, SVD identifiers and Cargo package identities
 retain their provenance. Namespace consistency does not require renaming

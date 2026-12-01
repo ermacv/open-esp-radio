@@ -60,6 +60,11 @@ impl<const FRAME_CAPACITY: usize, const HEADROOM: usize, const TRAILER: usize>
     }
 
     fn claim(&self, index: u8, from: u8, to: u8) -> Result<(), PoolError> {
+        // ORDERING: AcqRel on success: `Acquire` pairs with the `Release` store
+        // that left the slot in `from` (its bytes and length written before
+        // it); `Release` orders this stage's earlier accesses before the next
+        // stage's. Acquire on failure, stronger than it needs: the state found
+        // is only reported.
         self.state
             .compare_exchange(from, to, Ordering::AcqRel, Ordering::Acquire)
             .map(|_| ())
@@ -73,16 +78,26 @@ impl<const FRAME_CAPACITY: usize, const HEADROOM: usize, const TRAILER: usize>
     // Only the affine network lease can publish or release NETWORK; only the
     // affine radio lease can release RADIO. Neither state can be stolen.
     fn publish_ready(&self, length: FrameLen<FRAME_CAPACITY>) {
+        // ORDERING: Relaxed: the `Release` store of READY below publishes the
+        // length and the bytes.
         self.length.store(length.get(), Ordering::Relaxed);
+        // ORDERING: Release: the frame's bytes and its length are seen by the
+        // stage whose claim takes READY with `Acquire`.
         self.state.store(SLOT_READY, Ordering::Release);
     }
 
     fn release(&self) {
+        // ORDERING: Relaxed: the `Release` store of FREE below publishes it.
         self.length.store(0, Ordering::Relaxed);
+        // ORDERING: Release: this stage's last accesses to the bytes come
+        // before the next claim, which takes FREE with `Acquire`.
         self.state.store(SLOT_FREE, Ordering::Release);
     }
 
     fn length(&self) -> usize {
+        // ORDERING: Acquire, stronger than it needs: the caller holds the
+        // slot's lease, whose claim took the state with `Acquire` after the
+        // length was stored.
         self.length.load(Ordering::Acquire)
     }
 
@@ -274,6 +289,8 @@ impl<
     /// radio slot. A platform reset path needs a separate ownership proof
     /// before such a transition can be added.
     pub fn claimed_slots(&self) -> usize {
+        // ORDERING: Acquire, stronger than it needs: the count is an
+        // observation that reads no slot's bytes.
         self.pool
             .slots
             .iter()
@@ -471,7 +488,10 @@ impl<
     pub fn into_network(
         mut self,
     ) -> PinnedDmaTxNetworkLease<'pool, FRAME_CAPACITY, HEADROOM, TRAILER> {
+        // ORDERING: Relaxed: the `Release` store of NETWORK below publishes it.
         self.slot.length.store(0, Ordering::Relaxed);
+        // ORDERING: Release: the radio's last accesses to the bytes come before
+        // the network writer's, which reaches the slot through this state.
         self.slot.state.store(SLOT_NETWORK, Ordering::Release);
         self.live = false;
         PinnedDmaTxNetworkLease {

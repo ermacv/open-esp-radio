@@ -44,6 +44,8 @@ impl<T> OnceValue<T> {
 
     /// Whether a writer claimed publication, including while preempted.
     pub fn is_requested(&self) -> bool {
+        // ORDERING: Acquire, stronger than it needs: the answer reads no
+        // payload; `get` takes its own `Acquire` before it reads.
         self.state.load(Ordering::Acquire) != EMPTY
     }
 
@@ -53,6 +55,10 @@ impl<T> OnceValue<T> {
     }
 
     fn initialize<F: FnOnce() -> T>(&self, make: F) -> Result<(), F> {
+        // ORDERING: AcqRel on success, stronger than it needs: the winner
+        // reads nothing another context wrote, and readers wait for READY,
+        // stored with `Release` below. Acquire on failure, stronger than it
+        // needs: a refused writer reads nothing.
         if self
             .state
             .compare_exchange(EMPTY, WRITING, Ordering::AcqRel, Ordering::Acquire)
@@ -67,6 +73,8 @@ impl<T> OnceValue<T> {
         unsafe {
             (*self.value.get()).write(value)
         };
+        // ORDERING: Release: the value written above is seen by a reader whose
+        // `Acquire` load finds READY.
         self.state.store(READY, Ordering::Release);
         Ok(())
     }
@@ -76,6 +84,8 @@ impl<T> OnceValue<T> {
     where
         T: Copy + Sync,
     {
+        // ORDERING: Acquire: pairs with the writer's `Release` store of READY,
+        // so the copy below reads the written value.
         if self.state.load(Ordering::Acquire) != READY {
             return None;
         }

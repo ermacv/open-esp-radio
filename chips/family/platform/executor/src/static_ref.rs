@@ -28,6 +28,8 @@ impl<T: Sync + 'static> StaticRef<T> {
     /// Publish `value`; a later `set` replaces it.
     #[inline(always)]
     pub fn set(&self, value: &'static T) {
+        // ORDERING: Release: the pointee's writes before the publication are
+        // seen by a `get` whose `Acquire` load finds this pointer.
         self.pointer
             .store(ptr::from_ref(value).cast_mut(), Ordering::Release);
     }
@@ -35,6 +37,8 @@ impl<T: Sync + 'static> StaticRef<T> {
     /// The published reference, if any.
     #[inline(always)]
     pub fn get(&self) -> Option<&'static T> {
+        // ORDERING: Acquire: pairs with `set`'s `Release` store, so the pointee
+        // is seen as it was published.
         let pointer = self.pointer.load(Ordering::Acquire);
         // SAFETY: `set` is the only writer, and it stores a pointer derived
         // from a `&'static T`; the pointee is valid for the rest of the

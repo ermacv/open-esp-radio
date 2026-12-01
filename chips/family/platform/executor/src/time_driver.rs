@@ -251,6 +251,8 @@ where
     IT: oer_chips_family_platform_interrupt_table::Table,
 {
     let identity = const { SoftwareInterrupt::constant::<WRITER_SWI>() };
+    // ORDERING: Acquire, stronger than it needs: the word is read only here
+    // and by the exchange below, which decides; it publishes no data.
     let writer = WRITER.load(Ordering::Acquire);
     if writer != NO_EXECUTOR {
         Fault::TimerInstalled { writer }.reset::<PortOf<B>>();
@@ -275,6 +277,9 @@ where
     if storage.bank.install(cell.write(bank)).is_err() {
         Fault::TimerInstalled { writer }.reset::<PortOf<B>>();
     }
+    // ORDERING: AcqRel on success, Acquire on failure, stronger than they
+    // need: the word is read only by this installation, and the bank above
+    // is published by its own cell's `Release`.
     if let Err(writer) =
         WRITER.compare_exchange(NO_EXECUTOR, WRITER_SWI, Ordering::AcqRel, Ordering::Acquire)
     {
@@ -556,6 +561,9 @@ pub(crate) fn service<B: Binding, T: crate::Tasks<Binding = B>>(swi: SoftwareInt
     #[cfg(not(oer_trace))]
     let observer = oer_portable_trace::Noop;
     let _ = with_slot::<B, _>(swi, |slot| {
+        // ORDERING: AcqRel, stronger than it needs: the flag carries only
+        // itself (the alarm fired, for the trace); the queue's deadlines are
+        // read from the counter, not from the handler's writes.
         let fired = alarm_slot(comparator, &ALARM_FIRED).swap(false, Ordering::AcqRel);
         let start = now::<B>();
         timer_observe!(observer, swi, Dispatch, start, u64::from(fired));
@@ -619,6 +627,8 @@ where
             now::<T::Binding>()
         );
     }
+    // ORDERING: Release, stronger than it needs: the flag carries only itself;
+    // the executor's pend below wakes its round.
     alarm_slot(P::COMPARATOR, &ALARM_FIRED).store(true, Ordering::Release);
     if let Some(executor) = alarm_slot(P::COMPARATOR, &EXECUTOR_OF).get() {
         pend::<T::Binding>(executor);

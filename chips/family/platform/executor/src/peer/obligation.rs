@@ -80,12 +80,17 @@ impl<C: SignalExecutor, const N: usize> Obligations<C, N> {
 
     /// Claim the table for one supervisor; `false` when one claimed it.
     pub(super) fn claim(&self) -> bool {
+        // ORDERING: AcqRel, stronger than it needs: the table is claimed once
+        // and never given back, so no earlier holder's writes are to be seen.
         !self.claimed.swap(true, Ordering::AcqRel)
     }
 
     /// The next free seat, for one channel of executor `C`; `None` once all
     /// `N` are issued.
     pub(super) fn issue(&'static self) -> Option<Watch<C>> {
+        // ORDERING: AcqRel on success, Acquire on failure, stronger than they
+        // need: a seat's number is the count's value alone, and the seat it
+        // names is written only by its holder.
         let index = self
             .issued
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |issued| {
@@ -115,6 +120,9 @@ impl<C: SignalExecutor, const N: usize> Obligations<C, N> {
 
     /// Whether a seat was written since the last call.
     pub(super) fn take_changed(&self) -> bool {
+        // ORDERING: AcqRel: the `Acquire` half pairs with `notify`'s `Release`
+        // store, so the seats written before it are seen by the scan after;
+        // the `Release` half orders nothing a reader needs.
         self.changed.swap(false, Ordering::AcqRel)
     }
 
@@ -122,9 +130,13 @@ impl<C: SignalExecutor, const N: usize> Obligations<C, N> {
     /// otherwise the earliest pending deadline. Seats read mid-write are
     /// skipped; their writer wakes the supervisor once it finished.
     pub(super) fn scan(&self, now: Instant) -> Scan {
+        // ORDERING: Acquire, stronger than it needs: a seat beyond the count
+        // read is skipped, and each seat read carries its own `Acquire` below.
         let issued = usize::try_from(self.issued.load(Ordering::Acquire)).unwrap_or(N);
         let mut earliest: Option<Instant> = None;
         for (channel, seat) in (0_u32..).zip(self.seats.iter().take(issued)) {
+            // ORDERING: Acquire: pairs with `oblige`'s `Release` store, so the
+            // deadline published before it is read below.
             if !seat.posted.load(Ordering::Acquire) {
                 continue;
             }
@@ -183,6 +195,8 @@ impl<C: SignalExecutor> Watch<C> {
     /// supervisor; only in executor `C`'s context, proven by `context`.
     pub(super) fn oblige(&self, deadline: Instant, context: &ContextToken<C::Context>) {
         self.seat.deadline.publish(deadline.as_micros());
+        // ORDERING: Release: the deadline published above is seen by a scan
+        // whose `Acquire` load finds the seat posted.
         self.seat.posted.store(true, Ordering::Release);
         self.notify(context);
     }
@@ -190,6 +204,8 @@ impl<C: SignalExecutor> Watch<C> {
     /// Withdraw the obligation of an answer taken before its deadline; only
     /// in executor `C`'s context, proven by `context`.
     pub(super) fn discharge(&self, context: &ContextToken<C::Context>) {
+        // ORDERING: Release, stronger than it needs: a scan that finds the seat
+        // not posted reads nothing of it.
         self.seat.posted.store(false, Ordering::Release);
         self.notify(context);
     }
@@ -197,6 +213,8 @@ impl<C: SignalExecutor> Watch<C> {
     /// Mark the table changed and wake the supervisor's task, in `C`'s
     /// context: through the executor's own `wake`, never across harts.
     fn notify(&self, context: &ContextToken<C::Context>) {
+        // ORDERING: Release: the seat's writes above are seen by the scan after
+        // the supervisor's `Acquire` swap in `take_changed`.
         self.changed.store(true, Ordering::Release);
         let task = Entered::<C::Context>::enter()
             .and_then(|entered| self.supervisor.with(&entered, |slot| *slot))

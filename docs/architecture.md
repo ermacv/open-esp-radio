@@ -149,7 +149,7 @@ only. A protocol contract (`protocols/<protocol>/contracts/*`) owns what a
 protocol installs and a backend programs, apart from the codecs and the
 cores; it depends on portable support alone. The IEEE 802.11 security
 contract owns the CCMP-128 temporal key: no `Clone` or owned extraction,
-redacted `Debug`, and zeroized on its drop however the owner is let go.
+redacted `Debug`, and zeroized on its drop.
 
 Each format belongs to its codec. IEEE 802.11 codecs carry an MSDU as its
 fields: destination, source, the EtherType of its RFC 1042 LLC/SNAP header
@@ -315,7 +315,8 @@ The platform port names the counter owner; the executor binding requires
 strobe/VALID/LO/HI atoms, and the family driver owns settling, verification
 and the bootstrap's named `Monotonic::start_initial_latch_check` check.
 The core driver likewise owns status, confirmation, peer-stop and reset
-preparation; HAL keeps ownership, fatal election/quarantine and the final
+preparation; HAL keeps ownership, fatal election, the sealing of the
+control owners that are not released before the reset, and the final
 system-reset trigger.
 `oer-chips-esp32s31-platform-runtime` is the chip's side of an image's platform: the
 executor's binding `Esp32s31`, which images name in every executor type
@@ -564,8 +565,9 @@ what has no such deadline lies on the application's level.
   posts a beat that the responder task on the other hart echoes within the
   stated deadline; an echo the supervisor does not take before the deadline
   (its timer read after the take) ends supervision with a typed `Overdue`
-  and quarantines the seat, and the image records `LivenessOverdue` and
-  resets. Every `peer` request carries its deadline from its post: the
+  and the supervisor's client answers that `Overdue` from then on (every
+  later round reports the same overdue beat), and the image records
+  `LivenessOverdue` and resets. Every `peer` request carries its deadline from its post: the
   client keeps it across cancelled waits and never returns a late answer.
   The supervisor also watches every request of its executor's clients:
   each channel holds a seat of the supervisor's static obligation table,
@@ -627,7 +629,8 @@ what has no such deadline lies on the application's level.
   class, handler and cell are its table's by type, and the controller's
   writes name only its own line and sources, by an entry's number at compile
   time. A failed placement or handler installation returns a named fault
-  with source observations, retaining its token and part in quarantine.
+  with source observations; its token and part stay in `Quarantined` and are
+  not released before the reset.
   The image records/resets through the existing retained slot, without
   publishing `Bound`, releasing owners or rolling back an unconfirmed write.
   Fault capture stores numeric reasons without reading cached text. Next-boot
@@ -825,14 +828,22 @@ what has no such deadline lies on the application's level.
 - A guarantee is written down only with what enforces it: a type with a
   compile-fail test, or a stated run-time check. A type-level mechanism names
   the bug it prevents.
-- DMA-reachable storage is permanent and is released only after a proof that
-  DMA stopped; otherwise it is quarantined until reset.
+- DMA-reachable storage is permanent. A buffer lent to the hardware gives no
+  bytes until its release proof, which the HAL atom that observed the
+  hardware's end makes; the proof gives the handle back, and no path leaves a
+  buffer out of its pool. The single-frame transmit storage does not have
+  this form yet: a lease the hardware may still read is leaked when its
+  owner is let go.
 - A hardware-impossible fault needs the bounded `SOURCE:` proof below.
   A type named `Fault` does not establish impossibility. API length, range
   and ownership refusals are typed errors. An image or HAL owner may choose
   a terminal decision after a handled error without relabelling it impossible.
-  Unconfirmed hardware/DMA owners stay quarantined through record/reset;
-  watchdog expiry is not an explicit fault transition.
+  A fault no stop can take down (a CPU exception, an invalid hart, a
+  peripheral whose own reset a stand run refuted) ends in a named fault and
+  `fatal::reset_recording`, its owners not released before the reset. That
+  is the terminal sequence, not a state an owner is left in: what its owner
+  can take down is stopped. Watchdog expiry is not an explicit fault
+  transition.
 - Packet pools accept `oer-portable-memory::FrameLen<CAP>` at publication and prefix
   access. Runtime construction validates input; constants are checked at
   monomorphization. Refused index/state claims lend no bytes. Only affine leases
@@ -995,7 +1006,7 @@ The terminal policy is:
 
 - A reachable handled error may end in an owner-selected record/reset when
   safe continuation is not established. It uses neither `panic!` nor an
-  impossibility label. Quarantine and the PHY Drop obligations still apply.
+  impossibility label.
 - A debugger does not change product record/reset policy. Stopping after
   recording requires an explicitly selected debug/probe mode and a checked
   watchdog policy; a spin alone proves no watchdog freeze.
@@ -1153,8 +1164,9 @@ defines the scan's scope and limits.
   into its generated entry during boot, before any executor
   ([secondary launch](../chips/esp32s31/facts/README.md#secondary-hart-launch-and-containment)).
   An architectural ID outside this list is `InvalidHart { raw }`, never a
-  different hart. The fatal path records the full raw ID, quarantines free
-  control owners and requests reset; it never takes a lent or held owner.
+  different hart. The fatal path records the full raw ID, seals the free
+  control owners, which are not released before the reset, and requests
+  reset; it never takes a lent or held owner.
   The next boot reports the retained fault before clearing it; console
   refusal retains the record.
   The runtime's `Hart<H>` execution token and `PreAdmission<H>` stack-install

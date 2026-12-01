@@ -51,6 +51,8 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
     #[inline(always)]
     /// Publish facts with Release; return the previous pending word.
     pub fn raise(&self, facts: u32) -> u32 {
+        // ORDERING: Release: what the raiser wrote before the facts is seen by
+        // the owner whose `Acquire` swap takes them.
         self.pending.fetch_or(facts, Ordering::Release)
     }
 
@@ -58,6 +60,9 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
     pub fn has_pending(&self, token: &Entered<X>) -> Option<bool> {
         #[cfg(oer_debug_control)]
         {
+            // ORDERING: Acquire, stronger than it needs: the answer takes no
+            // fact and reads nothing the raiser wrote; `take` swaps with its
+            // own `Acquire`.
             let pending = self.pending.load(Ordering::Acquire);
             self.owned(token, |owned| {
                 self.deliverable(pending | owned.delivered) != 0
@@ -65,6 +70,9 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
         }
         #[cfg(not(oer_debug_control))]
         {
+            // ORDERING: Acquire, stronger than it needs: the answer takes no
+            // fact and reads nothing the raiser wrote; `take` swaps with its
+            // own `Acquire`.
             let pending = self.pending.load(Ordering::Acquire) != 0;
             self.owned(token, |owned| pending || owned.delivered != 0)
         }
@@ -75,6 +83,9 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
         self.owned(token, |owned| {
             #[cfg(oer_debug_control)]
             {
+                // ORDERING: Acquire: pairs with each raise's `Release`, so what
+                // a raiser wrote before the facts taken here is seen after the
+                // take.
                 let facts = owned.delivered | self.pending.swap(0, Ordering::Acquire);
                 let ready = self.deliverable(facts);
                 owned.delivered = facts & !ready;
@@ -82,6 +93,9 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
             }
             #[cfg(not(oer_debug_control))]
             {
+                // ORDERING: Acquire: pairs with each raise's `Release`, so what
+                // a raiser wrote before the facts taken here is seen after the
+                // take.
                 core::mem::take(&mut owned.delivered) | self.pending.swap(0, Ordering::Acquire)
             }
         })
@@ -89,6 +103,8 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
 
     #[cfg(oer_debug_control)]
     fn deliverable(&self, facts: u32) -> u32 {
+        // ORDERING: Acquire, stronger than it needs: the held mask is a debug
+        // control word and publishes no data with it.
         facts & !self.held.load(Ordering::Acquire)
     }
 
@@ -175,6 +191,8 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
         wake_task: &mut impl FnMut(T),
     ) -> Option<&'static SignalCore<T, X>> {
         let Some((wake, next)) = self.owned(token, |owned| {
+            // ORDERING: Acquire: pairs with each raise's `Release`, so what a
+            // raiser wrote before the facts taken here is seen after the take.
             let facts = self.pending.swap(0, Ordering::Acquire);
             owned.delivered |= facts;
             #[cfg(oer_debug_control)]
@@ -214,8 +232,12 @@ impl<T: Copy + Eq + Send + 'static, X: ExecutionContext> SignalCore<T, X> {
     #[cfg(oer_debug_control)]
     pub fn debug_hold(&self, facts: u32, hold: bool) {
         if hold {
+            // ORDERING: Release, stronger than it needs: the held mask
+            // publishes no data; its reader takes the facts by their own
+            // `Acquire` swap.
             self.held.fetch_or(facts, Ordering::Release);
         } else {
+            // ORDERING: Release, stronger than it needs: as the hold above.
             self.held.fetch_and(!facts, Ordering::Release);
         }
     }
@@ -288,6 +310,8 @@ impl Raiser<'_> {
     /// Publish facts for owner service, returning whether any fact is new.
     #[inline(always)]
     pub fn raise(self, facts: u32) -> bool {
+        // ORDERING: Release: what the raiser wrote before the facts is seen by
+        // the owner whose `Acquire` swap takes them.
         facts & !self.pending.fetch_or(facts, Ordering::Release) != 0
     }
 }

@@ -20,6 +20,9 @@ Cross-cutting documents. A component's own details live beside it, in its
 - [Repository layout](repository-layout.md): the roots, names and where
   things go.
 - [Unsafe](unsafe.md): the unsafe boundary.
+- [Rules and their checks](rules-and-their-checks.md): each rule of
+  [CLAUDE.md](../CLAUDE.md) and what holds it: the build, a stand run, a
+  report, review or nothing.
 - [Hardware memory](hardware-memory.md): memory the hardware shares.
 - [Memory and stacks](memory.md): regions, placement, stack contracts and
   image checks.
