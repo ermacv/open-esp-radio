@@ -7,6 +7,14 @@
 //! scenarios on them; chip addresses, pins and reviewed decisions stay
 //! there. [`report`] holds the reviewer reports and the command line the
 //! `oer-tools-vendor-scenario-cli` binary runs.
+#![expect(
+    clippy::allow_attributes_without_reason,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::allow_attributes,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     not(test),
     expect(

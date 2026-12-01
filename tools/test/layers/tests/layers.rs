@@ -9239,13 +9239,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "chips/family/platform/executor/src/task.rs",
         "unused_doc_comments",
         1,
-        "unknown, to read",
-    ),
-    (
-        "chips/family/platform/executor/src/task.rs",
-        "unused_variables",
-        1,
-        "unknown, to read",
+        "a task's attributes go on its poll branch for its `cfg`; its doc comment has no item there, and a set whose tasks carry none would leave an expectation unfulfilled",
     ),
     (
         "chips/family/platform/executor/src/time_driver.rs",
@@ -10209,6 +10203,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/blobray-application/src/lib.rs",
         "clippy::cast_lossless",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -10653,6 +10659,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/analysis/riscv-analysis/src/lib.rs",
         "clippy::cast_lossless",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11079,6 +11097,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/image/checks/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/checks/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11262,6 +11292,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/image/stack/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/image/stack/src/lib.rs",
@@ -11775,6 +11817,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/os/process/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/process/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11853,6 +11901,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/os/serial/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/os/serial/src/lib.rs",
         "unsafe_code",
         1,
         "adopts the port descriptor serialport hands over",
@@ -11862,6 +11916,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "dead_code",
         1,
         "the test assembles each suite for it",
+    ),
+    (
+        "tools/pins/artifacts/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/pins/artifacts/src/lib.rs",
@@ -11979,6 +12039,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/registers/model/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/registers/model/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12069,6 +12135,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/vendor/cli/src/main.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/cli/src/main.rs",
         "clippy::cast_possible_truncation",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12117,6 +12195,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/vendor/provenance/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/provenance/src/lib.rs",
         "clippy::cast_precision_loss",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12156,6 +12240,18 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         1,
         "unknown, to read",
+    ),
+    (
+        "tools/vendor/scenario/src/lib.rs",
+        "clippy::allow_attributes",
+        1,
+        "host tool: the rule covers the code an image reaches",
+    ),
+    (
+        "tools/vendor/scenario/src/lib.rs",
+        "clippy::allow_attributes_without_reason",
+        1,
+        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/vendor/scenario/src/lib.rs",

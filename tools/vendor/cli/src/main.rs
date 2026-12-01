@@ -3,6 +3,14 @@
 //! and checks host stands, carries
 //! symbol lineage and audits the PHY archive. The gate runs it as a process.
 #![expect(
+    clippy::allow_attributes_without_reason,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::allow_attributes,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::use_debug,
     reason = "host tool: the rule covers the code an image reaches"
 )]

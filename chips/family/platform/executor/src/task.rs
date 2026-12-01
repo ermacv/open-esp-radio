@@ -855,7 +855,10 @@ macro_rules! tasks {
             )?
             const EXECUTOR: u8 = $executor;
             const COUNT: u8 = Self::FIRST_TASK $(+ { let _ = stringify!($name); 1 })*;
-            #[allow(unused_doc_comments, unused_variables, reason = "test code: what the in-tests options of clippy.toml do not cover")]
+            #[allow(
+                unused_doc_comments,
+                reason = "a task's attributes go on its poll branch for its `cfg`; its doc comment has no item there, and a set whose tasks carry none would leave an expectation unfulfilled"
+            )]
             fn poll(
                 index: u8,
                 token: &$crate::task::PollToken<Self>,

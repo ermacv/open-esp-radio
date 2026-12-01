@@ -1,3 +1,7 @@
+#![expect(
+    clippy::allow_attributes,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 
 //! An open serial port's descriptor, as an `OwnedFd`.

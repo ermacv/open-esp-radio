@@ -8,6 +8,10 @@
 //! pairs functions across revisions by the same fingerprints.
 
 #![expect(
+    clippy::allow_attributes,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::print_stdout,
     reason = "host tool: the rule covers the code an image reaches"
 )]

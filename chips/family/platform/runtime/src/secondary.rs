@@ -111,7 +111,7 @@ impl Handshake {
 crate::placed_static! {
     /// The one handshake of the boot: only the root's one-shot permit starts
     /// a hart, so no launch finds it used.
-    #[allow(unsafe_code, reason = "the handshake is placed in internal SRAM")]
+    #[expect(unsafe_code, reason = "the handshake is placed in internal SRAM")]
     pub(crate) static HANDSHAKE: Handshake = Handshake::new(), in critical_data "secondary_handshake";
 }
 

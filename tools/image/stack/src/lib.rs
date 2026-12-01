@@ -21,6 +21,14 @@
 //! Bounds fail closed: a root has a number only when nothing it reaches is
 //! unresolved. Otherwise [`Bound::reasons`] counts what is, by reason, and
 //! [`Reason::needs`] names the proof that would close it.
+#![expect(
+    clippy::allow_attributes_without_reason,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::allow_attributes,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     not(test),
     expect(

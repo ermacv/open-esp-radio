@@ -1,4 +1,12 @@
 //! Bounded local control-flow exploration. No filesystem, project or ISA implementation.
+#![expect(
+    clippy::allow_attributes_without_reason,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::allow_attributes,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     not(test),
     expect(

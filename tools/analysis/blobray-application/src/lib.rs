@@ -4,6 +4,14 @@
 //! SHA-256 of its content; requests name executables, objects and symbols by
 //! that identity. No project, store, journal or worker participates, and every
 //! result stays with the caller.
+#![expect(
+    clippy::allow_attributes_without_reason,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
+    clippy::allow_attributes,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
 #![cfg_attr(
     not(test),
     expect(

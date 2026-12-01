@@ -1,6 +1,14 @@
 //! In-process inventory of captured executables, identified by content.
 #![cfg_attr(
     test,
+    allow(
+        clippy::allow_attributes,
+        clippy::allow_attributes_without_reason,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+#![cfg_attr(
+    test,
     expect(
         clippy::cast_possible_truncation,
         reason = "test code: a cast or a dropped result in a test loses no product's value"

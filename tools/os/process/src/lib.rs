@@ -1,4 +1,8 @@
 #![expect(
+    clippy::allow_attributes,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::print_stderr,
     reason = "host tool: the rule covers the code an image reaches"
 )]
