@@ -154,13 +154,13 @@ pub fn wifi_interrupt<E, T, R, X, L>(
             events.acknowledge_status(status);
         }
     }
-    // `Auxiliary` pends the keeper too. Pended on `RxSuccess` alone (the
-    // vendor's choice), a unit's longest wait from its `RxSuccess` entry was
-    // 1 510 and 1 493 cycles against at most 905 with both, at 54 Mb/s on
-    // 32 x 1 664; with both, in two of three runs no unit was served after
-    // its `RxSuccess` entry: an `Auxiliary` entry had served it before.
-    // SOURCE: s31-a, the A, B, A, B, A series at 374e76aed
-    // (evidence/579/session1-374e76aed, `top-rate`).
+    // `Auxiliary` pends the keeper too, not `RxSuccess` alone (the vendor's
+    // choice): for an addressed, acknowledged frame its entry comes first,
+    // often with the unit complete in the ring, and the `RxSuccess` entry
+    // 11 878 to 12 390 cycles later at 54 Mb/s and 17 378 to 18 282 at
+    // 6 Mb/s (37 to 57 us at 320 cycles a us), the time of the response on
+    // air.
+    // SOURCE: HW_RX_AUXILIARY_BEFORE_RX_SUCCESS_20261202.
     if seen.contains(MacInterruptSeen::RxSuccess) || seen.contains(MacInterruptSeen::Auxiliary) {
         raise.keeper.from_handler(&here);
     }
