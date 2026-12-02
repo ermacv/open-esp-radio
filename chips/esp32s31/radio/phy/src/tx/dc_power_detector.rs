@@ -25,7 +25,6 @@ const SCAN_DIRECTION_COUNT: u8 = 2;
 const SCAN_POINT_LIMIT: u8 = 50;
 const PRECHECK_LIMIT: u8 = 2;
 const MEASUREMENT_CAPACITY: usize = 100;
-#[cfg(target_arch = "riscv32")]
 const DIRECT_OPERATION_LIMIT: u32 = 100_000;
 const DEFAULT_DCO: [u16; 4] = [0x100; 4];
 const TX_BB_GAIN: [u16; 3] = [0, 0x80, 0x100];
@@ -159,7 +158,6 @@ impl PhyTxDcPwdetSearchTransition {
     /// conversion runs on the timer handler; the search waits only for return.
     /// PBus writes and the search settle stay direct; the semantic transition
     /// remains available for host verification.
-    #[cfg(target_arch = "riscv32")]
     pub(crate) async fn execute_target_direct<D: crate::executor::wait::PhyShortDelay>(
         &mut self,
         clock: &(
@@ -831,7 +829,6 @@ impl PhyTxDcPwdetTransition {
     /// Each SAR conversion moves physical custody through the timer service.
     /// The semantic transition is retained for host verification; other direct
     /// hardware edges do not materialize per-edge action/completion values.
-    #[cfg(target_arch = "riscv32")]
     pub(crate) async fn execute_target_direct<D: crate::executor::wait::PhyShortDelay>(
         &mut self,
         clock: &(
@@ -1372,7 +1369,6 @@ pub enum PhyTxDcPwdetHardwareInvariant {
     UnsupportedPbusRead,
 }
 
-#[cfg(any(target_arch = "riscv32", test))]
 fn require_pbus_result(result: Option<u16>) -> Result<u16, PhyTxDcPwdetHardwareInvariant> {
     result.ok_or(PhyTxDcPwdetHardwareInvariant::UnsupportedPbusRead)
 }
@@ -1450,7 +1446,6 @@ impl PhyTxDcPwdetMmioBinding {
         Ok(Self { action })
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -1558,28 +1553,6 @@ impl PhyTxDcPwdetSearchPbusBinding {
         })
     }
 
-    #[cfg(test)]
-    pub const fn action(&self) -> crate::analog::pbus::PhyPbusHardwareAction {
-        self.hardware.action()
-    }
-
-    #[cfg(test)]
-    pub fn started(&mut self) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.started()
-    }
-
-    #[cfg(test)]
-    pub fn observe_completed(
-        &mut self,
-        completed: bool,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_completed(completed)
-    }
-
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1587,7 +1560,6 @@ impl PhyTxDcPwdetSearchPbusBinding {
         self.hardware.start_target(registers)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1699,28 +1671,6 @@ impl PhyTxDcPwdetPbusBinding {
         })
     }
 
-    #[cfg(test)]
-    pub const fn action(&self) -> crate::analog::pbus::PhyPbusHardwareAction {
-        self.hardware.action()
-    }
-
-    #[cfg(test)]
-    pub fn started(&mut self) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.started()
-    }
-
-    #[cfg(test)]
-    pub fn observe_completed(
-        &mut self,
-        completed: bool,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_completed(completed)
-    }
-
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1728,7 +1678,6 @@ impl PhyTxDcPwdetPbusBinding {
         self.hardware.start_target(registers)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,

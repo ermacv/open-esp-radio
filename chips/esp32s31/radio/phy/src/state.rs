@@ -5,8 +5,6 @@
 //! keeps those values in semantic fields instead.  Vendor offsets belong to
 //! vendor-comparison code, never to the live radio owner.
 
-#[cfg(test)]
-use crate::calibration::bluetooth::{PhyBluetoothTxDcTransition, PhyBluetoothTxPowerTransition};
 use crate::rx::gain_calibration::FINE_CODES;
 use crate::{
     analog::crystal_duty::XtalDutyCalibrationParameters,
@@ -732,16 +730,6 @@ impl PhyState {
         self.wifi.current_level
     }
 
-    #[cfg(test)]
-    pub(crate) const fn bluetooth_tx_dc_transition(&self) -> PhyBluetoothTxDcTransition {
-        PhyBluetoothTxDcTransition::new(
-            PhyTxDcParameters {
-                pbus_rx_path_value: self.config.pbus_rx_path,
-            },
-            self.config.bluetooth_tx_path,
-        )
-    }
-
     pub fn apply_bluetooth_tx_dc_outcome(&mut self, outcome: PhyTxDcOutcome) {
         let mut row = 0;
         while row != self.bluetooth.tx_dco.len() {
@@ -770,11 +758,6 @@ impl PhyState {
             dco: self.bluetooth.tx_dco[0],
             tone_selector: u16::from(self.config.tone_selector),
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn bluetooth_tx_power_transition(&self) -> PhyBluetoothTxPowerTransition {
-        PhyBluetoothTxPowerTransition::new(self.bluetooth_tx_power_parameters())
     }
 
     pub fn apply_bluetooth_tx_power_outcome(&mut self, outcome: PhyBluetoothTxPowerOutcome) {
@@ -834,7 +817,6 @@ impl PhyState {
         calculate_bluetooth_tx_gain(self.bluetooth_tx_gain_parameters())
     }
 
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) fn tracking_gain_generator(
         &self,
         channel: u16,
@@ -853,7 +835,6 @@ impl PhyState {
         }))
     }
 
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) const fn tracking_gain_seed(&self, gain_64: u16) -> Option<([u16; 4], u16)> {
         // These are the same quartet indices as the full concatenated view.
         // 0x20/0xa0 would read output32; neither recovered profile selects them.
@@ -1207,7 +1188,7 @@ impl PhyState {
     }
 
     /// Force the next diagnostic power child to regenerate its real gain bank.
-    #[cfg(all(oer_debug_control, target_arch = "riscv32"))]
+    #[cfg(oer_debug_control)]
     pub(crate) fn force_power_tracking_debug(&mut self) {
         use crate::tracking::power::{PhyTxPowerTrackingRequest, decide_tx_power_tracking};
         let gain = decide_tx_power_tracking(

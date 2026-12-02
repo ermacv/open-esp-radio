@@ -2928,10 +2928,11 @@ pub mod aes {
     pub type AesProgramClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20508000>, AesProgramWords>;
 
-    impl AesProgram {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> AesProgram<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: AesProgramClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, AesProgramWords>) -> Self {
             Self(block)
         }
     }
@@ -3175,10 +3176,11 @@ pub mod aes {
     pub type AesInterruptClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20508000>, AesInterruptWords>;
 
-    impl AesInterrupt {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> AesInterrupt<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: AesInterruptClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, AesInterruptWords>) -> Self {
             Self(block)
         }
     }
@@ -5599,10 +5601,11 @@ pub mod axi_dma {
     pub type AxiDmaChannel0Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20348000>, AxiDmaChannel0Words>;
 
-    impl AxiDmaChannel0 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> AxiDmaChannel0<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: AxiDmaChannel0Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, AxiDmaChannel0Words>) -> Self {
             Self(block)
         }
     }
@@ -7052,10 +7055,11 @@ pub mod ble_accelerator {
     pub type BleHwAcceleratorClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20109800>, BleHwAcceleratorWords>;
 
-    impl BleHwAccelerator {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BleHwAccelerator<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BleHwAcceleratorClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BleHwAcceleratorWords>) -> Self {
             Self(block)
         }
     }
@@ -12653,10 +12657,11 @@ pub mod btdm {
     pub type BtdmSchedulerTableClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010a000>, BtdmSchedulerTableWords>;
 
-    impl BtdmSchedulerTable {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BtdmSchedulerTable<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BtdmSchedulerTableClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BtdmSchedulerTableWords>) -> Self {
             Self(block)
         }
     }
@@ -23098,10 +23103,11 @@ pub mod bt_bb {
     pub type PhyBtagcRecoveredClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20102000>, PhyBtagcRecoveredWords>;
 
-    impl PhyBtagcRecovered {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyBtagcRecovered<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyBtagcRecoveredClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyBtagcRecoveredWords>) -> Self {
             Self(block)
         }
     }
@@ -23772,10 +23778,11 @@ pub mod bt_bb {
         PhyAdcDumpRecoveredBtBbWords,
     >;
 
-    impl PhyAdcDumpRecoveredBtBb {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyAdcDumpRecoveredBtBb<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyAdcDumpRecoveredBtBbClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyAdcDumpRecoveredBtBbWords>) -> Self {
             Self(block)
         }
     }
@@ -23850,10 +23857,11 @@ pub mod bt_bb {
     pub type BtV32CteClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20102000>, BtV32CteWords>;
 
-    impl BtV32Cte {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BtV32Cte<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BtV32CteClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BtV32CteWords>) -> Self {
             Self(block)
         }
     }
@@ -24102,10 +24110,11 @@ pub mod bt_bb {
     pub type BtV32BasebandClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20102000>, BtV32BasebandWords>;
 
-    impl BtV32Baseband {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BtV32Baseband<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BtV32BasebandClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BtV32BasebandWords>) -> Self {
             Self(block)
         }
     }
@@ -24603,10 +24612,11 @@ pub mod bt_bb {
     pub type BtV32BasebandRxInfoClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20102000>, BtV32BasebandRxInfoWords>;
 
-    impl BtV32BasebandRxInfo {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BtV32BasebandRxInfo<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BtV32BasebandRxInfoClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BtV32BasebandRxInfoWords>) -> Self {
             Self(block)
         }
     }
@@ -24649,10 +24659,11 @@ pub mod bt_bb {
     pub type SharedBasebandTxTimingClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20102000>, SharedBasebandTxTimingWords>;
 
-    impl SharedBasebandTxTiming {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> SharedBasebandTxTiming<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: SharedBasebandTxTimingClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, SharedBasebandTxTimingWords>) -> Self {
             Self(block)
         }
     }
@@ -24711,10 +24722,11 @@ pub mod bt_bb {
     pub type ZbbbRadioControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20102000>, ZbbbRadioControlWords>;
 
-    impl ZbbbRadioControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> ZbbbRadioControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: ZbbbRadioControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, ZbbbRadioControlWords>) -> Self {
             Self(block)
         }
     }
@@ -38019,10 +38031,11 @@ pub mod bt_mac {
         BleControllerAddressSlotsWords,
     >;
 
-    impl BleControllerAddressSlots {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BleControllerAddressSlots<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BleControllerAddressSlotsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BleControllerAddressSlotsWords>) -> Self {
             Self(block)
         }
     }
@@ -38093,10 +38106,11 @@ pub mod bt_mac {
     pub type BleHwCteRingControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BleHwCteRingControlWords>;
 
-    impl BleHwCteRingControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BleHwCteRingControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BleHwCteRingControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BleHwCteRingControlWords>) -> Self {
             Self(block)
         }
     }
@@ -38189,10 +38203,11 @@ pub mod bt_mac {
     pub type BleHwResolvingListClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BleHwResolvingListWords>;
 
-    impl BleHwResolvingList {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BleHwResolvingList<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BleHwResolvingListClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BleHwResolvingListWords>) -> Self {
             Self(block)
         }
     }
@@ -38250,10 +38265,11 @@ pub mod bt_mac {
     pub type BleHwRuntimeControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BleHwRuntimeControlWords>;
 
-    impl BleHwRuntimeControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BleHwRuntimeControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BleHwRuntimeControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BleHwRuntimeControlWords>) -> Self {
             Self(block)
         }
     }
@@ -38366,10 +38382,11 @@ pub mod bt_mac {
     pub type BleIsoSchedulerNotifyClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BleIsoSchedulerNotifyWords>;
 
-    impl BleIsoSchedulerNotify {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BleIsoSchedulerNotify<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BleIsoSchedulerNotifyClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BleIsoSchedulerNotifyWords>) -> Self {
             Self(block)
         }
     }
@@ -38418,10 +38435,11 @@ pub mod bt_mac {
         BleHwPositionalWord1ff0Words,
     >;
 
-    impl BleHwPositionalWord1ff0 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BleHwPositionalWord1ff0<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BleHwPositionalWord1ff0Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BleHwPositionalWord1ff0Words>) -> Self {
             Self(block)
         }
     }
@@ -38468,10 +38486,11 @@ pub mod bt_mac {
     pub type BleScanBackoffClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BleScanBackoffWords>;
 
-    impl BleScanBackoff {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BleScanBackoff<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BleScanBackoffClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BleScanBackoffWords>) -> Self {
             Self(block)
         }
     }
@@ -38548,10 +38567,11 @@ pub mod bt_mac {
     pub type BleSyncPublicationClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BleSyncPublicationWords>;
 
-    impl BleSyncPublication {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BleSyncPublication<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BleSyncPublicationClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BleSyncPublicationWords>) -> Self {
             Self(block)
         }
     }
@@ -38622,10 +38642,11 @@ pub mod bt_mac {
         BluetoothControllerCoreWords,
     >;
 
-    impl BluetoothControllerCore {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BluetoothControllerCore<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BluetoothControllerCoreClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BluetoothControllerCoreWords>) -> Self {
             Self(block)
         }
     }
@@ -39529,10 +39550,11 @@ pub mod bt_mac {
         BluetoothResetIdleStatus0Words,
     >;
 
-    impl BluetoothResetIdleStatus0 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BluetoothResetIdleStatus0<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BluetoothResetIdleStatus0Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BluetoothResetIdleStatus0Words>) -> Self {
             Self(block)
         }
     }
@@ -39585,10 +39607,11 @@ pub mod bt_mac {
     pub type BtmacBlePhyInitClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BtmacBlePhyInitWords>;
 
-    impl BtmacBlePhyInit {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BtmacBlePhyInit<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BtmacBlePhyInitClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BtmacBlePhyInitWords>) -> Self {
             Self(block)
         }
     }
@@ -40134,10 +40157,11 @@ pub mod bt_mac {
     pub type BluetoothInterruptBankClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20101000>, BluetoothInterruptBankWords>;
 
-    impl BluetoothInterruptBank {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BluetoothInterruptBank<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BluetoothInterruptBankClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BluetoothInterruptBankWords>) -> Self {
             Self(block)
         }
     }
@@ -40925,10 +40949,13 @@ pub mod bt_mac {
         BluetoothSchedulerInterruptRuntimeWords,
     >;
 
-    impl BluetoothSchedulerInterruptRuntime {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BluetoothSchedulerInterruptRuntime<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BluetoothSchedulerInterruptRuntimeClaim) -> Self {
+        pub fn new(
+            block: oer_portable_mmio::Block<P, BluetoothSchedulerInterruptRuntimeWords>,
+        ) -> Self {
             Self(block)
         }
     }
@@ -41229,10 +41256,11 @@ pub mod bus_monitor {
     pub type DebugModeStatusClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2d002000>, DebugModeStatusWords>;
 
-    impl DebugModeStatus {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> DebugModeStatus<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: DebugModeStatusClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, DebugModeStatusWords>) -> Self {
             Self(block.into_reader())
         }
     }
@@ -56690,10 +56718,11 @@ pub mod cache {
     pub type CacheAccessCountersClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2c000000>, CacheAccessCountersWords>;
 
-    impl CacheAccessCounters {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> CacheAccessCounters<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: CacheAccessCountersClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, CacheAccessCountersWords>) -> Self {
             Self(block)
         }
     }
@@ -56974,10 +57003,11 @@ pub mod cache {
     pub type CacheGeometryClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2c000000>, CacheGeometryWords>;
 
-    impl CacheGeometry {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> CacheGeometry<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: CacheGeometryClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, CacheGeometryWords>) -> Self {
             Self(block)
         }
     }
@@ -58005,10 +58035,11 @@ pub mod clic {
     pub type ClicPendingClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x10800000>, ClicPendingWords>;
 
-    impl<const H: u8> ClicPending<H> {
-        /// The owner of the part's device registers.
+    impl<const H: u8, P: oer_portable_mmio::Placement> ClicPending<H, P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: ClicPendingClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, ClicPendingWords>) -> Self {
             Self(block)
         }
     }
@@ -58104,10 +58135,11 @@ pub mod clic {
     pub type ClicEnablesClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x10800000>, ClicEnablesWords>;
 
-    impl<const H: u8> ClicEnables<H> {
-        /// The owner of the part's device registers.
+    impl<const H: u8, P: oer_portable_mmio::Placement> ClicEnables<H, P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: ClicEnablesClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, ClicEnablesWords>) -> Self {
             Self(block)
         }
     }
@@ -58434,10 +58466,11 @@ pub mod cnnt_sys {
         UsbSerialJtagPhyClockResetWords,
     >;
 
-    impl UsbSerialJtagPhyClockReset {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> UsbSerialJtagPhyClockReset<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: UsbSerialJtagPhyClockResetClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, UsbSerialJtagPhyClockResetWords>) -> Self {
             Self(block)
         }
     }
@@ -59706,10 +59739,11 @@ pub mod coex {
     pub type CoexPolicyTimersClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f400>, CoexPolicyTimersWords>;
 
-    impl CoexPolicyTimers {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> CoexPolicyTimers<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: CoexPolicyTimersClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, CoexPolicyTimersWords>) -> Self {
             Self(block)
         }
     }
@@ -60048,10 +60082,11 @@ pub mod coex {
     pub type PhyGrantProtectTimerClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f400>, PhyGrantProtectTimerWords>;
 
-    impl PhyGrantProtectTimer {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyGrantProtectTimer<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyGrantProtectTimerClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyGrantProtectTimerWords>) -> Self {
             Self(block)
         }
     }
@@ -60148,10 +60183,11 @@ pub mod coex {
     pub type CoexExternalClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f400>, CoexExternalWords>;
 
-    impl CoexExternal {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> CoexExternal<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: CoexExternalClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, CoexExternalWords>) -> Self {
             Self(block)
         }
     }
@@ -70835,10 +70871,11 @@ pub mod efuse {
     pub type EfuseClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20715000>, EfuseWords>;
 
-    impl Efuse {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> Efuse<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: EfuseClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, EfuseWords>) -> Self {
             Self(block)
         }
     }
@@ -78651,10 +78688,11 @@ pub mod fe {
     pub type PhyAgcOracleFeClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyAgcOracleFeWords>;
 
-    impl PhyAgcOracleFe {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyAgcOracleFe<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyAgcOracleFeClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyAgcOracleFeWords>) -> Self {
             Self(block)
         }
     }
@@ -78736,10 +78774,11 @@ pub mod fe {
         PhyBasebandConfigOracleFeWords,
     >;
 
-    impl PhyBasebandConfigOracleFe {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyBasebandConfigOracleFe<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyBasebandConfigOracleFeClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyBasebandConfigOracleFeWords>) -> Self {
             Self(block)
         }
     }
@@ -79232,10 +79271,11 @@ pub mod fe {
     pub type PhyClockOracleFeClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyClockOracleFeWords>;
 
-    impl PhyClockOracleFe {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyClockOracleFe<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyClockOracleFeClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyClockOracleFeWords>) -> Self {
             Self(block)
         }
     }
@@ -79333,10 +79373,11 @@ pub mod fe {
     pub type PhyFectrlRecoveredClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyFectrlRecoveredWords>;
 
-    impl PhyFectrlRecovered {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyFectrlRecovered<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyFectrlRecoveredClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyFectrlRecoveredWords>) -> Self {
             Self(block)
         }
     }
@@ -79453,10 +79494,11 @@ pub mod fe {
     pub type PhyAdcDumpRecoveredFeClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyAdcDumpRecoveredFeWords>;
 
-    impl PhyAdcDumpRecoveredFe {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyAdcDumpRecoveredFe<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyAdcDumpRecoveredFeClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyAdcDumpRecoveredFeWords>) -> Self {
             Self(block)
         }
     }
@@ -79525,10 +79567,11 @@ pub mod fe {
     pub type PhyFedataRecoveredClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyFedataRecoveredWords>;
 
-    impl PhyFedataRecovered {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyFedataRecovered<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyFedataRecoveredClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyFedataRecoveredWords>) -> Self {
             Self(block)
         }
     }
@@ -79613,10 +79656,11 @@ pub mod fe {
     pub type PhyFedataWifiRecoveredClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyFedataWifiRecoveredWords>;
 
-    impl PhyFedataWifiRecovered {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyFedataWifiRecovered<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyFedataWifiRecoveredClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyFedataWifiRecoveredWords>) -> Self {
             Self(block)
         }
     }
@@ -79723,10 +79767,11 @@ pub mod fe {
         PhyFrequencyChannelOracleFeWords,
     >;
 
-    impl PhyFrequencyChannelOracleFe {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyFrequencyChannelOracleFe<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyFrequencyChannelOracleFeClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyFrequencyChannelOracleFeWords>) -> Self {
             Self(block)
         }
     }
@@ -79947,10 +79992,11 @@ pub mod fe {
     pub type PhyIqEstimatorOracleClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyIqEstimatorOracleWords>;
 
-    impl PhyIqEstimatorOracle {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyIqEstimatorOracle<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyIqEstimatorOracleClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyIqEstimatorOracleWords>) -> Self {
             Self(block)
         }
     }
@@ -80104,10 +80150,11 @@ pub mod fe {
     pub type PhyMemoryClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyMemoryWords>;
 
-    impl PhyMemory {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyMemory<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyMemoryClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyMemoryWords>) -> Self {
             Self(block)
         }
     }
@@ -80235,10 +80282,11 @@ pub mod fe {
     pub type PhyPbusClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyPbusWords>;
 
-    impl PhyPbus {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyPbus<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyPbusClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyPbusWords>) -> Self {
             Self(block)
         }
     }
@@ -80387,10 +80435,11 @@ pub mod fe {
     pub type PhyRxDcoOracleClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyRxDcoOracleWords>;
 
-    impl PhyRxDcoOracle {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyRxDcoOracle<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyRxDcoOracleClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyRxDcoOracleWords>) -> Self {
             Self(block)
         }
     }
@@ -80459,10 +80508,11 @@ pub mod fe {
     pub type PhyFecoexRecoveredClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20100000>, PhyFecoexRecoveredWords>;
 
-    impl PhyFecoexRecovered {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyFecoexRecovered<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyFecoexRecoveredClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyFecoexRecoveredWords>) -> Self {
             Self(block)
         }
     }
@@ -83299,10 +83349,11 @@ pub mod hp_alive_sys {
     pub type HpAliveSysPllClockClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20589000>, HpAliveSysPllClockWords>;
 
-    impl HpAliveSysPllClock {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> HpAliveSysPllClock<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: HpAliveSysPllClockClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, HpAliveSysPllClockWords>) -> Self {
             Self(block)
         }
     }
@@ -83571,10 +83622,11 @@ pub mod hp_apm {
     pub type HpApmFilterClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20504400>, HpApmFilterWords>;
 
-    impl HpApmFilter {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> HpApmFilter<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: HpApmFilterClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, HpApmFilterWords>) -> Self {
             Self(block)
         }
     }
@@ -83817,10 +83869,11 @@ pub mod hp_mem_apm {
     pub type HpMemApmFilterClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20504800>, HpMemApmFilterWords>;
 
-    impl HpMemApmFilter {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> HpMemApmFilter<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: HpMemApmFilterClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, HpMemApmFilterWords>) -> Self {
             Self(block)
         }
     }
@@ -92164,10 +92217,11 @@ pub mod hp_system {
     pub type HpSysCoreStallStatusClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20586000>, HpSysCoreStallStatusWords>;
 
-    impl HpSysCoreStallStatus {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> HpSysCoreStallStatus<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: HpSysCoreStallStatusClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, HpSysCoreStallStatusWords>) -> Self {
             Self(block)
         }
     }
@@ -92218,10 +92272,11 @@ pub mod hp_system {
     pub type FromCpu0Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20586000>, FromCpu0Words>;
 
-    impl FromCpu0 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> FromCpu0<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: FromCpu0Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, FromCpu0Words>) -> Self {
             Self(block)
         }
     }
@@ -92283,10 +92338,11 @@ pub mod hp_system {
     pub type FromCpu1Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20586000>, FromCpu1Words>;
 
-    impl FromCpu1 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> FromCpu1<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: FromCpu1Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, FromCpu1Words>) -> Self {
             Self(block)
         }
     }
@@ -92348,10 +92404,11 @@ pub mod hp_system {
     pub type FromCpu2Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20586000>, FromCpu2Words>;
 
-    impl FromCpu2 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> FromCpu2<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: FromCpu2Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, FromCpu2Words>) -> Self {
             Self(block)
         }
     }
@@ -92413,10 +92470,11 @@ pub mod hp_system {
     pub type FromCpu3Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20586000>, FromCpu3Words>;
 
-    impl FromCpu3 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> FromCpu3<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: FromCpu3Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, FromCpu3Words>) -> Self {
             Self(block)
         }
     }
@@ -110027,10 +110085,11 @@ pub mod hp_sys_clkrst {
     pub type HpSysClkrstSystimerClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstSystimerWords>;
 
-    impl HpSysClkrstSystimer {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> HpSysClkrstSystimer<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: HpSysClkrstSystimerClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, HpSysClkrstSystimerWords>) -> Self {
             Self(block)
         }
     }
@@ -110116,10 +110175,11 @@ pub mod hp_sys_clkrst {
     pub type UsbSerialJtagBusClockClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, UsbSerialJtagBusClockWords>;
 
-    impl UsbSerialJtagBusClock {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> UsbSerialJtagBusClock<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: UsbSerialJtagBusClockClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, UsbSerialJtagBusClockWords>) -> Self {
             Self(block)
         }
     }
@@ -110181,10 +110241,11 @@ pub mod hp_sys_clkrst {
     pub type HpSysClkrstCoreClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstCoreWords>;
 
-    impl HpSysClkrstCore {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> HpSysClkrstCore<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: HpSysClkrstCoreClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, HpSysClkrstCoreWords>) -> Self {
             Self(block)
         }
     }
@@ -110240,10 +110301,11 @@ pub mod hp_sys_clkrst {
     pub type HpSysClkrstUart0Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstUart0Words>;
 
-    impl HpSysClkrstUart0 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> HpSysClkrstUart0<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: HpSysClkrstUart0Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, HpSysClkrstUart0Words>) -> Self {
             Self(block)
         }
     }
@@ -110347,10 +110409,11 @@ pub mod hp_sys_clkrst {
     pub type HpSysClkrstTimg0Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstTimg0Words>;
 
-    impl HpSysClkrstTimg0 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> HpSysClkrstTimg0<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: HpSysClkrstTimg0Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, HpSysClkrstTimg0Words>) -> Self {
             Self(block)
         }
     }
@@ -110452,10 +110515,11 @@ pub mod hp_sys_clkrst {
     pub type HpSysClkrstTimg1Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstTimg1Words>;
 
-    impl HpSysClkrstTimg1 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> HpSysClkrstTimg1<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: HpSysClkrstTimg1Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, HpSysClkrstTimg1Words>) -> Self {
             Self(block)
         }
     }
@@ -110557,10 +110621,11 @@ pub mod hp_sys_clkrst {
     pub type HpSysClkrstRadioClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstRadioWords>;
 
-    impl HpSysClkrstRadio {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> HpSysClkrstRadio<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: HpSysClkrstRadioClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, HpSysClkrstRadioWords>) -> Self {
             Self(block)
         }
     }
@@ -110699,10 +110764,11 @@ pub mod hp_sys_clkrst {
     pub type HpSysClkrstPll160Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstPll160Words>;
 
-    impl HpSysClkrstPll160 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> HpSysClkrstPll160<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: HpSysClkrstPll160Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, HpSysClkrstPll160Words>) -> Self {
             Self(block)
         }
     }
@@ -110758,10 +110824,11 @@ pub mod hp_sys_clkrst {
     pub type HpSysClkrstBootClockClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, HpSysClkrstBootClockWords>;
 
-    impl HpSysClkrstBootClock {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> HpSysClkrstBootClock<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: HpSysClkrstBootClockClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, HpSysClkrstBootClockWords>) -> Self {
             Self(block)
         }
     }
@@ -111097,10 +111164,11 @@ pub mod hp_sys_clkrst {
     pub type CryptoClockClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, CryptoClockWords>;
 
-    impl CryptoClock {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> CryptoClock<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: CryptoClockClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, CryptoClockWords>) -> Self {
             Self(block)
         }
     }
@@ -111174,10 +111242,11 @@ pub mod hp_sys_clkrst {
     pub type AxiDmaClockClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20587000>, AxiDmaClockWords>;
 
-    impl AxiDmaClock {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> AxiDmaClock<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: AxiDmaClockClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, AxiDmaClockWords>) -> Self {
             Self(block)
         }
     }
@@ -113209,10 +113278,11 @@ pub mod i2c_ana_mst {
     pub type I2cAnaMstClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f800>, I2cAnaMstWords>;
 
-    impl I2cAnaMst {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> I2cAnaMst<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: I2cAnaMstClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, I2cAnaMstWords>) -> Self {
             Self(block)
         }
     }
@@ -113574,10 +113644,11 @@ pub mod i2c_ana_mst_mem {
     pub type PhyI2cCommandRamClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010fc00>, PhyI2cCommandRamWords>;
 
-    impl PhyI2cCommandRam {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyI2cCommandRam<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyI2cCommandRamClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyI2cCommandRamWords>) -> Self {
             Self(block)
         }
     }
@@ -119627,10 +119698,11 @@ pub mod ieee802154 {
         SharedBasebandResetIdleStatusWords,
     >;
 
-    impl SharedBasebandResetIdleStatus {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> SharedBasebandResetIdleStatus<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: SharedBasebandResetIdleStatusClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, SharedBasebandResetIdleStatusWords>) -> Self {
             Self(block)
         }
     }
@@ -121486,10 +121558,11 @@ pub mod interrupt_core {
     pub type InterruptCore0StatusClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20585000>, InterruptCore0StatusWords>;
 
-    impl InterruptCore0Status {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> InterruptCore0Status<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: InterruptCore0StatusClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, InterruptCore0StatusWords>) -> Self {
             Self(block)
         }
     }
@@ -121570,10 +121643,11 @@ pub mod interrupt_core {
     pub type InterruptCore1StatusClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20585800>, InterruptCore1StatusWords>;
 
-    impl InterruptCore1Status {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> InterruptCore1Status<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: InterruptCore1StatusClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, InterruptCore1StatusWords>) -> Self {
             Self(block)
         }
     }
@@ -121676,10 +121750,11 @@ pub mod interrupt_core {
     pub type InterruptCore1Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20585800>, InterruptCore1Words>;
 
-    impl InterruptCore1 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> InterruptCore1<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: InterruptCore1Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, InterruptCore1Words>) -> Self {
             Self(block)
         }
     }
@@ -124240,10 +124315,11 @@ pub mod iomux_mspi_pin {
     pub type IomuxMspiPsramPinsClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20584000>, IomuxMspiPsramPinsWords>;
 
-    impl IomuxMspiPsramPins {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> IomuxMspiPsramPins<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: IomuxMspiPsramPinsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, IomuxMspiPsramPinsWords>) -> Self {
             Self(block)
         }
     }
@@ -125414,10 +125490,11 @@ pub mod lp_ana {
     pub type LpAnaBrownoutClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20702000>, LpAnaBrownoutWords>;
 
-    impl LpAnaBrownout {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpAnaBrownout<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpAnaBrownoutClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpAnaBrownoutWords>) -> Self {
             Self(block)
         }
     }
@@ -127960,10 +128037,11 @@ pub mod lp_aonclkrst {
     pub type LpAonClkrstCoreResetClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20701000>, LpAonClkrstCoreResetWords>;
 
-    impl LpAonClkrstCoreReset {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpAonClkrstCoreReset<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpAonClkrstCoreResetClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpAonClkrstCoreResetWords>) -> Self {
             Self(block)
         }
     }
@@ -128036,10 +128114,11 @@ pub mod lp_aonclkrst {
     pub type LpAonResetCauseClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20701000>, LpAonResetCauseWords>;
 
-    impl LpAonResetCause {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpAonResetCause<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpAonResetCauseClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpAonResetCauseWords>) -> Self {
             Self(block)
         }
     }
@@ -128124,10 +128203,11 @@ pub mod lp_aonclkrst {
     pub type LpAonRadioClockClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20701000>, LpAonRadioClockWords>;
 
-    impl LpAonRadioClock {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpAonRadioClock<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpAonRadioClockClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpAonRadioClockWords>) -> Self {
             Self(block)
         }
     }
@@ -128198,10 +128278,11 @@ pub mod lp_aonclkrst {
     pub type LpAonClkrstClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20701000>, LpAonClkrstWords>;
 
-    impl LpAonClkrst {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpAonClkrst<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpAonClkrstClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpAonClkrstWords>) -> Self {
             Self(block)
         }
     }
@@ -128273,10 +128354,11 @@ pub mod lp_aonclkrst {
     pub type LpAonClkrstCpllClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20701000>, LpAonClkrstCpllWords>;
 
-    impl LpAonClkrstCpll {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpAonClkrstCpll<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpAonClkrstCpllClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpAonClkrstCpllWords>) -> Self {
             Self(block)
         }
     }
@@ -128467,10 +128549,11 @@ pub mod lp_apm {
     pub type LpApmFilterClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20706c00>, LpApmFilterWords>;
 
-    impl LpApmFilter {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpApmFilter<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpApmFilterClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpApmFilterWords>) -> Self {
             Self(block)
         }
     }
@@ -130388,10 +130471,11 @@ pub mod lp_peri_clkrst {
     pub type LpPericlkrstRngInitClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20710000>, LpPericlkrstRngInitWords>;
 
-    impl LpPericlkrstRngInit {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpPericlkrstRngInit<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpPericlkrstRngInitClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpPericlkrstRngInitWords>) -> Self {
             Self(block)
         }
     }
@@ -130463,10 +130547,11 @@ pub mod lp_peri_clkrst {
     pub type LpPericlkrstClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20710000>, LpPericlkrstWords>;
 
-    impl LpPericlkrst {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpPericlkrst<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpPericlkrstClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpPericlkrstWords>) -> Self {
             Self(block)
         }
     }
@@ -130785,10 +130870,11 @@ pub mod lp_system_reg {
     pub type LpSysCoreControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20700000>, LpSysCoreControlWords>;
 
-    impl LpSysCoreControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpSysCoreControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpSysCoreControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpSysCoreControlWords>) -> Self {
             Self(block)
         }
     }
@@ -130873,10 +130959,11 @@ pub mod lp_system_reg {
     pub type LpWakeStubClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20700000>, LpWakeStubWords>;
 
-    impl LpWakeStub {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpWakeStub<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpWakeStubClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpWakeStubWords>) -> Self {
             Self(block)
         }
     }
@@ -131415,10 +131502,13 @@ pub mod modem_datadump {
         PhyAdcDumpRecoveredModemDatadumpWords,
     >;
 
-    impl PhyAdcDumpRecoveredModemDatadump {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyAdcDumpRecoveredModemDatadump<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyAdcDumpRecoveredModemDatadumpClaim) -> Self {
+        pub fn new(
+            block: oer_portable_mmio::Block<P, PhyAdcDumpRecoveredModemDatadumpWords>,
+        ) -> Self {
             Self(block)
         }
     }
@@ -132288,10 +132378,11 @@ pub mod modem_etm {
         BleHwPositionalWord891cWords,
     >;
 
-    impl BleHwPositionalWord891c {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BleHwPositionalWord891c<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BleHwPositionalWord891cClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BleHwPositionalWord891cWords>) -> Self {
             Self(block)
         }
     }
@@ -135500,10 +135591,11 @@ pub mod modem_lpcon {
     pub type ModemWakeStatusClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f000>, ModemWakeStatusWords>;
 
-    impl ModemWakeStatus {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> ModemWakeStatus<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: ModemWakeStatusClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, ModemWakeStatusWords>) -> Self {
             Self(block)
         }
     }
@@ -135554,10 +135646,11 @@ pub mod modem_lpcon {
     pub type BluetoothLpTimerClockClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f000>, BluetoothLpTimerClockWords>;
 
-    impl BluetoothLpTimerClock {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BluetoothLpTimerClock<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BluetoothLpTimerClockClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BluetoothLpTimerClockWords>) -> Self {
             Self(block)
         }
     }
@@ -135628,10 +135721,11 @@ pub mod modem_lpcon {
     pub type CoexLpClockClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f000>, CoexLpClockWords>;
 
-    impl CoexLpClock {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> CoexLpClock<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: CoexLpClockClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, CoexLpClockWords>) -> Self {
             Self(block)
         }
     }
@@ -135702,10 +135796,11 @@ pub mod modem_lpcon {
     pub type ModemLpconPowerClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f000>, ModemLpconPowerWords>;
 
-    impl ModemLpconPower {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> ModemLpconPower<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: ModemLpconPowerClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, ModemLpconPowerWords>) -> Self {
             Self(block)
         }
     }
@@ -135809,10 +135904,11 @@ pub mod modem_lpcon {
     pub type ModemLpconPhyTickClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f000>, ModemLpconPhyTickWords>;
 
-    impl ModemLpconPhyTick {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> ModemLpconPhyTick<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: ModemLpconPhyTickClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, ModemLpconPhyTickWords>) -> Self {
             Self(block)
         }
     }
@@ -135881,10 +135977,11 @@ pub mod modem_lpcon {
     pub type ModemLpconChipClocksClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010f000>, ModemLpconChipClocksWords>;
 
-    impl ModemLpconChipClocks {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> ModemLpconChipClocks<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: ModemLpconChipClocksClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, ModemLpconChipClocksWords>) -> Self {
             Self(block)
         }
     }
@@ -143111,10 +143208,11 @@ pub mod modem_pwr {
     pub type WifiMacAuxTsfControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacAuxTsfControlWords>;
 
-    impl WifiMacAuxTsfControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacAuxTsfControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacAuxTsfControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacAuxTsfControlWords>) -> Self {
             Self(block)
         }
     }
@@ -143247,10 +143345,11 @@ pub mod modem_pwr {
     pub type WifiMacCoexRuntimeClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacCoexRuntimeWords>;
 
-    impl WifiMacCoexRuntime {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacCoexRuntime<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacCoexRuntimeClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacCoexRuntimeWords>) -> Self {
             Self(block)
         }
     }
@@ -143365,10 +143464,11 @@ pub mod modem_pwr {
     pub type WifiMacRegdmaControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacRegdmaControlWords>;
 
-    impl WifiMacRegdmaControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacRegdmaControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacRegdmaControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacRegdmaControlWords>) -> Self {
             Self(block)
         }
     }
@@ -143424,10 +143524,11 @@ pub mod modem_pwr {
     pub type WifiMacRtcTimerUpdateClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacRtcTimerUpdateWords>;
 
-    impl WifiMacRtcTimerUpdate {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacRtcTimerUpdate<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacRtcTimerUpdateClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacRtcTimerUpdateWords>) -> Self {
             Self(block)
         }
     }
@@ -143617,10 +143718,11 @@ pub mod modem_pwr {
     pub type WifiMacStaTbttTargetClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacStaTbttTargetWords>;
 
-    impl WifiMacStaTbttTarget {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacStaTbttTarget<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacStaTbttTargetClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacStaTbttTargetWords>) -> Self {
             Self(block)
         }
     }
@@ -143676,10 +143778,11 @@ pub mod modem_pwr {
     pub type WifiMacTsfLoadClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacTsfLoadWords>;
 
-    impl WifiMacTsfLoad {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacTsfLoad<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacTsfLoadClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTsfLoadWords>) -> Self {
             Self(block)
         }
     }
@@ -143781,10 +143884,11 @@ pub mod modem_pwr {
     pub type WifiMacTsfStatusClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacTsfStatusWords>;
 
-    impl WifiMacTsfStatus {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacTsfStatus<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacTsfStatusClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTsfStatusWords>) -> Self {
             Self(block)
         }
     }
@@ -143845,10 +143949,11 @@ pub mod modem_pwr {
     pub type WifiMacTsfTimerClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacTsfTimerWords>;
 
-    impl WifiMacTsfTimer {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacTsfTimer<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacTsfTimerClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTsfTimerWords>) -> Self {
             Self(block)
         }
     }
@@ -143927,10 +144032,11 @@ pub mod modem_pwr {
     pub type WifiMacPowerInterruptClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacPowerInterruptWords>;
 
-    impl WifiMacPowerInterrupt {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacPowerInterrupt<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacPowerInterruptClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacPowerInterruptWords>) -> Self {
             Self(block)
         }
     }
@@ -144263,10 +144369,11 @@ pub mod modem_pwr {
     pub type WifiMacLocalTimeClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, WifiMacLocalTimeWords>;
 
-    impl WifiMacLocalTime {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacLocalTime<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacLocalTimeClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacLocalTimeWords>) -> Self {
             Self(block.into_reader())
         }
     }
@@ -144315,10 +144422,11 @@ pub mod modem_pwr {
     pub type BtdmRuntimeControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, BtdmRuntimeControlWords>;
 
-    impl BtdmRuntimeControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BtdmRuntimeControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BtdmRuntimeControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BtdmRuntimeControlWords>) -> Self {
             Self(block)
         }
     }
@@ -144850,10 +144958,11 @@ pub mod modem_pwr {
     pub type BtdmLpTimerStatusClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x2010d000>, BtdmLpTimerStatusWords>;
 
-    impl BtdmLpTimerStatus {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> BtdmLpTimerStatus<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: BtdmLpTimerStatusClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, BtdmLpTimerStatusWords>) -> Self {
             Self(block.into_reader())
         }
     }
@@ -148444,10 +148553,11 @@ pub mod modem_syscon {
     pub type ModemSysconClockResetClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20109c00>, ModemSysconClockResetWords>;
 
-    impl ModemSysconClockReset {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> ModemSysconClockReset<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: ModemSysconClockResetClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, ModemSysconClockResetWords>) -> Self {
             Self(block)
         }
     }
@@ -148686,10 +148796,11 @@ pub mod modem_syscon {
     pub type ModemSysconRadioClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20109c00>, ModemSysconRadioWords>;
 
-    impl ModemSysconRadio {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> ModemSysconRadio<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: ModemSysconRadioClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, ModemSysconRadioWords>) -> Self {
             Self(block)
         }
     }
@@ -164683,10 +164794,11 @@ pub mod pmu {
     pub type PmuCpuStallClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuCpuStallWords>;
 
-    impl PmuCpuStall {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PmuCpuStall<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PmuCpuStallClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PmuCpuStallWords>) -> Self {
             Self(block)
         }
     }
@@ -164748,10 +164860,11 @@ pub mod pmu {
     pub type PmuSleepStateClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuSleepStateWords>;
 
-    impl PmuSleepState {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PmuSleepState<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PmuSleepStateClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PmuSleepStateWords>) -> Self {
             Self(block)
         }
     }
@@ -165245,10 +165358,11 @@ pub mod pmu {
     pub type PmuSleepControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuSleepControlWords>;
 
-    impl PmuSleepControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PmuSleepControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PmuSleepControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PmuSleepControlWords>) -> Self {
             Self(block)
         }
     }
@@ -165535,10 +165649,11 @@ pub mod pmu {
     pub type PmuWakeStatusClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuWakeStatusWords>;
 
-    impl PmuWakeStatus {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PmuWakeStatus<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PmuWakeStatusClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PmuWakeStatusWords>) -> Self {
             Self(block)
         }
     }
@@ -165617,10 +165732,11 @@ pub mod pmu {
     pub type PmuRadioClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuRadioWords>;
 
-    impl PmuRadio {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PmuRadio<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PmuRadioClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PmuRadioWords>) -> Self {
             Self(block)
         }
     }
@@ -165868,10 +165984,11 @@ pub mod pmu {
     pub type PmuActiveCkPowerClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuActiveCkPowerWords>;
 
-    impl PmuActiveCkPower {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PmuActiveCkPower<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PmuActiveCkPowerClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PmuActiveCkPowerWords>) -> Self {
             Self(block)
         }
     }
@@ -165943,10 +166060,11 @@ pub mod pmu {
     pub type PmuBootClockClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20704000>, PmuBootClockWords>;
 
-    impl PmuBootClock {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PmuBootClock<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PmuBootClockClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PmuBootClockWords>) -> Self {
             Self(block)
         }
     }
@@ -167590,10 +167708,11 @@ pub mod rtc_timer {
     pub type RtcTimerWakeClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20800000>, RtcTimerWakeWords>;
 
-    impl RtcTimerWake {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> RtcTimerWake<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: RtcTimerWakeClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, RtcTimerWakeWords>) -> Self {
             Self(block)
         }
     }
@@ -169008,10 +169127,11 @@ pub mod rtc_wdt {
     pub type LpWdtClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20801000>, LpWdtWords>;
 
-    impl LpWdt {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpWdt<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpWdtClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpWdtWords>) -> Self {
             Self(block)
         }
     }
@@ -169100,10 +169220,11 @@ pub mod rtc_wdt {
     pub type LpWdtSwdClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20801000>, LpWdtSwdWords>;
 
-    impl LpWdtSwd {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpWdtSwd<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpWdtSwdClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpWdtSwdWords>) -> Self {
             Self(block)
         }
     }
@@ -208935,10 +209056,11 @@ pub mod spi1_mem_c {
     pub type Spi1FlashClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20501000>, Spi1FlashWords>;
 
-    impl Spi1Flash {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> Spi1Flash<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: Spi1FlashClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, Spi1FlashWords>) -> Self {
             Self(block)
         }
     }
@@ -213347,10 +213469,11 @@ pub mod spi1_mem_s {
     pub type Memspi3PsramClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20503000>, Memspi3PsramWords>;
 
-    impl Memspi3Psram {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> Memspi3Psram<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: Memspi3PsramClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, Memspi3PsramWords>) -> Self {
             Self(block)
         }
     }
@@ -231691,10 +231814,11 @@ pub mod spi_mem_c {
     pub type Spi0FlashClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20500000>, Spi0FlashWords>;
 
-    impl Spi0Flash {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> Spi0Flash<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: Spi0FlashClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, Spi0FlashWords>) -> Self {
             Self(block)
         }
     }
@@ -243976,10 +244100,11 @@ pub mod spi_mem_s {
     pub type Memspi2PsramClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20502000>, Memspi2PsramWords>;
 
-    impl Memspi2Psram {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> Memspi2Psram<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: Memspi2PsramClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, Memspi2PsramWords>) -> Self {
             Self(block)
         }
     }
@@ -246028,10 +246153,11 @@ pub mod systimer {
     pub type SystimerClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20399000>, SystimerWords>;
 
-    impl Systimer {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> Systimer<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: SystimerClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, SystimerWords>) -> Self {
             Self(block)
         }
     }
@@ -246234,10 +246360,11 @@ pub mod systimer {
     pub type SystimerCounterClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20399000>, SystimerCounterWords>;
 
-    impl SystimerCounter {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> SystimerCounter<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: SystimerCounterClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, SystimerCounterWords>) -> Self {
             Self(block)
         }
     }
@@ -248801,10 +248928,11 @@ pub mod timg {
     pub type Timg0WdtClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20580000>, Timg0WdtWords>;
 
-    impl Timg0Wdt {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> Timg0Wdt<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: Timg0WdtClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, Timg0WdtWords>) -> Self {
             Self(block)
         }
     }
@@ -248924,10 +249052,11 @@ pub mod timg {
     pub type Timg1WdtClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20581000>, Timg1WdtWords>;
 
-    impl Timg1Wdt {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> Timg1Wdt<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: Timg1WdtClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, Timg1WdtWords>) -> Self {
             Self(block)
         }
     }
@@ -249049,10 +249178,11 @@ pub mod timg {
     pub type Timg0Timer0Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20580000>, Timg0Timer0Words>;
 
-    impl Timg0Timer0 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> Timg0Timer0<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: Timg0Timer0Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, Timg0Timer0Words>) -> Self {
             Self(block)
         }
     }
@@ -249273,10 +249403,11 @@ pub mod timg {
     pub type Timg0InterruptBankClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20580000>, Timg0InterruptBankWords>;
 
-    impl Timg0InterruptBank {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> Timg0InterruptBank<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: Timg0InterruptBankClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, Timg0InterruptBankWords>) -> Self {
             Self(block)
         }
     }
@@ -249354,10 +249485,11 @@ pub mod timg {
     pub type Timg1Timer0Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20581000>, Timg1Timer0Words>;
 
-    impl Timg1Timer0 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> Timg1Timer0<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: Timg1Timer0Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, Timg1Timer0Words>) -> Self {
             Self(block)
         }
     }
@@ -249609,10 +249741,11 @@ pub mod timg {
     pub type Timg1Timer1Claim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20581000>, Timg1Timer1Words>;
 
-    impl Timg1Timer1 {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> Timg1Timer1<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: Timg1Timer1Claim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, Timg1Timer1Words>) -> Self {
             Self(block)
         }
     }
@@ -252400,10 +252533,11 @@ pub mod tsens {
     pub type LpTsensClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20818000>, LpTsensWords>;
 
-    impl LpTsens {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> LpTsens<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: LpTsensClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, LpTsensWords>) -> Self {
             Self(block)
         }
     }
@@ -261287,10 +261421,11 @@ pub mod usb_serial_jtag {
     pub type UsbSerialJtagPadsClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20391000>, UsbSerialJtagPadsWords>;
 
-    impl UsbSerialJtagPads {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> UsbSerialJtagPads<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: UsbSerialJtagPadsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, UsbSerialJtagPadsWords>) -> Self {
             Self(block)
         }
     }
@@ -268590,10 +268725,11 @@ pub mod wifi_bb {
         WifiPhyRateOracleWifiBbWords,
     >;
 
-    impl WifiPhyRateOracleWifiBb {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiPhyRateOracleWifiBb<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiPhyRateOracleWifiBbClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiPhyRateOracleWifiBbWords>) -> Self {
             Self(block)
         }
     }
@@ -268642,10 +268778,11 @@ pub mod wifi_bb {
     pub type PhyAgcOracleWifiBbClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20107000>, PhyAgcOracleWifiBbWords>;
 
-    impl PhyAgcOracleWifiBb {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyAgcOracleWifiBb<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyAgcOracleWifiBbClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyAgcOracleWifiBbWords>) -> Self {
             Self(block)
         }
     }
@@ -269110,10 +269247,11 @@ pub mod wifi_bb {
     pub type PhyAgcRecoveredGapsClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20107000>, PhyAgcRecoveredGapsWords>;
 
-    impl PhyAgcRecoveredGaps {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyAgcRecoveredGaps<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyAgcRecoveredGapsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyAgcRecoveredGapsWords>) -> Self {
             Self(block)
         }
     }
@@ -269352,10 +269490,11 @@ pub mod wifi_bb {
         PhyBasebandConfigOracleWifiBbWords,
     >;
 
-    impl PhyBasebandConfigOracleWifiBb {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyBasebandConfigOracleWifiBb<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyBasebandConfigOracleWifiBbClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyBasebandConfigOracleWifiBbWords>) -> Self {
             Self(block)
         }
     }
@@ -269932,10 +270071,11 @@ pub mod wifi_bb {
     pub type PhyBbRecoveredGapsClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20107000>, PhyBbRecoveredGapsWords>;
 
-    impl PhyBbRecoveredGaps {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyBbRecoveredGaps<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyBbRecoveredGapsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyBbRecoveredGapsWords>) -> Self {
             Self(block)
         }
     }
@@ -270070,10 +270210,11 @@ pub mod wifi_bb {
     pub type PhyClockOracleWifiBbClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20107000>, PhyClockOracleWifiBbWords>;
 
-    impl PhyClockOracleWifiBb {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyClockOracleWifiBb<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyClockOracleWifiBbClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyClockOracleWifiBbWords>) -> Self {
             Self(block)
         }
     }
@@ -270136,10 +270277,11 @@ pub mod wifi_bb {
         PhyAdcDumpRecoveredWifiBbWords,
     >;
 
-    impl PhyAdcDumpRecoveredWifiBb {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyAdcDumpRecoveredWifiBb<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyAdcDumpRecoveredWifiBbClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyAdcDumpRecoveredWifiBbWords>) -> Self {
             Self(block)
         }
     }
@@ -270210,10 +270352,13 @@ pub mod wifi_bb {
         PhyFrequencyChannelOracleWifiBbWords,
     >;
 
-    impl PhyFrequencyChannelOracleWifiBb {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyFrequencyChannelOracleWifiBb<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyFrequencyChannelOracleWifiBbClaim) -> Self {
+        pub fn new(
+            block: oer_portable_mmio::Block<P, PhyFrequencyChannelOracleWifiBbWords>,
+        ) -> Self {
             Self(block)
         }
     }
@@ -270323,10 +270468,11 @@ pub mod wifi_bb {
     pub type PhyNrxRecoveredGapsClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20107000>, PhyNrxRecoveredGapsWords>;
 
-    impl PhyNrxRecoveredGaps {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyNrxRecoveredGaps<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyNrxRecoveredGapsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyNrxRecoveredGapsWords>) -> Self {
             Self(block)
         }
     }
@@ -271158,10 +271304,11 @@ pub mod wifi_bb_brx {
         WifiPhyRateOracleWifiBbBrxWords,
     >;
 
-    impl WifiPhyRateOracleWifiBbBrx {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiPhyRateOracleWifiBbBrx<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiPhyRateOracleWifiBbBrxClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiPhyRateOracleWifiBbBrxWords>) -> Self {
             Self(block)
         }
     }
@@ -271234,10 +271381,11 @@ pub mod wifi_bb_brx {
     pub type PhyAgcOracleWifiBbBrxClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20108000>, PhyAgcOracleWifiBbBrxWords>;
 
-    impl PhyAgcOracleWifiBbBrx {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyAgcOracleWifiBbBrx<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyAgcOracleWifiBbBrxClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyAgcOracleWifiBbBrxWords>) -> Self {
             Self(block)
         }
     }
@@ -271489,10 +271637,11 @@ pub mod wifi_bb_brx {
     pub type PhyBrxRecoveredGapsClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20108000>, PhyBrxRecoveredGapsWords>;
 
-    impl PhyBrxRecoveredGaps {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyBrxRecoveredGaps<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyBrxRecoveredGapsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, PhyBrxRecoveredGapsWords>) -> Self {
             Self(block)
         }
     }
@@ -306816,10 +306965,11 @@ pub mod wifi_mac {
     pub type WifiMacAntennaInitClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacAntennaInitWords>;
 
-    impl WifiMacAntennaInit {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacAntennaInit<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacAntennaInitClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacAntennaInitWords>) -> Self {
             Self(block)
         }
     }
@@ -306890,10 +307040,11 @@ pub mod wifi_mac {
     pub type WifiMacBeaconIeCrcClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacBeaconIeCrcWords>;
 
-    impl WifiMacBeaconIeCrc {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacBeaconIeCrc<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacBeaconIeCrcClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacBeaconIeCrcWords>) -> Self {
             Self(block)
         }
     }
@@ -306938,10 +307089,13 @@ pub mod wifi_mac {
         WifiMacBeamformingFeedbackTestWords,
     >;
 
-    impl WifiMacBeamformingFeedbackTest {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacBeamformingFeedbackTest<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacBeamformingFeedbackTestClaim) -> Self {
+        pub fn new(
+            block: oer_portable_mmio::Block<P, WifiMacBeamformingFeedbackTestWords>,
+        ) -> Self {
             Self(block)
         }
     }
@@ -306995,10 +307149,11 @@ pub mod wifi_mac {
         WifiMacBeamformingReportWords,
     >;
 
-    impl WifiMacBeamformingReport {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacBeamformingReport<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacBeamformingReportClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacBeamformingReportWords>) -> Self {
             Self(block)
         }
     }
@@ -307065,10 +307220,11 @@ pub mod wifi_mac {
     pub type WifiMacBlockAckClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacBlockAckWords>;
 
-    impl WifiMacBlockAck {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacBlockAck<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacBlockAckClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacBlockAckWords>) -> Self {
             Self(block)
         }
     }
@@ -307732,10 +307888,11 @@ pub mod wifi_mac {
     pub type WifiMacBssidPolicyClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacBssidPolicyWords>;
 
-    impl WifiMacBssidPolicy {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacBssidPolicy<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacBssidPolicyClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacBssidPolicyWords>) -> Self {
             Self(block)
         }
     }
@@ -307810,10 +307967,11 @@ pub mod wifi_mac {
     pub type WifiMacCoexInitClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacCoexInitWords>;
 
-    impl WifiMacCoexInit {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacCoexInit<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacCoexInitClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacCoexInitWords>) -> Self {
             Self(block)
         }
     }
@@ -307913,10 +308071,11 @@ pub mod wifi_mac {
     pub type WifiMacColdHandshakeClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacColdHandshakeWords>;
 
-    impl WifiMacColdHandshake {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacColdHandshake<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacColdHandshakeClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacColdHandshakeWords>) -> Self {
             Self(block)
         }
     }
@@ -308033,10 +308192,11 @@ pub mod wifi_mac {
     pub type WifiMacControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacControlWords>;
 
-    impl WifiMacControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacControlWords>) -> Self {
             Self(block)
         }
     }
@@ -308088,10 +308248,11 @@ pub mod wifi_mac {
     pub type WifiMacCoreEnableClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacCoreEnableWords>;
 
-    impl WifiMacCoreEnable {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacCoreEnable<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacCoreEnableClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacCoreEnableWords>) -> Self {
             Self(block)
         }
     }
@@ -308146,10 +308307,11 @@ pub mod wifi_mac {
     pub type WifiMacCryptoControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacCryptoControlWords>;
 
-    impl WifiMacCryptoControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacCryptoControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacCryptoControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacCryptoControlWords>) -> Self {
             Self(block)
         }
     }
@@ -308271,10 +308433,11 @@ pub mod wifi_mac {
     pub type WifiMacCsiDumpClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacCsiDumpWords>;
 
-    impl WifiMacCsiDump {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacCsiDump<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacCsiDumpClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacCsiDumpWords>) -> Self {
             Self(block)
         }
     }
@@ -308334,10 +308497,11 @@ pub mod wifi_mac {
         WifiMacDiagnosticStatisticsWords,
     >;
 
-    impl WifiMacDiagnosticStatistics {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacDiagnosticStatistics<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacDiagnosticStatisticsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacDiagnosticStatisticsWords>) -> Self {
             Self(block)
         }
     }
@@ -308458,10 +308622,11 @@ pub mod wifi_mac {
     pub type WifiMacHeBufferStatusClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacHeBufferStatusWords>;
 
-    impl WifiMacHeBufferStatus {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacHeBufferStatus<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacHeBufferStatusClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacHeBufferStatusWords>) -> Self {
             Self(block)
         }
     }
@@ -308543,10 +308708,11 @@ pub mod wifi_mac {
         WifiMacHeColorCollisionWords,
     >;
 
-    impl WifiMacHeColorCollision {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacHeColorCollision<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacHeColorCollisionClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacHeColorCollisionWords>) -> Self {
             Self(block)
         }
     }
@@ -308599,10 +308765,11 @@ pub mod wifi_mac {
     pub type WifiMacHeInitPrefixClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacHeInitPrefixWords>;
 
-    impl WifiMacHeInitPrefix {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacHeInitPrefix<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacHeInitPrefixClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacHeInitPrefixWords>) -> Self {
             Self(block)
         }
     }
@@ -308847,10 +309014,11 @@ pub mod wifi_mac {
     pub type WifiMacHeInitSuffixClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacHeInitSuffixWords>;
 
-    impl WifiMacHeInitSuffix {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacHeInitSuffix<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacHeInitSuffixClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacHeInitSuffixWords>) -> Self {
             Self(block)
         }
     }
@@ -309184,10 +309352,11 @@ pub mod wifi_mac {
     pub type WifiMacHeMuEdcaTimerClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacHeMuEdcaTimerWords>;
 
-    impl WifiMacHeMuEdcaTimer {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacHeMuEdcaTimer<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacHeMuEdcaTimerClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacHeMuEdcaTimerWords>) -> Self {
             Self(block)
         }
     }
@@ -309245,10 +309414,11 @@ pub mod wifi_mac {
         WifiMacHeObssNarrowBandRuWords,
     >;
 
-    impl WifiMacHeObssNarrowBandRu {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacHeObssNarrowBandRu<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacHeObssNarrowBandRuClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacHeObssNarrowBandRuWords>) -> Self {
             Self(block)
         }
     }
@@ -309318,10 +309488,11 @@ pub mod wifi_mac {
     pub type WifiMacHeTbDiagnosticsClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacHeTbDiagnosticsWords>;
 
-    impl WifiMacHeTbDiagnostics {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacHeTbDiagnostics<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacHeTbDiagnosticsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacHeTbDiagnosticsWords>) -> Self {
             Self(block)
         }
     }
@@ -309382,10 +309553,11 @@ pub mod wifi_mac {
     pub type WifiMacHeTbStatisticsClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacHeTbStatisticsWords>;
 
-    impl WifiMacHeTbStatistics {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacHeTbStatistics<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacHeTbStatisticsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacHeTbStatisticsWords>) -> Self {
             Self(block)
         }
     }
@@ -309440,10 +309612,11 @@ pub mod wifi_mac {
         WifiMacHeTriggerRxDiagnosticsWords,
     >;
 
-    impl WifiMacHeTriggerRxDiagnostics {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacHeTriggerRxDiagnostics<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacHeTriggerRxDiagnosticsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacHeTriggerRxDiagnosticsWords>) -> Self {
             Self(block)
         }
     }
@@ -309542,10 +309715,11 @@ pub mod wifi_mac {
         WifiMacInternalTxBlockAckWords,
     >;
 
-    impl WifiMacInternalTxBlockAck {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacInternalTxBlockAck<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacInternalTxBlockAckClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacInternalTxBlockAckWords>) -> Self {
             Self(block)
         }
     }
@@ -309660,10 +309834,11 @@ pub mod wifi_mac {
     pub type WifiMacKeyTableClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacKeyTableWords>;
 
-    impl WifiMacKeyTable {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacKeyTable<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacKeyTableClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacKeyTableWords>) -> Self {
             Self(block)
         }
     }
@@ -309926,10 +310101,11 @@ pub mod wifi_mac {
     pub type WifiMacLastRxBufferClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacLastRxBufferWords>;
 
-    impl WifiMacLastRxBuffer {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacLastRxBuffer<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacLastRxBufferClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacLastRxBufferWords>) -> Self {
             Self(block)
         }
     }
@@ -310066,10 +310242,11 @@ pub mod wifi_mac {
     pub type WifiMacRxBssidListClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxBssidListWords>;
 
-    impl WifiMacRxBssidList {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacRxBssidList<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacRxBssidListClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacRxBssidListWords>) -> Self {
             Self(block)
         }
     }
@@ -310124,10 +310301,11 @@ pub mod wifi_mac {
     pub type WifiMacRxCsiControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxCsiControlWords>;
 
-    impl WifiMacRxCsiControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacRxCsiControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacRxCsiControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacRxCsiControlWords>) -> Self {
             Self(block)
         }
     }
@@ -310179,10 +310357,11 @@ pub mod wifi_mac {
     pub type WifiMacRxCustomTypeClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxCustomTypeWords>;
 
-    impl WifiMacRxCustomType {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacRxCustomType<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacRxCustomTypeClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacRxCustomTypeWords>) -> Self {
             Self(block)
         }
     }
@@ -310237,10 +310416,11 @@ pub mod wifi_mac {
     pub type WifiMacRxEndStateClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxEndStateWords>;
 
-    impl WifiMacRxEndState {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacRxEndState<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacRxEndStateClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacRxEndStateWords>) -> Self {
             Self(block)
         }
     }
@@ -310283,10 +310463,11 @@ pub mod wifi_mac {
     pub type WifiMacRxFilterClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxFilterWords>;
 
-    impl WifiMacRxFilter {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacRxFilter<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacRxFilterClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacRxFilterWords>) -> Self {
             Self(block)
         }
     }
@@ -310390,10 +310571,11 @@ pub mod wifi_mac {
         WifiMacRxHangStatisticsWords,
     >;
 
-    impl WifiMacRxHangStatistics {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacRxHangStatistics<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacRxHangStatisticsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacRxHangStatisticsWords>) -> Self {
             Self(block)
         }
     }
@@ -310448,10 +310630,11 @@ pub mod wifi_mac {
     pub type WifiMacRxPowerSaveClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxPowerSaveWords>;
 
-    impl WifiMacRxPowerSave {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacRxPowerSave<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacRxPowerSaveClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacRxPowerSaveWords>) -> Self {
             Self(block)
         }
     }
@@ -310508,10 +310691,11 @@ pub mod wifi_mac {
         WifiMacRxRuntimeResultsWords,
     >;
 
-    impl WifiMacRxRuntimeResults {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacRxRuntimeResults<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacRxRuntimeResultsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacRxRuntimeResultsWords>) -> Self {
             Self(block)
         }
     }
@@ -310583,10 +310767,11 @@ pub mod wifi_mac {
     pub type WifiMacRxStatisticsClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxStatisticsWords>;
 
-    impl WifiMacRxStatistics {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacRxStatistics<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacRxStatisticsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacRxStatisticsWords>) -> Self {
             Self(block)
         }
     }
@@ -310842,10 +311027,11 @@ pub mod wifi_mac {
     pub type WifiMacStaBeaconFilterClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacStaBeaconFilterWords>;
 
-    impl WifiMacStaBeaconFilter {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacStaBeaconFilter<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacStaBeaconFilterClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacStaBeaconFilterWords>) -> Self {
             Self(block)
         }
     }
@@ -310904,10 +311090,11 @@ pub mod wifi_mac {
     pub type WifiMacTxrxCallbacksClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxrxCallbacksWords>;
 
-    impl WifiMacTxrxCallbacks {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacTxrxCallbacks<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacTxrxCallbacksClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTxrxCallbacksWords>) -> Self {
             Self(block)
         }
     }
@@ -311096,10 +311283,11 @@ pub mod wifi_mac {
     pub type WifiMacTxrxPrefixClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxrxPrefixWords>;
 
-    impl WifiMacTxrxPrefix {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacTxrxPrefix<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacTxrxPrefixClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTxrxPrefixWords>) -> Self {
             Self(block)
         }
     }
@@ -311241,10 +311429,11 @@ pub mod wifi_mac {
     pub type WifiMacTxrxSuffixClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxrxSuffixWords>;
 
-    impl WifiMacTxrxSuffix {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacTxrxSuffix<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacTxrxSuffixClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTxrxSuffixWords>) -> Self {
             Self(block)
         }
     }
@@ -311341,10 +311530,11 @@ pub mod wifi_mac {
     pub type WifiMacTxCommonClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxCommonWords>;
 
-    impl WifiMacTxCommon {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacTxCommon<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacTxCommonClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTxCommonWords>) -> Self {
             Self(block)
         }
     }
@@ -311650,10 +311840,11 @@ pub mod wifi_mac {
     pub type WifiMacTxCompletionClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxCompletionWords>;
 
-    impl WifiMacTxCompletion {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacTxCompletion<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacTxCompletionClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTxCompletionWords>) -> Self {
             Self(block)
         }
     }
@@ -311714,10 +311905,11 @@ pub mod wifi_mac {
     pub type WifiMacTxPowerInitClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxPowerInitWords>;
 
-    impl WifiMacTxPowerInit {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacTxPowerInit<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacTxPowerInitClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTxPowerInitWords>) -> Self {
             Self(block)
         }
     }
@@ -311833,10 +312025,11 @@ pub mod wifi_mac {
     pub type WifiMacTxQueueControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxQueueControlWords>;
 
-    impl WifiMacTxQueueControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacTxQueueControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacTxQueueControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTxQueueControlWords>) -> Self {
             Self(block)
         }
     }
@@ -311944,10 +312137,11 @@ pub mod wifi_mac {
     pub type WifiMacTxQueueVectorClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxQueueVectorWords>;
 
-    impl WifiMacTxQueueVector {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacTxQueueVector<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacTxQueueVectorClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTxQueueVectorWords>) -> Self {
             Self(block)
         }
     }
@@ -312291,10 +312485,11 @@ pub mod wifi_mac {
     pub type WifiMacTxStatisticsClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacTxStatisticsWords>;
 
-    impl WifiMacTxStatistics {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacTxStatistics<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacTxStatisticsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacTxStatisticsWords>) -> Self {
             Self(block)
         }
     }
@@ -312357,10 +312552,11 @@ pub mod wifi_mac {
         WifiMacInterfaceAddressWords,
     >;
 
-    impl WifiMacInterfaceAddress {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacInterfaceAddress<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacInterfaceAddressClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacInterfaceAddressWords>) -> Self {
             Self(block)
         }
     }
@@ -312435,10 +312631,11 @@ pub mod wifi_mac {
     pub type WifiMacRxDmaClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacRxDmaWords>;
 
-    impl WifiMacRxDma {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacRxDma<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacRxDmaClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacRxDmaWords>) -> Self {
             Self(block)
         }
     }
@@ -312602,10 +312799,11 @@ pub mod wifi_mac {
     pub type WifiMacInterruptEnableClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacInterruptEnableWords>;
 
-    impl WifiMacInterruptEnable {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacInterruptEnable<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacInterruptEnableClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacInterruptEnableWords>) -> Self {
             Self(block)
         }
     }
@@ -312661,10 +312859,11 @@ pub mod wifi_mac {
     pub type WifiMacInterruptEventsClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, WifiMacInterruptEventsWords>;
 
-    impl WifiMacInterruptEvents {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> WifiMacInterruptEvents<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: WifiMacInterruptEventsClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, WifiMacInterruptEventsWords>) -> Self {
             Self(block)
         }
     }
@@ -313178,10 +313377,13 @@ pub mod wifi_mac {
         PhyBasebandConfigOracleWifiMacWords,
     >;
 
-    impl PhyBasebandConfigOracleWifiMac {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyBasebandConfigOracleWifiMac<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyBasebandConfigOracleWifiMacClaim) -> Self {
+        pub fn new(
+            block: oer_portable_mmio::Block<P, PhyBasebandConfigOracleWifiMacWords>,
+        ) -> Self {
             Self(block)
         }
     }
@@ -313255,10 +313457,13 @@ pub mod wifi_mac {
         PhyFrequencyChannelOracleWifiMacWords,
     >;
 
-    impl PhyFrequencyChannelOracleWifiMac {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> PhyFrequencyChannelOracleWifiMac<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: PhyFrequencyChannelOracleWifiMacClaim) -> Self {
+        pub fn new(
+            block: oer_portable_mmio::Block<P, PhyFrequencyChannelOracleWifiMacWords>,
+        ) -> Self {
             Self(block)
         }
     }
@@ -313330,10 +313535,11 @@ pub mod wifi_mac {
     pub type SharedRadioInitControlClaim =
         oer_portable_mmio::Block<oer_portable_mmio::Fixed<0x20104000>, SharedRadioInitControlWords>;
 
-    impl SharedRadioInitControl {
-        /// The owner of the part's device registers.
+    impl<P: oer_portable_mmio::Placement> SharedRadioInitControl<P> {
+        /// The owner of the part's words: the PAC root's claim of its device
+        /// registers, or a block over a test's memory.
         #[inline]
-        pub fn new(block: SharedRadioInitControlClaim) -> Self {
+        pub fn new(block: oer_portable_mmio::Block<P, SharedRadioInitControlWords>) -> Self {
             Self(block)
         }
     }

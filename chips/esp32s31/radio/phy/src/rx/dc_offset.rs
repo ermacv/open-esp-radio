@@ -567,7 +567,6 @@ impl PhyRxDcoMmioBinding {
         Ok(Self { action })
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -629,28 +628,6 @@ impl PhyRxDcoPbusBinding {
         })
     }
 
-    #[cfg(test)]
-    pub const fn action(&self) -> crate::analog::pbus::PhyPbusHardwareAction {
-        self.hardware.action()
-    }
-
-    #[cfg(test)]
-    pub fn started(&mut self) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.started()
-    }
-
-    #[cfg(test)]
-    pub fn observe_completed(
-        &mut self,
-        completed: bool,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_completed(completed)
-    }
-
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -658,7 +635,6 @@ impl PhyRxDcoPbusBinding {
         self.hardware.start_target(registers)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,

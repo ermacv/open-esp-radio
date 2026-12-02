@@ -138,7 +138,6 @@ pub(super) fn execute_rf_close_step<
     Ok(())
 }
 
-#[cfg(target_arch = "riscv32")]
 async fn drive_wake_i2c_configuration<D: PhyShortDelay>(
     timer: &(
          impl oer_portable_cooperate::CooperativeTimer
@@ -185,7 +184,6 @@ async fn drive_wake_i2c_configuration<D: PhyShortDelay>(
     Err(PhyTargetPortError::RfOperationLimit)
 }
 
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn reset_wake_i2c_master<
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
 >(
@@ -213,7 +211,6 @@ pub(crate) fn reset_wake_i2c_master<
     Ok(())
 }
 
-#[cfg(target_arch = "riscv32")]
 fn force_wake_txrx<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -233,7 +230,6 @@ fn force_wake_txrx<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Si
     Ok(())
 }
 
-#[cfg(target_arch = "riscv32")]
 fn open_wake_i2c_power<
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
 >(
@@ -285,7 +281,6 @@ fn open_wake_i2c_power<
     Err(PhyTargetPortError::RfOperationLimit)
 }
 
-#[cfg(target_arch = "riscv32")]
 fn clear_wake_pbus<
     D: PhyShortDelay,
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
@@ -344,7 +339,6 @@ fn clear_wake_pbus<
     Err(PhyTargetPortError::RfOperationLimit)
 }
 
-#[cfg(target_arch = "riscv32")]
 fn publish_wake_frequency_i2c<
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
 >(
@@ -389,7 +383,6 @@ fn publish_wake_frequency_i2c<
     Err(PhyTargetPortError::RfOperationLimit)
 }
 
-#[cfg(target_arch = "riscv32")]
 fn restore_wake_pbus_boundaries(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
 ) -> Result<(), PhyTargetPortError> {
@@ -420,7 +413,6 @@ fn restore_wake_pbus_boundaries(
 /// The parent transition enforces exact child order. Every child is finite;
 /// completion is published only after frequency control, BBPLL, force-TX/RX
 /// and baseband mode have all returned to their operational values.
-#[cfg(target_arch = "riscv32")]
 pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
     timer: &(
          impl oer_portable_cooperate::CooperativeTimer

@@ -4619,7 +4619,7 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/tx_storage.rs", 537, WIFI_DMA),
     ("radio/phy/i2c.rs", 706, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 574, PHY_DRIVER),
-    ("radio/phy/restore.rs", 370, PHY_DRIVER),
+    ("radio/phy/restore.rs", 361, PHY_DRIVER),
     ("radio/phy/temperature.rs", 159, PHY_DRIVER),
     ("radio/phy/temperature/", 79, PHY_DRIVER),
 ];
@@ -8766,12 +8766,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "DMA storage is placed through the HAL macro",
     ),
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/channel.rs",
-        "dead_code",
-        3,
-        "the channel operations are built for the chip only; the host reads none of this",
-    ),
-    (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/receive.rs",
         "unsafe_code",
         3,
@@ -8786,14 +8780,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/radio/phy/registers.rs",
         "dead_code",
-        16,
-        "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition (11); a block only the chip build's programs read (5)",
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/phy/restore.rs",
-        "dead_code",
-        1,
-        "the chip's calibrations alone make the restore variants; a host build without tests makes none",
+        11,
+        "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition",
     ),
     (
         "chips/esp32s31/hal/src/system/boot/psram.rs",
@@ -8922,12 +8910,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "failure must return the unique allocation-free registration owner",
     ),
     (
-        "chips/esp32s31/radio/phy/src/executor/step/io.rs",
-        "clippy::extra_unused_type_parameters",
-        1,
-        "`D` is the chip build's short delay; the host build has no direct route",
-    ),
-    (
         "chips/esp32s31/radio/phy/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
@@ -8959,18 +8941,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/lib.rs",
-        "dead_code",
-        1,
-        "host builds type-check the graphs that only chip target ports drive",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/lib.rs",
-        "unused_imports",
-        1,
-        "host builds type-check the graphs that only chip target ports drive",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         BY_PHY_PROGRAMS,
@@ -8998,18 +8968,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::result_large_err",
         1,
         "a registration's failure is its report, made once an operation",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/target_port/domain.rs",
-        "private_bounds",
-        1,
-        "the sealed physical routes use the private shared engine",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/target_port/rfpll.rs",
-        "private_bounds",
-        1,
-        "probe entries use the closed transport engine routes",
     ),
     (
         "chips/esp32s31/radio/phy/src/tracking/calibration.rs",

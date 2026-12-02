@@ -41,7 +41,6 @@ use crate::{
         },
     },
 };
-#[cfg(target_arch = "riscv32")]
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 
 pub use crate::state::{PhyRegisterTemperatureControl, PhyState};
@@ -227,7 +226,6 @@ impl PhyColdI2cTransaction {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -255,7 +253,6 @@ impl PhyColdI2cTransaction {
     }
 
     /// Consume exactly one independently delivered target completion edge.
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &P,
@@ -310,11 +307,6 @@ impl PhyColdI2cBinding {
         })
     }
 
-    #[cfg(test)]
-    pub const fn outer_action(&self) -> PhyRfInitPrefixAction {
-        self.outer_action
-    }
-
     pub const fn action(&self) -> PhyColdI2cAction {
         self.transaction.action()
     }
@@ -345,7 +337,6 @@ impl PhyColdI2cBinding {
         self.transaction.observe_write_result(result)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -353,7 +344,6 @@ impl PhyColdI2cBinding {
         self.transaction.start_target(platform)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -420,7 +410,6 @@ impl PhyColdI2cConfigurationBinding {
         self.transaction.action()
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target(
         &mut self,
         platform: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -437,7 +426,6 @@ impl PhyColdI2cConfigurationBinding {
         })
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge(
         &mut self,
         platform: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -869,7 +857,6 @@ impl PhyColdMmioBinding {
 
     /// Execute exactly one finite target MMIO transaction and consume its
     /// identity token.
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target<R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         self,
         registers: &mut R,
@@ -1855,7 +1842,6 @@ impl PhyColdObservationBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext>(
         self,
         registers: &mut R,
@@ -1944,7 +1930,6 @@ impl PhyColdObservationBinding {
     }
 }
 
-#[cfg(any(target_arch = "riscv32", test))]
 const fn phy_sdm_deadline_expired(
     started_at_cycle: u32,
     current_cycle: u32,
@@ -2025,11 +2010,6 @@ impl PhyColdPbusBinding {
     }
 
     #[cfg(test)]
-    pub const fn outer_action(&self) -> PhyRfInitPrefixAction {
-        self.outer_action
-    }
-
-    #[cfg(test)]
     pub const fn action(&self) -> PhyColdPbusAction {
         match self.phase {
             PhyColdPbusPhase::Start => PhyColdPbusAction::Start(self.transaction),
@@ -2068,7 +2048,6 @@ impl PhyColdPbusBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target(
         &mut self,
         registers: &mut impl SharedPhyAccess,
@@ -2089,7 +2068,6 @@ impl PhyColdPbusBinding {
         self.started()
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge(
         &mut self,
         registers: &mut impl SharedPhyAccess,

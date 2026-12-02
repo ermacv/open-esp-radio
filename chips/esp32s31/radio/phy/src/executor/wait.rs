@@ -15,10 +15,8 @@ use oer_portable_time::Duration;
 
 pub mod tx;
 
-#[cfg(any(target_arch = "riscv32", test))]
 pub(crate) mod i2c;
 
-#[cfg(any(target_arch = "riscv32", test))]
 pub(crate) mod poll;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

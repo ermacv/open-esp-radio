@@ -61,7 +61,6 @@ use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 /// Execute one complete rev0 PBus force command with the vendor's direct
 /// status polling shape. A named 20 µs settle on the caller's clock
 /// bounds completion; no executor edge exists inside this transaction.
-#[cfg(target_arch = "riscv32")]
 #[inline]
 pub(crate) fn force_pbus_direct<
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
@@ -87,7 +86,6 @@ pub(crate) fn force_pbus_direct<
 
 /// Complete one byte read through the PHY analog-I2C host without creating a
 /// transition or an async completion for each busy observation.
-#[cfg(target_arch = "riscv32")]
 #[inline]
 pub(crate) fn read_i2c_direct<
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
@@ -112,7 +110,6 @@ pub(crate) fn read_i2c_direct<
 
 /// Complete one byte write through the PHY analog-I2C host using the same
 /// direct busy polling as the vendor leaf.
-#[cfg(target_arch = "riscv32")]
 #[inline]
 pub(crate) fn write_i2c_direct<
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
@@ -144,7 +141,6 @@ pub(crate) fn write_i2c_direct<
 
 /// Read, replace and write one reviewed analog-I2C field as one blocking
 /// vendor-shaped operation.
-#[cfg(target_arch = "riscv32")]
 #[inline]
 pub(crate) fn write_i2c_field_direct<
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
@@ -159,7 +155,6 @@ pub(crate) fn write_i2c_field_direct<
 
 /// Execute the four masked analog-I²C writes of complete ROM
 /// `phy_reset_ckgen` within named 20 µs completion settles.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn reset_clock_generator_direct<
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
 >(
@@ -546,21 +541,3 @@ define_timeout_pbus_executor!(
     PhyRxSaturationPbusBinding,
     PhyRxSaturationCompletion
 );
-
-#[cfg(test)]
-mod direct_operation_budget_tests {
-    use super::DirectOperationBudget;
-
-    #[test]
-    fn shared_budget_rejects_overrun_without_mutation() {
-        let mut budget = DirectOperationBudget::new(10);
-
-        assert_eq!(budget.remaining(), 10);
-        assert!(budget.consume(4));
-        assert_eq!(budget.remaining(), 6);
-        assert!(!budget.consume(7));
-        assert_eq!(budget.remaining(), 6);
-        assert!(budget.consume(6));
-        assert_eq!(budget.remaining(), 0);
-    }
-}

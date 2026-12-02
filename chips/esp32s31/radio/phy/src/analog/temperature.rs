@@ -334,11 +334,6 @@ impl PhyTemperatureI2cBinding {
         })
     }
 
-    #[cfg(test)]
-    pub const fn outer_action(&self) -> PhyTemperatureAction {
-        self.outer_action
-    }
-
     pub const fn action(&self) -> crate::calibration::cold::PhyColdI2cAction {
         self.transaction.action()
     }
@@ -346,11 +341,6 @@ impl PhyTemperatureI2cBinding {
     #[cfg(test)]
     pub fn read_started(&mut self) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
         self.transaction.read_started()
-    }
-
-    #[cfg(test)]
-    pub fn write_started(&mut self) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.write_started()
     }
 
     #[cfg(test)]
@@ -364,18 +354,6 @@ impl PhyTemperatureI2cBinding {
         self.transaction.observe_read_result(result)
     }
 
-    #[cfg(test)]
-    pub fn observe_write_result(
-        &mut self,
-        result: Result<(), crate::serial::PhyI2cError>,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_write_result(result)
-    }
-
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -383,7 +361,6 @@ impl PhyTemperatureI2cBinding {
         self.transaction.start_target(platform)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -437,7 +414,6 @@ impl PhyTemperatureSampleBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         self,
         platform: &P,

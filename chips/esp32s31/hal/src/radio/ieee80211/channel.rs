@@ -9,26 +9,12 @@ use crate::{radio::ieee80211::registers::WifiRadioRegisters, radio::phy::RadioPh
 ///
 /// Dropping this value ends every borrow; no PAC owner or generic register
 /// accessor is exposed.
-#[cfg_attr(
-    not(target_arch = "riscv32"),
-    expect(
-        dead_code,
-        reason = "the channel operations are built for the chip only; the host reads none of this"
-    )
-)]
 struct ChannelRegisters<'radio> {
     mac: &'radio mut WifiRadioRegisters,
     phy: &'radio mut RadioPhyRegisters,
     restore: &'radio mut PhyRouteState,
 }
 
-#[cfg_attr(
-    not(target_arch = "riscv32"),
-    expect(
-        dead_code,
-        reason = "the channel operations are built for the chip only; the host reads none of this"
-    )
-)]
 impl ChannelRegisters<'_> {
     fn mac_mut(&mut self) -> &mut WifiRadioRegisters {
         self.mac
@@ -51,13 +37,6 @@ impl ChannelRegisters<'_> {
 /// shared PHY and its route state borrowed from the radio domain, and the
 /// platform. Letting it go ends every borrow.
 pub struct RadioChannelHal<'radio, P> {
-    #[cfg_attr(
-        not(target_arch = "riscv32"),
-        expect(
-            dead_code,
-            reason = "the channel operations are built for the chip only; the host reads none of this"
-        )
-    )]
     pub(crate) platform: &'radio mut P,
     registers: ChannelRegisters<'radio>,
 }
@@ -94,7 +73,6 @@ impl<P> crate::sealed::SharedPhyAccess for RadioChannelHal<'_, P> {
 
 impl<P> SharedPhyAccess for RadioChannelHal<'_, P> {}
 
-#[cfg(target_arch = "riscv32")]
 impl<P> RadioChannelHal<'_, P> {
     /// Borrow the platform through the channel transaction.
     ///
@@ -169,14 +147,12 @@ impl<P> RadioChannelHal<'_, P> {
     }
 }
 
-#[cfg(target_arch = "riscv32")]
 impl<P> RadioChannelHal<'_, P> {
     pub fn set_bbpll_calibration(&mut self, mode: crate::types::PhyBbpllCalibration) {
         crate::radio::phy::i2c::configure_bbpll_calibration(self, mode);
     }
 }
 
-#[cfg(target_arch = "riscv32")]
 impl<P> RadioChannelHal<'_, P> {
     pub fn configure_bss_cbw(&mut self, cbw: u8) {
         crate::radio::phy::frequency::configure_bss_cbw(self, cbw);

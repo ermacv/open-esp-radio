@@ -1643,7 +1643,6 @@ impl PhyTxIqMmioBinding {
         Ok(Self { action })
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1711,7 +1710,6 @@ impl PhyTxIqMisPowerMmioBinding {
         Ok(Self { action })
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1778,7 +1776,6 @@ impl PhyTxIqCoverMmioBinding {
         Ok(Self { action })
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1828,7 +1825,6 @@ impl PhyTxIqLoopbackMmioBinding {
         Ok(Self { action })
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -2002,28 +1998,6 @@ impl PhyTxIqPbusBinding {
         })
     }
 
-    #[cfg(test)]
-    pub const fn action(&self) -> crate::analog::pbus::PhyPbusHardwareAction {
-        self.hardware.action()
-    }
-
-    #[cfg(test)]
-    pub fn started(&mut self) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.started()
-    }
-
-    #[cfg(test)]
-    pub fn observe_completed(
-        &mut self,
-        completed: bool,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_completed(completed)
-    }
-
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -2031,7 +2005,6 @@ impl PhyTxIqPbusBinding {
         self.hardware.start_target(registers)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -2126,39 +2099,6 @@ impl PhyTxIqInitI2cBinding {
         self.transaction.action()
     }
 
-    #[cfg(test)]
-    pub fn read_started(&mut self) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.read_started()
-    }
-
-    #[cfg(test)]
-    pub fn write_started(&mut self) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.write_started()
-    }
-
-    #[cfg(test)]
-    pub fn observe_read_result(
-        &mut self,
-        result: Result<u8, crate::serial::PhyI2cError>,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_read_result(result)
-    }
-
-    #[cfg(test)]
-    pub fn observe_write_result(
-        &mut self,
-        result: Result<(), crate::serial::PhyI2cError>,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_write_result(result)
-    }
-
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -2166,7 +2106,6 @@ impl PhyTxIqInitI2cBinding {
         self.transaction.start_target(platform)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,

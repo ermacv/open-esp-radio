@@ -858,11 +858,6 @@ impl RfpllFrequencyI2cBinding {
     }
 
     #[cfg(test)]
-    pub fn write_started(&mut self) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.write_started()
-    }
-
-    #[cfg(test)]
     pub fn observe_read_result(
         &mut self,
         result: Result<u8, crate::serial::PhyI2cError>,
@@ -871,17 +866,6 @@ impl RfpllFrequencyI2cBinding {
         crate::calibration::cold::PhyColdI2cError,
     > {
         self.transaction.observe_read_result(result)
-    }
-
-    #[cfg(test)]
-    pub fn observe_write_result(
-        &mut self,
-        result: Result<(), crate::serial::PhyI2cError>,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_write_result(result)
     }
 
     pub fn into_completion(self) -> Result<RfpllFrequencyCompletion, RfpllFrequencyBindingError> {
@@ -1018,7 +1002,6 @@ impl RfpllFrequencyMmioBinding {
     /// The caller must hold the unique radio-register owner and must not run
     /// another PHY frequency transition until the returned completion has
     /// been consumed.
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,

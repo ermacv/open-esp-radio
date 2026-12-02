@@ -1,12 +1,10 @@
 //! Typed physical leaves, shared by production and validation owners.
-#[cfg(target_arch = "riscv32")]
 use super::{
     Clock, ControlCommand, Hardware, PhyColdI2cAction, PhyColdI2cObservation,
     PhyColdI2cTransaction, PhyDcIqAction, PhyDcIqCompletion, PhyGainMemoryEntry, PhyPbusForceTest,
     PhyShortDelay, RfpllFrequencyAction, RfpllFrequencyCompletion, RxError,
 };
 
-#[cfg(target_arch = "riscv32")]
 impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Hardware for R {
     #[inline]
     fn control<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized>(
@@ -151,7 +149,6 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Hardware for R 
     }
 }
 
-#[cfg(target_arch = "riscv32")]
 fn settle<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized>(
     counter: &K,
     micros: u32,
@@ -162,7 +159,6 @@ fn settle<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized>(
     Ok(())
 }
 
-#[cfg(target_arch = "riscv32")]
 fn port_error(error: crate::target_executor::PhyTargetPortError) -> RxError {
     use crate::target_executor::PhyTargetPortError as E;
     match error {

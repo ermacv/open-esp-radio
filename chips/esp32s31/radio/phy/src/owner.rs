@@ -54,13 +54,11 @@ pub(crate) struct Core<S: Parts> {
 
 impl<S: Parts> Core<S> {
     /// The core over `parts`, made before the registration's first write.
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) const fn new(parts: S) -> Self {
         Self { parts }
     }
 
     /// The parts, for an operation of this crate.
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) fn parts(&mut self) -> &mut S {
         &mut self.parts
     }
@@ -145,7 +143,6 @@ impl Parts for Counted<'_> {
 
 /// The writes that give back what the restore slot owed: the HAL's atoms
 /// on the target, a record in a test.
-#[cfg(any(target_arch = "riscv32", test))]
 pub(crate) trait WriteBackPort {
     type Error;
     fn txdc(&mut self, fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxDcPwdetFields);
@@ -168,7 +165,6 @@ pub(crate) trait WriteBackPort {
 /// and its high field into each high register as it reads, every register
 /// attempted (one whose read missed has no byte to merge and is not
 /// written). The answer is the analog writes' outcome.
-#[cfg(any(target_arch = "riscv32", test))]
 pub(crate) fn write_back(
     port: &mut impl WriteBackPort,
     owed: oer_chips_esp32s31_hal::radio::domain::Owed,
@@ -210,7 +206,6 @@ pub(crate) fn write_back(
 }
 
 /// Write `high` into `register`'s field, keeping its other lanes as read.
-#[cfg(any(target_arch = "riscv32", test))]
 fn high_into<P: WriteBackPort>(
     port: &mut P,
     register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,

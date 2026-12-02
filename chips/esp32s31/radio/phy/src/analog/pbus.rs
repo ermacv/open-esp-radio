@@ -305,7 +305,6 @@ impl PhyPbusHardwareBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -326,7 +325,6 @@ impl PhyPbusHardwareBinding {
         self.started()
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -640,7 +638,6 @@ impl PhyForceTxRxMmioBinding {
         PhyForceTxRxAction::Configure { phase: self.phase }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -671,15 +668,6 @@ impl PhyForceTxRxTimerBinding {
                 micros,
             }),
             _ => Err(PhyForceTxRxBindingError::UnsupportedAction),
-        }
-    }
-
-    #[cfg(test)]
-    pub const fn action(&self) -> PhyForceTxRxAction {
-        PhyForceTxRxAction::DelayMicros {
-            enabled: self.enabled,
-            completed_phase: self.completed_phase,
-            micros: self.micros,
         }
     }
 

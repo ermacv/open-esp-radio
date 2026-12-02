@@ -427,7 +427,6 @@ impl PhyTxCfrMmioBinding {
     }
 
     /// Execute exactly one finite target transaction and consume its token.
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -463,7 +462,6 @@ pub enum PhyRfRxSaturationPhase {
 }
 
 impl PhyRfRxSaturationPhase {
-    #[cfg(target_arch = "riscv32")]
     const fn enabled(self) -> bool {
         match self {
             Self::PrepareCheck => false,
@@ -523,7 +521,6 @@ impl PhyBbMmioBinding {
         self.action
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::PhyInitializationAccess,

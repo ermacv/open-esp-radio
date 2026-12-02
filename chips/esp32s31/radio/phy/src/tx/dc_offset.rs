@@ -812,7 +812,6 @@ impl PhyTxDcReadyBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target<
         C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
     >(
@@ -953,7 +952,6 @@ impl PhyTxDcMmioBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -1076,7 +1074,6 @@ impl PhyTxDcPbusBinding {
         })
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1084,7 +1081,6 @@ impl PhyTxDcPbusBinding {
         self.hardware.start_target(registers)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,

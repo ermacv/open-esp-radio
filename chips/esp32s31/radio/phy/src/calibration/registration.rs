@@ -1143,7 +1143,6 @@ impl PhyRegisterMmioBinding {
         self.action
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target<P, R: oer_chips_esp32s31_hal::system::owner::PhyInitializationAccess>(
         self,
         _platform: &mut P,
@@ -1197,7 +1196,6 @@ impl PhyRegisterResetSampleBinding {
         Self { host, sample }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         self,
         registers: &mut P,
@@ -1289,7 +1287,6 @@ impl PhyRegisterFinalI2cBinding {
         self.transaction.observe_read_result(result)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -1297,7 +1294,6 @@ impl PhyRegisterFinalI2cBinding {
         self.transaction.start_target(platform)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,

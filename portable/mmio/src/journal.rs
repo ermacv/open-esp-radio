@@ -13,8 +13,9 @@
 //! that word came before) and every memory as written so far: so a poll is
 //! ready at its first read, never, or as what was written makes it.
 //!
-//! Two runs over the same answers are compared by [`first_difference`],
-//! which names the first access where they part.
+//! Two runs over the same answers are compared by [`compare_runs`] (or
+//! their records by [`first_difference`]), which names the first access
+//! where they part: its memory and its word.
 //!
 //! The record is safe code: the memories are cells, and the journal is
 //! neither `Send` nor `Sync`.
@@ -403,6 +404,22 @@ pub fn first_difference(first: &[Access], second: &[Access]) -> Option<Differenc
         } => None,
         difference => Some(difference),
     }
+}
+
+/// Run `first` and `second` each over a journal of its own answering by
+/// `answers`, and compare their journals: the first access at which they
+/// part, none where they made the same accesses in the same order. Each run
+/// adds its memories to the journal it is given.
+pub fn compare_runs<A: Answers + Clone>(
+    answers: A,
+    first: impl FnOnce(&mut JournalLog<A>),
+    second: impl FnOnce(&mut JournalLog<A>),
+) -> Option<Difference> {
+    let mut one = JournalLog::new(answers.clone());
+    first(&mut one);
+    let mut other = JournalLog::new(answers);
+    second(&mut other);
+    first_difference(&one.accesses(), &other.accesses())
 }
 
 #[cfg(test)]

@@ -113,3 +113,26 @@ fn the_first_difference_names_the_first_access_where_two_runs_part() {
         })
     );
 }
+
+#[test]
+fn two_runs_over_the_same_answers_are_compared_by_their_journals() {
+    let writes = |values: [u32; 2]| {
+        move |log: &mut JournalLog<AsWritten>| {
+            let memory = log.block("block", 12, 0);
+            let mut block = Block::<_, Words>::journal(log, memory).unwrap();
+            block.write::<0>(values[0]);
+            let _ = block.read::<4>();
+            block.write::<0>(values[1]);
+        }
+    };
+    assert_eq!(
+        compare_runs(AsWritten, writes([1, 2]), writes([1, 2])),
+        None
+    );
+    let difference = compare_runs(AsWritten, writes([1, 2]), writes([1, 3])).unwrap();
+    assert_eq!(difference.index, 2);
+    let (first, second) = (difference.first.unwrap(), difference.second.unwrap());
+    assert_eq!((first.block, first.offset), ("block", 0));
+    assert_eq!((second.block, second.offset), ("block", 0));
+    assert_eq!((first.value, second.value), (2, 3));
+}

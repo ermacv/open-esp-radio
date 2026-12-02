@@ -204,7 +204,6 @@ impl PhyTxPowerTrackingTransition {
 
     /// Internal acknowledgement after the cursor consumed every complete record
     /// (or the unchanged skip branch). The same live child owns the request.
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) fn gain_published(&mut self) -> Result<(), PhyTxPowerTrackingTransitionError> {
         if !matches!(self.step, PhyTxPowerTrackingStep::RegenerateGain) {
             return Err(PhyTxPowerTrackingTransitionError::WrongCompletion);
@@ -273,16 +272,13 @@ pub enum PhyTxPowerTrackingBindingError {
 
 /// Affine small control edge. A stepped gain publisher never lowers a whole
 /// image through this route, even on the conservative common-driver path.
-#[cfg(any(target_arch = "riscv32", test))]
 pub(crate) struct ControlBinding(ControlEdge);
 /// The control edges a [`ControlBinding`] admits.
-#[cfg(any(target_arch = "riscv32", test))]
 #[derive(Clone, Copy)]
 enum ControlEdge {
     SetBbpllCalibration { calibration: PhyBbpllCalibration },
     ForceTxRx(PhyForceTxRxEdge),
 }
-#[cfg(any(target_arch = "riscv32", test))]
 impl ControlBinding {
     pub fn lower(action: PhyTxPowerTrackingAction) -> Result<Self, PhyTxPowerTrackingBindingError> {
         match action {
@@ -299,7 +295,6 @@ impl ControlBinding {
             _ => None,
         }
     }
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,

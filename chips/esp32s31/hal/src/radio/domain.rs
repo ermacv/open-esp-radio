@@ -204,13 +204,11 @@ impl RadioDomain {
     }
 
     /// Enable the Wi-Fi receive path on this owned domain.
-    #[cfg(target_arch = "riscv32")]
     pub fn enable_wifi_rx(&mut self) {
         crate::radio::ieee80211::baseband::enable_wifi(self.state.registers.radio_phy_mut());
     }
 
     /// Disable the Wi-Fi receive path on this owned domain.
-    #[cfg(target_arch = "riscv32")]
     pub fn disable_wifi_rx(&mut self) {
         crate::radio::ieee80211::baseband::disable_wifi(self.state.registers.radio_phy_mut());
     }

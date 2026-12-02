@@ -181,7 +181,6 @@ impl PhyBluetoothTxGainPublication {
         self.image
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1139,7 +1138,6 @@ impl PhyBluetoothI2cBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target(
         &mut self,
         platform: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1156,7 +1154,6 @@ impl PhyBluetoothI2cBinding {
         })
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge(
         &mut self,
         platform: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1205,7 +1202,6 @@ impl PhyBluetoothPbusBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1213,7 +1209,6 @@ impl PhyBluetoothPbusBinding {
         self.inner.start_target(registers)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1249,7 +1244,6 @@ impl PhyBluetoothPbusReadBinding {
         Self { selector, path }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1327,7 +1321,6 @@ impl PhyBluetoothTxGainPublicationBinding {
         Self { publication }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,

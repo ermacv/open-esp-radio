@@ -312,6 +312,20 @@ impl<'a> MacLocalTime<oer_portable_mmio::Host<'a>> {
     }
 }
 
+#[cfg(feature = "test-support")]
+impl<'a, A: oer_portable_mmio::journal::Answers>
+    MacLocalTime<oer_portable_mmio::journal::Journal<'a, A>>
+{
+    /// The counter's read over the memory `block` of a journal.
+    pub(crate) fn journal(
+        log: &'a oer_portable_mmio::journal::JournalLog<A>,
+        block: oer_portable_mmio::journal::JournalBlock,
+    ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+        oer_portable_mmio::Block::journal(log, block)
+            .map(|block| Self(WifiMacLocalTime::new(block)))
+    }
+}
+
 impl<P: Placement> MacLocalTime<P> {
     /// The counter now: a full-width wrapping value in microseconds, at the
     /// system timer's rate (observed on hardware).

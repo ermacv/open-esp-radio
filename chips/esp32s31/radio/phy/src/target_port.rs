@@ -126,6 +126,8 @@ pub use domain::{PhyRegisterConfig, PhyRegisterFailed};
 
 mod radio_lifecycle;
 pub(crate) use radio_lifecycle::PhyRfCloseTemperatureFailure;
+#[cfg(test)]
+mod journal_tests;
 
 use oer_chips_esp32s31_hal::system::owner::{
     PhyInitializationAccess, SharedPhyAccess, SharedPhyContext,
@@ -160,19 +162,6 @@ impl PhyGrantProtectPort for oer_chips_esp32s31_hal::radio::coex::PhyGrantProtec
 impl<G: PhyGrantProtectPort + ?Sized> PhyGrantProtectPort for &mut G {
     fn set_grant_protect(&mut self, enabled: bool) -> Result<(), PhyTargetPortError> {
         (**self).set_grant_protect(enabled)
-    }
-}
-
-/// The weak `phy_acquire_grant_protect` and `phy_release_grant_protect` of the
-/// PHY archive linked without the coexistence archive: both return without
-/// effect. Vendor comparison of PHY-only leaves uses this port.
-#[cfg(test)]
-pub struct WeakPhyGrantProtect;
-
-#[cfg(test)]
-impl PhyGrantProtectPort for WeakPhyGrantProtect {
-    fn set_grant_protect(&mut self, _enabled: bool) -> Result<(), PhyTargetPortError> {
-        Ok(())
     }
 }
 

@@ -631,15 +631,12 @@ fn render_owner(
                     "oer_portable_mmio::Block::host(words).map(Self)",
                 )
             };
-            let (hart_impl, hart_for) = if owner.part.hart_proof.is_some() {
-                ("<const H: u8>", "<H>")
-            } else {
-                ("", "")
-            };
             let _ = writeln!(
                 output,
-                "impl{hart_impl} {name}{hart_for} {{\n/// The owner of the part's device registers.\n\
-                 #[inline]\npub fn new(block: {name}Claim) -> Self {{\n{wrap}\n}}\n}}\n\n\
+                "impl<{hart}P: oer_portable_mmio::Placement> {name}<{hart_use}P> {{\n\
+                 /// The owner of the part's words: the PAC root's claim of its device\n\
+                 /// registers, or a block over a test's memory.\n\
+                 #[inline]\npub fn new(block: oer_portable_mmio::Block<P, {words}>) -> Self {{\n{wrap}\n}}\n}}\n\n\
                  impl<'a, {hart}> {name}<{hart_use}oer_portable_mmio::Host<'a>> {{\n\
                  /// The part over host memory, for tests of its accessors.\n\
                  pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_mmio::HostTooSmall> {{\n{wrap_host}\n}}\n}}\n"

@@ -220,12 +220,9 @@ fn execute<
 ) -> Result<(), Failure> {
     if let Some(micros) = binding.delay_micros() {
         let Some(limit) = crate::executor::wait::short_limit::<D>(u64::from(micros)) else {
-            #[cfg(target_arch = "riscv32")]
             return Err(Failure::Target(
                 crate::target_executor::PhyTargetPortError::HardwareCapabilityUnavailable,
             ));
-            #[cfg(not(target_arch = "riscv32"))]
-            return Err(Failure::Binding);
         };
         D::settle(counter, limit);
     }

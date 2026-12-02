@@ -1,7 +1,6 @@
 use crate::analog::i2c::analog_i2c;
 use oer_chips_esp32s31_hal::types::FrequencyRegisterMode;
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
-use oer_chips_esp32s31_hal::types::PhyClockPair;
 
 use super::{
     AdcRateAction, AdcRateCompletion, FilterDcapAction, FilterDcapCompletion, FilterDcapParameters,

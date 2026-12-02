@@ -336,7 +336,9 @@ pub(crate) fn phy_pac_mut<A: SharedPhyAccess + ?Sized>(
 }
 
 /// The generated blocks of the radio-PHY partition the access holds.
-pub(crate) fn phy_blocks<A: SharedPhyAccess + ?Sized>(access: &A) -> &RadioPhyParts<PlacementOf<A>> {
+pub(crate) fn phy_blocks<A: SharedPhyAccess + ?Sized>(
+    access: &A,
+) -> &RadioPhyParts<PlacementOf<A>> {
     &phy_pac(access).peripherals
 }
 

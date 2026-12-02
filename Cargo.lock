@@ -1469,6 +1469,7 @@ dependencies = [
  "oer-portable-diagnostics",
  "oer-portable-hot",
  "oer-portable-memory",
+ "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
  "oer-portable-time-virtual",
