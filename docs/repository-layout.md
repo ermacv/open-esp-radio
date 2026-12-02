@@ -71,9 +71,8 @@ chips/family/radio/ieee80211/policy/
 oer/
 hil/agent/
 hil/images/aes/
-hil/probes/{esp32s31-boot-smoke, esp32s31-case-c-sender, esp32s31-light-sleep,
-    esp32s31-mcycle, esp32s31-peer-overdue, esp32s31-rx-ring,
-    esp32s31-timer-facts}/
+hil/probes/{esp32s31-boot-smoke, esp32s31-case-c-sender, esp32s31-peer-overdue,
+    esp32s31-rx-ring, esp32s31-timer-facts}/
 hil/scenarios/{aes, radio-pair, timer-facts}/
 hil/services/{aes, radio-pair, timer-facts}/
 ```
@@ -162,7 +161,7 @@ driver, and under each protocol its port (`ieee80211/port`).
 Every package is `oer-` and its whole path: `protocols/ieee80211/wire` is
 `oer-protocols-ieee80211-wire`, `chips/esp32s31/hal` is
 `oer-chips-esp32s31-hal`, `tools/image/cli` is `oer-tools-image-cli` and
-`hil/probes/esp32s31-mcycle` is `oer-hil-probes-esp32s31-mcycle`. The
+`hil/probes/esp32s31-rx-ring` is `oer-hil-probes-esp32s31-rx-ring`. The
 application entry (`oer/`) is `oer`. Rust imports replace hyphens with
 underscores. A program called by name, such as the image linker or a
 privileged helper, sets its binary name with `[[bin]] name`. `cargo fw`

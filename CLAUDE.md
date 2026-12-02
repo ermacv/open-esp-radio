@@ -389,7 +389,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   (`agent`, `services`, `images` on the entry, `probes` below it,
   `scenarios` their host programs). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. Executables only in `examples/`, `hil/`,
   `tools/` and a chip's `bootstrap`. Every package is `oer-` plus its whole
-  path (`oer-chips-esp32s31-hal`, `oer-hil-probes-esp32s31-mcycle`); the
+  path (`oer-chips-esp32s31-hal`, `oer-hil-probes-esp32s31-rx-ring`); the
   entry is `oer`. A crate never sits inside another; a new crate needs a
   reason (dependency direction, license, target, independent consumer).
   A module read by one crate lives in that crate, unless a rule names its

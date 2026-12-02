@@ -8,8 +8,6 @@ members = [
     "hil/probes/esp32s31-case-c-sender",
     "hil/probes/esp32s31-rx-ring",
     "hil/probes/esp32s31-peer-overdue",
-    "hil/probes/esp32s31-mcycle",
-    "hil/probes/esp32s31-light-sleep",
     "hil/probes/esp32s31-timer-facts",
     "tools/vendor/scenario-cli",
     "tools/vendor/cli",
@@ -392,6 +390,9 @@ disallowed_methods = "deny"
 # step that cleans it, and no source allows it (the layer tests).
 struct_excessive_bools = "deny"
 fn_params_excessive_bools = "deny"
+# A state is a sum: an `Option` has one meaning, so an `Option` of an
+# `Option` is an enum that names its cases.
+option_option = "deny"
 # A cast that drops bits, a sign or wraps loses a value in silence, as a
 # dropped `must_use` result loses an error: `try_from` with the refusal
 # handled, or a type whose range makes the conversion lossless. A package

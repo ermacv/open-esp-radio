@@ -228,6 +228,7 @@ fn analysis(
     profile: &oer_tools_chip_profile::Profile,
     metadata: &serde_json::Value,
 ) -> Result<oer_tools_image_checks::linker::strict::Spec> {
+    no_proven_task_stack(metadata, package)?;
     let irq_stacks = crate::irq_stack::of_metadata(metadata, package, profile)?;
     Ok(oer_tools_image_checks::linker::strict::Spec {
         root: root.to_owned(),
@@ -243,6 +244,19 @@ fn analysis(
         task_stack_reserve_bytes: None,
         hot: crate::hot::of_metadata(metadata, package)?,
     })
+}
+
+/// A probe build proves no task stack: a manifest that declares one proven
+/// is refused, naming the build that proves it.
+fn no_proven_task_stack(metadata: &serde_json::Value, package: &str) -> Result<()> {
+    if crate::task_stack::of_metadata(metadata, package)?.proven {
+        return Err(format!(
+            "{package} declares `task-stack = \"proven\"`, which `cargo fw probe` does not \
+             prove: `cargo fw build` proves it"
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn linked_images(messages: &[u8]) -> Result<Vec<PathBuf>> {
@@ -289,6 +303,26 @@ fn runtime_links_match(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_probe_that_declares_a_proven_task_stack_is_refused_naming_cargo_fw_build() {
+        let metadata = |open_radio: serde_json::Value| {
+            serde_json::json!({ "packages": [
+                { "name": "probe", "metadata": { "open-radio": open_radio } },
+            ] })
+        };
+        let error = no_proven_task_stack(
+            &metadata(serde_json::json!({ "task-stack": "proven" })),
+            "probe",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("cargo fw build"), "{error}");
+        assert!(
+            no_proven_task_stack(&metadata(serde_json::json!({ "harts": ["boot"] })), "probe")
+                .is_ok()
+        );
+    }
 
     fn chips() -> Vec<String> {
         vec!["esp32s31".into(), "esp32x9".into()]

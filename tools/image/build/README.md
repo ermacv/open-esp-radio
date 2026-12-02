@@ -97,7 +97,8 @@ an image runs: each declared secondary uses its stack policy's launch template
 (`StackPolicy::for_image`), and every undeclared template stays unused. The
 image linker's analysis specification carries the same set.
 `cargo fw probe` emits reachability reports only, even for runtime-linked binaries;
-it does not run this gate.
+it does not run this gate. It proves no task stack and refuses a manifest that
+declares `task-stack = "proven"`, naming `cargo fw build`, which proves it.
 `cargo fw flash` uses an existing bundle without rerunning its checks.
 For app `build`, a `partial + ?` interrupt stack, an exceeded budget or an
 unadmitted assumption fails the build and CI; a bound conditional only on

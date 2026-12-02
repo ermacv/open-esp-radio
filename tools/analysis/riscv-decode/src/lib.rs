@@ -38,6 +38,10 @@
     )
 )]
 #![expect(
+    clippy::option_option,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::indexing_slicing,
     reason = "host tool: the ban covers the code an image reaches"
 )]

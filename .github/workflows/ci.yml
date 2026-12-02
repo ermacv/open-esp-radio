@@ -213,9 +213,17 @@ jobs:
           }
           cargo check --locked --target riscv32imafc-unknown-none-elf --features oer/esp32s31 $(firmware)
       - name: Image build
-        # Build unconfigured and fixed configured images for analysis without a board.
+        # Every probe whose manifest declares its task stacks proven, built
+        # as an image, whose build proves them; `cargo fw probe` refuses it.
         run: |
-          cargo fw build esp32s31-boot-smoke
+          meta=$(cargo metadata --format-version 1 --no-deps --locked)
+          images=$(jq -r '.packages[]
+            | select(.manifest_path | contains("/hil/probes/"))
+            | select(.metadata."open-radio"."task-stack" == "proven")
+            | .manifest_path | split("/") | .[-2]' <<<"$meta")
+          while read -r image; do
+            cargo fw build "$image"
+          done <<<"$images"
       - name: HIL image builds
         # Every HIL image the workspace builds, with the linked image's checks;
         # one outside the workspace (its `exclude`) is not built.
@@ -229,11 +237,13 @@ jobs:
           done <<<"$images"
       - name: Probe images
         # Compile every probe, including board self-checks, without vendor pins.
-        # Discover packages from the workspace so new probes join this check.
+        # Discover packages from the workspace so new probes join this check;
+        # one that declares its task stacks proven is the image build's.
         run: |
           meta=$(cargo metadata --format-version 1 --no-deps --locked)
           packages=$(jq -r '.packages[]
             | select(.manifest_path | contains("/hil/probes/"))
+            | select(.metadata."open-radio"."task-stack" != "proven")
             | .name' <<<"$meta")
           while read -r package; do
             cargo fw probe "$package"

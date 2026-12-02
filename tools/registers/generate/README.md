@@ -22,7 +22,8 @@ cargo registers generate --chip esp32s31 --check
 
 Every output is rendered before any is written; each file is replaced
 atomically. `--check` writes nothing and fails if an output is missing or
-differs. Host tools read the register model itself
+differs; the crate's test `committed_outputs` runs it for the S31, so the host
+tests fail when a committed output differs from what the model renders. Host tools read the register model itself
 (`oer_tools_registers_model::Chip::load`), each register's address, width and
 fields from `ChipModel::registers()`.
 

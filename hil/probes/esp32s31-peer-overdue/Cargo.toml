@@ -33,7 +33,6 @@ critical-section-hart = "boot"
 # Hart 1 starts during boot, runs its own interrupt-mode executor and serves
 # the boot hart's request and liveness beats.
 harts = ["boot", 1]
-task-stack = "proven"
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each only shrinks, toward 0.

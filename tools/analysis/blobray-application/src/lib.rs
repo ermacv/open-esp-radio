@@ -5,6 +5,10 @@
 //! that identity. No project, store, journal or worker participates, and every
 //! result stays with the caller.
 #![expect(
+    clippy::option_option,
+    reason = "host tool: the rule covers the code an image reaches"
+)]
+#![expect(
     clippy::allow_attributes_without_reason,
     reason = "host tool: the rule covers the code an image reaches"
 )]
