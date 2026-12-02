@@ -196,15 +196,6 @@ impl<C: Clock + ?Sized> Clone for BoundedWait<'_, '_, C> {
 
 impl<C: Clock + ?Sized> Copy for BoundedWait<'_, '_, C> {}
 
-impl<C: Clock + ?Sized> core::fmt::Debug for BoundedWait<'_, '_, C> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("BoundedWait")
-            .field("deadline", self.deadline)
-            .field("wait", &self.wait)
-            .finish()
-    }
-}
-
 impl<C: Clock + ?Sized> BoundedWait<'_, '_, C> {
     /// One wait: [`BootDeadline::poll`] of this wait, from now.
     ///
