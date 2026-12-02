@@ -16,9 +16,6 @@ small-ring = []
 # The decided geometry: thirty-two descriptors of 1 664 octets, one ordinary
 # MPDU a buffer, and twenty-four spares.
 buffers-1664 = []
-# The MAC handler pends the keeper for `RxSuccess` alone, not for
-# `Auxiliary` too.
-pend-on-receive = []
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }

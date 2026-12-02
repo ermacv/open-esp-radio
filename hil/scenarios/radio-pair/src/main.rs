@@ -124,7 +124,7 @@ const SMALL_RING: [Case; 3] = [
 ];
 
 /// The cases of the decided geometry, the receiver built with
-/// `buffers-1664`, and with `pend-on-receive` beside it: the figures.
+/// `buffers-1664`: the figures.
 const DECIDED: [Case; 4] = [
     Case {
         name: "top-rate",
@@ -140,27 +140,6 @@ const DECIDED: [Case; 4] = [
     },
     Case {
         name: "group-silence",
-        run: figures::group_silence,
-    },
-];
-
-/// The same cases for the receiver whose keeper is pended on `RxSuccess`
-/// alone (`pend-on-receive`): a case's name is in one group.
-const DECIDED_ON_RECEIVE: [Case; 4] = [
-    Case {
-        name: "top-rate-on-receive",
-        run: figures::top_rate_figures,
-    },
-    Case {
-        name: "top-rate-stalled-on-receive",
-        run: figures::top_rate_stalled,
-    },
-    Case {
-        name: "handler-entries-on-receive",
-        run: figures::handler_entries,
-    },
-    Case {
-        name: "group-silence-on-receive",
         run: figures::group_silence,
     },
 ];
@@ -301,15 +280,10 @@ mod take_down;
 mod whole_list;
 
 /// The scenario's cases by the receiver's build.
-const GROUPS: [oer_tools_hil_harness::Group; 4] = [
+const GROUPS: [oer_tools_hil_harness::Group; 3] = [
     oer_tools_hil_harness::Group::for_role(RECEIVER, &[], &CASES),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
-    oer_tools_hil_harness::Group::for_role(
-        RECEIVER,
-        &["buffers-1664", "pend-on-receive"],
-        &DECIDED_ON_RECEIVE,
-    ),
 ];
 
 fn main() -> ExitCode {

@@ -70,24 +70,6 @@ pub struct MacRaise<T, R, X, L> {
     seen: LatchRaise<MacInterruptSeenSet>,
     fatal: AffineSpscSender<'static, u32, 1>,
     keeper: Pend<T, R, X, L, 0>,
-    pend_on: KeeperPendOn,
-}
-
-/// The receive events that pend the keeper, as the composition gives them.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum KeeperPendOn {
-    /// `RxSuccess` and `Auxiliary`.
-    ReceiveAndAuxiliary,
-    /// `RxSuccess` alone.
-    Receive,
-}
-
-impl KeeperPendOn {
-    /// Whether `seen` pends the keeper.
-    fn pends(self, seen: MacInterruptSeenSet) -> bool {
-        seen.contains(MacInterruptSeen::RxSuccess)
-            || (self == Self::ReceiveAndAuxiliary && seen.contains(MacInterruptSeen::Auxiliary))
-    }
 }
 
 /// What the MAC handler raised, as its reader takes it.
@@ -114,7 +96,6 @@ pub fn mac_hand_over<T, R, X, L>(
     seen: &'static mut Latch<MacInterruptSeenSet>,
     fatal: &'static mut AffineSpscQueue<u32, 1>,
     keeper: Pend<T, R, X, L, 0>,
-    pend_on: KeeperPendOn,
 ) -> (MacRaise<T, R, X, L>, MacSeen) {
     let (raise, take) = seen.split();
     let (send, receive) = fatal.split();
@@ -123,7 +104,6 @@ pub fn mac_hand_over<T, R, X, L>(
             seen: raise,
             fatal: send,
             keeper,
-            pend_on,
         },
         MacSeen {
             seen: take,
@@ -134,8 +114,7 @@ pub fn mac_hand_over<T, R, X, L>(
 
 /// The MAC bank's handler: RAW and STATUS sampled, what they hold latched,
 /// the sample acknowledged, and the keeper pended from this handler's
-/// witness (`here`) for the receive events the composition names
-/// ([`KeeperPendOn`]). A fatal assertion's RAW word is kept, the
+/// witness (`here`) for a receive (`RxSuccess` or `Auxiliary`). A fatal assertion's RAW word is kept, the
 /// first until its reader takes it, and the RAW sample is acknowledged after
 /// it, so the line goes quiet with nothing observed lost; a later one is
 /// seen as `FatalWordNotKept`. Not established: whether an acknowledged
@@ -175,7 +154,14 @@ pub fn wifi_interrupt<E, T, R, X, L>(
             events.acknowledge_status(status);
         }
     }
-    if raise.pend_on.pends(seen) {
+    // `Auxiliary` pends the keeper too. Pended on `RxSuccess` alone (the
+    // vendor's choice), a unit's longest wait from its `RxSuccess` entry was
+    // 1 510 and 1 493 cycles against at most 905 with both, at 54 Mb/s on
+    // 32 x 1 664; with both, in two of three runs no unit was served after
+    // its `RxSuccess` entry: an `Auxiliary` entry had served it before.
+    // SOURCE: s31-a, the A, B, A, B, A series at 374e76aed
+    // (evidence/579/session1-374e76aed, `top-rate`).
+    if seen.contains(MacInterruptSeen::RxSuccess) || seen.contains(MacInterruptSeen::Auxiliary) {
         raise.keeper.from_handler(&here);
     }
 }

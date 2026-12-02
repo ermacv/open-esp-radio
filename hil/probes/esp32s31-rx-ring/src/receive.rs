@@ -191,7 +191,9 @@ pub(crate) mod stamps {
     /// The first statement of a MAC handler's entry whose STATUS sample held
     /// `RxSuccess`: the cause of the units the next service serves, kept
     /// until that service takes it. An entry with `Auxiliary` alone stamps
-    /// nothing, so in either pend build the wait runs from the same cause.
+    /// nothing, and a unit an `Auxiliary` entry served before its
+    /// `RxSuccess` entry is not timed: the empty service after that entry
+    /// takes the stamp.
     pub(crate) fn cause(cycles: u32) {
         let _kept = CAUSE.compare_exchange(0, stamp(cycles), Relaxed, Relaxed);
     }
