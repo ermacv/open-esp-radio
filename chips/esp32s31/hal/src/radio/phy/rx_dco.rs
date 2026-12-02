@@ -5,14 +5,12 @@
 //! ROM `phy_pbus_rx_dco_cal` at `0x2f82_8f44`, size `0x228`, independently
 //! uses the same field around its bounded measurement graph.
 
-#[cfg(target_arch = "riscv32")]
 use crate::{
     radio::phy::restore::{RxDcoControlPrepareError, RxDcoControlRestoreError},
     system::owner::{SharedPhyAccess, phy_parts_mut},
 };
 
 use oer_chips_esp32s31_pac::Bits;
-#[cfg(target_arch = "riscv32")]
 use {oer_chips_esp32s31_pac::fe::PhyRxDcoOracle, oer_portable_mmio::Placement};
 
 /// Opaque capture of the two-bit RX-DCO calibration control field.
@@ -39,7 +37,6 @@ impl RxDcoControlField {
 }
 
 /// Capture the RX-DCO control field, then clear it with a fresh RMW.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn capture_and_clear<P: Placement>(rx_dco: &mut PhyRxDcoOracle<P>) -> RxDcoControlField {
     let saved = rx_dco.read_control().bits_22_23_opaque();
     // SOURCE: BLOB_LIBPHY_PHY_XTAL_DUTY_CAL, ROM_REV0_PHY_RX_DCO_CAL.
@@ -50,7 +47,6 @@ pub(crate) fn capture_and_clear<P: Placement>(rx_dco: &mut PhyRxDcoOracle<P>) ->
 }
 
 /// Restore one captured RX-DCO control field with a fresh RMW.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn restore<P: Placement>(rx_dco: &mut PhyRxDcoOracle<P>, field: RxDcoControlField) {
     rx_dco.modify_control(|w| {
         w.set_bits_22_23_opaque(field.0);
@@ -59,7 +55,6 @@ pub(crate) fn restore<P: Placement>(rx_dco: &mut PhyRxDcoOracle<P>, field: RxDco
 
 /// Write back one RX-DCO control field a calibration saved: the PHY's
 /// take-down's atom for what the restore slot owed.
-#[cfg(target_arch = "riscv32")]
 pub fn write_back_control(registers: &mut impl SharedPhyAccess, field: RxDcoControlField) {
     restore(
         &mut crate::phy_blocks_mut(registers).phy_rx_dco_oracle,
@@ -73,7 +68,6 @@ pub fn write_back_control(registers: &mut impl SharedPhyAccess, field: RxDcoCont
 /// one fresh read before entering the nested RX-DCO measurement. The route
 /// restore slot owns the saved field and supports the two reviewed nesting
 /// levels.
-#[cfg(target_arch = "riscv32")]
 pub fn prepare_control_restore(
     registers: &mut impl SharedPhyAccess,
 ) -> Result<(), RxDcoControlPrepareError> {
@@ -86,7 +80,6 @@ pub fn prepare_control_restore(
 /// Complete pinned `phy_xtal_duty_cal` performs one fresh read and replaces
 /// only the generated field after the nested measurement. The saved value
 /// never leaves the HAL.
-#[cfg(target_arch = "riscv32")]
 pub fn restore_control(
     registers: &mut impl SharedPhyAccess,
 ) -> Result<(), RxDcoControlRestoreError> {

@@ -10,9 +10,7 @@
 use crate::radio::phy::registers::{BasebandRegisters, ClockRegisters, PhyPlacement};
 use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::fe;
-#[cfg(target_arch = "riscv32")]
 use oer_chips_esp32s31_pac::fe::PhyPbus;
-#[cfg(any(test, target_arch = "riscv32"))]
 use {oer_chips_esp32s31_pac::fe::PhyFedataRecovered, oer_portable_mmio::Placement};
 
 use crate::radio::phy::i2c::PhyAdcRate;
@@ -123,7 +121,6 @@ pub(crate) fn configure_tone_path_0<P: PhyPlacement>(
 }
 
 /// Apply both fresh-read edges of complete ROM `phy_fe_txrx_reset`.
-#[cfg(any(test, target_arch = "riscv32"))]
 pub(crate) fn reset_frontend_txrx<P: Placement>(fedata: &mut PhyFedataRecovered<P>) {
     // SOURCE: ROM_REV0_PHY_BLOBRAY_GAPS.
     fedata.modify_word_0440_opaque(|w| {
@@ -154,7 +151,6 @@ pub fn enable_iq_correction_modes<P: PhyPlacement>(bb: &mut BasebandRegisters<P>
 }
 
 /// Enter the RXIQ root correction mode: the complete pinned parent's prefix.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn begin_rxiq_root_correction<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_control(|w| {
@@ -175,7 +171,6 @@ pub(crate) fn begin_rxiq_root_correction<P: PhyPlacement>(bb: &mut BasebandRegis
 }
 
 /// Leave the RXIQ root correction mode: the complete pinned parent's suffix.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn end_rxiq_root_correction<P: PhyPlacement>(
     bb: &mut BasebandRegisters<P>,
     pbus: &mut PhyPbus<P::Fe>,
@@ -959,7 +954,6 @@ pub fn configure_adc_rate<P: PhyPlacement>(bb: &mut BasebandRegisters<P>, rate: 
 /// This is the exact prefix of complete rev0 ROM `phy_fe_reg_init` at
 /// `0x2f82_7740`, size `0xf6`. The table-memory edge remains between this
 /// operation and [`initialize_front_end_suffix`].
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn initialize_front_end_prefix<P: PhyPlacement>(
     bb: &mut BasebandRegisters<P>,
     pbus: &mut PhyPbus<P::Fe>,

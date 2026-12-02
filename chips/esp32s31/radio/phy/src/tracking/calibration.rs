@@ -149,16 +149,6 @@ pub struct PhyCalibrationDcodeCompletion {
     result: Result<crate::analog::dcode::PhyDcodeOutcome, crate::analog::dcode::PhyDcodeFailure>,
 }
 
-impl PhyCalibrationDcodeCompletion {
-    /// Inspect measured codes or terminal failure without publishing parent state.
-    #[cfg(test)]
-    pub const fn result(
-        &self,
-    ) -> Result<crate::analog::dcode::PhyDcodeOutcome, crate::analog::dcode::PhyDcodeFailure> {
-        self.result
-    }
-}
-
 /// Opaque terminal result of complete RX-DC calibration and table generation.
 ///
 /// ```compile_fail
@@ -883,7 +873,6 @@ impl PhyCalibrationTxGainBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -901,7 +890,6 @@ impl PhyCalibrationTxGainBinding {
 }
 
 impl PhyCalibrationTxDcPwdetTransition {
-    #[cfg(target_arch = "riscv32")]
     pub(crate) fn transition_mut(
         &mut self,
     ) -> &mut crate::tx::dc_power_detector::PhyTxDcPwdetTransition {
@@ -922,14 +910,6 @@ impl PhyCalibrationTxDcPwdetTransition {
 
     pub const fn action(&self) -> crate::tx::dc_power_detector::PhyTxDcPwdetAction {
         self.child.action()
-    }
-
-    #[cfg(test)]
-    pub fn advance(
-        &mut self,
-        completion: crate::tx::dc_power_detector::PhyTxDcPwdetCompletion,
-    ) -> Result<(), crate::tx::dc_power_detector::PhyTxDcPwdetTransitionError> {
-        self.child.advance(completion)
     }
 
     #[cfg(test)]
@@ -1072,14 +1052,6 @@ impl PhyCalibrationDcodeTransition {
 
     pub const fn action(&self) -> crate::analog::dcode::PhyDcodeAction {
         self.child.action()
-    }
-
-    #[cfg(test)]
-    pub fn advance(
-        &mut self,
-        completion: crate::analog::dcode::PhyDcodeCompletion,
-    ) -> Result<(), crate::analog::dcode::PhyDcodeTransitionError> {
-        self.child.advance(completion)
     }
 
     #[cfg(test)]
@@ -1271,7 +1243,6 @@ impl PhyCalibrationTrackingRegisterBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1331,7 +1302,6 @@ impl PhyCalibrationTrackingMacBasebandBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target<R: oer_chips_esp32s31_hal::system::owner::PhyInitializationAccess>(
         self,
         registers: &mut R,

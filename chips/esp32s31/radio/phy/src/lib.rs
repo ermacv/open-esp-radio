@@ -17,18 +17,6 @@
 // A forgotten owner never releases what it holds, such as a modem clock lease,
 // so radio ownership must end in `Drop`.
 #![deny(clippy::mem_forget)]
-// The registration and tracking graphs run only through the chip target
-// ports, which exist only for `riscv32`. Host builds type-check the graphs and
-// their hardware bindings, and tests drive the models, but nothing on the host
-// calls every binding. Dead code is enforced by the chip build.
-#![cfg_attr(
-    not(target_arch = "riscv32"),
-    expect(
-        dead_code,
-        unused_imports,
-        reason = "host builds type-check the graphs that only chip target ports drive"
-    )
-)]
 #![cfg_attr(
     test,
     allow(
@@ -97,16 +85,13 @@ macro_rules! placed {
 
 pub mod executor;
 pub mod serial;
-#[cfg(target_arch = "riscv32")]
 mod target_executor;
-#[cfg(target_arch = "riscv32")]
 mod target_port;
 
 mod analog;
 mod calibration;
 mod channel;
 mod hardware;
-#[cfg(any(target_arch = "riscv32", test))]
 mod lifecycle;
 mod ordinal;
 mod rx;
@@ -155,19 +140,14 @@ pub use {
 /// checks of typed timeout paths. This is not a microsecond duration: direct
 /// readiness sampling and timer-backed bus retries have different costs.
 pub const HARDWARE_EDGE_LIMIT: u16 = 10_000;
-#[cfg(target_arch = "riscv32")]
 pub use executor::wait::PhyShortDelay;
-#[cfg(target_arch = "riscv32")]
 pub use target_executor::PhyTargetPortError;
-#[cfg(target_arch = "riscv32")]
 pub use target_executor::RomShortDelay;
-#[cfg(target_arch = "riscv32")]
 pub use target_port::{
     ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
     TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, register, select_channel,
     switch_channel, track, wake,
 };
-#[cfg(target_arch = "riscv32")]
 pub use target_port::{
     NoopPhyTargetObserver, PhyGrantProtectPort, PhyParamTrackingPortError, PhyRegisterConfig,
     PhyRegisterFailed, PhyRfBoundary, PhyTargetObserver, PhyTargetPortCounters,

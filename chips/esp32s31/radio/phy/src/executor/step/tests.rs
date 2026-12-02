@@ -403,6 +403,16 @@ impl Registers for Io {
         )
         .unwrap_or_else(Step::Failure)
     }
+    fn rfpll_atom<
+        D: crate::executor::wait::PhyShortDelay,
+        C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
+    >(
+        &mut self,
+        _clock: &C,
+        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
+    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure> {
+        self.frequency::<D>(binding)
+    }
     fn i2c_status(&mut self) -> u8 {
         self.atom();
         u8::from(self.busy.get())
@@ -1014,6 +1024,16 @@ impl Registers for CommandCost<'_> {
                 .expect("time fits");
         }
         step
+    }
+    fn rfpll_atom<
+        D: crate::executor::wait::PhyShortDelay,
+        C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
+    >(
+        &mut self,
+        clock: &C,
+        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
+    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure> {
+        self.io.rfpll_atom::<D, _>(clock, binding)
     }
     fn i2c_status(&mut self) -> u8 {
         self.io.i2c_status()

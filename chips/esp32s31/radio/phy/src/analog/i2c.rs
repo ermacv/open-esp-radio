@@ -31,23 +31,18 @@ use crate::analog::{
         PhyPbusForceTest,
     },
 };
-#[cfg(target_arch = "riscv32")]
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
 
 use oer_chips_esp32s31_hal::radio::phy::i2c::PhyAdcRate;
 
-#[cfg(target_arch = "riscv32")]
 use oer_chips_esp32s31_hal::radio::phy::i2c as hal_phy_i2c;
 pub(crate) use oer_chips_esp32s31_hal::radio::phy::i2c::{Address, Field, analog_i2c};
 
 mod profile;
 
-const PHY_I2C_SDM_STABLE_VALUE: u8 = 0x5b;
+pub(crate) const PHY_I2C_SDM_STABLE_VALUE: u8 = 0x5b;
 const PHY_I2C_SDM_DEADLINE_CYCLES: u32 = 9_999;
-
-#[cfg(test)]
-use crate::serial::PhyI2cError;
 
 /// Program the complete PHY-I2C command RAM from Rust-owned cold state.
 ///
@@ -58,7 +53,6 @@ use crate::serial::PhyI2cError;
 /// Basis: complete
 /// `libphy.a[phy_i2c.o]::phy_i2c_master_cmd_mem_init`; destinations come from
 /// the SVD-generated 45-element command-RAM array.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_i2c_master_command_memory(
     registers: &mut impl SharedPhyAccess,
     parameter: PhyRfInitParameterSnapshot,
@@ -67,7 +61,6 @@ pub fn configure_i2c_master_command_memory(
 }
 
 /// Execute the current-vendor 22-pair retained-wake analog initialization.
-#[cfg(target_arch = "riscv32")]
 pub async fn configure_i2c_initialization_stage_two(
     registers: &mut impl SharedPhyAccess,
     parameter: PhyRfInitParameterSnapshot,
@@ -94,7 +87,6 @@ pub async fn configure_i2c_initialization_stage_two(
 /// This leaf deliberately stops before the delay and delegates to the
 /// family PHY driver over shared-PHY atoms. Basis: complete pinned `libphy.a[phy_reg.o]` sequence at
 /// offsets `0x2e..0x4e`; field identities remain private to the custom PAC.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_open_i2c_pre_delay(registers: &mut impl SharedPhyAccess) {
     oer_chips_family_radio_phy::analog_i2c::prepare_open_i2c_pre_delay(
         &mut oer_chips_esp32s31_hal::radio::phy::analog_i2c::power_port(registers),
@@ -106,7 +98,6 @@ pub fn configure_open_i2c_pre_delay(registers: &mut impl SharedPhyAccess) {
 /// The family driver preserves the conditional PMU reset edge. Basis:
 /// complete pinned `libphy.a[phy_reg.o]::phy_open_i2c_xpd_new`; PMU field
 /// identities remain private to the custom PAC.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_open_i2c_power_and_pulse(registers: &mut impl SharedPhyAccess) {
     oer_chips_family_radio_phy::analog_i2c::complete_open_i2c_power_and_reset(
         &mut oer_chips_esp32s31_hal::radio::phy::analog_i2c::power_port(registers),
@@ -385,39 +376,6 @@ impl MaskedI2cWriteBinding {
         self.transaction.action()
     }
 
-    #[cfg(test)]
-    pub fn read_started(&mut self) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.read_started()
-    }
-
-    #[cfg(test)]
-    pub fn write_started(&mut self) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.write_started()
-    }
-
-    #[cfg(test)]
-    pub fn observe_read_result(
-        &mut self,
-        result: Result<u8, PhyI2cError>,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_read_result(result)
-    }
-
-    #[cfg(test)]
-    pub fn observe_write_result(
-        &mut self,
-        result: Result<(), PhyI2cError>,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_write_result(result)
-    }
-
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -425,7 +383,6 @@ impl MaskedI2cWriteBinding {
         self.transaction.start_target(platform)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &P,
@@ -617,7 +574,6 @@ impl PhyRfInitParameterSnapshot {
         )
     }
 
-    #[cfg(target_arch = "riscv32")]
     const fn pac_command_memory_inputs(self) -> hal_phy_i2c::PhyI2cCommandMemoryInputs {
         hal_phy_i2c::PhyI2cCommandMemoryInputs::new(
             self.parameter_18e,

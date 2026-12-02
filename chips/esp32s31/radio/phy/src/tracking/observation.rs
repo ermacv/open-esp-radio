@@ -56,7 +56,6 @@ impl ReadinessTrace {
     pub fn complete(&self) -> bool {
         self.commands < u8::MAX && usize::from(self.not_ready_count) <= self.not_ready.len()
     }
-    #[cfg(any(target_arch = "riscv32", test))]
     #[inline(never)]
     pub(crate) fn yield_resumed(&mut self, elapsed: u64) {
         if let (Ok(elapsed), Some(count), Some(total)) = (
@@ -73,12 +72,10 @@ impl ReadinessTrace {
             self.not_ready_count = u8::MAX;
         }
     }
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) fn command_started(&mut self, at: oer_portable_time::Instant) {
         self.commands = self.commands.saturating_add(1);
         self.command_at = at;
     }
-    #[cfg(any(target_arch = "riscv32", test))]
     #[inline(never)]
     pub(crate) fn checked(
         &mut self,
@@ -362,7 +359,6 @@ impl Operation {
     /// Minimum searches and sampled inner/outer edges belong exclusively to
     /// the explicit RX-step profile. Even a start/terminal timestamp pair per
     /// minimum materially perturbs the calibration path it is meant to time.
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) const fn is_rx_gain_region(self) -> bool {
         matches!(
             self,
@@ -531,7 +527,6 @@ pub struct RxGainExecution {
 
 impl RxGainExecution {
     /// Associate an engine maximum with its retained action after the poll stamp.
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) fn observe_engine(&mut self, timing: &EngineTiming, action: u8) {
         for (index, elapsed) in [timing.maximum_micros, timing.maximum_ready_micros]
             .into_iter()
@@ -547,7 +542,6 @@ impl RxGainExecution {
 
 impl EngineTiming {
     /// Merge completed action records outside the measured driver.
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) fn merge(&mut self, other: &Self) {
         self.invalid |= other.invalid;
         macro_rules! add {

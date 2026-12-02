@@ -10,12 +10,16 @@ use crate::{radio::modem::WifiBasebandAgcUpdate, radio::phy::RadioPhyRegisters};
 /// SOURCE\[`libphy.a[phy_init.o]::register_chipv7_phy`, size `0x1e6`].
 /// Complete ROM `phy_wifi_enable_set` independently identifies the Wi-Fi
 /// enable control; the other cleared control remains semantically unknown.
-pub fn prepare_cold_start(registers: &mut RadioPhyRegisters) {
+pub fn prepare_cold_start<P: crate::radio::phy::registers::RadioPlacement>(
+    registers: &mut RadioPhyRegisters<P>,
+) {
     registers.clear_cold_start_wifi_control();
 }
 
 /// Apply the single low update bit used by complete ROM `phy_bb_reg_init`.
-pub fn set_baseband_init_control(registers: &mut RadioPhyRegisters) {
+pub fn set_baseband_init_control<P: crate::radio::phy::registers::RadioPlacement>(
+    registers: &mut RadioPhyRegisters<P>,
+) {
     registers.set_bb_agc_update_mode(WifiBasebandAgcUpdate::Initialization);
 }
 
@@ -38,7 +42,9 @@ pub fn disable_wifi<P: crate::radio::phy::registers::RadioPlacement>(
 }
 
 /// Apply the final system-register update from ROM `phy_bb_agc_reg_update`.
-pub fn enable_agc_register_update(registers: &mut RadioPhyRegisters) {
+pub fn enable_agc_register_update<P: crate::radio::phy::registers::RadioPlacement>(
+    registers: &mut RadioPhyRegisters<P>,
+) {
     registers.set_bb_agc_update_mode(WifiBasebandAgcUpdate::RegisterUpdatesEnabled);
 }
 
@@ -46,7 +52,9 @@ pub fn enable_agc_register_update(registers: &mut RadioPhyRegisters) {
 ///
 /// SOURCE\[rev0 ROM `phy_mac_enable_bb` at `0x2f82_7836`, size `0x2a`].
 /// The three separate calls deliberately preserve its three fresh RMW edges.
-pub fn enable_mac_baseband(registers: &mut RadioPhyRegisters) {
+pub fn enable_mac_baseband<P: crate::radio::phy::registers::RadioPlacement>(
+    registers: &mut RadioPhyRegisters<P>,
+) {
     registers.enable_mac_baseband();
 }
 

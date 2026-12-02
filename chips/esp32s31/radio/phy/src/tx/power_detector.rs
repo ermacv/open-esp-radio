@@ -15,8 +15,6 @@
 //! copied.
 
 use crate::analog::pbus::PhyPbusForceTest;
-#[cfg(test)]
-use crate::calibration::estimator::phy_linear_to_db;
 use oer_chips_esp32s31_hal::types::PhyClockPair;
 
 // Complete rev0 ROM `phy_pwdet_ref_code+0x24` and `+0x50` load `a0 = 4`
@@ -789,7 +787,6 @@ impl PhyPwdetReadyBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target<
         C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
     >(
@@ -912,7 +909,6 @@ impl PhyPwdetMmioBinding {
         Ok(Self { action })
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -1097,7 +1093,6 @@ impl PhyPwdetPbusBinding {
         }
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn start_target(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1107,7 +1102,6 @@ impl PhyPwdetPbusBinding {
             .map_err(map_pbus_hardware_error)
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn sample_target_once(
         &mut self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,

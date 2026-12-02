@@ -26,7 +26,7 @@ pub enum PhyTrackingDiagnostics {
     /// host tests drive the children with it to show it changes no hardware
     /// work.
     #[cfg_attr(
-        all(not(test), target_arch = "riscv32"),
+        not(test),
         expect(
             dead_code,
             reason = "the pinned ESP32-S31 policy disables diagnostic printing"
@@ -671,7 +671,6 @@ impl<'state> PhyParamTrackingTxPowerTransition<'state> {
         })
     }
 
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) fn parts(
         &mut self,
     ) -> (

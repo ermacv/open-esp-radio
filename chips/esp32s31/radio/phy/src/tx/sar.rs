@@ -57,7 +57,6 @@ pub enum Error {
 /// [`Error::NotReady`] at the bound, with what was observed;
 /// [`Error::DeadlineOverflow`] before any edge when the bound is past the
 /// timer's range.
-#[cfg(any(target_arch = "riscv32", test))]
 pub(crate) async fn convert<D: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
     io: &mut impl Io,
     timer: &T,
@@ -104,7 +103,6 @@ pub(crate) async fn convert<D: PhyShortDelay, T: Timer + SettleCounter + WaitTal
 }
 
 /// A named settle of `micros`, which `D` completes synchronously.
-#[cfg(any(target_arch = "riscv32", test))]
 async fn settle<D: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &T,
     micros: u64,
@@ -114,7 +112,6 @@ async fn settle<D: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>
         .map_err(|_| Error::DeadlineOverflow)
 }
 
-#[cfg(target_arch = "riscv32")]
 impl Io for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
     fn arm_tone(&mut self) {
         crate::hardware::arm_phy_power_detector_tone(self);

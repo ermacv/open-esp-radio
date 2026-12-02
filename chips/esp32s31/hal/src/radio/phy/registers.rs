@@ -6,6 +6,8 @@ use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
 pub(crate) mod host;
+#[cfg(feature = "test-support")]
+pub mod journal;
 
 /// Placements of the physical blocks a PHY operation spans.
 pub trait PhyPlacement {
@@ -272,10 +274,6 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     )]
     pub(crate) phy_adc_dump_recovered_modem_datadump:
         oer_chips_esp32s31_pac::modem_datadump::PhyAdcDumpRecoveredModemDatadump<P::ModemDatadump>,
-    #[cfg_attr(
-        not(target_arch = "riscv32"),
-        expect(dead_code, reason = "a block only the chip build's programs read")
-    )]
     pub(crate) phy_fedata_recovered: oer_chips_esp32s31_pac::fe::PhyFedataRecovered<P::Fe>,
     #[expect(
         dead_code,
@@ -284,10 +282,6 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     pub(crate) phy_fedata_wifi_recovered: oer_chips_esp32s31_pac::fe::PhyFedataWifiRecovered<P::Fe>,
     pub(crate) phy_i2c_command_ram:
         oer_chips_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam<P::I2cRam>,
-    #[cfg_attr(
-        not(target_arch = "riscv32"),
-        expect(dead_code, reason = "a block only the chip build's programs read")
-    )]
     pub(crate) phy_iq_estimator_oracle: oer_chips_esp32s31_pac::fe::PhyIqEstimatorOracle<P::Fe>,
     pub(crate) bluetooth_lp_timer_clock:
         oer_chips_esp32s31_pac::modem_lpcon::BluetoothLpTimerClock<P::ModemLpcon>,
@@ -301,10 +295,6 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     pub(crate) lp_periclkrst: oer_chips_esp32s31_pac::lp_peri_clkrst::LpPericlkrst<P::LpPeri>,
     pub(crate) lp_tsens: oer_chips_esp32s31_pac::tsens::LpTsens<P::Tsens>,
     pub(crate) i2c_ana_mst: oer_chips_esp32s31_pac::i2c_ana_mst::I2cAnaMst<P::I2c>,
-    #[cfg_attr(
-        not(target_arch = "riscv32"),
-        expect(dead_code, reason = "a block only the chip build's programs read")
-    )]
     pub(crate) phy_memory: oer_chips_esp32s31_pac::fe::PhyMemory<P::Fe>,
     #[expect(
         dead_code,
@@ -312,15 +302,7 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     )]
     pub(crate) phy_nrx_recovered_gaps:
         oer_chips_esp32s31_pac::wifi_bb::PhyNrxRecoveredGaps<P::WifiBb>,
-    #[cfg_attr(
-        not(target_arch = "riscv32"),
-        expect(dead_code, reason = "a block only the chip build's programs read")
-    )]
     pub(crate) phy_pbus: oer_chips_esp32s31_pac::fe::PhyPbus<P::Fe>,
-    #[cfg_attr(
-        not(target_arch = "riscv32"),
-        expect(dead_code, reason = "a block only the chip build's programs read")
-    )]
     pub(crate) phy_rx_dco_oracle: oer_chips_esp32s31_pac::fe::PhyRxDcoOracle<P::Fe>,
 }
 

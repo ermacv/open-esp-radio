@@ -88,10 +88,6 @@ pub enum BluetoothTxPowerControlRestoreError {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-#[cfg_attr(
-    not(any(target_arch = "riscv32", test)),
-    expect(dead_code, reason = "chip's")
-)]
 pub(super) enum Restore {
     #[default]
     TemperatureIdle,
@@ -181,7 +177,6 @@ impl PhyRouteState {
         self.registration.begin()
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub(crate) const fn txdc_pending(&self) -> bool {
         matches!(self.restore, Restore::TxDcPwdet(_))
     }
@@ -213,7 +208,6 @@ impl PhyRouteState {
     /// The slot is filled before either temporary field is published. A
     /// second caller is rejected without touching MMIO, so it cannot steal
     /// the first caller's restore authority.
-    #[cfg(any(test, target_arch = "riscv32"))]
     pub(crate) fn prepare_txdc_with<Port: ?Sized>(
         &mut self,
         port: &mut Port,
@@ -232,7 +226,6 @@ impl PhyRouteState {
     }
 
     /// Restore the saved TX-DC fields and only then release the slot.
-    #[cfg(any(test, target_arch = "riscv32"))]
     pub(crate) fn restore_txdc_with(
         &mut self,
         restore: impl FnOnce(TxDcPwdetFields),
@@ -275,7 +268,6 @@ impl PhyRouteState {
     ///
     /// The crystal-duty operation masks this field around a nested RX-DCO
     /// calibration which independently performs the same sequence.
-    #[cfg(any(test, target_arch = "riscv32"))]
     pub(crate) fn prepare_rx_dco_with(
         &mut self,
         capture: impl FnOnce() -> RxDcoControlField,
@@ -293,7 +285,6 @@ impl PhyRouteState {
     }
 
     /// Restore the most recent RX-DCO control capture.
-    #[cfg(any(test, target_arch = "riscv32"))]
     pub(crate) fn restore_rx_dco_with(
         &mut self,
         restore: impl FnOnce(RxDcoControlField),

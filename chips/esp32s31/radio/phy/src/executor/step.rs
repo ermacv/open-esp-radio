@@ -58,7 +58,6 @@ pub(crate) enum Failure {
     DeadlineOverflow,
     TimedOut,
     Binding,
-    #[cfg(target_arch = "riscv32")]
     Target(crate::target_executor::PhyTargetPortError),
 }
 #[cfg(test)]
@@ -332,12 +331,9 @@ impl<'a> Job<'a> {
                     return Ok(Step::Complete);
                 }
                 if *remaining == 0 {
-                    #[cfg(target_arch = "riscv32")]
                     return Err(Failure::Target(
                         crate::target_executor::PhyTargetPortError::RfOperationLimit,
                     ));
-                    #[cfg(not(target_arch = "riscv32"))]
-                    return Err(Failure::Binding);
                 }
                 *remaining -= 1;
                 self.ready_started = Some(clock.now());

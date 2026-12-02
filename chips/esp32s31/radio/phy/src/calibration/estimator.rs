@@ -73,7 +73,6 @@ pub enum PhyDcIqEnable {
     Measurement(PhyEstimatorMeasurement),
 }
 
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_target(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     control: u16,
@@ -81,7 +80,6 @@ pub(crate) fn configure_target(
     oer_chips_esp32s31_hal::radio::phy::iq_estimator::configure(registers, control);
 }
 
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn set_enable_target(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     enable: PhyDcIqEnable,
@@ -99,7 +97,6 @@ pub(crate) fn set_enable_target(
     }
 }
 
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn sample_readiness_target(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
 ) -> PhyDcIqReadinessSnapshot {
@@ -120,7 +117,6 @@ pub(crate) fn sample_readiness_target(
     }
 }
 
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn read_accumulators_target(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
 ) -> PhyDcIqAccumulatorSnapshot {
@@ -647,17 +643,6 @@ impl PhyDcIqMmioBinding {
         Ok(Self { action })
     }
 
-    #[cfg(test)]
-    pub const fn action(&self) -> PhyDcIqAction {
-        match self.action {
-            PhyDcIqMmioAction::Configure(v0) => PhyDcIqAction::Configure(v0),
-            PhyDcIqMmioAction::SetEnable { request, enable } => {
-                PhyDcIqAction::SetEnable { request, enable }
-            }
-            PhyDcIqMmioAction::ReadAccumulators(v0) => PhyDcIqAction::ReadAccumulators(v0),
-        }
-    }
-
     /// Start and observe the first edge without yielding inside the enable sequence.
     #[cfg(test)]
     #[allow(
@@ -687,7 +672,6 @@ impl PhyDcIqMmioBinding {
         )
     }
 
-    #[cfg(any(target_arch = "riscv32", test))]
     fn capture_request<C, E>(
         request: PhyDcIqEstimateRequest,
         context: &mut C,
@@ -727,7 +711,6 @@ impl PhyDcIqMmioBinding {
         })
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub(crate) fn capture_target<
         D: crate::executor::wait::PhyShortDelay,
         K: oer_portable_settle::SettleCounter + ?Sized,
@@ -756,7 +739,6 @@ impl PhyDcIqMmioBinding {
         )
     }
 
-    #[cfg(target_arch = "riscv32")]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -795,7 +777,6 @@ pub struct PhyDcIqReadinessBinding {
 }
 
 impl PhyDcIqReadinessBinding {
-    #[cfg(target_arch = "riscv32")]
     pub(crate) fn capture_target<
         D: crate::executor::wait::PhyShortDelay,
         K: oer_portable_settle::SettleCounter + ?Sized,
@@ -821,7 +802,6 @@ impl PhyDcIqReadinessBinding {
     }
     /// Keep ready, all three reads and the disable tail in one hardware atom.
     /// A false-ready result leaves the measurement enabled for a timer retry.
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) fn capture_with<C, E>(
         self,
         maximum_samples: u16,
@@ -880,7 +860,6 @@ impl PhyDcIqReadinessBinding {
     /// measurement (0x2f828a54 -> 0x2f828a5c). Its 1-us start settle precedes
     /// that enable. The retry loop also samples directly, without a delay.
     /// The finite sample bound is retained; it is not an elapsed-time budget.
-    #[cfg(any(target_arch = "riscv32", test))]
     pub(crate) fn observe_with(
         self,
         maximum_samples: u16,
@@ -893,19 +872,6 @@ impl PhyDcIqReadinessBinding {
         PhyDcIqCompletion::ReadinessObserved {
             request,
             snapshot: read(),
-        }
-    }
-
-    #[cfg(target_arch = "riscv32")]
-    #[cfg(test)]
-    pub fn execute_target(
-        self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> PhyDcIqCompletion {
-        let PhyDcIqReadinessAction::AwaitReadinessEdge { request, .. } = self.action;
-        PhyDcIqCompletion::ReadinessObserved {
-            request,
-            snapshot: sample_readiness_target(registers),
         }
     }
 

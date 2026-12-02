@@ -563,11 +563,6 @@ fn calibration_completion_reads_back_its_committed_branches() {
 }
 
 // The tests' read-backs: no target path reads them.
-impl PhyTrackingDiagnostics {
-    pub(crate) const fn enabled(self) -> bool {
-        matches!(self, Self::Enabled)
-    }
-}
 
 impl PhyParamTrackingCalibrationCompletion {
     pub(crate) const fn common_updated(self) -> bool {
@@ -579,36 +574,11 @@ impl PhyParamTrackingCalibrationCompletion {
     }
 }
 
-impl PhyParamTrackingRfpllTransition<'_> {
-    pub(crate) const fn parent_action(&self) -> PhyParamTrackingAction {
-        self.parent_action
-    }
-}
-
 impl PhyParamTrackingCalibrationTransition<'_> {
     pub(crate) const fn parent_action(&self) -> PhyParamTrackingAction {
         self.parent_action
     }
 
-    pub(crate) const fn state(&self) -> &crate::state::PhyState {
-        self.state
-    }
-}
-
-impl PhyParamTrackingTxPowerTransition<'_> {
-    pub(crate) const fn parent_action(&self) -> PhyParamTrackingAction {
-        PhyParamTrackingAction::WifiTxPowerTrack {
-            enabled: self.child.request().enabled,
-            diagnostics: self.diagnostics,
-        }
-    }
-
-    pub(crate) const fn state(&self) -> &crate::state::PhyState {
-        self.state
-    }
-}
-
-impl PhyParamTrackingWifiI2cTransition<'_> {
     pub(crate) const fn state(&self) -> &crate::state::PhyState {
         self.state
     }

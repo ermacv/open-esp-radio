@@ -8,7 +8,6 @@
 use crate::radio::phy::registers::{ClockRegisters, PhyPlacement};
 use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{fe, wifi_bb};
-#[cfg(target_arch = "riscv32")]
 use {oer_chips_esp32s31_pac::modem_syscon::ModemSysconRadio, oer_portable_mmio::Placement};
 
 /// Clear the Wi-Fi enable bit, the only baseband-control bit complete
@@ -17,7 +16,6 @@ use {oer_chips_esp32s31_pac::modem_syscon::ModemSysconRadio, oer_portable_mmio::
 /// SOURCE: BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907; the vendor leaf performs one
 /// preserving update of `WIFI_BB_CFG` that clears bit one alone before its
 /// one-microsecond settle.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn clear_rf_baseband_control<P: Placement>(syscon: &mut ModemSysconRadio<P>) {
     syscon.modify_wifi_bb_cfg(|w| {
         w.set_wifi_enable(oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Disabled);

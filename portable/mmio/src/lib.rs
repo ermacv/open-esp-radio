@@ -62,8 +62,15 @@ mod sealed {
     pub trait Sealed {
         /// The read-only handle a [`Reader`](super::Reader) keeps.
         type Reading: Reading;
-        /// The word at byte `offset` from the block's base.
-        fn word(&self, offset: usize) -> *mut u32;
+        /// One read of the word at byte `offset` from the block's base.
+        fn load(&self, offset: usize) -> u32;
+        /// One write of the word at byte `offset`.
+        fn store(&self, offset: usize, value: u32);
+        /// One read of the byte register at byte `offset`, zero-extended.
+        fn load_byte(&self, offset: usize) -> u32;
+        /// One write of the byte register at byte `offset`: `value`'s low
+        /// byte.
+        fn store_byte(&self, offset: usize, value: u32);
         /// A second handle on the same placement, for the parts of a split.
         fn duplicate(&self) -> Self;
         /// The placement as a read-only handle, which it is copied into.
@@ -72,8 +79,10 @@ mod sealed {
 
     /// A placement's read-only handle; private to this crate.
     pub trait Reading: Copy {
-        /// The word at byte `offset` from the block's base.
-        fn word(&self, offset: usize) -> *const u32;
+        /// One read of the word at byte `offset` from the block's base.
+        fn load(&self, offset: usize) -> u32;
+        /// One read of the byte register at byte `offset`, zero-extended.
+        fn load_byte(&self, offset: usize) -> u32;
     }
 
     /// The word lists of the parts of one division; private to this crate.
@@ -136,28 +145,12 @@ impl DeviceWord {
 struct DeviceByte(*mut u8);
 
 impl DeviceByte {
-    /// The byte at byte `offset` of `place`: its word's address, and the
-    /// byte's place in it (the chip and the host are little-endian).
+    /// The byte at byte `offset` of the block whose word at a byte offset
+    /// `word` gives: its word's address, and the byte's place in it (the
+    /// chip and the host are little-endian).
     #[inline(always)]
-    fn at<P: Placement>(place: &P, offset: usize) -> Self {
-        Self(
-            place
-                .word(offset & !3)
-                .cast::<u8>()
-                .wrapping_add(offset & 3),
-        )
-    }
-
-    /// The same for a read-only placement.
-    #[inline(always)]
-    fn reading<P: sealed::Reading>(place: &P, offset: usize) -> Self {
-        Self(
-            place
-                .word(offset & !3)
-                .cast::<u8>()
-                .cast_mut()
-                .wrapping_add(offset & 3),
-        )
+    fn at(word: impl FnOnce(usize) -> *mut u32, offset: usize) -> Self {
+        Self(word(offset & !3).cast::<u8>().wrapping_add(offset & 3))
     }
 }
 
@@ -205,12 +198,33 @@ pub struct Fixed<const BASE: usize> {
     _owner: PhantomData<()>,
 }
 
+/// The device word at byte `offset` from `BASE`.
+#[inline(always)]
+fn fixed_word<const BASE: usize>(offset: usize) -> *mut u32 {
+    core::ptr::with_exposed_provenance_mut(BASE.wrapping_add(offset))
+}
+
 impl<const BASE: usize> sealed::Sealed for Fixed<BASE> {
     type Reading = FixedReading<BASE>;
 
     #[inline(always)]
-    fn word(&self, offset: usize) -> *mut u32 {
-        core::ptr::with_exposed_provenance_mut(BASE.wrapping_add(offset))
+    fn load(&self, offset: usize) -> u32 {
+        DeviceWord(fixed_word::<BASE>(offset)).load()
+    }
+
+    #[inline(always)]
+    fn store(&self, offset: usize, value: u32) {
+        DeviceWord(fixed_word::<BASE>(offset)).store(value);
+    }
+
+    #[inline(always)]
+    fn load_byte(&self, offset: usize) -> u32 {
+        DeviceByte::at(fixed_word::<BASE>, offset).load()
+    }
+
+    #[inline(always)]
+    fn store_byte(&self, offset: usize, value: u32) {
+        DeviceByte::at(fixed_word::<BASE>, offset).store(value);
     }
 
     fn duplicate(&self) -> Self {
@@ -231,8 +245,13 @@ pub struct FixedReading<const BASE: usize>;
 
 impl<const BASE: usize> sealed::Reading for FixedReading<BASE> {
     #[inline(always)]
-    fn word(&self, offset: usize) -> *const u32 {
-        core::ptr::with_exposed_provenance(BASE.wrapping_add(offset))
+    fn load(&self, offset: usize) -> u32 {
+        DeviceWord(fixed_word::<BASE>(offset)).load()
+    }
+
+    #[inline(always)]
+    fn load_byte(&self, offset: usize) -> u32 {
+        DeviceByte::at(fixed_word::<BASE>, offset).load()
     }
 }
 
@@ -248,8 +267,23 @@ impl<'a> sealed::Sealed for Host<'a> {
     type Reading = HostReading<'a>;
 
     #[inline(always)]
-    fn word(&self, offset: usize) -> *mut u32 {
-        self.base.as_ptr().wrapping_add(offset / 4)
+    fn load(&self, offset: usize) -> u32 {
+        DeviceWord(host_word(self.base, offset)).load()
+    }
+
+    #[inline(always)]
+    fn store(&self, offset: usize, value: u32) {
+        DeviceWord(host_word(self.base, offset)).store(value);
+    }
+
+    #[inline(always)]
+    fn load_byte(&self, offset: usize) -> u32 {
+        DeviceByte::at(|word| host_word(self.base, word), offset).load()
+    }
+
+    #[inline(always)]
+    fn store_byte(&self, offset: usize, value: u32) {
+        DeviceByte::at(|word| host_word(self.base, word), offset).store(value);
     }
 
     fn duplicate(&self) -> Self {
@@ -277,9 +311,20 @@ pub struct HostReading<'a> {
 
 impl sealed::Reading for HostReading<'_> {
     #[inline(always)]
-    fn word(&self, offset: usize) -> *const u32 {
-        self.base.as_ptr().wrapping_add(offset / 4)
+    fn load(&self, offset: usize) -> u32 {
+        DeviceWord(host_word(self.base, offset)).load()
     }
+
+    #[inline(always)]
+    fn load_byte(&self, offset: usize) -> u32 {
+        DeviceByte::at(|word| host_word(self.base, word), offset).load()
+    }
+}
+
+/// The host word at byte `offset` from `base`.
+#[inline(always)]
+fn host_word(base: NonNull<u32>, offset: usize) -> *mut u32 {
+    base.as_ptr().wrapping_add(offset / 4)
 }
 
 impl Placement for Host<'_> {}
@@ -308,6 +353,9 @@ pub trait Sharing: sealed::Sharing {}
 /// Sharing policies of generated register-word lists.
 mod volatile;
 pub use volatile::{read_volatile, write_volatile};
+
+#[cfg(any(test, feature = "journal"))]
+pub mod journal;
 
 pub mod sharing {
     use core::{cell::Cell, marker::PhantomData};
@@ -628,7 +676,7 @@ impl<P: Placement, R: Registers> Block<P, R> {
                 panic!("the block lists the word");
             }
         };
-        DeviceWord(self.place.word(OFFSET)).load()
+        self.place.load(OFFSET)
     }
 
     /// One volatile write of the whole word at byte `OFFSET`.
@@ -639,7 +687,7 @@ impl<P: Placement, R: Registers> Block<P, R> {
                 panic!("the block lists the word");
             }
         };
-        DeviceWord(self.place.word(OFFSET)).store(value)
+        self.place.store(OFFSET, value)
     }
 
     /// One volatile read of the byte register at byte `OFFSET`, zero-extended:
@@ -651,7 +699,7 @@ impl<P: Placement, R: Registers> Block<P, R> {
                 panic!("the block lists the byte");
             }
         };
-        DeviceByte::at(&self.place, OFFSET).load()
+        self.place.load_byte(OFFSET)
     }
 
     /// One volatile write of the byte register at byte `OFFSET`: `value`'s
@@ -663,7 +711,7 @@ impl<P: Placement, R: Registers> Block<P, R> {
                 panic!("the block lists the byte");
             }
         };
-        DeviceByte::at(&self.place, OFFSET).store(value)
+        self.place.store_byte(OFFSET, value)
     }
 
     /// One volatile read of element `index` of the byte-register array at
@@ -681,11 +729,8 @@ impl<P: Placement, R: Registers> Block<P, R> {
                 panic!("the block lists every element");
             };
         };
-        DeviceByte::at(
-            &self.place,
-            OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())),
-        )
-        .load()
+        self.place
+            .load_byte(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())))
     }
 
     /// One volatile write of element `index` of the byte-register array at
@@ -701,11 +746,8 @@ impl<P: Placement, R: Registers> Block<P, R> {
                 panic!("the block lists every element");
             };
         };
-        DeviceByte::at(
-            &self.place,
-            OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())),
-        )
-        .store(value)
+        self.place
+            .store_byte(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
     }
 
     /// One volatile read of element `index` of the word array at `OFFSET`.
@@ -719,11 +761,8 @@ impl<P: Placement, R: Registers> Block<P, R> {
                 panic!("the block lists every element");
             };
         };
-        DeviceWord(
-            self.place
-                .word(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get()))),
-        )
-        .load()
+        self.place
+            .load(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())))
     }
 
     /// One volatile write of element `index` of the word array at `OFFSET`.
@@ -738,11 +777,8 @@ impl<P: Placement, R: Registers> Block<P, R> {
                 panic!("the block lists every element");
             };
         };
-        DeviceWord(
-            self.place
-                .word(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get()))),
-        )
-        .store(value)
+        self.place
+            .store(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
     }
 
     /// Divide the block into a part owning `A`'s words and one owning `B`'s.
@@ -981,7 +1017,7 @@ impl<P: Placement, R: SharedRegisters> Block<P, R> {
                 panic!("the block lists the word");
             }
         };
-        DeviceWord(self.place.word(OFFSET)).store(value)
+        self.place.store(OFFSET, value)
     }
 
     /// One volatile store of element `index` of the byte-register array at
@@ -1002,11 +1038,8 @@ impl<P: Placement, R: SharedRegisters> Block<P, R> {
                 panic!("the block lists every element");
             };
         };
-        DeviceByte::at(
-            &self.place,
-            OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())),
-        )
-        .store(value)
+        self.place
+            .store_byte(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
     }
 }
 
@@ -1228,7 +1261,7 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
                 panic!("a part reads only the words it owns or observes");
             };
         };
-        DeviceWord(self.place.word(OFFSET)).load()
+        self.place.load(OFFSET)
     }
 
     /// One volatile write of a word the part owns.
@@ -1239,7 +1272,7 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
                 panic!("a part writes only the words it owns");
             };
         };
-        DeviceWord(self.place.word(OFFSET)).store(value)
+        self.place.store(OFFSET, value)
     }
 
     /// One volatile read of an array element the part owns or observes.
@@ -1255,11 +1288,8 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
                 panic!("a part reads only the arrays it owns or observes");
             };
         };
-        DeviceWord(
-            self.place
-                .word(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get()))),
-        )
-        .load()
+        self.place
+            .load(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())))
     }
 
     /// One volatile write of an array element the part owns.
@@ -1274,11 +1304,8 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
                 panic!("a part writes only the arrays it owns");
             };
         };
-        DeviceWord(
-            self.place
-                .word(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get()))),
-        )
-        .store(value)
+        self.place
+            .store(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
     }
 
     /// One volatile read of a byte register the part owns or observes,
@@ -1293,7 +1320,7 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
                 panic!("a part reads only the bytes it owns or observes");
             };
         };
-        DeviceByte::at(&self.place, OFFSET).load()
+        self.place.load_byte(OFFSET)
     }
 
     /// One volatile write of a byte register the part owns: `value`'s low
@@ -1305,7 +1332,7 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
                 panic!("a part writes only the bytes it owns");
             };
         };
-        DeviceByte::at(&self.place, OFFSET).store(value)
+        self.place.store_byte(OFFSET, value)
     }
 
     /// One volatile read of an element of a byte-register array the part
@@ -1323,11 +1350,8 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
                 panic!("a part reads only the arrays it owns or observes");
             };
         };
-        DeviceByte::at(
-            &self.place,
-            OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())),
-        )
-        .load()
+        self.place
+            .load_byte(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())))
     }
 
     /// One volatile write of an element of a byte-register array the part
@@ -1343,11 +1367,8 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
                 panic!("a part writes only the arrays it owns");
             };
         };
-        DeviceByte::at(
-            &self.place,
-            OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())),
-        )
-        .store(value)
+        self.place
+            .store_byte(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
     }
 
     /// One volatile store of the part's bits of the shared write-trigger
@@ -1362,7 +1383,7 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
             };
             mask
         };
-        DeviceWord(self.place.word(OFFSET)).store(value & mask)
+        self.place.store(OFFSET, value & mask)
     }
 
     /// The part as a [`Reader`] of the words it owns and observes, giving
@@ -1420,7 +1441,7 @@ impl<P: Placement, R: Registers, W: Words> Reader<P, R, W> {
                 panic!("a reader reads only the words it lists");
             };
         };
-        DeviceWord(sealed::Reading::word(&self.place, OFFSET).cast_mut()).load()
+        sealed::Reading::load(&self.place, OFFSET)
     }
 
     /// One volatile read of a byte register the reader lists,
@@ -1435,7 +1456,7 @@ impl<P: Placement, R: Registers, W: Words> Reader<P, R, W> {
                 panic!("a reader reads only the bytes it lists");
             };
         };
-        DeviceByte::reading(&self.place, OFFSET).load()
+        sealed::Reading::load_byte(&self.place, OFFSET)
     }
 
     /// One volatile read of an element of a byte-register array the reader
@@ -1453,11 +1474,10 @@ impl<P: Placement, R: Registers, W: Words> Reader<P, R, W> {
                 panic!("a reader reads only the arrays it lists");
             };
         };
-        DeviceByte::reading(
+        sealed::Reading::load_byte(
             &self.place,
             OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())),
         )
-        .load()
     }
 
     /// One volatile read of an array element the reader lists.
@@ -1473,14 +1493,10 @@ impl<P: Placement, R: Registers, W: Words> Reader<P, R, W> {
                 panic!("a reader reads only the arrays it lists");
             };
         };
-        DeviceWord(
-            sealed::Reading::word(
-                &self.place,
-                OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())),
-            )
-            .cast_mut(),
+        sealed::Reading::load(
+            &self.place,
+            OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())),
         )
-        .load()
     }
 }
 

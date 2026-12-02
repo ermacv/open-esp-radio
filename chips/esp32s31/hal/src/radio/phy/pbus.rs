@@ -1,12 +1,10 @@
 //! Owned access to the recovered ESP32-S31 PHY PBus registers.
 
-#[cfg(target_arch = "riscv32")]
 use crate::{
     phy_blocks_mut,
     system::owner::{SharedPhyAccess, SharedPhyContext},
 };
 
-#[cfg(any(test, target_arch = "riscv32"))]
 pub mod ops;
 
 /// Both clocks of one recovered pair: the ROM leaves never set them apart.
@@ -22,7 +20,6 @@ pub enum PhyClockPair {
 /// `0x66`. The parent performs two fresh-read replacements of bits 11:8 with
 /// a one-microsecond delay after each. This method owns exactly one
 /// replacement; the Rust transition owns phase order and both timers.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_force_txrx(
     registers: &mut impl SharedPhyAccess,
     phase: crate::types::PhyForceTxRxPhase,
@@ -39,7 +36,6 @@ pub fn configure_force_txrx(
 /// above the separately visible nine-bit PBus result window. Like ROM, this
 /// edge publishes first; completion sampling and its finite Rust deadline are
 /// owned by the family PHY completion driver.
-#[cfg(target_arch = "riscv32")]
 pub fn start_force_test(
     registers: &mut impl SharedPhyAccess,
     selector: u8,
@@ -60,7 +56,6 @@ pub fn start_force_test(
 /// `0x2f84d910` and `0x2f84d924`. Result-window locations are exact; except
 /// for selector 1's low RX-DCO consumer, their analog meanings remain
 /// intentionally unknown.
-#[cfg(target_arch = "riscv32")]
 pub fn read_result(registers: &mut impl SharedPhyAccess, selector: u8, path: u8) -> Option<u16> {
     Some(ops::read_result(
         &phy_blocks_mut(registers).phy_pbus,
@@ -74,7 +69,6 @@ pub fn read_result(registers: &mut impl SharedPhyAccess, selector: u8, path: u8)
 /// Basis: complete rev0 ROM `phy_set_rxclk_en` at `0x2f827cf6`, size
 /// `0x20`. The body never distinguishes the two constituent clocks, so the
 /// PAC and HAL retain pair-level semantics.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_rx_clock(registers: &mut impl SharedPhyAccess, pair: PhyClockPair) {
     ops::set_rx_clock_pair(&mut phy_blocks_mut(registers).phy_pbus, pair);
 }
@@ -84,21 +78,17 @@ pub fn configure_rx_clock(registers: &mut impl SharedPhyAccess, pair: PhyClockPa
 /// Basis: complete rev0 ROM `phy_set_txclk_en` at `0x2f827cd2`, size
 /// `0x24`. The body never distinguishes the two constituent clocks, so the
 /// PAC and HAL retain pair-level semantics.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_tx_clock(registers: &mut impl SharedPhyAccess, pair: PhyClockPair) {
     ops::set_tx_clock_pair(&mut phy_blocks_mut(registers).phy_pbus, pair);
 }
 
-#[cfg(target_arch = "riscv32")]
 /// Exclusive borrowed PBus atoms from the current affine PHY owner.
 pub struct Port<'a, T: ?Sized>(&'a mut T);
 
-#[cfg(target_arch = "riscv32")]
 pub fn port<T: SharedPhyAccess + ?Sized>(owner: &mut T) -> Port<'_, T> {
     Port(owner)
 }
 
-#[cfg(target_arch = "riscv32")]
 impl<T: SharedPhyAccess + ?Sized> oer_chips_family_radio_phy::pbus::PbusAccess for Port<'_, T> {
     // The family bus trait's one translation into the bits' names.
     fn set_work_mode(&mut self, enabled: bool) {
@@ -130,7 +120,6 @@ impl<T: SharedPhyAccess + ?Sized> oer_chips_family_radio_phy::pbus::PbusAccess f
         ops::clear_transaction(&mut phy_blocks_mut(self.0).phy_pbus);
     }
 }
-#[cfg(target_arch = "riscv32")]
 impl<T: SharedPhyContext + ?Sized> oer_chips_family_radio_phy::pbus::PbusContext for Port<'_, T> {
     /// SOURCE: ROM_REV0_PHY_PBUS: complete `phy_pbus_force_mode` loads
     /// `MODEM_SYSCON.WIFI_BB_CFG` and branches on `WIFI_ENABLE` (bit 1):

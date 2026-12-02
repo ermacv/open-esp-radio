@@ -18,14 +18,17 @@ use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
 ///
 /// Only the PHY's right lends them, so a restore obligation a loan makes is
 /// one the PHY's take-down ends.
-pub struct PhyHardware<'a> {
-    pub(crate) registers: &'a mut crate::radio::phy::RadioPhyRegisters,
+pub struct PhyHardware<
+    'a,
+    P: crate::radio::phy::registers::RadioPlacement = crate::radio::phy::registers::ChipPlacement,
+> {
+    pub(crate) registers: &'a mut crate::radio::phy::RadioPhyRegisters<P>,
     pub(crate) restore: &'a mut PhyRouteState,
 }
 
-impl PhyHardware<'_> {
+impl<P: crate::radio::phy::registers::RadioPlacement> PhyHardware<'_, P> {
     /// The same loan, for a shorter borrow.
-    pub fn reborrow(&mut self) -> PhyHardware<'_> {
+    pub fn reborrow(&mut self) -> PhyHardware<'_, P> {
         PhyHardware {
             registers: self.registers,
             restore: self.restore,

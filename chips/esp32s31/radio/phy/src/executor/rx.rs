@@ -455,7 +455,6 @@ pub(crate) fn drive<
     }
 }
 
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn port_error(error: RxError) -> crate::target_executor::PhyTargetPortError {
     use crate::target_executor::PhyTargetPortError as E;
     match error {

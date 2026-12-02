@@ -137,8 +137,6 @@ fn rfpll_completion(
 }
 
 fn loopback_completion(action: PhyTxIqLoopbackAction) -> PhyTxIqLoopbackCompletion {
-    use crate::analog::i2c;
-
     match action {
         PhyTxIqLoopbackAction::I2c(oer_chips_family_drivers_regi2c::Action::Read { address }) => {
             PhyTxIqLoopbackCompletion::I2c(oer_chips_family_drivers_regi2c::Completion::Read {
