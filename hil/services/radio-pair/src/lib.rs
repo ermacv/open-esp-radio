@@ -823,14 +823,42 @@ pub enum Record {
 
 /// The answer to [`Window`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a message: the image builds its answer once and publishes it"
+)]
 pub enum Windowed {
     Counted {
         counts: Counts,
         spares: u8,
         chains: heapless::Vec<ChainCase, CASES>,
+        /// The window's first foreign units, named.
+        foreign: heapless::Vec<ForeignUnit, FOREIGN>,
     },
     Failed(Failure),
     Refused(Refusal),
+}
+
+/// The foreign units a window names: its first ones.
+pub const FOREIGN: usize = 4;
+
+/// A unit that is not the sender's to the station: its transmitter's
+/// address (Address 2), when its header holds one, and the bytes the walker
+/// wrote of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ForeignUnit {
+    pub transmitter: Option<[u8; 6]>,
+    pub length: u32,
+    pub kind: UnitKind,
+}
+
+/// What a unit came down as.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum UnitKind {
+    /// A single unit, rebound.
+    Single,
+    /// A chain, joined.
+    Joined,
 }
 
 /// A window's units by kind.
@@ -854,6 +882,62 @@ pub struct Counts {
     pub pattern_written: u32,
     /// What the MAC handler saw over the window.
     pub interrupts: Interrupts,
+    /// The keeper's run over the window, by the receiver's stamps.
+    pub keeper: KeeperTimes,
+    /// The rates the receive header reported for the sender's single
+    /// units.
+    pub rates: Rates,
+}
+
+/// The keeper's run as the receiver's probe stamps it, in CPU cycles, each
+/// since the last window's end. A poll is one poll of the keeper's future,
+/// from its first statement to its return; a service is one call of its
+/// ring's `serve` inside it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct KeeperTimes {
+    /// The polls that served units.
+    pub serving: u32,
+    /// The units they served, singles rebound and chains joined.
+    pub units: u32,
+    /// Their cycles, summed.
+    pub serving_cycles: u32,
+    /// The longest poll that rebound one unit and joined none.
+    pub exchange: Longest,
+    /// The longest poll that joined a chain.
+    pub join: Longest,
+    /// The polls that served nothing.
+    pub empty: u32,
+    /// Their cycles, summed.
+    pub empty_cycles: u32,
+    /// The longest of them.
+    pub empty_longest: u32,
+    /// The longest wait of a unit: from the MAC handler's first statement
+    /// after the last service to the start of the service that served it.
+    pub wait_longest: u32,
+    /// The polls whose first statement followed a MAC handler's last one,
+    /// with the shortest and longest such gap.
+    pub gaps: u32,
+    pub gap_shortest: Option<u32>,
+    pub gap_longest: u32,
+    /// The fewest spares in the keeper's queue at a service's start.
+    pub least_spares: Option<u32>,
+}
+
+/// A longest poll and its service's part.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Longest {
+    pub poll: u32,
+    pub service: u32,
+}
+
+/// The sender's single units by the rate their receive header reported
+/// (the L-SIG RATE field).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Rates {
+    pub ofdm_6m: u32,
+    pub ofdm_54m: u32,
+    /// Any other code.
+    pub other: u32,
 }
 
 /// What the MAC handler saw, as a window takes it: its latch each round
