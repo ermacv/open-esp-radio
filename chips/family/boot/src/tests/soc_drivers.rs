@@ -144,7 +144,8 @@ enum Threshold {
     Ends,
     NeverEnds,
 }
-/// A bus whose threshold write is attempts in the window it opens.
+/// A bus whose threshold write is attempts in the windows it opens: the read
+/// in the first, the write in the second.
 struct Bus {
     log: Log,
     byte: u8,
@@ -156,17 +157,21 @@ impl brownout::ThresholdBus for Bus {
     fn write_field<C: Clock + ?Sized>(
         &mut self,
         value: u8,
-        wait: Opening<'_, '_, C>,
+        read_wait: Opening<'_, '_, C>,
+        write_wait: Opening<'_, '_, C>,
     ) -> Result<(), WaitFailure> {
         let (log, threshold, byte) = (&self.log, self.threshold, &mut self.byte);
-        wait.open(|window| {
+        let read = read_wait.open(|window| {
             window.poll(|| match threshold {
-                Threshold::Ends => {
-                    log.borrow_mut().push("threshold");
-                    *byte = (*byte & !0b111) | value;
-                    Some(())
-                }
+                Threshold::Ends => Some(*byte),
                 Threshold::NeverEnds => None,
+            })
+        })?;
+        write_wait.open(|window| {
+            window.poll(|| {
+                log.borrow_mut().push("threshold");
+                *byte = (read & !0b111) | value;
+                Some(())
             })
         })
     }

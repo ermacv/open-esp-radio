@@ -1,14 +1,15 @@
-//! A device's wait: the window a whole transaction draws on, given by value
-//! by the transaction's caller and opened once by the transaction. Every
-//! device whose transaction waits for its hardware (the analog bus, PBUS)
-//! takes it; what the window is (a named settle on the PHY's counter, the
+//! A device's wait: the window a command draws on, given by value by the
+//! transaction's caller and opened once by the transaction. Every device
+//! whose transaction waits for its hardware (the analog bus, PBUS) takes one
+//! a command; what the window is (a named settle on the PHY's counter, the
 //! boot's bounded wait) is the caller's.
 #![forbid(unsafe_code)]
 
 use oer_portable_settle::{Settle, SettleCounter, Started, Unsettled};
 
-/// A wait a transaction's caller gives by value, which the transaction opens
-/// once: every wait of the transaction then draws on its one window.
+/// A wait a transaction's caller gives by value for one of its commands,
+/// which the transaction opens once: every wait of that command then draws
+/// on its one window.
 pub trait Wait {
     /// How the window ran out.
     type Exhausted;

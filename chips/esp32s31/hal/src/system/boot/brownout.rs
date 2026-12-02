@@ -76,9 +76,10 @@ impl<P: Placement> ThresholdBus for Master<'_, P> {
     fn write_field<C: Clock + ?Sized>(
         &mut self,
         value: FieldValue<Request>,
-        wait: Opening<'_, '_, C>,
+        read_wait: Opening<'_, '_, C>,
+        write_wait: Opening<'_, '_, C>,
     ) -> Result<(), Fault<WaitFailure>> {
-        analog_bus::write_field(self.renew(), value, wait)
+        analog_bus::write_field(self.renew(), value, read_wait, write_wait)
     }
 }
 

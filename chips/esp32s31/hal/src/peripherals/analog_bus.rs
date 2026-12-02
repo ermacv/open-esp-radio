@@ -4,10 +4,11 @@
 //! A transaction is a plain function lent the master by `&mut`, generic over
 //! its placement, that runs to its end: a byte read, a byte write, a field
 //! read, a field write (read, replace, write), and the command memory's load.
-//! Every wait of a transaction lies in one window of the [`Wait`] its caller
-//! gives by value and the transaction opens, so a window serves one
-//! transaction by construction. A byte is a transaction of its own; a field
-//! write is one transaction over its two commands.
+//! Every wait of a command lies in one window of a [`Wait`] its caller gives
+//! by value and the transaction opens, so a window serves one command by
+//! construction. A byte is a transaction of one command and takes one wait; a
+//! field write is one transaction over two commands and takes a wait for each,
+//! as the vendor's masked write waits for its read and for its write.
 //!
 //! The bus carries bytes and fields; what they mean is its users'. An address
 //! is routed by construction: a [`Request`] is made in a const item by
@@ -112,23 +113,26 @@ pub fn read_field<P: Placement, W: Wait>(
 }
 
 /// `phy_i2c_writeReg_Mask`: one transaction over two commands, the byte
-/// read, its field replaced by `value` and every other lane kept, the byte
-/// written, all in one window.
+/// read in `read_wait`'s window, its field replaced by `value` and every
+/// other lane kept, the byte written in `write_wait`'s window.
+///
+/// SOURCE: rev0 ROM `phy_i2c_writeReg_Mask` (0x2f82a3a8) calls
+/// `phy_chip_i2c_readReg` and then tail-calls `phy_chip_i2c_writeReg`: each
+/// command waits for its host in its own leaf.
 ///
 /// # Errors
 ///
-/// The window ran out at one of the four waits: no write was published if
-/// it ran out before the read completed.
+/// A command's window ran out at one of its two waits: no write was
+/// published if it was the read's.
 pub fn write_field<P: Placement, W: Wait>(
     master: Master<'_, P>,
     value: FieldValue<Request>,
-    wait: W,
+    read_wait: W,
+    write_wait: W,
 ) -> Result<(), Fault<W::Exhausted>> {
     let byte = value.address();
-    wait.open(|window| {
-        let read = read(master.0, byte, window)?;
-        write(master.0, byte, value.apply(read), window)
-    })
+    let read = read_wait.open(|window| read(master.0, byte, window))?;
+    write_wait.open(|window| write(master.0, byte, value.apply(read), window))
 }
 
 /// `phy_i2c_master_cmd_mem_init`: every slot of the command memory, in slot

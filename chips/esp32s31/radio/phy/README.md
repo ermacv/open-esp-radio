@@ -340,8 +340,9 @@ flight; its first busy-at-start attempt establishes that phase's bound.
 
 Wi-Fi temperature-band tracking (T3) is a plain function: its two field
 writes run in order, each one whole analog-bus transaction
-([`analog::i2c::write_field`](src/analog/i2c.rs)) in one 20 µs observation
-window; only both writes done allow the retained band to commit. A field
+([`analog::i2c::write_field`](src/analog/i2c.rs)) whose two commands each
+have a 20 µs observation window, the settle's one measured wait; only both
+writes done allow the retained band to commit. A field
 write's value is a const item, placed in its field at compile time
 (`routed!`). The same procedure serves the RX gain's programs, the TX
 calibration and the TX IQ loopback. A write that runs out is written to the

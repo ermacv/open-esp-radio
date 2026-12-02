@@ -55,7 +55,11 @@ fn threshold<A: Answers>(log: &mut JournalLog<A>) -> Result<(), Fault<WaitFailur
     let mut master = master(log);
     let clock = Ticking::default();
     let deadline = deadline(&clock);
-    Master::new(&mut master).write_field(LEVEL, deadline.opening(BOD_THRESHOLD))
+    Master::new(&mut master).write_field(
+        LEVEL,
+        deadline.opening(BOD_THRESHOLD),
+        deadline.opening(BOD_THRESHOLD),
+    )
 }
 
 #[test]

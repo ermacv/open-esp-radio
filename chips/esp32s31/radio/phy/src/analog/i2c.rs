@@ -314,14 +314,14 @@ pub(crate) type FieldValue = oer_chips_family_registers_analog_i2c::FieldValue<
     oer_chips_esp32s31_hal::peripherals::analog_bus::Request,
 >;
 
-/// `phy_i2c_writeReg_Mask`: the bus's field write, one transaction in the
-/// observation window, every other lane of the byte kept. Each value is a
-/// const item (`routed!`).
+/// `phy_i2c_writeReg_Mask`: the bus's field write, one transaction of two
+/// commands, each in an observation window of its own, every other lane of
+/// the byte kept. Each value is a const item (`routed!`).
 ///
 /// # Errors
 ///
-/// The window ran out at one of the transaction's waits: the record keeps
-/// the byte it stopped at and `site`.
+/// A command's window ran out: the record keeps the byte it stopped at and
+/// `site`.
 pub(crate) fn write_field<K: oer_portable_settle::SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -332,6 +332,7 @@ pub(crate) fn write_field<K: oer_portable_settle::SettleCounter + ?Sized>(
     oer_chips_esp32s31_hal::peripherals::analog_bus::write_field(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
         value,
+        crate::executor::wait::poll::observation_settle(counter),
         crate::executor::wait::poll::observation_settle(counter),
     )
     .map_err(|fault| {
