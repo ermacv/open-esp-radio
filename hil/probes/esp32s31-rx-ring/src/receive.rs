@@ -188,8 +188,10 @@ pub(crate) mod stamps {
     // radio task (P2) on the same hart, a preemption apart; it publishes no
     // data with it.
 
-    /// The MAC handler's first statement: the cause of the units the next
-    /// service serves, kept until that service takes it.
+    /// The first statement of a MAC handler's entry whose STATUS sample held
+    /// `RxSuccess`: the cause of the units the next service serves, kept
+    /// until that service takes it. An entry with `Auxiliary` alone stamps
+    /// nothing, so in either pend build the wait runs from the same cause.
     pub(crate) fn cause(cycles: u32) {
         let _kept = CAUSE.compare_exchange(0, stamp(cycles), Relaxed, Relaxed);
     }

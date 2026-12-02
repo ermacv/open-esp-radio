@@ -125,7 +125,7 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`, and with `pend-on-receive` beside it: the figures.
-const DECIDED: [Case; 2] = [
+const DECIDED: [Case; 4] = [
     Case {
         name: "top-rate",
         run: figures::top_rate_figures,
@@ -133,6 +133,14 @@ const DECIDED: [Case; 2] = [
     Case {
         name: "top-rate-stalled",
         run: figures::top_rate_stalled,
+    },
+    Case {
+        name: "handler-entries",
+        run: figures::handler_entries,
+    },
+    Case {
+        name: "group-silence",
+        run: figures::group_silence,
     },
 ];
 

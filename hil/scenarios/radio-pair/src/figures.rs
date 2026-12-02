@@ -7,7 +7,7 @@
 
 use oer_hil_services_radio_pair::{
     self as service, Burst, Bursted, Counters, HandOver, HandedOver, Rate, ReceiveCounters, Record,
-    Stall, Stood, Stop, To, Window, Windowed,
+    Seat, Stall, Stood, Stop, To, Window, Windowed,
 };
 use oer_tools_hil_harness::{Cx, Failure};
 
@@ -26,6 +26,21 @@ const BEFORE_STALL_MS: u32 = 500;
 /// The longest a unit may wait, from the handler's stamp of its cause to the
 /// keeper's service of it.
 const WAIT_MICROS: u32 = 50;
+/// Figure 3's control: the sender's silence, then `N` frames and `2N`,
+/// each burst in a window that outlasts it.
+const SILENT_MS: u32 = 1_000;
+const N: u16 = 500;
+const N_WINDOW_MS: u32 = 2_000;
+/// How far the entries a frame of the two bursts may differ, in percent of
+/// the larger.
+const ENTRIES_SPREAD_PERCENT: u64 = 10;
+/// The entries a frame are counted in thousandths.
+const MILLI: u64 = 1_000;
+/// The unacknowledged load: broadcast Probe Requests of the shortest
+/// length at 6 Mb/s in a window that outlasts them, then the silence.
+const PROBES: u16 = 500;
+const PROBES_WINDOW_MS: u32 = 2_000;
+const SILENCE_MS: u32 = 500;
 
 /// The receiver's cycles of one microsecond, from its hand-over's answer.
 fn cycles_per_micro(cx: &mut Cx<'_>) -> Result<u32, Failure> {
@@ -234,6 +249,213 @@ pub(crate) fn top_rate_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
             "mac_before": before,
             "mac_after": after,
             "buffer_full": full,
+            "keeper": keeper,
+            "failed": failed,
+        }),
+    );
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
+}
+
+/// The receiver's counters now, and the descriptors its ring holds done:
+/// completed units no service has taken. The keeper answers the port's
+/// question before its entry's service, so the ring is read as the
+/// question found it.
+fn counters_and_ring(
+    cx: &mut Cx<'_>,
+) -> Result<(service::MacCounters, service::DecodeCounters, u32), Failure> {
+    match cx.device(RECEIVER)?.call(ReceiveCounters, STEP)? {
+        Counters::Counted {
+            mac,
+            decode,
+            ring: Some(ring),
+            ..
+        } => {
+            let done = ring
+                .seats
+                .iter()
+                .filter(|seat| matches!(seat, Seat::Done { .. }))
+                .count();
+            Ok((mac, decode, u32::try_from(done).unwrap_or(u32::MAX)))
+        }
+        other => Err(Failure::Fail(format!("receiver: counters: {other:?}"))),
+    }
+}
+
+/// A window's handler entries a frame of the sender's, in thousandths, less
+/// two entries for each foreign unit given in it.
+fn entries_a_frame(counts: &service::Counts) -> Option<u64> {
+    let own = counts
+        .interrupts
+        .entries
+        .saturating_sub(counts.foreign.saturating_mul(2));
+    u64::from(own)
+        .saturating_mul(MILLI)
+        .checked_div(u64::from(counts.patterns))
+}
+
+/// Figure 3 and its control: the sender silent for [`SILENT_MS`], the
+/// handler's entries are the foreign units' alone; then [`N`] frames and
+/// `2N`, and the entries a frame are the same in both, so the entries follow
+/// the frames.
+pub(crate) fn handler_entries(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let station = fresh_receiver(cx, sender)?;
+    target(cx, station)?;
+    let (silent, silent_foreign) = window(cx, SILENT_MS)?;
+    let mut failed = Vec::new();
+    if silent.sender != 0 || silent.patterns != 0 || silent.group != 0 {
+        failed.push(format!(
+            "the silent second gave the sender's units: {} sender, {} patterns, {} group",
+            silent.sender, silent.patterns, silent.group
+        ));
+    }
+    // Two causes a unit at most, and one unit at the window's edge.
+    let foreign_entries = silent.foreign.saturating_mul(2).saturating_add(2);
+    if silent.interrupts.entries > foreign_entries {
+        failed.push(format!(
+            "{} entries in the silent second, above two for each of its {} foreign units",
+            silent.interrupts.entries, silent.foreign
+        ));
+    }
+    let mut bursts = Vec::new();
+    for (frames, millis) in [
+        (N, N_WINDOW_MS),
+        (N.saturating_mul(2), N_WINDOW_MS.saturating_mul(2)),
+    ] {
+        let posted = cx.device(SENDER)?.post(Burst {
+            to: To::Receiver { length: LENGTH },
+            frames,
+            gap_micros: 0,
+            rate: Rate::Ofdm54M,
+        })?;
+        let (counts, foreign) = window(cx, millis)?;
+        let sent: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(frames))?;
+        failed.extend(given(&counts, acknowledged(&sent)?));
+        bursts.push((frames, sent, counts, foreign, entries_a_frame(&counts)));
+    }
+    let a_frame: Vec<Option<u64>> = bursts.iter().map(|burst| burst.4).collect();
+    match a_frame.as_slice() {
+        [Some(first), Some(second)] => {
+            let larger = (*first).max(*second);
+            if *first < MILLI || *second < MILLI {
+                failed.push(format!(
+                    "fewer than one entry a frame: {first} and {second} thousandths"
+                ));
+            }
+            if first.abs_diff(*second).saturating_mul(100)
+                > larger.saturating_mul(ENTRIES_SPREAD_PERCENT)
+            {
+                failed.push(format!(
+                    "the entries a frame differ: {first} thousandths for {N} frames, {second} for {}",
+                    N.saturating_mul(2)
+                ));
+            }
+        }
+        _ => failed.push("a burst gave none of the sender's frames".to_owned()),
+    }
+    let keeper = stopped(cx)?;
+    keep(
+        cx,
+        RECEIVER,
+        "handler-entries",
+        &serde_json::json!({
+            "silent": silent,
+            "silent_foreign": silent_foreign,
+            "bursts": bursts.iter().map(|(frames, sent, counts, foreign, a_frame)| serde_json::json!({
+                "frames": frames,
+                "sent": sent,
+                "window": counts,
+                "foreign": foreign,
+                "entries_a_frame_thousandths": a_frame,
+            })).collect::<Vec<_>>(),
+            "keeper": keeper,
+            "failed": failed,
+        }),
+    );
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
+}
+
+/// The unacknowledged load: [`PROBES`] broadcast Probe Requests, then
+/// [`SILENCE_MS`] of silence. What it reads: the handler's causes for those
+/// frames (entries with `RxSuccess`, entries with `Auxiliary` alone); the
+/// units given against the MAC's count of frames stored (`mpdu`); and, at
+/// the silence's end, the completed units the ring holds unserved. It
+/// fails if a Probe Request's unit is given only in the silence's window
+/// (later than the silence's start and the bound) or is left in the ring.
+pub(crate) fn group_silence(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let station = fresh_receiver(cx, sender)?;
+    target(cx, station)?;
+    let before = counters_and_ring(cx)?;
+    let posted = cx.device(SENDER)?.post(Burst {
+        to: To::ProbeRequest { length: 0 },
+        frames: PROBES,
+        gap_micros: 0,
+        rate: Rate::Ofdm6M,
+    })?;
+    let (load, load_foreign) = window(cx, PROBES_WINDOW_MS)?;
+    let sent: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(PROBES))?;
+    let (silence, silence_foreign) = window(cx, SILENCE_MS)?;
+    let after = counters_and_ring(cx)?;
+    let keeper = stopped(cx)?;
+    let ended = match sent {
+        Bursted::Sent { ended, .. } => ended,
+        other => return Err(Failure::Fail(format!("sender: burst: {other:?}"))),
+    };
+    let given = load
+        .singles
+        .saturating_add(load.chains)
+        .saturating_add(silence.singles)
+        .saturating_add(silence.chains);
+    let stored = after.0.mpdu.wrapping_sub(before.0.mpdu);
+    let left = after.2;
+    let mut failed = Vec::new();
+    if load.group == 0 {
+        failed.push(format!("none of the {ended} Probe Requests given"));
+    }
+    if silence.group != 0 {
+        failed.push(format!(
+            "{} Probe Requests given only in the silence",
+            silence.group
+        ));
+    }
+    if left != 0 {
+        failed.push(format!(
+            "{left} completed units left in the ring at the silence's end"
+        ));
+    }
+    if load.indications != 0 || silence.indications != 0 {
+        failed.push(format!(
+            "{} anomalies",
+            load.indications.saturating_add(silence.indications)
+        ));
+    }
+    keep(
+        cx,
+        RECEIVER,
+        "group-silence",
+        &serde_json::json!({
+            "sent": sent,
+            "load": load,
+            "load_foreign": load_foreign,
+            "silence": silence,
+            "silence_foreign": silence_foreign,
+            "given": given,
+            "stored": stored,
+            "left": left,
+            "mac_before": before.0,
+            "mac_after": after.0,
+            "decode_before": before.1,
+            "decode_after": after.1,
+            "left_before": before.2,
             "keeper": keeper,
             "failed": failed,
         }),

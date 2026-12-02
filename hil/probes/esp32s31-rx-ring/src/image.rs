@@ -234,6 +234,70 @@ const PEND_ON: oer_chips_esp32s31_radio_ieee80211_port::KeeperPendOn =
 /// window.
 static MAC_ENTRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static MAC_LONGEST: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// The handler's entries whose STATUS sample held `RxSuccess`, and those
+/// whose sample held `Auxiliary` without it.
+static WITH_RECEIVE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static AUXILIARY_ALONE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// The MAC bank's events as the port's handler reads them, each STATUS
+/// sample's receive causes counted: the probe's record of what each entry
+/// saw, beside the latch's union of a round. An entry whose sample holds
+/// `RxSuccess` stamps its first statement's cycles as a unit's cause.
+struct Causes<'a> {
+    events: &'a mut MacInterruptEventRegisters,
+    entered: u32,
+}
+
+impl oer_chips_esp32s31_radio_ieee80211_port::MacEvents for Causes<'_> {
+    type Raw =
+        <MacInterruptEventRegisters as oer_chips_esp32s31_radio_ieee80211_port::MacEvents>::Raw;
+    type Status =
+        <MacInterruptEventRegisters as oer_chips_esp32s31_radio_ieee80211_port::MacEvents>::Status;
+
+    fn raw(&self) -> Self::Raw {
+        oer_chips_esp32s31_radio_ieee80211_port::MacEvents::raw(&*self.events)
+    }
+
+    fn status(&self) -> Self::Status {
+        use core::sync::atomic::Ordering::Relaxed;
+        let status = oer_chips_esp32s31_radio_ieee80211_port::MacEvents::status(&*self.events);
+        let seen = <MacInterruptEventRegisters as oer_chips_esp32s31_radio_ieee80211_port::MacEvents>::seen(&status);
+        // ORDERING: Relaxed: the probe's diagnostic counts, written by this
+        // handler and taken by the radio task on its hart; nothing is
+        // published with them.
+        let counted = if seen.contains(MacInterruptSeen::RxSuccess) {
+            crate::receive::stamps::cause(self.entered);
+            Some(&WITH_RECEIVE)
+        } else if seen.contains(MacInterruptSeen::Auxiliary) {
+            Some(&AUXILIARY_ALONE)
+        } else {
+            // Neither receive cause: the entry's count alone.
+            None
+        };
+        if let Some(counted) = counted {
+            counted.fetch_add(1, Relaxed);
+        }
+        status
+    }
+
+    fn fatal_word(raw: &Self::Raw) -> Option<u32> {
+        <MacInterruptEventRegisters as oer_chips_esp32s31_radio_ieee80211_port::MacEvents>::fatal_word(raw)
+    }
+
+    fn seen(status: &Self::Status) -> MacInterruptSeenSet {
+        <MacInterruptEventRegisters as oer_chips_esp32s31_radio_ieee80211_port::MacEvents>::seen(
+            status,
+        )
+    }
+
+    fn acknowledge_raw(&mut self, raw: Self::Raw) {
+        oer_chips_esp32s31_radio_ieee80211_port::MacEvents::acknowledge_raw(self.events, raw);
+    }
+
+    fn acknowledge_status(&mut self, status: Self::Status) {
+        oer_chips_esp32s31_radio_ieee80211_port::MacEvents::acknowledge_status(self.events, status);
+    }
+}
 
 /// The MAC bank's handler: the receive port's (`wifi_interrupt`), which
 /// pends the keeper from this handler's witness; around it the probe's own
@@ -244,8 +308,14 @@ pub fn wifi_interrupt(
 ) {
     use core::sync::atomic::Ordering::Relaxed;
     let entered = oer_portable_riscv::cycle32();
-    crate::receive::stamps::cause(entered);
-    oer_chips_esp32s31_radio_ieee80211_port::wifi_interrupt(&mut part.part, &mut part.pend, here);
+    oer_chips_esp32s31_radio_ieee80211_port::wifi_interrupt(
+        &mut Causes {
+            events: &mut part.part,
+            entered,
+        },
+        &mut part.pend,
+        here,
+    );
     MAC_ENTRIES.fetch_add(1, Relaxed);
     let left = oer_portable_riscv::cycle32();
     MAC_LONGEST.fetch_max(left.wrapping_sub(entered), Relaxed);
@@ -565,6 +635,7 @@ struct Counts {
     mismatched: u32,
     lengths: u32,
     foreign: u32,
+    group: u32,
     indications: u32,
     patterns: u32,
     pattern_written: u32,
@@ -585,6 +656,7 @@ impl Counts {
             mismatched: self.mismatched,
             lengths: self.lengths,
             foreign: self.foreign,
+            group: self.group,
             indications: self.indications,
             patterns: self.patterns,
             pattern_written: self.pattern_written,
@@ -635,6 +707,8 @@ impl TakeInterrupts for service::Interrupts {
         use core::sync::atomic::Ordering::Relaxed;
         self.entries = MAC_ENTRIES.swap(0, Relaxed);
         self.longest_cycles = MAC_LONGEST.swap(0, Relaxed);
+        self.with_receive = WITH_RECEIVE.swap(0, Relaxed);
+        self.auxiliary_alone = AUXILIARY_ALONE.swap(0, Relaxed);
     }
 }
 
@@ -665,9 +739,17 @@ enum Seen {
     /// The sender's `single` frame: every body byte its offset's; its bytes
     /// after the header as written.
     Pattern { written: usize },
+    /// The sender's broadcast Probe Request ([`service::To::ProbeRequest`]):
+    /// a frame nobody acknowledges.
+    Group,
 }
 
 const RETRY: u8 = 0x08;
+/// Frame Control's first octet of a Probe Request (IEEE 802.11-2020
+/// 9.2.4.1.3: type Management, subtype 0100).
+const PROBE_REQUEST: u8 = 0x40;
+/// The broadcast address (IEEE 802.11-2020 9.2.4.3.2).
+const BROADCAST: [u8; 6] = [0xff; 6];
 
 /// A frame of `written` octets (FCS and padding included) the walker wrote:
 /// the sender's case C frame to `station`, checked by every byte the sender
@@ -685,6 +767,9 @@ fn check(frame: &[u8], written: usize, station: [u8; 6], sender: [u8; 6]) -> See
     let (Ok(to), Ok(from)) = (<[u8; 6]>::try_from(to), <[u8; 6]>::try_from(from)) else {
         return Seen::Foreign;
     };
+    if kind == PROBE_REQUEST && to == BROADCAST && from == sender {
+        return Seen::Group;
+    }
     if to != station || flags & !RETRY != 0 || !matches!(kind, 0x88 | 0x08) {
         return Seen::Foreign;
     }
@@ -800,6 +885,7 @@ async fn window(
                     let seen = check(frame, len, station, sender);
                     match seen {
                         Seen::Foreign => name(&mut counts, frame, len, service::UnitKind::Single),
+                        Seen::Group => {}
                         Seen::Sender { .. } | Seen::Pattern { .. } => {
                             rate(&mut counts, &arena.floor(&buffer).copy::<FLOOR>());
                         }
@@ -893,6 +979,7 @@ async fn entry_or(timer: &CooperativeTimer<'_>, end: Instant) {
 fn tally(seen: Seen, counts: &mut Counts) {
     match seen {
         Seen::Foreign => counts.foreign = counts.foreign.saturating_add(1),
+        Seen::Group => counts.group = counts.group.saturating_add(1),
         Seen::Pattern { written } => {
             counts.patterns = counts.patterns.saturating_add(1);
             counts.pattern_written = u32::try_from(written).unwrap_or(u32::MAX);

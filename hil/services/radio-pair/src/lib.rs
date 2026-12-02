@@ -870,6 +870,8 @@ pub struct Counts {
     pub mismatched: u32,
     pub lengths: u32,
     pub foreign: u32,
+    /// The sender's broadcast Probe Requests ([`To::ProbeRequest`]).
+    pub group: u32,
     /// The rounds that took the keeper's indication: its walk saw what the
     /// hardware must not do. The kind and the word are the keeper's record,
     /// given with the stop's answer.
@@ -911,8 +913,10 @@ pub struct KeeperTimes {
     pub empty_cycles: u32,
     /// The longest of them.
     pub empty_longest: u32,
-    /// The longest wait of a unit: from the MAC handler's first statement
-    /// after the last service to the start of the service that served it.
+    /// The longest wait of a unit: from the first statement of the first
+    /// MAC handler's entry after the last service whose STATUS sample held
+    /// `RxSuccess`, to the start of the service that served it. A unit served
+    /// before such an entry is not timed.
     pub wait_longest: u32,
     /// The polls whose first statement followed a MAC handler's last one,
     /// with the shortest and longest such gap.
@@ -947,6 +951,11 @@ pub struct Rates {
 pub struct Interrupts {
     /// The handler's entries.
     pub entries: u32,
+    /// Its entries whose STATUS sample held `RxSuccess`.
+    pub with_receive: u32,
+    /// Its entries whose STATUS sample held `Auxiliary` without
+    /// `RxSuccess`.
+    pub auxiliary_alone: u32,
     /// The longest entry, from the handler's first statement to its last,
     /// in CPU cycles.
     pub longest_cycles: u32,
