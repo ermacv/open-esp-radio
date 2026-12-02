@@ -39,10 +39,11 @@ fn cycles_per_micro(cx: &mut Cx<'_>) -> Result<u32, Failure> {
     }
 }
 
-/// The MAC's counters now.
-fn mac(cx: &mut Cx<'_>) -> Result<service::MacCounters, Failure> {
+/// The MAC's and the decoder's counters now: the run's ambient air beside
+/// its figures.
+fn mac(cx: &mut Cx<'_>) -> Result<(service::MacCounters, service::DecodeCounters), Failure> {
     match cx.device(RECEIVER)?.call(ReceiveCounters, STEP)? {
-        Counters::Counted { mac, .. } => Ok(mac),
+        Counters::Counted { mac, decode, .. } => Ok((mac, decode)),
         other @ Counters::Refused(_) => {
             Err(Failure::Fail(format!("receiver: counters: {other:?}")))
         }
@@ -79,15 +80,13 @@ fn stopped(cx: &mut Cx<'_>) -> Result<service::KeeperRecord, Failure> {
     }
 }
 
-/// The sender's frames at the top rate, posted.
-fn top_rate(cx: &mut Cx<'_>) -> Result<oer_tools_hil_harness::Posted<Burst>, Failure> {
-    cx.device(SENDER)?.post(Burst {
-        to: To::Receiver { length: LENGTH },
-        frames: FRAMES,
-        gap_micros: 0,
-        rate: Rate::Ofdm54M,
-    })
-}
+/// The sender's frames at the top rate.
+const TOP_RATE: Burst = Burst {
+    to: To::Receiver { length: LENGTH },
+    frames: FRAMES,
+    gap_micros: 0,
+    rate: Rate::Ofdm54M,
+};
 
 /// The frames the sender saw acknowledged.
 fn acknowledged(frames: &Bursted) -> Result<u16, Failure> {
@@ -137,13 +136,13 @@ pub(crate) fn top_rate_figures(cx: &mut Cx<'_>) -> Result<(), Failure> {
     target(cx, station)?;
     let rate = cycles_per_micro(cx)?;
     let before = mac(cx)?;
-    let posted = top_rate(cx)?;
+    let posted = cx.device(SENDER)?.post(TOP_RATE)?;
     let (counts, foreign) = window(cx, WINDOW_MS)?;
     let frames: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(FRAMES))?;
     let after = mac(cx)?;
     let keeper = stopped(cx)?;
     let acknowledged = acknowledged(&frames)?;
-    let full = after.buffer_full.wrapping_sub(before.buffer_full);
+    let full = after.0.buffer_full.wrapping_sub(before.0.buffer_full);
     let mut failed = given(&counts, acknowledged);
     if full != 0 {
         failed.push(format!("buffer_full rose by {full}"));
@@ -189,7 +188,7 @@ pub(crate) fn top_rate_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let station = fresh_receiver(cx, sender)?;
     target(cx, station)?;
     let before = mac(cx)?;
-    let posted = top_rate(cx)?;
+    let posted = cx.device(SENDER)?.post(TOP_RATE)?;
     let (first, _) = window(cx, BEFORE_STALL_MS)?;
     let stood = match cx
         .device(RECEIVER)?
@@ -205,7 +204,7 @@ pub(crate) fn top_rate_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let after = mac(cx)?;
     let keeper = stopped(cx)?;
     let acknowledged = acknowledged(&frames)?;
-    let full = after.buffer_full.wrapping_sub(before.buffer_full);
+    let full = after.0.buffer_full.wrapping_sub(before.0.buffer_full);
     let mut both = second;
     both.patterns = first.patterns.saturating_add(second.patterns);
     both.chains = first.chains.saturating_add(second.chains);
