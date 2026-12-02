@@ -1030,7 +1030,7 @@ pub enum PhyPwdetPbusBindingError {
 }
 
 /// The force test of one action: its command, and the parent's two
-/// inputs, done or its window run out.
+/// inputs, done or its wait run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyPwdetPbusBinding {
     transaction: ForceTest,

@@ -3,7 +3,6 @@
 //! golden of `radio/phy/ops_tests.rs`; the boot's wait and threshold are
 //! `system/boot/brownout/tests.rs`'s.
 
-use core::cell::Cell;
 use std::vec::Vec;
 
 use oer_chips_esp32s31_pac::{
@@ -22,6 +21,7 @@ use oer_portable_time_virtual::VirtualCounter;
 
 use super::{Fault, Master, read_byte, routed, routed_field, write_byte, write_field};
 use crate::radio::phy::registers::journal::{HostAnswers, HostIdle};
+use crate::wait::tests::Jumping;
 
 /// The byte an analog read is answered with.
 pub(crate) const ANSWERED: u8 = 0b1010_0101;
@@ -85,7 +85,7 @@ fn a_byte_read_answers_the_byte_or_its_fault() {
 }
 
 #[test]
-fn a_host_never_idle_ends_a_byte_write_at_its_start_within_the_one_settle() {
+fn a_host_never_idle_ends_a_byte_write_at_its_start_within_its_wait() {
     let mut log = JournalLog::new(answers(HostIdle::Never));
     let mut master = master(&mut log);
     let counter = VirtualCounter::new(0, 1);
@@ -111,36 +111,8 @@ fn a_field_read_extracts_its_field_from_the_byte() {
     assert_eq!(read, Ok(FIELD.extract(ANSWERED)));
 }
 
-#[test]
-fn a_settle_s_start_takes_its_first_observation_in_its_own_attempt() {
-    use crate::wait::{Wait, Window};
-    // Limit 2 on a counter a cycle a sample: the second attempt is the last.
-    const SHORT: SettleLimit = match SettleLimit::new(Duration::from_micros(2)) {
-        Some(limit) => limit,
-        None => panic!("a short settle limit"),
-    };
-    let counter = VirtualCounter::new(0, 1);
-    let samples = Cell::new(0);
-    let observed = Settle::new(SHORT, &counter).open(|window| {
-        // The start is idle only at the last attempt.
-        let mut starts = 0;
-        window.until_idle(|| {
-            starts += 1;
-            starts == 2
-        })?;
-        window.after_start(|| {
-            samples.set(samples.get() + 1);
-            false
-        })
-    });
-    assert_eq!(observed, Err(Unsettled));
-    // The start's attempt took the command's one observation; no attempt
-    // followed it.
-    assert_eq!(samples.get(), 1);
-}
-
 /// A host busy for `read` reads after a field write's first command and for
-/// `write` reads after its second: the two windows apart.
+/// `write` reads after its second: the two commands' waits apart.
 #[derive(Clone, Copy, Debug)]
 struct PerCommand {
     read: u32,
@@ -183,17 +155,12 @@ fn placed() -> oer_chips_family_registers_analog_i2c::FieldValue<Request> {
     FIELD.place(1).expect("one fits the field")
 }
 
-/// A field write on `answers` in two 20 µs settles, with its commands.
+/// A field write on `answers`, each wait a 20 µs settle, with its commands.
 fn written(answers: PerCommand) -> (Result<(), Fault<Unsettled>>, Vec<Access>) {
     let mut log = JournalLog::new(answers);
     let mut master = master(&mut log);
     let counter = VirtualCounter::new(0, 1);
-    let written = write_field(
-        Master::new(&mut master),
-        placed(),
-        settle(&counter),
-        settle(&counter),
-    );
+    let written = write_field(Master::new(&mut master), placed(), settle(&counter));
     let commands = log
         .accesses()
         .into_iter()
@@ -203,9 +170,9 @@ fn written(answers: PerCommand) -> (Result<(), Fault<Unsettled>>, Vec<Access>) {
 }
 
 #[test]
-fn a_field_write_gives_each_command_a_window_of_its_own() {
+fn a_field_write_gives_each_command_its_own_waits() {
     // Fifteen observations a command: thirty in all, more than one 20 µs
-    // window holds, and each command within its own.
+    // settle holds, and each command within its own wait.
     let (written, commands) = written(PerCommand {
         read: 15,
         write: 15,
@@ -221,7 +188,7 @@ fn a_field_write_gives_each_command_a_window_of_its_own() {
 }
 
 #[test]
-fn a_field_write_whose_read_outlasts_its_window_ends_there_with_nothing_written() {
+fn a_field_write_whose_read_outlasts_its_wait_ends_there_with_nothing_written() {
     let (written, commands) = written(PerCommand { read: 25, write: 0 });
     assert_eq!(
         written,
@@ -234,7 +201,7 @@ fn a_field_write_whose_read_outlasts_its_window_ends_there_with_nothing_written(
 }
 
 #[test]
-fn a_field_write_whose_write_outlasts_its_window_ends_at_the_write() {
+fn a_field_write_whose_write_outlasts_its_wait_ends_at_the_write() {
     let (written, commands) = written(PerCommand { read: 0, write: 25 });
     assert_eq!(
         written,
@@ -244,4 +211,51 @@ fn a_field_write_whose_write_outlasts_its_window_ends_at_the_write() {
         })
     );
     assert_eq!(commands.len(), 2, "the write was published and did not end");
+}
+
+/// A transaction of the bus over its master and a wait: a byte read, a
+/// byte write, a field write.
+#[derive(Clone, Copy, Debug)]
+enum Transaction {
+    ReadByte,
+    WriteByte,
+    WriteField,
+}
+
+impl Transaction {
+    const ALL: [Self; 3] = [Self::ReadByte, Self::WriteByte, Self::WriteField];
+
+    /// The transaction on a host idle at its first read, every wait a
+    /// settle on `counter`: its result and its accesses.
+    fn on(self, counter: &Jumping) -> (Result<Option<u8>, Fault<Unsettled>>, Vec<Access>) {
+        let mut log = JournalLog::new(answers(HostIdle::AtFirstRead));
+        let mut master = master(&mut log);
+        let master = Master::new(&mut master);
+        let settle = counter.settle();
+        let result = match self {
+            Self::ReadByte => read_byte(master, BYTE, settle).map(Some),
+            Self::WriteByte => write_byte(master, BYTE, ANSWERED, settle).map(|()| None),
+            Self::WriteField => write_field(master, placed(), settle).map(|()| None),
+        };
+        (result, log.accesses())
+    }
+}
+
+#[test]
+fn a_jump_at_any_sample_leaves_a_transaction_done_with_the_same_accesses() {
+    // At every sample of the transaction in turn the counter jumps 100 µs,
+    // past the 20 µs of a wait, and the host answers at the next sample: no
+    // wait draws on the time before its own start, so each ends done.
+    for transaction in Transaction::ALL {
+        let reference = Jumping::default();
+        let (done, accesses) = transaction.on(&reference);
+        assert!(done.is_ok(), "{transaction:?}");
+        for at in 1..=reference.samples() {
+            assert_eq!(
+                transaction.on(&Jumping::at(at)),
+                (done, accesses.clone()),
+                "{transaction:?} jumps at sample {at}"
+            );
+        }
+    }
 }

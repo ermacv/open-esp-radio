@@ -260,47 +260,8 @@ mod analog_bus {
         None => panic!("the value fits the field"),
     };
 
-    /// Today's direct completion of `request` over `hardware`, in one
-    /// observation settle on `timer`: its outcome, none when the settle
-    /// passed.
-    fn completed(
-        hardware: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-        timer: &Stepping,
-        request: PhyColdI2cRequest,
-    ) -> Option<PhyColdI2cOutcome> {
-        let mut transaction = PhyColdI2cTransaction::new(request);
-        let completed = crate::executor::wait::i2c::complete(
-            timer,
-            &mut transaction,
-            PhyColdI2cTransaction::action,
-            |transaction, action| {
-                match action {
-                    PhyColdI2cAction::StartRead { .. } | PhyColdI2cAction::StartWrite { .. } => {
-                        match transaction.start_target(hardware) {
-                            Ok(()) | Err(PhyColdI2cError::BusyAtStart) => {}
-                            Err(error) => return Err(error),
-                        }
-                    }
-                    PhyColdI2cAction::AwaitReadCompletionEdge { .. }
-                    | PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
-                        transaction.observe_target_edge(hardware)?;
-                    }
-                    PhyColdI2cAction::Complete(_) => {}
-                }
-                Ok(())
-            },
-        )
-        .expect("today's transaction takes its edges in order");
-        match (completed, transaction.action()) {
-            (true, PhyColdI2cAction::Complete(outcome)) => Some(outcome),
-            (true, action) => panic!("a completed transaction ends complete: {action:?}"),
-            (false, _) => None,
-        }
-    }
-
-    /// Today's direct completion of `request`: one observation settle for
-    /// the whole request, none when it passed. A field write is two
-    /// commands in that one settle, as `0b100518b`'s bus made it.
+    /// Today's direct completion of `request` in one observation settle:
+    /// its outcome, none when the settle passed.
     fn today<A: Answers>(
         log: &mut JournalLog<A>,
         request: PhyColdI2cRequest,
@@ -308,40 +269,41 @@ mod analog_bus {
         let memories = RadioMemories::new(log, 0);
         let timer = Stepping::default();
         with_hardware(log, memories, |hardware| {
-            completed(hardware, &timer, request)
-        })
-        .expect("each memory holds its block's window")
-    }
-
-    /// Today's direct completions of a field write's two bytes, each in an
-    /// observation settle of its own: the byte read, its field replaced, the
-    /// byte written; none when either settle passed.
-    fn today_by_command<A: Answers>(
-        log: &mut JournalLog<A>,
-        value: Placed,
-    ) -> Option<PhyColdI2cOutcome> {
-        let memories = RadioMemories::new(log, 0);
-        let timer = Stepping::default();
-        with_hardware(log, memories, |hardware| {
-            let read = completed(
-                hardware,
+            let mut transaction = PhyColdI2cTransaction::new(request);
+            let completed = crate::executor::wait::i2c::complete(
                 &timer,
-                PhyColdI2cRequest::read_byte(value.address()),
-            )?;
-            let PhyColdI2cOutcome::Read { value: byte, .. } = read else {
-                panic!("a byte read ends read: {read:?}");
-            };
-            completed(
-                hardware,
-                &timer,
-                PhyColdI2cRequest::write_byte(value.address(), value.apply(byte)),
+                &mut transaction,
+                PhyColdI2cTransaction::action,
+                |transaction, action| {
+                    match action {
+                        PhyColdI2cAction::StartRead { .. }
+                        | PhyColdI2cAction::StartWrite { .. } => {
+                            match transaction.start_target(hardware) {
+                                Ok(()) | Err(PhyColdI2cError::BusyAtStart) => {}
+                                Err(error) => return Err(error),
+                            }
+                        }
+                        PhyColdI2cAction::AwaitReadCompletionEdge { .. }
+                        | PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
+                            transaction.observe_target_edge(hardware)?;
+                        }
+                        PhyColdI2cAction::Complete(_) => {}
+                    }
+                    Ok(())
+                },
             )
+            .expect("today's transaction takes its edges in order");
+            match (completed, transaction.action()) {
+                (true, PhyColdI2cAction::Complete(outcome)) => Some(outcome),
+                (true, action) => panic!("a completed transaction ends complete: {action:?}"),
+                (false, _) => None,
+            }
         })
         .expect("each memory holds its block's window")
     }
 
     /// A request, today and on the bus.
-    #[derive(Clone, Copy, Debug)]
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Case {
         ReadByte,
         WriteByte,
@@ -358,17 +320,15 @@ mod analog_bus {
         ];
 
         /// Where the transaction may end over these answers: done, or its
-        /// fault with no command and in its first command.
+        /// fault with no command and in its first command. They keep a host
+        /// busy alike after each command, so a field write's read runs out
+        /// first: the write's own fault is the bus's tests' (`PerCommand`).
         fn ends(self) -> &'static [(bool, HostEnd)] {
             const ONE: [(bool, HostEnd); 3] = [
                 (true, end(1, false)),
                 (false, end(0, true)),
                 (false, end(1, true)),
             ];
-            // A command a window: over these answers, which keep a host busy
-            // alike after each command, the read's window runs out first, so
-            // the write's own fault needs a host busy longer after the write
-            // (the bus's tests, `PerCommand`).
             const TWO: [(bool, HostEnd); 3] = [
                 (true, end(2, false)),
                 (false, end(0, true)),
@@ -377,15 +337,6 @@ mod analog_bus {
             match self {
                 Self::ReadByte | Self::WriteByte | Self::ReadField => &ONE,
                 Self::WriteField => &TWO,
-            }
-        }
-
-        /// Today's completion of the request: a field write's two commands
-        /// in a settle each, every other request in one.
-        fn today<A: Answers>(self, log: &mut JournalLog<A>) -> Option<PhyColdI2cOutcome> {
-            match self {
-                Self::WriteField => today_by_command(log, PLACED),
-                _ => today(log, self.request()),
             }
         }
 
@@ -399,27 +350,24 @@ mod analog_bus {
             }
         }
 
-        /// The bus's transaction over `master`, each command in an observation
-        /// settle on `timer`: the byte or field read, none for a write.
+        /// The bus's transaction over `master` in `settle`: the byte or field
+        /// read, none for a write.
         fn on_the_bus<P: oer_portable_mmio::Placement>(
             self,
             master: bus::Master<'_, P>,
-            timer: &Stepping,
+            settle: oer_portable_settle::Settle<'_, Stepping>,
         ) -> Result<Option<u8>, Fault<Unsettled>> {
-            let settle = || observation_settle(timer);
             match self {
-                Self::ReadByte => read_byte(master, BYTE, settle()).map(Some),
-                Self::WriteByte => write_byte(master, BYTE, ANSWERED, settle()).map(|()| None),
-                Self::ReadField => read_field(master, ROUTED_FIELD, settle()).map(Some),
-                Self::WriteField => {
-                    write_field(master, ROUTED_PLACED, settle(), settle()).map(|()| None)
-                }
+                Self::ReadByte => read_byte(master, BYTE, settle).map(Some),
+                Self::WriteByte => write_byte(master, BYTE, ANSWERED, settle).map(|()| None),
+                Self::ReadField => read_field(master, ROUTED_FIELD, settle).map(Some),
+                Self::WriteField => write_field(master, ROUTED_PLACED, settle).map(|()| None),
             }
         }
     }
 
-    /// The bus's transaction of `case` over the PHY's master, each command in
-    /// the PHY's observation settle.
+    /// The bus's transaction of `case` over the PHY's master, in the PHY's
+    /// observation settle.
     fn on_the_bus<A: Answers>(
         log: &mut JournalLog<A>,
         case: Case,
@@ -427,13 +375,14 @@ mod analog_bus {
         let memories = RadioMemories::new(log, 0);
         let timer = Stepping::default();
         with_hardware(log, memories, |hardware| {
-            case.on_the_bus(analog_master(hardware), &timer)
+            case.on_the_bus(analog_master(hardware), observation_settle(&timer))
         })
         .expect("each memory holds its block's window")
     }
 
     #[test]
     fn each_transaction_makes_today_s_accesses_and_ends_as_today() {
+        let mut apart = std::vec::Vec::new();
         for case in Case::ALL {
             let mut ends = std::collections::BTreeSet::new();
             for idle in HostIdle::every_for(SETTLE_ATTEMPTS) {
@@ -441,14 +390,19 @@ mod analog_bus {
                 let new = Cell::new(None);
                 let difference = compare_runs(
                     answers(idle),
-                    |log| old.set(Some(case.today(log))),
+                    |log| old.set(Some(today(log, case.request()))),
                     |log| {
                         let outcome = on_the_bus(log, case);
                         new.set(Some((outcome, HostEnd::of(&log.accesses()))));
                     },
                 );
-                assert_eq!(difference, None, "{case:?} {idle:?}");
                 let (old, (new, end)) = (old.get().expect("ran"), new.get().expect("ran"));
+                if let Some(difference) = difference {
+                    // Today's journal ends where the bus's goes on.
+                    assert_eq!(difference.first, None, "{case:?} {idle:?}");
+                    apart.push((case, idle, old.is_some(), new.is_ok(), end));
+                    continue;
+                }
                 match (old, new) {
                     (Some(PhyColdI2cOutcome::Read { value, .. }), Ok(Some(read))) => {
                         assert_eq!(value, read, "{case:?} {idle:?}");
@@ -469,45 +423,31 @@ mod analog_bus {
                 );
             }
         }
-    }
-
-    /// The answers at which a field write ends otherwise than in
-    /// `0b100518b`'s one window: a host busy for 10 to 19 reads after each
-    /// command. One 20 µs window held both commands up to 9 reads a command;
-    /// a window a command holds each up to 19, so these now end done where
-    /// they ended in a fault.
-    #[test]
-    fn a_field_write_ends_otherwise_than_in_one_window_where_one_window_held_two_commands() {
-        let changed = HostIdle::every_for(SETTLE_ATTEMPTS)
-            .filter(|&idle| {
-                let one = today(
-                    &mut JournalLog::new(answers(idle)),
-                    Case::WriteField.request(),
-                );
-                let two = on_the_bus(&mut JournalLog::new(answers(idle)), Case::WriteField);
-                one.is_some() != two.is_ok()
-            })
-            .collect::<std::vec::Vec<_>>();
+        // Where the bus ends otherwise than `0b100518b`: a field write over a
+        // host busy for 10 to 19 reads after each command. Today's one
+        // settle, as `0b100518b`'s one window, held both commands up to 9
+        // reads a command and ended in a fault; each wait now has its own
+        // settle and holds up to 19, so the write ends done.
         assert_eq!(
-            changed,
+            apart,
             (10..=19)
-                .map(HostIdle::AfterEachCommand)
+                .map(|reads| (
+                    Case::WriteField,
+                    HostIdle::AfterEachCommand(reads),
+                    false,
+                    true,
+                    end(2, false)
+                ))
                 .collect::<std::vec::Vec<_>>()
         );
-        for idle in (10..=19).map(HostIdle::AfterEachCommand) {
-            assert_eq!(
-                on_the_bus(&mut JournalLog::new(answers(idle)), Case::WriteField),
-                Ok(None),
-                "{idle:?}"
-            );
-        }
     }
 
     /// The PHY's field write over a host that takes fifteen observations a
-    /// command ends done, in an observation settle a command; one that
-    /// outlasts the settle ends in the bus's fault, written to the record.
+    /// command ends done, each wait an observation settle of its own; one
+    /// that outlasts its settle ends in the bus's fault, written to the
+    /// record.
     #[test]
-    fn the_phy_s_field_write_gives_each_command_its_observation_settle() {
+    fn the_phy_s_field_write_gives_each_wait_its_observation_settle() {
         use crate::record::{ExhaustedWait, PhyRecord, Transaction, WaitSite};
         for idle in [15, SETTLE_ATTEMPTS + 1].map(HostIdle::AfterEachCommand) {
             let mut log = JournalLog::new(answers(idle));

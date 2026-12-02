@@ -1179,7 +1179,7 @@ impl PhyBluetoothI2cBinding {
 }
 
 /// The force test of the Bluetooth power parent: its command, and the
-/// parent's two inputs, done or its window run out.
+/// parent's two inputs, done or its wait run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyBluetoothPbusBinding {
     transaction: crate::analog::pbus::ForceTest,

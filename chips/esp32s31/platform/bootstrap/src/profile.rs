@@ -24,7 +24,9 @@ pub const LP_FAST: clock::LpFastProfile<LpFastSource> = clock::LpFastProfile {
 /// SOURCE: ESP-IDF 4d59230d `brownout.c`, `brownout_hal.c`,
 /// `esp32s31/brownout_ll.h`, `esp32s31/Kconfig.power`: mode 0 hardware
 /// system reset, flash/RF power-down, waits 2/0x3ff, threshold level 7.
-/// The 1 ms bound replaces the vendor's unbounded `regi2c_write_mask`.
+/// The 1 ms bound is ours and bounds each of the threshold write's four
+/// waits, under the boot's deadline; the vendor's `regi2c_write_mask` waits
+/// without a bound.
 pub const BROWNOUT: brownout::Profile<Bits<10>, BrownoutLevel> = brownout::Profile {
     settings: brownout::Settings {
         interrupt_wait: Bits::constant::<2>(),

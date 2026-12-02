@@ -1,68 +1,37 @@
-//! A device's wait: the window a command draws on, given by value by the
-//! transaction's caller and opened once by the transaction. Every device
-//! whose transaction waits for its hardware (the analog bus, PBUS) takes one
-//! a command; what the window is (a named settle on the PHY's counter, the
+//! A device's wait: one wait of the hardware, given by value by the
+//! transaction's caller. Every device whose transaction waits for its
+//! hardware (the analog bus, PBUS) takes one and uses a copy of it for each
+//! of its waits, the wait before a command's start and the wait for its
+//! completion; what the wait is (a named settle on the PHY's counter, the
 //! boot's bounded wait) is the caller's.
 #![forbid(unsafe_code)]
 
-use oer_portable_settle::{Settle, SettleCounter, Started, Unsettled};
+use oer_portable_settle::{Settle, SettleCounter, Unsettled, settle};
 
-/// A wait a transaction's caller gives by value for one of its commands,
-/// which the transaction opens once: every wait of that command then draws
-/// on its one window.
-pub trait Wait {
-    /// How the window ran out.
+/// A wait of the hardware, used once: its limit is counted from its own
+/// start, its first sample, so what ran before it (an earlier command, a
+/// preemption of any length) is not counted against it. A transaction uses
+/// a copy for each of its waits.
+pub trait Wait: Copy {
+    /// How the wait ran out.
     type Exhausted;
-    /// The opened window.
-    type Window: Window<Exhausted = Self::Exhausted>;
-    /// Open the window and lend it to `body`.
-    fn open<R>(self, body: impl FnOnce(&mut Self::Window) -> R) -> R;
-}
-
-/// An opened window: the samples of a host's busy bit until it is idle, each
-/// an attempt of the window.
-pub trait Window {
-    /// How the window ran out.
-    type Exhausted;
-    /// Sample until `idle`; a host busy at a transaction's start waits here.
+    /// Sample until `idle`: the first sample is the wait's first attempt,
+    /// and a sample taken once the limit was seen is its last.
     ///
     /// # Errors
     ///
-    /// The window ran out before an idle sample.
-    fn until_idle(&mut self, idle: impl FnMut() -> bool) -> Result<(), Self::Exhausted>;
-    /// The first observation of a command just published, and the samples
-    /// after it until `idle`.
-    ///
-    /// # Errors
-    ///
-    /// The window ran out before an idle sample.
-    fn after_start(&mut self, idle: impl FnMut() -> bool) -> Result<(), Self::Exhausted>;
+    /// A sample taken at least the limit after the wait's start found the
+    /// hardware busy.
+    fn until_idle(self, idle: impl FnMut() -> bool) -> Result<(), Self::Exhausted>;
 }
 
 /// The PHY's wait: a named settle on the caller's counter.
-impl<'counter, K: SettleCounter + ?Sized> Wait for Settle<'counter, K> {
+impl<K: SettleCounter + ?Sized> Wait for Settle<'_, K> {
     type Exhausted = Unsettled;
-    type Window = Started<'counter, K>;
-    fn open<R>(self, body: impl FnOnce(&mut Started<'counter, K>) -> R) -> R {
-        self.begin(body)
+    fn until_idle(self, mut idle: impl FnMut() -> bool) -> Result<(), Unsettled> {
+        settle(self, || idle().then_some(()))
     }
 }
 
-impl<K: SettleCounter + ?Sized> Window for Started<'_, K> {
-    type Exhausted = Unsettled;
-    fn until_idle(&mut self, mut idle: impl FnMut() -> bool) -> Result<(), Unsettled> {
-        self.settle(|| idle().then_some(()))
-    }
-    /// A settle's attempt is a start with the first observation of its
-    /// command: the observation runs in the start's attempt.
-    ///
-    /// SOURCE: the PHY's direct completion (`executor/wait/i2c.rs`), which
-    /// always samples a published command once in the attempt that
-    /// published it.
-    fn after_start(&mut self, mut idle: impl FnMut() -> bool) -> Result<(), Unsettled> {
-        if idle() {
-            return Ok(());
-        }
-        self.until_idle(idle)
-    }
-}
+#[cfg(test)]
+pub(crate) mod tests;

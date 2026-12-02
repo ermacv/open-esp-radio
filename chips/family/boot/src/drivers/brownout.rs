@@ -2,7 +2,7 @@
 //! SOURCE: ESP-IDF 4d59230d `esp_brownout_init`, `brownout_hal_config`.
 use crate::{
     Access,
-    wait::{BootDeadline, BootWait, Opening},
+    wait::{BootDeadline, BootWait, BoundedWait},
 };
 use oer_portable_clock::Clock;
 
@@ -43,23 +43,24 @@ pub trait Registers {
 }
 
 /// The analog bus as the threshold takes it: one field written to its end,
-/// each of its two commands in the window of its own wait.
+/// every wait of its commands a poll of `wait` under `deadline`.
 pub trait ThresholdBus {
     /// A field's value in its place.
     type Value: Copy;
     /// A write that did not end, with the byte it stopped at.
     type Fault;
-    /// Write `value` to its end: the byte read in `read_wait`'s window, the
-    /// field replaced, the byte written in `write_wait`'s.
+    /// Write `value` to its end: the byte read, the field replaced, the byte
+    /// written. Each of the write's waits is one use of `wait`
+    /// ([`BootDeadline::poll`]), its bound counted from its own start, under
+    /// the one deadline.
     ///
     /// # Errors
     ///
-    /// A command's window ran out before the write ended.
+    /// A wait passed its bound or the deadline before the write ended.
     fn write_field<C: Clock + ?Sized>(
         &mut self,
         value: Self::Value,
-        read_wait: Opening<'_, '_, C>,
-        write_wait: Opening<'_, '_, C>,
+        wait: BoundedWait<'_, '_, C>,
     ) -> Result<(), Self::Fault>;
 }
 
@@ -89,14 +90,8 @@ where
     C: Clock + ?Sized,
 {
     registers.configure_mode0(Access::new(), profile.settings);
-    // Two openings of the one threshold wait under the one deadline: the
-    // field's read and its write each wait in a window of their own.
-    bus.write_field(
-        profile.threshold,
-        deadline.opening(profile.threshold_wait),
-        deadline.opening(profile.threshold_wait),
-    )
-    .map_err(BrownoutFailure::Threshold)?;
+    bus.write_field(profile.threshold, deadline.bounded(profile.threshold_wait))
+        .map_err(BrownoutFailure::Threshold)?;
     registers.enable(Access::new());
     // Preserve the original sample and short-circuit read order.
     let mode0 = registers.mode0(Access::new());

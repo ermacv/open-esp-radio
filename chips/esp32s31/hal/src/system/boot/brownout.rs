@@ -21,13 +21,13 @@
 //! found: no handler is installed.
 
 use crate::peripherals::analog_bus::{self, Fault, Master, Request, routed_field};
-use crate::wait::{Wait, Window};
+use crate::wait::Wait;
 use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{analog_i2c, instances, lp_ana::LpAnaBrownout};
 use oer_chips_family_boot::{
     Access,
     drivers::brownout::{Mode0, Registers, Settings, ThresholdBus},
-    wait::{BootWindow, Opening, WaitFailure},
+    wait::{BoundedWait, WaitFailure},
 };
 use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
 use oer_portable_clock::Clock;
@@ -47,39 +47,26 @@ pub const BROWNOUT_THRESHOLD: AnalogField<Request> =
 /// [`BROWNOUT_THRESHOLD`].
 pub type BrownoutLevel = FieldValue<Request>;
 
-/// The boot's wait: a named boot wait under the boot's deadline.
-impl<'window, 'clock, C: Clock + ?Sized> Wait for Opening<'window, 'clock, C> {
+/// The boot's wait for the bus: a named boot wait under the boot's
+/// deadline, each use one poll counted from its own start.
+impl<C: Clock + ?Sized> Wait for BoundedWait<'_, '_, C> {
     type Exhausted = WaitFailure;
-    type Window = BootWindow<'window, 'clock, C>;
-    fn open<R>(self, body: impl FnOnce(&mut BootWindow<'window, 'clock, C>) -> R) -> R {
-        Opening::open(self, body)
-    }
-}
-
-impl<C: Clock + ?Sized> Window for BootWindow<'_, '_, C> {
-    type Exhausted = WaitFailure;
-    fn until_idle(&mut self, mut idle: impl FnMut() -> bool) -> Result<(), WaitFailure> {
+    fn until_idle(self, mut idle: impl FnMut() -> bool) -> Result<(), WaitFailure> {
         self.poll(|| idle().then_some(()))
     }
-    /// A boot window's attempt is one sample: the first observation of a
-    /// published command is an attempt of its own.
-    fn after_start(&mut self, idle: impl FnMut() -> bool) -> Result<(), WaitFailure> {
-        self.until_idle(idle)
-    }
 }
 
-/// The boot's threshold port: the bus writes the brownout field to its end
-/// in the threshold's window.
+/// The boot's threshold port: the bus writes the brownout field to its end,
+/// each of its waits a use of `wait`.
 impl<P: Placement> ThresholdBus for Master<'_, P> {
     type Value = FieldValue<Request>;
     type Fault = Fault<WaitFailure>;
     fn write_field<C: Clock + ?Sized>(
         &mut self,
         value: FieldValue<Request>,
-        read_wait: Opening<'_, '_, C>,
-        write_wait: Opening<'_, '_, C>,
+        wait: BoundedWait<'_, '_, C>,
     ) -> Result<(), Fault<WaitFailure>> {
-        analog_bus::write_field(self.renew(), value, read_wait, write_wait)
+        analog_bus::write_field(self.renew(), value, wait)
     }
 }
 

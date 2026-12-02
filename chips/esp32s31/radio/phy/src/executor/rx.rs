@@ -28,7 +28,7 @@ pub(crate) trait Hardware {
         counter: &K,
         command: ControlCommand,
     ) -> Result<(), RxError>;
-    /// The force test, whole, in its window: done, or not, its record
+    /// The force test, whole, in its wait: done, or not, its record
     /// written; the program decides on it.
     fn pbus<C: Clock + oer_portable_settle::SettleCounter>(
         &mut self,
@@ -48,7 +48,7 @@ pub(crate) trait Hardware {
         clock: &C,
         command: RfpllFrequencyAction,
     ) -> Result<RfpllFrequencyCompletion, RxError>;
-    /// The field write, whole, in its window; one that ran out is written
+    /// The field write, whole, each wait in its own settle; one that ran out is written
     /// to the record.
     fn write_field<C: Clock + oer_portable_settle::SettleCounter>(
         &mut self,

@@ -99,62 +99,6 @@ impl WaitFailure {
     }
 }
 
-/// A named wait under the boot's deadline, not opened yet: the one
-/// transaction that takes it by value opens it, so its window serves that
-/// transaction alone.
-pub struct Opening<'window, 'clock, C: Clock + ?Sized> {
-    deadline: &'window BootDeadline<'clock, C>,
-    wait: BootWait,
-}
-
-impl<'window, 'clock, C: Clock + ?Sized> Opening<'window, 'clock, C> {
-    /// Open the window ([`BootDeadline::window`]) and lend it to `body`.
-    pub fn open<R>(self, body: impl FnOnce(&mut BootWindow<'window, 'clock, C>) -> R) -> R {
-        self.deadline.window(self.wait, body)
-    }
-}
-
-/// One named wait's bound, opened once, under the boot's deadline: several
-/// polls draw on it, and one attempt in all runs after a limit was seen. It
-/// lives in the frame of [`BootDeadline::window`], which lends it to one
-/// body.
-pub struct BootWindow<'window, 'clock, C: Clock + ?Sized> {
-    deadline: &'window BootDeadline<'clock, C>,
-    wait: BootWait,
-    limit: Instant,
-    /// The failure the window ended with, once an attempt has run after a
-    /// limit was seen: a later poll refuses with it, without an attempt.
-    ended: Option<WaitFailure>,
-}
-
-impl<C: Clock + ?Sized> BootWindow<'_, '_, C> {
-    /// Repeat `attempt` until it yields a value, failing once the window's
-    /// bound or the deadline has passed. The first attempt runs unless an
-    /// earlier poll has ended the window; the attempt that follows a seen
-    /// limit is the window's last, whichever poll runs it.
-    pub fn poll<T>(&mut self, mut attempt: impl FnMut() -> Option<T>) -> Result<T, WaitFailure> {
-        if let Some(failure) = self.ended {
-            return Err(failure);
-        }
-        loop {
-            let now = self.deadline.clock.now();
-            self.ended = if now >= self.deadline.end {
-                Some(WaitFailure::DeadlineExceeded(self.wait.name))
-            } else if now >= self.limit {
-                Some(WaitFailure::TimedOut(self.wait.name))
-            } else {
-                None
-            };
-            if let Some(value) = attempt() {
-                return Ok(value);
-            }
-            if let Some(failure) = self.ended {
-                return Err(failure);
-            }
-        }
-    }
-}
-
 /// The one deadline of the boot, measured on `C`.
 pub struct BootDeadline<'clock, C: Clock + ?Sized> {
     clock: &'clock C,
@@ -186,38 +130,36 @@ impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
 
     /// Repeat `attempt` until it yields a value, failing once `wait`'s bound
     /// or the deadline has passed; the first attempt always runs, and so does
-    /// one after either limit was seen. It is a window used once.
+    /// one after either limit was seen. The bound is counted from this
+    /// wait's own start: what ran before it is counted against the deadline
+    /// alone.
     pub fn poll<T>(
         &self,
         wait: BootWait,
-        attempt: impl FnMut() -> Option<T>,
+        mut attempt: impl FnMut() -> Option<T>,
     ) -> Result<T, WaitFailure> {
-        self.window(wait, |window| window.poll(attempt))
-    }
-
-    /// `wait`, to be opened by the transaction that takes it.
-    pub const fn opening(&self, wait: BootWait) -> Opening<'_, 'clock, C> {
-        Opening {
-            deadline: self,
-            wait,
+        let limit = self.clock.now().saturating_add(wait.bound);
+        loop {
+            let now = self.clock.now();
+            if let Some(value) = attempt() {
+                return Ok(value);
+            }
+            if now >= self.end {
+                return Err(WaitFailure::DeadlineExceeded(wait.name));
+            }
+            if now >= limit {
+                return Err(WaitFailure::TimedOut(wait.name));
+            }
         }
     }
 
-    /// Open `wait`'s window, its bound taken from now, and lend it to
-    /// `body`: every poll of the body draws on the one bound and the one
-    /// deadline.
-    pub fn window<'window, R>(
-        &'window self,
-        wait: BootWait,
-        body: impl FnOnce(&mut BootWindow<'window, 'clock, C>) -> R,
-    ) -> R {
-        let limit = self.clock.now().saturating_add(wait.bound);
-        body(&mut BootWindow {
+    /// `wait` under this deadline, as a value a device's transaction uses
+    /// once for each of its waits.
+    pub const fn bounded(&self, wait: BootWait) -> BoundedWait<'_, 'clock, C> {
+        BoundedWait {
             deadline: self,
             wait,
-            limit,
-            ended: None,
-        })
+        }
     }
 
     /// Hold for exactly `wait`'s bound: a fixed settle the source states
@@ -235,5 +177,41 @@ impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
         // to yield to.
         while self.clock.now() < end {}
         Ok(())
+    }
+}
+
+/// One named wait under the boot's deadline, given by value to a device
+/// whose transaction waits several times: each use is one
+/// [`BootDeadline::poll`], its bound counted from its own start.
+pub struct BoundedWait<'deadline, 'clock, C: Clock + ?Sized> {
+    deadline: &'deadline BootDeadline<'clock, C>,
+    wait: BootWait,
+}
+
+impl<C: Clock + ?Sized> Clone for BoundedWait<'_, '_, C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C: Clock + ?Sized> Copy for BoundedWait<'_, '_, C> {}
+
+impl<C: Clock + ?Sized> core::fmt::Debug for BoundedWait<'_, '_, C> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("BoundedWait")
+            .field("deadline", self.deadline)
+            .field("wait", &self.wait)
+            .finish()
+    }
+}
+
+impl<C: Clock + ?Sized> BoundedWait<'_, '_, C> {
+    /// One wait: [`BootDeadline::poll`] of this wait, from now.
+    ///
+    /// # Errors
+    ///
+    /// The wait's bound or the deadline passed first.
+    pub fn poll<T>(self, attempt: impl FnMut() -> Option<T>) -> Result<T, WaitFailure> {
+        self.deadline.poll(self.wait, attempt)
     }
 }

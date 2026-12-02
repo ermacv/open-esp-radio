@@ -14,9 +14,10 @@ const OBSERVATION_SETTLE_LIMIT: SettleLimit =
         None => panic!("the observation settle limit is within the settle bound"),
     };
 
-/// The observation settle on `counter`, not begun: a command of the analog
-/// bus takes it by value and opens its one window, so a field write takes
-/// two.
+/// The observation settle on `counter`: a device's wait, each use counted
+/// from its own start. A command of the analog bus waits in two (before its
+/// start and for its completion), a field write in four, a force test in
+/// one.
 pub(crate) const fn observation_settle<K: SettleCounter + ?Sized>(counter: &K) -> Settle<'_, K> {
     Settle::new(OBSERVATION_SETTLE_LIMIT, counter)
 }
