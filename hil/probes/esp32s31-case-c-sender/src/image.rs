@@ -651,10 +651,9 @@ fn session_future(
         // Made in this future's own state, once: each poll counted. Its
         // borrow of the alarm ends with the block.
         let worked = {
+            let body = core::pin::pin!(worker(parts, work, reset, &timer));
             let mut driven = core::pin::pin!(oer_chips_family_platform_executor::level::drive(
-                &timer,
-                &mut alarm,
-                worker(parts, work, reset, &timer),
+                &timer, &mut alarm, body,
             ));
             core::future::poll_fn(|cx| {
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);

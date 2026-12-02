@@ -50,6 +50,7 @@ use core::{
     cell::Cell,
     future::Future,
     marker::PhantomData,
+    pin::Pin,
     task::{Context, Poll, RawWaker, Waker},
 };
 
@@ -504,16 +505,16 @@ impl<C: Clock> oer_portable_cooperate::CooperativeTimer for LevelTimer<C> {
     }
 }
 
-/// Run `body` under its timer's driver: after each poll that ends pending,
-/// the alarm armed for the earliest deadline asked, or disarmed when none
-/// is; a deadline already due wakes the task at once. At the body's end the
-/// alarm is disarmed: the timer's take-down is the task's.
+/// Run `body`, pinned where its caller made it, under its timer's driver:
+/// after each poll that ends pending, the alarm armed for the earliest
+/// deadline asked, or disarmed when none is; a deadline already due wakes the
+/// task at once. At the body's end the alarm is disarmed: the timer's
+/// take-down is the task's.
 pub async fn drive<C: Clock, A: LevelAlarm, F: Future>(
     timer: &LevelTimer<C>,
     alarm: &mut A,
-    body: F,
+    mut body: Pin<&mut F>,
 ) -> F::Output {
-    let mut body = core::pin::pin!(body);
     core::future::poll_fn(|cx| {
         timer.asked.set(None);
         match body.as_mut().poll(cx) {

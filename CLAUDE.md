@@ -73,7 +73,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   machine words (a machine, a driver, a table, a queue, an owner of memory)
   is built where it will live and reached by reference from then on: no
   constructor returns it to be moved into its place, no transition consumes
-  it, no function passes it on by value. Ownership crosses a function as
+  it, no function passes it on by value. A future is such an object: it
+  is pinned where it is made and crosses a function as `Pin<&mut F>`.
+  Ownership crosses a function as
   at most two machine words: a small `Copy` value, a proof, or the handle
   of the place the object stays in. What may cross a task is **A machine
   stays on its task**'s. A refusal leaves

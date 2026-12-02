@@ -205,10 +205,11 @@ pub(crate) fn poll_apart<F: core::future::Future>(
     future.poll(context)
 }
 
-/// A future driven to its end in this frame: its output and the polls it
-/// took.
-pub(crate) async fn counted<F: core::future::Future>(future: F) -> (F::Output, u32) {
-    let mut future = core::pin::pin!(future);
+/// A future, pinned where its caller made it, driven to its end in this
+/// frame: its output and the polls it took.
+pub(crate) async fn counted<F: core::future::Future>(
+    mut future: core::pin::Pin<&mut F>,
+) -> (F::Output, u32) {
     let mut polls = 0u32;
     let output = core::future::poll_fn(|context| {
         polls = polls.saturating_add(1);
@@ -228,7 +229,7 @@ pub(crate) async fn register<'a, 't>(
     platform: &mut (),
     identity: PhyCalibrationIdentity,
 ) -> Result<(RfOpen<'a, 't>, u32), Failure> {
-    let (registered, polls) = counted(oer_chips_esp32s31_radio_phy::register::<
+    let registration = core::pin::pin!(oer_chips_esp32s31_radio_phy::register::<
         _,
         RomShortDelay,
         _,
@@ -241,8 +242,8 @@ pub(crate) async fn register<'a, 't>(
         platform,
         PhyRegisterConfig::new(identity),
         NoopPhyTargetObserver,
-    ))
-    .await;
+    ));
+    let (registered, polls) = counted(registration).await;
     let registered = registered.map_err(|_| (phase::REGISTER, 0))?;
     Ok((registered.open, polls))
 }
