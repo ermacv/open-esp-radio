@@ -1,0 +1,247 @@
+//! The receive path's figures on the decided geometry: the receiver built
+//! with `buffers-1664` (thirty-two descriptors of 1 664 octets, twenty-four
+//! spares), the sender at its top rate, OFDM 54 Mb/s single Data frames of
+//! 1 500 octets, each awaited. The keeper's polls and services are the
+//! receiver's stamps ([`service::KeeperTimes`]); the waits are in its CPU's
+//! cycles, read against its adopted rate.
+
+use oer_hil_services_radio_pair::{
+    self as service, Burst, Bursted, Counters, HandOver, HandedOver, Rate, ReceiveCounters, Record,
+    Stall, Stood, Stop, To, Window, Windowed,
+};
+use oer_tools_hil_harness::{Cx, Failure};
+
+use crate::first_frame::{fresh_receiver, fresh_sender, target};
+use crate::ring_full::burst_bound;
+use crate::{RECEIVER, SENDER, STEP, keep, within};
+
+/// The frames, their length, and the window that outlasts them.
+const FRAMES: u16 = 3_000;
+const LENGTH: u16 = 1_500;
+const WINDOW_MS: u32 = 12_000;
+/// The stall of the control: the keeper held off while the frames come.
+const STALL_MS: u32 = 100;
+/// The window before the stall, and the one after it.
+const BEFORE_STALL_MS: u32 = 500;
+/// The longest a unit may wait, from the handler's stamp of its cause to the
+/// keeper's service of it.
+const WAIT_MICROS: u32 = 50;
+
+/// The receiver's cycles of one microsecond, from its hand-over's answer.
+fn cycles_per_micro(cx: &mut Cx<'_>) -> Result<u32, Failure> {
+    match cx.device(RECEIVER)?.call(HandOver, STEP)? {
+        HandedOver::Spans {
+            cycles_per_micro, ..
+        } => Ok(cycles_per_micro),
+        other @ HandedOver::Refused(_) => {
+            Err(Failure::Fail(format!("receiver: hand-over: {other:?}")))
+        }
+    }
+}
+
+/// The MAC's counters now.
+fn mac(cx: &mut Cx<'_>) -> Result<service::MacCounters, Failure> {
+    match cx.device(RECEIVER)?.call(ReceiveCounters, STEP)? {
+        Counters::Counted { mac, .. } => Ok(mac),
+        other @ Counters::Refused(_) => {
+            Err(Failure::Fail(format!("receiver: counters: {other:?}")))
+        }
+    }
+}
+
+/// A window of `millis`, its counts and the foreign units it named.
+fn window(
+    cx: &mut Cx<'_>,
+    millis: u32,
+) -> Result<(service::Counts, Vec<service::ForeignUnit>), Failure> {
+    match cx.device(RECEIVER)?.call(
+        Window {
+            millis,
+            record: Record::Counts,
+        },
+        within(millis),
+    )? {
+        Windowed::Counted {
+            counts, foreign, ..
+        } => Ok((counts, foreign.to_vec())),
+        other => Err(Failure::Fail(format!("receiver: window: {other:?}"))),
+    }
+}
+
+/// The receiver stopped: the keeper's record.
+fn stopped(cx: &mut Cx<'_>) -> Result<service::KeeperRecord, Failure> {
+    match cx.device(RECEIVER)?.call(Stop, STEP)? {
+        service::Stopped::Stopped {
+            keeper: Some(keeper),
+            ..
+        } => Ok(keeper),
+        other => Err(Failure::Fail(format!("receiver: stop: {other:?}"))),
+    }
+}
+
+/// The sender's frames at the top rate, posted.
+fn top_rate(cx: &mut Cx<'_>) -> Result<oer_tools_hil_harness::Posted<Burst>, Failure> {
+    cx.device(SENDER)?.post(Burst {
+        to: To::Receiver { length: LENGTH },
+        frames: FRAMES,
+        gap_micros: 0,
+        rate: Rate::Ofdm54M,
+    })
+}
+
+/// The frames the sender saw acknowledged.
+fn acknowledged(frames: &Bursted) -> Result<u16, Failure> {
+    match frames {
+        Bursted::Sent { acknowledged, .. } => Ok(*acknowledged),
+        other => Err(Failure::Fail(format!("sender: burst: {other:?}"))),
+    }
+}
+
+/// The verdict on the frames given: every frame the sender saw acknowledged
+/// given once, each at 54 Mb/s, as singles, with no anomaly.
+fn given(counts: &service::Counts, acknowledged: u16) -> Vec<String> {
+    let mut failed = Vec::new();
+    if counts.patterns != u32::from(acknowledged) {
+        failed.push(format!(
+            "{} of the sender's frames given, {acknowledged} acknowledged",
+            counts.patterns
+        ));
+    }
+    if counts.rates.ofdm_54m != counts.patterns
+        || counts.rates.ofdm_6m != 0
+        || counts.rates.other != 0
+    {
+        failed.push(format!(
+            "the sender's frames not all at 54 Mb/s: {:?}",
+            counts.rates
+        ));
+    }
+    if counts.chains != 0 {
+        failed.push(format!(
+            "{} chains on the ring of 1 664-octet buffers",
+            counts.chains
+        ));
+    }
+    if counts.indications != 0 {
+        failed.push(format!("{} anomalies", counts.indications));
+    }
+    failed
+}
+
+/// The ring full under the top rate's load, and the keeper's time a unit:
+/// every acknowledged frame given at 54 Mb/s, `buffer_full` 0, no chain,
+/// and no unit waited longer than [`WAIT_MICROS`].
+pub(crate) fn top_rate_figures(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let station = fresh_receiver(cx, sender)?;
+    target(cx, station)?;
+    let rate = cycles_per_micro(cx)?;
+    let before = mac(cx)?;
+    let posted = top_rate(cx)?;
+    let (counts, foreign) = window(cx, WINDOW_MS)?;
+    let frames: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(FRAMES))?;
+    let after = mac(cx)?;
+    let keeper = stopped(cx)?;
+    let acknowledged = acknowledged(&frames)?;
+    let full = after.buffer_full.wrapping_sub(before.buffer_full);
+    let mut failed = given(&counts, acknowledged);
+    if full != 0 {
+        failed.push(format!("buffer_full rose by {full}"));
+    }
+    if counts.keeper.wait_longest > WAIT_MICROS.saturating_mul(rate) {
+        failed.push(format!(
+            "a unit waited {} cycles, above {WAIT_MICROS} µs at {rate} cycles a µs",
+            counts.keeper.wait_longest
+        ));
+    }
+    if keeper.joined != 0 {
+        failed.push(format!("the keeper joined {} chains", keeper.joined));
+    }
+    keep(
+        cx,
+        RECEIVER,
+        "top-rate",
+        &serde_json::json!({
+            "frames": frames,
+            "window": counts,
+            "foreign": foreign,
+            "mac_before": before,
+            "mac_after": after,
+            "buffer_full": full,
+            "keeper": keeper,
+            "cycles_per_micro": rate,
+            "failed": failed,
+        }),
+    );
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
+}
+
+/// The control: the receiver's stall of [`STALL_MS`] under the same load.
+/// The spares withheld, the ring fills: `buffer_full` rises above 0, the
+/// keeper's walk stops for want of a spare (`no_spare` above 0), and every
+/// frame the sender saw acknowledged is still given.
+pub(crate) fn top_rate_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let sender = fresh_sender(cx, None)?;
+    let station = fresh_receiver(cx, sender)?;
+    target(cx, station)?;
+    let before = mac(cx)?;
+    let posted = top_rate(cx)?;
+    let (first, _) = window(cx, BEFORE_STALL_MS)?;
+    let stood = match cx
+        .device(RECEIVER)?
+        .call(Stall { millis: STALL_MS }, within(STALL_MS))?
+    {
+        Stood::Standing(standing) => standing,
+        other @ Stood::Refused(_) => {
+            return Err(Failure::Fail(format!("receiver: stall: {other:?}")));
+        }
+    };
+    let (second, foreign) = window(cx, WINDOW_MS)?;
+    let frames: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(FRAMES))?;
+    let after = mac(cx)?;
+    let keeper = stopped(cx)?;
+    let acknowledged = acknowledged(&frames)?;
+    let full = after.buffer_full.wrapping_sub(before.buffer_full);
+    let mut both = second;
+    both.patterns = first.patterns.saturating_add(second.patterns);
+    both.chains = first.chains.saturating_add(second.chains);
+    both.indications = first.indications.saturating_add(second.indications);
+    both.rates = service::Rates {
+        ofdm_6m: first.rates.ofdm_6m.saturating_add(second.rates.ofdm_6m),
+        ofdm_54m: first.rates.ofdm_54m.saturating_add(second.rates.ofdm_54m),
+        other: first.rates.other.saturating_add(second.rates.other),
+    };
+    let mut failed = given(&both, acknowledged);
+    if full == 0 {
+        failed.push("buffer_full did not rise under the stall".to_owned());
+    }
+    if keeper.no_spare == 0 {
+        failed.push("no service stopped for want of a spare".to_owned());
+    }
+    keep(
+        cx,
+        RECEIVER,
+        "top-rate-stalled",
+        &serde_json::json!({
+            "frames": frames,
+            "before_stall": first,
+            "standing": stood,
+            "after_stall": second,
+            "foreign": foreign,
+            "mac_before": before,
+            "mac_after": after,
+            "buffer_full": full,
+            "keeper": keeper,
+            "failed": failed,
+        }),
+    );
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
+}
