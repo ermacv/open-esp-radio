@@ -107,27 +107,67 @@ impl<K: SettleCounter + ?Sized> core::fmt::Debug for Settle<'_, K> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Unsettled;
 
-/// Repeat `attempt` until it yields a value or the settle's limit has
-/// passed; the first attempt always runs, and the last one runs after the
-/// limit was seen.
-pub fn settle<K: SettleCounter + ?Sized, T>(
-    settle: Settle<'_, K>,
-    mut attempt: impl FnMut() -> Option<T>,
-) -> Result<T, Unsettled> {
-    let cycles = settle.counter.cycles(settle.limit);
-    let start = settle.counter.sample();
-    loop {
-        // Sample before the attempt: the attempt that follows a passed
-        // limit is the last one. A wrapping difference stays exact over a
-        // settle's few thousand cycles.
-        let passed = settle.counter.sample().wrapping_sub(start) >= cycles;
-        if let Some(value) = attempt() {
-            return Ok(value);
-        }
-        if passed {
+/// A settle begun: its cycles and its start taken once, so that several
+/// waits draw on its one limit, and one attempt in all runs after the limit
+/// was seen. It lives in the frame of [`Settle::begin`], which lends it to
+/// one body: it is more than two words and is not returned to be moved.
+pub struct Started<'counter, K: SettleCounter + ?Sized> {
+    counter: &'counter K,
+    cycles: u32,
+    start: u32,
+    /// An attempt has run after the limit was seen: the settle is spent, and
+    /// a later wait refuses without an attempt.
+    spent: bool,
+}
+
+impl<'counter, K: SettleCounter + ?Sized> Settle<'counter, K> {
+    /// Begin the settle (its cycles, then its start) and lend it to
+    /// `body`; every wait of the body draws on the one limit.
+    pub fn begin<R>(self, body: impl FnOnce(&mut Started<'counter, K>) -> R) -> R {
+        let cycles = self.counter.cycles(self.limit);
+        let start = self.counter.sample();
+        body(&mut Started {
+            counter: self.counter,
+            cycles,
+            start,
+            spent: false,
+        })
+    }
+}
+
+impl<K: SettleCounter + ?Sized> Started<'_, K> {
+    /// Repeat `attempt` until it yields a value or the begun limit has
+    /// passed. The first attempt runs unless an earlier wait has spent the
+    /// settle; the attempt that follows the seen limit is the settle's last,
+    /// whichever wait runs it.
+    pub fn settle<T>(&mut self, mut attempt: impl FnMut() -> Option<T>) -> Result<T, Unsettled> {
+        if self.spent {
             return Err(Unsettled);
         }
+        loop {
+            // Sample before the attempt: the attempt that follows a passed
+            // limit is the last one. A wrapping difference stays exact over
+            // a settle's few thousand cycles.
+            let passed = self.counter.sample().wrapping_sub(self.start) >= self.cycles;
+            self.spent = passed;
+            if let Some(value) = attempt() {
+                return Ok(value);
+            }
+            if passed {
+                return Err(Unsettled);
+            }
+        }
     }
+}
+
+/// Repeat `attempt` until it yields a value or the settle's limit has
+/// passed; the first attempt always runs, and the last one runs after the
+/// limit was seen. It is a settle begun for one wait.
+pub fn settle<K: SettleCounter + ?Sized, T>(
+    settle: Settle<'_, K>,
+    attempt: impl FnMut() -> Option<T>,
+) -> Result<T, Unsettled> {
+    settle.begin(|started| started.settle(attempt))
 }
 
 /// Wait out a settle's whole limit: the hold of a named length, an attempt

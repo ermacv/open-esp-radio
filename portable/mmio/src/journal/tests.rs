@@ -65,6 +65,39 @@ fn a_read_is_answered_by_the_tests_function_of_the_read_and_the_memory() {
 }
 
 #[test]
+fn a_read_counts_the_reads_of_its_word_since_the_word_s_last_write() {
+    let seen = core::cell::RefCell::new(Vec::new());
+    let answers = |read: &Read<'_>| {
+        seen.borrow_mut()
+            .push((read.offset, read.earlier, read.since_write));
+        0
+    };
+    let (log, memory) = log(answers, 0);
+    let mut block = Block::<_, Words>::journal(&log, memory).unwrap();
+    block.read::<0>();
+    block.write::<0>(1);
+    block.read::<0>();
+    block.read::<4>();
+    block.read::<0>();
+    // A byte's write is a write of its word.
+    block.write_byte::<9>(2);
+    block.read_byte::<9>();
+    block.write::<0>(3);
+    block.read::<0>();
+    assert_eq!(
+        *seen.borrow(),
+        [
+            (0, 0, None),
+            (0, 1, Some(0)),
+            (4, 0, None),
+            (0, 2, Some(1)),
+            (9, 0, Some(0)),
+            (0, 3, Some(0)),
+        ]
+    );
+}
+
+#[test]
 fn blocks_over_one_memory_see_each_others_writes() {
     let (log, memory) = log(AsWritten, 0);
     let mut first = Block::<_, Words>::journal(&log, memory).unwrap();

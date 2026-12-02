@@ -148,3 +148,112 @@ fn an_exhausted_time_domain_still_runs_the_final_poll_attempt() {
         Err(WaitFailure::DeadlineExceeded("test-wait"))
     );
 }
+
+#[test]
+fn several_polls_of_a_window_draw_on_its_one_bound() {
+    let virtual_clock = VirtualClock::new();
+    let clock = Ticking::new(&virtual_clock);
+    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let opened = virtual_clock.now();
+    let (first, second) = deadline.window(WAIT, |window| {
+        let ready = opened.saturating_add(Duration::from_micros(20));
+        let first = window.poll(|| (virtual_clock.now() >= ready).then_some(1));
+        let ready = opened.saturating_add(Duration::from_micros(40));
+        let second = window.poll(|| (virtual_clock.now() >= ready).then_some(2));
+        (first, second)
+    });
+    assert_eq!((first, second), (Ok(1), Ok(2)));
+}
+
+#[test]
+fn a_later_poll_of_a_window_ends_where_the_one_bound_passes() {
+    let virtual_clock = VirtualClock::new();
+    let clock = Ticking::new(&virtual_clock);
+    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let opened = virtual_clock.now();
+    let (first, second) = deadline.window(WAIT, |window| {
+        let ready = opened.saturating_add(Duration::from_micros(30));
+        let first = window.poll(|| (virtual_clock.now() >= ready).then_some(()));
+        let second = window.poll(|| None::<()>);
+        (first, second)
+    });
+    assert_eq!(first, Ok(()));
+    assert_eq!(second, Err(WaitFailure::TimedOut("test-wait")));
+    // The second poll ended at the window's bound from its opening, not a
+    // bound of its own.
+    let waited = virtual_clock.now().saturating_duration_since(opened);
+    assert!(waited >= WAIT.bound(), "{waited:?}");
+    assert!(waited < Duration::from_micros(60), "{waited:?}");
+}
+
+#[test]
+fn a_poll_that_begins_after_the_bound_runs_one_attempt() {
+    let virtual_clock = VirtualClock::new();
+    let clock = Ticking::new(&virtual_clock);
+    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let opened = virtual_clock.now();
+    let attempts = Cell::new(0);
+    let (first, second) = deadline.window(WAIT, |window| {
+        let first = window.poll(|| Some(()));
+        // Time passes outside the window's polls, past its bound.
+        virtual_clock
+            .advance(WAIT.bound())
+            .expect("the test's virtual time does not overflow");
+        let second = window.poll(|| {
+            attempts.set(attempts.get() + 1);
+            None::<()>
+        });
+        (first, second)
+    });
+    assert_eq!(first, Ok(()));
+    assert_eq!(second, Err(WaitFailure::TimedOut("test-wait")));
+    assert_eq!(attempts.get(), 1);
+    assert!(virtual_clock.now().saturating_duration_since(opened) >= WAIT.bound());
+}
+
+#[test]
+fn the_last_attempt_after_the_bound_ends_the_window_for_every_later_poll() {
+    let virtual_clock = VirtualClock::new();
+    let clock = Ticking::new(&virtual_clock);
+    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let opened = virtual_clock.now();
+    let attempts = Cell::new(0);
+    let (first, second, third) = deadline.window(WAIT, |window| {
+        // Ready only at the attempt that follows the seen bound.
+        let first = window.poll(|| {
+            attempts.set(attempts.get() + 1);
+            (virtual_clock.now().saturating_duration_since(opened) > WAIT.bound()).then_some(())
+        });
+        let mut later = 0;
+        let second = window.poll(|| {
+            later += 1;
+            Some(later)
+        });
+        let third = window.poll(|| None::<()>);
+        (first, second, third)
+    });
+    assert_eq!(first, Ok(()));
+    // Nothing left is `TimedOut`, never a zero bound, and no attempt runs.
+    assert_eq!(second, Err(WaitFailure::TimedOut("test-wait")));
+    assert_eq!(third, Err(WaitFailure::TimedOut("test-wait")));
+    assert!(attempts.get() > 1);
+}
+
+#[test]
+fn a_window_under_a_passed_deadline_names_the_deadline() {
+    let virtual_clock = VirtualClock::new();
+    let clock = Ticking::new(&virtual_clock);
+    let deadline = BootDeadline::start(&clock, budget(20));
+    let polls = deadline.window(WAIT, |window| {
+        let first = window.poll(|| None::<()>);
+        let second = window.poll(|| None::<()>);
+        (first, second)
+    });
+    assert_eq!(
+        polls,
+        (
+            Err(WaitFailure::DeadlineExceeded("test-wait")),
+            Err(WaitFailure::DeadlineExceeded("test-wait"))
+        )
+    );
+}

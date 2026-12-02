@@ -1072,9 +1072,12 @@ golden!(
     I2cAnaMst,
     instances::i2c_ana_mst::SIZE / 4,
     |b| {
-        master::configure_clock_selection(&mut b);
-        master::configure_master_registers(&mut b);
-        master::set_bbpll_calibration(&mut b, crate::types::PhyBbpllCalibration::Enabled);
+        crate::peripherals::analog_bus::configure_clock_selection(&mut b);
+        crate::peripherals::analog_bus::configure_master_registers(&mut b);
+        crate::peripherals::analog_bus::set_bbpll_calibration(
+            &mut b,
+            crate::types::PhyBbpllCalibration::Enabled,
+        );
     },
     [
         (

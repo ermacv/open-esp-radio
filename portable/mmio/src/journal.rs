@@ -9,8 +9,8 @@
 //! stand over its words. Each access is then an [`Access`]: the memory's
 //! name, the byte offset, its width, its direction and its value. A write
 //! stores its value in the memory; a read is answered by
-//! [`Answers::answer`], which sees the read (its word, and how many reads of
-//! that word came before) and every memory as written so far: so a poll is
+//! [`Answers::answer`], which sees the read (its word, how many reads of
+//! that word came before, and how many since its last write) and every memory as written so far: so a poll is
 //! ready at its first read, never, or as what was written makes it.
 //!
 //! Two runs over the same answers are compared by [`compare_runs`] (or
@@ -73,6 +73,7 @@ struct Memory {
 struct Word {
     value: Cell<u32>,
     reads: Cell<u32>,
+    since_write: Cell<Option<u32>>,
 }
 
 /// One memory of a [`JournalLog`], as [`JournalLog::block`] made it.
@@ -91,6 +92,9 @@ pub struct Read<'m> {
     pub width: Width,
     /// How many reads of the same word came before this one.
     pub earlier: u32,
+    /// How many reads of the same word came between its last write and this
+    /// one; none while the word was not written.
+    pub since_write: Option<u32>,
     memories: &'m [Memory],
     index: usize,
 }
@@ -156,6 +160,7 @@ impl<A: Answers> JournalLog<A> {
             .map(|_| Word {
                 value: Cell::new(fill),
                 reads: Cell::new(0),
+                since_write: Cell::new(None),
             })
             .collect();
         self.memories.push(Memory { name, words });
@@ -191,18 +196,22 @@ impl<A: Answers> JournalLog<A> {
 
     fn load(&self, index: usize, offset: usize, width: Width) -> u32 {
         let memory = self.memories.get(index);
-        let earlier = memory
+        let (earlier, since_write) = memory
             .and_then(|memory| memory.words.get(offset / 4))
-            .map_or(0, |word| {
+            .map_or((0, None), |word| {
                 let earlier = word.reads.get();
                 word.reads.set(earlier.saturating_add(1));
-                earlier
+                let since_write = word.since_write.get();
+                word.since_write
+                    .set(since_write.map(|reads| reads.saturating_add(1)));
+                (earlier, since_write)
             });
         let read = Read {
             block: self.name(index),
             offset,
             width,
             earlier,
+            since_write,
             memories: &self.memories,
             index,
         };
@@ -238,6 +247,7 @@ impl<A: Answers> JournalLog<A> {
                 }
             };
             word.value.set(stored);
+            word.since_write.set(Some(0));
         }
         self.push(Access {
             block: self.name(index),

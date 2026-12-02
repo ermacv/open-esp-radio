@@ -2,6 +2,8 @@
 //! words, split from the reset root's partitions, and exposes its atoms and
 //! the family drivers' register ports on them.
 //!
+//! - [`analog_bus`]: the analog I2C master and its command memory, the bus
+//!   of the analog register space, and its whole transactions;
 //! - [`cache_counters`]: the L1 cache's access counters and geometry;
 //! - [`efuse`]: the factory identity from eFuse;
 //! - [`entropy`]: the true random number generator;
@@ -16,6 +18,7 @@
 
 pub mod aes;
 pub mod aes_dma;
+pub mod analog_bus;
 pub mod cache_counters;
 pub mod efuse;
 pub mod entropy;
