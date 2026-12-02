@@ -26,6 +26,20 @@ pub const fn phy_get_rf_cal_version() -> u32 {
 use crate::analog::i2c::{Address, Field, analog_i2c};
 use oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCodeEncoded;
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the bridges of the next commit read it")
+)]
+mod procedure;
+#[cfg_attr(
+    not(test),
+    expect(unused_imports, reason = "the bridges of the next commit read it")
+)]
+pub(crate) use procedure::{
+    FREQUENCY_READY_SAMPLES, SET_FREQUENCY_BOUND, SET_TABLE_FREQUENCY_BOUND, TableFrequency,
+    set_frequency, set_table_frequency, table_frequency,
+};
+
 const LOCK_ATTEMPTS: u8 = 100;
 /// Capacitor-status samples one search direction permits.
 pub const CAP_SEARCH_SAMPLES_PER_DIRECTION: u8 = 30;

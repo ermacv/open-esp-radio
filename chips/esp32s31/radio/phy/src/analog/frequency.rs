@@ -33,6 +33,20 @@ use oer_chips_esp32s31_hal::{
     },
 };
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the bridges of the next commit read it")
+)]
+mod procedure;
+#[cfg_attr(
+    not(test),
+    expect(unused_imports, reason = "the bridges of the next commit read it")
+)]
+pub(crate) use procedure::{
+    CHANNEL_FREQUENCY_INIT_BOUND, FREQUENCY_I2C_BOUND, cap_memory, channel_frequency_init,
+    frequency_i2c, frequency_table,
+};
+
 pub const PHY_FREQUENCY_TABLE_ENTRY_COUNT: u8 = 85;
 pub const PHY_FREQUENCY_TABLE_FIRST_CODE: u16 = 0x960;
 // `phy_get_freq_mem_param(2)` packs three distinct values: the low byte is

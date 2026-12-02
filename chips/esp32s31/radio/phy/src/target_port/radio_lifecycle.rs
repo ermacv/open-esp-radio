@@ -262,7 +262,7 @@ fn open_wake_i2c_power<
     Err(PhyTargetPortError::RfOperationLimit)
 }
 
-fn publish_wake_frequency_i2c<
+pub(super) fn publish_wake_frequency_i2c<
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
 >(
     clock: &C,

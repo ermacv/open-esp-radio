@@ -181,6 +181,8 @@ fn the_comparison_names_the_first_access_where_two_paths_part() {
     assert_eq!(difference.second, wake_first.first().copied());
 }
 
+mod frequency;
+
 /// The analog bus's whole transactions against today's direct completion
 /// (`executor/wait/i2c.rs`) of the same request, over the same answers.
 mod analog_bus {

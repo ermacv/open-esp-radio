@@ -28,6 +28,17 @@ use crate::analog::{
 };
 use crate::ordinal::Ordinal;
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the bridges of the next commit read it")
+)]
+mod procedure;
+#[cfg_attr(
+    not(test),
+    expect(unused_imports, reason = "the bridges of the next commit read it")
+)]
+pub(crate) use procedure::{DCODE_BOUND, RESET_CKGEN_BOUND, dcode, reset_ckgen};
+
 const CHANNELS: [u8; 4] = [1, 5, 10, 14];
 
 type Channel = Ordinal<{ CHANNELS.len() }>;

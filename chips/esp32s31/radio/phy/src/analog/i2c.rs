@@ -314,6 +314,14 @@ pub(crate) type FieldValue = oer_chips_family_registers_analog_i2c::FieldValue<
     oer_chips_esp32s31_hal::peripherals::analog_bus::Request,
 >;
 
+/// The waits of one command on the bus, an observation settle each: an idle
+/// host before its start and its completion.
+pub(crate) const COMMAND_WAITS: u64 = 2;
+
+/// The waits of a field write (`write_field` below): its read's two and its
+/// write's two.
+pub(crate) const FIELD_WRITE_WAITS: u64 = 2 * COMMAND_WAITS;
+
 /// `phy_i2c_writeReg_Mask`: the bus's field write, one transaction of two
 /// commands, every other lane of the byte kept; each of its four waits an
 /// observation settle of its own. Each value is a const item (`routed!`).
@@ -333,10 +341,88 @@ pub(crate) fn write_field<K: oer_portable_settle::SettleCounter + ?Sized>(
         value,
         crate::executor::wait::poll::observation_settle(counter),
     )
-    .map_err(|fault| {
-        record.exhausted(site, crate::record::Transaction::AnalogBus(fault.address));
-        crate::fault::PhyFault::AnalogBus
-    })
+    .map_err(|fault| bus_fault(record, site, fault.address))
+}
+
+/// A byte the PHY reads or writes on the analog bus, routed (`routed_byte!`).
+pub(crate) type Byte = oer_chips_esp32s31_hal::peripherals::analog_bus::Request;
+
+/// A field the PHY reads on its routed byte (`routed_field!`).
+pub(crate) type RoutedField = oer_chips_family_registers_analog_i2c::AnalogField<Byte>;
+
+/// The bus's fault at `site`, written to `record`.
+fn bus_fault(
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+    address: Address,
+) -> crate::fault::PhyFault {
+    record.exhausted(site, crate::record::Transaction::AnalogBus(address));
+    crate::fault::PhyFault::AnalogBus
+}
+
+/// `phy_chip_i2c_readReg`: the bus's byte read, one transaction in the
+/// observation window.
+///
+/// # Errors
+///
+/// The window ran out: the record keeps the byte and `site`.
+pub(crate) fn read_byte<K: oer_portable_settle::SettleCounter + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    byte: Byte,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<u8, crate::fault::PhyFault> {
+    oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        byte,
+        crate::executor::wait::poll::observation_settle(counter),
+    )
+    .map_err(|fault| bus_fault(record, site, fault.address))
+}
+
+/// `phy_chip_i2c_writeReg`: the bus's byte write, one transaction in the
+/// observation window.
+///
+/// # Errors
+///
+/// The window ran out: the record keeps the byte and `site`.
+pub(crate) fn write_byte<K: oer_portable_settle::SettleCounter + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    byte: Byte,
+    value: u8,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<(), crate::fault::PhyFault> {
+    oer_chips_esp32s31_hal::peripherals::analog_bus::write_byte(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        byte,
+        value,
+        crate::executor::wait::poll::observation_settle(counter),
+    )
+    .map_err(|fault| bus_fault(record, site, fault.address))
+}
+
+/// `phy_i2c_readReg_Mask`: the bus's field read, one transaction in the
+/// observation window.
+///
+/// # Errors
+///
+/// The window ran out: the record keeps the byte and `site`.
+pub(crate) fn read_field<K: oer_portable_settle::SettleCounter + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    field: RoutedField,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<u8, crate::fault::PhyFault> {
+    oer_chips_esp32s31_hal::peripherals::analog_bus::read_field(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        field,
+        crate::executor::wait::poll::observation_settle(counter),
+    )
+    .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
 /// Five explicit parameter bytes consumed by ROM `phy_filter_dcap_set`.

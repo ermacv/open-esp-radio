@@ -531,20 +531,56 @@ impl HostEnd {
 #[derive(Clone, Copy, Debug)]
 pub struct HostAnswers<F> {
     analog: F,
-    idle: HostIdle,
+    idle: HostBusy,
+}
+
+/// When the hosts read busy: as a [`HostIdle`] says of each word, or from
+/// a command of the run on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HostBusy {
+    Idle(HostIdle),
+    /// Idle for the commands of either host before this one, counted from
+    /// 0, and busy from it on.
+    StuckFrom(usize),
 }
 
 impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> HostAnswers<F> {
     /// Answers whose hosts read idle as `idle` says.
     pub const fn new(idle: HostIdle, analog: F) -> Self {
-        Self { analog, idle }
+        Self {
+            analog,
+            idle: HostBusy::Idle(idle),
+        }
+    }
+
+    /// Answers whose hosts read idle for the commands before `command`,
+    /// counted from 0 over both hosts, and busy from it on.
+    pub const fn stuck_from(command: usize, analog: F) -> Self {
+        Self {
+            analog,
+            idle: HostBusy::StuckFrom(command),
+        }
     }
 }
 
 impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> Answers for HostAnswers<F> {
     fn answer(&self, read: &Read<'_>) -> u32 {
+        use oer_portable_mmio::journal::Direction;
         use pac::i2c_ana_mst::{i2c0_ctrl, i2c1_ctrl};
-        let idle = self.idle.idle(read.earlier, read.since_write);
+        let idle = match self.idle {
+            HostBusy::Idle(idle) => idle.idle(read.earlier, read.since_write),
+            HostBusy::StuckFrom(command) => {
+                read.history()
+                    .iter()
+                    .filter(|access| {
+                        access.block == "i2c_ana_mst"
+                            && matches!(access.offset, i2c0_ctrl::OFFSET | i2c1_ctrl::OFFSET)
+                            && access.direction == Direction::Write
+                    })
+                    .count()
+                    <= command
+            }
+        };
         match read.block {
             "i2c_ana_mst" if read.offset == i2c0_ctrl::OFFSET => host_word(
                 &self.analog,
@@ -563,68 +599,125 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> Answers for HostAnswe
     }
 }
 
+/// The command a host's control word holds, read by the PAC's accessors
+/// over a copy of the master's words: its direction and its analog byte.
+fn host_command(
+    written: u32,
+    host: crate::radio::phy::i2c::Host,
+) -> Option<(
+    pac::i2c_ana_mst::dictionaries::ReadWrite,
+    crate::radio::phy::i2c::Address,
+)> {
+    use crate::radio::phy::i2c::{Address, Host};
+    use pac::i2c_ana_mst::{I2cAnaMst, i2c0_ctrl, i2c1_ctrl};
+    const WORDS: usize = instances::i2c_ana_mst::SIZE / 4;
+    let offset = match host {
+        Host::Host0 => i2c0_ctrl::OFFSET,
+        Host::Host1 => i2c1_ctrl::OFFSET,
+    };
+    let mut words = [0; WORDS];
+    *words.get_mut(offset / 4)? = written;
+    let master = I2cAnaMst::host(&mut words).ok()?;
+    let (direction, block, register) = match host {
+        Host::Host0 => {
+            let command = master.read_i2c0_ctrl();
+            (
+                command.read_write(),
+                command.slave_addr(),
+                command.slave_reg_addr(),
+            )
+        }
+        Host::Host1 => {
+            let command = master.read_i2c1_ctrl();
+            (
+                command.read_write(),
+                command.slave_addr(),
+                command.slave_reg_addr(),
+            )
+        }
+    };
+    Some((direction, Address::new(block, register)))
+}
+
 /// A host's control word as a read finds it: busy, or idle and, for a read
-/// command, the analog register's byte in its data field. The command is
-/// read by the PAC's accessors, over a copy of the master's words.
+/// command, the analog register's byte in its data field.
 fn host_word<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>>(
     analog: &F,
     written: u32,
     host: crate::radio::phy::i2c::Host,
     idle: bool,
 ) -> u32 {
-    {
-        use crate::radio::phy::i2c::{Address, Host};
-        use pac::i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite, i2c0_ctrl, i2c1_ctrl};
-        const WORDS: usize = instances::i2c_ana_mst::SIZE / 4;
-        let (offset, busy, data) = match host {
-            Host::Host0 => (
-                i2c0_ctrl::OFFSET,
-                i2c0_ctrl::I2C0_BUSY_MASK,
-                i2c0_ctrl::DATA_MASK,
-            ),
-            Host::Host1 => (
-                i2c1_ctrl::OFFSET,
-                i2c1_ctrl::I2C1_BUSY_MASK,
-                i2c1_ctrl::DATA_MASK,
-            ),
+    use crate::radio::phy::i2c::Host;
+    use pac::i2c_ana_mst::{dictionaries::ReadWrite, i2c0_ctrl, i2c1_ctrl};
+    let (busy, data) = match host {
+        Host::Host0 => (i2c0_ctrl::I2C0_BUSY_MASK, i2c0_ctrl::DATA_MASK),
+        Host::Host1 => (i2c1_ctrl::I2C1_BUSY_MASK, i2c1_ctrl::DATA_MASK),
+    };
+    if !idle {
+        return written | busy;
+    }
+    let idle = written & !busy;
+    match host_command(idle, host) {
+        Some((ReadWrite::Read, address)) => match analog(address) {
+            Some(value) => (idle & !data) | (u32::from(value) << data.trailing_zeros()),
+            None => idle,
+        },
+        Some((ReadWrite::Write, _)) | None => idle,
+    }
+}
+
+/// The answers of the analog I2C master alone, as [`HostAnswers`] gives
+/// them, with the byte of a read command given by `analog` from its
+/// address and the count of read commands of that address the run
+/// published before it.
+#[derive(Clone, Copy, Debug)]
+pub struct CountedHostAnswers<G> {
+    analog: G,
+    idle: HostIdle,
+}
+
+impl<G: Fn(crate::radio::phy::i2c::Address, u32) -> Option<u8>> CountedHostAnswers<G> {
+    /// Answers whose hosts read idle as `idle` says.
+    pub const fn new(idle: HostIdle, analog: G) -> Self {
+        Self { analog, idle }
+    }
+}
+
+impl<G: Fn(crate::radio::phy::i2c::Address, u32) -> Option<u8>> Answers for CountedHostAnswers<G> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use crate::radio::phy::i2c::Host;
+        use oer_portable_mmio::journal::Direction;
+        use pac::i2c_ana_mst::{dictionaries::ReadWrite, i2c0_ctrl, i2c1_ctrl};
+        let host_of = |offset| match offset {
+            i2c0_ctrl::OFFSET => Some(Host::Host0),
+            i2c1_ctrl::OFFSET => Some(Host::Host1),
+            _ => None,
         };
-        if !idle {
-            return written | busy;
-        }
-        let idle = written & !busy;
-        let mut words = [0; WORDS];
-        let Some(word) = words.get_mut(offset / 4) else {
-            return idle;
+        let host = match (read.block, host_of(read.offset)) {
+            ("i2c_ana_mst", Some(host)) => host,
+            _ => return read.written(),
         };
-        *word = idle;
-        let Ok(master) = I2cAnaMst::host(&mut words) else {
-            return idle;
+        let written = read.written();
+        let earlier = match host_command(written, host) {
+            Some((ReadWrite::Read, address)) => read
+                .history()
+                .iter()
+                .filter(|access| {
+                    access.block == "i2c_ana_mst" && access.direction == Direction::Write
+                })
+                .filter_map(|access| host_command(access.value, host_of(access.offset)?))
+                .filter(|&(direction, command)| direction == ReadWrite::Read && command == address)
+                .count()
+                .saturating_sub(1),
+            Some((ReadWrite::Write, _)) | None => 0,
         };
-        let (direction, block, register) = match host {
-            Host::Host0 => {
-                let command = master.read_i2c0_ctrl();
-                (
-                    command.read_write(),
-                    command.slave_addr(),
-                    command.slave_reg_addr(),
-                )
-            }
-            Host::Host1 => {
-                let command = master.read_i2c1_ctrl();
-                (
-                    command.read_write(),
-                    command.slave_addr(),
-                    command.slave_reg_addr(),
-                )
-            }
-        };
-        match direction {
-            ReadWrite::Read => match analog(Address::new(block, register)) {
-                Some(value) => (idle & !data) | (u32::from(value) << data.trailing_zeros()),
-                None => idle,
-            },
-            ReadWrite::Write => idle,
-        }
+        let earlier = u32::try_from(earlier).unwrap_or(u32::MAX);
+        host_word(
+            &|address| (self.analog)(address, earlier),
+            written,
+            host,
+            self.idle.idle(read.earlier, read.since_write),
+        )
     }
 }
 
@@ -646,6 +739,63 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> Answers for ReadyAtOn
             }
             "modem_pwr" => read.earlier,
             _ => read.written(),
+        }
+    }
+}
+
+/// When the frequency control reads its selected frequency ready: from
+/// which read of its status after the last write of its control word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrequencyReady {
+    /// From the read that follows this many reads since the control word's
+    /// last write (none written: since the journal's beginning).
+    After(u32),
+    /// Ready at once for the channel switches before this one, counted
+    /// from 0, and never from it on.
+    StuckFrom(usize),
+    /// Never: every read finds the frequency busy.
+    Never,
+}
+
+/// The frequency control's status as `ready` says, every other word as
+/// `rest` answers it.
+#[derive(Clone, Copy, Debug)]
+pub struct FrequencyAnswers<A> {
+    /// When the status reads ready.
+    pub ready: FrequencyReady,
+    /// The answers of every other word.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for FrequencyAnswers<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::{frequency_control, frequency_parameter_1_status as status};
+        if read.block != "fe" || read.offset != status::OFFSET {
+            return self.rest.answer(read);
+        }
+        let since = read
+            .since_write_of(frequency_control::OFFSET)
+            .unwrap_or(read.earlier);
+        let ready = match self.ready {
+            FrequencyReady::After(reads) => since >= reads,
+            FrequencyReady::StuckFrom(switch) => {
+                read.history()
+                    .iter()
+                    .filter(|access| {
+                        access.block == "fe"
+                            && access.offset == frequency_control::OFFSET
+                            && access.direction == oer_portable_mmio::journal::Direction::Write
+                            && access.value & frequency_control::CHANNEL_SWITCH_PULSE_MASK != 0
+                    })
+                    .count()
+                    <= switch
+            }
+            FrequencyReady::Never => false,
+        };
+        if ready {
+            read.written() | status::FREQUENCY_READY_MASK
+        } else {
+            read.written() & !status::FREQUENCY_READY_MASK
         }
     }
 }
