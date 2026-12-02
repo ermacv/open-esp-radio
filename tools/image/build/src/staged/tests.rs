@@ -68,9 +68,9 @@ pub(crate) fn elf() -> Vec<u8> {
 fn the_flash_map_is_the_partition_tables() {
     let repository = repository();
     let root = repository.path();
-    for profile in chips(&root) {
+    for profile in chips(root) {
         let flash = profile.facts.flash.unwrap();
-        let table = partitions(&root, &flash).unwrap();
+        let table = partitions(root, &flash).unwrap();
         let application = table
             .iter()
             .find(|partition| partition.application)
@@ -90,7 +90,7 @@ fn the_flash_map_is_the_partition_tables() {
 fn the_boot_files_are_encoded_into_the_bundle() {
     let repository = repository();
     let root = repository.path();
-    for profile in chips(&root) {
+    for profile in chips(root) {
         let flash = profile.facts.flash.clone().unwrap();
         let directory = tempfile::tempdir().unwrap();
         let application = directory.path().join("app.bin");
@@ -99,7 +99,7 @@ fn the_boot_files_are_encoded_into_the_bundle() {
         std::fs::write(&elf_path, elf()).unwrap();
         let output = directory.path().join("bundle");
         let bundle = around(
-            &root,
+            root,
             &profile.facts.id,
             &application,
             BootFiles::Encode {
@@ -144,7 +144,7 @@ fn the_boot_files_are_encoded_into_the_bundle() {
         // Boot files that are not the chip's are refused.
         assert!(
             around(
-                &root,
+                root,
                 &profile.facts.id,
                 &application,
                 BootFiles::Given {
@@ -158,7 +158,7 @@ fn the_boot_files_are_encoded_into_the_bundle() {
         // The chip's own boot files are taken as given, for the ESP-IDF
         // bootloader.
         let given = around(
-            &root,
+            root,
             &profile.facts.id,
             &application,
             BootFiles::Given {
@@ -174,7 +174,7 @@ fn the_boot_files_are_encoded_into_the_bundle() {
         // refused too.
         assert!(
             around(
-                &root,
+                root,
                 &profile.facts.id,
                 &application,
                 BootFiles::Given {
@@ -192,7 +192,7 @@ fn the_boot_files_are_encoded_into_the_bundle() {
 fn the_application_and_the_bootloader_are_encoded_in_the_flash_maps_modes() {
     let repository = repository();
     let root = repository.path();
-    for profile in chips(&root) {
+    for profile in chips(root) {
         let flash = profile.facts.flash.clone().unwrap();
         let csv = root.join(&flash.partitions);
         let chip = encode::chip(&profile.facts.espflash_chip).unwrap();
@@ -268,13 +268,15 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
         let error = build(
             &spec,
             &profile,
-            &Instrumentation::default(),
-            crate::task_stack::TaskStackChoices::default(),
-            profile.facts.interrupts.as_ref().unwrap().boot_hart,
-            &[profile.facts.interrupts.as_ref().unwrap().boot_hart],
-            &crate::irq_stack::IrqStackChoices::default(),
-            &oer_tools_image_checks::panics::Contract::default(),
-            None,
+            Declared {
+                instrumentation: &Instrumentation::default(),
+                task_stack: crate::task_stack::TaskStackChoices::default(),
+                critical_section_hart: profile.facts.interrupts.as_ref().unwrap().boot_hart,
+                harts: &[profile.facts.interrupts.as_ref().unwrap().boot_hart],
+                irq_stacks: &crate::irq_stack::IrqStackChoices::default(),
+                panics: &oer_tools_image_checks::panics::Contract::default(),
+                hot: None,
+            },
             |input, _bundle| {
                 let bootstrap_elf = input.output.join(files::BOOTSTRAP_ELF);
                 std::fs::write(&bootstrap_elf, &cached)?;

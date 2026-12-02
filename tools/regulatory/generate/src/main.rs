@@ -61,29 +61,6 @@ fn main() -> ExitCode {
     }
 }
 
-#[cfg(test)]
-mod cli_tests {
-    use super::*;
-    use clap::CommandFactory as _;
-
-    #[test]
-    fn the_three_positional_arguments_keep_their_order() {
-        Cli::command().debug_assert();
-        let cli = Cli::try_parse_from(["regdb", "db.txt", "revision", "out.rs"]).unwrap();
-        assert_eq!(
-            (cli.db.as_str(), cli.revision.as_str(), cli.out.as_str()),
-            ("db.txt", "revision", "out.rs")
-        );
-        for args in [
-            vec!["regdb"],
-            vec!["regdb", "db.txt", "revision"],
-            vec!["regdb", "db.txt", "revision", "out.rs", "extra"],
-        ] {
-            assert_eq!(Cli::try_parse_from(args).err().unwrap().exit_code(), 2);
-        }
-    }
-}
-
 fn run(db: &str, revision: &str, out: &str) -> Result<(), String> {
     let text = std::fs::read_to_string(db).map_err(|error| format!("{db}: {error}"))?;
     let countries = regdb::parse(&text, COUNTRIES)?;
@@ -104,5 +81,28 @@ fn run(db: &str, revision: &str, out: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("rustfmt failed on {out}: {status}"))
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+    use clap::CommandFactory as _;
+
+    #[test]
+    fn the_three_positional_arguments_keep_their_order() {
+        Cli::command().debug_assert();
+        let cli = Cli::try_parse_from(["regdb", "db.txt", "revision", "out.rs"]).unwrap();
+        assert_eq!(
+            (cli.db.as_str(), cli.revision.as_str(), cli.out.as_str()),
+            ("db.txt", "revision", "out.rs")
+        );
+        for args in [
+            vec!["regdb"],
+            vec!["regdb", "db.txt", "revision"],
+            vec!["regdb", "db.txt", "revision", "out.rs", "extra"],
+        ] {
+            assert_eq!(Cli::try_parse_from(args).err().unwrap().exit_code(), 2);
+        }
     }
 }

@@ -916,7 +916,7 @@ impl StackPolicy {
             .as_ref()
             .ok_or("task stacks require a memory map")?;
         if bytes == 0
-            || bytes % 16 != 0
+            || !bytes.is_multiple_of(16)
             || bytes >= memory.psram.ok_or("task stacks require PSRAM")?.length()
         {
             return Err("task stack allocation does not fit aligned PSRAM storage".into());

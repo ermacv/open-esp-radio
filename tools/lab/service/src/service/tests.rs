@@ -139,7 +139,7 @@ const FLOOD: usize = 4 * OUTPUT_BUDGET;
 /// service queues and what a client holds for its reader.
 const BURST: usize = OUTPUT_BUDGET;
 const _: () = {
-    if ROUTE_BUDGET != BURST || BURST % 1024 != 0 || FLOOD % BURST != 0 {
+    if ROUTE_BUDGET != BURST || !BURST.is_multiple_of(1024) || !FLOOD.is_multiple_of(BURST) {
         panic!("a burst must equal both budgets and be written in whole 1024-byte chunks");
     }
 };

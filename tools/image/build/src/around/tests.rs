@@ -39,13 +39,13 @@ fn boot_files_of_another_chip_or_no_boot_files_are_refused() {
         path
     };
     let application = file("app.bin", b"application");
-    let (mut bootloader, table) = boot_files(&root);
+    let (mut bootloader, table) = boot_files(root);
     bootloader[12] ^= 0x40;
     let foreign = file("foreign.bin", &bootloader);
     let table = file("table.bin", &table);
     let output = directory.path().join("bundle");
     let error = around(
-        &root,
+        root,
         &application_chip(),
         &application,
         BootFiles::Given {
@@ -73,12 +73,12 @@ fn an_esp_idf_bundle_takes_its_catalog_boot_files_and_has_no_ota_selection() {
         path
     };
     let application = file("app.bin", b"application");
-    let (bootloader_bytes, table_bytes) = boot_files(&root);
+    let (bootloader_bytes, table_bytes) = boot_files(root);
     let bootloader = file("bootloader.bin", &bootloader_bytes);
     let table = file("partition-table.bin", &table_bytes);
     let output = directory.path().join("bundle");
     let bundle = around(
-        &root,
+        root,
         &application_chip(),
         &application,
         BootFiles::Given {
@@ -110,7 +110,7 @@ fn an_esp_idf_bundle_takes_its_catalog_boot_files_and_has_no_ota_selection() {
     let elf = file("app.elf", b"");
     assert!(
         around(
-            &root,
+            root,
             &application_chip(),
             &application,
             BootFiles::Encode {
@@ -134,11 +134,11 @@ fn a_run_flashes_a_copy_holding_exactly_its_archived_application() {
         path
     };
     let application = file("app.bin", b"application");
-    let (bootloader_bytes, table_bytes) = boot_files(&root);
+    let (bootloader_bytes, table_bytes) = boot_files(root);
     let bootloader = file("bootloader.bin", &bootloader_bytes);
     let table = file("table.bin", &table_bytes);
     let built = around(
-        &root,
+        root,
         &application_chip(),
         &application,
         BootFiles::Given {
@@ -174,12 +174,12 @@ fn a_failed_rebuild_leaves_the_published_bundle_untouched() {
         path
     };
     let application = file("app.bin", b"application");
-    let (bootloader_bytes, table_bytes) = boot_files(&root);
+    let (bootloader_bytes, table_bytes) = boot_files(root);
     let bootloader = file("bootloader.bin", &bootloader_bytes);
     let table = file("table.bin", &table_bytes);
     let output = directory.path().join("bundle");
     let published = around(
-        &root,
+        root,
         &application_chip(),
         &application,
         BootFiles::Given {
@@ -195,7 +195,7 @@ fn a_failed_rebuild_leaves_the_published_bundle_untouched() {
     let elf = file("app.elf", b"");
     assert!(
         around(
-            &root,
+            root,
             &application_chip(),
             &replacement,
             BootFiles::Encode {

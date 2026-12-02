@@ -1198,7 +1198,7 @@ fn the_repository_policies_load() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    for chip in oer_tools_chip_profile::Profile::all(&root).unwrap() {
+    for chip in oer_tools_chip_profile::Profile::all(root).unwrap() {
         let policy = StackPolicy::load(&root.join(chip.stack_policy())).unwrap();
         if let Some(coverage) = &policy.coverage_policy {
             CoveragePolicy::load(coverage).unwrap();

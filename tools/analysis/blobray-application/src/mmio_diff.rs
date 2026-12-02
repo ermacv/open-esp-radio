@@ -217,6 +217,17 @@ fn symbols<'m>(
     Ok(out)
 }
 
+/// What one build knows of its functions.
+struct Collected {
+    /// Every function, by stable name.
+    functions: BTreeMap<String, Accesses>,
+    /// How many functions the build blocks.
+    blocked: u64,
+    /// Why code was not analyzed.
+    gaps: Vec<MmioGap>,
+    limited: AnalysisLimited,
+}
+
 /// What one build knows of every function, by stable name, how many it
 /// blocks and why code was not analyzed. A build with no analyzed function
 /// is an error: nothing of its behavior is known.
@@ -230,12 +241,7 @@ fn collect<'m>(
     memory: &'m WorkingMemory,
     control: &mut dyn RunControl,
     admitted: &mut Vec<MemoryReservation<'m>>,
-) -> Result<(
-    BTreeMap<String, Accesses>,
-    u64,
-    Vec<MmioGap>,
-    AnalysisLimited,
-)> {
+) -> Result<Collected> {
     let symbols = symbols(inputs, memory, control, admitted)?;
     let callees = crate::registers::Callees::capture(inputs, memory, control)?;
     let mut functions: BTreeMap<String, Accesses> = BTreeMap::new();
@@ -353,7 +359,12 @@ fn collect<'m>(
             format!("the {build} build has no analyzed function: {why}"),
         ));
     }
-    Ok((functions, blocked, gaps, limited))
+    Ok(Collected {
+        functions,
+        blocked,
+        gaps,
+        limited,
+    })
 }
 
 /// The bytes one access holds: itself, its stored runs and the names of
@@ -533,7 +544,12 @@ pub fn mmio_diff(
         ));
     }
     let mut admitted = Vec::new();
-    let (mut before, blocked_before, gaps_before, mut limited) = collect(
+    let Collected {
+        functions: mut before,
+        blocked: blocked_before,
+        gaps: gaps_before,
+        mut limited,
+    } = collect(
         "old",
         old,
         assumptions,
@@ -543,7 +559,12 @@ pub fn mmio_diff(
         control,
         &mut admitted,
     )?;
-    let (mut after, blocked_after, gaps_after, after_limits) = collect(
+    let Collected {
+        functions: mut after,
+        blocked: blocked_after,
+        gaps: gaps_after,
+        limited: after_limits,
+    } = collect(
         "new",
         new,
         assumptions,

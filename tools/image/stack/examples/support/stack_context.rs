@@ -147,7 +147,7 @@ pub fn derive<'m>(
         }
     }
     println!("stack-root\t{}\t{root:?}", task.root);
-    let mut resolutions = image_resolutions(image, analysis, dwarf, types, keep, c)?;
+    let resolutions = image_resolutions(image, analysis, dwarf, types, keep, c)?;
     let slots = irq.vector_table_hart_slots.max(1) as usize;
     let mut vectors = Vec::new();
     for (index, entry) in vector_table(image, &irq.vector_table_symbol, c)?

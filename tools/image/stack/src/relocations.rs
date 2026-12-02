@@ -33,13 +33,6 @@ pub(super) fn taken_address(address_use: &AddressUse<'_>) -> Option<u32> {
     }
 }
 
-/// The two all-uses audits intentionally admit different symbol identities.
-#[derive(Clone, Copy)]
-pub(super) enum FunctionUsePolicy {
-    TaskPoll,
-    TypedStorage,
-}
-
 pub(super) struct FunctionUse {
     pub containing: Option<u32>,
     pub function: Option<u32>,
@@ -56,16 +49,13 @@ pub(super) struct FunctionUse {
 pub(super) fn function_use(
     address_use: &AddressUse<'_>,
     analysis: &crate::Analysis,
-    policy: FunctionUsePolicy,
 ) -> Result<Option<FunctionUse>> {
     let Ok(raw) = u32::try_from(address_use.value.elf_value()?) else {
         return Ok(None);
     };
-    let symbol = address_use.symbol.as_ref().filter(|symbol| {
-        matches!(policy, FunctionUsePolicy::TypedStorage)
-            || symbol.kind == oer_tools_analysis_elf::SymbolKind::Text
-    });
-    let symbol = symbol
+    let symbol = address_use
+        .symbol
+        .as_ref()
         .and_then(|symbol| u32::try_from(symbol.address).ok())
         .filter(|address| analysis.functions.contains_key(address));
     let canonical = address_use.value.canonical().ok_or_else(|| {
@@ -74,33 +64,19 @@ pub(super) fn function_use(
             "address-use value exceeds RV32",
         )
     })?;
-    let canonical = match policy {
-        FunctionUsePolicy::TaskPoll => symbol.map_or(canonical, |symbol| symbol & !1),
-        FunctionUsePolicy::TypedStorage => canonical,
-    };
     let candidate = symbol.unwrap_or(canonical);
-    let address = match policy {
-        FunctionUsePolicy::TaskPoll => canonical,
-        FunctionUsePolicy::TypedStorage => raw,
-    };
     let containing = analysis
         .functions
-        .range(..=address)
+        .range(..=raw)
         .next_back()
         .filter(|(entry, facts)| {
-            u64::from(address) < u64::from(**entry) + u64::from(facts.function.size)
+            u64::from(raw) < u64::from(**entry) + u64::from(facts.function.size)
         })
         .map(|(&entry, _)| entry);
-    let function = if matches!(policy, FunctionUsePolicy::TypedStorage)
-        && analysis.functions.contains_key(&candidate)
-    {
+    let function = if analysis.functions.contains_key(&candidate) {
         Some(candidate)
     } else {
-        containing.or_else(|| {
-            matches!(policy, FunctionUsePolicy::TaskPoll)
-                .then_some(symbol.unwrap_or(raw))
-                .filter(|target| analysis.functions.contains_key(target))
-        })
+        containing
     };
     Ok(Some(FunctionUse {
         containing,

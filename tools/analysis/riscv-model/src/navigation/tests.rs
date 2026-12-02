@@ -448,16 +448,14 @@ fn lookup_and_delivery_errors_are_never_an_empty_result() {
         assert_eq!(
             index
                 .expression(0, &mut { stop })
-                .err()
-                .expect("navigation should fail")
+                .expect_err("navigation should fail")
                 .code,
             code
         );
         assert_eq!(
             index
                 .reference(&symbol(1), &mut { stop })
-                .err()
-                .expect("navigation fixture should succeed")
+                .expect_err("navigation should fail")
                 .code,
             code
         );

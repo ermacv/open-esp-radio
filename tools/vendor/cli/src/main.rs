@@ -171,9 +171,7 @@ enum Check {
 
 /// The chips with pinned vendor artifacts.
 fn verified_chips(ctx: &Checkout) -> Result<Vec<String>> {
-    Ok(oer_tools_pins_artifacts::artifacts::project::projects(
-        &ctx.root,
-    )?)
+    oer_tools_pins_artifacts::artifacts::project::projects(&ctx.root)
 }
 
 fn provenance(ctx: &Checkout, chip: &str) -> Result<()> {

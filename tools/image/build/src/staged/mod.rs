@@ -55,18 +55,33 @@ pub(crate) struct Compiled {
 const MMU_PAGE_SIZE: u32 = 0x1_0000;
 const LOADER_REPORT: &str = "bootstrap-loader.txt";
 
+/// What the image's manifest declares for its build.
+pub(crate) struct Declared<'a> {
+    pub(crate) instrumentation: &'a Instrumentation,
+    pub(crate) task_stack: crate::task_stack::TaskStackChoices,
+    pub(crate) critical_section_hart: u32,
+    pub(crate) harts: &'a [u32],
+    pub(crate) irq_stacks: &'a crate::irq_stack::IrqStackChoices,
+    pub(crate) panics: &'a oer_tools_image_checks::panics::Contract,
+    /// The highest hot level the image takes.
+    pub(crate) hot: Option<oer_tools_image_checks::linker::hot::Level>,
+}
+
 pub(crate) fn build(
     spec: &ImageSpec,
     profile: &oer_tools_chip_profile::Profile,
-    instrumentation: &Instrumentation,
-    task_stack: crate::task_stack::TaskStackChoices,
-    critical_section_hart: u32,
-    harts: &[u32],
-    irq_stacks: &crate::irq_stack::IrqStackChoices,
-    panics: &oer_tools_image_checks::panics::Contract,
-    hot: Option<oer_tools_image_checks::linker::hot::Level>,
+    declared: Declared<'_>,
     compile: impl FnOnce(&CompileInput<'_>, &mut ImageBundle) -> Result<Compiled>,
 ) -> Result<ImageBundle> {
+    let Declared {
+        instrumentation,
+        task_stack,
+        critical_section_hart,
+        harts,
+        irq_stacks,
+        panics,
+        hot,
+    } = declared;
     let root = spec.root.as_path();
     let bootstrap_package = profile.bootstrap_package();
     let flash = profile.facts.flash.clone().ok_or("no flash map")?;

@@ -38,10 +38,10 @@ fn normal_closure(graph: &BTreeMap<String, BTreeSet<String>>, root: &str) -> BTr
     let mut pending = vec![root.to_owned()];
     let mut found = BTreeSet::new();
     while let Some(name) = pending.pop() {
-        if found.insert(name.clone()) {
-            if let Some(dependencies) = graph.get(&name) {
-                pending.extend(dependencies.iter().cloned());
-            }
+        if found.insert(name.clone())
+            && let Some(dependencies) = graph.get(&name)
+        {
+            pending.extend(dependencies.iter().cloned());
         }
     }
     found

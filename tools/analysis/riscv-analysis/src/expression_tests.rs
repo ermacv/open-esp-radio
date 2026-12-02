@@ -188,8 +188,8 @@ fn index_admission_cancellation_and_record_failure_preserve_usable_owner() {
         ErrorCode::TimedOut,
         ErrorCode::Cancelled,
     ] {
-        let expected = code.clone();
-        let mut failure = || Err(Error::new(code.clone(), "caller failure"));
+        let expected = code;
+        let mut failure = || Err(Error::new(code, "caller failure"));
         assert_eq!(
             symbols
                 .expression(10, expression(10), &mut failure)

@@ -171,13 +171,15 @@ pub fn build(spec: &ImageSpec) -> Result<oer_tools_image_bundle::ImageBundle> {
     staged::build(
         spec,
         &profile,
-        &instrumentation,
-        task_stack,
-        critical_section_hart,
-        &harts,
-        &irq_stacks,
-        &panics,
-        hot,
+        staged::Declared {
+            instrumentation: &instrumentation,
+            task_stack,
+            critical_section_hart,
+            harts: &harts,
+            irq_stacks: &irq_stacks,
+            panics: &panics,
+            hot,
+        },
         staged::cargo,
     )
 }

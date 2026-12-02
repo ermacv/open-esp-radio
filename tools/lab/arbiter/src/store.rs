@@ -68,7 +68,7 @@ impl Arbiter {
 
     /// The stand's boards, from the stand file.
     pub fn stand(&self) -> crate::Result<oer_tools_lab_model::Stand> {
-        Ok(oer_tools_lab_model::Stand::load(&self.stand_file)?)
+        oer_tools_lab_model::Stand::load(&self.stand_file)
     }
 
     pub fn directory(&self) -> &Path {

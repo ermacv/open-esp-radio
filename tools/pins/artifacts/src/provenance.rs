@@ -118,6 +118,6 @@ mod tests {
     fn this_checkout_registers_functions() {
         let repository = crate::artifacts::repository();
         let root = repository.path();
-        assert!(!registered(&root, "esp32s31").unwrap().is_empty());
+        assert!(!registered(root, "esp32s31").unwrap().is_empty());
     }
 }

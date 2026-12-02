@@ -2718,7 +2718,6 @@ version = "0.1.0"
 dependencies = [
  "object",
  "oer-chips-family-facts",
- "oer-chips-family-platform-runtime",
  "oer-portable-hot",
  "oer-portable-riscv",
  "oer-tools-analysis-elf",

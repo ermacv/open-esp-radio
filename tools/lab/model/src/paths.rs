@@ -45,12 +45,7 @@ fn socket_in(variable: impl Fn(&str) -> Option<OsString>) -> crate::Result<PathB
 }
 
 fn arbiter_in(variable: impl Fn(&str) -> Option<OsString>) -> crate::Result<PathBuf> {
-    Ok(overridable_in(
-        ARBITER_ENV,
-        Base::State,
-        "arbiter",
-        variable,
-    )?)
+    overridable_in(ARBITER_ENV, Base::State, "arbiter", variable)
 }
 
 #[cfg(test)]

@@ -60,10 +60,9 @@ fn main() -> ExitCode {
     });
     if status == ExitCode::SUCCESS
         && let Some(mut report) = collected
+        && let Err(error) = report.write(&configuration)
     {
-        if let Err(error) = report.write(&configuration) {
-            eprintln!("warning: large-values report: {error}");
-        }
+        eprintln!("warning: large-values report: {error}");
     }
     status
 }
