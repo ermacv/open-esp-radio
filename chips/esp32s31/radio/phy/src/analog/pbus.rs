@@ -77,7 +77,7 @@ pub(crate) const FORCE_TXRX_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// [`PhyFault::Pbus`]: the force test stayed busy past its window.
+/// [`PhyFault::Pbus`]: the force test stayed busy past its wait.
 pub(crate) fn force<K: SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -97,7 +97,7 @@ pub(crate) fn force<K: SettleCounter + ?Sized>(
 }
 
 /// A parent's force test, as the parent names it: its command, and its two
-/// inputs, the test done or its window run out.
+/// inputs, the test done or its wait run out.
 pub(crate) trait ParentForceTest {
     type Completion;
 
@@ -107,7 +107,7 @@ pub(crate) trait ParentForceTest {
 }
 
 /// A parent's force test, whole, in one observation settle: the parent's
-/// input. A window that runs out is written to `record` at `site` and is
+/// input. A wait that runs out is written to `record` at `site` and is
 /// the parent's timed-out input, which it decides on as it does today.
 pub(crate) fn force_for_parent<B: ParentForceTest, K: SettleCounter + ?Sized>(
     counter: &K,
@@ -136,7 +136,7 @@ pub(crate) fn force_for_parent<B: ParentForceTest, K: SettleCounter + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::Pbus`]: a force test stayed busy past its window.
+/// [`PhyFault::Pbus`]: a force test stayed busy past its wait.
 pub(crate) fn pbus_clear<D: PhyShortDelay, K: SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyContext,

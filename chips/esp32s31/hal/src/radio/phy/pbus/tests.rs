@@ -10,15 +10,16 @@ use super::{Fault, ForceTest, PbusPath, PbusPoint, Selector, force_test};
 use crate::radio::phy::registers::journal::{
     HostIdle, PbusAnswers, PbusEnd, RadioMemories, with_hardware,
 };
+use crate::wait::tests::Jumping;
 
-/// The window of the tests: twenty attempts on a counter a microsecond a
+/// A wait's attempts in the tests: twenty on a counter a microsecond a
 /// sample.
-const WINDOW: u32 = 20;
+const ATTEMPTS: u32 = 20;
 
 fn settle(counter: &VirtualCounter) -> Settle<'_, VirtualCounter> {
-    const LIMIT: SettleLimit = match SettleLimit::new(Duration::from_micros(WINDOW as u64)) {
+    const LIMIT: SettleLimit = match SettleLimit::new(Duration::from_micros(ATTEMPTS as u64)) {
         Some(limit) => limit,
-        None => panic!("the test window is within the settle bound"),
+        None => panic!("the test wait is within the settle bound"),
     };
     Settle::new(LIMIT, counter)
 }
@@ -60,8 +61,8 @@ fn on_journal<R>(
 
 #[test]
 fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
-    for (idle, command) in
-        HostIdle::every_for(WINDOW).flat_map(|idle| commands().map(move |command| (idle, command)))
+    for (idle, command) in HostIdle::every_for(ATTEMPTS)
+        .flat_map(|idle| commands().map(move |command| (idle, command)))
     {
         let mut log = JournalLog::new(PbusAnswers::Idle(idle));
         let counter = VirtualCounter::new(0, 1);
@@ -78,7 +79,7 @@ fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
                 assert!(!end.open, "{idle:?}");
             }
             Err(fault) => {
-                // The window passed after the command: the last observation
+                // The wait passed after the command: the last observation
                 // was busy and the transaction stays open.
                 assert_eq!(
                     fault,
@@ -91,7 +92,7 @@ fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
                 assert!(end.open, "{idle:?}");
                 assert!(
                     matches!(idle, HostIdle::Never | HostIdle::NeverAfterCommand)
-                        || matches!(idle, HostIdle::AfterEachCommand(reads) if reads >= WINDOW),
+                        || matches!(idle, HostIdle::AfterEachCommand(reads) if reads >= ATTEMPTS),
                     "{idle:?}"
                 );
             }
@@ -100,7 +101,7 @@ fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
 }
 
 #[test]
-fn a_force_test_s_first_observation_is_its_window_s_first_attempt() {
+fn a_force_test_s_first_observation_is_its_wait_s_first_attempt() {
     let command = ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0);
     let observations = |idle| {
         let mut log = JournalLog::new(PbusAnswers::Idle(idle));
@@ -118,17 +119,17 @@ fn a_force_test_s_first_observation_is_its_window_s_first_attempt() {
             .count();
         (forced.is_ok(), reads)
     };
-    // A device never idle is observed once an attempt of the window: its
+    // A device never idle is observed once an attempt of the wait: its
     // twenty, and the one after the limit was seen.
-    assert_eq!(observations(HostIdle::Never), (false, WINDOW as usize));
-    // Busy for all but the last attempt: done at the window's last sample.
+    assert_eq!(observations(HostIdle::Never), (false, ATTEMPTS as usize));
+    // Busy for all but the last attempt: done at the wait's last sample.
     assert_eq!(
-        observations(HostIdle::AfterEachCommand(WINDOW - 1)),
-        (true, WINDOW as usize)
+        observations(HostIdle::AfterEachCommand(ATTEMPTS - 1)),
+        (true, ATTEMPTS as usize)
     );
     assert_eq!(
-        observations(HostIdle::AfterEachCommand(WINDOW)),
-        (false, WINDOW as usize)
+        observations(HostIdle::AfterEachCommand(ATTEMPTS)),
+        (false, ATTEMPTS as usize)
     );
 }
 
@@ -184,4 +185,25 @@ fn each_point_reads_its_own_result_and_the_fifth_selector_one_for_both_paths() {
     distinct.sort_unstable();
     distinct.dedup();
     assert_eq!(distinct.len(), 11, "{results:?}");
+}
+
+#[test]
+fn a_jump_at_any_sample_leaves_a_force_test_done_with_the_same_accesses() {
+    // At every sample in turn the counter jumps 100 µs, past the wait's
+    // 20 µs, and the device answers at the next sample: the wait begins
+    // after the publication, so it ends done.
+    let command = ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0);
+    let forced = |counter: &Jumping| {
+        let mut log = JournalLog::new(PbusAnswers::Idle(HostIdle::AtFirstRead));
+        let forced = on_journal(&mut log, |hardware| {
+            force_test(hardware, command, counter.settle())
+        });
+        (forced, log.accesses())
+    };
+    let reference = Jumping::default();
+    let (done, accesses) = forced(&reference);
+    assert_eq!(done, Ok(()));
+    for at in 1..=reference.samples() {
+        assert_eq!(forced(&Jumping::at(at)), (done, accesses.clone()), "{at}");
+    }
 }

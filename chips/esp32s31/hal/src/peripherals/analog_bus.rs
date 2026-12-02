@@ -4,10 +4,10 @@
 //! A transaction is a plain function lent the master by `&mut`, generic over
 //! its placement, that runs to its end: a byte read, a byte write, a field
 //! read, a field write (read, replace, write), and the command memory's load.
-//! Every wait of a transaction lies in one window of the [`Wait`] its caller
-//! gives by value and the transaction opens, so a window serves one
-//! transaction by construction. A byte is a transaction of its own; a field
-//! write is one transaction over its two commands.
+//! Each wait is a copy of the [`Wait`] its caller gives by value, counted
+//! from its own start: a command waits for its host to be idle before its
+//! start and for its completion, so a byte is two waits and a field write,
+//! a read and a write, four. No wait draws on the time of another.
 //!
 //! The bus carries bytes and fields; what they mean is its users'. An address
 //! is routed by construction: a [`Request`] is made in a const item by
@@ -26,7 +26,7 @@ use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
 use oer_portable_bounded::Index;
 use oer_portable_mmio::Placement;
 
-use crate::wait::{Wait, Window};
+use crate::wait::Wait;
 
 /// The master lent to one transaction by its owner: the transaction takes the
 /// lend by value, so the lend ends with it.
@@ -72,29 +72,28 @@ pub struct Fault<E> {
 ///
 /// # Errors
 ///
-/// The window ran out before the host was idle at the start or before the
-/// command completed.
+/// The host was not idle within a wait before the start, or the command did
+/// not complete within its own.
 pub fn read_byte<P: Placement, W: Wait>(
     master: Master<'_, P>,
     byte: Request,
     wait: W,
 ) -> Result<u8, Fault<W::Exhausted>> {
-    wait.open(|window| read(master.0, byte, window))
+    read(master.0, byte, wait)
 }
 
 /// `phy_chip_i2c_writeReg`: one byte, a transaction of its own.
 ///
 /// # Errors
 ///
-/// The window ran out before the host was idle at the start or before the
-/// command completed.
+/// As [`read_byte`].
 pub fn write_byte<P: Placement, W: Wait>(
     master: Master<'_, P>,
     byte: Request,
     value: u8,
     wait: W,
 ) -> Result<(), Fault<W::Exhausted>> {
-    wait.open(|window| write(master.0, byte, value, window))
+    write(master.0, byte, value, wait)
 }
 
 /// `phy_i2c_readReg_Mask`: the byte read, the field's value extracted.
@@ -107,28 +106,29 @@ pub fn read_field<P: Placement, W: Wait>(
     field: AnalogField<Request>,
     wait: W,
 ) -> Result<u8, Fault<W::Exhausted>> {
-    wait.open(|window| read(master.0, field.address(), window))
-        .map(|byte| field.extract(byte))
+    read(master.0, field.address(), wait).map(|byte| field.extract(byte))
 }
 
 /// `phy_i2c_writeReg_Mask`: one transaction over two commands, the byte
 /// read, its field replaced by `value` and every other lane kept, the byte
-/// written, all in one window.
+/// written; each of the four waits a copy of `wait`.
+///
+/// SOURCE: rev0 ROM `phy_i2c_writeReg_Mask` (0x2f82a3a8) calls
+/// `phy_chip_i2c_readReg` and then tail-calls `phy_chip_i2c_writeReg`: each
+/// command waits for its host in its own leaf.
 ///
 /// # Errors
 ///
-/// The window ran out at one of the four waits: no write was published if
-/// it ran out before the read completed.
+/// A wait of either command ran out: no write was published if it was the
+/// read's.
 pub fn write_field<P: Placement, W: Wait>(
     master: Master<'_, P>,
     value: FieldValue<Request>,
     wait: W,
 ) -> Result<(), Fault<W::Exhausted>> {
     let byte = value.address();
-    wait.open(|window| {
-        let read = read(master.0, byte, window)?;
-        write(master.0, byte, value.apply(read), window)
-    })
+    let read = read(master.0, byte, wait)?;
+    write(master.0, byte, value.apply(read), wait)
 }
 
 /// `phy_i2c_master_cmd_mem_init`: every slot of the command memory, in slot
@@ -149,12 +149,12 @@ pub fn load_command_memory<P: Placement>(
     }
 }
 
-/// One read in `window`: the start's busy sample, the host map, the read
-/// mask, the command, its completion, the data.
-fn read<P: Placement, W: Window>(
+/// One read: the wait for an idle host before the start, the host map, the
+/// read mask, the command, the wait for its completion, the data.
+fn read<P: Placement, W: Wait>(
     master: &mut I2cAnaMst<P>,
     byte: Request,
-    window: &mut W,
+    wait: W,
 ) -> Result<u8, Fault<W::Exhausted>> {
     let route = byte.route();
     let fault = |exhausted| Fault {
@@ -164,27 +164,26 @@ fn read<P: Placement, W: Window>(
     // The busy sample before the start is ours, not the ROM leaf's:
     // `phy_chip_i2c_readReg_org` (rev0 ROM, 0x2f829ffa) publishes the read
     // mask and the command without one and polls only after the start. A
-    // host busy at the start waits in the transaction's window.
+    // host busy at the start waits here, in a wait of its own.
     // SOURCE: BX12_S31_I2C_HOST_PUBLICATION_20261027
     // (`chips/esp32s31/registers/evidence/bx-irq-123-131.toml`): read-org
     // complete, the command published at +0x22, the busy poll at
     // +0x24..+0x2a, the data at +0x2e..+0x32. Its wrapper's table calls are
     // those of [`write`].
-    window
-        .until_idle(|| !is_busy(master, route.host))
+    wait.until_idle(|| !is_busy(master, route.host))
         .map_err(fault)?;
     configure_host_map(master);
     publish_read_mask(master, route);
     publish_command(master, route.host, byte.address(), 0, ReadWrite::Read);
-    window
-        .after_start(|| !is_busy(master, route.host))
+    // The command's first observation is its wait's first attempt.
+    wait.until_idle(|| !is_busy(master, route.host))
         .map_err(fault)?;
     Ok(data(master, route.host))
 }
 
-/// One write in `window`: the start's busy sample, the host map, the
-/// command, its completion. The read mask is kept, as the vendor leaf keeps
-/// it.
+/// One write: the wait for an idle host before the start, the host map,
+/// the command, the wait for its completion. The read mask is kept, as the
+/// vendor leaf keeps it.
 ///
 /// SOURCE: rev0 ROM `phy_chip_i2c_writeReg` (0x2f82a30e) waits for the
 /// host's idle before it publishes the command and after.
@@ -199,23 +198,21 @@ fn read<P: Placement, W: Window>(
 /// `chips/esp32s31/radio/phy/src/lifecycle.rs:196-198`). That they are the
 /// slots called before the start and at the tail is read from their order,
 /// not recorded.
-fn write<P: Placement, W: Window>(
+fn write<P: Placement, W: Wait>(
     master: &mut I2cAnaMst<P>,
     byte: Request,
     value: u8,
-    window: &mut W,
+    wait: W,
 ) -> Result<(), Fault<W::Exhausted>> {
     let host = byte.route().host;
     let fault = |exhausted| Fault {
         address: byte.address(),
         exhausted,
     };
-    window
-        .until_idle(|| !is_busy(master, host))
-        .map_err(fault)?;
+    wait.until_idle(|| !is_busy(master, host)).map_err(fault)?;
     configure_host_map(master);
     publish_command(master, host, byte.address(), value, ReadWrite::Write);
-    window.after_start(|| !is_busy(master, host)).map_err(fault)
+    wait.until_idle(|| !is_busy(master, host)).map_err(fault)
 }
 
 /// Sample the busy bit of one host once.

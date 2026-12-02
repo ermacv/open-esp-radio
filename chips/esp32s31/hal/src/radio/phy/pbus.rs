@@ -3,7 +3,7 @@
 use crate::{
     phy_blocks, phy_blocks_mut,
     system::owner::{SharedPhyAccess, SharedPhyContext},
-    wait::{Wait, Window},
+    wait::Wait,
 };
 
 /// The debug group a command selects: the register model's names.
@@ -62,12 +62,11 @@ pub struct Fault<E> {
     pub exhausted: E,
 }
 
-/// `phy_pbus_force_test`: one command, a whole transaction in one window of
-/// `wait`. The command is published without a busy sample before it, as
-/// ROM publishes it, so the start has no attempt of its own: the command's
-/// first observation is the window's first attempt, a settle begun after
-/// the publication, and the transaction bit is cleared after the idle
-/// sample.
+/// `phy_pbus_force_test`: one command and one wait, `wait`, begun after the
+/// publication. The command is published without a busy sample before it,
+/// as ROM publishes it, so the start has no wait of its own: the command's
+/// first observation is the wait's first attempt, and the transaction bit
+/// is cleared after the idle sample.
 ///
 /// SOURCE: complete rev0 ROM `phy_pbus_force_test` at `0x2f824228`, size
 /// `0x42`: publication, the busy poll on `STATUS_CLOCK_FORCE.BUSY`, the
@@ -75,20 +74,18 @@ pub struct Fault<E> {
 ///
 /// # Errors
 ///
-/// The window ran out before an idle sample.
+/// The wait ran out: a sample taken its limit after its start found the
+/// command busy.
 pub fn force_test<W: Wait>(
     registers: &mut impl SharedPhyAccess,
     command: ForceTest,
     wait: W,
 ) -> Result<(), Fault<W::Exhausted>> {
-    wait.open(|window| {
-        ops::publish_command(&mut phy_blocks_mut(registers).phy_pbus, command);
-        window
-            .until_idle(|| !ops::is_busy(&phy_blocks(registers).phy_pbus))
-            .map_err(|exhausted| Fault { command, exhausted })?;
-        ops::clear_transaction(&mut phy_blocks_mut(registers).phy_pbus);
-        Ok(())
-    })
+    ops::publish_command(&mut phy_blocks_mut(registers).phy_pbus, command);
+    wait.until_idle(|| !ops::is_busy(&phy_blocks(registers).phy_pbus))
+        .map_err(|exhausted| Fault { command, exhausted })?;
+    ops::clear_transaction(&mut phy_blocks_mut(registers).phy_pbus);
+    Ok(())
 }
 
 /// Both clocks of one recovered pair: the ROM leaves never set them apart.

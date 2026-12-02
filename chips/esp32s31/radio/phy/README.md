@@ -340,8 +340,10 @@ flight; its first busy-at-start attempt establishes that phase's bound.
 
 Wi-Fi temperature-band tracking (T3) is a plain function: its two field
 writes run in order, each one whole analog-bus transaction
-([`analog::i2c::write_field`](src/analog/i2c.rs)) in one 20 µs observation
-window; only both writes done allow the retained band to commit. A field
+([`analog::i2c::write_field`](src/analog/i2c.rs)) of two commands, each
+command two waits (an idle host before its start, then its completion), each
+wait a 20 µs observation settle counted from its own start, the settle's one
+measured wait; only both writes done allow the retained band to commit. A field
 write's value is a const item, placed in its field at compile time
 (`routed!`). The same procedure serves the RX gain's programs, the TX
 calibration and the TX IQ loopback. A write that runs out is written to the
@@ -354,8 +356,8 @@ began; a guard reads it as `state().record()`. A fault names only the
 hardware's cause ([`fault::PhyFault`](src/fault.rs)).
 
 The PBUS procedures ([`analog::pbus`](src/analog/pbus.rs)) are whole: a force
-test (one command, then its observations in one 20 µs window, the first
-observation the window's first attempt), the clear (twelve force tests
+test (one command, then its observations in one 20 µs wait begun after the
+publication, the first observation the wait's first attempt), the clear (twelve force tests
 between the debug and work modes) and the force-TX/RX pair (`ForceTxRx`:
 two phases of one word, each followed by a 1 µs settle, no observation).
 

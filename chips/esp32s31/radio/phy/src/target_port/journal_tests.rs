@@ -303,7 +303,7 @@ mod analog_bus {
     }
 
     /// A request, today and on the bus.
-    #[derive(Clone, Copy, Debug)]
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Case {
         ReadByte,
         WriteByte,
@@ -319,21 +319,20 @@ mod analog_bus {
             Self::WriteField,
         ];
 
-        /// Where the transaction may end: done, or its fault with no
-        /// command and in each command; for a field write, also between
-        /// the read's end and the write's start.
+        /// Where the transaction may end over these answers: done, or its
+        /// fault with no command and in its first command. They keep a host
+        /// busy alike after each command, so a field write's read runs out
+        /// first: the write's own fault is the bus's tests' (`PerCommand`).
         fn ends(self) -> &'static [(bool, HostEnd)] {
             const ONE: [(bool, HostEnd); 3] = [
                 (true, end(1, false)),
                 (false, end(0, true)),
                 (false, end(1, true)),
             ];
-            const TWO: [(bool, HostEnd); 5] = [
+            const TWO: [(bool, HostEnd); 3] = [
                 (true, end(2, false)),
                 (false, end(0, true)),
                 (false, end(1, true)),
-                (false, end(1, false)),
-                (false, end(2, true)),
             ];
             match self {
                 Self::ReadByte | Self::WriteByte | Self::ReadField => &ONE,
@@ -383,6 +382,7 @@ mod analog_bus {
 
     #[test]
     fn each_transaction_makes_today_s_accesses_and_ends_as_today() {
+        let mut apart = std::vec::Vec::new();
         for case in Case::ALL {
             let mut ends = std::collections::BTreeSet::new();
             for idle in HostIdle::every_for(SETTLE_ATTEMPTS) {
@@ -396,8 +396,13 @@ mod analog_bus {
                         new.set(Some((outcome, HostEnd::of(&log.accesses()))));
                     },
                 );
-                assert_eq!(difference, None, "{case:?} {idle:?}");
                 let (old, (new, end)) = (old.get().expect("ran"), new.get().expect("ran"));
+                if let Some(difference) = difference {
+                    // Today's journal ends where the bus's goes on.
+                    assert_eq!(difference.first, None, "{case:?} {idle:?}");
+                    apart.push((case, idle, old.is_some(), new.is_ok(), end));
+                    continue;
+                }
                 match (old, new) {
                     (Some(PhyColdI2cOutcome::Read { value, .. }), Ok(Some(read))) => {
                         assert_eq!(value, read, "{case:?} {idle:?}");
@@ -415,6 +420,61 @@ mod analog_bus {
                 assert!(
                     ends.contains(place),
                     "{case:?}: {place:?} not reached: {ends:?}"
+                );
+            }
+        }
+        // Where the bus ends otherwise than `0b100518b`: a field write over a
+        // host busy for 10 to 19 reads after each command. Today's one
+        // settle, as `0b100518b`'s one window, held both commands up to 9
+        // reads a command and ended in a fault; each wait now has its own
+        // settle and holds up to 19, so the write ends done.
+        assert_eq!(
+            apart,
+            (10..=19)
+                .map(|reads| (
+                    Case::WriteField,
+                    HostIdle::AfterEachCommand(reads),
+                    false,
+                    true,
+                    end(2, false)
+                ))
+                .collect::<std::vec::Vec<_>>()
+        );
+    }
+
+    /// The PHY's field write over a host that takes fifteen observations a
+    /// command ends done, each wait an observation settle of its own; one
+    /// that outlasts its settle ends in the bus's fault, written to the
+    /// record.
+    #[test]
+    fn the_phy_s_field_write_gives_each_wait_its_observation_settle() {
+        use crate::record::{ExhaustedWait, PhyRecord, Transaction, WaitSite};
+        for idle in [15, SETTLE_ATTEMPTS + 1].map(HostIdle::AfterEachCommand) {
+            let mut log = JournalLog::new(answers(idle));
+            let memories = RadioMemories::new(&mut log, 0);
+            let timer = Stepping::default();
+            let mut record = PhyRecord::Clean;
+            let written = with_hardware(&log, memories, |hardware| {
+                crate::analog::i2c::write_field(
+                    &timer,
+                    hardware,
+                    ROUTED_PLACED,
+                    &mut record,
+                    WaitSite::TrackingField,
+                )
+            })
+            .expect("each memory holds its block's window");
+            if idle == HostIdle::AfterEachCommand(15) {
+                assert_eq!(written, Ok(()));
+                assert_eq!(record, PhyRecord::Clean);
+            } else {
+                assert_eq!(written, Err(crate::fault::PhyFault::AnalogBus));
+                assert_eq!(
+                    record.last(),
+                    Some(ExhaustedWait {
+                        site: WaitSite::TrackingField,
+                        transaction: Transaction::AnalogBus(ROUTED_PLACED.address().address()),
+                    })
                 );
             }
         }

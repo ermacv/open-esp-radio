@@ -120,14 +120,14 @@ fn the_clear_stops_at_the_force_test_that_runs_out_and_records_it() {
 
 #[test]
 fn the_clear_waits_at_most_its_bound() {
-    // The longest done clear: every force test idle at its window's last
+    // The longest done clear: every force test idle at its wait's last
     // attempt, and the pulse's settles.
     let longest = clear(
         PbusAnswers::Idle(HostIdle::AfterEachCommand(WINDOW - 1)),
         true,
     );
     assert_eq!(longest.cleared, Ok(()));
-    // Twelve windows and two settles, each past its limit by its last sample.
+    // Twelve waits and two settles, each past its limit by its last sample.
     assert!(
         u64::from(longest.micros) <= PBUS_CLEAR_BOUND.as_micros() + 14 * SAMPLE_PAST,
         "{} µs",

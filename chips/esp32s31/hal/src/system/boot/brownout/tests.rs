@@ -1,6 +1,6 @@
 //! The boot's side of the analog bus on the journal of register accesses:
 //! the threshold port's write, its bound and its fault, and the boot
-//! window's attempts.
+//! wait's attempts.
 
 use core::cell::Cell;
 
@@ -18,7 +18,7 @@ use crate::peripherals::analog_bus::{
     tests::{ANSWERED, IDLE, answers, master},
 };
 use crate::radio::phy::registers::journal::HostIdle;
-use crate::wait::Window;
+use crate::wait::Wait;
 
 /// The bootstrap profile's threshold level.
 const LEVEL: BrownoutLevel = match BROWNOUT_THRESHOLD.place(7) {
@@ -50,12 +50,13 @@ fn deadline<'clock>(clock: &'clock Ticking) -> BootDeadline<'clock, Ticking> {
     BootDeadline::start(clock, crate::system::boot::BOOT_BUDGET)
 }
 
-/// The threshold port's write of the level in the threshold's window.
+/// The threshold port's write of the level, each wait a poll of the
+/// threshold's wait.
 fn threshold<A: Answers>(log: &mut JournalLog<A>) -> Result<(), Fault<WaitFailure>> {
     let mut master = master(log);
     let clock = Ticking::default();
     let deadline = deadline(&clock);
-    Master::new(&mut master).write_field(LEVEL, deadline.opening(BOD_THRESHOLD))
+    Master::new(&mut master).write_field(LEVEL, deadline.bounded(BOD_THRESHOLD))
 }
 
 #[test]
@@ -97,28 +98,32 @@ fn the_boot_threshold_writes_the_level_over_the_byte_it_read() {
 }
 
 #[test]
-fn a_boot_window_s_first_observation_is_an_attempt_of_its_own() {
+fn a_boot_wait_counts_its_bound_from_its_own_start() {
     let clock = Ticking::default();
     let deadline = deadline(&clock);
     const SHORT: BootWait = match BootWait::new("short", Duration::from_micros(2)) {
         Ok(wait) => wait,
         Err(_) => panic!("nonzero bound"),
     };
-    let samples = Cell::new(0);
-    let observed = deadline.opening(SHORT).open(|window| {
-        // The start is idle only at the attempt that sees the bound.
-        let mut starts = 0;
-        window.until_idle(|| {
+    let wait = deadline.bounded(SHORT);
+    // The start is idle only at the attempt that sees the bound.
+    let mut starts = 0;
+    assert_eq!(
+        wait.until_idle(|| {
             starts += 1;
             starts == 2
-        })?;
-        window.after_start(|| {
+        }),
+        Ok(())
+    );
+    // The completion's wait begins with its own bound: its first sample
+    // runs and ends it.
+    let samples = Cell::new(0);
+    assert_eq!(
+        wait.until_idle(|| {
             samples.set(samples.get() + 1);
             true
-        })
-    });
-    assert_eq!(observed, Err(WaitFailure::TimedOut("short")));
-    // The window ended with the start's attempt: the observation did not
-    // run.
-    assert_eq!(samples.get(), 0);
+        }),
+        Ok(())
+    );
+    assert_eq!(samples.get(), 1);
 }

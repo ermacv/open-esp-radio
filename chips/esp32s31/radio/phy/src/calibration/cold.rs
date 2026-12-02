@@ -1895,7 +1895,7 @@ const fn phy_sdm_deadline_expired(
 }
 
 /// The force test of one crystal-duty action: its command, and the
-/// parent's two inputs, done or its window run out.
+/// parent's two inputs, done or its wait run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyColdPbusBinding {
     outer_action: PhyRfInitPrefixAction,
