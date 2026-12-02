@@ -957,6 +957,9 @@ pub struct Interrupts {
     /// Its entries whose STATUS sample held `Auxiliary` without
     /// `RxSuccess`.
     pub auxiliary_alone: u32,
+    /// From an entry with `Auxiliary` alone to the next entry with
+    /// `RxSuccess`, in CPU cycles between their first statements.
+    pub auxiliary_to_receive: Spans,
     /// The longest entry, from the handler's first statement to its last,
     /// in CPU cycles.
     pub longest_cycles: u32,
@@ -976,6 +979,15 @@ pub struct Interrupts {
     pub fatal_word_not_kept: u32,
     /// The first fatal RAW word taken.
     pub fatal_word: Option<u32>,
+}
+
+/// Spans between two events, in CPU cycles: how many, the shortest and the
+/// longest.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Spans {
+    pub count: u32,
+    pub shortest: Option<u32>,
+    pub longest: u32,
 }
 
 /// One case's chains in a window: those joined, and those whose bytes or

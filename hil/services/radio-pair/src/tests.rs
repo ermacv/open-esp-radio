@@ -99,6 +99,11 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             entries: u32::MAX,
             with_receive: u32::MAX,
             auxiliary_alone: u32::MAX,
+            auxiliary_to_receive: Spans {
+                count: u32::MAX,
+                shortest: Some(u32::MAX),
+                longest: u32::MAX,
+            },
             longest_cycles: u32::MAX,
             tx_complete: u32::MAX,
             tx_queue_collision: u32::MAX,

@@ -131,10 +131,12 @@ impl port::KeeperRing<REPORT> for Stamped {
             PLACES_,
         >,
     ) -> port::Service<Self::Control> {
+        let cause = stamps::take_cause();
         let began = oer_portable_riscv::cycle32();
         let spares = ends.spares.len();
         let service = self.0.serve(ends);
         stamps::served(
+            cause,
             began,
             oer_portable_riscv::cycle32(),
             spares,
@@ -162,6 +164,12 @@ pub(crate) mod stamps {
     // last statement.
     static CAUSE: AtomicU32 = AtomicU32::new(0);
     static EXIT: AtomicU32 = AtomicU32::new(0);
+    // The first entry with `Auxiliary` alone since the last entry with
+    // `RxSuccess`, and the spans from it to that next entry.
+    static AUXILIARY: AtomicU32 = AtomicU32::new(0);
+    static SPANS: AtomicU32 = AtomicU32::new(0);
+    static SPAN_SHORTEST: AtomicU32 = AtomicU32::new(u32::MAX);
+    static SPAN_LONGEST: AtomicU32 = AtomicU32::new(0);
     // The last service of the poll in progress: its cycles and units.
     static SERVICE: AtomicU32 = AtomicU32::new(0);
     static REBOUND: AtomicU32 = AtomicU32::new(0);
@@ -196,6 +204,37 @@ pub(crate) mod stamps {
     /// takes the stamp.
     pub(crate) fn cause(cycles: u32) {
         let _kept = CAUSE.compare_exchange(0, stamp(cycles), Relaxed, Relaxed);
+        let auxiliary = AUXILIARY.swap(0, Relaxed);
+        if auxiliary != 0 {
+            let span = stamp(cycles).wrapping_sub(auxiliary);
+            SPANS.fetch_add(1, Relaxed);
+            SPAN_SHORTEST.fetch_min(span, Relaxed);
+            SPAN_LONGEST.fetch_max(span, Relaxed);
+        }
+    }
+
+    /// The first statement of a MAC handler's entry whose STATUS sample held
+    /// `Auxiliary` without `RxSuccess`: kept, if none is, until the next
+    /// entry with `RxSuccess`, which takes the span from it.
+    pub(crate) fn auxiliary(cycles: u32) {
+        let _kept = AUXILIARY.compare_exchange(0, stamp(cycles), Relaxed, Relaxed);
+    }
+
+    /// The cause kept for the service about to begin: taken before its
+    /// first count, so that an entry during the service stamps the next.
+    pub(crate) fn take_cause() -> u32 {
+        CAUSE.swap(0, Relaxed)
+    }
+
+    /// The spans from an entry with `Auxiliary` alone to the next entry
+    /// with `RxSuccess` since the last take, emptied.
+    pub(crate) fn take_spans() -> oer_hil_services_radio_pair::Spans {
+        let shortest = SPAN_SHORTEST.swap(u32::MAX, Relaxed);
+        oer_hil_services_radio_pair::Spans {
+            count: SPANS.swap(0, Relaxed),
+            shortest: (shortest != u32::MAX).then_some(shortest),
+            longest: SPAN_LONGEST.swap(0, Relaxed),
+        }
     }
 
     /// The MAC handler's last statement.
@@ -219,13 +258,20 @@ pub(crate) mod stamps {
     }
 
     /// One service, from `began` to `ended`, with `spares` in the keeper's
-    /// queue at its start and what it served.
-    pub(crate) fn served(began: u32, ended: u32, spares: usize, rebound: u32, joined: u32) {
+    /// queue at its start and what it served; `cause` is the stamp taken
+    /// before `began` ([`take_cause`]), zero if none was kept.
+    pub(crate) fn served(
+        cause: u32,
+        began: u32,
+        ended: u32,
+        spares: usize,
+        rebound: u32,
+        joined: u32,
+    ) {
         SERVICE.store(ended.wrapping_sub(began), Relaxed);
         REBOUND.store(rebound, Relaxed);
         JOINED.store(joined, Relaxed);
         LEAST_SPARES.fetch_min(u32::try_from(spares).unwrap_or(u32::MAX), Relaxed);
-        let cause = CAUSE.swap(0, Relaxed);
         if cause != 0 && rebound.saturating_add(joined) != 0 {
             WAIT_LONGEST.fetch_max(began.wrapping_sub(cause), Relaxed);
         }
@@ -233,6 +279,9 @@ pub(crate) mod stamps {
 
     /// The keeper's poll that began at `entered` returned at `returned`.
     pub(crate) fn polled(entered: u32, returned: u32) {
+        // A handler's exit written during this poll preempted it: the next
+        // poll does not follow it, so it is no gap.
+        let _preempted = EXIT.swap(0, Relaxed);
         let poll = returned.wrapping_sub(entered);
         let service = SERVICE.load(Relaxed);
         let (rebound, joined) = (REBOUND.load(Relaxed), JOINED.load(Relaxed));

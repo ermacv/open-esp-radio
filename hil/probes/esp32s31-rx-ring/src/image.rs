@@ -260,6 +260,7 @@ impl oer_chips_esp32s31_radio_ieee80211_port::MacEvents for Causes<'_> {
             crate::receive::stamps::cause(self.entered);
             Some(&WITH_RECEIVE)
         } else if seen.contains(MacInterruptSeen::Auxiliary) {
+            crate::receive::stamps::auxiliary(self.entered);
             Some(&AUXILIARY_ALONE)
         } else {
             // Neither receive cause: the entry's count alone.
@@ -699,6 +700,7 @@ impl TakeInterrupts for service::Interrupts {
         self.longest_cycles = MAC_LONGEST.swap(0, Relaxed);
         self.with_receive = WITH_RECEIVE.swap(0, Relaxed);
         self.auxiliary_alone = AUXILIARY_ALONE.swap(0, Relaxed);
+        self.auxiliary_to_receive = crate::receive::stamps::take_spans();
     }
 }
 
