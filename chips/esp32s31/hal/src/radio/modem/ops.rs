@@ -88,7 +88,6 @@ pub(crate) fn set_wifi_baseband_enable<P: Placement>(
 }
 
 // SOURCE: S31_MODEM_SYSCON_STRUCT, S31_ESP_PACS_SVD, ROM_REV0_RADIO_ACCESSOR_FIELDS.
-#[cfg(any(test, target_arch = "riscv32"))]
 pub(crate) fn set_wifi_baseband_40mhz_state<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_syscon::ModemSysconRadio<P>,
     value: oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::BssCbw40Digital,

@@ -77,6 +77,8 @@ impl<'radio, P> RadioChannelHal<'radio, P> {
 }
 
 impl<P> crate::sealed::SharedPhyAccess for RadioChannelHal<'_, P> {
+    type Placement = crate::radio::phy::registers::ChipPlacement;
+
     fn pac(&self) -> &RadioPhyRegisters {
         self.registers.radio_phy()
     }

@@ -23,7 +23,6 @@ pub(crate) fn set_force_txrx_mode<P: Placement>(
 /// Enable or disable the PBus work-mode selector.
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn set_work_mode<P: Placement>(
     pbus: &mut PhyPbus<P>,
     mode: oer_chips_esp32s31_pac::fe::mode::WorkModeEnable,
@@ -36,7 +35,6 @@ pub(crate) fn set_work_mode<P: Placement>(
 /// Enable or disable the PBus debug-mode selector.
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn set_debug_mode<P: Placement>(
     pbus: &mut PhyPbus<P>,
     mode: oer_chips_esp32s31_pac::fe::pbus_command::DebugModeEnable,
@@ -47,7 +45,6 @@ pub(crate) fn set_debug_mode<P: Placement>(
 }
 
 /// Sample the PBus busy bit exactly once.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn is_busy<P: Placement>(pbus: &PhyPbus<P>) -> bool {
     pbus.read_status_clock_force().busy()
 }
@@ -84,7 +81,6 @@ pub(crate) fn publish_force_test<P: Placement>(
 /// Clear the force-test transaction bit after one completed observation.
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn clear_transaction<P: Placement>(pbus: &mut PhyPbus<P>) {
     pbus.modify_pbus_command(|w| {
         w.set_transaction_start(false);
@@ -92,7 +88,6 @@ pub(crate) fn clear_transaction<P: Placement>(pbus: &mut PhyPbus<P>) {
 }
 
 /// Read the packed nine-bit result selected by the recovered ROM tables.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn read_result<P: Placement>(pbus: &PhyPbus<P>, selector: u8, path: u8) -> u16 {
     let path_one = path == 1;
     let bits: oer_chips_esp32s31_pac::Bits<9> = match selector {
@@ -141,7 +136,6 @@ pub(crate) fn set_tx_clock_pair<P: Placement>(pbus: &mut PhyPbus<P>, pair: super
 }
 
 /// Publish both RXIQ root status bits through independent fresh RMWs.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn configure_rxiq_root_status<P: Placement>(pbus: &mut PhyPbus<P>) {
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     pbus.modify_status_clock_force(|w| {
@@ -154,7 +148,6 @@ pub(crate) fn configure_rxiq_root_status<P: Placement>(pbus: &mut PhyPbus<P>) {
 }
 
 /// Clear the second RXIQ root status bit, the suffix's last edge.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn clear_rxiq_root_status_second<P: Placement>(pbus: &mut PhyPbus<P>) {
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     pbus.modify_status_clock_force(|w| {
@@ -163,7 +156,6 @@ pub(crate) fn clear_rxiq_root_status_second<P: Placement>(pbus: &mut PhyPbus<P>)
 }
 
 /// The PBus edge that opens complete rev0 ROM `phy_fe_reg_init`.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn initialize_front_end<P: Placement>(pbus: &mut PhyPbus<P>) {
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     pbus.modify_read_result_0(|w| {

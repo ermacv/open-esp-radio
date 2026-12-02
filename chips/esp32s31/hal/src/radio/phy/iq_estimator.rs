@@ -4,10 +4,8 @@
 //! boundaries, readiness repetition, estimator lifetime and calibration
 //! arithmetic remain explicit in the PHY state machines.
 
-#[cfg(target_arch = "riscv32")]
 use crate::{phy_blocks_mut, system::owner::SharedPhyAccess};
 
-#[cfg(any(test, target_arch = "riscv32"))]
 pub mod ops;
 
 /// Saved software configuration; restoring it preserves all other lanes.
@@ -57,13 +55,11 @@ pub struct Indications {
 }
 
 /// Capture the fields changed by estimator configuration and enable operations.
-#[cfg(target_arch = "riscv32")]
 pub fn capture_configuration(registers: &mut impl SharedPhyAccess) -> Configuration {
     ops::capture_configuration(&phy_blocks_mut(registers).phy_iq_estimator_oracle)
 }
 
 /// Restore the captured fields through fresh preserving RMWs.
-#[cfg(target_arch = "riscv32")]
 pub fn restore_configuration(registers: &mut impl SharedPhyAccess, saved: Configuration) {
     ops::restore_configuration(
         &mut phy_blocks_mut(registers).phy_iq_estimator_oracle,
@@ -72,7 +68,6 @@ pub fn restore_configuration(registers: &mut impl SharedPhyAccess, saved: Config
 }
 
 /// Read READY, then the complete opaque pair, including when READY is set.
-#[cfg(target_arch = "riscv32")]
 pub fn sample_indications(registers: &mut impl SharedPhyAccess) -> Indications {
     ops::sample_indications(&phy_blocks_mut(registers).phy_iq_estimator_oracle)
 }
@@ -115,7 +110,6 @@ pub struct SignalPowerSnapshot {
 /// `ESTIMATOR_CONTROL.BITS_19_20_OPAQUE` with two, and finally publishes the
 /// caller's low fifteen control bits. The diagnostic halfword write, delays
 /// and readiness loop are deliberately owned by the PHY transition.
-#[cfg(target_arch = "riscv32")]
 pub fn configure(registers: &mut impl SharedPhyAccess, control: u16) {
     ops::configure(
         &mut phy_blocks_mut(registers).phy_iq_estimator_oracle,
@@ -128,7 +122,6 @@ pub fn configure(registers: &mut impl SharedPhyAccess, control: u16) {
 /// Complete rev0 ROM `phy_iq_est_enable` sets bit zero before its first
 /// one-microsecond delay. Complete `phy_iq_est_disable` at `0x2f82_8a88`,
 /// size `0x2c`, clears the same bit after its final delay.
-#[cfg(target_arch = "riscv32")]
 pub fn set_start_enabled(
     registers: &mut impl SharedPhyAccess,
     start: crate::types::PhyEstimatorStart,
@@ -144,7 +137,6 @@ pub fn set_start_enabled(
 /// Complete rev0 ROM `phy_iq_est_enable` sets bit one after the first
 /// one-microsecond delay. Complete `phy_iq_est_disable` clears it before its
 /// one-microsecond delay.
-#[cfg(target_arch = "riscv32")]
 pub fn set_measurement_enabled(
     registers: &mut impl SharedPhyAccess,
     measurement: crate::types::PhyEstimatorMeasurement,
@@ -160,7 +152,6 @@ pub fn set_measurement_enabled(
 /// Complete rev0 ROM `phy_iq_est_enable` tests the PAC ready field and, while
 /// it is clear, tests the opaque pair for diagnostic counting. Rust retains
 /// repeat policy outside this finite observation leaf.
-#[cfg(target_arch = "riscv32")]
 pub fn sample_readiness(registers: &mut impl SharedPhyAccess) -> EstimatorReadiness {
     ops::sample_readiness(&phy_blocks_mut(registers).phy_iq_estimator_oracle)
 }
@@ -169,7 +160,6 @@ pub fn sample_readiness(registers: &mut impl SharedPhyAccess) -> EstimatorReadin
 ///
 /// The complete rev0 ROM body at `0x2f82_8ab4`, size `0x84`, reads
 /// `DC_I_ACCUMULATOR`, `DC_Q_ACCUMULATOR`, then `POWER_ACCUMULATOR`.
-#[cfg(target_arch = "riscv32")]
 pub fn read_dc_iq_accumulators(registers: &mut impl SharedPhyAccess) -> DcIqAccumulatorSnapshot {
     let [i, q, power] =
         ops::read_dc_accumulators(&phy_blocks_mut(registers).phy_iq_estimator_oracle);
@@ -180,7 +170,6 @@ pub fn read_dc_iq_accumulators(registers: &mut impl SharedPhyAccess) -> DcIqAccu
 ///
 /// Complete rev0 ROM `phy_set_rx_gain_cal_iq` at `0x2f82_964c`, size
 /// `0x20c`, and complete `phy_rxiq_get_mis` both consume this identity.
-#[cfg(target_arch = "riscv32")]
 pub fn read_total_power(registers: &mut impl SharedPhyAccess) -> i32 {
     ops::read_total_power(&phy_blocks_mut(registers).phy_iq_estimator_oracle)
 }
@@ -189,7 +178,6 @@ pub fn read_total_power(registers: &mut impl SharedPhyAccess) -> i32 {
 ///
 /// The complete rev0 ROM body at `0x2f82_8b84`, size `0x13e`, reads the
 /// physical addresses in order `0x0454`, `0x0460`, `0x045c`, `0x0458`.
-#[cfg(target_arch = "riscv32")]
 pub fn read_rxiq_mismatch(registers: &mut impl SharedPhyAccess) -> SignalPowerSnapshot {
     let [sum_i, difference_i, difference_q, sum_q] =
         ops::read_rxiq_mismatch(&phy_blocks_mut(registers).phy_iq_estimator_oracle);
@@ -205,7 +193,6 @@ pub fn read_rxiq_mismatch(registers: &mut impl SharedPhyAccess) -> SignalPowerSn
 ///
 /// The complete rev0 ROM body at `0x2f82_9ea2`, size `0x76`, reads the
 /// physical addresses in order `0x0454`, `0x0460`, `0x0458`, `0x045c`.
-#[cfg(target_arch = "riscv32")]
 pub fn read_signal_power(registers: &mut impl SharedPhyAccess) -> SignalPowerSnapshot {
     let [sum_i, difference_i, difference_q, sum_q] =
         ops::read_signal_power(&phy_blocks_mut(registers).phy_iq_estimator_oracle);
@@ -222,7 +209,6 @@ pub fn read_signal_power(registers: &mut impl SharedPhyAccess) -> SignalPowerSna
 /// Complete pinned `libphy.a[phy_rx_cal.o]::phy_check_rx_sat`, size `0x76`,
 /// samples the PAC activity field exactly 100 times. The bounded repeat count
 /// remains in the caller-driven PHY transition.
-#[cfg(target_arch = "riscv32")]
 pub fn sample_activity(registers: &mut impl SharedPhyAccess) -> bool {
     ops::active(&phy_blocks_mut(registers).phy_iq_estimator_oracle)
 }

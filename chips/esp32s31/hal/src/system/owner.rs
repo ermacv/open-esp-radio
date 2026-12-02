@@ -17,7 +17,7 @@ use crate::{
 };
 
 use crate::radio::ieee80211::registers::WifiRadioRegisters;
-use crate::radio::phy::registers::RadioPhyParts;
+use crate::radio::phy::registers::{RadioPhyParts, RadioPlacement};
 use crate::radio::phy::{baseband::ops as bb_ops, restore::PhyRouteState};
 use crate::types::TxIqMismatchPolarity;
 
@@ -32,12 +32,14 @@ pub(crate) mod sealed {
     use super::RadioPhyRegisters;
 
     pub trait SharedPhyAccess {
-        fn pac(&self) -> &RadioPhyRegisters;
+        /// Where the registers live: the chip's blocks, or a test's memory.
+        type Placement: crate::radio::phy::registers::RadioPlacement;
+        fn pac(&self) -> &RadioPhyRegisters<Self::Placement>;
         /// The route PHY software state lent together with the registers.
         fn route_state(&self) -> &PhyRouteState;
         /// Borrow the shared PHY registers together with the route restore
         /// slot that serializes PHY calibrations.
-        fn parts_mut(&mut self) -> (&mut RadioPhyRegisters, &mut PhyRouteState);
+        fn parts_mut(&mut self) -> (&mut RadioPhyRegisters<Self::Placement>, &mut PhyRouteState);
     }
 
     pub trait SharedPhyContext {}
@@ -293,8 +295,10 @@ pub trait PhyInitializationAccess: SharedPhyContext + sealed::PhyInitializationA
     }
 }
 
-impl sealed::SharedPhyAccess for PhyHardware<'_> {
-    fn pac(&self) -> &RadioPhyRegisters {
+impl<P: RadioPlacement> sealed::SharedPhyAccess for PhyHardware<'_, P> {
+    type Placement = P;
+
+    fn pac(&self) -> &RadioPhyRegisters<P> {
         self.registers
     }
 
@@ -302,41 +306,50 @@ impl sealed::SharedPhyAccess for PhyHardware<'_> {
         self.restore
     }
 
-    fn parts_mut(&mut self) -> (&mut RadioPhyRegisters, &mut PhyRouteState) {
+    fn parts_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &mut PhyRouteState) {
         (self.registers, self.restore)
     }
 }
 
-impl sealed::SharedPhyContext for PhyHardware<'_> {}
+impl<P: RadioPlacement> sealed::SharedPhyContext for PhyHardware<'_, P> {}
 
-impl SharedPhyAccess for PhyHardware<'_> {}
-impl SharedPhyContext for PhyHardware<'_> {}
+impl<P: RadioPlacement> SharedPhyAccess for PhyHardware<'_, P> {}
+impl<P: RadioPlacement> SharedPhyContext for PhyHardware<'_, P> {}
 
-impl sealed::PhyInitializationAccess for PhyHardware<'_> {}
+impl<P: RadioPlacement> sealed::PhyInitializationAccess for PhyHardware<'_, P> {}
 
-impl PhyInitializationAccess for PhyHardware<'_> {}
+impl<P: RadioPlacement> PhyInitializationAccess for PhyHardware<'_, P> {}
 
-pub(crate) fn phy_pac(access: &(impl SharedPhyAccess + ?Sized)) -> &RadioPhyRegisters {
+/// The placement of the registers an access holds.
+type PlacementOf<A> = <A as sealed::SharedPhyAccess>::Placement;
+
+pub(crate) fn phy_pac<A: SharedPhyAccess + ?Sized>(
+    access: &A,
+) -> &RadioPhyRegisters<PlacementOf<A>> {
     sealed::SharedPhyAccess::pac(access)
 }
 
-pub(crate) fn phy_pac_mut(access: &mut (impl SharedPhyAccess + ?Sized)) -> &mut RadioPhyRegisters {
+pub(crate) fn phy_pac_mut<A: SharedPhyAccess + ?Sized>(
+    access: &mut A,
+) -> &mut RadioPhyRegisters<PlacementOf<A>> {
     sealed::SharedPhyAccess::parts_mut(access).0
 }
 
 /// The generated blocks of the radio-PHY partition the access holds.
-pub(crate) fn phy_blocks(access: &(impl SharedPhyAccess + ?Sized)) -> &RadioPhyParts {
+pub(crate) fn phy_blocks<A: SharedPhyAccess + ?Sized>(access: &A) -> &RadioPhyParts<PlacementOf<A>> {
     &phy_pac(access).peripherals
 }
 
 /// The generated blocks of the radio-PHY partition the access holds.
-pub(crate) fn phy_blocks_mut(access: &mut (impl SharedPhyAccess + ?Sized)) -> &mut RadioPhyParts {
+pub(crate) fn phy_blocks_mut<A: SharedPhyAccess + ?Sized>(
+    access: &mut A,
+) -> &mut RadioPhyParts<PlacementOf<A>> {
     &mut phy_pac_mut(access).peripherals
 }
 
-pub(crate) fn phy_parts_mut(
-    access: &mut (impl SharedPhyAccess + ?Sized),
-) -> (&mut RadioPhyRegisters, &mut PhyRouteState) {
+pub(crate) fn phy_parts_mut<A: SharedPhyAccess + ?Sized>(
+    access: &mut A,
+) -> (&mut RadioPhyRegisters<PlacementOf<A>>, &mut PhyRouteState) {
     sealed::SharedPhyAccess::parts_mut(access)
 }
 

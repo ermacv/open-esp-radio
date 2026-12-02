@@ -6,7 +6,6 @@
 
 #![forbid(unsafe_code)]
 
-#[cfg(target_arch = "riscv32")]
 use crate::{phy_blocks_mut, system::owner::SharedPhyAccess};
 
 pub mod ops;
@@ -15,7 +14,6 @@ pub use ops::{TxDcPwdetFields, TxIqToneControlFields};
 
 /// Write back the TX-DC PWDET fields a calibration saved: the PHY's
 /// take-down's atom for what the restore slot owed.
-#[cfg(target_arch = "riscv32")]
 pub fn write_back_txdc_power_detector(
     registers: &mut impl SharedPhyAccess,
     fields: TxDcPwdetFields,
@@ -28,7 +26,6 @@ pub fn write_back_txdc_power_detector(
 
 /// Write back the TX-IQ tone-control image a calibration saved: the PHY's
 /// take-down's atom for what the restore slot owed.
-#[cfg(target_arch = "riscv32")]
 pub fn write_back_txiq_tone_control(
     registers: &mut impl SharedPhyAccess,
     fields: TxIqToneControlFields,
@@ -40,7 +37,6 @@ pub fn write_back_txiq_tone_control(
 ///
 /// Complete rev0 ROM `phy_iq_corr_enable` at `0x2f82_7d8c`, size `0x24`,
 /// sets RX- and TX-IQ mode fields with two independent fresh-read updates.
-#[cfg(target_arch = "riscv32")]
 pub fn enable_iq_correction(registers: &mut impl SharedPhyAccess) {
     ops::enable_iq_correction_modes(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }
@@ -50,7 +46,6 @@ pub fn enable_iq_correction(registers: &mut impl SharedPhyAccess) {
 /// Complete pinned `libphy.a[phy_rx_gain.o]::phy_rxiq_cal_init`, size
 /// `0x198`, sets the shared status/clock word's bits 14 and 15 through two
 /// independent reads.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_rxiq_root_status(registers: &mut impl SharedPhyAccess) {
     crate::radio::phy::pbus::ops::configure_rxiq_root_status(
         &mut phy_blocks_mut(registers).phy_pbus,
@@ -59,14 +54,12 @@ pub fn configure_rxiq_root_status(registers: &mut impl SharedPhyAccess) {
 
 /// Enter the RXIQ root correction mode: the complete pinned parent's
 /// prefix, its four separately ordered fresh-read field updates.
-#[cfg(target_arch = "riscv32")]
 pub fn begin_rxiq_root_correction(registers: &mut impl SharedPhyAccess) {
     crate::radio::phy::sequence::begin_rxiq_root_correction(phy_blocks_mut(registers));
 }
 
 /// Leave the RXIQ root correction mode: the complete pinned parent's
 /// suffix, its four separately ordered fresh-read field updates.
-#[cfg(target_arch = "riscv32")]
 pub fn end_rxiq_root_correction(registers: &mut impl SharedPhyAccess) {
     crate::radio::phy::sequence::end_rxiq_root_correction(phy_blocks_mut(registers));
 }
@@ -75,7 +68,6 @@ pub fn end_rxiq_root_correction(registers: &mut impl SharedPhyAccess) {
 ///
 /// Basis: complete pinned
 /// `libphy.a[phy_reg.o]::phy_bb_txpwr_track`, size `0xf4`.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_tx_power_tracking(
     registers: &mut impl SharedPhyAccess,
     tracking: crate::types::PhyTxPowerTracking,
@@ -90,19 +82,16 @@ pub fn configure_tx_power_tracking(
 ///
 /// The finite body performs seventeen ordered MMIO updates with the table
 /// memory base-index update retained between its prefix and suffix.
-#[cfg(target_arch = "riscv32")]
 pub fn initialize_front_end(registers: &mut impl SharedPhyAccess) {
     crate::radio::phy::sequence::initialize_front_end(phy_blocks_mut(registers));
 }
 
 /// Apply both fresh-read updates of complete rev0 ROM `phy_fe_txrx_reset`.
-#[cfg(target_arch = "riscv32")]
 pub fn reset_frontend_txrx(registers: &mut impl SharedPhyAccess) {
     ops::reset_frontend_txrx(&mut phy_blocks_mut(registers).phy_fedata_recovered);
 }
 
 /// Apply complete pinned `libphy.a[phy_reg.o]::phy_fe_reg_update`.
-#[cfg(target_arch = "riscv32")]
 pub fn update_front_end(registers: &mut impl SharedPhyAccess) {
     ops::update_front_end(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }
@@ -112,14 +101,12 @@ pub fn update_front_end(registers: &mut impl SharedPhyAccess) {
 /// Complete rev0 ROM `phy_i2c_txrate_init` at `0x2f82_86d0`, size `0x38`,
 /// performs two rate updates, then dispatches to complete pinned
 /// `phy_txgain_comp_pacfg_new(1)` for four ordered byte updates.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_i2c_tx_rate(registers: &mut impl SharedPhyAccess) {
     ops::configure_i2c_tx_rate(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }
 
 /// Apply complete pinned `phy_txgain_comp_pacfg_new(1)` without coupling it
 /// to calibration-tone setup.
-#[cfg(target_arch = "riscv32")]
 pub fn restore_tx_gain_compensation(registers: &mut impl SharedPhyAccess) {
     ops::restore_tx_gain_compensation(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }
@@ -129,7 +116,6 @@ pub fn restore_tx_gain_compensation(registers: &mut impl SharedPhyAccess) {
 /// extent is not measured. SOURCE: ROM_REV0_BB_WATCHDOG_LANES_20261026.
 ///
 /// Basis: complete rev0 ROM `phy_bb_wdg_cfg` at `0x2f82_7860`, size `0x2c`.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_watchdog(registers: &mut impl SharedPhyAccess) {
     ops::configure_watchdog(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }
@@ -138,7 +124,6 @@ pub fn configure_watchdog(registers: &mut impl SharedPhyAccess) {
 ///
 /// Basis: complete rev0 ROM `phy_noise_floor_auto_set` at `0x2f82_7d3c`,
 /// size `0x36`.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_noise_floor_auto(registers: &mut impl SharedPhyAccess) {
     ops::configure_noise_floor_auto(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }
@@ -148,7 +133,6 @@ pub fn configure_noise_floor_auto(registers: &mut impl SharedPhyAccess) {
 /// Complete rev0 ROM `phy_bb_reg_init` at `0x2f82_79c6`, size `0x140`,
 /// supplies all local writes. Calls to the already owned NRX and platform
 /// baseband-control leaves remain at their original positions.
-#[cfg(target_arch = "riscv32")]
 pub fn initialize_baseband(registers: &mut impl SharedPhyAccess) {
     crate::radio::phy::sequence::initialize_baseband(phy_blocks_mut(registers));
 }
@@ -156,13 +140,11 @@ pub fn initialize_baseband(registers: &mut impl SharedPhyAccess) {
 /// Apply the complete six-edge PA-on configuration leaf.
 ///
 /// Basis: complete rev0 ROM `phy_tx_paon_set` at `0x2f82_764c`, size `0x78`.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_tx_pa_on(registers: &mut impl SharedPhyAccess) {
     ops::configure_tx_pa_on(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }
 
 /// Publish both signed digital gains through the shared PHY owner.
-#[cfg(target_arch = "riscv32")]
 pub fn configure_forced_digital_gain(
     registers: &mut impl SharedPhyAccess,
     forcing: crate::types::PhyForcedDigitalGain,

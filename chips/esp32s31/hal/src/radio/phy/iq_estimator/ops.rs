@@ -85,7 +85,6 @@ pub(crate) fn set_measurement_enabled<P: Placement>(
 ///
 /// Complete ROM `phy_iq_est_enable` returns immediately from a ready
 /// observation. Its activity read belongs only to the not-ready branch.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn sample_readiness<P: Placement>(
     estimator: &PhyIqEstimatorOracle<P>,
 ) -> super::EstimatorReadiness {
@@ -99,7 +98,6 @@ pub(crate) fn sample_readiness<P: Placement>(
 }
 
 /// Read I, Q and power accumulators in complete `phy_dc_iq_est` order.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn read_dc_accumulators<P: Placement>(estimator: &PhyIqEstimatorOracle<P>) -> [i32; 3] {
     let i = estimator.read_dc_i_accumulator().value().cast_signed();
     let q = estimator.read_dc_q_accumulator().value().cast_signed();
@@ -108,7 +106,6 @@ pub(crate) fn read_dc_accumulators<P: Placement>(estimator: &PhyIqEstimatorOracl
 }
 
 /// Read the signed total-power accumulator exactly once.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn read_total_power<P: Placement>(estimator: &PhyIqEstimatorOracle<P>) -> i32 {
     estimator.read_power_accumulator().value().cast_signed()
 }
@@ -118,7 +115,6 @@ pub(crate) fn read_total_power<P: Placement>(estimator: &PhyIqEstimatorOracle<P>
 /// The returned semantic order is sum-I, difference-I, difference-Q,
 /// sum-Q. The hardware reads remain sum-I, sum-Q, difference-Q,
 /// difference-I as proved by the complete rev0 ROM body.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn read_rxiq_mismatch<P: Placement>(estimator: &PhyIqEstimatorOracle<P>) -> [i32; 4] {
     let sum_i = estimator.read_signal_power_sum_i().value().cast_signed();
     let sum_q = estimator.read_signal_power_sum_q().value().cast_signed();
@@ -138,7 +134,6 @@ pub(crate) fn read_rxiq_mismatch<P: Placement>(estimator: &PhyIqEstimatorOracle<
 /// Hardware reads remain sum-I, sum-Q, difference-I, difference-Q. The
 /// returned common semantic order is sum-I, difference-I, difference-Q,
 /// sum-Q.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn read_signal_power<P: Placement>(estimator: &PhyIqEstimatorOracle<P>) -> [i32; 4] {
     let sum_i = estimator.read_signal_power_sum_i().value().cast_signed();
     let sum_q = estimator.read_signal_power_sum_q().value().cast_signed();
@@ -156,7 +151,6 @@ pub(crate) fn read_signal_power<P: Placement>(estimator: &PhyIqEstimatorOracle<P
 /// Sample the opaque indication pair once; its nonzero predicate is not busy.
 ///
 /// The bounded 100-sample policy remains in the upper PHY transition.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn active<P: Placement>(estimator: &PhyIqEstimatorOracle<P>) -> bool {
     estimator.read_word_08d0_opaque().bits_20_21_opaque().get() != 0
 }

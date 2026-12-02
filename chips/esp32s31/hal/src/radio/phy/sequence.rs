@@ -24,7 +24,6 @@ pub(crate) fn begin_rxiq_root_correction<P: RadioPlacement>(parts: &mut RadioPhy
 }
 
 /// Leave the RXIQ root correction mode.
-#[cfg(target_arch = "riscv32")]
 pub(crate) fn end_rxiq_root_correction<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
     bb::end_rxiq_root_correction(&mut parts.phy_baseband_config_oracle, &mut parts.phy_pbus);
 }
