@@ -211,25 +211,6 @@ pub(crate) fn reset_wake_i2c_master<
     Ok(())
 }
 
-pub(super) fn force_wake_txrx<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized>(
-    counter: &K,
-    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    enabled: bool,
-) -> Result<(), PhyTargetPortError> {
-    let sequence = crate::analog::pbus::PhyForceTxRxTransition::new(enabled);
-    for phase in [
-        crate::analog::pbus::ForcePhase::Initial,
-        crate::analog::pbus::ForcePhase::Final,
-    ] {
-        oer_chips_esp32s31_hal::radio::phy::pbus::configure_force_txrx(
-            registers,
-            sequence.image(phase),
-        );
-        D::settle(counter, crate::executor::wait::SETTLE_ONE_MICRO);
-    }
-    Ok(())
-}
-
 fn open_wake_i2c_power<
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
 >(
@@ -272,64 +253,6 @@ fn open_wake_i2c_power<
             }
             OpenI2cXpdAction::ConfigurePreDelay | OpenI2cXpdAction::DelayMicros(_) => {
                 return Err(PhyTargetPortError::UnexpectedBinding);
-            }
-        };
-        transition
-            .advance(completion)
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-    }
-    Err(PhyTargetPortError::RfOperationLimit)
-}
-
-pub(super) fn clear_wake_pbus<
-    D: PhyShortDelay,
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
->(
-    clock: &C,
-    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-) -> Result<(), PhyTargetPortError> {
-    use crate::analog::pbus::{
-        PhyPbusClearAction, PhyPbusClearCompletion, PhyPbusClearOutcome, PhyPbusClearTransition,
-    };
-    let mut transition = PhyPbusClearTransition::new();
-    for _ in 0..RF_OPERATION_LIMIT {
-        let completion = match transition.action() {
-            PhyPbusClearAction::ConfigureDebugMode => {
-                oer_chips_family_radio_phy::pbus::configure_debug_mode(
-                    &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-                );
-                PhyPbusClearCompletion::DebugModeConfigured
-            }
-            PhyPbusClearAction::ForceTest(transaction) => {
-                if crate::target_executor::force_pbus_direct(clock, registers, transaction) {
-                    PhyPbusClearCompletion::ForceTestCompleted(transaction)
-                } else {
-                    PhyPbusClearCompletion::ForceTestTimedOut(transaction)
-                }
-            }
-            PhyPbusClearAction::ConfigureWorkMode => {
-                let settle_required = oer_chips_family_radio_phy::pbus::configure_work_mode(
-                    &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-                );
-                PhyPbusClearCompletion::WorkModeConfigured { settle_required }
-            }
-            PhyPbusClearAction::DelayMicros(micros) => {
-                let limit = crate::executor::wait::short_limit::<D>(u64::from(micros))
-                    .ok_or(PhyTargetPortError::HardwareCapabilityUnavailable)?;
-                D::settle(clock, limit);
-                PhyPbusClearCompletion::DelayElapsed
-            }
-            PhyPbusClearAction::ConfigureWorkModePulse => {
-                oer_chips_esp32s31_hal::radio::phy::agc::configure_pbus_work_mode_pulse(registers);
-                PhyPbusClearCompletion::WorkModePulseConfigured
-            }
-            PhyPbusClearAction::ClearWorkModePulse => {
-                oer_chips_esp32s31_hal::radio::phy::agc::clear_pbus_work_mode_pulse(registers);
-                PhyPbusClearCompletion::WorkModePulseCleared
-            }
-            PhyPbusClearAction::Complete(PhyPbusClearOutcome::Cleared) => return Ok(()),
-            PhyPbusClearAction::Complete(PhyPbusClearOutcome::ForceTestTimedOut(_)) => {
-                return Err(PhyTargetPortError::HardwareEdgeTimedOut);
             }
         };
         transition
@@ -383,30 +306,6 @@ fn publish_wake_frequency_i2c<
     Err(PhyTargetPortError::RfOperationLimit)
 }
 
-pub(super) fn restore_wake_pbus_boundaries(
-    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-) -> Result<(), PhyTargetPortError> {
-    use crate::analog::pbus::memory::{
-        PhyPbusBoundaryRestoreAction, PhyPbusBoundaryRestoreMmioBinding,
-        PhyPbusBoundaryRestoreTransition,
-    };
-    let mut transition = PhyPbusBoundaryRestoreTransition::new();
-    for _ in 0..RF_OPERATION_LIMIT {
-        let action = transition.action();
-        if matches!(action, PhyPbusBoundaryRestoreAction::Complete(_)) {
-            return Ok(());
-        }
-        let completion = PhyPbusBoundaryRestoreMmioBinding::new(action)
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?
-            .execute_target(registers)
-            .map_err(|_| PhyTargetPortError::HardwareInvariant)?;
-        transition
-            .advance(completion)
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-    }
-    Err(PhyTargetPortError::RfOperationLimit)
-}
-
 /// Execute current-vendor retained RF wake against the existing registered
 /// calibration state, through any route's shared-PHY borrow.
 ///
@@ -420,7 +319,7 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
          + crate::executor::wait::WaitTally
      ),
     registers: &mut impl PhyInitializationAccess,
-    state: &PhyState,
+    state: &mut PhyState,
 ) -> Result<(), PhyTargetPortError> {
     use crate::lifecycle::{PhyRfWakeAction, PhyRfWakeCompletion, PhyRfWakeOperation};
     use oer_chips_esp32s31_hal::radio::phy::i2c::{PhyAdcRate, PhyI2cConfigurationOperation};
@@ -448,7 +347,15 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                     );
                 }
                 PhyRfWakeOperation::ForceTxRxOff { enabled } => {
-                    force_wake_txrx::<D, _>(timer, registers, enabled)?;
+                    crate::analog::pbus::force_txrx::<D, _>(
+                        timer,
+                        registers,
+                        if enabled {
+                            crate::analog::pbus::ForceTxRx::Hold
+                        } else {
+                            crate::analog::pbus::ForceTxRx::Release
+                        },
+                    );
                 }
                 PhyRfWakeOperation::SetHardwareFrequencyControl { control } => {
                     oer_chips_esp32s31_hal::radio::phy::frequency::set_hardware_control(
@@ -492,7 +399,16 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                 }
                 PhyRfWakeOperation::OpenI2cPower => open_wake_i2c_power(timer, registers)?,
                 PhyRfWakeOperation::ClearPbusRegisters => {
-                    clear_wake_pbus::<D, _>(timer, registers)?
+                    // The wake's input until its own area: a force test that
+                    // ran out ends the wake as its edge's timeout, the record
+                    // keeping which.
+                    crate::analog::pbus::pbus_clear::<D, _>(
+                        timer,
+                        registers,
+                        state.record_mut(),
+                        crate::record::WaitSite::WakePbusClear,
+                    )
+                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
                 }
                 PhyRfWakeOperation::ConfigureI2cClock => {
                     oer_chips_esp32s31_hal::radio::phy::i2c::configure_clock_selection(registers);
@@ -563,7 +479,7 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                     oer_chips_esp32s31_hal::radio::phy::frequency::clear_channel_switch(registers);
                 }
                 PhyRfWakeOperation::RestorePbusBoundaries => {
-                    restore_wake_pbus_boundaries(registers)?;
+                    crate::analog::pbus::memory::pbus_boundary_restore(registers);
                 }
                 PhyRfWakeOperation::ConfigurePhyRegisters => {
                     crate::hardware::configure_phy_registers(registers, register_parameters);

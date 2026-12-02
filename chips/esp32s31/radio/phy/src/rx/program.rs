@@ -15,10 +15,11 @@ use super::{
         PhyRxGainDcQuality,
     },
 };
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use crate::{
     analog::{
-        i2c::{self, MaskedI2cWriteBinding},
-        pbus::PhyPbusForceTest,
+        i2c::{self, FieldValue},
+        pbus::ForceTest,
         rfpll::{
             RfpllFrequencyAction, RfpllFrequencyCompletion, RfpllFrequencyRequest,
             RfpllFrequencyTransition,
@@ -29,7 +30,6 @@ use crate::{
             PhyGainMemoryEntry, PhyRxGainBank, PhyRxGainEntry, PhyRxGainMemoryParameters,
             phy_generated_rx_gain_memory_entry,
         },
-        cold::{PhyColdI2cAction, PhyColdI2cTransaction},
         estimator::{
             PhyDcIqAction, PhyDcIqCompletion, PhyDcIqEstimateRequest, PhyDcIqEstimateTransition,
         },
@@ -153,7 +153,6 @@ struct Calibration {
 enum Work {
     Idle,
     Frequency(RfpllFrequencyTransition),
-    Field(oer_chips_family_drivers_regi2c::FieldWriteTransition<i2c::Address>),
     Calibration(Calibration),
 }
 
@@ -186,7 +185,6 @@ pub struct RxProgram {
     shared_force: u16,
     cursor: Cursor,
     work: Work,
-    bus: Option<MaskedI2cWriteBinding>,
     restore: RestoreObligation,
     failure: Option<PhyRxGainInitFailure>,
     fault: Option<RxError>,
@@ -214,7 +212,7 @@ pub(crate) enum ControlCommand {
 pub(crate) enum RxStep<'a> {
     Pbus(PbusStep<'a>),
     ReadPbus(ReadPbusStep<'a>),
-    I2c(I2cStep<'a>),
+    Field(FieldStep<'a>),
     Frequency(FrequencyStep<'a>),
     Estimator(EstimatorStep<'a>),
     GainEntry(GainEntryStep<'a>),
@@ -224,16 +222,27 @@ pub(crate) enum RxStep<'a> {
 }
 pub(crate) struct PbusStep<'a> {
     program: &'a mut RxProgram,
-    command: PhyPbusForceTest,
+    command: ForceTest,
 }
 pub(crate) struct ReadPbusStep<'a> {
     program: &'a mut RxProgram,
-    selector: u8,
-    path: u8,
+    point: crate::analog::pbus::PbusPoint,
 }
-pub(crate) struct I2cStep<'a> {
+pub(crate) struct FieldStep<'a> {
     program: &'a mut RxProgram,
+    value: FieldValue,
 }
+
+/// The shared RX gain calibration's enable, off for the search and on
+/// again after it.
+const SHARED_CALIBRATION_OFF: FieldValue = routed!(
+    i2c::analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
+    0
+);
+const SHARED_CALIBRATION_ON: FieldValue = routed!(
+    i2c::analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
+    1
+);
 pub(crate) struct FrequencyStep<'a> {
     program: &'a mut RxProgram,
     command: RfpllFrequencyAction,
@@ -288,7 +297,6 @@ impl RxProgram {
                 after_dc: AfterDc::Complete,
             },
             work: Work::Idle,
-            bus: None,
             restore: RestoreObligation::default(),
             failure: None,
             fault: None,
@@ -460,13 +468,11 @@ impl RxProgram {
         match self.cursor.pc {
             Pc::SharedRead => Ok(RxStep::ReadPbus(ReadPbusStep {
                 program: self,
-                selector: 1,
-                path: 1,
+                point: PbusPoint::new(Selector::Bb, PbusPath::First),
             })),
             Pc::CalRead => Ok(RxStep::ReadPbus(ReadPbusStep {
                 program: self,
-                selector: 1,
-                path: 2,
+                point: PbusPoint::new(Selector::Bb, PbusPath::Second),
             })),
             Pc::CalSettle => Ok(RxStep::Settle(SettleStep {
                 program: self,
@@ -493,18 +499,14 @@ impl RxProgram {
                     command,
                 }))
             }
-            Pc::SharedI2c | Pc::SharedI2cRestore => {
-                let Work::Field(model) = &self.work else {
-                    return Err(RxError::WrongCompletion);
-                };
-                if self.bus.is_none() {
-                    self.bus = Some(
-                        MaskedI2cWriteBinding::new(model.action())
-                            .map_err(|_| RxError::WrongCompletion)?,
-                    );
-                }
-                Ok(RxStep::I2c(I2cStep { program: self }))
-            }
+            Pc::SharedI2c => Ok(RxStep::Field(FieldStep {
+                program: self,
+                value: SHARED_CALIBRATION_OFF,
+            })),
+            Pc::SharedI2cRestore => Ok(RxStep::Field(FieldStep {
+                program: self,
+                value: SHARED_CALIBRATION_ON,
+            })),
             Pc::Complete | Pc::Failed => Ok(RxStep::Complete),
             _ => Err(RxError::WrongCompletion),
         }
@@ -533,15 +535,24 @@ impl RxProgram {
             }
         }
     }
-    fn pbus_command(&self) -> Option<PhyPbusForceTest> {
+    fn pbus_command(&self) -> Option<ForceTest> {
         let c = &self.cursor;
         Some(match c.pc {
             Pc::RxOn => dc::rx_on(c.index, self.inputs.pbus_rx_path_value),
-            Pc::SharedForce => PhyPbusForceTest::new(1, 1, self.shared_force),
-            Pc::RadioI => PhyPbusForceTest::new(2, 1, 0x100),
-            Pc::RadioQ => PhyPbusForceTest::new(3, 1, 0x100),
-            Pc::BasebandI => PhyPbusForceTest::new(2, 2, self.baseband()[0]),
-            Pc::BasebandQ => PhyPbusForceTest::new(3, 2, self.baseband()[1]),
+            Pc::SharedForce => ForceTest::new(
+                PbusPoint::new(Selector::Bb, PbusPath::First),
+                self.shared_force,
+            ),
+            Pc::RadioI => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x100),
+            Pc::RadioQ => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x100),
+            Pc::BasebandI => ForceTest::new(
+                PbusPoint::new(Selector::DcoA, PbusPath::Second),
+                self.baseband()[0],
+            ),
+            Pc::BasebandQ => ForceTest::new(
+                PbusPoint::new(Selector::DcoB, PbusPath::Second),
+                self.baseband()[1],
+            ),
             Pc::Gain => dc::set_rx_gain_transaction(
                 u32::from(dc::gain(c.bank, c.gain)?) << 12,
                 self.inputs.pbus_rx_path_value,
@@ -550,13 +561,19 @@ impl RxProgram {
             Pc::SharedMixer => {
                 dc::shared_mixer_dgain_transaction(c.gain, self.inputs.pbus_rx_path_value)
             }
-            Pc::FineCode => PhyPbusForceTest::new(1, 2, dc::fine_code(c.fine?)),
+            Pc::FineCode => ForceTest::new(
+                PbusPoint::new(Selector::Bb, PbusPath::Second),
+                dc::fine_code(c.fine?),
+            ),
             Pc::CalI | Pc::CalQ | Pc::CalCleanupI | Pc::CalCleanupQ | Pc::CalLevel => {
                 let Work::Calibration(cal) = &self.work else {
                     return None;
                 };
                 if c.pc == Pc::CalLevel {
-                    PhyPbusForceTest::new(1, 2, if c.high { 0x20 } else { 0 })
+                    ForceTest::new(
+                        PbusPoint::new(Selector::Bb, PbusPath::Second),
+                        if c.high { 0x20 } else { 0 },
+                    )
                 } else {
                     let pair = if matches!(c.pc, Pc::CalCleanupI | Pc::CalCleanupQ) {
                         match cal.terminal {
@@ -567,9 +584,11 @@ impl RxProgram {
                         cal.policy.current
                     };
                     let q = matches!(c.pc, Pc::CalQ | Pc::CalCleanupQ);
-                    PhyPbusForceTest::new(
-                        if q { 3 } else { 2 },
-                        dc::calibration_path(cal.request.stage),
+                    ForceTest::new(
+                        PbusPoint::new(
+                            if q { Selector::DcoB } else { Selector::DcoA },
+                            dc::calibration_path(cal.request.stage),
+                        ),
                         if q { pair[1] } else { pair[0] },
                     )
                 }
@@ -623,12 +642,7 @@ impl RxProgram {
         Ok(())
     }
     fn start_field(&mut self, restore: bool) {
-        use i2c::analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE as ENABLE;
-        self.work = Work::Field(if restore {
-            const { i2c::field_write(ENABLE, 1) }
-        } else {
-            const { i2c::field_write(ENABLE, 0) }
-        });
+        self.work = Work::Idle;
         self.cursor.pc = if restore {
             Pc::SharedI2cRestore
         } else {
@@ -832,11 +846,7 @@ impl RxProgram {
         Ok(())
     }
 
-    fn pbus_completed(
-        &mut self,
-        completed: bool,
-        command: PhyPbusForceTest,
-    ) -> Result<(), RxError> {
+    fn pbus_completed(&mut self, completed: bool, command: ForceTest) -> Result<(), RxError> {
         let pc = self.cursor.pc;
         if !completed {
             match pc {
@@ -1036,7 +1046,7 @@ fn estimate_request(request: PhyRxDcMinimumRequest, attempt: u8) -> PhyDcIqEstim
 }
 
 impl PbusStep<'_> {
-    pub(crate) fn command(&self) -> PhyPbusForceTest {
+    pub(crate) fn command(&self) -> ForceTest {
         self.command
     }
     pub(crate) fn prepare_publication(&mut self) {
@@ -1049,8 +1059,8 @@ impl PbusStep<'_> {
     }
 }
 impl ReadPbusStep<'_> {
-    pub(crate) fn command(&self) -> (u8, u8) {
-        (self.selector, self.path)
+    pub(crate) const fn command(&self) -> crate::analog::pbus::PbusPoint {
+        self.point
     }
     pub(crate) fn complete(self, result: Result<u32, RxError>) -> Result<(), RxError> {
         let value = self.program.hardware_result(result)?;
@@ -1156,44 +1166,22 @@ impl SettleStep<'_> {
         self.program.start_minimum()
     }
 }
-impl I2cStep<'_> {
-    pub(crate) fn transaction_mut(&mut self) -> Result<&mut PhyColdI2cTransaction, RxError> {
-        self.program
-            .bus
-            .as_mut()
-            .map(MaskedI2cWriteBinding::transaction_mut)
-            .ok_or(RxError::WrongCompletion)
+impl FieldStep<'_> {
+    pub(crate) const fn value(&self) -> FieldValue {
+        self.value
     }
-    pub(crate) fn prepare_publication(&mut self) {
+    /// The field written, or not: a write that ran out keeps the bus's
+    /// obligation and the program's fault.
+    pub(crate) fn complete(self, result: Result<(), RxError>) -> Result<(), RxError> {
         self.program.restore.bus = true;
-    }
-    pub(crate) fn complete(mut self, result: Result<(), RxError>) -> Result<(), RxError> {
         self.program.hardware_result(result)?;
-        if !matches!(
-            self.transaction_mut()?.action(),
-            PhyColdI2cAction::Complete(_)
-        ) {
-            return Err(RxError::WrongCompletion);
-        }
-        let binding = self.program.bus.take().ok_or(RxError::WrongCompletion)?;
         self.program.restore.bus = false;
-        let completion = binding
-            .into_completion()
-            .map_err(|_| RxError::WrongCompletion)?;
-        let Work::Field(model) = &mut self.program.work else {
-            return Err(RxError::WrongCompletion);
-        };
-        model
-            .advance(completion)
-            .map_err(|_| RxError::WrongCompletion)?;
-        if model.action() == oer_chips_family_drivers_regi2c::Action::Complete(()) {
-            if self.program.cursor.pc == Pc::SharedI2cRestore {
-                self.program.cleanup_dc(AfterDc::Wifi);
-            } else {
-                self.program.work = Work::Idle;
-                self.program.cursor.gain = 0;
-                self.program.cursor.pc = Pc::RadioI;
-            }
+        if self.program.cursor.pc == Pc::SharedI2cRestore {
+            self.program.cleanup_dc(AfterDc::Wifi);
+        } else {
+            self.program.work = Work::Idle;
+            self.program.cursor.gain = 0;
+            self.program.cursor.pc = Pc::RadioI;
         }
         Ok(())
     }

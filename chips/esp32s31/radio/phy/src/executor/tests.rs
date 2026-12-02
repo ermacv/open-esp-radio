@@ -31,14 +31,16 @@ impl PhyRegisterPort for StopAfterFirstMmio {
     fn rx_gain<'a>(
         &'a mut self,
         _program: &'a mut crate::rx::gain::RxProgram,
+        _record: &'a mut crate::record::PhyRecord,
     ) -> impl Future<Output = Result<(), Self::Error>> + 'a {
         ready(Err(0xff))
     }
 
-    fn complete(
-        &mut self,
+    fn complete<'a>(
+        &'a mut self,
         binding: PhyRegisterExternalBinding,
-    ) -> impl Future<Output = Result<PhyRegisterCompletion, Self::Error>> + '_ {
+        _record: &'a mut crate::record::PhyRecord,
+    ) -> impl Future<Output = Result<PhyRegisterCompletion, Self::Error>> + 'a {
         self.calls += 1;
         if self.calls != 1 {
             return ready(Err(self.calls));
@@ -67,7 +69,7 @@ fn executor_awaits_only_lowered_identity_bound_operations() {
         transition.step_local(&mut state),
         Ok(
             crate::calibration::registration::PhyRegisterLocalStep::External(
-                PhyRegisterAction::Mmio(_)
+                PhyRegisterAction::ForceTxRx(crate::analog::pbus::ForceTxRx::Hold)
             )
         )
     ));

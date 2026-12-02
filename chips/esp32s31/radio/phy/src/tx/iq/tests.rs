@@ -1,4 +1,5 @@
 use crate::analog::i2c::analog_i2c;
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 
 use super::*;
 
@@ -161,27 +162,16 @@ fn environment_completion(
 
 fn loopback_completion(action: PhyTxIqLoopbackAction) -> PhyTxIqLoopbackCompletion {
     match action {
-        PhyTxIqLoopbackAction::I2c(oer_chips_family_drivers_regi2c::Action::Read { address }) => {
-            PhyTxIqLoopbackCompletion::I2c(oer_chips_family_drivers_regi2c::Completion::Read {
-                address,
-                value: 0,
-            })
-        }
-        PhyTxIqLoopbackAction::I2c(oer_chips_family_drivers_regi2c::Action::Write {
-            address,
-            ..
-        }) => {
-            PhyTxIqLoopbackCompletion::I2c(oer_chips_family_drivers_regi2c::Completion::Written {
-                address,
-            })
-        }
+        PhyTxIqLoopbackAction::WriteField(_) => PhyTxIqLoopbackCompletion::FieldWritten,
         PhyTxIqLoopbackAction::ConfigureTxClock { state } => {
             PhyTxIqLoopbackCompletion::TxClockConfigured { state }
         }
         PhyTxIqLoopbackAction::ConfigureRxClock { state } => {
             PhyTxIqLoopbackCompletion::RxClockConfigured { state }
         }
-        terminal => panic!("unexpected loopback terminal: {terminal:?}"),
+        terminal @ PhyTxIqLoopbackAction::Complete { .. } => {
+            panic!("unexpected loopback terminal: {terminal:?}")
+        }
     }
 }
 
@@ -579,18 +569,19 @@ fn external_lowering_covers_every_txiq_operation_layer() {
     ));
     assert!(matches!(
         PhyTxIqCalibrationExternalBinding::lower(PhyTxIqCalibrationAction::ForcePbus(
-            PhyPbusForceTest::new(1, 2, 0)
+            ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0)
         )),
         Ok(PhyTxIqCalibrationExternalBinding::Pbus(_))
     ));
     assert!(matches!(
         PhyTxIqCalibrationExternalBinding::lower(PhyTxIqCalibrationAction::Loopback(
-            PhyTxIqLoopbackAction::I2c(oer_chips_family_drivers_regi2c::Action::Read {
-                address: analog_i2c::bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE.address(),
-            })
+            PhyTxIqLoopbackAction::WriteField(routed!(
+                analog_i2c::bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE,
+                1
+            ))
         )),
         Ok(PhyTxIqCalibrationExternalBinding::Loopback(
-            PhyTxIqLoopbackExternalBinding::I2c(_)
+            PhyTxIqLoopbackExternalBinding::Field(_)
         ))
     ));
     assert!(matches!(

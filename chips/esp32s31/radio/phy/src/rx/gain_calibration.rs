@@ -9,8 +9,9 @@
 mod quality;
 pub use quality::PhyRxGainDcQuality;
 
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use crate::{
-    analog::{pbus::PhyPbusForceTest, rfpll::RfpllFrequencyFailure},
+    analog::{pbus::ForceTest, rfpll::RfpllFrequencyFailure},
     rx::dc_offset::PhyRxDcMinimumFailure,
 };
 
@@ -42,7 +43,7 @@ pub struct PhyRxDcCalibrationOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxDcCalibrationFailure {
-    PbusForceTimedOut(PhyPbusForceTest),
+    PbusForceTimedOut(ForceTest),
     Minimum(PhyRxDcMinimumFailure),
 }
 
@@ -218,10 +219,10 @@ pub(super) const fn calibration_threshold(
     }
 }
 
-pub(super) const fn calibration_path(stage: PhyRxDcCalibrationStage) -> u8 {
+pub(super) const fn calibration_path(stage: PhyRxDcCalibrationStage) -> PbusPath {
     match stage {
-        PhyRxDcCalibrationStage::Radio => 2,
-        PhyRxDcCalibrationStage::Baseband => 1,
+        PhyRxDcCalibrationStage::Radio => PbusPath::Second,
+        PhyRxDcCalibrationStage::Baseband => PbusPath::First,
     }
 }
 
@@ -271,29 +272,32 @@ pub enum PhyRxGainDcFailure {
     Rfpll(RfpllFrequencyFailure),
     Pbus {
         bank: PhyRxGainDcBank,
-        transaction: PhyPbusForceTest,
+        transaction: ForceTest,
     },
     Calibration(PhyRxDcCalibrationFailure),
     Minimum(PhyRxDcMinimumFailure),
 }
 
-pub(crate) const fn rx_on(index: u8, pbus_rx_path_value: u8) -> PhyPbusForceTest {
+pub(crate) const fn rx_on(index: u8, pbus_rx_path_value: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(4, 1, 0),
-        1 => PhyPbusForceTest::new(4, 2, 1),
-        2 => PhyPbusForceTest::new(5, 1, 0),
-        3 => PhyPbusForceTest::new(0, 1, 0x40),
-        4 => PhyPbusForceTest::new(0, 2, pbus_rx_path_value as u16),
-        5 => PhyPbusForceTest::new(1, 1, 0x189),
-        _ => PhyPbusForceTest::new(1, 2, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
+        4 => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+            pbus_rx_path_value as u16,
+        ),
+        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     }
 }
 
-pub(crate) const fn rx_off(index: u8) -> PhyPbusForceTest {
+pub(crate) const fn rx_off(index: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(0, 1, 0),
-        1 => PhyPbusForceTest::new(1, 1, 0),
-        _ => PhyPbusForceTest::new(1, 2, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
+        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     }
 }
 
@@ -331,19 +335,20 @@ pub(crate) const fn set_rx_gain_transaction(
     encoded_gain: u32,
     pbus_rx_path_value: u8,
     transaction: u8,
-) -> PhyPbusForceTest {
+) -> ForceTest {
     match transaction {
-        0 => PhyPbusForceTest::new(
-            1,
-            2,
+        0 => ForceTest::new(
+            PbusPoint::new(Selector::Bb, PbusPath::Second),
             (((encoded_gain << 6) & 0x1c0) | ((encoded_gain >> 4) & 0x3f)) as u16,
         ),
-        1 => PhyPbusForceTest::new(
-            0,
-            1,
+        1 => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::First),
             (((encoded_gain >> 12) & 0x38) | ((encoded_gain >> 12) & 7) | 0x40) as u16,
         ),
-        _ => PhyPbusForceTest::new(0, 2, pbus_rx_path_value as u16),
+        _ => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+            pbus_rx_path_value as u16,
+        ),
     }
 }
 
@@ -361,13 +366,9 @@ const fn shared_mixer_dgain(index: u8) -> u8 {
     }
 }
 
-pub(crate) const fn shared_mixer_dgain_transaction(
-    index: u8,
-    pbus_rx_path_value: u8,
-) -> PhyPbusForceTest {
-    PhyPbusForceTest::new(
-        0,
-        2,
+pub(crate) const fn shared_mixer_dgain_transaction(index: u8, pbus_rx_path_value: u8) -> ForceTest {
+    ForceTest::new(
+        PbusPoint::new(Selector::Rfrx, PbusPath::Second),
         ((pbus_rx_path_value & 0xf8) | shared_mixer_dgain(index)) as u16,
     )
 }

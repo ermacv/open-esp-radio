@@ -1,7 +1,6 @@
 //! T2/T4 own their state in the shared P2 step driver; gain publication has its own poll.
 use super::{Failure, Io, Registers, Step};
 use crate::{
-    analog::pbus::PhyForceTxRxEdge,
     state::PhyState,
     tracking::{
         observation::{EngineTiming, GainTiming},
@@ -137,15 +136,6 @@ pub(super) fn advance<
         Work::Complete => return Ok(Step::Complete),
         Work::Control(binding) => {
             execute::<D, _>(io, clock, transition, binding)?;
-            let next = transition.action();
-            if matches!(
-                next,
-                Action::ForceTxRx(PhyForceTxRxEdge::DelayMicros { .. })
-            ) {
-                let binding = crate::tracking::power::ControlBinding::lower(next)
-                    .map_err(|_| Failure::Binding)?;
-                execute::<D, _>(io, clock, transition, binding)?;
-            }
         }
         Work::Lower(bank) => {
             gain.memory_base = io.gain_base(action)?.wrapping_add(bank);
@@ -218,14 +208,6 @@ fn execute<
     transition: &mut PhyTxPowerTrackingTransition,
     binding: crate::tracking::power::ControlBinding,
 ) -> Result<(), Failure> {
-    if let Some(micros) = binding.delay_micros() {
-        let Some(limit) = crate::executor::wait::short_limit::<D>(u64::from(micros)) else {
-            return Err(Failure::Target(
-                crate::target_executor::PhyTargetPortError::HardwareCapabilityUnavailable,
-            ));
-        };
-        D::settle(counter, limit);
-    }
-    let completion = io.power(binding)?;
+    let completion = io.power::<D, _>(counter, binding)?;
     transition.advance(completion).map_err(|_| Failure::Binding)
 }

@@ -26,10 +26,7 @@ use crate::analog::{
         PhyChannelFrequencyInitOutcome, PhyChannelFrequencyInitRequest,
         PhyChannelFrequencyInitTransition,
     },
-    pbus::{
-        PhyPbusClearAction, PhyPbusClearCompletion, PhyPbusClearOutcome, PhyPbusClearTransition,
-        PhyPbusForceTest,
-    },
+    pbus::PhyPbusClearOutcome,
 };
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
@@ -312,121 +309,35 @@ impl AdcRateTransition {
     }
 }
 
-/// One owned replacement for ROM `phy_i2c_writeReg_Mask`: the portable
-/// [`oer_chips_family_drivers_regi2c::FieldWriteTransition`] over this chip's analog
-/// identities. The current byte crosses the async read edge as a completion
-/// value, is transformed in Rust, and is then owned until the separately
-/// completed write.
+/// A field the PHY writes on its routed byte, and the value written.
+pub(crate) type FieldValue = oer_chips_family_registers_analog_i2c::FieldValue<
+    oer_chips_esp32s31_hal::peripherals::analog_bus::Request,
+>;
+
+/// `phy_i2c_writeReg_Mask`: the bus's field write, one transaction in the
+/// observation window, every other lane of the byte kept. Each value is a
+/// const item (`routed!`).
 ///
-/// Every production value fits its field; a wider value would leak into the
-/// neighboring bits of the vendor leaf and is a programming error here.
-pub const fn field_write(
-    field: Field,
-    value: u8,
-) -> oer_chips_family_drivers_regi2c::FieldWriteTransition<Address> {
-    match oer_chips_family_drivers_regi2c::FieldWriteTransition::new(field, value) {
-        Ok(write) => write,
-        Err(_) => panic!("a production value fits its analog field"),
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MaskedI2cWriteBindingError {
-    UnsupportedAction,
-    IncompleteTransaction,
-    UnexpectedOutcome,
-}
-
-/// Non-cloneable lowering for one explicit read or write emitted by
-/// [`oer_chips_family_drivers_regi2c::FieldWriteTransition<crate::analog::i2c::Address>`].
-#[derive(Debug, Eq, PartialEq)]
-pub struct MaskedI2cWriteBinding {
-    outer_action: oer_chips_family_drivers_regi2c::Action<crate::analog::i2c::Address, ()>,
-    transaction: crate::calibration::cold::PhyColdI2cTransaction,
-}
-
-impl MaskedI2cWriteBinding {
-    pub(crate) fn transaction_mut(
-        &mut self,
-    ) -> &mut crate::calibration::cold::PhyColdI2cTransaction {
-        &mut self.transaction
-    }
-
-    pub fn new(
-        action: oer_chips_family_drivers_regi2c::Action<crate::analog::i2c::Address, ()>,
-    ) -> Result<Self, MaskedI2cWriteBindingError> {
-        let request = match action {
-            oer_chips_family_drivers_regi2c::Action::Read { address } => {
-                crate::calibration::cold::PhyColdI2cRequest::read_byte(address)
-            }
-            oer_chips_family_drivers_regi2c::Action::Write { address, value } => {
-                crate::calibration::cold::PhyColdI2cRequest::write_byte(address, value)
-            }
-            oer_chips_family_drivers_regi2c::Action::Complete(()) => {
-                return Err(MaskedI2cWriteBindingError::UnsupportedAction);
-            }
-        };
-        Ok(Self {
-            outer_action: action,
-            transaction: crate::calibration::cold::PhyColdI2cTransaction::new(request),
-        })
-    }
-
-    pub const fn action(&self) -> crate::calibration::cold::PhyColdI2cAction {
-        self.transaction.action()
-    }
-
-    pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
-        &mut self,
-        platform: &mut P,
-    ) -> Result<(), crate::calibration::cold::PhyColdI2cError> {
-        self.transaction.start_target(platform)
-    }
-
-    pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
-        &mut self,
-        platform: &P,
-    ) -> Result<
-        crate::calibration::cold::PhyColdI2cObservation,
-        crate::calibration::cold::PhyColdI2cError,
-    > {
-        self.transaction.observe_target_edge(platform)
-    }
-
-    pub fn into_completion(
-        self,
-    ) -> Result<
-        oer_chips_family_drivers_regi2c::Completion<crate::analog::i2c::Address>,
-        MaskedI2cWriteBindingError,
-    > {
-        match (self.outer_action, self.transaction.action()) {
-            (
-                oer_chips_family_drivers_regi2c::Action::Read { address },
-                crate::calibration::cold::PhyColdI2cAction::Complete(
-                    crate::calibration::cold::PhyColdI2cOutcome::Read {
-                        address: completed_address,
-                        value,
-                    },
-                ),
-            ) if completed_address == address => {
-                Ok(oer_chips_family_drivers_regi2c::Completion::Read { address, value })
-            }
-            (
-                oer_chips_family_drivers_regi2c::Action::Write { address, .. },
-                crate::calibration::cold::PhyColdI2cAction::Complete(
-                    crate::calibration::cold::PhyColdI2cOutcome::Written {
-                        address: completed_address,
-                    },
-                ),
-            ) if completed_address == address => {
-                Ok(oer_chips_family_drivers_regi2c::Completion::Written { address })
-            }
-            (_, crate::calibration::cold::PhyColdI2cAction::Complete(_)) => {
-                Err(MaskedI2cWriteBindingError::UnexpectedOutcome)
-            }
-            _ => Err(MaskedI2cWriteBindingError::IncompleteTransaction),
-        }
-    }
+/// # Errors
+///
+/// The window ran out at one of the transaction's waits: the record keeps
+/// the byte it stopped at and `site`.
+pub(crate) fn write_field<K: oer_portable_settle::SettleCounter + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    value: FieldValue,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<(), crate::fault::PhyFault> {
+    oer_chips_esp32s31_hal::peripherals::analog_bus::write_field(
+        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
+        value,
+        crate::executor::wait::poll::observation_settle(counter),
+    )
+    .map_err(|fault| {
+        record.exhausted(site, crate::record::Transaction::AnalogBus(fault.address));
+        crate::fault::PhyFault::AnalogBus
+    })
 }
 
 /// Five explicit parameter bytes consumed by ROM `phy_filter_dcap_set`.
@@ -856,7 +767,8 @@ pub enum PhyRfInitPrefixOutcome {
     ChannelFrequencyInitializationFailed(PhyChannelFrequencyInitFailure),
     XtalDutyCalibrationFailed(crate::analog::crystal_duty::XtalDutyFailure),
     SdmTimedOut,
-    PbusForceTestTimedOut(PhyPbusForceTest),
+    /// A force test of the PBUS clear ran out; the record keeps which.
+    PbusForceTestTimedOut,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -867,7 +779,9 @@ pub enum PhyRfInitPrefixAction {
     },
     ConfigureBiasRegisters,
     OpenI2cXpd(OpenI2cXpdAction),
-    PbusClear(PhyPbusClearAction),
+    /// The PBUS clear, whole: its driver runs
+    /// [`crate::analog::pbus::pbus_clear`].
+    PbusClear,
     ConfigureI2cClockSelection,
     ConfigureI2cBbpll,
     AdcRate(AdcRateAction),
@@ -908,7 +822,7 @@ pub enum PhyRfInitPrefixCompletion {
     BbpllCalibrationConfigured,
     BiasRegistersConfigured,
     OpenI2cXpd(OpenI2cXpdCompletion),
-    PbusClear(PhyPbusClearCompletion),
+    PbusClear(PhyPbusClearOutcome),
     I2cClockSelectionConfigured,
     I2cBbpllConfigured,
     AdcRate(AdcRateCompletion),
@@ -949,7 +863,7 @@ enum PhyRfInitPrefixStep {
     BiasRegisters,
     OpenI2cXpd(OpenI2cXpdTransition),
     PostI2cDelay,
-    PbusClear(PhyPbusClearTransition),
+    PbusClear,
     I2cClockSelection,
     I2cBbpll,
     AdcRate(AdcRateTransition),
@@ -1056,17 +970,7 @@ impl PhyRfInitPrefixTransition {
                 action => PhyRfInitPrefixAction::OpenI2cXpd(action),
             },
             PhyRfInitPrefixStep::PostI2cDelay => PhyRfInitPrefixAction::DelayMicros(10),
-            PhyRfInitPrefixStep::PbusClear(transition) => match transition.action() {
-                PhyPbusClearAction::Complete(PhyPbusClearOutcome::Cleared) => {
-                    PhyRfInitPrefixAction::ConfigureI2cClockSelection
-                }
-                PhyPbusClearAction::Complete(PhyPbusClearOutcome::ForceTestTimedOut(
-                    transaction,
-                )) => PhyRfInitPrefixAction::Complete(
-                    PhyRfInitPrefixOutcome::PbusForceTestTimedOut(transaction),
-                ),
-                action => PhyRfInitPrefixAction::PbusClear(action),
-            },
+            PhyRfInitPrefixStep::PbusClear => PhyRfInitPrefixAction::PbusClear,
             PhyRfInitPrefixStep::I2cClockSelection => {
                 PhyRfInitPrefixAction::ConfigureI2cClockSelection
             }
@@ -1200,25 +1104,14 @@ impl PhyRfInitPrefixTransition {
                 }
             }
             (PhyRfInitPrefixStep::PostI2cDelay, PhyRfInitPrefixCompletion::DelayElapsed) => {
-                PhyRfInitPrefixStep::PbusClear(PhyPbusClearTransition::new())
+                PhyRfInitPrefixStep::PbusClear
             }
-            (
-                PhyRfInitPrefixStep::PbusClear(mut transition),
-                PhyRfInitPrefixCompletion::PbusClear(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRfInitPrefixTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    PhyPbusClearAction::Complete(PhyPbusClearOutcome::Cleared) => {
-                        PhyRfInitPrefixStep::I2cClockSelection
+            (PhyRfInitPrefixStep::PbusClear, PhyRfInitPrefixCompletion::PbusClear(outcome)) => {
+                match outcome {
+                    PhyPbusClearOutcome::Cleared => PhyRfInitPrefixStep::I2cClockSelection,
+                    PhyPbusClearOutcome::ForceTestTimedOut => {
+                        PhyRfInitPrefixStep::Complete(PhyRfInitPrefixOutcome::PbusForceTestTimedOut)
                     }
-                    PhyPbusClearAction::Complete(PhyPbusClearOutcome::ForceTestTimedOut(
-                        transaction,
-                    )) => PhyRfInitPrefixStep::Complete(
-                        PhyRfInitPrefixOutcome::PbusForceTestTimedOut(transaction),
-                    ),
-                    _ => PhyRfInitPrefixStep::PbusClear(transition),
                 }
             }
             (

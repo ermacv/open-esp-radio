@@ -5,6 +5,7 @@
 //! leaves are the complete rev0 ROM conversions used by
 //! `phy_bt_tx_gain_init`.
 
+use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 /// Convert the three Bluetooth gain indices to their baseband encodings.
 ///
 /// Basis: complete rev0 ROM `phy_bt_index_to_bb` at `0x2f82_6b1a`, size
@@ -192,22 +193,23 @@ impl PhyBluetoothTxGainPublication {
 /// One edge of the Bluetooth gain child.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxGainChildAction {
-    ForceTxRx(crate::analog::pbus::PhyForceTxRxAction),
+    /// The force or the release of the child's pair, whole.
+    ForceTxRx(crate::analog::pbus::ForceTxRx),
     Publish(PhyBluetoothTxGainPublication),
     Complete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxGainChildCompletion {
-    ForceTxRx(crate::analog::pbus::PhyForceTxRxCompletion),
+    TxRxForced(crate::analog::pbus::ForceTxRx),
     Published(PhyBluetoothTxGainPublication),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyBluetoothTxGainChildStep {
-    Enter(crate::analog::pbus::PhyForceTxRxRunning),
+    Enter(crate::analog::pbus::ForceTxRx),
     Publish,
-    Leave(crate::analog::pbus::PhyForceTxRxRunning),
+    Leave(crate::analog::pbus::ForceTxRx),
     Complete,
 }
 
@@ -230,7 +232,7 @@ impl PhyBluetoothTxGainChild {
             publication,
             depth,
             step: match depth.enter() {
-                Some(child) => PhyBluetoothTxGainChildStep::Enter(child),
+                Some(force) => PhyBluetoothTxGainChildStep::Enter(force),
                 None => PhyBluetoothTxGainChildStep::Publish,
             },
         }
@@ -242,9 +244,9 @@ impl PhyBluetoothTxGainChild {
 
     pub const fn action(&self) -> PhyBluetoothTxGainChildAction {
         match self.step {
-            PhyBluetoothTxGainChildStep::Enter(child)
-            | PhyBluetoothTxGainChildStep::Leave(child) => {
-                PhyBluetoothTxGainChildAction::ForceTxRx(child.edge().action())
+            PhyBluetoothTxGainChildStep::Enter(force)
+            | PhyBluetoothTxGainChildStep::Leave(force) => {
+                PhyBluetoothTxGainChildAction::ForceTxRx(force)
             }
             PhyBluetoothTxGainChildStep::Publish => {
                 PhyBluetoothTxGainChildAction::Publish(self.publication)
@@ -259,31 +261,23 @@ impl PhyBluetoothTxGainChild {
     ) -> Result<(), PhyBluetoothTxGainInitTransitionError> {
         use PhyBluetoothTxGainChildStep as Step;
         self.step = match (self.step, completion) {
-            (Step::Enter(child), PhyBluetoothTxGainChildCompletion::ForceTxRx(completion)) => {
-                match child
-                    .advance(completion)
-                    .map_err(|_| PhyBluetoothTxGainInitTransitionError::WrongCompletion)?
-                {
-                    Some(child) => Step::Enter(child),
-                    None => Step::Publish,
-                }
+            (Step::Enter(force), PhyBluetoothTxGainChildCompletion::TxRxForced(forced))
+                if force == forced =>
+            {
+                Step::Publish
             }
             (Step::Publish, PhyBluetoothTxGainChildCompletion::Published(published))
                 if published == self.publication =>
             {
                 match self.depth.leave() {
-                    Some(child) => Step::Leave(child),
+                    Some(force) => Step::Leave(force),
                     None => Step::Complete,
                 }
             }
-            (Step::Leave(child), PhyBluetoothTxGainChildCompletion::ForceTxRx(completion)) => {
-                match child
-                    .advance(completion)
-                    .map_err(|_| PhyBluetoothTxGainInitTransitionError::WrongCompletion)?
-                {
-                    Some(child) => Step::Leave(child),
-                    None => Step::Complete,
-                }
+            (Step::Leave(force), PhyBluetoothTxGainChildCompletion::TxRxForced(forced))
+                if force == forced =>
+            {
+                Step::Complete
             }
             (Step::Complete, _) => {
                 return Err(PhyBluetoothTxGainInitTransitionError::AlreadyComplete);
@@ -329,16 +323,22 @@ pub struct PhyBluetoothTxPowerOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxPowerFailure {
-    PbusTimedOut(crate::analog::pbus::PhyPbusForceTest),
+    PbusTimedOut(crate::analog::pbus::ForceTest),
     Calibration(crate::tx::power::PhyTxPowerFailure),
 }
+
+/// The forced path the TX power calibration reads and restores.
+const FORCED_PATH: crate::analog::pbus::PbusPoint = crate::analog::pbus::PbusPoint::new(
+    crate::analog::pbus::Selector::Bb,
+    crate::analog::pbus::PbusPath::First,
+);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxPowerAction {
     I2cControl(oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation),
     Prepare(crate::tx::calibration::PhyTxCalibrationEnvironmentAction),
-    ForcePbus(crate::analog::pbus::PhyPbusForceTest),
-    ReadPbus { selector: u8, path: u8 },
+    ForcePbus(crate::analog::pbus::ForceTest),
+    ReadPbus(crate::analog::pbus::PbusPoint),
     Calibration(crate::tx::power::PhyTxPowerAction),
     Cleanup(crate::tx::calibration::PhyTxCalibrationEnvironmentAction),
     Complete(PhyBluetoothTxPowerOutcome),
@@ -349,9 +349,12 @@ pub enum PhyBluetoothTxPowerAction {
 pub enum PhyBluetoothTxPowerCompletion {
     I2cControl(oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlCompletion),
     Prepare(crate::tx::calibration::PhyTxCalibrationEnvironmentCompletion),
-    PbusCompleted(crate::analog::pbus::PhyPbusForceTest),
-    PbusTimedOut(crate::analog::pbus::PhyPbusForceTest),
-    PbusRead { selector: u8, path: u8, value: u16 },
+    PbusCompleted(crate::analog::pbus::ForceTest),
+    PbusTimedOut(crate::analog::pbus::ForceTest),
+    PbusRead {
+        point: crate::analog::pbus::PbusPoint,
+        value: u16,
+    },
     Calibration(crate::tx::power::PhyTxPowerCompletion),
     Cleanup(crate::tx::calibration::PhyTxCalibrationEnvironmentCompletion),
 }
@@ -391,15 +394,12 @@ enum PhyBluetoothTxPowerStep {
     Failed(PhyBluetoothTxPowerFailure),
 }
 
-const fn bluetooth_dco_transaction(
-    dco: [u16; 4],
-    index: u8,
-) -> crate::analog::pbus::PhyPbusForceTest {
+const fn bluetooth_dco_transaction(dco: [u16; 4], index: u8) -> crate::analog::pbus::ForceTest {
     match index {
-        0 => crate::analog::pbus::PhyPbusForceTest::new(2, 1, dco[0]),
-        1 => crate::analog::pbus::PhyPbusForceTest::new(3, 1, dco[1]),
-        2 => crate::analog::pbus::PhyPbusForceTest::new(2, 2, dco[2]),
-        _ => crate::analog::pbus::PhyPbusForceTest::new(3, 2, dco[3]),
+        0 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), dco[0]),
+        1 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), dco[1]),
+        2 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), dco[2]),
+        _ => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), dco[3]),
     }
 }
 
@@ -452,30 +452,23 @@ impl PhyBluetoothTxPowerTransition {
                 PhyBluetoothTxPowerAction::Prepare(transition.action())
             }
             PhyBluetoothTxPowerStep::ForcePowerPath => {
-                PhyBluetoothTxPowerAction::ForcePbus(crate::analog::pbus::PhyPbusForceTest::new(
-                    5,
-                    1,
+                PhyBluetoothTxPowerAction::ForcePbus(ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First),
                     self.parameters.pbus_power_path_value as u16 + 0x1c0,
                 ))
             }
             PhyBluetoothTxPowerStep::ForceRxPath => PhyBluetoothTxPowerAction::ForcePbus(
-                crate::analog::pbus::PhyPbusForceTest::new(1, 2, 0),
+                ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
             ),
-            PhyBluetoothTxPowerStep::ReadForcedPath => PhyBluetoothTxPowerAction::ReadPbus {
-                selector: 1,
-                path: 1,
-            },
+            PhyBluetoothTxPowerStep::ReadForcedPath => {
+                PhyBluetoothTxPowerAction::ReadPbus(FORCED_PATH)
+            }
             PhyBluetoothTxPowerStep::RestoreForcedPath { value } => {
-                PhyBluetoothTxPowerAction::ForcePbus(crate::analog::pbus::PhyPbusForceTest::new(
-                    1,
-                    1,
+                PhyBluetoothTxPowerAction::ForcePbus(ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First),
                     value | 2,
                 ))
             }
             PhyBluetoothTxPowerStep::ForceTxPath => {
-                PhyBluetoothTxPowerAction::ForcePbus(crate::analog::pbus::PhyPbusForceTest::new(
-                    4,
-                    2,
+                PhyBluetoothTxPowerAction::ForcePbus(ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second),
                     (self.parameters.pbus_tx_path_value as u16) << 3,
                 ))
             }
@@ -543,36 +536,31 @@ impl PhyBluetoothTxPowerTransition {
             }
             (PhyBluetoothTxPowerStep::ForcePowerPath, completion) => self.force_next(
                 completion,
-                crate::analog::pbus::PhyPbusForceTest::new(
-                    5,
-                    1,
+                ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First),
                     u16::from(self.parameters.pbus_power_path_value) + 0x1c0,
                 ),
                 PhyBluetoothTxPowerStep::ForceRxPath,
             )?,
             (PhyBluetoothTxPowerStep::ForceRxPath, completion) => self.force_next(
                 completion,
-                crate::analog::pbus::PhyPbusForceTest::new(1, 2, 0),
+                ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
                 PhyBluetoothTxPowerStep::ReadForcedPath,
             )?,
             (
                 PhyBluetoothTxPowerStep::ReadForcedPath,
                 PhyBluetoothTxPowerCompletion::PbusRead {
-                    selector: 1,
-                    path: 1,
+                    point: FORCED_PATH,
                     value,
                 },
             ) => PhyBluetoothTxPowerStep::RestoreForcedPath { value },
             (PhyBluetoothTxPowerStep::RestoreForcedPath { value }, completion) => self.force_next(
                 completion,
-                crate::analog::pbus::PhyPbusForceTest::new(1, 1, value | 2),
+                ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), value | 2),
                 PhyBluetoothTxPowerStep::ForceTxPath,
             )?,
             (PhyBluetoothTxPowerStep::ForceTxPath, completion) => self.force_next(
                 completion,
-                crate::analog::pbus::PhyPbusForceTest::new(
-                    4,
-                    2,
+                ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second),
                     u16::from(self.parameters.pbus_tx_path_value) << 3,
                 ),
                 PhyBluetoothTxPowerStep::ProgramDco(0),
@@ -668,7 +656,7 @@ impl PhyBluetoothTxPowerTransition {
     fn force_next(
         &mut self,
         completion: PhyBluetoothTxPowerCompletion,
-        expected: crate::analog::pbus::PhyPbusForceTest,
+        expected: crate::analog::pbus::ForceTest,
         next: PhyBluetoothTxPowerStep,
     ) -> Result<PhyBluetoothTxPowerStep, PhyBluetoothTxPowerTransitionError> {
         match completion {
@@ -777,8 +765,9 @@ pub enum PhyBluetoothTxGainInitAction {
     TxDc(crate::tx::dc_offset::PhyTxDcAction),
     TxPower(PhyBluetoothTxPowerAction),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetAction),
-    /// One edge of the gain child's `phy_force_txrx_off_new` pair.
-    ForceTxRx(crate::analog::pbus::PhyForceTxRxAction),
+    /// The force or the release of the gain child's
+    /// `phy_force_txrx_off_new` pair, whole.
+    ForceTxRx(crate::analog::pbus::ForceTxRx),
     Publish(PhyBluetoothTxGainPublication),
 }
 
@@ -789,7 +778,7 @@ pub enum PhyBluetoothTxGainInitCompletion {
     TxDc(crate::tx::dc_offset::PhyTxDcCompletion),
     TxPower(PhyBluetoothTxPowerCompletion),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetCompletion),
-    ForceTxRx(crate::analog::pbus::PhyForceTxRxCompletion),
+    TxRxForced(crate::analog::pbus::ForceTxRx),
     Published(PhyBluetoothTxGainPublication),
 }
 
@@ -1078,9 +1067,9 @@ impl PhyBluetoothTxGainInitTransition {
             }
             (
                 PhyBluetoothTxGainInitStep::Gain(mut child),
-                PhyBluetoothTxGainInitCompletion::ForceTxRx(completion),
+                PhyBluetoothTxGainInitCompletion::TxRxForced(force),
             ) => {
-                child.advance(PhyBluetoothTxGainChildCompletion::ForceTxRx(completion))?;
+                child.advance(PhyBluetoothTxGainChildCompletion::TxRxForced(force))?;
                 PhyBluetoothTxGainInitStep::Gain(child)
             }
             (
@@ -1189,78 +1178,52 @@ impl PhyBluetoothI2cBinding {
     }
 }
 
-/// Bounded PBus force-test used by the Bluetooth power parent.
+/// The force test of the Bluetooth power parent: its command, and the
+/// parent's two inputs, done or its window run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyBluetoothPbusBinding {
-    inner: crate::analog::pbus::PhyPbusHardwareBinding,
+    transaction: crate::analog::pbus::ForceTest,
 }
 
 impl PhyBluetoothPbusBinding {
-    pub const fn new(transaction: crate::analog::pbus::PhyPbusForceTest) -> Self {
-        Self {
-            inner: crate::analog::pbus::PhyPbusHardwareBinding::new(transaction),
-        }
+    pub const fn new(transaction: crate::analog::pbus::ForceTest) -> Self {
+        Self { transaction }
+    }
+}
+
+impl crate::analog::pbus::ParentForceTest for PhyBluetoothPbusBinding {
+    type Completion = PhyBluetoothTxPowerCompletion;
+
+    fn command(&self) -> crate::analog::pbus::ForceTest {
+        self.transaction
     }
 
-    pub fn start_target(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.inner.start_target(registers)
+    fn completed(self) -> PhyBluetoothTxPowerCompletion {
+        PhyBluetoothTxPowerCompletion::PbusCompleted(self.transaction)
     }
 
-    pub fn observe_target_edge(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.inner.observe_target_edge(registers)
-    }
-
-    pub fn into_completion(
-        self,
-    ) -> Result<PhyBluetoothTxPowerCompletion, PhyBluetoothExternalBindingError> {
-        self.inner
-            .into_transaction()
-            .map(PhyBluetoothTxPowerCompletion::PbusCompleted)
-            .map_err(|_| PhyBluetoothExternalBindingError::IncompleteTransaction)
-    }
-
-    pub fn into_timeout_completion(self) -> PhyBluetoothTxPowerCompletion {
-        PhyBluetoothTxPowerCompletion::PbusTimedOut(self.inner.into_timeout_transaction())
+    fn timed_out(self) -> PhyBluetoothTxPowerCompletion {
+        PhyBluetoothTxPowerCompletion::PbusTimedOut(self.transaction)
     }
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyBluetoothPbusReadBinding {
-    selector: u8,
-    path: u8,
+    point: crate::analog::pbus::PbusPoint,
 }
 
 impl PhyBluetoothPbusReadBinding {
-    pub const fn new(selector: u8, path: u8) -> Self {
-        Self { selector, path }
+    pub const fn new(point: crate::analog::pbus::PbusPoint) -> Self {
+        Self { point }
     }
 
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     ) -> PhyBluetoothTxPowerCompletion {
-        let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
-            registers,
-            self.selector,
-            self.path,
-        );
-        debug_assert!(
-            value.is_some(),
-            "Bluetooth parent emitted an unknown PBus selector"
-        );
         PhyBluetoothTxPowerCompletion::PbusRead {
-            selector: self.selector,
-            path: self.path,
-            value: value.unwrap_or(0),
+            point: self.point,
+            value: oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, self.point),
         }
     }
 }
@@ -1296,9 +1259,9 @@ impl PhyBluetoothTxPowerExternalBinding {
             PhyBluetoothTxPowerAction::ForcePbus(transaction) => {
                 Ok(Self::Pbus(PhyBluetoothPbusBinding::new(transaction)))
             }
-            PhyBluetoothTxPowerAction::ReadPbus { selector, path } => Ok(Self::ReadPbus(
-                PhyBluetoothPbusReadBinding::new(selector, path),
-            )),
+            PhyBluetoothTxPowerAction::ReadPbus(point) => {
+                Ok(Self::ReadPbus(PhyBluetoothPbusReadBinding::new(point)))
+            }
             PhyBluetoothTxPowerAction::Calibration(action) => {
                 crate::tx::power::PhyTxPowerExternalBinding::lower(action)
                     .map(Self::Calibration)
@@ -1337,7 +1300,9 @@ pub enum PhyBluetoothTxGainInitExternalBinding {
     TxDc(crate::tx::dc_offset::PhyTxDcExternalBinding),
     TxPower(PhyBluetoothTxPowerExternalBinding),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetExternalBinding),
-    ForceTxRx(crate::analog::pbus::PhyForceTxRxExternalBinding),
+    /// The force or the release of TX/RX, whole: its driver runs
+    /// [`crate::analog::pbus::force_txrx`].
+    ForceTxRx(crate::analog::pbus::ForceTxRx),
     Publish(PhyBluetoothTxGainPublicationBinding),
 }
 
@@ -1369,11 +1334,7 @@ impl PhyBluetoothTxGainInitExternalBinding {
                     .map(Self::TxDcPwdet)
                     .map_err(|_| PhyBluetoothExternalBindingError::UnsupportedAction)
             }
-            PhyBluetoothTxGainInitAction::ForceTxRx(action) => {
-                crate::analog::pbus::PhyForceTxRxExternalBinding::lower(action)
-                    .map(Self::ForceTxRx)
-                    .map_err(|_| PhyBluetoothExternalBindingError::UnsupportedAction)
-            }
+            PhyBluetoothTxGainInitAction::ForceTxRx(force) => Ok(Self::ForceTxRx(force)),
             PhyBluetoothTxGainInitAction::Publish(publication) => Ok(Self::Publish(
                 PhyBluetoothTxGainPublicationBinding::new(publication),
             )),

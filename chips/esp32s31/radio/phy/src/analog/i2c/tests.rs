@@ -28,7 +28,7 @@ use crate::analog::crystal_duty::{
     XtalDutyPrepareAction, XtalDutyPrepareCompletion, XtalDutyRestoreAction,
     XtalDutyRestoreCompletion, XtalDutySearchAction, XtalDutySearchCompletion,
 };
-use crate::analog::pbus::{PhyPbusClearAction, PhyPbusClearCompletion, PhyPbusForceTest};
+use crate::analog::pbus::PhyPbusClearOutcome;
 use crate::analog::rfpll::{RfpllFrequencyAction, RfpllFrequencyCompletion};
 use crate::rx::dc_offset::{PhyRxDcoAction, PhyRxDcoCompletion};
 use crate::rx::signal_power::{
@@ -126,11 +126,7 @@ fn complete_rx_dco(action: PhyRxDcoAction) -> PhyRxDcoCompletion {
         PhyRxDcoAction::PrepareRxDcoControlRestore => {
             PhyRxDcoCompletion::RxDcoControlRestorePrepared
         }
-        PhyRxDcoAction::ReadPbus { selector, path } => PhyRxDcoCompletion::PbusRead {
-            selector,
-            path,
-            value: 0,
-        },
+        PhyRxDcoAction::ReadPbus(point) => PhyRxDcoCompletion::PbusRead { point, value: 0 },
         PhyRxDcoAction::ForcePbus(transaction) => {
             PhyRxDcoCompletion::PbusForceCompleted(transaction)
         }
@@ -630,41 +626,6 @@ fn rc_calibration_plan_has_only_explicit_async_edges() {
 }
 
 #[test]
-fn masked_i2c_write_owns_read_transform_and_write_edges() {
-    let field = analog_i2c::txrf::wifi_tx_temperature_tracking_0::WIFI_TX_TEMPERATURE_TRACKING_0;
-    let address = field.address();
-    let mut transition = crate::analog::i2c::field_write(field, 3);
-    assert_eq!(
-        transition.action(),
-        oer_chips_family_drivers_regi2c::Action::Read { address }
-    );
-    assert_eq!(
-        transition.advance(oer_chips_family_drivers_regi2c::Completion::Written { address }),
-        Err(oer_chips_family_drivers_regi2c::TransitionError::WrongCompletion)
-    );
-    transition
-        .advance(oer_chips_family_drivers_regi2c::Completion::Read {
-            address,
-            value: 0x0f,
-        })
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        oer_chips_family_drivers_regi2c::Action::Write {
-            address,
-            value: 0x03,
-        }
-    );
-    transition
-        .advance(oer_chips_family_drivers_regi2c::Completion::Written { address })
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        oer_chips_family_drivers_regi2c::Action::Complete(())
-    );
-}
-
-#[test]
 fn filter_dcap_exposes_one_semantic_operation() {
     let parameter = FilterDcapParameters::new(0x12, 0x34, 0x3a, 0x56, 0x87);
     let mut transition = FilterDcapTransition::new(parameter);
@@ -916,40 +877,10 @@ fn rf_init_prefix_composes_mmio_i2c_and_timer_edges_in_vendor_order() {
     transition
         .advance(PhyRfInitPrefixCompletion::DelayElapsed)
         .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::ConfigureDebugMode)
-    );
+    assert_eq!(transition.action(), PhyRfInitPrefixAction::PbusClear);
     transition
         .advance(PhyRfInitPrefixCompletion::PbusClear(
-            PhyPbusClearCompletion::DebugModeConfigured,
-        ))
-        .unwrap();
-    for transaction in [
-        PhyPbusForceTest::new(4, 1, 0),
-        PhyPbusForceTest::new(4, 2, 0),
-        PhyPbusForceTest::new(5, 1, 0),
-        PhyPbusForceTest::new(5, 2, 0),
-        PhyPbusForceTest::new(0, 1, 0),
-        PhyPbusForceTest::new(0, 2, 0),
-        PhyPbusForceTest::new(1, 1, 0),
-        PhyPbusForceTest::new(1, 2, 0),
-        PhyPbusForceTest::new(2, 1, 0x100),
-        PhyPbusForceTest::new(3, 1, 0x100),
-        PhyPbusForceTest::new(2, 2, 0x100),
-        PhyPbusForceTest::new(3, 2, 0x100),
-    ] {
-        transition
-            .advance(PhyRfInitPrefixCompletion::PbusClear(
-                PhyPbusClearCompletion::ForceTestCompleted(transaction),
-            ))
-            .unwrap();
-    }
-    transition
-        .advance(PhyRfInitPrefixCompletion::PbusClear(
-            PhyPbusClearCompletion::WorkModeConfigured {
-                settle_required: false,
-            },
+            PhyPbusClearOutcome::Cleared,
         ))
         .unwrap();
     assert_eq!(

@@ -11,31 +11,15 @@ pub use oer_chips_esp32s31_pac::fe::pbus_command::Selector;
 
 pub mod ops;
 
-/// The path a command takes in its group: the two the vendor's debug
-/// printer exercises. Their meaning is not established; the values are
-/// cited configuration.
+/// The path a command takes in its group: the register model's names, the
+/// two the vendor's debug printer exercises. Their meaning is not
+/// established; the values are cited configuration.
 ///
 /// SOURCE: VENDOR_PHY_PBUS_GROUPS (libphy `phy_pbus_print`: paths 1 and 2
 /// for RFRX, BB, DCO and selector-4 RFTX, path 1 for selector-5 RFTX);
 /// ROM_REV0_PHY_PBUS (`phy_pbus_clear_reg` at 0x2f824572 also forces
 /// selector 5 on path 2).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PbusPath {
-    /// Path 1.
-    First,
-    /// Path 2.
-    Second,
-}
-
-impl PbusPath {
-    /// The path's field value.
-    pub(crate) const fn bits(self) -> u32 {
-        match self {
-            Self::First => 1,
-            Self::Second => 2,
-        }
-    }
-}
+pub use oer_chips_esp32s31_pac::fe::pbus_command::Path as PbusPath;
 
 /// A point of the PBUS debug bus: a group's selector and a path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,9 +65,9 @@ pub struct Fault<E> {
 /// `phy_pbus_force_test`: one command, a whole transaction in one window of
 /// `wait`. The command is published without a busy sample before it, as
 /// ROM publishes it, so the start has no attempt of its own: the command's
-/// first observation is the window's first attempt, as in the PHY's direct
-/// form (`force_pbus_direct`, a settle begun after the publication), and
-/// the transaction bit is cleared after the idle sample.
+/// first observation is the window's first attempt, a settle begun after
+/// the publication, and the transaction bit is cleared after the idle
+/// sample.
 ///
 /// SOURCE: complete rev0 ROM `phy_pbus_force_test` at `0x2f824228`, size
 /// `0x42`: publication, the busy poll on `STATUS_CLOCK_FORCE.BUSY`, the
@@ -127,41 +111,14 @@ pub fn configure_force_txrx(
     ops::set_force_txrx_mode(&mut phy_blocks_mut(registers).phy_pbus, phase);
 }
 
-/// Publish one PBus force-test command before the first busy sample.
-///
-/// Basis: complete rev0 ROM `phy_pbus_force_test` at `0x2f824228`, size
-/// `0x42`. The combined argument mask and final transaction bit are exact.
-/// In particular, ROM accepts signed RX-DCO halfword images and retains their
-/// low eleven bits while composing the command; it does not reject values
-/// above the separately visible nine-bit PBus result window. Like ROM, this
-/// edge publishes first; completion sampling and its finite Rust deadline are
-/// owned by the family PHY completion driver.
-pub fn start_force_test(
-    registers: &mut impl SharedPhyAccess,
-    selector: u8,
-    path: u8,
-    test_value: u16,
-) {
-    ops::publish_force_test(
-        &mut phy_blocks_mut(registers).phy_pbus,
-        selector,
-        path,
-        test_value,
-    );
-}
-
-/// Read the nine-bit packed result selected by the ROM address/shift tables.
+/// The nine-bit result of `point`: one MMIO read.
 ///
 /// Basis: complete rev0 ROM `phy_pbus_rd` plus its jump tables at
 /// `0x2f84d910` and `0x2f84d924`. Result-window locations are exact; except
-/// for selector 1's low RX-DCO consumer, their analog meanings remain
-/// intentionally unknown.
-pub fn read_result(registers: &mut impl SharedPhyAccess, selector: u8, path: u8) -> Option<u16> {
-    Some(ops::read_result(
-        &phy_blocks_mut(registers).phy_pbus,
-        selector,
-        path,
-    ))
+/// for the BB group's second path, the low RX-DCO consumer, their analog
+/// meanings remain intentionally unknown.
+pub fn read_result(registers: &impl SharedPhyAccess, point: PbusPoint) -> u16 {
+    ops::read_result(&phy_blocks(registers).phy_pbus, point)
 }
 
 /// Enable or disable both recovered RX clock bits as one indivisible pair.
@@ -212,12 +169,6 @@ impl<T: SharedPhyAccess + ?Sized> oer_chips_family_radio_phy::pbus::PbusAccess f
                 DebugModeEnable::Disabled
             },
         );
-    }
-    fn is_busy(&self) -> bool {
-        ops::is_busy(&crate::phy_blocks(self.0).phy_pbus)
-    }
-    fn clear_transaction(&mut self) {
-        ops::clear_transaction(&mut phy_blocks_mut(self.0).phy_pbus);
     }
 }
 impl<T: SharedPhyContext + ?Sized> oer_chips_family_radio_phy::pbus::PbusContext for Port<'_, T> {

@@ -522,6 +522,11 @@ impl<'state> PhyParamTrackingCalibrationTransition<'state> {
         self.child.advance(completion)
     }
 
+    /// The PHY's record, lent to a child's procedure beside the registers.
+    pub(crate) const fn record_mut(&mut self) -> &mut crate::record::PhyRecord {
+        self.state.record_mut()
+    }
+
     #[inline(always)]
     pub fn begin_force_txrx(
         &self,
@@ -704,7 +709,7 @@ impl<'state> PhyParamTrackingTxPowerTransition<'state> {
 
 /// Wi-Fi PHY-I2C child selected by the outer periodic transition.
 ///
-/// The child owns both read/modify/write transactions. It cannot mint the
+/// The child names both field writes. It cannot mint the
 /// parent's `WifiI2cTracked` acknowledgement until both writes finish and the
 /// new semantic temperature band is committed to the same live PHY state.
 pub struct PhyParamTrackingWifiI2cTransition<'state> {
@@ -748,13 +753,8 @@ impl<'state> PhyParamTrackingWifiI2cTransition<'state> {
         self.child.advance(completion)
     }
 
-    pub fn lower_external(
-        &self,
-    ) -> Result<
-        crate::analog::i2c::MaskedI2cWriteBinding,
-        crate::analog::i2c::MaskedI2cWriteBindingError,
-    > {
-        self.child.lower_external()
+    pub(crate) const fn record_mut(&mut self) -> &mut crate::record::PhyRecord {
+        self.state.record_mut()
     }
 
     pub fn commit(self) -> Result<PhyParamTrackingCompletion, Self> {

@@ -14,15 +14,10 @@ use crate::{
     HARDWARE_EDGE_LIMIT,
     analog::{
         dcode::{PhyDcodeCompletion, PhyDcodeI2cBinding},
-        i2c::MaskedI2cWriteBinding,
-        pbus::PhyPbusHardwareObservation,
         temperature::{PhyTemperatureCompletion, PhyTemperatureI2cBinding},
     },
     calibration::{
-        bluetooth::{
-            PhyBluetoothI2cAction, PhyBluetoothI2cBinding, PhyBluetoothPbusBinding,
-            PhyBluetoothTxPowerCompletion,
-        },
+        bluetooth::{PhyBluetoothI2cAction, PhyBluetoothI2cBinding, PhyBluetoothTxPowerCompletion},
         cold::{
             PhyColdI2cAction, PhyColdI2cConfigurationBinding, PhyColdI2cError,
             PhyColdI2cObservation,
@@ -30,59 +25,17 @@ use crate::{
         registration::{PhyRegisterCompletion, PhyRegisterFinalI2cBinding},
     },
     channel::{PhyChipChannelCompletion, PhyChipChannelI2cBinding},
-    rx::{
-        dc_offset::{PhyRxDcoCompletion, PhyRxDcoPbusBinding},
-        iq::{
-            PhyRxIqAdjustedTxCompletion, PhyRxIqAdjustedTxI2cBinding, PhyRxIqGainCompletion,
-            PhyRxIqGainI2cBinding, PhyRxIqGainPbusBinding, PhyRxIqInitCompletion,
-            PhyRxIqInitI2cBinding, PhyRxIqInitPbusBinding,
-        },
-        saturation::{PhyRxSaturationCompletion, PhyRxSaturationPbusBinding},
+    rx::iq::{
+        PhyRxIqAdjustedTxCompletion, PhyRxIqAdjustedTxI2cBinding, PhyRxIqGainCompletion,
+        PhyRxIqGainI2cBinding, PhyRxIqInitCompletion, PhyRxIqInitI2cBinding,
     },
     tx::{
-        calibration::{
-            PhyTxCalibrationEnvironmentCompletion, PhyTxCalibrationEnvironmentPbusBinding,
-        },
-        dc_offset::{PhyTxDcCompletion, PhyTxDcPbusBinding},
-        dc_power_detector::{
-            PhyTxDcPwdetCompletion, PhyTxDcPwdetPbusBinding, PhyTxDcPwdetSearchCompletion,
-            PhyTxDcPwdetSearchPbusBinding,
-        },
-        iq::{
-            PhyTxIqCalibrationCompletion, PhyTxIqInitCompletion, PhyTxIqInitI2cBinding,
-            PhyTxIqPbusBinding,
-        },
+        iq::{PhyTxIqInitCompletion, PhyTxIqInitI2cBinding},
         power::{PhyTxPowerCompletion, PhyTxPowerI2cBinding},
     },
 };
 
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
-
-/// Execute one complete rev0 PBus force command with the vendor's direct
-/// status polling shape. A named 20 µs settle on the caller's clock
-/// bounds completion; no executor edge exists inside this transaction.
-#[inline]
-pub(crate) fn force_pbus_direct<
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
->(
-    clock: &C,
-    registers: &mut impl SharedPhyAccess,
-    transaction: crate::analog::pbus::PhyPbusForceTest,
-) -> bool {
-    oer_chips_esp32s31_hal::radio::phy::pbus::start_force_test(
-        registers,
-        transaction.selector(),
-        transaction.path(),
-        transaction.value(),
-    );
-    crate::executor::wait::poll::bounded::<core::convert::Infallible, _>(clock, || {
-        Ok(oer_chips_family_radio_phy::pbus::try_finish_force_test(
-            &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-        )
-        .is_ok())
-    })
-    .unwrap_or_else(|never| match never {})
-}
 
 /// Complete one byte read through the PHY analog-I2C host without creating a
 /// transition or an async completion for each busy observation.
@@ -340,59 +293,6 @@ macro_rules! define_i2c_executor {
 // between command publication and status reads. Publication and terminal
 // recognition share one named settle.
 
-// These bindings model a PBus timeout as an ordinary completion consumed by
-// their parent transition. Keep the finite wait and the timeout conversion in
-// the driver: an application must not be able to silently select a different
-// polling bound or turn the recovered fallback path into an executor error.
-macro_rules! define_timeout_pbus_executor {
-    ($function:ident, $binding:ty, $completion:ty) => {
-        pub async fn $function<
-            F: Future<Output = Result<(), crate::executor::wait::PhyWaitRefused>>,
-        >(
-            mut binding: $binding,
-            registers: &mut impl SharedPhyAccess,
-            mut delay: impl FnMut(crate::executor::wait::Kind, u64) -> F,
-        ) -> Result<$completion, PhyTargetPortError> {
-            let mut started = false;
-            for _ in 0..HARDWARE_EDGE_LIMIT {
-                if binding.start_target(registers).is_ok() {
-                    started = true;
-                    break;
-                }
-                delay(crate::executor::wait::Kind::BusBusy, 1).await?;
-            }
-            if !started {
-                return Ok(binding.into_timeout_completion());
-            }
-
-            for _ in 0..HARDWARE_EDGE_LIMIT {
-                delay(crate::executor::wait::Kind::Completion, 1).await?;
-                match binding
-                    .observe_target_edge(registers)
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)?
-                {
-                    PhyPbusHardwareObservation::EdgeConsumed => {
-                        return binding
-                            .into_completion()
-                            .map_err(|_| PhyTargetPortError::UnexpectedBinding);
-                    }
-                    PhyPbusHardwareObservation::StillPending => {}
-                }
-            }
-            Ok(binding.into_timeout_completion())
-        }
-    };
-}
-
-// RX gain uses the direct rev0 phy_pbus_force_test completion loop
-// (command 0x2f82424e, status 0x2f824256). There is no intervening settle.
-// Each phase is a named settle and ends in the parent timeout completion.
-
-define_i2c_executor!(
-    complete_masked_i2c,
-    MaskedI2cWriteBinding,
-    oer_chips_family_drivers_regi2c::Completion<crate::analog::i2c::Address>
-);
 define_i2c_executor!(
     complete_temperature_i2c,
     PhyTemperatureI2cBinding,
@@ -494,50 +394,4 @@ define_i2c_executor!(
     PhyChipChannelI2cBinding,
     PhyChipChannelCompletion,
     typed_timeout
-);
-define_timeout_pbus_executor!(
-    complete_tx_calibration_environment_pbus,
-    PhyTxCalibrationEnvironmentPbusBinding,
-    PhyTxCalibrationEnvironmentCompletion
-);
-define_timeout_pbus_executor!(complete_tx_dc_pbus, PhyTxDcPbusBinding, PhyTxDcCompletion);
-define_timeout_pbus_executor!(
-    complete_bluetooth_pbus,
-    PhyBluetoothPbusBinding,
-    PhyBluetoothTxPowerCompletion
-);
-define_timeout_pbus_executor!(
-    complete_tx_dc_pwdet_search_pbus,
-    PhyTxDcPwdetSearchPbusBinding,
-    PhyTxDcPwdetSearchCompletion
-);
-define_timeout_pbus_executor!(
-    complete_tx_dc_pwdet_pbus,
-    PhyTxDcPwdetPbusBinding,
-    PhyTxDcPwdetCompletion
-);
-define_timeout_pbus_executor!(
-    complete_txiq_pbus,
-    PhyTxIqPbusBinding,
-    PhyTxIqCalibrationCompletion
-);
-define_timeout_pbus_executor!(
-    complete_rx_dco_pbus,
-    PhyRxDcoPbusBinding,
-    PhyRxDcoCompletion
-);
-define_timeout_pbus_executor!(
-    complete_rxiq_gain_pbus,
-    PhyRxIqGainPbusBinding,
-    PhyRxIqGainCompletion
-);
-define_timeout_pbus_executor!(
-    complete_rxiq_init_pbus,
-    PhyRxIqInitPbusBinding,
-    PhyRxIqInitCompletion
-);
-define_timeout_pbus_executor!(
-    complete_rx_saturation_pbus,
-    PhyRxSaturationPbusBinding,
-    PhyRxSaturationCompletion
 );

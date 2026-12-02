@@ -11,13 +11,14 @@
 //! Each observation is an identity-bound external edge, and an owner-supplied
 //! deadline can enter the complete estimator cleanup path.
 
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use crate::calibration::estimator::PhyDcIqEnable;
 use oer_chips_esp32s31_hal::types::{PhyEstimatorMeasurement, PhyEstimatorStart};
 
 use crate::{
     analog::{
         i2c::{Address, Field, analog_i2c},
-        pbus::PhyPbusForceTest,
+        pbus::ForceTest,
         rfpll::{
             RfpllFrequencyAction, RfpllFrequencyCompletion, RfpllFrequencyFailure,
             RfpllFrequencyRequest, RfpllFrequencyTransition,
@@ -1194,7 +1195,7 @@ pub struct PhyRxIqGainOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxIqGainFailure {
-    Pbus(PhyPbusForceTest),
+    Pbus(ForceTest),
     Dco(PhyRxDcoFailure),
     Estimator(PhyRxIqEstimatorFailure),
 }
@@ -1203,7 +1204,7 @@ pub enum PhyRxIqGainFailure {
 pub enum PhyRxIqGainAction {
     ForcePbus {
         pass: u8,
-        transaction: PhyPbusForceTest,
+        transaction: ForceTest,
     },
     WriteI2c {
         address: Address,
@@ -1230,11 +1231,11 @@ pub enum PhyRxIqGainAction {
 pub enum PhyRxIqGainCompletion {
     PbusCompleted {
         pass: u8,
-        transaction: PhyPbusForceTest,
+        transaction: ForceTest,
     },
     PbusTimedOut {
         pass: u8,
-        transaction: PhyPbusForceTest,
+        transaction: ForceTest,
     },
     I2cWritten {
         address: Address,
@@ -1310,23 +1311,29 @@ const fn loopback_gain_transaction(
     index: u8,
     pbus_rx_path_value: u8,
     baseband_gain: u8,
-) -> PhyPbusForceTest {
+) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(4, 2, 1),
-        1 => PhyPbusForceTest::new(4, 1, 0x83),
-        2 => PhyPbusForceTest::new(5, 1, 0x1c0),
-        3 => PhyPbusForceTest::new(0, 1, 0x43),
-        4 => PhyPbusForceTest::new(0, 2, pbus_rx_path_value as u16),
-        5 => PhyPbusForceTest::new(1, 1, 0x1f9),
-        _ => PhyPbusForceTest::new(1, 2, baseband_gain as u16),
+        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x83),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1c0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x43),
+        4 => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+            pbus_rx_path_value as u16,
+        ),
+        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9),
+        _ => ForceTest::new(
+            PbusPoint::new(Selector::Bb, PbusPath::Second),
+            baseband_gain as u16,
+        ),
     }
 }
 
-const fn tone_pbus_transaction(index: u8) -> PhyPbusForceTest {
+const fn tone_pbus_transaction(index: u8) -> ForceTest {
     if index == 0 {
-        PhyPbusForceTest::new(1, 1, 0)
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0)
     } else {
-        PhyPbusForceTest::new(1, 1, 0x1f9)
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9)
     }
 }
 
@@ -1689,7 +1696,7 @@ pub struct PhyRxIqInitOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxIqInitFailure {
     Rfpll(RfpllFrequencyFailure),
-    Pbus(PhyPbusForceTest),
+    Pbus(ForceTest),
     Gain(PhyRxIqGainFailure),
 }
 
@@ -1708,7 +1715,7 @@ pub enum PhyRxIqInitAction {
     },
     ConfigureRootStatus,
     ConfigurePbusDebugMode,
-    ForcePbus(PhyPbusForceTest),
+    ForcePbus(ForceTest),
     Loopback(PhyTxIqLoopbackAction),
     ConfigureCorrection {
         begin: bool,
@@ -1734,8 +1741,8 @@ pub enum PhyRxIqInitCompletion {
     },
     RootStatusConfigured,
     PbusDebugModeConfigured,
-    PbusCompleted(PhyPbusForceTest),
-    PbusTimedOut(PhyPbusForceTest),
+    PbusCompleted(ForceTest),
+    PbusTimedOut(ForceTest),
     Loopback(PhyTxIqLoopbackCompletion),
     CorrectionConfigured {
         begin: bool,
@@ -1796,25 +1803,28 @@ enum InitStep {
 
 const RXIQ_TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_capacitor_low::ADDRESS;
 
-const fn root_rx_on(index: u8, pbus_rx_path_value: u8) -> PhyPbusForceTest {
+const fn root_rx_on(index: u8, pbus_rx_path_value: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(4, 1, 0),
-        1 => PhyPbusForceTest::new(4, 2, 1),
-        2 => PhyPbusForceTest::new(5, 1, 0),
-        3 => PhyPbusForceTest::new(0, 1, 0x40),
-        4 => PhyPbusForceTest::new(0, 2, pbus_rx_path_value as u16),
-        5 => PhyPbusForceTest::new(1, 1, 0x189),
-        _ => PhyPbusForceTest::new(1, 2, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
+        4 => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+            pbus_rx_path_value as u16,
+        ),
+        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     }
 }
 
-const fn root_tx_off(index: u8) -> PhyPbusForceTest {
+const fn root_tx_off(index: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(4, 1, 0),
-        1 => PhyPbusForceTest::new(5, 1, 0),
-        2 => PhyPbusForceTest::new(1, 1, 0),
-        3 => PhyPbusForceTest::new(1, 2, 0),
-        _ => PhyPbusForceTest::new(0, 1, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        2 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+        _ => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
     }
 }
 
@@ -2592,7 +2602,6 @@ pub enum PhyRxIqExternalBindingError {
     UnsupportedAction,
     IncompleteTransaction,
     UnexpectedOutcome,
-    Pbus(crate::analog::pbus::PhyPbusHardwareBindingError),
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -2719,11 +2728,12 @@ impl PhyRxIqDataExternalBinding {
     }
 }
 
+/// The force test of one action: its command, and the parent's two
+/// inputs, done or its window run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyRxIqGainPbusBinding {
     pass: u8,
-    transaction: PhyPbusForceTest,
-    hardware: crate::analog::pbus::PhyPbusHardwareBinding,
+    transaction: ForceTest,
 }
 
 impl PhyRxIqGainPbusBinding {
@@ -2731,41 +2741,25 @@ impl PhyRxIqGainPbusBinding {
         let PhyRxIqGainAction::ForcePbus { pass, transaction } = action else {
             return Err(PhyRxIqExternalBindingError::UnsupportedAction);
         };
-        Ok(Self {
-            pass,
-            transaction,
-            hardware: crate::analog::pbus::PhyPbusHardwareBinding::new(transaction),
-        })
+        Ok(Self { pass, transaction })
+    }
+}
+
+impl crate::analog::pbus::ParentForceTest for PhyRxIqGainPbusBinding {
+    type Completion = PhyRxIqGainCompletion;
+
+    fn command(&self) -> crate::analog::pbus::ForceTest {
+        self.transaction
     }
 
-    pub fn start_target(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.start_target(registers)
+    fn completed(self) -> PhyRxIqGainCompletion {
+        PhyRxIqGainCompletion::PbusCompleted {
+            pass: self.pass,
+            transaction: self.transaction,
+        }
     }
 
-    pub fn observe_target_edge(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_target_edge(registers)
-    }
-
-    pub fn into_completion(self) -> Result<PhyRxIqGainCompletion, PhyRxIqExternalBindingError> {
-        self.hardware
-            .into_transaction()
-            .map(|transaction| PhyRxIqGainCompletion::PbusCompleted {
-                pass: self.pass,
-                transaction,
-            })
-            .map_err(PhyRxIqExternalBindingError::Pbus)
-    }
-
-    pub const fn into_timeout_completion(self) -> PhyRxIqGainCompletion {
+    fn timed_out(self) -> PhyRxIqGainCompletion {
         PhyRxIqGainCompletion::PbusTimedOut {
             pass: self.pass,
             transaction: self.transaction,
@@ -2874,10 +2868,11 @@ impl PhyRxIqGainExternalBinding {
     }
 }
 
+/// The force test of one action: its command, and the parent's two
+/// inputs, done or its window run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyRxIqInitPbusBinding {
-    transaction: PhyPbusForceTest,
-    hardware: crate::analog::pbus::PhyPbusHardwareBinding,
+    transaction: ForceTest,
 }
 
 impl PhyRxIqInitPbusBinding {
@@ -2885,37 +2880,22 @@ impl PhyRxIqInitPbusBinding {
         let PhyRxIqInitAction::ForcePbus(transaction) = action else {
             return Err(PhyRxIqExternalBindingError::UnsupportedAction);
         };
-        Ok(Self {
-            transaction,
-            hardware: crate::analog::pbus::PhyPbusHardwareBinding::new(transaction),
-        })
+        Ok(Self { transaction })
+    }
+}
+
+impl crate::analog::pbus::ParentForceTest for PhyRxIqInitPbusBinding {
+    type Completion = PhyRxIqInitCompletion;
+
+    fn command(&self) -> crate::analog::pbus::ForceTest {
+        self.transaction
     }
 
-    pub fn start_target(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.start_target(registers)
+    fn completed(self) -> PhyRxIqInitCompletion {
+        PhyRxIqInitCompletion::PbusCompleted(self.transaction)
     }
 
-    pub fn observe_target_edge(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_target_edge(registers)
-    }
-
-    pub fn into_completion(self) -> Result<PhyRxIqInitCompletion, PhyRxIqExternalBindingError> {
-        self.hardware
-            .into_transaction()
-            .map(PhyRxIqInitCompletion::PbusCompleted)
-            .map_err(PhyRxIqExternalBindingError::Pbus)
-    }
-
-    pub const fn into_timeout_completion(self) -> PhyRxIqInitCompletion {
+    fn timed_out(self) -> PhyRxIqInitCompletion {
         PhyRxIqInitCompletion::PbusTimedOut(self.transaction)
     }
 }

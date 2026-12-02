@@ -681,7 +681,6 @@ impl PhyState {
     }
 
     /// The record, lent to a procedure that waits for its hardware.
-    #[expect(dead_code, reason = "the bridges of the next commit read it")]
     pub(crate) const fn record_mut(&mut self) -> &mut crate::record::PhyRecord {
         &mut self.record
     }

@@ -96,12 +96,13 @@ impl Hardware for Fake<'_> {
     fn pbus<C: Clock + oer_portable_settle::SettleCounter>(
         &mut self,
         _: &C,
-        _: PhyPbusForceTest,
+        _: ForceTest,
+        _: &mut crate::record::PhyRecord,
     ) -> Result<bool, RxError> {
         self.atom();
         Ok(true)
     }
-    fn read_pbus(&mut self, _: u8, _: u8) -> Result<u32, RxError> {
+    fn read_pbus(&mut self, _: crate::analog::pbus::PbusPoint) -> Result<u32, RxError> {
         self.atom();
         Ok(self.oracle.read_pbus())
     }
@@ -152,48 +153,17 @@ impl Hardware for Fake<'_> {
         self.atom();
         Ok(self.oracle.frequency(command))
     }
-    fn direct_i2c<C: Clock + oer_portable_settle::SettleCounter>(
+    fn write_field<C: Clock + oer_portable_settle::SettleCounter>(
         &mut self,
         _: &C,
-        transaction: &mut PhyColdI2cTransaction,
+        _: crate::analog::i2c::FieldValue,
+        _: &mut crate::record::PhyRecord,
     ) -> Result<(), RxError> {
         self.atom();
         if self.i2c_failure {
-            Err(RxError::Hardware)
+            Err(RxError::TimedOut)
         } else {
-            self.oracle.bus(transaction);
             Ok(())
-        }
-    }
-    fn i2c(
-        &mut self,
-        transaction: &mut PhyColdI2cTransaction,
-        start: bool,
-    ) -> Result<PhyColdI2cObservation, RxError> {
-        self.atom();
-        if self.i2c_failure {
-            return Err(RxError::Hardware);
-        }
-        let action = transaction.action();
-        if start {
-            match action {
-                PhyColdI2cAction::StartRead { .. } => transaction.read_started(),
-                PhyColdI2cAction::StartWrite { .. } => transaction.write_started(),
-                _ => panic!("not a publication"),
-            }
-            .expect("starts");
-            Ok(PhyColdI2cObservation::EdgeConsumed)
-        } else {
-            match action {
-                PhyColdI2cAction::AwaitReadCompletionEdge { .. } => {
-                    transaction.observe_read_result(Ok(0xa5))
-                }
-                PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
-                    transaction.observe_write_result(Ok(()))
-                }
-                _ => panic!("not an observation"),
-            }
-            .map_err(|_| RxError::Hardware)
         }
     }
 }
@@ -205,12 +175,14 @@ fn an_unpolled_driver_touches_neither_hardware_nor_the_retained_owner() {
     let mut program = RxProgram::new(parameters());
     let before = std::format!("{program:?}");
     let mut execution = RxGainExecution::default();
+    let mut record = crate::record::PhyRecord::Clean;
     drop(drive::<Delay, _, _, _>(
         &mut program,
         &mut io,
         &clock,
         &mut execution,
         None,
+        &mut record,
         |_, _| {},
     ));
     assert_eq!(io.calls.get(), 0);
@@ -230,12 +202,14 @@ fn one_driver_publishes_both_banks_across_bounded_polls_and_counts_each_poll() {
     let mut phases = Vec::new();
     let mut polls = 0;
     {
+        let mut record = crate::record::PhyRecord::Clean;
         let mut future = core::pin::pin!(drive::<Delay, _, _, _>(
             &mut program,
             &mut io,
             &clock,
             &mut execution,
             Some(&mut timing),
+            &mut record,
             |op, event| phases.push((op, event))
         ));
         let mut cx = Context::from_waker(core::task::Waker::noop());
@@ -285,12 +259,14 @@ fn false_ready_registers_a_real_timer_and_preserves_the_atomic_capture_tail() {
     let mut program = at_estimator();
     let mut execution = RxGainExecution::default();
     {
+        let mut record = crate::record::PhyRecord::Clean;
         let mut future = core::pin::pin!(drive::<Delay, _, _, _>(
             &mut program,
             &mut io,
             &clock,
             &mut execution,
             None,
+            &mut record,
             |_, _| {}
         ));
         let mut cx = Context::from_waker(core::task::Waker::noop());
@@ -345,12 +321,14 @@ fn a_counting_timer_is_told_of_the_readiness_retry_and_the_yield() {
     io.pending = 1;
     let mut program = at_estimator();
     let mut execution = RxGainExecution::default();
+    let mut record = crate::record::PhyRecord::Clean;
     let mut future = core::pin::pin!(drive::<Delay, _, _, _>(
         &mut program,
         &mut io,
         &timer,
         &mut execution,
         None,
+        &mut record,
         |_, _| {}
     ));
     let mut cx = Context::from_waker(core::task::Waker::noop());
@@ -410,12 +388,14 @@ fn an_immediately_ready_timer_is_consumed_once_and_resumes_in_a_later_poll() {
     let calls = io.calls.clone();
     let mut program = at_estimator();
     let mut execution = RxGainExecution::default();
+    let mut record = crate::record::PhyRecord::Clean;
     let mut future = core::pin::pin!(drive::<Delay, _, _, _>(
         &mut program,
         &mut io,
         &timer,
         &mut execution,
         None,
+        &mut record,
         |_, _| {}
     ));
     let mut cx = Context::from_waker(core::task::Waker::noop());
@@ -432,12 +412,14 @@ fn ready_capture_and_disable_finish_before_the_poll_can_yield() {
     let mut program = at_estimator();
     let mut execution = RxGainExecution::default();
     {
+        let mut record = crate::record::PhyRecord::Clean;
         let mut future = core::pin::pin!(drive::<Delay, _, _, _>(
             &mut program,
             &mut io,
             &clock,
             &mut execution,
             None,
+            &mut record,
             |_, _| {}
         ));
         assert!(
@@ -472,22 +454,24 @@ fn an_i2c_error_is_committed_before_the_driver_returns_the_fault() {
     let mut program = at_field();
     let mut execution = RxGainExecution::default();
     {
+        let mut record = crate::record::PhyRecord::Clean;
         let mut future = core::pin::pin!(drive::<Delay, _, _, _>(
             &mut program,
             &mut io,
             &clock,
             &mut execution,
             None,
+            &mut record,
             |_, _| {}
         ));
         assert_eq!(
             future
                 .as_mut()
                 .poll(&mut Context::from_waker(core::task::Waker::noop())),
-            Poll::Ready(Err(RxError::Hardware))
+            Poll::Ready(Err(RxError::TimedOut))
         );
     }
-    assert!(matches!(program.step(), Err(RxError::Hardware)));
+    assert!(matches!(program.step(), Err(RxError::TimedOut)));
     assert!(program.terminal().is_none());
     assert_eq!(io.calls.get(), 1);
 }
@@ -500,12 +484,14 @@ fn abandoning_a_pending_driver_retains_its_cursor_and_prevents_restart() {
     io.pending = 1;
     let mut execution = RxGainExecution::default();
     {
+        let mut record = crate::record::PhyRecord::Clean;
         let mut future = core::pin::pin!(drive::<Delay, _, _, _>(
             &mut program,
             &mut io,
             &clock,
             &mut execution,
             None,
+            &mut record,
             |_, _| {}
         ));
         assert!(
@@ -542,12 +528,14 @@ fn no_peer_continues_until_guard_and_new_peer_stops_at_the_next_atom() {
         let mut cx = Context::from_waker(core::task::Waker::noop());
         let started = clock.now();
         {
+            let mut record = crate::record::PhyRecord::Clean;
             let mut driver = core::pin::pin!(drive::<Delay, _, _, _>(
                 &mut program,
                 &mut io,
                 &clock,
                 &mut execution,
                 Some(&mut timing),
+                &mut record,
                 |_, _| {}
             ));
             assert!(driver.as_mut().poll(&mut cx).is_pending());

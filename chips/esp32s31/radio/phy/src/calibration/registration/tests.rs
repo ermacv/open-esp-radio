@@ -5,9 +5,9 @@ use super::{
     PhyRegisterMmioCompletion, PhyRegisterOutcome, PhyRegisterResetSampleBinding,
     PhyRegisterTimerBinding, PhyRegisterTransition,
 };
+use crate::analog::pbus::ForceTxRx;
 use oer_chips_esp32s31_hal::radio::phy::i2c::Host;
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
-use oer_chips_esp32s31_hal::types::PhyForceTxRxPhase;
 use oer_chips_esp32s31_hal::types::PhyFrequencyControl;
 
 fn complete_mmio(
@@ -20,6 +20,16 @@ fn complete_mmio(
             phy,
             PhyRegisterCompletion::Mmio(PhyRegisterMmioCompletion { action }),
         )
+        .unwrap();
+}
+
+fn complete_force(
+    transition: &mut PhyRegisterTransition,
+    phy: &mut crate::state::PhyState,
+    force: ForceTxRx,
+) {
+    transition
+        .advance_external(phy, PhyRegisterCompletion::TxRxForced(force))
         .unwrap();
 }
 
@@ -58,40 +68,9 @@ fn complete_failure_cleanup(
             control: PhyFrequencyControl::Hardware,
         },
     );
-    complete_mmio(
-        transition,
-        phy,
-        PhyRegisterMmioAction::ConfigureForceTxRx {
-            phase: PhyForceTxRxPhase::DisableInitialPhase,
-        },
-    );
-    complete_delay(
-        transition,
-        phy,
-        PhyRegisterDelayPhase::ForceTxRx {
-            enabled: false,
-            completed_phase: 0,
-        },
-        1,
-    );
+    // The release is the cleanup's last action.
     assert!(!transition.failure_cleanup_completed());
-    complete_mmio(
-        transition,
-        phy,
-        PhyRegisterMmioAction::ConfigureForceTxRx {
-            phase: PhyForceTxRxPhase::DisableFinalPhase,
-        },
-    );
-    assert!(!transition.failure_cleanup_completed());
-    complete_delay(
-        transition,
-        phy,
-        PhyRegisterDelayPhase::ForceTxRx {
-            enabled: false,
-            completed_phase: 1,
-        },
-        1,
-    );
+    complete_force(transition, phy, ForceTxRx::Release);
 }
 
 #[test]
@@ -302,48 +281,7 @@ fn prelude_has_async_delay_and_reset_sample_edges() {
         &mut phy,
         PhyRegisterMmioAction::PrepareColdStart,
     );
-    complete_mmio(
-        &mut transition,
-        &mut phy,
-        PhyRegisterMmioAction::ConfigureForceTxRx {
-            phase: PhyForceTxRxPhase::EnableInitialPhase,
-        },
-    );
-    assert_eq!(
-        transition.step_local(&mut phy).unwrap(),
-        PhyRegisterLocalStep::External(PhyRegisterAction::DelayMicros {
-            phase: PhyRegisterDelayPhase::ForceTxRx {
-                enabled: true,
-                completed_phase: 0,
-            },
-            micros: 1,
-        })
-    );
-    complete_delay(
-        &mut transition,
-        &mut phy,
-        PhyRegisterDelayPhase::ForceTxRx {
-            enabled: true,
-            completed_phase: 0,
-        },
-        1,
-    );
-    complete_mmio(
-        &mut transition,
-        &mut phy,
-        PhyRegisterMmioAction::ConfigureForceTxRx {
-            phase: PhyForceTxRxPhase::EnableFinalPhase,
-        },
-    );
-    complete_delay(
-        &mut transition,
-        &mut phy,
-        PhyRegisterDelayPhase::ForceTxRx {
-            enabled: true,
-            completed_phase: 1,
-        },
-        1,
-    );
+    complete_force(&mut transition, &mut phy, ForceTxRx::Hold);
     complete_mmio(
         &mut transition,
         &mut phy,
@@ -428,38 +366,7 @@ fn stuck_i2c_reset_fails_only_after_bounded_async_samples_and_cleans_up() {
             control: PhyFrequencyControl::Hardware,
         },
     );
-    complete_mmio(
-        &mut transition,
-        &mut phy,
-        PhyRegisterMmioAction::ConfigureForceTxRx {
-            phase: PhyForceTxRxPhase::DisableInitialPhase,
-        },
-    );
-    complete_delay(
-        &mut transition,
-        &mut phy,
-        PhyRegisterDelayPhase::ForceTxRx {
-            enabled: false,
-            completed_phase: 0,
-        },
-        1,
-    );
-    complete_mmio(
-        &mut transition,
-        &mut phy,
-        PhyRegisterMmioAction::ConfigureForceTxRx {
-            phase: PhyForceTxRxPhase::DisableFinalPhase,
-        },
-    );
-    complete_delay(
-        &mut transition,
-        &mut phy,
-        PhyRegisterDelayPhase::ForceTxRx {
-            enabled: false,
-            completed_phase: 1,
-        },
-        1,
-    );
+    complete_force(&mut transition, &mut phy, ForceTxRx::Release);
     assert_eq!(
         transition.step_local(&mut phy).unwrap(),
         PhyRegisterLocalStep::Failed(PhyRegisterFailure::I2cMasterResetTimedOut {
@@ -523,38 +430,7 @@ fn success_tail_releases_the_radio_and_gives_the_cache() {
             control: PhyFrequencyControl::Hardware,
         },
     );
-    complete_mmio(
-        &mut transition,
-        &mut phy,
-        PhyRegisterMmioAction::ConfigureForceTxRx {
-            phase: PhyForceTxRxPhase::DisableInitialPhase,
-        },
-    );
-    complete_delay(
-        &mut transition,
-        &mut phy,
-        PhyRegisterDelayPhase::ForceTxRx {
-            enabled: false,
-            completed_phase: 0,
-        },
-        1,
-    );
-    complete_mmio(
-        &mut transition,
-        &mut phy,
-        PhyRegisterMmioAction::ConfigureForceTxRx {
-            phase: PhyForceTxRxPhase::DisableFinalPhase,
-        },
-    );
-    complete_delay(
-        &mut transition,
-        &mut phy,
-        PhyRegisterDelayPhase::ForceTxRx {
-            enabled: false,
-            completed_phase: 1,
-        },
-        1,
-    );
+    complete_force(&mut transition, &mut phy, ForceTxRx::Release);
     assert_eq!(
         transition.step_local(&mut phy).unwrap(),
         PhyRegisterLocalStep::Complete(PhyRegisterOutcome {
@@ -775,29 +651,9 @@ fn produced(transition: &mut PhyRegisterTransition, phase: super::Phase) -> PhyR
 fn every_prelude_step_produces_the_vendor_s_action() {
     use super::{Phase, PreludeStep as Step};
     let mmio = PhyRegisterAction::Mmio;
-    let force_delay = |enabled, completed_phase| PhyRegisterAction::DelayMicros {
-        phase: PhyRegisterDelayPhase::ForceTxRx {
-            enabled,
-            completed_phase,
-        },
-        micros: 1,
-    };
     let table = [
         (Step::Prepare, mmio(PhyRegisterMmioAction::PrepareColdStart)),
-        (
-            Step::ForceFirst,
-            mmio(PhyRegisterMmioAction::ConfigureForceTxRx {
-                phase: PhyForceTxRxPhase::EnableInitialPhase,
-            }),
-        ),
-        (Step::ForceFirstDelay, force_delay(true, 0)),
-        (
-            Step::ForceSecond,
-            mmio(PhyRegisterMmioAction::ConfigureForceTxRx {
-                phase: PhyForceTxRxPhase::EnableFinalPhase,
-            }),
-        ),
-        (Step::ForceSecondDelay, force_delay(true, 1)),
+        (Step::Force, PhyRegisterAction::ForceTxRx(ForceTxRx::Hold)),
         (
             Step::FrequencyReset,
             mmio(PhyRegisterMmioAction::ResetFrequencyModule),
@@ -870,16 +726,9 @@ fn every_prelude_step_produces_the_vendor_s_action() {
 
 /// The tail's steps that produce an action, with the action each gives:
 /// the success tail and the failure cleanup share them.
-fn tail_table() -> [(super::TailStep, PhyRegisterAction); 8] {
+fn tail_table() -> [(super::TailStep, PhyRegisterAction); 5] {
     use super::TailStep as Step;
     let mmio = PhyRegisterAction::Mmio;
-    let release_delay = |completed_phase| PhyRegisterAction::DelayMicros {
-        phase: PhyRegisterDelayPhase::ForceTxRx {
-            enabled: false,
-            completed_phase,
-        },
-        micros: 1,
-    };
     [
         (
             Step::CalibrationClockOff,
@@ -904,19 +753,9 @@ fn tail_table() -> [(super::TailStep, PhyRegisterAction); 8] {
             }),
         ),
         (
-            Step::ReleaseFirst,
-            mmio(PhyRegisterMmioAction::ConfigureForceTxRx {
-                phase: PhyForceTxRxPhase::DisableInitialPhase,
-            }),
+            Step::Release,
+            PhyRegisterAction::ForceTxRx(ForceTxRx::Release),
         ),
-        (Step::ReleaseFirstDelay, release_delay(0)),
-        (
-            Step::ReleaseSecond,
-            mmio(PhyRegisterMmioAction::ConfigureForceTxRx {
-                phase: PhyForceTxRxPhase::DisableFinalPhase,
-            }),
-        ),
-        (Step::ReleaseSecondDelay, release_delay(1)),
     ]
 }
 

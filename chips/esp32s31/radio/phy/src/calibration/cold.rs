@@ -26,7 +26,7 @@ use crate::{
             RcCalibrationAction, RcCalibrationCompletion, RfpllChargePumpAction,
             RfpllChargePumpCompletion,
         },
-        pbus::{PhyPbusClearAction, PhyPbusClearCompletion, PhyPbusForceTest},
+        pbus::ForceTest,
         rfpll::{RfpllFrequencyAction, RfpllFrequencyCompletion},
     },
     calibration::estimator::{
@@ -41,7 +41,6 @@ use crate::{
         },
     },
 };
-use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 
 pub use crate::state::{PhyRegisterTemperatureControl, PhyState};
 use oer_chips_esp32s31_hal::radio::phy::i2c::Placed;
@@ -910,17 +909,6 @@ impl PhyColdMmioBinding {
         }
 
         match self.outer_action {
-            PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::ConfigureDebugMode) => {
-                oer_chips_family_radio_phy::pbus::configure_debug_mode(
-                    &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-                )
-            }
-            PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::ConfigureWorkModePulse) => {
-                oer_chips_esp32s31_hal::radio::phy::agc::configure_pbus_work_mode_pulse(registers)
-            }
-            PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::ClearWorkModePulse) => {
-                oer_chips_esp32s31_hal::radio::phy::agc::clear_pbus_work_mode_pulse(registers)
-            }
             PhyRfInitPrefixAction::AdcRate(AdcRateAction::ConfigureMmio { rate }) => {
                 crate::hardware::configure_phy_adc_rate(registers, rate)
             }
@@ -1072,15 +1060,6 @@ fn lower_prefix_mmio_completion(
         }
         PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::ConfigurePreDelay) => Some(
             PhyRfInitPrefixCompletion::OpenI2cXpd(OpenI2cXpdCompletion::PreDelayConfigured),
-        ),
-        PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::ConfigureDebugMode) => Some(
-            PhyRfInitPrefixCompletion::PbusClear(PhyPbusClearCompletion::DebugModeConfigured),
-        ),
-        PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::ConfigureWorkModePulse) => Some(
-            PhyRfInitPrefixCompletion::PbusClear(PhyPbusClearCompletion::WorkModePulseConfigured),
-        ),
-        PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::ClearWorkModePulse) => Some(
-            PhyRfInitPrefixCompletion::PbusClear(PhyPbusClearCompletion::WorkModePulseCleared),
         ),
         PhyRfInitPrefixAction::ConfigureI2cClockSelection => {
             Some(PhyRfInitPrefixCompletion::I2cClockSelectionConfigured)
@@ -1341,7 +1320,6 @@ impl PhyColdTimerBinding {
         let micros = match outer_action {
             PhyRfInitPrefixAction::DelayMicros(micros)
             | PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::DelayMicros(micros))
-            | PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::DelayMicros(micros))
             | PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::DelayMicros(micros))
             | PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::DelayMicros(micros))
             | PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Rfpll {
@@ -1398,9 +1376,6 @@ impl PhyColdTimerBinding {
             PhyRfInitPrefixAction::DelayMicros(_) => Ok(PhyRfInitPrefixCompletion::DelayElapsed),
             PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::DelayMicros(_)) => Ok(
                 PhyRfInitPrefixCompletion::OpenI2cXpd(OpenI2cXpdCompletion::DelayElapsed),
-            ),
-            PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::DelayMicros(_)) => Ok(
-                PhyRfInitPrefixCompletion::PbusClear(PhyPbusClearCompletion::DelayElapsed),
             ),
             PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::DelayMicros(_)) => Ok(
                 PhyRfInitPrefixCompletion::RcCalibration(RcCalibrationCompletion::Delay),
@@ -1505,11 +1480,17 @@ pub enum PhyColdExternalBinding {
     Mmio(PhyColdMmioBinding),
     Observation(PhyColdObservationBinding),
     Pbus(PhyColdPbusBinding),
+    /// The PBUS clear, whole: its driver runs
+    /// [`crate::analog::pbus::pbus_clear`].
+    PbusClear,
     Timer(PhyColdTimerBinding),
 }
 
 impl PhyColdExternalBinding {
     pub fn lower(action: PhyRfInitPrefixAction) -> Result<Self, PhyColdLoweringError> {
+        if action == PhyRfInitPrefixAction::PbusClear {
+            return Ok(Self::PbusClear);
+        }
         if let Ok(binding) = PhyColdI2cConfigurationBinding::new(action) {
             return Ok(Self::I2cConfiguration(binding));
         }
@@ -1540,10 +1521,7 @@ pub enum PhyColdObservationRequest {
         maximum_cycles: u32,
     },
     ConfigurePbusWorkMode,
-    ReadRxDcoPbus {
-        selector: u8,
-        path: u8,
-    },
+    ReadRxDcoPbus(crate::analog::pbus::PbusPoint),
     ObserveDcIqReadiness {
         request: PhyDcIqEstimateRequest,
         readiness_activity_edges: u16,
@@ -1570,8 +1548,7 @@ pub enum PhyColdObservationResult {
         settle_required: bool,
     },
     RxDcoPbusRead {
-        selector: u8,
-        path: u8,
+        point: crate::analog::pbus::PbusPoint,
         value: u32,
     },
     DcIqReadiness {
@@ -1617,16 +1594,15 @@ impl PhyColdObservationBinding {
                 started_at_cycle,
                 maximum_cycles,
             },
-            PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::ConfigureWorkMode)
-            | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
+            PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Restore(XtalDutyRestoreAction::ConfigurePbusWorkMode),
             )) => PhyColdObservationRequest::ConfigurePbusWorkMode,
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(
-                    PhyRxDcoAction::ReadPbus { selector, path },
+                    PhyRxDcoAction::ReadPbus(point),
                 )),
-            )) if selector == 1 && path == 2 => {
-                PhyColdObservationRequest::ReadRxDcoPbus { selector, path }
+            )) if point == crate::analog::pbus::BB_SECOND => {
+                PhyColdObservationRequest::ReadRxDcoPbus(point)
             }
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(PhyRxDcoAction::DcIq(
@@ -1698,12 +1674,6 @@ impl PhyColdObservationBinding {
                 OpenI2cXpdCompletion::DeadlineObserved { expired },
             )),
             (
-                PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::ConfigureWorkMode),
-                PhyColdObservationResult::PbusWorkMode { settle_required },
-            ) => Ok(PhyRfInitPrefixCompletion::PbusClear(
-                PhyPbusClearCompletion::WorkModeConfigured { settle_required },
-            )),
-            (
                 PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                     XtalDutyPassAction::Restore(XtalDutyRestoreAction::ConfigurePbusWorkMode),
                 )),
@@ -1716,25 +1686,18 @@ impl PhyColdObservationBinding {
             (
                 PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                     XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(
-                        PhyRxDcoAction::ReadPbus { selector, path },
+                        PhyRxDcoAction::ReadPbus(point),
                     )),
                 )),
                 PhyColdObservationResult::RxDcoPbusRead {
-                    selector: completed_selector,
-                    path: completed_path,
+                    point: completed,
                     value,
                 },
-            ) if selector == completed_selector && path == completed_path => {
-                Ok(PhyRfInitPrefixCompletion::XtalDuty(
-                    XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                        XtalDutyPrepareCompletion::RxDco(PhyRxDcoCompletion::PbusRead {
-                            selector,
-                            path,
-                            value,
-                        }),
-                    )),
-                ))
-            }
+            ) if point == completed => Ok(PhyRfInitPrefixCompletion::XtalDuty(
+                XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
+                    XtalDutyPrepareCompletion::RxDco(PhyRxDcoCompletion::PbusRead { point, value }),
+                )),
+            )),
             (
                 PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                     XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(
@@ -1882,18 +1845,11 @@ impl PhyColdObservationBinding {
                 );
                 self.into_completion(PhyColdObservationResult::PbusWorkMode { settle_required })
             }
-            PhyColdObservationRequest::ReadRxDcoPbus { selector, path } => {
-                let value = u32::from(
-                    oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
-                        registers, selector, path,
-                    )
-                    .ok_or(PhyColdLoweringError::UnexpectedOutcome)?,
-                );
-                self.into_completion(PhyColdObservationResult::RxDcoPbusRead {
-                    selector,
-                    path,
-                    value,
-                })
+            PhyColdObservationRequest::ReadRxDcoPbus(point) => {
+                let value = u32::from(oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
+                    registers, point,
+                ));
+                self.into_completion(PhyColdObservationResult::RxDcoPbusRead { point, value })
             }
             PhyColdObservationRequest::ObserveDcIqReadiness { request, .. } => {
                 let snapshot = crate::calibration::estimator::sample_readiness_target(registers);
@@ -1938,57 +1894,17 @@ const fn phy_sdm_deadline_expired(
     current_cycle.wrapping_sub(started_at_cycle) > maximum_cycles
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg(test)]
-pub enum PhyColdPbusAction {
-    Start(PhyPbusForceTest),
-    AwaitCompletionEdge(PhyPbusForceTest),
-    Complete(PhyPbusForceTest),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyColdPbusObservation {
-    StillPending,
-    EdgeConsumed,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyColdPbusHardwareResult {
-    Busy,
-    Completed,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyColdPbusError {
-    WrongEdge,
-    AlreadyComplete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyColdPbusPhase {
-    Start,
-    AwaitCompletionEdge,
-    Complete,
-}
-
-/// One uniquely owned PBus command and its independently delivered edge.
-///
-/// `Busy` after an observation preserves `AwaitCompletionEdge`; the binding
-/// does not retry, poll, or arrange another wake. An outer deadline may
-/// instead consume the binding through [`Self::into_timeout_completion`].
+/// The force test of one crystal-duty action: its command, and the
+/// parent's two inputs, done or its window run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyColdPbusBinding {
     outer_action: PhyRfInitPrefixAction,
-    transaction: PhyPbusForceTest,
-    phase: PhyColdPbusPhase,
+    transaction: ForceTest,
 }
 
 impl PhyColdPbusBinding {
     pub fn new(outer_action: PhyRfInitPrefixAction) -> Result<Self, PhyColdLoweringError> {
         let transaction = match outer_action {
-            PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::ForceTest(transaction)) => {
-                transaction
-            }
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Prepare(XtalDutyPrepareAction::ForcePbus(transaction)),
             ))
@@ -2005,102 +1921,19 @@ impl PhyColdPbusBinding {
         Ok(Self {
             outer_action,
             transaction,
-            phase: PhyColdPbusPhase::Start,
         })
     }
+}
 
-    #[cfg(test)]
-    pub const fn action(&self) -> PhyColdPbusAction {
-        match self.phase {
-            PhyColdPbusPhase::Start => PhyColdPbusAction::Start(self.transaction),
-            PhyColdPbusPhase::AwaitCompletionEdge => {
-                PhyColdPbusAction::AwaitCompletionEdge(self.transaction)
-            }
-            PhyColdPbusPhase::Complete => PhyColdPbusAction::Complete(self.transaction),
-        }
+impl crate::analog::pbus::ParentForceTest for PhyColdPbusBinding {
+    type Completion = Result<PhyRfInitPrefixCompletion, PhyColdLoweringError>;
+
+    fn command(&self) -> ForceTest {
+        self.transaction
     }
 
-    pub fn started(&mut self) -> Result<(), PhyColdPbusError> {
-        match self.phase {
-            PhyColdPbusPhase::Start => {
-                self.phase = PhyColdPbusPhase::AwaitCompletionEdge;
-                Ok(())
-            }
-            PhyColdPbusPhase::AwaitCompletionEdge => Err(PhyColdPbusError::WrongEdge),
-            PhyColdPbusPhase::Complete => Err(PhyColdPbusError::AlreadyComplete),
-        }
-    }
-
-    pub fn observe_result(
-        &mut self,
-        result: PhyColdPbusHardwareResult,
-    ) -> Result<PhyColdPbusObservation, PhyColdPbusError> {
-        match self.phase {
-            PhyColdPbusPhase::AwaitCompletionEdge
-                if result == PhyColdPbusHardwareResult::Completed =>
-            {
-                self.phase = PhyColdPbusPhase::Complete;
-                Ok(PhyColdPbusObservation::EdgeConsumed)
-            }
-            PhyColdPbusPhase::AwaitCompletionEdge => Ok(PhyColdPbusObservation::StillPending),
-            PhyColdPbusPhase::Start => Err(PhyColdPbusError::WrongEdge),
-            PhyColdPbusPhase::Complete => Err(PhyColdPbusError::AlreadyComplete),
-        }
-    }
-
-    pub fn start_target(
-        &mut self,
-        registers: &mut impl SharedPhyAccess,
-    ) -> Result<(), PhyColdPbusError> {
-        if self.phase != PhyColdPbusPhase::Start {
-            return Err(if self.phase == PhyColdPbusPhase::Complete {
-                PhyColdPbusError::AlreadyComplete
-            } else {
-                PhyColdPbusError::WrongEdge
-            });
-        }
-        oer_chips_esp32s31_hal::radio::phy::pbus::start_force_test(
-            registers,
-            self.transaction.selector(),
-            self.transaction.path(),
-            self.transaction.value(),
-        );
-        self.started()
-    }
-
-    pub fn observe_target_edge(
-        &mut self,
-        registers: &mut impl SharedPhyAccess,
-    ) -> Result<PhyColdPbusObservation, PhyColdPbusError> {
-        if self.phase != PhyColdPbusPhase::AwaitCompletionEdge {
-            return Err(if self.phase == PhyColdPbusPhase::Complete {
-                PhyColdPbusError::AlreadyComplete
-            } else {
-                PhyColdPbusError::WrongEdge
-            });
-        }
-        match oer_chips_family_radio_phy::pbus::try_finish_force_test(
-            &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-        ) {
-            Ok(()) => self.observe_result(PhyColdPbusHardwareResult::Completed),
-            Err(oer_chips_family_radio_phy::pbus::PbusError::Busy) => {
-                self.observe_result(PhyColdPbusHardwareResult::Busy)
-            }
-        }
-    }
-
-    pub fn into_completion(self) -> Result<PhyRfInitPrefixCompletion, PhyColdLoweringError> {
-        if self.phase != PhyColdPbusPhase::Complete {
-            return Err(PhyColdLoweringError::IncompleteTransaction);
-        }
+    fn completed(self) -> Self::Completion {
         match self.outer_action {
-            PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::ForceTest(transaction))
-                if transaction == self.transaction =>
-            {
-                Ok(PhyRfInitPrefixCompletion::PbusClear(
-                    PhyPbusClearCompletion::ForceTestCompleted(transaction),
-                ))
-            }
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Prepare(XtalDutyPrepareAction::ForcePbus(transaction)),
             )) if transaction == self.transaction => Ok(PhyRfInitPrefixCompletion::XtalDuty(
@@ -2130,20 +1963,8 @@ impl PhyColdPbusBinding {
         }
     }
 
-    pub fn into_timeout_completion(
-        self,
-    ) -> Result<PhyRfInitPrefixCompletion, PhyColdLoweringError> {
-        if self.phase != PhyColdPbusPhase::AwaitCompletionEdge {
-            return Err(PhyColdLoweringError::IncompleteTransaction);
-        }
+    fn timed_out(self) -> Self::Completion {
         match self.outer_action {
-            PhyRfInitPrefixAction::PbusClear(PhyPbusClearAction::ForceTest(transaction))
-                if transaction == self.transaction =>
-            {
-                Ok(PhyRfInitPrefixCompletion::PbusClear(
-                    PhyPbusClearCompletion::ForceTestTimedOut(transaction),
-                ))
-            }
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Prepare(XtalDutyPrepareAction::ForcePbus(transaction)),
             )) if transaction == self.transaction => Ok(PhyRfInitPrefixCompletion::XtalDuty(

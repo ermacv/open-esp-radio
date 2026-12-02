@@ -296,7 +296,6 @@ of every wait as it ends, by kind (`Waited`: a spun or a timed settle, a
 completion or bus-busy wait, a step engine's retry, a cooperative yield),
 with the microseconds asked and taken; `PhyTimer::new`'s tally counts nothing
 and reads no clock for it.
-PBus/I2C leaves retain their bounded direct observation policy.
 TXDC/PWDET retains its direct search/root interpreter inside the owned PHY
 transaction, without CPU-admission queries between its direct operations. Each power-detector conversion is
 [`tx::sar::convert`](src/tx/sar.rs), lent the registers and the caller's
@@ -339,13 +338,26 @@ and polls the timer; an already reached `WaitAt` still yields once before
 another hardware step. The gap between RMW commands has no command in
 flight; its first busy-at-start attempt establishes that phase's bound.
 
-Wi-Fi temperature-band tracking (T3) uses the same P2 driver and counted I2C
-cursor as cold RFPLL. The two masked writes retain their order, sampled bytes
-and exclusive analog owner across `Pending`; only completion of both writes
-allows the retained band to commit. These counted commands keep their original
-`HARDWARE_EDGE_LIMIT` and first/repeated 1 µs observations. Their scheduler
-pauses are not charged against a direct-path elapsed settle. The diagnostic
-hold reports T3's engine polls as family 3 after the tracking root returns.
+Wi-Fi temperature-band tracking (T3) is a plain function: its two field
+writes run in order, each one whole analog-bus transaction
+([`analog::i2c::write_field`](src/analog/i2c.rs)) in one 20 µs observation
+window; only both writes done allow the retained band to commit. A field
+write's value is a const item, placed in its field at compile time
+(`routed!`). The same procedure serves the RX gain's programs, the TX
+calibration and the TX IQ loopback. A write that runs out is written to the
+PHY's diagnostic record.
+
+The PHY's diagnostic record ([`record`](src/record.rs)) keeps the last wait
+of its hardware that ran out (a PBUS force test or an analog-bus
+transaction, with its site) and a saturating count since the registration
+began; a guard reads it as `state().record()`. A fault names only the
+hardware's cause ([`fault::PhyFault`](src/fault.rs)).
+
+The PBUS procedures ([`analog::pbus`](src/analog/pbus.rs)) are whole: a force
+test (one command, then its observations in one 20 µs window, the first
+observation the window's first attempt), the clear (twelve force tests
+between the debug and work modes) and the force-TX/RX pair (`ForceTxRx`:
+two phases of one word, each followed by a 1 µs settle, no observation).
 
 Diagnostics retain bounded timing and command observations and report only
 after the root returns. Overflow or incomplete event pairing invalidates the

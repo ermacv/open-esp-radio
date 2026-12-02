@@ -345,29 +345,9 @@ impl Io {
         }
         .map_err(|_| Failure::Binding)
     }
-    pub(super) fn start_pbus(
-        &mut self,
-        binding: &mut PhyPbusHardwareBinding,
-    ) -> Result<(), Failure> {
-        self.atom();
-        binding.started().map_err(|_| Failure::Binding)
-    }
-    pub(super) fn sample_pbus(
-        &mut self,
-        binding: &mut PhyPbusHardwareBinding,
-    ) -> Result<PhyPbusHardwareObservation, Failure> {
-        self.atom();
-        binding
-            .observe_completed(!self.busy.get())
-            .map_err(|_| Failure::Binding)
-    }
     pub(super) fn temperature_code(&mut self) -> u8 {
         self.atom();
         self.code
-    }
-    pub(super) fn clear_pbus_control(&mut self, _: bool) -> Result<bool, Failure> {
-        self.atom();
-        Ok(true)
     }
 }
 impl Registers for Io {
@@ -590,28 +570,6 @@ fn a_start_busy_at_its_deadline_gets_one_last_attempt() {
     }
 }
 #[test]
-fn pbus_timeout_keeps_its_source_completion_and_never_consumes_a_late_result() {
-    let clock = VirtualClock::<1>::new();
-    let mut binding = PhyPbusHardwareBinding::new(PhyPbusForceTest::new(1, 2, 3));
-    let mut job = Job::pbus(&mut binding, clock.now()).expect("deadline fits");
-    let mut io = Io::default();
-    io.busy.set(true);
-    assert_eq!(
-        io.advance::<TestDelay, _>(&mut job, &clock, clock.now()),
-        Step::Runnable
-    );
-    assert_eq!(
-        io.advance::<TestDelay, _>(&mut job, &clock, clock.now()),
-        Step::WaitAt(clock.now().checked_add(RETRY).expect("time fits"))
-    );
-    clock.advance(Duration::from_micros(21)).expect("time fits");
-    assert!(matches!(
-        io.advance::<TestDelay, _>(&mut job, &clock, clock.now()),
-        Step::Complete
-    ));
-    assert_eq!(io.atoms.get(), 2);
-}
-#[test]
 fn overflowing_deadlines_are_typed_failures_before_publication() {
     let clock = VirtualClock::<1>::starting_at(Instant::from_micros(u64::MAX - 10));
     let mut transaction = read();
@@ -694,30 +652,6 @@ fn sliced_t7_matches_the_old_action_write_and_result_sequence_for_all_sensor_cod
             assert_eq!(io.actions, old.actions);
         }
     }
-}
-#[test]
-fn pbus_clear_preserves_all_commands_and_the_conditional_settle_tail() {
-    let clock = VirtualClock::<1>::new();
-    let mut transition = PhyPbusClearTransition::new();
-    let mut job = Job::clear_pbus(&mut transition, clock.now()).expect("deadline fits");
-    let mut io = Io::default();
-    for _ in 0..100 {
-        let before = io.atoms.get();
-        let step = io.advance::<TestDelay, _>(&mut job, &clock, clock.now());
-        assert!(io.atoms.get() - before <= 1);
-        if step == Step::Complete {
-            assert_eq!(
-                job.outcome(),
-                Some(Outcome::PbusClear(PhyPbusClearOutcome::Cleared))
-            );
-            assert_eq!(io.atoms.get(), 26);
-            return;
-        }
-        if let Step::WaitAt(at) = step {
-            clock.advance_to(at);
-        }
-    }
-    panic!("PBus clear completes within its finite command count");
 }
 
 #[test]

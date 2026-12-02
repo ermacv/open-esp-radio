@@ -6,7 +6,7 @@
 //! no radio or retained-state effect, so it is deliberately absent.
 
 use crate::{
-    analog::pbus::{PhyForceTxRxCompletion, PhyForceTxRxEdge, PhyForceTxRxRunning},
+    analog::pbus::ForceTxRx,
     calibration::math::{absolute_temperature, saturate_signed},
     tracking::parameters::temperature_to_tracking_power,
 };
@@ -94,8 +94,9 @@ pub enum PhyTxPowerTrackingAction {
     SetBbpllCalibration {
         calibration: PhyBbpllCalibration,
     },
-    /// One edge of the gain child's outermost force-TX/RX pair.
-    ForceTxRx(PhyForceTxRxEdge),
+    /// The force or the release of the gain child's outermost force-TX/RX
+    /// pair, whole.
+    ForceTxRx(ForceTxRx),
     RegenerateWifiGain {
         channel: u16,
         gain_base: i8,
@@ -106,7 +107,7 @@ pub enum PhyTxPowerTrackingAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxPowerTrackingCompletion {
     BbpllCalibrationSet { calibration: PhyBbpllCalibration },
-    ForceTxRx(PhyForceTxRxCompletion),
+    TxRxForced(ForceTxRx),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -118,9 +119,9 @@ pub enum PhyTxPowerTrackingTransitionError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyTxPowerTrackingStep {
     BbpllOn,
-    ForceTxRx(PhyForceTxRxRunning),
+    ForceTxRx,
     RegenerateGain,
-    ReleaseTxRx(PhyForceTxRxRunning),
+    ReleaseTxRx,
     BbpllOff,
     Complete,
 }
@@ -177,9 +178,11 @@ impl PhyTxPowerTrackingTransition {
             PhyTxPowerTrackingStep::BbpllOn => PhyTxPowerTrackingAction::SetBbpllCalibration {
                 calibration: PhyBbpllCalibration::Enabled,
             },
-            PhyTxPowerTrackingStep::ForceTxRx(child)
-            | PhyTxPowerTrackingStep::ReleaseTxRx(child) => {
-                PhyTxPowerTrackingAction::ForceTxRx(child.edge())
+            PhyTxPowerTrackingStep::ForceTxRx => {
+                PhyTxPowerTrackingAction::ForceTxRx(ForceTxRx::Hold)
+            }
+            PhyTxPowerTrackingStep::ReleaseTxRx => {
+                PhyTxPowerTrackingAction::ForceTxRx(ForceTxRx::Release)
             }
             PhyTxPowerTrackingStep::RegenerateGain => {
                 PhyTxPowerTrackingAction::RegenerateWifiGain {
@@ -196,7 +199,7 @@ impl PhyTxPowerTrackingTransition {
 
     const fn after_gain(&self) -> PhyTxPowerTrackingStep {
         if self.publishes {
-            PhyTxPowerTrackingStep::ReleaseTxRx(PhyForceTxRxRunning::start(false))
+            PhyTxPowerTrackingStep::ReleaseTxRx
         } else {
             PhyTxPowerTrackingStep::BbpllOff
         }
@@ -225,31 +228,19 @@ impl PhyTxPowerTrackingTransition {
                 },
             ) => {
                 if self.publishes {
-                    PhyTxPowerTrackingStep::ForceTxRx(PhyForceTxRxRunning::start(true))
+                    PhyTxPowerTrackingStep::ForceTxRx
                 } else {
                     PhyTxPowerTrackingStep::RegenerateGain
                 }
             }
             (
-                PhyTxPowerTrackingStep::ForceTxRx(child),
-                PhyTxPowerTrackingCompletion::ForceTxRx(completion),
-            ) => match child
-                .advance(completion)
-                .map_err(|_| PhyTxPowerTrackingTransitionError::WrongCompletion)?
-            {
-                Some(child) => PhyTxPowerTrackingStep::ForceTxRx(child),
-                None => PhyTxPowerTrackingStep::RegenerateGain,
-            },
+                PhyTxPowerTrackingStep::ForceTxRx,
+                PhyTxPowerTrackingCompletion::TxRxForced(ForceTxRx::Hold),
+            ) => PhyTxPowerTrackingStep::RegenerateGain,
             (
-                PhyTxPowerTrackingStep::ReleaseTxRx(child),
-                PhyTxPowerTrackingCompletion::ForceTxRx(completion),
-            ) => match child
-                .advance(completion)
-                .map_err(|_| PhyTxPowerTrackingTransitionError::WrongCompletion)?
-            {
-                Some(child) => PhyTxPowerTrackingStep::ReleaseTxRx(child),
-                None => PhyTxPowerTrackingStep::BbpllOff,
-            },
+                PhyTxPowerTrackingStep::ReleaseTxRx,
+                PhyTxPowerTrackingCompletion::TxRxForced(ForceTxRx::Release),
+            ) => PhyTxPowerTrackingStep::BbpllOff,
             (
                 PhyTxPowerTrackingStep::BbpllOff,
                 PhyTxPowerTrackingCompletion::BbpllCalibrationSet {
@@ -277,7 +268,7 @@ pub(crate) struct ControlBinding(ControlEdge);
 #[derive(Clone, Copy)]
 enum ControlEdge {
     SetBbpllCalibration { calibration: PhyBbpllCalibration },
-    ForceTxRx(PhyForceTxRxEdge),
+    ForceTxRx(ForceTxRx),
 }
 impl ControlBinding {
     pub fn lower(action: PhyTxPowerTrackingAction) -> Result<Self, PhyTxPowerTrackingBindingError> {
@@ -285,18 +276,16 @@ impl ControlBinding {
             PhyTxPowerTrackingAction::SetBbpllCalibration { calibration } => {
                 Ok(Self(ControlEdge::SetBbpllCalibration { calibration }))
             }
-            PhyTxPowerTrackingAction::ForceTxRx(edge) => Ok(Self(ControlEdge::ForceTxRx(edge))),
+            PhyTxPowerTrackingAction::ForceTxRx(force) => Ok(Self(ControlEdge::ForceTxRx(force))),
             _ => Err(PhyTxPowerTrackingBindingError::UnsupportedAction),
         }
     }
-    pub const fn delay_micros(&self) -> Option<u32> {
-        match self.0 {
-            ControlEdge::ForceTxRx(PhyForceTxRxEdge::DelayMicros { micros, .. }) => Some(micros),
-            _ => None,
-        }
-    }
-    pub fn execute_target(
+    pub fn execute_target<
+        D: crate::executor::wait::PhyShortDelay,
+        K: oer_portable_settle::SettleCounter + ?Sized,
+    >(
         self,
+        counter: &K,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     ) -> PhyTxPowerTrackingCompletion {
         match self.0 {
@@ -307,21 +296,10 @@ impl ControlBinding {
                 );
                 PhyTxPowerTrackingCompletion::BbpllCalibrationSet { calibration }
             }
-            ControlEdge::ForceTxRx(PhyForceTxRxEdge::Configure { phase }) => {
-                oer_chips_esp32s31_hal::radio::phy::pbus::configure_force_txrx(registers, phase);
-                PhyTxPowerTrackingCompletion::ForceTxRx(PhyForceTxRxCompletion::Configured {
-                    phase,
-                })
+            ControlEdge::ForceTxRx(force) => {
+                crate::analog::pbus::force_txrx::<D, _>(counter, registers, force);
+                PhyTxPowerTrackingCompletion::TxRxForced(force)
             }
-            ControlEdge::ForceTxRx(PhyForceTxRxEdge::DelayMicros {
-                enabled,
-                completed_phase,
-                micros,
-            }) => PhyTxPowerTrackingCompletion::ForceTxRx(PhyForceTxRxCompletion::DelayElapsed {
-                enabled,
-                completed_phase,
-                micros,
-            }),
         }
     }
 }

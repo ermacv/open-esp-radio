@@ -10,15 +10,6 @@ pub(crate) use io::Registers;
 use oer_portable_cooperate::CooperativeTimer as Timer;
 
 use crate::executor::wait::Waited;
-#[cfg(test)]
-use crate::{
-    analog::pbus::{
-        PhyPbusClearAction, PhyPbusClearCompletion, PhyPbusClearOutcome, PhyPbusClearTransition,
-        PhyPbusForceTest, PhyPbusHardwareAction, PhyPbusHardwareBinding,
-        PhyPbusHardwareObservation,
-    },
-    calibration::cold::PhyColdI2cOutcome,
-};
 use crate::{
     calibration::cold::{PhyColdI2cAction, PhyColdI2cObservation, PhyColdI2cTransaction},
     tracking::observation::{EngineTiming, ReadinessTrace},
@@ -60,17 +51,6 @@ pub(crate) enum Failure {
     Binding,
     Target(crate::target_executor::PhyTargetPortError),
 }
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Outcome {
-    I2c(PhyColdI2cOutcome),
-    Code(u8),
-    Pbus {
-        transaction: PhyPbusForceTest,
-        completed: bool,
-    },
-    PbusClear(PhyPbusClearOutcome),
-}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Step {
     Runnable,
@@ -96,13 +76,6 @@ enum Work<'a> {
     CountedI2c(i2c::Counted<'a>),
     I2c(&'a mut PhyColdI2cTransaction),
     Code(Option<u8>),
-    #[cfg(test)]
-    Pbus(&'a mut PhyPbusHardwareBinding),
-    #[cfg(test)]
-    PbusClear {
-        transition: &'a mut PhyPbusClearTransition,
-        command: Option<PhyPbusHardwareBinding>,
-    },
 }
 
 pub(crate) struct Job<'a> {
@@ -199,28 +172,6 @@ impl<'a> Job<'a> {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn pbus(
-        binding: &'a mut PhyPbusHardwareBinding,
-        now: Instant,
-    ) -> Result<Self, Failure> {
-        Self::new(Work::Pbus(binding), now, false)
-    }
-    #[cfg(test)]
-    pub(crate) fn clear_pbus(
-        transition: &'a mut PhyPbusClearTransition,
-        now: Instant,
-    ) -> Result<Self, Failure> {
-        Self::new(
-            Work::PbusClear {
-                transition,
-                command: None,
-            },
-            now,
-            false,
-        )
-    }
-
     pub(crate) fn code_value(&self) -> Result<u8, Failure> {
         if let Work::Code(Some(value)) = self.work
             && self.finished
@@ -228,35 +179,6 @@ impl<'a> Job<'a> {
             return Ok(value);
         }
         Err(Failure::Binding)
-    }
-    #[cfg(test)]
-    pub(crate) fn outcome(&self) -> Option<Outcome> {
-        if !self.finished {
-            return None;
-        }
-        Some(match &self.work {
-            Work::I2c(transaction) => match transaction.action() {
-                PhyColdI2cAction::Complete(outcome) => Outcome::I2c(outcome),
-                _ => return None,
-            },
-            Work::Code(Some(value)) => Outcome::Code(*value),
-            Work::Pbus(binding) => match binding.action() {
-                PhyPbusHardwareAction::Complete(transaction) => Outcome::Pbus {
-                    transaction,
-                    completed: true,
-                },
-                PhyPbusHardwareAction::Start(transaction)
-                | PhyPbusHardwareAction::AwaitCompletionEdge(transaction) => Outcome::Pbus {
-                    transaction,
-                    completed: false,
-                },
-            },
-            Work::PbusClear { transition, .. } => match transition.action() {
-                PhyPbusClearAction::Complete(outcome) => Outcome::PbusClear(outcome),
-                _ => return None,
-            },
-            _ => return None,
-        })
     }
 
     /// One admitted hardware checkpoint, or terminal software-only recognition.
@@ -451,114 +373,6 @@ impl<'a> Job<'a> {
                             return Ok(Step::Runnable);
                         }
                     }
-                }
-            }
-            #[cfg(test)]
-            Work::Pbus(binding) => {
-                if matches!(binding.action(), PhyPbusHardwareAction::Complete(_)) {
-                    return Ok(Step::Complete);
-                }
-                if now > self.deadline {
-                    return Ok(Step::Complete);
-                }
-                if matches!(binding.action(), PhyPbusHardwareAction::Start(_)) {
-                    io.pbus(binding, true)?;
-                    self.deadline = deadline(now)?;
-                    return Ok(Step::Runnable);
-                }
-                if io.pbus(binding, false)? == PhyPbusHardwareObservation::EdgeConsumed {
-                    // Every deadline was checked as start + EDGE_MICROS, so this cannot underflow.
-                    self.ready_started = Some(Instant::from_micros(
-                        self.deadline.as_micros().wrapping_sub(EDGE_MICROS),
-                    ));
-                    return Ok(Step::Runnable);
-                }
-                if now == self.deadline {
-                    return Ok(Step::Complete);
-                }
-            }
-            #[cfg(test)]
-            Work::PbusClear {
-                transition,
-                command,
-            } => {
-                if let Some(binding) = command {
-                    let transaction = match binding.action() {
-                        PhyPbusHardwareAction::Start(t)
-                        | PhyPbusHardwareAction::AwaitCompletionEdge(t)
-                        | PhyPbusHardwareAction::Complete(t) => t,
-                    };
-                    let completed = matches!(binding.action(), PhyPbusHardwareAction::Complete(_));
-                    if completed || now > self.deadline {
-                        transition
-                            .advance(if completed {
-                                PhyPbusClearCompletion::ForceTestCompleted(transaction)
-                            } else {
-                                PhyPbusClearCompletion::ForceTestTimedOut(transaction)
-                            })
-                            .map_err(|_| Failure::Binding)?;
-                        *command = None;
-                        return Ok(Step::Runnable);
-                    }
-                    if matches!(binding.action(), PhyPbusHardwareAction::Start(_)) {
-                        io.pbus(binding, true)?;
-                        self.deadline = deadline(now)?;
-                        return Ok(Step::Runnable);
-                    }
-                    if io.pbus(binding, false)? == PhyPbusHardwareObservation::EdgeConsumed {
-                        self.ready_started = Some(Instant::from_micros(
-                            self.deadline.as_micros().wrapping_sub(EDGE_MICROS),
-                        ));
-                        return Ok(Step::Runnable);
-                    }
-                    if now == self.deadline {
-                        transition
-                            .advance(PhyPbusClearCompletion::ForceTestTimedOut(transaction))
-                            .map_err(|_| Failure::Binding)?;
-                        *command = None;
-                        return Ok(Step::Runnable);
-                    }
-                } else {
-                    let completion = match transition.action() {
-                        PhyPbusClearAction::Complete(_) => {
-                            return Ok(Step::Complete);
-                        }
-                        PhyPbusClearAction::ForceTest(transaction) => {
-                            *command = Some(PhyPbusHardwareBinding::new(transaction));
-                            self.deadline = deadline(now)?;
-                            return Ok(Step::Runnable);
-                        }
-                        PhyPbusClearAction::ConfigureDebugMode => {
-                            io.pbus_control(clock, false)?;
-                            PhyPbusClearCompletion::DebugModeConfigured
-                        }
-                        PhyPbusClearAction::ConfigureWorkMode => {
-                            let settled = io.pbus_control(clock, true)?;
-                            transition
-                                .advance(PhyPbusClearCompletion::WorkModeConfigured {
-                                    settle_required: settled,
-                                })
-                                .map_err(|_| Failure::Binding)?;
-                            if settled {
-                                for completion in [
-                                    PhyPbusClearCompletion::DelayElapsed,
-                                    PhyPbusClearCompletion::WorkModePulseConfigured,
-                                    PhyPbusClearCompletion::DelayElapsed,
-                                    PhyPbusClearCompletion::WorkModePulseCleared,
-                                ] {
-                                    transition
-                                        .advance(completion)
-                                        .map_err(|_| Failure::Binding)?;
-                                }
-                            }
-                            return Ok(Step::Runnable);
-                        }
-                        _ => return Err(Failure::Binding),
-                    };
-                    transition
-                        .advance(completion)
-                        .map_err(|_| Failure::Binding)?;
-                    return Ok(Step::Runnable);
                 }
             }
         }

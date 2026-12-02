@@ -1,5 +1,6 @@
 use super::*;
 use crate::analog::i2c::analog_i2c;
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 
 fn tone_sar_completion(action: PhyToneSarAction, value: u16) -> PhyToneSarCompletion {
     match action {
@@ -317,7 +318,7 @@ fn tone_sar_observation_budget_restarts_for_each_conversion() {
 
 #[test]
 fn tx_cap_lowering_covers_every_nested_operation_class() {
-    let i2c = analog_i2c::rfpll::capacitor_low::ADDRESS;
+    let field = routed!(analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_LOW, 3);
     assert!(matches!(
         PhyTxCapExternalBinding::lower(PhyTxCapAction::Environment(
             PhyTxCalibrationEnvironmentAction::ConfigurePbusDebugMode
@@ -328,7 +329,10 @@ fn tx_cap_lowering_covers_every_nested_operation_class() {
     ));
     assert!(matches!(
         PhyTxCalibrationEnvironmentExternalBinding::lower(
-            PhyTxCalibrationEnvironmentAction::ForcePbus(PhyPbusForceTest::new(1, 1, 0))
+            PhyTxCalibrationEnvironmentAction::ForcePbus(ForceTest::new(
+                PbusPoint::new(Selector::Bb, PbusPath::First),
+                0
+            ))
         ),
         Ok(PhyTxCalibrationEnvironmentExternalBinding::Pbus(_))
     ));
@@ -350,10 +354,8 @@ fn tx_cap_lowering_covers_every_nested_operation_class() {
         ))
     ));
     assert!(matches!(
-        PhyTxCapExternalBinding::lower(PhyTxCapAction::I2c(
-            oer_chips_family_drivers_regi2c::Action::Read { address: i2c }
-        )),
-        Ok(PhyTxCapExternalBinding::I2c(_))
+        PhyTxCapExternalBinding::lower(PhyTxCapAction::WriteField(field)),
+        Ok(PhyTxCapExternalBinding::Field(_))
     ));
     assert!(matches!(
         PhyTxCapExternalBinding::lower(PhyTxCapAction::Attenuation(
@@ -368,14 +370,11 @@ fn tx_cap_lowering_covers_every_nested_operation_class() {
         ))
     ));
     assert!(matches!(
-        PhyTxCapExternalBinding::lower(PhyTxCapAction::Search(PhyTxCapSearchAction::I2c(
-            oer_chips_family_drivers_regi2c::Action::Write {
-                address: i2c,
-                value: 3,
-            }
+        PhyTxCapExternalBinding::lower(PhyTxCapAction::Search(PhyTxCapSearchAction::WriteField(
+            field
         ))),
         Ok(PhyTxCapExternalBinding::Search(
-            PhyTxCapSearchExternalBinding::I2c(_)
+            PhyTxCapSearchExternalBinding::Field(_)
         ))
     ));
     assert!(matches!(

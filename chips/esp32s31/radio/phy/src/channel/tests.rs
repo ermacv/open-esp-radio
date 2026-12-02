@@ -1,5 +1,4 @@
 use super::*;
-use oer_chips_esp32s31_hal::types::PhyForceTxRxPhase;
 
 const PARAMETERS: PhyChipChannelParameters = PhyChipChannelParameters {
     frequency_offset: 0,
@@ -52,9 +51,7 @@ fn temperature_completion(action: PhyTemperatureAction) -> PhyTemperatureComplet
 fn direct_completion(action: PhyChipChannelAction, ready: bool) -> PhyChipChannelCompletion {
     match action {
         PhyChipChannelAction::SetAgc { enabled } => PhyChipChannelCompletion::AgcSet { enabled },
-        PhyChipChannelAction::ConfigureForceTxRx { phase } => {
-            PhyChipChannelCompletion::ForceTxRxConfigured { phase }
-        }
+        PhyChipChannelAction::ForceTxRx(force) => PhyChipChannelCompletion::TxRxForced(force),
         PhyChipChannelAction::SetBbpllCalibration { calibration } => {
             PhyChipChannelCompletion::BbpllCalibrationSet { calibration }
         }
@@ -137,7 +134,8 @@ fn pure_channel_frequency_helpers_match_24ghz_reference_edges() {
     assert_eq!(frequency_to_channel(2_484), 14);
 }
 
-/// Force-TX/RX writes and the neighbouring AGC/BBPLL edges of one channel run.
+/// The forces of TX/RX and the neighbouring AGC/BBPLL edges of one channel
+/// run.
 fn force_edges(mut transition: PhyChipChannelTransition) -> std::vec::Vec<PhyChipChannelAction> {
     let mut edges = std::vec::Vec::new();
     loop {
@@ -146,12 +144,8 @@ fn force_edges(mut transition: PhyChipChannelTransition) -> std::vec::Vec<PhyChi
             PhyChipChannelAction::Complete(_) | PhyChipChannelAction::Failed(_) => return edges,
             PhyChipChannelAction::SetAgc { .. }
             | PhyChipChannelAction::SetBbpllCalibration { .. }
-            | PhyChipChannelAction::ConfigureForceTxRx { .. }
+            | PhyChipChannelAction::ForceTxRx(_)
             | PhyChipChannelAction::ClearDcMemory => edges.push(action),
-            PhyChipChannelAction::DelayMicros {
-                phase: PhyChipChannelDelay::ForceTxRx { .. },
-                ..
-            } => edges.push(action),
             _ => {}
         }
         transition.advance(direct_completion(action, true)).unwrap();
@@ -161,20 +155,11 @@ fn force_edges(mut transition: PhyChipChannelTransition) -> std::vec::Vec<PhyChi
 #[test]
 fn channel_force_pairs_follow_the_vendor_nesting_count() {
     let sequence = |enabled| {
-        (0..2).flat_map(move |phase| {
-            [
-                PhyChipChannelAction::ConfigureForceTxRx {
-                    phase: phase_image(enabled, phase),
-                },
-                PhyChipChannelAction::DelayMicros {
-                    phase: PhyChipChannelDelay::ForceTxRx {
-                        enabled,
-                        completed_phase: phase,
-                    },
-                    micros: 1,
-                },
-            ]
-        })
+        [PhyChipChannelAction::ForceTxRx(if enabled {
+            ForceTxRx::Hold
+        } else {
+            ForceTxRx::Release
+        })]
     };
     let agc = |enabled| PhyChipChannelAction::SetAgc { enabled };
     let bbpll = |calibration| PhyChipChannelAction::SetBbpllCalibration { calibration };
@@ -331,18 +316,12 @@ fn frequency_timeout_runs_full_radio_cleanup() {
         })
         .unwrap();
     // The failed channel still leaves its force-TX/RX level.
-    for phase in 0..2 {
-        assert_eq!(
-            transition.action(),
-            PhyChipChannelAction::ConfigureForceTxRx {
-                phase: phase_image(false, phase)
-            }
-        );
-        let completion = direct_completion(transition.action(), false);
-        transition.advance(completion).unwrap();
-        let completion = direct_completion(transition.action(), false);
-        transition.advance(completion).unwrap();
-    }
+    assert_eq!(
+        transition.action(),
+        PhyChipChannelAction::ForceTxRx(ForceTxRx::Release)
+    );
+    let completion = direct_completion(transition.action(), false);
+    transition.advance(completion).unwrap();
     assert_eq!(transition.action(), PhyChipChannelAction::ClearDcMemory);
     transition
         .advance(PhyChipChannelCompletion::DcMemoryCleared)
@@ -451,16 +430,4 @@ fn retained_wake_tx_cap_selects_both_channel_group_nibbles() {
     assert_eq!(retained_tx_cap_value(8, capacitance), 0x43);
     assert_eq!(retained_tx_cap_value(9, capacitance), 0x65);
     assert_eq!(retained_tx_cap_value(13, capacitance), 0x65);
-}
-
-/// The force-mode image the vendor writes for a sequence of `enabled`
-/// at its `phase` (0 the initial write, 1 the final), written apart from
-/// the code under test.
-fn phase_image(enabled: bool, phase: u8) -> PhyForceTxRxPhase {
-    match (enabled, phase) {
-        (true, 0) => PhyForceTxRxPhase::EnableInitialPhase,
-        (true, _) => PhyForceTxRxPhase::EnableFinalPhase,
-        (false, 0) => PhyForceTxRxPhase::DisableInitialPhase,
-        (false, _) => PhyForceTxRxPhase::DisableFinalPhase,
-    }
 }

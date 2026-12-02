@@ -1,20 +1,21 @@
 use super::*;
-use crate::analog::pbus::PhyPbusForceTest;
+use crate::analog::pbus::ForceTest;
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 
 #[test]
 fn transition_reproduces_all_pbus_commands_and_async_edges() {
     let expected = [
-        PhyPbusForceTest::new(4, 1, 0),
-        PhyPbusForceTest::new(4, 2, 1),
-        PhyPbusForceTest::new(5, 1, 0),
-        PhyPbusForceTest::new(0, 1, 0x40),
-        PhyPbusForceTest::new(0, 2, 0xbf),
-        PhyPbusForceTest::new(1, 1, 0x189),
-        PhyPbusForceTest::new(1, 2, 0),
-        PhyPbusForceTest::new(2, 1, 0x100),
-        PhyPbusForceTest::new(3, 1, 0x100),
-        PhyPbusForceTest::new(2, 2, 0x100),
-        PhyPbusForceTest::new(3, 2, 0x100),
+        ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0xbf),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x100),
+        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x100),
+        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
+        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
     ];
     let mut transition = PhyRxSaturationTransition::new(0xbf);
     assert_eq!(
@@ -82,17 +83,17 @@ fn sample_rejects_stale_index() {
         .advance(PhyRxSaturationCompletion::DebugModeConfigured)
         .unwrap();
     for transaction in [
-        PhyPbusForceTest::new(4, 1, 0),
-        PhyPbusForceTest::new(4, 2, 1),
-        PhyPbusForceTest::new(5, 1, 0),
-        PhyPbusForceTest::new(0, 1, 0x40),
-        PhyPbusForceTest::new(0, 2, 0),
-        PhyPbusForceTest::new(1, 1, 0x189),
-        PhyPbusForceTest::new(1, 2, 0),
-        PhyPbusForceTest::new(2, 1, 0x100),
-        PhyPbusForceTest::new(3, 1, 0x100),
-        PhyPbusForceTest::new(2, 2, 0x100),
-        PhyPbusForceTest::new(3, 2, 0x100),
+        ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x100),
+        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x100),
+        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
+        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
     ] {
         transition
             .advance(PhyRxSaturationCompletion::PbusCompleted(transaction))
@@ -125,7 +126,7 @@ fn sample_binding_accepts_only_exact_one_shot_poll_action() {
 
 #[test]
 fn timeout_still_restores_work_mode_before_terminal_state() {
-    let transaction = PhyPbusForceTest::new(4, 1, 0);
+    let transaction = ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0);
     let mut transition = PhyRxSaturationTransition::new(0);
     transition
         .advance(PhyRxSaturationCompletion::DebugModeConfigured)
@@ -153,9 +154,10 @@ fn external_lowering_covers_each_saturation_operation_class() {
         Ok(PhyRxSaturationExternalBinding::Mmio(_))
     ));
     assert!(matches!(
-        PhyRxSaturationExternalBinding::lower(PhyRxSaturationAction::ForcePbus(
-            PhyPbusForceTest::new(4, 1, 0)
-        )),
+        PhyRxSaturationExternalBinding::lower(PhyRxSaturationAction::ForcePbus(ForceTest::new(
+            PbusPoint::new(Selector::RftxA, PbusPath::First),
+            0
+        ))),
         Ok(PhyRxSaturationExternalBinding::Pbus(_))
     ));
     assert!(matches!(
@@ -173,7 +175,10 @@ fn external_lowering_covers_each_saturation_operation_class() {
     ));
     assert!(matches!(
         PhyRxSaturationExternalBinding::lower(PhyRxSaturationAction::Complete(
-            PhyRxSaturationOutcome::PbusTimedOut(PhyPbusForceTest::new(3, 2, 0x100))
+            PhyRxSaturationOutcome::PbusTimedOut(ForceTest::new(
+                PbusPoint::new(Selector::DcoB, PbusPath::Second),
+                0x100
+            ))
         )),
         Err(PhyRxSaturationBindingError::UnsupportedAction)
     ));

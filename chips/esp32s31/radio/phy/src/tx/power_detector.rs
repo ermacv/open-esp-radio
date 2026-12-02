@@ -14,7 +14,8 @@
 //! deadline. The ROM spin loop and synchronous microsecond delays are not
 //! copied.
 
-use crate::analog::pbus::PhyPbusForceTest;
+use crate::analog::pbus::ForceTest;
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use oer_chips_esp32s31_hal::types::PhyClockPair;
 
 // Complete rev0 ROM `phy_pwdet_ref_code+0x24` and `+0x50` load `a0 = 4`
@@ -45,7 +46,7 @@ pub struct PhyPwdetOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyPwdetFailure {
-    PbusTimedOut(PhyPbusForceTest),
+    PbusTimedOut(ForceTest),
     SarReadyDeadlineElapsed {
         measurement_index: u8,
         sample_index: u8,
@@ -69,7 +70,7 @@ pub enum PhyPwdetDelayPhase {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyPwdetAction {
     ConfigurePbusDebugMode,
-    ForcePbus(PhyPbusForceTest),
+    ForcePbus(ForceTest),
     ConfigureTxClock {
         state: PhyClockPair,
     },
@@ -114,8 +115,8 @@ pub enum PhyPwdetAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyPwdetCompletion {
     PbusDebugModeConfigured,
-    PbusCompleted(PhyPbusForceTest),
-    PbusTimedOut(PhyPbusForceTest),
+    PbusCompleted(ForceTest),
+    PbusTimedOut(ForceTest),
     TxClockConfigured {
         state: PhyClockPair,
     },
@@ -242,39 +243,53 @@ enum PhyPwdetStep {
     Failed(PhyPwdetFailure),
 }
 
-const fn enter_pbus_transaction(index: u8, parameters: PhyPwdetParameters) -> PhyPbusForceTest {
+const fn enter_pbus_transaction(index: u8, parameters: PhyPwdetParameters) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(0, 1, 0x080),
-        1 => PhyPbusForceTest::new(0, 2, 0),
-        2 => PhyPbusForceTest::new(4, 2, 0),
-        3 => PhyPbusForceTest::new(1, 1, 0x07c),
-        4 => PhyPbusForceTest::new(2, 1, 0x100),
-        5 => PhyPbusForceTest::new(3, 1, 0x100),
-        6 => PhyPbusForceTest::new(2, 2, 0x100),
-        7 => PhyPbusForceTest::new(3, 2, 0x100),
-        8 => PhyPbusForceTest::new(1, 2, 0),
-        9 => PhyPbusForceTest::new(4, 1, 0x00b),
-        10 => PhyPbusForceTest::new(
-            5,
-            1,
+        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x080),
+        1 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x07c),
+        4 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x100),
+        5 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x100),
+        6 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
+        7 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
+        8 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+        9 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x00b),
+        10 => ForceTest::new(
+            PbusPoint::new(Selector::RftxB, PbusPath::First),
             (parameters.pbus_tx_path_value as u16).wrapping_add(0x1c0),
         ),
-        11 => PhyPbusForceTest::new(2, 1, parameters.dco[0]),
-        12 => PhyPbusForceTest::new(3, 1, parameters.dco[1]),
-        13 => PhyPbusForceTest::new(2, 2, parameters.dco[2]),
-        _ => PhyPbusForceTest::new(3, 2, parameters.dco[3]),
+        11 => ForceTest::new(
+            PbusPoint::new(Selector::DcoA, PbusPath::First),
+            parameters.dco[0],
+        ),
+        12 => ForceTest::new(
+            PbusPoint::new(Selector::DcoB, PbusPath::First),
+            parameters.dco[1],
+        ),
+        13 => ForceTest::new(
+            PbusPoint::new(Selector::DcoA, PbusPath::Second),
+            parameters.dco[2],
+        ),
+        _ => ForceTest::new(
+            PbusPoint::new(Selector::DcoB, PbusPath::Second),
+            parameters.dco[3],
+        ),
     }
 }
 
-const fn exit_pbus_transaction(index: u8, parameters: PhyPwdetParameters) -> PhyPbusForceTest {
+const fn exit_pbus_transaction(index: u8, parameters: PhyPwdetParameters) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(4, 1, 0),
-        1 => PhyPbusForceTest::new(4, 2, 1),
-        2 => PhyPbusForceTest::new(5, 1, 0),
-        3 => PhyPbusForceTest::new(0, 1, 0x040),
-        4 => PhyPbusForceTest::new(0, 2, parameters.pbus_rx_path_value as u16),
-        5 => PhyPbusForceTest::new(1, 1, 0x189),
-        _ => PhyPbusForceTest::new(1, 2, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x040),
+        4 => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+            parameters.pbus_rx_path_value as u16,
+        ),
+        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     }
 }
 
@@ -298,7 +313,7 @@ const fn delay_phase(armed: bool, measurement_index: u8, sample_index: u8) -> Ph
 
 const fn terminal_after_pbus_timeout(
     terminal: PhyPwdetTerminal,
-    transaction: PhyPbusForceTest,
+    transaction: ForceTest,
 ) -> PhyPwdetTerminal {
     match terminal {
         PhyPwdetTerminal::Complete(_) => {
@@ -1010,141 +1025,39 @@ impl PhyPwdetMmioBinding {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg(test)]
-pub enum PhyPwdetPbusBindingAction {
-    Start(PhyPbusForceTest),
-    SampleCompletion(PhyPbusForceTest),
-    Complete(PhyPbusForceTest),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyPwdetPbusObservation {
-    StillPending,
-    Completed,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyPwdetPbusBindingError {
     NotPbusAction,
-    WrongEdge,
-    AlreadyComplete,
-    Incomplete,
 }
 
-/// Non-cloneable owner of one PBus publication and its completion polling.
-///
-/// No PBus completion IRQ has been proved. `sample_target_once` therefore
-/// retains the status poll but performs exactly one volatile read. A busy
-/// result preserves the phase; only the outer async executor may schedule
-/// another sample or convert its finite deadline into a timeout completion.
+/// The force test of one action: its command, and the parent's two
+/// inputs, done or its window run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyPwdetPbusBinding {
-    transaction: PhyPbusForceTest,
-    hardware: crate::analog::pbus::PhyPbusHardwareBinding,
+    transaction: ForceTest,
 }
 
 impl PhyPwdetPbusBinding {
     pub fn new(action: PhyPwdetAction) -> Result<Self, PhyPwdetPbusBindingError> {
         match action {
-            PhyPwdetAction::ForcePbus(transaction) => Ok(Self {
-                transaction,
-                hardware: crate::analog::pbus::PhyPbusHardwareBinding::new(transaction),
-            }),
+            PhyPwdetAction::ForcePbus(transaction) => Ok(Self { transaction }),
             _ => Err(PhyPwdetPbusBindingError::NotPbusAction),
         }
     }
-
-    #[cfg(test)]
-    pub const fn action(&self) -> PhyPwdetPbusBindingAction {
-        match self.hardware.action() {
-            crate::analog::pbus::PhyPbusHardwareAction::Start(_) => {
-                PhyPwdetPbusBindingAction::Start(self.transaction)
-            }
-            crate::analog::pbus::PhyPbusHardwareAction::AwaitCompletionEdge(_) => {
-                PhyPwdetPbusBindingAction::SampleCompletion(self.transaction)
-            }
-            crate::analog::pbus::PhyPbusHardwareAction::Complete(_) => {
-                PhyPwdetPbusBindingAction::Complete(self.transaction)
-            }
-        }
-    }
-
-    #[cfg(test)]
-    pub fn started(&mut self) -> Result<(), PhyPwdetPbusBindingError> {
-        self.hardware.started().map_err(map_pbus_hardware_error)
-    }
-
-    #[cfg(test)]
-    pub fn observe_completed(
-        &mut self,
-        completed: bool,
-    ) -> Result<PhyPwdetPbusObservation, PhyPwdetPbusBindingError> {
-        match self
-            .hardware
-            .observe_completed(completed)
-            .map_err(map_pbus_hardware_error)?
-        {
-            crate::analog::pbus::PhyPbusHardwareObservation::StillPending => {
-                Ok(PhyPwdetPbusObservation::StillPending)
-            }
-            crate::analog::pbus::PhyPbusHardwareObservation::EdgeConsumed => {
-                Ok(PhyPwdetPbusObservation::Completed)
-            }
-        }
-    }
-
-    pub fn start_target(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), PhyPwdetPbusBindingError> {
-        self.hardware
-            .start_target(registers)
-            .map_err(map_pbus_hardware_error)
-    }
-
-    pub fn sample_target_once(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<PhyPwdetPbusObservation, PhyPwdetPbusBindingError> {
-        match self
-            .hardware
-            .observe_target_edge(registers)
-            .map_err(map_pbus_hardware_error)?
-        {
-            crate::analog::pbus::PhyPbusHardwareObservation::StillPending => {
-                Ok(PhyPwdetPbusObservation::StillPending)
-            }
-            crate::analog::pbus::PhyPbusHardwareObservation::EdgeConsumed => {
-                Ok(PhyPwdetPbusObservation::Completed)
-            }
-        }
-    }
-
-    pub fn into_completion(self) -> Result<PhyPwdetCompletion, PhyPwdetPbusBindingError> {
-        self.hardware
-            .into_transaction()
-            .map(PhyPwdetCompletion::PbusCompleted)
-            .map_err(map_pbus_hardware_error)
-    }
-
-    pub const fn into_timeout_completion(self) -> PhyPwdetCompletion {
-        PhyPwdetCompletion::PbusTimedOut(self.transaction)
-    }
 }
 
-fn map_pbus_hardware_error(
-    error: crate::analog::pbus::PhyPbusHardwareBindingError,
-) -> PhyPwdetPbusBindingError {
-    match error {
-        crate::analog::pbus::PhyPbusHardwareBindingError::WrongEdge => {
-            PhyPwdetPbusBindingError::WrongEdge
-        }
-        crate::analog::pbus::PhyPbusHardwareBindingError::AlreadyComplete => {
-            PhyPwdetPbusBindingError::AlreadyComplete
-        }
-        crate::analog::pbus::PhyPbusHardwareBindingError::Incomplete => {
-            PhyPwdetPbusBindingError::Incomplete
-        }
+impl crate::analog::pbus::ParentForceTest for PhyPwdetPbusBinding {
+    type Completion = PhyPwdetCompletion;
+
+    fn command(&self) -> crate::analog::pbus::ForceTest {
+        self.transaction
+    }
+
+    fn completed(self) -> PhyPwdetCompletion {
+        PhyPwdetCompletion::PbusCompleted(self.transaction)
+    }
+
+    fn timed_out(self) -> PhyPwdetCompletion {
+        PhyPwdetCompletion::PbusTimedOut(self.transaction)
     }
 }
 

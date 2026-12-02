@@ -83,6 +83,23 @@ macro_rules! placed {
     };
 }
 
+/// `$value` in `$field` on its routed byte, built at compile time: a field
+/// of a block no host serves, or a value wider than its field, fails the
+/// build.
+macro_rules! routed {
+    ($field:expr, $value:expr) => {
+        const {
+            match oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field($field) {
+                Some(field) => match field.place($value) {
+                    Some(value) => value,
+                    None => panic!("the constant fits its analog field"),
+                },
+                None => panic!("a host serves the field's block"),
+            }
+        }
+    };
+}
+
 pub mod executor;
 pub mod serial;
 mod target_executor;

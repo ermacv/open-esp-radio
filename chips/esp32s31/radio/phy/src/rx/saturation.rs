@@ -8,39 +8,43 @@
 //! async timer between samples; neither this transition nor its MMIO leaf
 //! contains a spin loop.
 
-use crate::analog::pbus::PhyPbusForceTest;
+use crate::analog::pbus::ForceTest;
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 
 pub const PHY_RX_SATURATION_DELAY_MICROS: u32 = 5;
 pub const PHY_RX_SATURATION_SAMPLE_COUNT: u8 = 100;
 
 const PHY_RX_SATURATION_PBUS_COUNT: u8 = 11;
 
-const fn pbus_transaction(index: u8, parameter_002: u8) -> PhyPbusForceTest {
+const fn pbus_transaction(index: u8, parameter_002: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(4, 1, 0),
-        1 => PhyPbusForceTest::new(4, 2, 1),
-        2 => PhyPbusForceTest::new(5, 1, 0),
-        3 => PhyPbusForceTest::new(0, 1, 0x40),
-        4 => PhyPbusForceTest::new(0, 2, parameter_002 as u16),
-        5 => PhyPbusForceTest::new(1, 1, 0x189),
-        6 => PhyPbusForceTest::new(1, 2, 0),
-        7 => PhyPbusForceTest::new(2, 1, 0x100),
-        8 => PhyPbusForceTest::new(3, 1, 0x100),
-        9 => PhyPbusForceTest::new(2, 2, 0x100),
-        _ => PhyPbusForceTest::new(3, 2, 0x100),
+        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
+        4 => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+            parameter_002 as u16,
+        ),
+        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+        6 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+        7 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x100),
+        8 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x100),
+        9 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
+        _ => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxSaturationOutcome {
     Measured { saturated_samples: u8, samples: u8 },
-    PbusTimedOut(PhyPbusForceTest),
+    PbusTimedOut(ForceTest),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxSaturationAction {
     ConfigureDebugMode,
-    ForcePbus(PhyPbusForceTest),
+    ForcePbus(ForceTest),
     DelayMicros { micros: u32 },
     SampleStatus { sample_index: u8, samples: u8 },
     ConfigureWorkMode,
@@ -50,8 +54,8 @@ pub enum PhyRxSaturationAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxSaturationCompletion {
     DebugModeConfigured,
-    PbusCompleted(PhyPbusForceTest),
-    PbusTimedOut(PhyPbusForceTest),
+    PbusCompleted(ForceTest),
+    PbusTimedOut(ForceTest),
     DelayElapsed { micros: u32 },
     StatusSampled { sample_index: u8, active: bool },
     WorkModeConfigured,
@@ -233,7 +237,6 @@ impl PhyRxSaturationSampleBinding {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxSaturationBindingError {
     UnsupportedAction,
-    Pbus(crate::analog::pbus::PhyPbusHardwareBindingError),
 }
 
 /// The actions this binding admits.
@@ -283,10 +286,11 @@ impl PhyRxSaturationMmioBinding {
     }
 }
 
+/// The force test of one action: its command, and the parent's two
+/// inputs, done or its window run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyRxSaturationPbusBinding {
-    transaction: PhyPbusForceTest,
-    hardware: crate::analog::pbus::PhyPbusHardwareBinding,
+    transaction: ForceTest,
 }
 
 impl PhyRxSaturationPbusBinding {
@@ -294,37 +298,22 @@ impl PhyRxSaturationPbusBinding {
         let PhyRxSaturationAction::ForcePbus(transaction) = action else {
             return Err(PhyRxSaturationBindingError::UnsupportedAction);
         };
-        Ok(Self {
-            transaction,
-            hardware: crate::analog::pbus::PhyPbusHardwareBinding::new(transaction),
-        })
+        Ok(Self { transaction })
+    }
+}
+
+impl crate::analog::pbus::ParentForceTest for PhyRxSaturationPbusBinding {
+    type Completion = PhyRxSaturationCompletion;
+
+    fn command(&self) -> crate::analog::pbus::ForceTest {
+        self.transaction
     }
 
-    pub fn start_target(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.start_target(registers)
+    fn completed(self) -> PhyRxSaturationCompletion {
+        PhyRxSaturationCompletion::PbusCompleted(self.transaction)
     }
 
-    pub fn observe_target_edge(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_target_edge(registers)
-    }
-
-    pub fn into_completion(self) -> Result<PhyRxSaturationCompletion, PhyRxSaturationBindingError> {
-        self.hardware
-            .into_transaction()
-            .map(PhyRxSaturationCompletion::PbusCompleted)
-            .map_err(PhyRxSaturationBindingError::Pbus)
-    }
-
-    pub const fn into_timeout_completion(self) -> PhyRxSaturationCompletion {
+    fn timed_out(self) -> PhyRxSaturationCompletion {
         PhyRxSaturationCompletion::PbusTimedOut(self.transaction)
     }
 }

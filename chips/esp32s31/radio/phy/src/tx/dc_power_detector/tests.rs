@@ -1,4 +1,5 @@
 use super::*;
+use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 
 #[test]
 fn final_tx_enable_command_must_complete_before_sar_or_bluetooth_setup() {
@@ -13,18 +14,15 @@ fn final_tx_enable_command_must_complete_before_sar_or_bluetooth_setup() {
         ),
         (
             PhyTxDcPwdetTransition::new_bluetooth(parameters, 7),
-            PhyTxDcPwdetAction::ReadPbus {
-                selector: 1,
-                path: 1,
-            },
+            PhyTxDcPwdetAction::ReadPbus(crate::analog::pbus::BB_FIRST),
         ),
     ] {
         transition.step = RootStep::TxOn { index: 9 };
-        let previous = PhyPbusForceTest::new(4, 1, 0x0b);
+        let previous = ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x0b);
         transition
             .advance(PhyTxDcPwdetCompletion::PbusCompleted(previous))
             .unwrap();
-        let final_command = PhyPbusForceTest::new(5, 1, 0x1cf);
+        let final_command = ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1cf);
         assert_eq!(
             transition.action(),
             PhyTxDcPwdetAction::ForcePbus(final_command)
@@ -42,14 +40,6 @@ fn final_tx_enable_command_must_complete_before_sar_or_bluetooth_setup() {
             .unwrap();
         assert_eq!(transition.action(), next);
     }
-}
-
-#[test]
-fn unsupported_pbus_read_fails_closed() {
-    assert_eq!(
-        require_pbus_result(None),
-        Err(PhyTxDcPwdetHardwareInvariant::UnsupportedPbusRead)
-    );
 }
 
 fn tone_sar_completion(action: PhyToneSarAction, value: u16) -> PhyToneSarCompletion {
@@ -188,14 +178,10 @@ fn bluetooth_mode_reads_and_forces_the_bluetooth_tx_path_before_sar_setup() {
             PhyTxDcPwdetAction::DelayMicros { phase, micros } => {
                 PhyTxDcPwdetCompletion::DelayElapsed { phase, micros }
             }
-            PhyTxDcPwdetAction::ReadPbus { selector, path } => {
-                assert_eq!((selector, path), (1, 1));
+            PhyTxDcPwdetAction::ReadPbus(point) => {
+                assert_eq!(point, PbusPoint::new(Selector::Bb, PbusPath::First));
                 transition
-                    .advance(PhyTxDcPwdetCompletion::PbusRead {
-                        selector,
-                        path,
-                        value: 0x34,
-                    })
+                    .advance(PhyTxDcPwdetCompletion::PbusRead { point, value: 0x34 })
                     .unwrap();
                 break;
             }
@@ -204,7 +190,7 @@ fn bluetooth_mode_reads_and_forces_the_bluetooth_tx_path_before_sar_setup() {
         transition.advance(completion).unwrap();
     }
 
-    let forced_path = PhyPbusForceTest::new(1, 1, 0x36);
+    let forced_path = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x36);
     assert_eq!(
         transition.action(),
         PhyTxDcPwdetAction::ForcePbus(forced_path)
@@ -213,7 +199,7 @@ fn bluetooth_mode_reads_and_forces_the_bluetooth_tx_path_before_sar_setup() {
         .advance(PhyTxDcPwdetCompletion::PbusCompleted(forced_path))
         .unwrap();
 
-    let forced_tx_path = PhyPbusForceTest::new(4, 2, 0x90);
+    let forced_tx_path = ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 0x90);
     assert_eq!(
         transition.action(),
         PhyTxDcPwdetAction::ForcePbus(forced_tx_path)
@@ -315,7 +301,7 @@ fn root_cleanup_restores_registers_before_terminal_failure() {
 
 #[test]
 fn external_lowering_covers_root_and_search_operation_classes() {
-    let transaction = PhyPbusForceTest::new(1, 2, 0x80);
+    let transaction = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0x80);
     assert!(matches!(
         PhyTxDcPwdetExternalBinding::lower(PhyTxDcPwdetAction::PrepareRegisters),
         Ok(PhyTxDcPwdetExternalBinding::Mmio(_))
@@ -389,17 +375,16 @@ fn wifi_calibration_forces_tx_path_per_row_and_cleans_it_up() {
             }
             PhyTxDcPwdetAction::ForcePbus(transaction) => {
                 if awaiting_gain {
-                    assert_eq!((transaction.selector(), transaction.path()), (1, 2));
+                    assert_eq!(transaction.point, crate::analog::pbus::BB_SECOND);
                     awaiting_gain = false;
                 }
-                if (transaction.selector(), transaction.path()) == (5, 1) {
-                    path_values.push(transaction.value());
-                    if transaction.value() != 0 && sar_configured {
+                if transaction.point == PbusPoint::new(Selector::RftxB, PbusPath::First) {
+                    path_values.push(transaction.value);
+                    if transaction.value != 0 && sar_configured {
                         awaiting_gain = true;
-                    } else if transaction.value() != 0 {
+                    } else if transaction.value != 0 {
                         assert_eq!(
-                            transaction.value(),
-                            0x1cf,
+                            transaction.value, 0x1cf,
                             "initial TX-on uses its own path value"
                         );
                     }
@@ -561,4 +546,39 @@ fn nested_search_failure_enters_root_cleanup() {
     ));
     assert_eq!(root.row.get(), 0);
     assert_eq!(root.total_measurements, 0);
+}
+
+#[test]
+fn the_cleanup_tries_every_force_test_and_names_the_first_that_ran_out() {
+    use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
+        HostIdle, PbusAnswers, PbusEnd, RadioMemories, with_hardware,
+    };
+    use oer_portable_mmio::journal::JournalLog;
+    let run = |answers| {
+        let mut log = JournalLog::new(answers);
+        let memories = RadioMemories::new(&mut log, 0);
+        let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
+        let mut record = crate::record::PhyRecord::Clean;
+        let cleaned = with_hardware(&log, memories, |hardware| {
+            cleanup_force_tests(&counter, hardware, &mut record)
+        })
+        .expect("each memory holds its block's window");
+        (cleaned, record, PbusEnd::of(&log.accesses()))
+    };
+    let (cleaned, record, end) = run(PbusAnswers::Idle(HostIdle::AtFirstRead));
+    assert_eq!((cleaned, record), (Ok(()), crate::record::PhyRecord::Clean));
+    assert_eq!(end.commands, 9);
+    // Stuck from the third: it and the six after it run out, each is tried
+    // and recorded, and the first of them is the cleanup's answer.
+    let (cleaned, record, end) = run(PbusAnswers::StuckFrom(2));
+    assert_eq!(cleaned, Err(default_dco(2)));
+    assert_eq!(end.commands, 9);
+    assert_eq!(record.count(), 7);
+    assert_eq!(
+        record.last().map(|last| (last.site, last.transaction)),
+        Some((
+            crate::record::WaitSite::TxDcPowerDetector,
+            crate::record::Transaction::Pbus(tx_off(4))
+        ))
+    );
 }

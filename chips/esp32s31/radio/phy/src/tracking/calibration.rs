@@ -94,7 +94,7 @@ pub enum PhyCalibrationTrackingCompletion {
     GrantProtectSet { enabled: bool },
 }
 
-/// Opaque proof that both force-mode writes and both timer edges completed.
+/// Opaque proof that the force or the release of TX/RX ran whole.
 ///
 /// ```compile_fail
 /// use oer_chips_esp32s31_radio_phy::tracking::calibration::{
@@ -239,7 +239,8 @@ pub struct PhyCalibrationTxGainCompletion {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyCalibrationTrackingFailure {
-    PbusClearTimedOut(crate::analog::pbus::PhyPbusForceTest),
+    /// A force test of the PBUS clear ran out; the record keeps which.
+    PbusClearTimedOut,
     Dcode(crate::analog::dcode::PhyDcodeFailure),
     RxGain(crate::rx::gain::PhyRxGainInitFailure),
     Channel(crate::channel::PhyChipChannelFailure),
@@ -475,10 +476,8 @@ impl PhyCalibrationTrackingTransition {
                 PhyCalibrationTrackingCompletion::PbusClearCompleted(completion),
             ) => match completion.outcome {
                 crate::analog::pbus::PhyPbusClearOutcome::Cleared => Step::CommonDcode,
-                crate::analog::pbus::PhyPbusClearOutcome::ForceTestTimedOut(transaction) => {
-                    self.failure = Some(PhyCalibrationTrackingFailure::PbusClearTimedOut(
-                        transaction,
-                    ));
+                crate::analog::pbus::PhyPbusClearOutcome::ForceTestTimedOut => {
+                    self.failure = Some(PhyCalibrationTrackingFailure::PbusClearTimedOut);
                     Step::CommonReleaseTxRxOff
                 }
             },
@@ -593,10 +592,8 @@ impl PhyCalibrationTrackingTransition {
                 PhyCalibrationTrackingCompletion::PbusClearCompleted(completion),
             ) => match completion.outcome {
                 crate::analog::pbus::PhyPbusClearOutcome::Cleared => Step::TxDisableBaseband,
-                crate::analog::pbus::PhyPbusClearOutcome::ForceTestTimedOut(transaction) => {
-                    self.failure = Some(PhyCalibrationTrackingFailure::PbusClearTimedOut(
-                        transaction,
-                    ));
+                crate::analog::pbus::PhyPbusClearOutcome::ForceTestTimedOut => {
+                    self.failure = Some(PhyCalibrationTrackingFailure::PbusClearTimedOut);
                     Step::TxReleaseDigitalGain
                 }
             },
@@ -673,16 +670,15 @@ impl PhyCalibrationTrackingTransition {
         Ok(())
     }
 
-    /// Lower the selected force/release action into both register and timer
-    /// phases of complete `phy_force_txrx_off`.
+    /// Lower the selected force/release action into its whole
+    /// `phy_force_txrx_off`.
     pub fn begin_force_txrx(
         &self,
     ) -> Result<PhyCalibrationForceTxRxTransition, PhyCalibrationTrackingChildError> {
         PhyCalibrationForceTxRxTransition::lower(self.action())
     }
 
-    /// Lower either selected PBus-clear action into the existing complete
-    /// cold-path hardware/timer binding graph.
+    /// Lower either selected PBUS-clear action into its whole clear.
     pub fn begin_pbus_clear(
         &self,
     ) -> Result<PhyCalibrationPbusClearTransition, PhyCalibrationTrackingChildError> {
@@ -797,17 +793,16 @@ pub enum PhyCalibrationTrackingChildError {
     IncompleteChildOutcome,
 }
 
-/// Non-cloneable calibration-child owner for complete `phy_force_txrx_off`.
+/// Non-cloneable calibration-child owner for one whole `phy_force_txrx_off`.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyCalibrationForceTxRxTransition {
     enabled: bool,
-    child: crate::analog::pbus::PhyForceTxRxTransition,
 }
 
-/// Non-cloneable calibration-child owner for complete bounded PBus clear.
+/// Non-cloneable calibration-child owner for one whole PBUS clear.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyCalibrationPbusClearTransition {
-    child: crate::analog::pbus::PhyPbusClearTransition,
+    _owned: (),
 }
 
 /// Non-cloneable calibration-child owner for complete DCODE calibration.
@@ -1083,53 +1078,30 @@ impl PhyCalibrationPbusClearTransition {
         if parent_action != PhyCalibrationTrackingAction::ClearPbus {
             return Err(PhyCalibrationTrackingChildError::UnsupportedAction);
         }
-        Ok(Self {
-            child: crate::analog::pbus::PhyPbusClearTransition::new(),
+        Ok(Self { _owned: () })
+    }
+
+    /// The clear, whole, and its proof; a force test that runs out is
+    /// written to `record`.
+    pub fn run<
+        D: crate::executor::wait::PhyShortDelay,
+        K: oer_portable_settle::SettleCounter + ?Sized,
+    >(
+        self,
+        counter: &K,
+        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+        record: &mut crate::record::PhyRecord,
+    ) -> PhyCalibrationTrackingCompletion {
+        let outcome =
+            crate::analog::pbus::PhyPbusClearOutcome::of(crate::analog::pbus::pbus_clear::<D, _>(
+                counter,
+                registers,
+                record,
+                crate::record::WaitSite::TrackingPbusClear,
+            ));
+        PhyCalibrationTrackingCompletion::PbusClearCompleted(PhyCalibrationPbusClearCompletion {
+            outcome,
         })
-    }
-
-    pub const fn action(&self) -> crate::analog::pbus::PhyPbusClearAction {
-        self.child.action()
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: crate::analog::pbus::PhyPbusClearCompletion,
-    ) -> Result<(), crate::analog::pbus::PhyPbusClearTransitionError> {
-        self.child.advance(completion)
-    }
-
-    #[cfg(test)]
-    pub fn advance_external(
-        &mut self,
-        completion: crate::analog::i2c::PhyRfInitPrefixCompletion,
-    ) -> Result<(), crate::analog::pbus::PhyPbusClearTransitionError> {
-        let crate::analog::i2c::PhyRfInitPrefixCompletion::PbusClear(completion) = completion
-        else {
-            return Err(crate::analog::pbus::PhyPbusClearTransitionError::WrongCompletion);
-        };
-        self.advance(completion)
-    }
-
-    #[cfg(test)]
-    pub fn lower_external(
-        &self,
-    ) -> Result<
-        crate::calibration::cold::PhyColdExternalBinding,
-        crate::calibration::cold::PhyColdLoweringError,
-    > {
-        crate::calibration::cold::PhyColdExternalBinding::lower(
-            crate::analog::i2c::PhyRfInitPrefixAction::PbusClear(self.action()),
-        )
-    }
-
-    pub fn commit(self) -> Result<PhyCalibrationTrackingCompletion, Self> {
-        let crate::analog::pbus::PhyPbusClearAction::Complete(outcome) = self.child.action() else {
-            return Err(self);
-        };
-        Ok(PhyCalibrationTrackingCompletion::PbusClearCompleted(
-            PhyCalibrationPbusClearCompletion { outcome },
-        ))
     }
 }
 
@@ -1140,10 +1112,7 @@ impl PhyCalibrationForceTxRxTransition {
         let PhyCalibrationTrackingAction::ForceTxRxOff { enabled } = parent_action else {
             return Err(PhyCalibrationTrackingChildError::UnsupportedAction);
         };
-        Ok(Self {
-            enabled,
-            child: crate::analog::pbus::PhyForceTxRxTransition::new(enabled),
-        })
+        Ok(Self { enabled })
     }
 
     #[cfg(test)]
@@ -1153,34 +1122,24 @@ impl PhyCalibrationForceTxRxTransition {
         }
     }
 
-    pub const fn action(&self) -> crate::analog::pbus::PhyForceTxRxAction {
-        self.child.action()
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: crate::analog::pbus::PhyForceTxRxCompletion,
-    ) -> Result<(), crate::analog::pbus::PhyForceTxRxTransitionError> {
-        self.child.advance(completion)
-    }
-
-    pub fn lower_external(
-        &self,
-    ) -> Result<
-        crate::analog::pbus::PhyForceTxRxExternalBinding,
-        crate::analog::pbus::PhyForceTxRxBindingError,
-    > {
-        crate::analog::pbus::PhyForceTxRxExternalBinding::lower(self.action())
-    }
-
-    pub fn commit(self) -> Result<PhyCalibrationTrackingCompletion, Self> {
-        let crate::analog::pbus::PhyForceTxRxAction::Complete { enabled } = self.child.action()
-        else {
-            return Err(self);
+    /// The force (`enabled`) or the release, whole, and its proof.
+    pub fn run<
+        D: crate::executor::wait::PhyShortDelay,
+        K: oer_portable_settle::SettleCounter + ?Sized,
+    >(
+        self,
+        counter: &K,
+        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    ) -> PhyCalibrationTrackingCompletion {
+        let force = if self.enabled {
+            crate::analog::pbus::ForceTxRx::Hold
+        } else {
+            crate::analog::pbus::ForceTxRx::Release
         };
-        Ok(PhyCalibrationTrackingCompletion::ForceTxRxCompleted(
-            PhyCalibrationForceTxRxCompletion { enabled },
-        ))
+        crate::analog::pbus::force_txrx::<D, _>(counter, registers, force);
+        PhyCalibrationTrackingCompletion::ForceTxRxCompleted(PhyCalibrationForceTxRxCompletion {
+            enabled: self.enabled,
+        })
     }
 }
 

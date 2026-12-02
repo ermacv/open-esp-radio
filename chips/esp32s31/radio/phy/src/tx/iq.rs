@@ -11,10 +11,11 @@
 //! cover iterations are explicit state, so advancing this module never polls,
 //! sleeps, allocates, or runs an unbounded loop.
 
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use crate::{
     analog::{
         i2c::{Address, Field, analog_i2c},
-        pbus::PhyPbusForceTest,
+        pbus::ForceTest,
         rfpll::{
             RfpllFrequencyAction, RfpllFrequencyCompletion, RfpllFrequencyFailure,
             RfpllFrequencyRequest, RfpllFrequencyTransition,
@@ -714,15 +715,22 @@ impl PhyTxIqCoverTransition {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxIqLoopbackAction {
-    I2c(oer_chips_family_drivers_regi2c::Action<crate::analog::i2c::Address, ()>),
-    ConfigureTxClock { state: PhyClockPair },
-    ConfigureRxClock { state: PhyClockPair },
-    Complete { enabled: bool },
+    /// The loopback's enable, one field write, whole.
+    WriteField(crate::analog::i2c::FieldValue),
+    ConfigureTxClock {
+        state: PhyClockPair,
+    },
+    ConfigureRxClock {
+        state: PhyClockPair,
+    },
+    Complete {
+        enabled: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxIqLoopbackCompletion {
-    I2c(oer_chips_family_drivers_regi2c::Completion<crate::analog::i2c::Address>),
+    FieldWritten,
     TxClockConfigured { state: PhyClockPair },
     RxClockConfigured { state: PhyClockPair },
 }
@@ -735,7 +743,7 @@ pub enum PhyTxIqLoopbackTransitionError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LoopbackStep {
-    I2c(oer_chips_family_drivers_regi2c::FieldWriteTransition<crate::analog::i2c::Address>),
+    Field,
     TxClock,
     RxClock,
     Complete,
@@ -750,20 +758,24 @@ pub struct PhyTxIqLoopbackTransition {
 
 impl PhyTxIqLoopbackTransition {
     pub fn new(enabled: bool) -> Self {
-        use analog_i2c::bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE as ENABLE;
-        let transition = if enabled {
-            const { crate::analog::i2c::field_write(ENABLE, 1) }
-        } else {
-            const { crate::analog::i2c::field_write(ENABLE, 0) }
-        };
         Self {
             enabled,
-            step: LoopbackStep::I2c(transition),
+            step: LoopbackStep::Field,
+        }
+    }
+
+    /// The loopback's enable as the transition asks for it.
+    const fn enable(self) -> crate::analog::i2c::FieldValue {
+        use analog_i2c::bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE as ENABLE;
+        if self.enabled {
+            routed!(ENABLE, 1)
+        } else {
+            routed!(ENABLE, 0)
         }
     }
 
     /// The clock pairs' state the loopback's enable asks for.
-    const fn clocks(&self) -> PhyClockPair {
+    const fn clocks(self) -> PhyClockPair {
         if self.enabled {
             PhyClockPair::Enabled
         } else {
@@ -771,9 +783,9 @@ impl PhyTxIqLoopbackTransition {
         }
     }
 
-    pub const fn action(&self) -> PhyTxIqLoopbackAction {
+    pub const fn action(self) -> PhyTxIqLoopbackAction {
         match self.step {
-            LoopbackStep::I2c(transition) => PhyTxIqLoopbackAction::I2c(transition.action()),
+            LoopbackStep::Field => PhyTxIqLoopbackAction::WriteField(self.enable()),
             LoopbackStep::TxClock => PhyTxIqLoopbackAction::ConfigureTxClock {
                 state: self.clocks(),
             },
@@ -791,17 +803,8 @@ impl PhyTxIqLoopbackTransition {
         completion: PhyTxIqLoopbackCompletion,
     ) -> Result<(), PhyTxIqLoopbackTransitionError> {
         match (self.step, completion) {
-            (LoopbackStep::I2c(mut transition), PhyTxIqLoopbackCompletion::I2c(completion)) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyTxIqLoopbackTransitionError::WrongCompletion)?;
-                self.step = if transition.action()
-                    == oer_chips_family_drivers_regi2c::Action::Complete(())
-                {
-                    LoopbackStep::TxClock
-                } else {
-                    LoopbackStep::I2c(transition)
-                };
+            (LoopbackStep::Field, PhyTxIqLoopbackCompletion::FieldWritten) => {
+                self.step = LoopbackStep::TxClock;
             }
             (LoopbackStep::TxClock, PhyTxIqLoopbackCompletion::TxClockConfigured { state })
                 if state == self.clocks() =>
@@ -852,7 +855,7 @@ pub struct PhyTxIqCalibrationOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxIqCalibrationFailure {
     Environment(PhyTxCalibrationEnvironmentFailure),
-    PbusTimedOut(PhyPbusForceTest),
+    PbusTimedOut(ForceTest),
     ToneSar(PhyToneSarFailure),
 }
 
@@ -861,7 +864,7 @@ pub enum PhyTxIqCalibrationAction {
     ConfigureCorrection { begin: bool },
     ConfigurePbusDebugMode,
     Loopback(PhyTxIqLoopbackAction),
-    ForcePbus(PhyPbusForceTest),
+    ForcePbus(ForceTest),
     Environment(PhyTxCalibrationEnvironmentAction),
     PrepareToneControlRestore,
     PowerAttenuation(PhyPowerAttenuationAction),
@@ -876,8 +879,8 @@ pub enum PhyTxIqCalibrationCompletion {
     CorrectionConfigured { begin: bool },
     PbusDebugModeConfigured,
     Loopback(PhyTxIqLoopbackCompletion),
-    PbusCompleted(PhyPbusForceTest),
-    PbusTimedOut(PhyPbusForceTest),
+    PbusCompleted(ForceTest),
+    PbusTimedOut(ForceTest),
     Environment(PhyTxCalibrationEnvironmentCompletion),
     ToneControlRestorePrepared,
     PowerAttenuation(PhyPowerAttenuationCompletion),
@@ -927,15 +930,18 @@ enum CalibrationStep {
     Failed(PhyTxIqCalibrationFailure),
 }
 
-const fn loopback_gain_transaction(index: u8, parameter_002: u8) -> PhyPbusForceTest {
+const fn loopback_gain_transaction(index: u8, parameter_002: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(4, 2, 1),
-        1 => PhyPbusForceTest::new(4, 1, 0x83),
-        2 => PhyPbusForceTest::new(5, 1, 0x1df),
-        3 => PhyPbusForceTest::new(0, 1, 0),
-        4 => PhyPbusForceTest::new(0, 2, parameter_002 as u16),
-        5 => PhyPbusForceTest::new(1, 1, 0x1f9),
-        _ => PhyPbusForceTest::new(1, 2, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x83),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1df),
+        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
+        4 => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+            parameter_002 as u16,
+        ),
+        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x1f9),
+        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     }
 }
 
@@ -1847,7 +1853,6 @@ pub enum PhyTxIqExternalBindingError {
     UnsupportedAction,
     IncompleteTransaction,
     UnexpectedOutcome,
-    Pbus(crate::analog::pbus::PhyPbusHardwareBindingError),
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -1956,18 +1961,14 @@ impl PhyTxIqCoverExternalBinding {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyTxIqLoopbackExternalBinding {
-    I2c(crate::analog::i2c::MaskedI2cWriteBinding),
+    Field(crate::analog::i2c::FieldValue),
     Mmio(PhyTxIqLoopbackMmioBinding),
 }
 
 impl PhyTxIqLoopbackExternalBinding {
     pub fn lower(action: PhyTxIqLoopbackAction) -> Result<Self, PhyTxIqExternalBindingError> {
         match action {
-            PhyTxIqLoopbackAction::I2c(action) => {
-                crate::analog::i2c::MaskedI2cWriteBinding::new(action)
-                    .map(Self::I2c)
-                    .map_err(|_| PhyTxIqExternalBindingError::UnsupportedAction)
-            }
+            PhyTxIqLoopbackAction::WriteField(value) => Ok(Self::Field(value)),
             PhyTxIqLoopbackAction::ConfigureTxClock { .. }
             | PhyTxIqLoopbackAction::ConfigureRxClock { .. } => {
                 PhyTxIqLoopbackMmioBinding::new(action)
@@ -1981,10 +1982,11 @@ impl PhyTxIqLoopbackExternalBinding {
     }
 }
 
+/// The force test of one action: its command, and the parent's two
+/// inputs, done or its window run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyTxIqPbusBinding {
-    transaction: PhyPbusForceTest,
-    hardware: crate::analog::pbus::PhyPbusHardwareBinding,
+    transaction: ForceTest,
 }
 
 impl PhyTxIqPbusBinding {
@@ -1992,39 +1994,22 @@ impl PhyTxIqPbusBinding {
         let PhyTxIqCalibrationAction::ForcePbus(transaction) = action else {
             return Err(PhyTxIqExternalBindingError::UnsupportedAction);
         };
-        Ok(Self {
-            transaction,
-            hardware: crate::analog::pbus::PhyPbusHardwareBinding::new(transaction),
-        })
+        Ok(Self { transaction })
+    }
+}
+
+impl crate::analog::pbus::ParentForceTest for PhyTxIqPbusBinding {
+    type Completion = PhyTxIqCalibrationCompletion;
+
+    fn command(&self) -> crate::analog::pbus::ForceTest {
+        self.transaction
     }
 
-    pub fn start_target(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.start_target(registers)
+    fn completed(self) -> PhyTxIqCalibrationCompletion {
+        PhyTxIqCalibrationCompletion::PbusCompleted(self.transaction)
     }
 
-    pub fn observe_target_edge(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_target_edge(registers)
-    }
-
-    pub fn into_completion(
-        self,
-    ) -> Result<PhyTxIqCalibrationCompletion, PhyTxIqExternalBindingError> {
-        self.hardware
-            .into_transaction()
-            .map(PhyTxIqCalibrationCompletion::PbusCompleted)
-            .map_err(PhyTxIqExternalBindingError::Pbus)
-    }
-
-    pub const fn into_timeout_completion(self) -> PhyTxIqCalibrationCompletion {
+    fn timed_out(self) -> PhyTxIqCalibrationCompletion {
         PhyTxIqCalibrationCompletion::PbusTimedOut(self.transaction)
     }
 }

@@ -92,48 +92,16 @@ fn a_field_read_extracts_after_the_completed_read() {
 }
 
 #[test]
-fn a_field_write_reads_modifies_and_writes_once() {
-    let mut model = Model::new(2);
-    model.registers[1] = 0b1010_1010;
-    let clock = model.busy.clone();
-    let mut write = Driver::new(
-        &mut model,
-        FieldWriteTransition::new(AnalogField::new(1_u8, 3, 0).expect("field"), 0b0101)
-            .expect("fits"),
-    );
-    run(&clock, || write.poll().expect("matching completion"));
-    assert_eq!(
-        model.operations,
-        [
-            Operation::StartRead(1),
-            Operation::StartWrite(1, 0b1010_0101)
-        ]
-    );
-}
-
-#[test]
 fn a_busy_host_delays_the_start_without_losing_the_command() {
     let mut model = Model::new(1);
     model.busy.set(5);
     let clock = model.busy.clone();
-    let mut write = Driver::new(
+    let mut read = Driver::new(
         &mut model,
-        FieldWriteTransition::new(AnalogField::new(0_u8, 0, 0).expect("field"), 1).expect("fits"),
+        FieldReadTransition::new(AnalogField::new(0_u8, 0, 0).expect("field")),
     );
-    run(&clock, || write.poll().expect("matching completion"));
-    assert_eq!(
-        model.operations,
-        [Operation::StartRead(0), Operation::StartWrite(0, 1)]
-    );
-}
-
-#[test]
-fn a_value_wider_than_its_field_is_rejected() {
-    let field = AnalogField::new(0_u8, 1, 0).expect("field");
-    assert_eq!(
-        FieldWriteTransition::new(field, 4).err(),
-        Some(ValueTooWide)
-    );
+    run(&clock, || read.poll().expect("matching completion"));
+    assert_eq!(model.operations, [Operation::StartRead(0)]);
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -261,51 +229,6 @@ fn a_configuration_rejects_a_value_wider_than_its_field_before_the_bus() {
         }))
     );
     assert!(model.operations.is_empty());
-}
-
-#[test]
-fn a_field_write_transition_asks_for_one_read_and_one_write() {
-    let field = AnalogField::new(2_u8, 5, 3).unwrap();
-    let mut write = FieldWriteTransition::new(field, 0b101).unwrap();
-    assert_eq!(write.action(), Action::Read { address: 2 });
-    assert_eq!(
-        write.advance(Completion::Written { address: 2 }),
-        Err(TransitionError::WrongCompletion)
-    );
-    write
-        .advance(Completion::Read {
-            address: 2,
-            value: 0xff,
-        })
-        .unwrap();
-    assert_eq!(
-        write.action(),
-        Action::Write {
-            address: 2,
-            value: 0b1110_1111
-        }
-    );
-    write.advance(Completion::Written { address: 2 }).unwrap();
-    assert_eq!(write.action(), Action::Complete(()));
-    assert_eq!(
-        write.advance(Completion::Written { address: 2 }),
-        Err(TransitionError::AlreadyComplete)
-    );
-}
-
-#[test]
-fn a_field_write_transition_rejects_a_read_of_another_address() {
-    let field = AnalogField::new(2_u8, 5, 3).unwrap();
-    let mut write = FieldWriteTransition::new(field, 0b101).unwrap();
-    assert_eq!(
-        write.advance(Completion::Read {
-            address: 3,
-            value: 0xff,
-        }),
-        Err(TransitionError::WrongCompletion)
-    );
-    // Refused, the transition still asks for its own read.
-    assert_eq!(write.action(), Action::Read { address: 2 });
 }
 
 #[test]

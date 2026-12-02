@@ -210,3 +210,20 @@ fn the_table_lays_sixty_entries_in_twelve_contiguous_groups() {
         assert_eq!(slot.boundary.is_some(), slot.index == 0);
     }
 }
+
+#[test]
+fn a_pair_runs_by_its_depth_the_force_and_release_or_the_force_again_or_nothing() {
+    use super::PhyForceTxRxDepth as Depth;
+    let outermost = Depth::OUTERMOST;
+    assert_eq!(
+        (outermost.enter(), outermost.leave()),
+        (Some(ForceTxRx::Hold), Some(ForceTxRx::Release))
+    );
+    let nested = outermost.nested();
+    assert_eq!(
+        (nested.enter(), nested.leave()),
+        (None, Some(ForceTxRx::Hold))
+    );
+    let deeper = nested.nested();
+    assert_eq!((deeper.enter(), deeper.leave()), (None, None));
+}

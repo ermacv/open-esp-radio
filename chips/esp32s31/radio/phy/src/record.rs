@@ -104,10 +104,6 @@ impl PhyRecord {
     }
 
     /// Record that the wait of `transaction` at `site` ran out.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the bridges of the next commit read it")
-    )]
     pub(crate) fn exhausted(&mut self, site: WaitSite, transaction: Transaction) {
         let last = ExhaustedWait { site, transaction };
         *self = Self::Exhausted {

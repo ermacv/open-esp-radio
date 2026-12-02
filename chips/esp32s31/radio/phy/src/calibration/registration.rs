@@ -10,7 +10,6 @@
 
 use oer_chips_esp32s31_hal::radio::phy::i2c::Host;
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
-use oer_chips_esp32s31_hal::types::PhyForceTxRxPhase;
 use oer_chips_esp32s31_hal::types::PhyFrequencyControl;
 
 pub const PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT: u16 = 1_000;
@@ -20,7 +19,6 @@ const PHY_REGISTER_FINAL_I2C_ADDRESS: crate::analog::i2c::Address =
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRegisterDelayPhase {
-    ForceTxRx { enabled: bool, completed_phase: u8 },
     HardwareFrequencyDisabled,
     I2cMasterReset { host: Host, sample: u16 },
 }
@@ -28,7 +26,6 @@ pub enum PhyRegisterDelayPhase {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRegisterMmioAction {
     PrepareColdStart,
-    ConfigureForceTxRx { phase: PhyForceTxRxPhase },
     ResetFrequencyModule,
     SetHardwareFrequencyControl { control: PhyFrequencyControl },
     PulseI2cMasterReset { host: Host },
@@ -45,6 +42,9 @@ pub struct PhyRegisterMmioCompletion {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRegisterAction {
     Mmio(PhyRegisterMmioAction),
+    /// The force of TX/RX or its release, whole: its two phases and their
+    /// settles.
+    ForceTxRx(crate::analog::pbus::ForceTxRx),
     DelayMicros {
         phase: PhyRegisterDelayPhase,
         micros: u32,
@@ -68,6 +68,7 @@ pub enum PhyRegisterAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRegisterStage {
     Mmio,
+    ForceTxRx,
     Delay,
     I2cMasterResetSample,
     Rf,
@@ -81,6 +82,7 @@ impl PhyRegisterAction {
     pub(crate) const fn stage(&self) -> PhyRegisterStage {
         match self {
             Self::Mmio(_) => PhyRegisterStage::Mmio,
+            Self::ForceTxRx(_) => PhyRegisterStage::ForceTxRx,
             Self::DelayMicros { .. } => PhyRegisterStage::Delay,
             Self::SampleI2cMasterReset { .. } => PhyRegisterStage::I2cMasterResetSample,
             Self::Rf(_) => PhyRegisterStage::Rf,
@@ -94,6 +96,7 @@ impl PhyRegisterAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRegisterCompletion {
     Mmio(PhyRegisterMmioCompletion),
+    TxRxForced(crate::analog::pbus::ForceTxRx),
     DelayElapsed {
         phase: PhyRegisterDelayPhase,
         micros: u32,
@@ -184,10 +187,7 @@ pub enum PhyRegisterTransitionError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PreludeStep {
     Prepare,
-    ForceFirst,
-    ForceFirstDelay,
-    ForceSecond,
-    ForceSecondDelay,
+    Force,
     FrequencyReset,
     DisableHardwareFrequency,
     DisableHardwareFrequencyDelay,
@@ -207,10 +207,7 @@ enum TailStep {
     BbpllOff,
     FinalI2cRead,
     EnableHardwareFrequency,
-    ReleaseFirst,
-    ReleaseFirstDelay,
-    ReleaseSecond,
-    ReleaseSecondDelay,
+    Release,
 }
 
 #[expect(
@@ -415,30 +412,9 @@ impl PhyRegisterTransition {
                     control: PhyFrequencyControl::Hardware,
                 },
             )),
-            TailStep::ReleaseFirst => Some(PhyRegisterAction::Mmio(
-                PhyRegisterMmioAction::ConfigureForceTxRx {
-                    phase: PhyForceTxRxPhase::DisableInitialPhase,
-                },
+            TailStep::Release => Some(PhyRegisterAction::ForceTxRx(
+                crate::analog::pbus::ForceTxRx::Release,
             )),
-            TailStep::ReleaseFirstDelay => Some(PhyRegisterAction::DelayMicros {
-                phase: PhyRegisterDelayPhase::ForceTxRx {
-                    enabled: false,
-                    completed_phase: 0,
-                },
-                micros: 1,
-            }),
-            TailStep::ReleaseSecond => Some(PhyRegisterAction::Mmio(
-                PhyRegisterMmioAction::ConfigureForceTxRx {
-                    phase: PhyForceTxRxPhase::DisableFinalPhase,
-                },
-            )),
-            TailStep::ReleaseSecondDelay => Some(PhyRegisterAction::DelayMicros {
-                phase: PhyRegisterDelayPhase::ForceTxRx {
-                    enabled: false,
-                    completed_phase: 1,
-                },
-                micros: 1,
-            }),
             TailStep::Temperature | TailStep::BackupCalibration => None,
         }
     }
@@ -493,30 +469,9 @@ impl PhyRegisterTransition {
                     PreludeStep::Prepare => {
                         PhyRegisterAction::Mmio(PhyRegisterMmioAction::PrepareColdStart)
                     }
-                    PreludeStep::ForceFirst => {
-                        PhyRegisterAction::Mmio(PhyRegisterMmioAction::ConfigureForceTxRx {
-                            phase: PhyForceTxRxPhase::EnableInitialPhase,
-                        })
+                    PreludeStep::Force => {
+                        PhyRegisterAction::ForceTxRx(crate::analog::pbus::ForceTxRx::Hold)
                     }
-                    PreludeStep::ForceFirstDelay => PhyRegisterAction::DelayMicros {
-                        phase: PhyRegisterDelayPhase::ForceTxRx {
-                            enabled: true,
-                            completed_phase: 0,
-                        },
-                        micros: 1,
-                    },
-                    PreludeStep::ForceSecond => {
-                        PhyRegisterAction::Mmio(PhyRegisterMmioAction::ConfigureForceTxRx {
-                            phase: PhyForceTxRxPhase::EnableFinalPhase,
-                        })
-                    }
-                    PreludeStep::ForceSecondDelay => PhyRegisterAction::DelayMicros {
-                        phase: PhyRegisterDelayPhase::ForceTxRx {
-                            enabled: true,
-                            completed_phase: 1,
-                        },
-                        micros: 1,
-                    },
                     PreludeStep::FrequencyReset => {
                         PhyRegisterAction::Mmio(PhyRegisterMmioAction::ResetFrequencyModule)
                     }
@@ -717,45 +672,11 @@ impl PhyRegisterTransition {
             (Phase::Prelude(PreludeStep::Prepare), PhyRegisterCompletion::Mmio(completed))
                 if completed.action == PhyRegisterMmioAction::PrepareColdStart =>
             {
-                Phase::Prelude(PreludeStep::ForceFirst)
-            }
-            (Phase::Prelude(PreludeStep::ForceFirst), PhyRegisterCompletion::Mmio(completed))
-                if completed.action
-                    == (PhyRegisterMmioAction::ConfigureForceTxRx {
-                        phase: PhyForceTxRxPhase::EnableInitialPhase,
-                    }) =>
-            {
-                Phase::Prelude(PreludeStep::ForceFirstDelay)
+                Phase::Prelude(PreludeStep::Force)
             }
             (
-                Phase::Prelude(PreludeStep::ForceFirstDelay),
-                PhyRegisterCompletion::DelayElapsed {
-                    phase:
-                        PhyRegisterDelayPhase::ForceTxRx {
-                            enabled: true,
-                            completed_phase: 0,
-                        },
-                    micros: 1,
-                },
-            ) => Phase::Prelude(PreludeStep::ForceSecond),
-            (Phase::Prelude(PreludeStep::ForceSecond), PhyRegisterCompletion::Mmio(completed))
-                if completed.action
-                    == (PhyRegisterMmioAction::ConfigureForceTxRx {
-                        phase: PhyForceTxRxPhase::EnableFinalPhase,
-                    }) =>
-            {
-                Phase::Prelude(PreludeStep::ForceSecondDelay)
-            }
-            (
-                Phase::Prelude(PreludeStep::ForceSecondDelay),
-                PhyRegisterCompletion::DelayElapsed {
-                    phase:
-                        PhyRegisterDelayPhase::ForceTxRx {
-                            enabled: true,
-                            completed_phase: 1,
-                        },
-                    micros: 1,
-                },
+                Phase::Prelude(PreludeStep::Force),
+                PhyRegisterCompletion::TxRxForced(crate::analog::pbus::ForceTxRx::Hold),
             ) => Phase::Prelude(PreludeStep::FrequencyReset),
             (
                 Phase::Prelude(PreludeStep::FrequencyReset),
@@ -918,45 +839,11 @@ impl PhyRegisterTransition {
                     control: PhyFrequencyControl::Hardware,
                 }) =>
             {
-                Phase::Tail(TailStep::ReleaseFirst)
-            }
-            (Phase::Tail(TailStep::ReleaseFirst), PhyRegisterCompletion::Mmio(completed))
-                if completed.action
-                    == (PhyRegisterMmioAction::ConfigureForceTxRx {
-                        phase: PhyForceTxRxPhase::DisableInitialPhase,
-                    }) =>
-            {
-                Phase::Tail(TailStep::ReleaseFirstDelay)
+                Phase::Tail(TailStep::Release)
             }
             (
-                Phase::Tail(TailStep::ReleaseFirstDelay),
-                PhyRegisterCompletion::DelayElapsed {
-                    phase:
-                        PhyRegisterDelayPhase::ForceTxRx {
-                            enabled: false,
-                            completed_phase: 0,
-                        },
-                    micros: 1,
-                },
-            ) => Phase::Tail(TailStep::ReleaseSecond),
-            (Phase::Tail(TailStep::ReleaseSecond), PhyRegisterCompletion::Mmio(completed))
-                if completed.action
-                    == (PhyRegisterMmioAction::ConfigureForceTxRx {
-                        phase: PhyForceTxRxPhase::DisableFinalPhase,
-                    }) =>
-            {
-                Phase::Tail(TailStep::ReleaseSecondDelay)
-            }
-            (
-                Phase::Tail(TailStep::ReleaseSecondDelay),
-                PhyRegisterCompletion::DelayElapsed {
-                    phase:
-                        PhyRegisterDelayPhase::ForceTxRx {
-                            enabled: false,
-                            completed_phase: 1,
-                        },
-                    micros: 1,
-                },
+                Phase::Tail(TailStep::Release),
+                PhyRegisterCompletion::TxRxForced(crate::analog::pbus::ForceTxRx::Release),
             ) => {
                 if let Some(identity) = self.calibration_identity {
                     self.calibration_cache = Some(state.calibration_cache(identity));
@@ -1016,72 +903,16 @@ impl PhyRegisterTransition {
                 }) =>
             {
                 Phase::Cleanup {
-                    step: TailStep::ReleaseFirst,
+                    step: TailStep::Release,
                     failure,
                 }
             }
             (
                 Phase::Cleanup {
-                    step: TailStep::ReleaseFirst,
+                    step: TailStep::Release,
                     failure,
                 },
-                PhyRegisterCompletion::Mmio(completed),
-            ) if completed.action
-                == (PhyRegisterMmioAction::ConfigureForceTxRx {
-                    phase: PhyForceTxRxPhase::DisableInitialPhase,
-                }) =>
-            {
-                Phase::Cleanup {
-                    step: TailStep::ReleaseFirstDelay,
-                    failure,
-                }
-            }
-            (
-                Phase::Cleanup {
-                    step: TailStep::ReleaseFirstDelay,
-                    failure,
-                },
-                PhyRegisterCompletion::DelayElapsed {
-                    phase:
-                        PhyRegisterDelayPhase::ForceTxRx {
-                            enabled: false,
-                            completed_phase: 0,
-                        },
-                    micros: 1,
-                },
-            ) => Phase::Cleanup {
-                step: TailStep::ReleaseSecond,
-                failure,
-            },
-            (
-                Phase::Cleanup {
-                    step: TailStep::ReleaseSecond,
-                    failure,
-                },
-                PhyRegisterCompletion::Mmio(completed),
-            ) if completed.action
-                == (PhyRegisterMmioAction::ConfigureForceTxRx {
-                    phase: PhyForceTxRxPhase::DisableFinalPhase,
-                }) =>
-            {
-                Phase::Cleanup {
-                    step: TailStep::ReleaseSecondDelay,
-                    failure,
-                }
-            }
-            (
-                Phase::Cleanup {
-                    step: TailStep::ReleaseSecondDelay,
-                    failure,
-                },
-                PhyRegisterCompletion::DelayElapsed {
-                    phase:
-                        PhyRegisterDelayPhase::ForceTxRx {
-                            enabled: false,
-                            completed_phase: 1,
-                        },
-                    micros: 1,
-                },
+                PhyRegisterCompletion::TxRxForced(crate::analog::pbus::ForceTxRx::Release),
             ) => Phase::Failed(failure),
             (Phase::Complete(outcome), _) => {
                 self.phase = Some(Phase::Complete(outcome));
@@ -1151,9 +982,6 @@ impl PhyRegisterMmioBinding {
         match self.action {
             PhyRegisterMmioAction::PrepareColdStart => {
                 oer_chips_esp32s31_hal::radio::phy::frequency::prepare_common_phy_control(registers)
-            }
-            PhyRegisterMmioAction::ConfigureForceTxRx { phase } => {
-                oer_chips_esp32s31_hal::radio::phy::pbus::configure_force_txrx(registers, phase)
             }
             PhyRegisterMmioAction::ResetFrequencyModule => {
                 oer_chips_esp32s31_hal::radio::phy::frequency::reset_module(registers)
@@ -1334,6 +1162,7 @@ impl PhyRegisterFinalI2cBinding {
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyRegisterExternalBinding {
     Mmio(PhyRegisterMmioBinding),
+    ForceTxRx(crate::analog::pbus::ForceTxRx),
     Timer(PhyRegisterTimerBinding),
     ResetSample(PhyRegisterResetSampleBinding),
     Rf(crate::calibration::cold::PhyColdExternalBinding),
@@ -1346,6 +1175,7 @@ impl PhyRegisterExternalBinding {
     pub fn lower(action: PhyRegisterAction) -> Result<Self, PhyRegisterBindingError> {
         match action {
             PhyRegisterAction::Mmio(action) => Ok(Self::Mmio(PhyRegisterMmioBinding::new(action))),
+            PhyRegisterAction::ForceTxRx(force) => Ok(Self::ForceTxRx(force)),
             PhyRegisterAction::DelayMicros { .. } => {
                 PhyRegisterTimerBinding::new(action).map(Self::Timer)
             }

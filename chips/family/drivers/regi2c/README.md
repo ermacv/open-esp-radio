@@ -6,9 +6,8 @@ the vendor leaves `phy_chip_i2c_readReg` and `phy_chip_i2c_writeReg`
 busy-wait, this crate separates what a transaction does from how an
 executor waits for it.
 
-The vendor transactions are transitions. `FieldReadTransition` and
-`FieldWriteTransition` are `phy_i2c_readReg_Mask` and
-`phy_i2c_writeReg_Mask`; `ConfigurationTransition` runs a configuration
+The vendor transactions are transitions. `FieldReadTransition` is
+`phy_i2c_readReg_Mask`; `ConfigurationTransition` runs a configuration
 leaf's reads, writes and field writes in order from a `ConfigurationCommands`
 source. Each exposes `action()`, the next whole-byte read or write or its
 result, and `advance()`, which accepts the matching completion. A field

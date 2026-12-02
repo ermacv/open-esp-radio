@@ -288,7 +288,7 @@ where
     let woken = radio_lifecycle::execute_rf_wake_with_hal::<D>(
         parts.timer,
         &mut parts.radio.phy_hardware(parts.right),
-        parts.state,
+        &mut *parts.state,
     )
     .await;
     parts.radio.release_calibration_clocks(parts.right);

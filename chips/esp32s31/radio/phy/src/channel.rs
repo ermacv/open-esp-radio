@@ -17,14 +17,13 @@
 
 use crate::analog::{
     i2c::{Address, analog_i2c},
-    pbus::{PhyForceTxRxCompletion, PhyForceTxRxDepth, PhyForceTxRxEdge, PhyForceTxRxRunning},
+    pbus::{ForceTxRx, PhyForceTxRxDepth},
     temperature::{
         PhyTemperatureAction, PhyTemperatureCompletion, PhyTemperatureFailure,
         PhyTemperatureOutcome, PhyTemperatureTransition,
     },
 };
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
-use oer_chips_esp32s31_hal::types::PhyForceTxRxPhase;
 
 const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_capacitor_low::ADDRESS;
 
@@ -207,11 +206,6 @@ pub enum PhyChipChannelFailure {
 pub enum PhyChipChannelDelay {
     FrequencyStartPulse,
     FrequencySettle,
-    /// Settle after one force-TX/RX write of the given direction and phase.
-    ForceTxRx {
-        enabled: bool,
-        completed_phase: u8,
-    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -225,10 +219,9 @@ pub enum PhyChipChannelAction {
     SetAgc {
         enabled: bool,
     },
-    /// One force-TX/RX write selected by the `phy_force_txrx_off_new` depth.
-    ConfigureForceTxRx {
-        phase: PhyForceTxRxPhase,
-    },
+    /// The force or release of TX/RX the `phy_force_txrx_off_new` depth
+    /// selects, whole.
+    ForceTxRx(ForceTxRx),
     SetBbpllCalibration {
         calibration: PhyBbpllCalibration,
     },
@@ -279,9 +272,7 @@ pub enum PhyChipChannelCompletion {
     AgcSet {
         enabled: bool,
     },
-    ForceTxRxConfigured {
-        phase: PhyForceTxRxPhase,
-    },
+    TxRxForced(ForceTxRx),
     BbpllCalibrationSet {
         calibration: PhyBbpllCalibration,
     },
@@ -363,7 +354,7 @@ enum Tuning {
     CalculateTxGain,
     PublishTxGain(PhyWifiTxGainImage),
     /// The TX-gain child's release, which forces again at depth one.
-    ReassertTxRx(PhyForceTxRxRunning),
+    ReassertTxRx(ForceTxRx),
     CaptureTxCap,
     PublishTxCapCommandMemory {
         value: u8,
@@ -375,7 +366,7 @@ enum Tuning {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Step {
     DisableAgc,
-    ForceTxRx(PhyForceTxRxRunning),
+    ForceTxRx(ForceTxRx),
     EnableBbpll,
     Temperature(PhyTemperatureTransition),
     /// Every step past the temperature reading, which it carries.
@@ -384,7 +375,7 @@ enum Step {
         step: Tuning,
     },
     DisableBbpll(CleanupContinuation),
-    ReleaseTxRx(PhyForceTxRxRunning, CleanupContinuation),
+    ReleaseTxRx(ForceTxRx, CleanupContinuation),
     ClearDcMemory(CleanupContinuation),
     EnableAgc(CleanupContinuation),
     Complete(PhyChipChannelOutcome),
@@ -446,51 +437,6 @@ pub(crate) const fn retained_tx_cap_value(channel: u16, capacitance: [u8; 6]) ->
         4
     };
     capacitance[index] | capacitance[index + 1].wrapping_shl(4)
-}
-
-const fn force_txrx_action(child: PhyForceTxRxRunning) -> PhyChipChannelAction {
-    match child.edge() {
-        PhyForceTxRxEdge::Configure { phase } => PhyChipChannelAction::ConfigureForceTxRx { phase },
-        PhyForceTxRxEdge::DelayMicros {
-            enabled,
-            completed_phase,
-            micros,
-        } => PhyChipChannelAction::DelayMicros {
-            phase: PhyChipChannelDelay::ForceTxRx {
-                enabled,
-                completed_phase,
-            },
-            micros,
-        },
-    }
-}
-
-/// Advance a force-TX/RX child; `None` once both writes and settles completed.
-fn advance_force_txrx(
-    child: PhyForceTxRxRunning,
-    completion: PhyChipChannelCompletion,
-) -> Result<Option<PhyForceTxRxRunning>, PhyChipChannelTransitionError> {
-    let completion = match completion {
-        PhyChipChannelCompletion::ForceTxRxConfigured { phase } => {
-            PhyForceTxRxCompletion::Configured { phase }
-        }
-        PhyChipChannelCompletion::DelayElapsed {
-            phase:
-                PhyChipChannelDelay::ForceTxRx {
-                    enabled,
-                    completed_phase,
-                },
-            micros,
-        } => PhyForceTxRxCompletion::DelayElapsed {
-            enabled,
-            completed_phase,
-            micros,
-        },
-        _ => return Err(PhyChipChannelTransitionError::WrongCompletion),
-    };
-    child
-        .advance(completion)
-        .map_err(|_| PhyChipChannelTransitionError::WrongCompletion)
 }
 
 impl PhyChipChannelRequest {
@@ -630,14 +576,16 @@ impl PhyChipChannelTransition {
                 cbw: self.request.cbw,
             },
             Tuning::ConfigureRxCompensationSecond => PhyChipChannelAction::ConfigureRxCompensation,
-            Tuning::ReassertTxRx(child) => force_txrx_action(child),
+            Tuning::ReassertTxRx(force) => PhyChipChannelAction::ForceTxRx(force),
         }
     }
 
     pub const fn action(self) -> PhyChipChannelAction {
         match self.step {
             Step::DisableAgc => PhyChipChannelAction::SetAgc { enabled: false },
-            Step::ForceTxRx(child) | Step::ReleaseTxRx(child, _) => force_txrx_action(child),
+            Step::ForceTxRx(force) | Step::ReleaseTxRx(force, _) => {
+                PhyChipChannelAction::ForceTxRx(force)
+            }
             Step::EnableBbpll => PhyChipChannelAction::SetBbpllCalibration {
                 calibration: PhyBbpllCalibration::Enabled,
             },
@@ -764,7 +712,7 @@ impl PhyChipChannelTransition {
             // pair nested inside this root's pair.
             (Tuning::PublishTxGain(_), PhyChipChannelCompletion::TxGainPublished) => {
                 match self.depth.nested().leave() {
-                    Some(child) => tuned(Tuning::ReassertTxRx(child)),
+                    Some(force) => tuned(Tuning::ReassertTxRx(force)),
                     None => tuned(Tuning::CaptureTxCap),
                 }
             }
@@ -799,11 +747,10 @@ impl PhyChipChannelTransition {
                 Tuning::ConfigureRxCompensationSecond,
                 PhyChipChannelCompletion::RxCompensationConfigured,
             ) => Step::DisableBbpll(CleanupContinuation::Complete(self.outcome(temperature))),
-            (Tuning::ReassertTxRx(child), completion) => {
-                match advance_force_txrx(child, completion)? {
-                    Some(child) => tuned(Tuning::ReassertTxRx(child)),
-                    None => tuned(Tuning::CaptureTxCap),
-                }
+            (Tuning::ReassertTxRx(force), PhyChipChannelCompletion::TxRxForced(forced))
+                if force == forced =>
+            {
+                tuned(Tuning::CaptureTxCap)
             }
             _ => return Err(PhyChipChannelTransitionError::WrongCompletion),
         })
@@ -816,20 +763,19 @@ impl PhyChipChannelTransition {
         self.step = match (self.step, completion) {
             (Step::DisableAgc, PhyChipChannelCompletion::AgcSet { enabled: false }) => {
                 match self.depth.enter() {
-                    Some(child) => Step::ForceTxRx(child),
+                    Some(force) => Step::ForceTxRx(force),
                     None => Step::EnableBbpll,
                 }
             }
-            (Step::ForceTxRx(child), completion) => match advance_force_txrx(child, completion)? {
-                Some(child) => Step::ForceTxRx(child),
-                None => Step::EnableBbpll,
-            },
-            (Step::ReleaseTxRx(child, continuation), completion) => {
-                match advance_force_txrx(child, completion)? {
-                    Some(child) => Step::ReleaseTxRx(child, continuation),
-                    None => Step::ClearDcMemory(continuation),
-                }
+            (Step::ForceTxRx(force), PhyChipChannelCompletion::TxRxForced(forced))
+                if force == forced =>
+            {
+                Step::EnableBbpll
             }
+            (
+                Step::ReleaseTxRx(force, continuation),
+                PhyChipChannelCompletion::TxRxForced(forced),
+            ) if force == forced => Step::ClearDcMemory(continuation),
             (
                 Step::EnableBbpll,
                 PhyChipChannelCompletion::BbpllCalibrationSet {
@@ -866,7 +812,7 @@ impl PhyChipChannelTransition {
                     calibration: PhyBbpllCalibration::Disabled,
                 },
             ) => match self.depth.leave() {
-                Some(child) => Step::ReleaseTxRx(child, continuation),
+                Some(force) => Step::ReleaseTxRx(force, continuation),
                 None => Step::ClearDcMemory(continuation),
             },
             (Step::ClearDcMemory(continuation), PhyChipChannelCompletion::DcMemoryCleared) => {
@@ -897,9 +843,6 @@ pub enum PhyChipChannelBindingError {
 enum PhyChipChannelMmioAction {
     SetAgc {
         enabled: bool,
-    },
-    ConfigureForceTxRx {
-        phase: PhyForceTxRxPhase,
     },
     SetBbpllCalibration {
         calibration: PhyBbpllCalibration,
@@ -947,9 +890,6 @@ impl PhyChipChannelMmioBinding {
             PhyChipChannelAction::SetAgc { enabled } => {
                 PhyChipChannelMmioAction::SetAgc { enabled }
             }
-            PhyChipChannelAction::ConfigureForceTxRx { phase } => {
-                PhyChipChannelMmioAction::ConfigureForceTxRx { phase }
-            }
             PhyChipChannelAction::SetBbpllCalibration { calibration } => {
                 PhyChipChannelMmioAction::SetBbpllCalibration { calibration }
             }
@@ -992,9 +932,6 @@ impl PhyChipChannelMmioBinding {
         match self.action {
             PhyChipChannelMmioAction::SetAgc { enabled } => {
                 PhyChipChannelAction::SetAgc { enabled }
-            }
-            PhyChipChannelMmioAction::ConfigureForceTxRx { phase } => {
-                PhyChipChannelAction::ConfigureForceTxRx { phase }
             }
             PhyChipChannelMmioAction::SetBbpllCalibration { calibration } => {
                 PhyChipChannelAction::SetBbpllCalibration { calibration }
@@ -1044,10 +981,6 @@ impl PhyChipChannelMmioBinding {
                     channel.disable_agc();
                 }
                 PhyChipChannelCompletion::AgcSet { enabled }
-            }
-            PhyChipChannelMmioAction::ConfigureForceTxRx { phase } => {
-                oer_chips_esp32s31_hal::radio::phy::pbus::configure_force_txrx(channel, phase);
-                PhyChipChannelCompletion::ForceTxRxConfigured { phase }
             }
             PhyChipChannelMmioAction::SetBbpllCalibration { calibration } => {
                 channel.set_bbpll_calibration(calibration);
@@ -1112,10 +1045,6 @@ impl PhyChipChannelMmioBinding {
             PhyChipChannelMmioAction::SetAgc { enabled } => {
                 crate::hardware::set_phy_channel_agc(registers, enabled);
                 PhyChipChannelCompletion::AgcSet { enabled }
-            }
-            PhyChipChannelMmioAction::ConfigureForceTxRx { phase } => {
-                oer_chips_esp32s31_hal::radio::phy::pbus::configure_force_txrx(registers, phase);
-                PhyChipChannelCompletion::ForceTxRxConfigured { phase }
             }
             PhyChipChannelMmioAction::SetBbpllCalibration { calibration } => {
                 oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
@@ -1368,6 +1297,9 @@ pub enum PhyChipChannelExternalBinding {
     Timer(PhyChipChannelTimerBinding),
     I2c(PhyChipChannelI2cBinding),
     TxGain(PhyWifiTxGainBinding),
+    /// The force or release of TX/RX, whole: its driver runs
+    /// [`crate::analog::pbus::force_txrx`].
+    ForceTxRx(ForceTxRx),
 }
 
 impl PhyChipChannelExternalBinding {
@@ -1384,6 +1316,7 @@ impl PhyChipChannelExternalBinding {
             PhyChipChannelAction::DelayMicros { .. } => {
                 PhyChipChannelTimerBinding::new(action).map(Self::Timer)
             }
+            PhyChipChannelAction::ForceTxRx(force) => Ok(Self::ForceTxRx(force)),
             PhyChipChannelAction::WriteI2c { .. } | PhyChipChannelAction::ReadI2c { .. } => {
                 PhyChipChannelI2cBinding::new(action).map(Self::I2c)
             }

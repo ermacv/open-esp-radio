@@ -76733,6 +76733,47 @@ pub mod fe {
         /// Positioned bits of `PATH`.
         pub const PATH_MASK: u32 = 0x18000;
 
+        /// The declared values of the `PATH` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum Path {
+            /// Path 1: the debug printer's first path of a group.
+            First = 0x1,
+            /// Path 2: the debug printer's second path of a group.
+            Second = 0x2,
+        }
+
+        impl Path {
+            /// The value's field bits.
+            #[inline]
+            pub const fn bits(self) -> u32 {
+                self as u32
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits() << 15
+            }
+
+            /// The declared value `bits`, if it is one.
+            #[inline]
+            pub const fn from_bits(bits: u32) -> Option<Self> {
+                match bits {
+                    0x1 => Some(Self::First),
+                    0x2 => Some(Self::Second),
+                    _ => None,
+                }
+            }
+        }
+
+        /// A named value of the `PATH` field, written as the field's value.
+        impl From<Path> for crate::Bits<2> {
+            #[inline]
+            fn from(value: Path) -> Self {
+                crate::Bits::cut(value.bits())
+            }
+        }
+
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
@@ -76778,6 +76819,12 @@ pub mod fe {
             #[inline]
             pub const fn path(self) -> crate::Bits<2> {
                 crate::Bits::cut(self.0 >> 15)
+            }
+
+            /// The `PATH` field as its declared value, if it is one.
+            #[inline]
+            pub const fn path_variant(self) -> Option<Path> {
+                Path::from_bits((self.0 >> 15) & 0x3)
             }
         }
 
@@ -76825,6 +76872,12 @@ pub mod fe {
             #[inline]
             pub const fn path(&self) -> crate::Bits<2> {
                 crate::Bits::cut(self.0 >> 15)
+            }
+
+            /// The `PATH` field as its declared value, if it is one.
+            #[inline]
+            pub const fn path_variant(&self) -> Option<Path> {
+                Path::from_bits((self.0 >> 15) & 0x3)
             }
 
             /// Set `DEBUG_MODE_ENABLE`.

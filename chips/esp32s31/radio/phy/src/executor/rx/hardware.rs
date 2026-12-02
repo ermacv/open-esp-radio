@@ -1,8 +1,7 @@
 //! Typed physical leaves, shared by production and validation owners.
 use super::{
-    Clock, ControlCommand, Hardware, PhyColdI2cAction, PhyColdI2cObservation,
-    PhyColdI2cTransaction, PhyDcIqAction, PhyDcIqCompletion, PhyGainMemoryEntry, PhyPbusForceTest,
-    PhyShortDelay, RfpllFrequencyAction, RfpllFrequencyCompletion, RxError,
+    Clock, ControlCommand, ForceTest, Hardware, PhyDcIqAction, PhyDcIqCompletion,
+    PhyGainMemoryEntry, PhyShortDelay, RfpllFrequencyAction, RfpllFrequencyCompletion, RxError,
 };
 
 impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Hardware for R {
@@ -47,17 +46,25 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Hardware for R 
     fn pbus<C: Clock + oer_portable_settle::SettleCounter>(
         &mut self,
         clock: &C,
-        command: PhyPbusForceTest,
+        command: ForceTest,
+        record: &mut crate::record::PhyRecord,
     ) -> Result<bool, RxError> {
-        Ok(crate::target_executor::force_pbus_direct(
-            clock, self, command,
-        ))
+        // The program's input until the RX gain's own area: a window that
+        // ran out is `false`, and the record keeps which.
+        Ok(crate::analog::pbus::force(
+            clock,
+            self,
+            command,
+            record,
+            crate::record::WaitSite::RxGain,
+        )
+        .is_ok())
     }
     #[inline]
-    fn read_pbus(&mut self, selector: u8, path: u8) -> Result<u32, RxError> {
-        oer_chips_esp32s31_hal::radio::phy::pbus::read_result(self, selector, path)
-            .map(u32::from)
-            .ok_or(RxError::Hardware)
+    fn read_pbus(&mut self, point: crate::analog::pbus::PbusPoint) -> Result<u32, RxError> {
+        Ok(u32::from(
+            oer_chips_esp32s31_hal::radio::phy::pbus::read_result(self, point),
+        ))
     }
     #[inline]
     fn entry(&mut self, command: PhyGainMemoryEntry) -> Result<(), RxError> {
@@ -101,51 +108,20 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Hardware for R 
         }
     }
     #[inline]
-    fn direct_i2c<C: Clock + oer_portable_settle::SettleCounter>(
+    fn write_field<C: Clock + oer_portable_settle::SettleCounter>(
         &mut self,
         clock: &C,
-        transaction: &mut PhyColdI2cTransaction,
+        value: crate::analog::i2c::FieldValue,
+        record: &mut crate::record::PhyRecord,
     ) -> Result<(), RxError> {
-        let completed = super::super::wait::i2c::complete(
+        crate::analog::i2c::write_field(
             clock,
-            transaction,
-            PhyColdI2cTransaction::action,
-            |transaction, action| {
-                let start = matches!(
-                    action,
-                    PhyColdI2cAction::StartRead { .. } | PhyColdI2cAction::StartWrite { .. }
-                );
-                if !matches!(action, PhyColdI2cAction::Complete(_)) {
-                    self.i2c(transaction, start)?;
-                }
-                Ok(())
-            },
-        )?;
-        if completed {
-            Ok(())
-        } else {
-            Err(RxError::TimedOut)
-        }
-    }
-    #[inline]
-    fn i2c(
-        &mut self,
-        transaction: &mut PhyColdI2cTransaction,
-        start: bool,
-    ) -> Result<PhyColdI2cObservation, RxError> {
-        if start {
-            match transaction.start_target(self) {
-                Ok(()) => Ok(PhyColdI2cObservation::EdgeConsumed),
-                Err(crate::calibration::cold::PhyColdI2cError::BusyAtStart) => {
-                    Ok(PhyColdI2cObservation::StillPending)
-                }
-                Err(_) => Err(RxError::WrongCompletion),
-            }
-        } else {
-            transaction
-                .observe_target_edge(self)
-                .map_err(|_| RxError::WrongCompletion)
-        }
+            self,
+            value,
+            record,
+            crate::record::WaitSite::RxProgramField,
+        )
+        .map_err(|_| RxError::TimedOut)
     }
 }
 
