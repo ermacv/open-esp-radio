@@ -262,7 +262,8 @@ fn read<P: Placement, W: Window>(
     // SOURCE: BX12_S31_I2C_HOST_PUBLICATION_20261027
     // (`chips/esp32s31/registers/evidence/bx-irq-123-131.toml`): read-org
     // complete, the command published at +0x22, the busy poll at
-    // +0x24..+0x2a, the data at +0x2e..+0x32.
+    // +0x24..+0x2a, the data at +0x2e..+0x32. Its wrapper's table calls are
+    // those of [`write`].
     window
         .until_idle(|| !is_busy(master, route.host))
         .map_err(fault)?;
@@ -285,7 +286,13 @@ fn read<P: Placement, W: Window>(
 /// (`chips/esp32s31/registers/evidence/bx-irq-123-131.toml`): the command
 /// published at +0x4c, the busy poll at +0x4e..+0x54; the leaf's calls
 /// through its function table (before the start and its tail call) are
-/// what that record leaves unresolved, and none is made here.
+/// what that record leaves unresolved, and none is made here. The tree
+/// names two of the wrappers' table calls: the PHY-I2C critical-section
+/// callbacks are a single `ret` in the final image and are left out on
+/// purpose (`chips/esp32s31/radio/phy/src/channel.rs:5-7`,
+/// `chips/esp32s31/radio/phy/src/lifecycle.rs:196-198`). That they are the
+/// slots called before the start and at the tail is read from their order,
+/// not recorded.
 fn write<P: Placement, W: Window>(
     master: &mut I2cAnaMst<P>,
     byte: Request,
