@@ -450,6 +450,51 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
     assert!(done.len() > not.len());
 }
 
+/// The last access of a table run, or of the HAL's NRX write for `mhz`
+/// alone, on a baseband whose initialization set the NRX's shift.
+fn nrx_write(mhz: Option<u32>) -> Access {
+    use oer_chips_esp32s31_hal::radio::phy::frequency::{
+        configure_nrx_frequency, initialize_nrx_baseband,
+    };
+    let mut log = JournalLog::new(FrequencyAnswers {
+        ready: FrequencyReady::After(0),
+        rest: HostAnswers::new(HostIdle::AtFirstRead, |_| None),
+    });
+    let memories = RadioMemories::new(&mut log, 0);
+    let counter = VirtualCounter::new(0, 1);
+    let mut record = PhyRecord::Clean;
+    let result = with_hardware(&log, memories, |hardware| {
+        initialize_nrx_baseband(hardware);
+        match mhz {
+            None => set_table_frequency::<RomShortDelay, _>(
+                &counter,
+                hardware,
+                table_frequency!(6),
+                &mut record,
+                WaitSite::RxProgramFrequency,
+            ),
+            Some(mhz) => {
+                configure_nrx_frequency(hardware, mhz);
+                Ok(())
+            }
+        }
+    })
+    .expect("each memory holds its block's window");
+    assert_eq!(result, Ok(()));
+    log.accesses()
+        .last()
+        .cloned()
+        .expect("the NRX is written last")
+}
+
+#[test]
+fn a_table_frequency_sets_the_nrx_to_its_own_mhz() {
+    let mhz = u32::from(table_frequency!(6).mhz());
+    assert_eq!(nrx_write(None), nrx_write(Some(mhz)));
+    // The next frequency's NRX word differs: the test tells them apart.
+    assert_ne!(nrx_write(None), nrx_write(Some(mhz + 1)));
+}
+
 #[test]
 fn a_channel_and_its_mhz_select_the_same_table_frequency() {
     for (channel, mhz) in [(1, 2_412), (6, 2_437), (13, 2_472), (14, 2_484)] {

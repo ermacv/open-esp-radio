@@ -4,8 +4,8 @@
 //! initialization with its record, its bound and the fault at each command.
 
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-    AnalogCommand, FrequencyMemoryWrite, HostAnswers, HostEnd, HostIdle, RadioMemories,
-    last_channel_index, with_hardware,
+    AnalogCommand, CountedHostAnswers, FrequencyMemoryWrite, HostAnswers, HostEnd, HostIdle,
+    RadioMemories, last_channel_index, with_hardware,
 };
 use oer_portable_mmio::journal::{Access, Answers, JournalLog};
 use oer_portable_time_virtual::VirtualCounter;
@@ -410,6 +410,74 @@ fn a_cold_initialization_calibrates_three_frequencies_and_publishes_the_table_fr
     let table_words = table_words(table);
     assert_eq!(written.get(..table_words.len()), Some(&table_words[..]));
     assert!(written.len() > table_words.len());
+}
+
+#[test]
+fn the_table_takes_its_low_capacitor_from_the_low_run_and_its_high_from_the_high_run() {
+    use analog_i2c::rfpll::calibrated_capacitor_low;
+    let synthesizer = Synthesizer::SHORT;
+    // Each read of the calibrated capacitor finds another code, so the
+    // three runs end at three capacitors.
+    let answers = CountedHostAnswers::new(HostIdle::AtFirstRead, move |address, earlier| {
+        if address == calibrated_capacitor_low::ADDRESS {
+            let step = u8::try_from(earlier).unwrap_or(u8::MAX);
+            Some(0x20_u8.wrapping_add(0x30_u8.wrapping_mul(step)))
+        } else {
+            synthesizer.byte(address, earlier)
+        }
+    });
+    let run = initialize(answers, CHANNEL_INIT);
+    let calibration = run
+        .result
+        .expect("done")
+        .calibration
+        .expect("a table not built is calibrated");
+    assert_ne!(calibration.low.final_cap, calibration.high.final_cap);
+    assert_eq!(
+        (
+            calibration.table.low_frequency_cap,
+            calibration.table.high_frequency_cap
+        ),
+        (calibration.low.final_cap, calibration.high.final_cap)
+    );
+    let table = PhyFrequencyTableRequest {
+        parameters: PhyFrequencyTableParameters {
+            crystal_selector: CHANNEL_INIT.crystal_selector,
+            middle_xtal_duty: CHANNEL_INIT.middle_xtal_duty,
+            outer_xtal_duty: CHANNEL_INIT.outer_xtal_duty,
+            sdm_register_six_upper: 0,
+        },
+        low_frequency_cap: calibration.low.final_cap,
+        high_frequency_cap: calibration.high.final_cap,
+    };
+    let written = words(&FrequencyMemoryWrite::of(&run.accesses));
+    let table_words = table_words(table);
+    assert_eq!(written.get(..table_words.len()), Some(&table_words[..]));
+}
+
+#[test]
+fn a_publication_ends_with_the_number_addresses_cold_and_at_the_wake() {
+    use oer_chips_esp32s31_hal::radio::phy::frequency::configure_i2c_number_addresses;
+    for request in [
+        PhyFrequencyI2cRequest::cold(false),
+        PhyFrequencyI2cRequest::retained_wake(true),
+    ] {
+        let run = publish(
+            HostAnswers::new(HostIdle::AtFirstRead, |_| Some(0b1010_0101)),
+            request,
+        );
+        let outcome = run.result.expect("done");
+        // The HAL's publication of the outcome's addresses, alone.
+        let mut log = JournalLog::new(HostAnswers::new(HostIdle::AtFirstRead, |_| None));
+        let memories = RadioMemories::new(&mut log, 0);
+        with_hardware(&log, memories, |hardware| {
+            configure_i2c_number_addresses(hardware, outcome.number_addresses);
+        })
+        .expect("each memory holds its block's window");
+        let addresses = log.accesses();
+        assert!(!addresses.is_empty());
+        assert!(run.accesses.ends_with(&addresses), "{request:?}");
+    }
 }
 
 #[test]
