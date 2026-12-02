@@ -7,7 +7,183 @@
 //! retains the exact command order while making all readiness and timer edges
 //! explicit.
 
-use oer_chips_esp32s31_hal::types::PhyForceTxRxPhase;
+use oer_chips_esp32s31_hal::{
+    radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
+    system::owner::{SharedPhyAccess, SharedPhyContext},
+    types::PhyForceTxRxPhase,
+};
+use oer_portable_settle::SettleCounter;
+
+use crate::{
+    executor::wait::{
+        PhyShortDelay, SETTLE_ONE_MICRO, SETTLE_TWO_MICROS, poll::observation_settle,
+    },
+    fault::PhyFault,
+    record::{PhyRecord, Transaction, WaitSite},
+};
+
+/// The twelve force tests of `phy_pbus_clear_reg`, in its order: every
+/// point the debug printer names, and selector 5 on path 2.
+///
+/// SOURCE: complete rev0 ROM `phy_pbus_clear_reg` at `0x2f82_4572`, size
+/// `0x90`.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the bridges of the next commit read it")
+)]
+const CLEAR: [ForceTest; 12] = {
+    const fn at(selector: Selector, path: PbusPath, value: u16) -> ForceTest {
+        ForceTest::new(PbusPoint::new(selector, path), value)
+    }
+    use PbusPath::{First, Second};
+    use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
+    [
+        at(RftxA, First, 0),
+        at(RftxA, Second, 0),
+        at(RftxB, First, 0),
+        at(RftxB, Second, 0),
+        at(Rfrx, First, 0),
+        at(Rfrx, Second, 0),
+        at(Bb, First, 0),
+        at(Bb, Second, 0),
+        at(DcoA, First, 0x100),
+        at(DcoB, First, 0x100),
+        at(DcoA, Second, 0x100),
+        at(DcoB, Second, 0x100),
+    ]
+};
+
+/// The longest one force test waits: its one observation settle.
+#[cfg(test)]
+pub(crate) const FORCE_TEST_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(crate::executor::wait::poll::OBSERVATION_MICROS);
+
+/// The longest the PBUS clear waits: its twelve force tests and the work
+/// mode's two settles.
+#[cfg(test)]
+pub(crate) const PBUS_CLEAR_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        12 * crate::executor::wait::poll::OBSERVATION_MICROS + 1 + 2,
+    );
+
+/// The longest a force or a release of TX/RX waits: its two settles.
+#[cfg(test)]
+pub(crate) const FORCE_TXRX_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(2);
+
+/// `phy_pbus_force_test`, whole, in one observation settle on `counter`:
+/// a wait that runs out is written to `record` at `site`.
+///
+/// # Errors
+///
+/// [`PhyFault::Pbus`]: the force test stayed busy past its window.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the bridges of the next commit read it")
+)]
+pub(crate) fn force<K: SettleCounter + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    command: ForceTest,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<(), PhyFault> {
+    oer_chips_esp32s31_hal::radio::phy::pbus::force_test(
+        registers,
+        command,
+        observation_settle(counter),
+    )
+    .map_err(|fault| {
+        record.exhausted(site, Transaction::Pbus(fault.command));
+        PhyFault::Pbus
+    })
+}
+
+/// `phy_pbus_clear_reg`, whole: debug mode, the twelve force tests, work
+/// mode, and when the Wi-Fi baseband is enabled the work mode's pulse
+/// between its one- and two-microsecond settles. The first force test that
+/// runs out ends it, written to `record` at `site`.
+///
+/// # Errors
+///
+/// [`PhyFault::Pbus`]: a force test stayed busy past its window.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the bridges of the next commit read it")
+)]
+pub(crate) fn pbus_clear<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyContext,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<(), PhyFault> {
+    const {
+        if D::MAX_MICROS < 2 {
+            panic!("the backend completes the clear's two-microsecond settle");
+        }
+    }
+    use oer_chips_esp32s31_hal::radio::phy::{agc, pbus::port};
+    oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut port(registers));
+    for command in CLEAR {
+        force(counter, registers, command, record, site)?;
+    }
+    if oer_chips_family_radio_phy::pbus::configure_work_mode(&mut port(registers)) {
+        D::settle(counter, SETTLE_ONE_MICRO);
+        agc::configure_pbus_work_mode_pulse(registers);
+        D::settle(counter, SETTLE_TWO_MICROS);
+        agc::clear_pbus_work_mode_pulse(registers);
+    }
+    Ok(())
+}
+
+/// Which sequence of `phy_force_txrx_off` a call runs.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the bridges of the next commit read it")
+)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ForceTxRx {
+    /// The force: the enable's two phases.
+    Hold,
+    /// The release: the disable's two phases.
+    Release,
+}
+
+/// `phy_force_txrx_off`, whole: the sequence's two force-mode writes, each
+/// followed by its one-microsecond settle.
+///
+/// SOURCE: complete rev0 ROM `phy_force_txrx_off` at `0x2f82_7bb0`, size
+/// `0x66`: two fresh-read replacements of bits 11:8, a one-microsecond
+/// delay after each.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the bridges of the next commit read it")
+)]
+pub(crate) fn force_txrx<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    force: ForceTxRx,
+) {
+    const {
+        if D::MAX_MICROS < 1 {
+            panic!("the backend completes the force's one-microsecond settle");
+        }
+    }
+    let phases = match force {
+        ForceTxRx::Hold => [
+            PhyForceTxRxPhase::EnableInitialPhase,
+            PhyForceTxRxPhase::EnableFinalPhase,
+        ],
+        ForceTxRx::Release => [
+            PhyForceTxRxPhase::DisableInitialPhase,
+            PhyForceTxRxPhase::DisableFinalPhase,
+        ],
+    };
+    for phase in phases {
+        oer_chips_esp32s31_hal::radio::phy::pbus::configure_force_txrx(registers, phase);
+        D::settle(counter, SETTLE_ONE_MICRO);
+    }
+}
 
 const PHY_PBUS_CLEAR_TRANSACTIONS: [PhyPbusForceTest; 12] = [
     PhyPbusForceTest::new(4, 1, 0),
@@ -710,3 +886,6 @@ impl PhyForceTxRxExternalBinding {
 mod tests;
 
 pub mod memory;
+
+#[cfg(test)]
+mod journal_tests;

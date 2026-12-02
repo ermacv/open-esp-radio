@@ -2435,6 +2435,7 @@ name = "SELECTOR"
 bits = "5:2"
 class = "plain"
 description = "Debug group selector: 0 RFRX, 1 BB, 2/3 DCO, 4/5 RFTX for the evidenced paths. Treat other selector/path combinations as undocumented."
+values = [{ name = "RFRX", value = 0, description = "The RFRX group.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "BB", value = 1, description = "The BB group.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "DCO_A", value = 2, description = "The DCO group's first selector.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "DCO_B", value = 3, description = "The DCO group's second selector.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "RFTX_A", value = 4, description = "The RFTX group's first selector.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "RFTX_B", value = 5, description = "The RFTX group's second selector.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }]
 
 [[registers.fields]]
 name = "TEST_VALUE"

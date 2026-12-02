@@ -20,7 +20,8 @@
 //! the same order. The interrupt enables (`LP_ANA.INT_ENA`) are left as
 //! found: no handler is installed.
 
-use crate::peripherals::analog_bus::{self, Fault, Master, Request, Wait, Window, routed_field};
+use crate::peripherals::analog_bus::{self, Fault, Master, Request, routed_field};
+use crate::wait::{Wait, Window};
 use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{analog_i2c, instances, lp_ana::LpAnaBrownout};
 use oer_chips_family_boot::{

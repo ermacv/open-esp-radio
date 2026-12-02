@@ -1,0 +1,145 @@
+//! The PHY's one diagnostic record: the last wait of its hardware that ran
+//! out, and how many ran out since the registration began.
+//!
+//! A procedure that waits for its hardware is lent the record beside the
+//! registers and writes it where its wait runs out, before it returns its
+//! fault; the fault itself names only the hardware's cause
+//! ([`crate::fault::PhyFault`]). The record lives in the PHY's state, which
+//! rests in its owner's frame, so the owner reads it after an operation
+//! failed and the PHY is down. Later areas add their sites and transactions.
+
+use core::num::NonZeroU16;
+
+use oer_chips_esp32s31_hal::radio::phy::{i2c::Address, pbus::ForceTest};
+
+/// Where a wait ran out: the procedure, or the parent whose wait it is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WaitSite {
+    /// The PBUS clear of the retained wake.
+    WakePbusClear,
+    /// The PBUS clear of a tracking pass's calibration.
+    TrackingPbusClear,
+    /// The PBUS clear of the cold RF-init prefix.
+    ColdPbusClear,
+    /// A force test of the cold calibration (the crystal duty, RX DCO).
+    ColdForceTest,
+    /// A force test of the RX gain's programs.
+    RxGain,
+    /// A force test of the RX saturation detector.
+    RxSaturation,
+    /// A force test of the RX IQ gain.
+    RxIqGain,
+    /// A force test of the RX IQ initialization.
+    RxIqInit,
+    /// A force test of the RX DC offset.
+    RxDcOffset,
+    /// A force test of the TX calibration's environment.
+    TxCalibrationEnvironment,
+    /// A force test of the TX DC offset.
+    TxDcOffset,
+    /// A force test of the TX DC by the power detector.
+    TxDcPowerDetector,
+    /// A force test of the TX DC power detector's search.
+    TxDcPowerDetectorSearch,
+    /// A force test of the TX IQ.
+    TxIq,
+    /// A force test of the TX power detector.
+    TxPowerDetector,
+    /// A force test of the Bluetooth TX power.
+    BluetoothTxPower,
+    /// A field write of the RX gain's programs.
+    RxProgramField,
+    /// A field write of tracking.
+    TrackingField,
+    /// A field write of the TX calibration.
+    TxCalibrationField,
+    /// A field write of the TX IQ.
+    TxIqField,
+}
+
+/// The transaction whose wait ran out.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Transaction {
+    /// A PBUS force test: its command.
+    Pbus(ForceTest),
+    /// An analog-bus transaction: the byte it stopped at.
+    AnalogBus(Address),
+}
+
+/// A wait that ran out: its site and its transaction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExhaustedWait {
+    pub site: WaitSite,
+    pub transaction: Transaction,
+}
+
+/// The record: no wait ran out, or the last that did and how many did,
+/// the count saturating.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PhyRecord {
+    /// No wait ran out since the registration began.
+    Clean,
+    /// At least one did.
+    Exhausted {
+        last: ExhaustedWait,
+        count: NonZeroU16,
+    },
+}
+
+impl PhyRecord {
+    /// The waits that ran out, saturating.
+    pub const fn count(&self) -> u16 {
+        match self {
+            Self::Clean => 0,
+            Self::Exhausted { count, .. } => count.get(),
+        }
+    }
+
+    /// The last wait that ran out, if one did.
+    pub const fn last(&self) -> Option<ExhaustedWait> {
+        match self {
+            Self::Clean => None,
+            Self::Exhausted { last, .. } => Some(*last),
+        }
+    }
+
+    /// Record that the wait of `transaction` at `site` ran out.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the bridges of the next commit read it")
+    )]
+    pub(crate) fn exhausted(&mut self, site: WaitSite, transaction: Transaction) {
+        let last = ExhaustedWait { site, transaction };
+        *self = Self::Exhausted {
+            last,
+            count: match self {
+                Self::Clean => NonZeroU16::MIN,
+                Self::Exhausted { count, .. } => count.saturating_add(1),
+            },
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use oer_chips_esp32s31_hal::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
+
+    use super::{PhyRecord, Transaction, WaitSite};
+
+    const COMMAND: ForceTest = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0);
+
+    #[test]
+    fn the_record_keeps_the_last_exhausted_wait_and_a_saturating_count() {
+        let mut record = PhyRecord::Clean;
+        assert_eq!((record.count(), record.last()), (0, None));
+        record.exhausted(WaitSite::WakePbusClear, Transaction::Pbus(COMMAND));
+        record.exhausted(WaitSite::RxGain, Transaction::Pbus(COMMAND));
+        assert_eq!(record.count(), 2);
+        assert_eq!(record.last().map(|last| last.site), Some(WaitSite::RxGain));
+        for _ in 0..u32::from(u16::MAX) {
+            record.exhausted(WaitSite::TxIq, Transaction::Pbus(COMMAND));
+        }
+        assert_eq!(record.count(), u16::MAX);
+        assert_eq!(record.last().map(|last| last.site), Some(WaitSite::TxIq));
+    }
+}

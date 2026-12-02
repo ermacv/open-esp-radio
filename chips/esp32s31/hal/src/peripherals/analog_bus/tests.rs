@@ -112,7 +112,7 @@ fn a_field_read_extracts_its_field_from_the_byte() {
 
 #[test]
 fn a_settle_s_start_takes_its_first_observation_in_its_own_attempt() {
-    use super::{Wait, Window};
+    use crate::wait::{Wait, Window};
     // Limit 2 on a counter a cycle a sample: the second attempt is the last.
     const SHORT: SettleLimit = match SettleLimit::new(Duration::from_micros(2)) {
         Some(limit) => limit,

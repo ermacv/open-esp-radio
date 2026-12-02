@@ -14,10 +14,11 @@ use oer_portable_time::{Duration, Instant};
 
 use super::{BROWNOUT_THRESHOLD, BrownoutLevel};
 use crate::peripherals::analog_bus::{
-    self, Fault, Master, Window,
+    self, Fault, Master,
     tests::{ANSWERED, IDLE, answers, master},
 };
 use crate::radio::phy::registers::journal::HostIdle;
+use crate::wait::Window;
 
 /// The bootstrap profile's threshold level.
 const LEVEL: BrownoutLevel = match BROWNOUT_THRESHOLD.place(7) {

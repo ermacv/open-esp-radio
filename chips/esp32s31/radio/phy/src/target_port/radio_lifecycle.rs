@@ -211,7 +211,7 @@ pub(crate) fn reset_wake_i2c_master<
     Ok(())
 }
 
-fn force_wake_txrx<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized>(
+pub(super) fn force_wake_txrx<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     enabled: bool,
@@ -281,7 +281,7 @@ fn open_wake_i2c_power<
     Err(PhyTargetPortError::RfOperationLimit)
 }
 
-fn clear_wake_pbus<
+pub(super) fn clear_wake_pbus<
     D: PhyShortDelay,
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
 >(
@@ -383,7 +383,7 @@ fn publish_wake_frequency_i2c<
     Err(PhyTargetPortError::RfOperationLimit)
 }
 
-fn restore_wake_pbus_boundaries(
+pub(super) fn restore_wake_pbus_boundaries(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
 ) -> Result<(), PhyTargetPortError> {
     use crate::analog::pbus::memory::{

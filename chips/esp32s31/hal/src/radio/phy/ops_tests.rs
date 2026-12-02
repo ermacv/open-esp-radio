@@ -834,15 +834,10 @@ golden!(
     |b| {
         mm::program_pbus_memory_entry(
             &mut b,
-            Some(mm::PbusMemoryGroupBoundary {
-                group: 7,
-                first_entry: 0x21,
-                last_entry: 0x3c,
-            }),
+            mm::PbusMemoryGroupBoundary::new(7, 0x21, 0x3c),
             0x1234_5678,
-            0x2a5,
-        )
-        .unwrap();
+            mm::PbusMemoryCommand::new(0x2a5).unwrap(),
+        );
     },
     [
         (

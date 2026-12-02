@@ -1,11 +1,111 @@
 //! Owned access to the recovered ESP32-S31 PHY PBus registers.
 
 use crate::{
-    phy_blocks_mut,
+    phy_blocks, phy_blocks_mut,
     system::owner::{SharedPhyAccess, SharedPhyContext},
+    wait::{Wait, Window},
 };
 
+/// The debug group a command selects: the register model's names.
+pub use oer_chips_esp32s31_pac::fe::pbus_command::Selector;
+
 pub mod ops;
+
+/// The path a command takes in its group: the two the vendor's debug
+/// printer exercises. Their meaning is not established; the values are
+/// cited configuration.
+///
+/// SOURCE: VENDOR_PHY_PBUS_GROUPS (libphy `phy_pbus_print`: paths 1 and 2
+/// for RFRX, BB, DCO and selector-4 RFTX, path 1 for selector-5 RFTX);
+/// ROM_REV0_PHY_PBUS (`phy_pbus_clear_reg` at 0x2f824572 also forces
+/// selector 5 on path 2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PbusPath {
+    /// Path 1.
+    First,
+    /// Path 2.
+    Second,
+}
+
+impl PbusPath {
+    /// The path's field value.
+    pub(crate) const fn bits(self) -> u32 {
+        match self {
+            Self::First => 1,
+            Self::Second => 2,
+        }
+    }
+}
+
+/// A point of the PBUS debug bus: a group's selector and a path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PbusPoint {
+    pub selector: Selector,
+    pub path: PbusPath,
+}
+
+impl PbusPoint {
+    /// The point of `selector` on `path`.
+    pub const fn new(selector: Selector, path: PbusPath) -> Self {
+        Self { selector, path }
+    }
+}
+
+/// One force-test command: the point and the value forced on it.
+///
+/// The value keeps the vendor's width: ROM accepts signed RX-DCO halfword
+/// images and lays the bits above the nine-bit value field on the path
+/// (`ops::publish_command`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ForceTest {
+    pub point: PbusPoint,
+    pub value: u16,
+}
+
+impl ForceTest {
+    /// Force `value` on `point`.
+    pub const fn new(point: PbusPoint, value: u16) -> Self {
+        Self { point, value }
+    }
+}
+
+/// A force test that did not end: its command and its wait's exhaustion.
+/// The command was published and may still run; its transaction bit stays
+/// set.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Fault<E> {
+    pub command: ForceTest,
+    pub exhausted: E,
+}
+
+/// `phy_pbus_force_test`: one command, a whole transaction in one window of
+/// `wait`. The command is published without a busy sample before it, as
+/// ROM publishes it, so the start has no attempt of its own: the command's
+/// first observation is the window's first attempt, as in the PHY's direct
+/// form (`force_pbus_direct`, a settle begun after the publication), and
+/// the transaction bit is cleared after the idle sample.
+///
+/// SOURCE: complete rev0 ROM `phy_pbus_force_test` at `0x2f824228`, size
+/// `0x42`: publication, the busy poll on `STATUS_CLOCK_FORCE.BUSY`, the
+/// clear of the transaction bit.
+///
+/// # Errors
+///
+/// The window ran out before an idle sample.
+pub fn force_test<W: Wait>(
+    registers: &mut impl SharedPhyAccess,
+    command: ForceTest,
+    wait: W,
+) -> Result<(), Fault<W::Exhausted>> {
+    wait.open(|window| {
+        ops::publish_command(&mut phy_blocks_mut(registers).phy_pbus, command);
+        window
+            .until_idle(|| !ops::is_busy(&phy_blocks(registers).phy_pbus))
+            .map_err(|exhausted| Fault { command, exhausted })?;
+        ops::clear_transaction(&mut phy_blocks_mut(registers).phy_pbus);
+        Ok(())
+    })
+}
 
 /// Both clocks of one recovered pair: the ROM leaves never set them apart.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -135,3 +235,6 @@ impl<T: SharedPhyContext + ?Sized> oer_chips_family_radio_phy::pbus::PbusContext
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

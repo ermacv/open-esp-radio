@@ -19,6 +19,8 @@
 #[cfg(test)]
 pub const PHY_PBUS_MEMORY_ENTRY_COUNT: u8 = 60;
 
+use oer_chips_esp32s31_hal::radio::phy::memory::{PbusMemoryCommand, PbusMemoryGroupBoundary};
+
 const GROUP_COUNT: u8 = 12;
 
 const TABLE_A: [u32; 8] = [
@@ -221,6 +223,123 @@ const fn group_boundary(group: u8, header_accumulator: u32) -> PhyPbusMemoryGrou
     }
 }
 
+/// The twelve group boundaries: each group's first and last entry, the
+/// groups laid one after another from entry 0.
+pub(super) const BOUNDARIES: [PbusMemoryGroupBoundary; GROUP_COUNT as usize] = {
+    // Every place is written below; group 0's empty boundary fills them first.
+    let filler = match PbusMemoryGroupBoundary::new(0, 0, 0) {
+        Some(boundary) => boundary,
+        None => panic!("group 0 is one of the twelve"),
+    };
+    let mut boundaries = [filler; GROUP_COUNT as usize];
+    let (mut group, mut first) = (0, 0);
+    while group < GROUP_COUNT {
+        let last = first + group_count(group) - 1;
+        boundaries[group as usize] = match PbusMemoryGroupBoundary::new(group, first, last) {
+            Some(boundary) => boundary,
+            None => panic!("a group of the twelve"),
+        };
+        first += group_count(group);
+        group += 1;
+    }
+    boundaries
+};
+
+/// The table's entries: their group, their place in it, the boundary its
+/// first entry publishes, and their command, from 0x200 on.
+#[derive(Clone, Copy)]
+pub(super) struct Slot {
+    group: u8,
+    pub(super) index: u8,
+    pub(super) boundary: Option<PbusMemoryGroupBoundary>,
+    pub(super) command: PbusMemoryCommand,
+}
+
+/// The slot every place of the table holds before it is built.
+const FILLER: Slot = Slot {
+    group: 0,
+    index: 0,
+    boundary: None,
+    command: match PbusMemoryCommand::new(0x200) {
+        Some(command) => command,
+        None => panic!("the first command fits ten bits"),
+    },
+};
+
+/// The number of entries: the sum of the groups' sizes.
+const ENTRY_COUNT: usize = {
+    let (mut group, mut count) = (0, 0);
+    while group < GROUP_COUNT {
+        count += group_count(group) as usize;
+        group += 1;
+    }
+    count
+};
+
+pub(super) const SLOTS: [Slot; ENTRY_COUNT] = {
+    let mut slots = [FILLER; ENTRY_COUNT];
+    let (mut group, mut entry) = (0, 0);
+    while group < GROUP_COUNT {
+        let mut index = 0;
+        while index < group_count(group) {
+            slots[entry] = Slot {
+                group,
+                index,
+                boundary: if index == 0 {
+                    Some(BOUNDARIES[group as usize])
+                } else {
+                    None
+                },
+                command: match PbusMemoryCommand::new(0x200 + entry as u16) {
+                    Some(command) => command,
+                    None => panic!("every command fits ten bits"),
+                },
+            };
+            index += 1;
+            entry += 1;
+        }
+        group += 1;
+    }
+    slots
+};
+
+/// `phy_set_pbus_mem`, whole: the sixty entries in their order, each
+/// group's first publishing its boundary. Its only varying words are the
+/// two parameters'.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the bridges of the next commit read it")
+)]
+pub(crate) fn pbus_memory(
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    parameters: PhyPbusMemoryParameters,
+) {
+    for slot in &SLOTS {
+        oer_chips_esp32s31_hal::radio::phy::memory::program_pbus_memory_entry(
+            registers,
+            slot.boundary,
+            data_word(parameters, slot.group, slot.index),
+            slot.command,
+        );
+    }
+}
+
+/// `phy_set_pbus_reg` of the retained wake, whole: the twelve boundaries
+/// the table's programming published, regenerated.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the bridges of the next commit read it")
+)]
+pub(crate) fn pbus_boundary_restore(
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+) {
+    for &boundary in &BOUNDARIES {
+        oer_chips_esp32s31_hal::radio::phy::memory::configure_pbus_memory_group_boundary(
+            registers, boundary,
+        );
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPbusBoundaryRestoreOutcome;
 
@@ -338,13 +457,13 @@ impl PhyPbusBoundaryRestoreMmioBinding {
     ) -> Result<PhyPbusBoundaryRestoreCompletion, PhyPbusMemoryBindingError> {
         oer_chips_esp32s31_hal::radio::phy::memory::configure_pbus_memory_group_boundary(
             registers,
-            oer_chips_esp32s31_hal::radio::phy::memory::PbusMemoryGroupBoundary {
-                group: self.boundary.group(),
-                first_entry: self.boundary.first_entry(),
-                last_entry: self.boundary.last_entry(),
-            },
-        )
-        .map_err(|_| PhyPbusMemoryBindingError::InvalidGroup)?;
+            oer_chips_esp32s31_hal::radio::phy::memory::PbusMemoryGroupBoundary::new(
+                self.boundary.group(),
+                self.boundary.first_entry(),
+                self.boundary.last_entry(),
+            )
+            .ok_or(PhyPbusMemoryBindingError::InvalidGroup)?,
+        );
         Ok(PhyPbusBoundaryRestoreCompletion::Restored(self.boundary))
     }
 }
@@ -504,27 +623,26 @@ impl PhyPbusMemoryMmioBinding {
     ) -> Result<PhyPbusMemoryCompletion, PhyPbusMemoryBindingError> {
         match self.action {
             PhyPbusMemoryMmioAction::Program(entry) => {
-                let boundary = entry.boundary().map(|field| {
-                    oer_chips_esp32s31_hal::radio::phy::memory::PbusMemoryGroupBoundary {
-                        group: field.group(),
-                        first_entry: field.first_entry(),
-                        last_entry: field.last_entry(),
-                    }
-                });
+                let boundary = match entry.boundary() {
+                    Some(field) => Some(
+                        oer_chips_esp32s31_hal::radio::phy::memory::PbusMemoryGroupBoundary::new(
+                            field.group(),
+                            field.first_entry(),
+                            field.last_entry(),
+                        )
+                        .ok_or(PhyPbusMemoryBindingError::InvalidGroup)?,
+                    ),
+                    None => None,
+                };
                 oer_chips_esp32s31_hal::radio::phy::memory::program_pbus_memory_entry(
                     registers,
                     boundary,
                     entry.data(),
-                    entry.memory_command(),
-                )
-                .map_err(|error| match error {
-                    oer_chips_esp32s31_hal::radio::phy::memory::PhyMemoryError::PbusGroupOutOfRange => {
-                        PhyPbusMemoryBindingError::InvalidGroup
-                    }
-                    oer_chips_esp32s31_hal::radio::phy::memory::PhyMemoryError::PbusCommandOutOfRange => {
-                        PhyPbusMemoryBindingError::InvalidCommand
-                    }
-                })?;
+                    oer_chips_esp32s31_hal::radio::phy::memory::PbusMemoryCommand::new(
+                        entry.memory_command(),
+                    )
+                    .ok_or(PhyPbusMemoryBindingError::InvalidCommand)?,
+                );
                 Ok(PhyPbusMemoryCompletion::Programmed(entry))
             }
         }

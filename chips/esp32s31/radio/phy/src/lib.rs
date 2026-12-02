@@ -100,7 +100,9 @@ pub mod tracking;
 mod tx;
 
 mod diagnostic_path;
+pub mod fault;
 pub mod owner;
+pub mod record;
 
 mod size_limits;
 

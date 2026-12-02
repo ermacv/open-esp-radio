@@ -31,9 +31,54 @@ pub const fn pbus_memory_parameter_014_data(parameter: u8) -> u32 {
 /// generated `GROUP_BOUNDARY` register words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PbusMemoryGroupBoundary {
-    pub group: u8,
-    pub first_entry: u8,
-    pub last_entry: u8,
+    group: Index<12>,
+    first_entry: u8,
+    last_entry: u8,
+}
+
+impl PbusMemoryGroupBoundary {
+    /// The boundary of `group`, its first and last entries, when `group` is
+    /// one of the twelve: build it in a const item, which then refuses
+    /// another.
+    pub const fn new(group: u8, first_entry: u8, last_entry: u8) -> Option<Self> {
+        match Index::new(group as usize) {
+            Ok(group) => Some(Self {
+                group,
+                first_entry,
+                last_entry,
+            }),
+            Err(_) => None,
+        }
+    }
+
+    /// The group's first and last entries.
+    pub const fn entries(self) -> (u8, u8) {
+        (self.first_entry, self.last_entry)
+    }
+}
+
+/// One ten-bit PBUS-memory command: the entry's index in its low byte and
+/// the two command bits above it.
+///
+/// SOURCE: ROM_REV0_PHY_WRITE_PBUS_MEM.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PbusMemoryCommand(Bits<10>);
+
+impl PbusMemoryCommand {
+    /// The command `command`, when it fits ten bits: build it in a const
+    /// item, which then refuses a wider one.
+    pub const fn new(command: u16) -> Option<Self> {
+        match Bits::new(command as u32) {
+            Ok(bits) => Some(Self(bits)),
+            Err(_) => None,
+        }
+    }
+
+    /// The command.
+    pub const fn get(self) -> u16 {
+        let [low, high, _, _] = self.0.get().to_le_bytes();
+        u16::from_le_bytes([low, high])
+    }
 }
 
 /// One complete gain-memory entry: its three data words and its index.
@@ -138,20 +183,6 @@ impl PhyGainMemoryEntry {
     }
 }
 
-/// A shared PHY-memory operation did not fit the recovered layout.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyMemoryError {
-    /// Complete ROM `phy_set_pbus_mem` constructs exactly twelve groups.
-    PbusGroupOutOfRange,
-    /// Complete ROM `phy_write_pbus_mem` publishes a ten-bit command.
-    PbusCommandOutOfRange,
-}
-
-/// The largest ten-bit PBUS-memory command.
-///
-/// SOURCE: ROM_REV0_PHY_WRITE_PBUS_MEM.
-const PBUS_MEMORY_COMMAND_MAXIMUM: u16 = 0x3ff;
-
 /// Restore one packed PBUS-memory group boundary without rewriting table
 /// memory.
 ///
@@ -160,11 +191,11 @@ const PBUS_MEMORY_COMMAND_MAXIMUM: u16 = 0x3ff;
 pub(crate) fn configure_pbus_memory_group_boundary<P: Placement>(
     memory: &mut PhyMemory<P>,
     boundary: PbusMemoryGroupBoundary,
-) -> Result<(), PhyMemoryError> {
-    let word = Index::<6>::new(usize::from(boundary.group / 2))
-        .map_err(|_| PhyMemoryError::PbusGroupOutOfRange)?;
+) {
+    // Twelve groups halve to six words: the residue is the quotient itself.
+    let word = Index::<6>::residue(boundary.group.get() / 2);
     let (first, last) = (boundary.first_entry, boundary.last_entry);
-    if boundary.group.is_multiple_of(2) {
+    if boundary.group.get().is_multiple_of(2) {
         memory.modify_group_boundary(word, |w| {
             w.set_even_group_first_entry(first)
                 .set_even_group_last_entry(last);
@@ -175,35 +206,30 @@ pub(crate) fn configure_pbus_memory_group_boundary<P: Placement>(
                 .set_odd_group_last_entry(last);
         });
     }
-    Ok(())
 }
 
 /// Publish one PBUS-memory entry in complete rev0 ROM access order.
 ///
-/// SOURCE: ROM_REV0_PHY_WRITE_PBUS_MEM. The command's low byte is the memory
-/// index, its bits 8 and 9 the two command bits.
+/// SOURCE: ROM_REV0_PHY_WRITE_PBUS_MEM. The command is ten bits: its low byte
+/// is the memory index, its bits 8 and 9 the two command bits.
 pub(crate) fn program_pbus_memory_entry<P: Placement>(
     memory: &mut PhyMemory<P>,
     boundary: Option<PbusMemoryGroupBoundary>,
     data: u32,
-    command: u16,
-) -> Result<(), PhyMemoryError> {
-    if command > PBUS_MEMORY_COMMAND_MAXIMUM {
-        return Err(PhyMemoryError::PbusCommandOutOfRange);
-    }
+    command: PbusMemoryCommand,
+) {
     if let Some(boundary) = boundary {
-        configure_pbus_memory_group_boundary(memory, boundary)?;
+        configure_pbus_memory_group_boundary(memory, boundary);
     }
     memory.write_data_0(|w| {
         w.set_value(data);
     });
-    let [index, high] = command.to_le_bytes();
+    let [index, high, _, _] = command.0.get().to_le_bytes();
     memory.modify_memory_command(|w| {
         w.set_memory_index(index)
             .set_gain_write_or_pbus_command_bit_8(high & 1 != 0)
             .set_pbus_command_bit_9(high & 2 != 0);
     });
-    Ok(())
 }
 
 /// Sample the shared CFR/gain-memory base index exactly once.

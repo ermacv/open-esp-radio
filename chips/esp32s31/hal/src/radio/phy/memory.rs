@@ -6,7 +6,7 @@ use crate::{phy_blocks, phy_blocks_mut, system::owner::SharedPhyAccess};
 pub mod ops;
 
 pub use ops::{
-    PbusMemoryGroupBoundary, PhyGainMemoryEntry, PhyMemoryError, pbus_memory_parameter_002_data,
+    PbusMemoryCommand, PbusMemoryGroupBoundary, PhyGainMemoryEntry, pbus_memory_parameter_002_data,
     pbus_memory_parameter_014_data,
 };
 
@@ -20,8 +20,8 @@ pub fn program_pbus_memory_entry(
     registers: &mut impl SharedPhyAccess,
     boundary: Option<PbusMemoryGroupBoundary>,
     data: u32,
-    command: u16,
-) -> Result<(), PhyMemoryError> {
+    command: PbusMemoryCommand,
+) {
     ops::program_pbus_memory_entry(
         &mut phy_blocks_mut(registers).phy_memory,
         boundary,
@@ -40,7 +40,7 @@ pub fn program_pbus_memory_entry(
 pub fn configure_pbus_memory_group_boundary(
     registers: &mut impl SharedPhyAccess,
     boundary: PbusMemoryGroupBoundary,
-) -> Result<(), PhyMemoryError> {
+) {
     ops::configure_pbus_memory_group_boundary(&mut phy_blocks_mut(registers).phy_memory, boundary)
 }
 

@@ -362,6 +362,8 @@ pub struct PhyState {
     /// The instant of the last tracking pass; none until the first. It
     /// outlives a close, as the calibration does.
     tracked_at: Option<oer_portable_time::Instant>,
+    /// The PHY's diagnostic record.
+    record: crate::record::PhyRecord,
 }
 
 /// Typed retained calibration for one physical ESP32-S31 radio.
@@ -668,7 +670,20 @@ impl PhyState {
                 channel_base: 0,
             },
             tracked_at: None,
+            record: crate::record::PhyRecord::Clean,
         }
+    }
+
+    /// The PHY's diagnostic record: the last wait of its hardware that ran
+    /// out, and how many did since the registration began.
+    pub const fn record(&self) -> &crate::record::PhyRecord {
+        &self.record
+    }
+
+    /// The record, lent to a procedure that waits for its hardware.
+    #[expect(dead_code, reason = "the bridges of the next commit read it")]
+    pub(crate) const fn record_mut(&mut self) -> &mut crate::record::PhyRecord {
+        &mut self.record
     }
 
     /// The instant of the last tracking pass, none before the first.

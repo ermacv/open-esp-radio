@@ -78,6 +78,24 @@ pub(crate) fn publish_force_test<P: Placement>(
     });
 }
 
+/// Publish one force-test command in one fresh RMW, as ROM composes it.
+///
+/// SOURCE: ROM_REV0_PHY_PBUS, ROM_REV0_PHY_RX_DCO. ROM composes the command
+/// as `selector << 2 | test_value << 6 | path << 15` under the argument mask
+/// of bits 16:2 and sets the transaction bit. The test value is not
+/// narrowed first, so its bits above the nine-bit field land on the path:
+/// RX-DCO passes signed halfword images, whose high bits take that path.
+pub(crate) fn publish_command<P: Placement>(pbus: &mut PhyPbus<P>, command: super::ForceTest) {
+    use oer_chips_esp32s31_pac::fe::pbus_command::TEST_VALUE_WIDTH;
+    let value = u32::from(command.value);
+    pbus.modify_pbus_command(|w| {
+        w.set_transaction_start(true)
+            .set_selector(command.point.selector.into())
+            .set_test_value_of_command(value)
+            .set_path_of_command(command.point.path.bits() | (value >> TEST_VALUE_WIDTH));
+    });
+}
+
 /// Clear the force-test transaction bit after one completed observation.
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS.
