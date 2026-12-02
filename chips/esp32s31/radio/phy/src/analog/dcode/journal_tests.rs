@@ -16,8 +16,8 @@ use crate::{
     analog::{
         i2c::{Address, analog_i2c},
         rfpll::{
-            FREQUENCY_READY_SAMPLES,
-            journal_tests::{ATTEMPTS, SAMPLE_PAST},
+            FREQUENCY_READY_SAMPLES, SET_TABLE_FREQUENCY_BOUND,
+            journal_tests::{ATTEMPTS, COMMAND_LONGEST, SAMPLE_PAST},
         },
     },
     fault::PhyFault,
@@ -211,6 +211,34 @@ fn the_dcode_waits_at_most_its_bound() {
         }
     }
     assert!(done > 1);
+}
+
+#[test]
+fn the_dcode_s_bound_is_its_longest_run_with_each_wait_at_its_longest() {
+    // Each channel's frequency ready at its poll's last sample: a table
+    // frequency's bound a switch, and a command's two waits a command.
+    let run = run(ready(
+        FrequencyReady::After(FREQUENCY_READY_SAMPLES - 1),
+        HostAnswers::new(HostIdle::AtFirstRead, byte),
+    ));
+    assert!(run.result.is_ok());
+    let switches = channel_switches(&run.accesses).len() as u64;
+    let commands = AnalogCommand::of(&run.accesses).len() as u64;
+    assert_eq!((switches, commands), (4, 4 * CHANNEL_COMMANDS as u64));
+    assert_eq!(
+        switches * SET_TABLE_FREQUENCY_BOUND.as_micros() + commands * COMMAND_LONGEST,
+        DCODE_BOUND.as_micros()
+    );
+}
+
+#[test]
+fn the_clock_generator_reset_s_bound_is_its_commands_with_each_wait_at_its_longest() {
+    let (result, record, _, end) = reset(HostAnswers::new(HostIdle::AtFirstRead, byte));
+    assert_eq!((result, record), (Ok(()), PhyRecord::Clean));
+    assert_eq!(
+        end.commands as u64 * COMMAND_LONGEST,
+        RESET_CKGEN_BOUND.as_micros()
+    );
 }
 
 /// The reset alone, as the wake runs it: its result, its record, the

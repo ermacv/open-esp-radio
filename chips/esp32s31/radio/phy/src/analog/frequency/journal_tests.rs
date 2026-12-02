@@ -27,7 +27,10 @@ use crate::{
         i2c::{Address, analog_i2c},
         rfpll::{
             CAP_SEARCH_SAMPLES_PER_DIRECTION, LOCK_ATTEMPTS,
-            journal_tests::{ATTEMPTS, Lock, SAMPLE_PAST, Synthesizer},
+            journal_tests::{
+                ATTEMPTS, CAP_SETTLE_LONGEST, COMMAND_LONGEST, Lock, SAMPLE_PAST, Synthesizer,
+                longest, longest_waits, programmed,
+            },
         },
     },
     fault::PhyFault,
@@ -548,6 +551,37 @@ fn the_initialization_stops_at_each_command_and_records_it() {
                 Some((WaitSite::ChannelFrequencyInit, Transaction::AnalogBus(_)))
             ),
             "{command}"
+        );
+    }
+}
+
+#[test]
+fn the_initialization_s_bound_is_its_longest_run_with_each_wait_at_its_longest() {
+    let run = initialize(longest(HostIdle::AtFirstRead), CHANNEL_INIT);
+    assert!(run.result.is_ok());
+    // Three direct runs and the initialization's own commands. Its preset
+    // of the capacitor (0xc8, the ninth bit off) is a code no settle
+    // follows.
+    let programmed = programmed(&AnalogCommand::of(&run.accesses));
+    assert_eq!(programmed.first(), Some(&0x0c8));
+    assert_eq!(
+        longest_waits(&run.accesses, 3) - CAP_SETTLE_LONGEST,
+        CHANNEL_FREQUENCY_INIT_BOUND.as_micros()
+    );
+}
+
+#[test]
+fn the_publication_s_bound_is_its_commands_with_each_wait_at_its_longest() {
+    for request in [
+        PhyFrequencyI2cRequest::cold(false),
+        PhyFrequencyI2cRequest::retained_wake(true),
+    ] {
+        let run = publish(HostAnswers::new(HostIdle::AtFirstRead, snapshot), request);
+        assert!(run.result.is_ok(), "{request:?}");
+        assert_eq!(
+            AnalogCommand::of(&run.accesses).len() as u64 * COMMAND_LONGEST,
+            FREQUENCY_I2C_BOUND.as_micros(),
+            "{request:?}"
         );
     }
 }

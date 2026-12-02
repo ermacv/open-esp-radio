@@ -130,37 +130,82 @@ impl Direct {
         AnalogCommand::of(&self.accesses)
     }
 
-    /// The capacitor codes the run programmed, in order: each low byte's
-    /// write and the ninth bit's write that follows it.
+    /// The capacitor codes the run programmed, in order.
     fn programmed(&self) -> Vec<u16> {
-        use analog_i2c::rfpll::{capacitor_high::CAPACITOR_HIGH, capacitor_low};
-        let mut low = None;
-        let mut codes = Vec::new();
-        for command in self.commands() {
-            match (command.written, low) {
-                (Some(byte), _) if command.address == capacitor_low::ADDRESS => low = Some(byte),
-                (Some(byte), Some(first)) if command.address == CAPACITOR_HIGH.address() => {
-                    codes.push(u16::from_le_bytes([first, CAPACITOR_HIGH.extract(byte)]));
-                    low = None;
-                }
-                _ => {}
-            }
-        }
-        codes
+        programmed(&self.commands())
     }
 
     /// The lock status reads: every read of its byte but the calibrated
     /// capacitor's ninth bit after them.
     fn lock_reads(&self) -> usize {
-        self.commands()
-            .iter()
-            .filter(|command| {
-                command.written.is_none()
-                    && command.address == analog_i2c::rfpll::lock_status::ADDRESS
-            })
-            .count()
-            .saturating_sub(1)
+        status_byte_reads(&self.commands()).saturating_sub(1)
     }
+}
+
+/// The capacitor codes `commands` programmed, in order: each low byte's
+/// write and the ninth bit's write that follows it.
+pub(crate) fn programmed(commands: &[AnalogCommand]) -> Vec<u16> {
+    use analog_i2c::rfpll::{capacitor_high::CAPACITOR_HIGH, capacitor_low};
+    let mut low = None;
+    let mut codes = Vec::new();
+    for command in commands {
+        match (command.written, low) {
+            (Some(byte), _) if command.address == capacitor_low::ADDRESS => low = Some(byte),
+            (Some(byte), Some(first)) if command.address == CAPACITOR_HIGH.address() => {
+                codes.push(u16::from_le_bytes([first, CAPACITOR_HIGH.extract(byte)]));
+                low = None;
+            }
+            _ => {}
+        }
+    }
+    codes
+}
+
+/// The reads of the lock status' byte in `commands`: a direct run's lock
+/// reads and its read of the calibrated capacitor's ninth bit.
+pub(crate) fn status_byte_reads(commands: &[AnalogCommand]) -> usize {
+    commands
+        .iter()
+        .filter(|command| {
+            command.written.is_none() && command.address == analog_i2c::rfpll::lock_status::ADDRESS
+        })
+        .count()
+}
+
+/// The longest of each wait, written here from its source apart from the
+/// bounds' formulas: `phy_wait_rfpll_cal_end`'s delay before each lock
+/// read, `phy_rfpll_cap_init_cal_new`'s after each capacitor write, and a
+/// bus command's two waits (before its start and for its completion), each
+/// an observation settle.
+pub(crate) const LOCK_SETTLE_LONGEST: u64 = 20;
+pub(crate) const CAP_SETTLE_LONGEST: u64 = 5;
+pub(crate) const COMMAND_LONGEST: u64 = 2 * crate::executor::wait::poll::OBSERVATION_MICROS;
+
+/// The sum of the waits of `runs` direct runs and their commands in
+/// `accesses`, each wait at its longest, read from the journal: a lock
+/// settle a lock read, a capacitor settle a programmed code, a command's
+/// two waits a command.
+pub(crate) fn longest_waits(accesses: &[Access], runs: usize) -> u64 {
+    let commands = AnalogCommand::of(accesses);
+    let locks = status_byte_reads(&commands).saturating_sub(runs) as u64;
+    locks * LOCK_SETTLE_LONGEST
+        + programmed(&commands).len() as u64 * CAP_SETTLE_LONGEST
+        + commands.len() as u64 * COMMAND_LONGEST
+}
+
+/// The answers of the longest direct run that ends done: the lock never
+/// seen, no capacitor accepted, so both directions run to their bound, and
+/// every host idle at once.
+pub(crate) fn longest(
+    idle: HostIdle,
+) -> CountedHostAnswers<impl Fn(Address, u32) -> Option<u8> + Copy> {
+    Synthesizer {
+        lock: Lock::Never,
+        calibrated: 100,
+        statuses: &[],
+        then: 3,
+    }
+    .answers(idle)
 }
 
 fn direct<A: Answers>(answers: A) -> Direct {
@@ -341,6 +386,25 @@ fn the_direct_frequency_stops_at_each_command_and_records_it() {
 }
 
 #[test]
+fn the_direct_frequency_s_bound_is_its_longest_run_with_each_wait_at_its_longest() {
+    let run = direct(longest(HostIdle::AtFirstRead));
+    assert!(run.result.is_ok());
+    assert_eq!(
+        longest_waits(&run.accesses, 1),
+        SET_FREQUENCY_BOUND.as_micros()
+    );
+}
+
+#[test]
+fn the_table_frequency_s_bound_is_its_switch_s_settles_and_one_between_each_two_samples() {
+    // `phy_set_chan_freq_sw_start`'s 1 µs and 10 µs, then 1 µs between each
+    // two of the poll's 10 000 samples (our count): written apart from the
+    // bound's formula.
+    assert_eq!(SET_TABLE_FREQUENCY_BOUND.as_micros(), 1 + 10 + 9_999);
+    assert_eq!(FREQUENCY_READY_SAMPLES, 10_000);
+}
+
+#[test]
 fn the_direct_frequency_waits_at_most_its_bound() {
     // The longest runs: the lock never seen, both directions to their
     // bound, over every host answer. Each wait of the bus has its own
@@ -493,6 +557,80 @@ fn a_table_frequency_sets_the_nrx_to_its_own_mhz() {
     assert_eq!(nrx_write(None), nrx_write(Some(mhz)));
     // The next frequency's NRX word differs: the test tells them apart.
     assert_ne!(nrx_write(None), nrx_write(Some(mhz + 1)));
+}
+
+#[test]
+fn the_ready_poll_settles_a_microsecond_between_each_two_samples_and_none_before_the_first() {
+    // On a counter a microsecond a sample each settle ends a sample past
+    // its limit: the switch's 1 µs and 10 µs, then 1 µs a busy sample.
+    let at_once = u64::from(table(table_frequency!(6), FrequencyReady::After(0)).2);
+    assert_eq!(at_once, 1 + 10 + 2 * SAMPLE_PAST);
+    for busy in [1, 5, 40] {
+        let micros = u64::from(table(table_frequency!(6), FrequencyReady::After(busy)).2);
+        assert_eq!(
+            micros - at_once,
+            u64::from(busy) * (1 + SAMPLE_PAST),
+            "{busy}"
+        );
+    }
+}
+
+/// A delay that completes settles up to `MAX` microseconds, as the ROM's.
+struct Completes<const MAX: u32>;
+
+impl<const MAX: u32> crate::executor::wait::PhyShortDelay for Completes<MAX> {
+    const MAX_MICROS: u32 = MAX;
+    fn settle<K: oer_portable_settle::SettleCounter + ?Sized>(
+        counter: &K,
+        limit: oer_portable_settle::SettleLimit,
+    ) {
+        RomShortDelay::settle(counter, limit);
+    }
+}
+
+/// The accesses of a done table run, or a done direct run, with `D`.
+macro_rules! done_with {
+    ($delay:ty, $($run:tt)*) => {{
+        let mut log = JournalLog::new(FrequencyAnswers {
+            ready: FrequencyReady::After(0),
+            rest: Synthesizer::SHORT.answers(HostIdle::AtFirstRead),
+        });
+        let memories = RadioMemories::new(&mut log, 0);
+        let counter = VirtualCounter::new(0, 1);
+        let mut record = PhyRecord::Clean;
+        let done = with_hardware(&log, memories, |hardware| {
+            done_with!(@run $delay, &counter, hardware, &mut record, $($run)*)
+        })
+        .expect("each memory holds its block's window");
+        assert!(done);
+        log.accesses()
+    }};
+    (@run $delay:ty, $counter:expr, $hardware:expr, $record:expr, table) => {
+        set_table_frequency::<$delay, _>(
+            $counter,
+            $hardware,
+            table_frequency!(6),
+            $record,
+            WaitSite::RxProgramFrequency,
+        )
+        .is_ok()
+    };
+    (@run $delay:ty, $counter:expr, $hardware:expr, $record:expr, direct) => {
+        set_frequency::<$delay, _>($counter, $hardware, REQUEST, $record, SITE).is_ok()
+    };
+}
+
+#[test]
+fn a_delay_that_completes_each_procedure_s_longest_settle_runs_it() {
+    // The table's longest settle is 10 µs, the direct run's 20 µs; a delay
+    // that completes them, or more, runs each as the ROM's delay does. A
+    // shorter one does not build.
+    let table = done_with!(RomShortDelay, table);
+    assert_eq!(done_with!(Completes<10>, table), table);
+    assert_eq!(done_with!(Completes<{ u32::MAX }>, table), table);
+    let direct = done_with!(RomShortDelay, direct);
+    assert_eq!(done_with!(Completes<20>, direct), direct);
+    assert_eq!(done_with!(Completes<{ u32::MAX }>, direct), direct);
 }
 
 #[test]

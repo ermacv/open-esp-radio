@@ -56,13 +56,14 @@ pub(crate) const RESET_CKGEN_BOUND: Duration = Duration::from_micros(
 );
 
 /// The longest a D-code calibration waits: a table frequency, the reset and
-/// the two reads, for each of the four channels.
+/// the two reads' two waits each, for each of the four channels.
 #[cfg(test)]
 pub(crate) const DCODE_BOUND: Duration = Duration::from_micros(
     CHANNELS.len() as u64
         * (crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
             + RESET_CKGEN_BOUND.as_micros()
-            + 2 * crate::executor::wait::poll::OBSERVATION_MICROS),
+            + 2 * crate::analog::i2c::COMMAND_WAITS
+                * crate::executor::wait::poll::OBSERVATION_MICROS),
 );
 
 /// `phy_reset_ckgen`, whole: the two D-code sources selected off and the
