@@ -4817,7 +4817,7 @@ fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
     for other in [
         "tools/image/build",
         "hil/scenarios/wifi-load",
-        "hil/probes/esp32s31-mcycle",
+        "hil/probes/esp32s31-rx-ring",
         "examples/wifi-station",
     ] {
         assert!(!reaches_images(other), "{other}");
@@ -9474,24 +9474,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::too_many_arguments",
         1,
         "each is one owner the preparation borrows",
-    ),
-    (
-        "hil/probes/esp32s31-light-sleep/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_PROBE,
-    ),
-    (
-        "hil/probes/esp32s31-mcycle/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_PROBE,
-    ),
-    (
-        "hil/probes/esp32s31-mcycle/src/main.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        BY_PROBE,
     ),
     (
         "hil/probes/esp32s31-peer-overdue/src/main.rs",

@@ -8,8 +8,6 @@ members = [
     "hil/probes/esp32s31-case-c-sender",
     "hil/probes/esp32s31-rx-ring",
     "hil/probes/esp32s31-peer-overdue",
-    "hil/probes/esp32s31-mcycle",
-    "hil/probes/esp32s31-light-sleep",
     "hil/probes/esp32s31-timer-facts",
     "tools/vendor/scenario-cli",
     "tools/vendor/cli",
