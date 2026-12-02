@@ -383,6 +383,104 @@ impl PbusEnd {
     }
 }
 
+/// One entry the PBUS table's programming published, read from its
+/// journal: the index its command named, the command's bits 8 and 9, the
+/// data word written since the command before it, and the group boundaries
+/// written since then, each as the pair of the half it changed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PbusTableEntry {
+    /// The table index the command named.
+    pub index: u8,
+    /// The command's bits 8 and 9.
+    pub command: (bool, bool),
+    /// The last data word written since the command before it.
+    pub data: Option<u32>,
+    /// The group boundaries written since the command before it.
+    pub boundaries: std::vec::Vec<GroupBoundaryWrite>,
+}
+
+/// A write of a group-boundary word: the pair (first entry, last entry)
+/// of the half it changed against the read before it, none when not
+/// exactly one half changed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GroupBoundaryWrite {
+    /// The pair the write changed.
+    pub changed: Option<(u8, u8)>,
+}
+
+impl PbusTableEntry {
+    /// The entries the run of `accesses` published, in their order.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> std::vec::Vec<Self> {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::{data_0, group_boundary as boundary, memory_command as command};
+        let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
+        // Every field read here is eight bits wide: its low byte is all of it.
+        let byte = |value: u32, mask: u32| {
+            let [low, ..] = field(value, mask).to_le_bytes();
+            low
+        };
+        let mut entries = std::vec::Vec::new();
+        let (mut data, mut boundaries, mut read) = (None, std::vec::Vec::new(), None);
+        for access in accesses.iter().filter(|access| access.block == "fe") {
+            match access.direction {
+                Direction::Read => read = Some(*access),
+                Direction::Write if access.offset == data_0::OFFSET => data = Some(access.value),
+                Direction::Write if is_group_boundary(access.offset) => {
+                    let before = read
+                        .filter(|read| read.offset == access.offset)
+                        .map_or(0, |read| read.value);
+                    let half = |first, last| {
+                        (field(before, first | last) != field(access.value, first | last))
+                            .then(|| (byte(access.value, first), byte(access.value, last)))
+                    };
+                    let changed = match (
+                        half(
+                            boundary::EVEN_GROUP_FIRST_ENTRY_MASK,
+                            boundary::EVEN_GROUP_LAST_ENTRY_MASK,
+                        ),
+                        half(
+                            boundary::ODD_GROUP_FIRST_ENTRY_MASK,
+                            boundary::ODD_GROUP_LAST_ENTRY_MASK,
+                        ),
+                    ) {
+                        (Some(pair), None) | (None, Some(pair)) => Some(pair),
+                        _ => None,
+                    };
+                    boundaries.push(GroupBoundaryWrite { changed });
+                }
+                Direction::Write if access.offset == command::OFFSET => entries.push(Self {
+                    index: byte(access.value, command::MEMORY_INDEX_MASK),
+                    command: (
+                        access.value & command::GAIN_WRITE_OR_PBUS_COMMAND_BIT_8_MASK != 0,
+                        access.value & command::PBUS_COMMAND_BIT_9_MASK != 0,
+                    ),
+                    data: data.take(),
+                    boundaries: core::mem::take(&mut boundaries),
+                }),
+                Direction::Write => {}
+            }
+        }
+        entries
+    }
+}
+
+/// The accesses of `accesses` to the group-boundary words, in their order.
+pub fn group_boundary_accesses(
+    accesses: &[oer_portable_mmio::journal::Access],
+) -> std::vec::Vec<oer_portable_mmio::journal::Access> {
+    accesses
+        .iter()
+        .filter(|access| access.block == "fe" && is_group_boundary(access.offset))
+        .copied()
+        .collect()
+}
+
+/// Whether `offset` in the FE block is one of the group-boundary words.
+fn is_group_boundary(offset: usize) -> bool {
+    use pac::fe::group_boundary as boundary;
+    (0..boundary::COUNT).any(|word| offset == boundary::OFFSET + word * boundary::STRIDE)
+}
+
 /// Where a run left the analog master's hosts, read from its journal: how
 /// many commands it published, and whether the last read of a host's
 /// control word found the host busy (none without such a read).
