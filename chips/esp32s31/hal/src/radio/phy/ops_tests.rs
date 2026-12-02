@@ -24,7 +24,7 @@ use oer_chips_esp32s31_pac::{
 use std::{vec, vec::Vec};
 
 use crate::radio::phy::{
-    agc::ops as agc, baseband::ops as bb, clock::ops as clk, frequency::ops as fr, i2c::master,
+    agc::ops as agc, baseband::ops as bb, clock::ops as clk, frequency::ops as fr,
     iq_estimator::ops as iq, memory::ops as mm, pbus::ops as pb, power_detector::platform as pd,
     temperature::ops as ts,
 };
@@ -1072,9 +1072,12 @@ golden!(
     I2cAnaMst,
     instances::i2c_ana_mst::SIZE / 4,
     |b| {
-        master::configure_clock_selection(&mut b);
-        master::configure_master_registers(&mut b);
-        master::set_bbpll_calibration(&mut b, crate::types::PhyBbpllCalibration::Enabled);
+        crate::peripherals::analog_bus::configure_clock_selection(&mut b);
+        crate::peripherals::analog_bus::configure_master_registers(&mut b);
+        crate::peripherals::analog_bus::set_bbpll_calibration(
+            &mut b,
+            crate::types::PhyBbpllCalibration::Enabled,
+        );
     },
     [
         (
@@ -1103,12 +1106,12 @@ golden!(
     PhyI2cCommandRam,
     instances::i2c_ana_mst_mem::SIZE / 4,
     |b| {
-        master::configure_command_memory(
-            &mut b,
-            crate::radio::phy::i2c::PhyI2cCommandMemoryInputs::new(
-                0x11, 0x22, 0x33, 0x3e, 0x55, 0x66,
-            ),
+        let inputs = crate::radio::phy::i2c::PhyI2cCommandMemoryInputs::new(
+            0x11, 0x22, 0x33, 0x3e, 0x55, 0x66,
         );
+        crate::peripherals::analog_bus::load_command_memory(&mut b, |slot| {
+            inputs.command_memory_entry(slot)
+        });
     },
     [
         (

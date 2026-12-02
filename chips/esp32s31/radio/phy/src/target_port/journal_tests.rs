@@ -180,3 +180,243 @@ fn the_comparison_names_the_first_access_where_two_paths_part() {
     assert_eq!(difference.first, close_first.first().copied());
     assert_eq!(difference.second, wake_first.first().copied());
 }
+
+/// The analog bus's whole transactions against today's direct completion
+/// (`executor/wait/i2c.rs`) of the same request, over the same answers.
+mod analog_bus {
+    use core::cell::Cell;
+
+    use oer_chips_esp32s31_hal::{
+        peripherals::analog_bus::{
+            self as bus, Fault, Request, read_byte, read_field, routed, routed_field, write_byte,
+            write_field,
+        },
+        radio::phy::{
+            i2c::{Field, Placed},
+            registers::{
+                analog_master,
+                journal::{HostAnswers, HostEnd, HostIdle, RadioMemories, with_hardware},
+            },
+        },
+    };
+    use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
+    use oer_portable_mmio::journal::{Answers, JournalLog, compare_runs};
+    use oer_portable_settle::Unsettled;
+
+    use super::{Address, Stepping, analog_i2c};
+    use crate::{
+        calibration::cold::{
+            PhyColdI2cAction, PhyColdI2cError, PhyColdI2cOutcome, PhyColdI2cRequest,
+            PhyColdI2cTransaction,
+        },
+        executor::wait::poll::observation_settle,
+    };
+
+    /// The byte an analog read is answered with.
+    const ANSWERED: u8 = 0b1010_0101;
+
+    /// The observation settle's attempts: twenty samples of the stepping
+    /// counter, a microsecond each.
+    const SETTLE_ATTEMPTS: u32 = 20;
+
+    const fn end(commands: usize, busy: bool) -> HostEnd {
+        HostEnd {
+            commands,
+            busy_at_last_read: Some(busy),
+        }
+    }
+
+    fn answers(idle: HostIdle) -> HostAnswers<impl Fn(Address) -> Option<u8> + Copy> {
+        HostAnswers::new(idle, |_| Some(ANSWERED))
+    }
+
+    #[test]
+    fn the_answers_reach_both_paths() {
+        // A read today and on the bus is answered the analog byte.
+        assert_eq!(
+            on_the_bus(
+                &mut JournalLog::new(answers(HostIdle::AtFirstRead)),
+                Case::ReadByte
+            ),
+            Ok(Some(ANSWERED))
+        );
+    }
+
+    const FIELD: Field = analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD;
+    const ROUTED_FIELD: AnalogField<Request> = match routed_field(FIELD) {
+        Some(field) => field,
+        None => panic!("a host serves the field's block"),
+    };
+    const BYTE: Request = match routed(analog_i2c::bbtop::rf_close_control::ADDRESS) {
+        Some(byte) => byte,
+        None => panic!("a host serves the byte's block"),
+    };
+    const PLACED: Placed = match FIELD.place(7) {
+        Some(value) => value,
+        None => panic!("the value fits the field"),
+    };
+    const ROUTED_PLACED: FieldValue<Request> = match ROUTED_FIELD.place(7) {
+        Some(value) => value,
+        None => panic!("the value fits the field"),
+    };
+
+    /// Today's direct completion of `request` in one observation settle:
+    /// its outcome, none when the settle passed.
+    fn today<A: Answers>(
+        log: &mut JournalLog<A>,
+        request: PhyColdI2cRequest,
+    ) -> Option<PhyColdI2cOutcome> {
+        let memories = RadioMemories::new(log, 0);
+        let timer = Stepping::default();
+        with_hardware(log, memories, |hardware| {
+            let mut transaction = PhyColdI2cTransaction::new(request);
+            let completed = crate::executor::wait::i2c::complete(
+                &timer,
+                &mut transaction,
+                PhyColdI2cTransaction::action,
+                |transaction, action| {
+                    match action {
+                        PhyColdI2cAction::StartRead { .. }
+                        | PhyColdI2cAction::StartWrite { .. } => {
+                            match transaction.start_target(hardware) {
+                                Ok(()) | Err(PhyColdI2cError::BusyAtStart) => {}
+                                Err(error) => return Err(error),
+                            }
+                        }
+                        PhyColdI2cAction::AwaitReadCompletionEdge { .. }
+                        | PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
+                            transaction.observe_target_edge(hardware)?;
+                        }
+                        PhyColdI2cAction::Complete(_) => {}
+                    }
+                    Ok(())
+                },
+            )
+            .expect("today's transaction takes its edges in order");
+            match (completed, transaction.action()) {
+                (true, PhyColdI2cAction::Complete(outcome)) => Some(outcome),
+                (true, action) => panic!("a completed transaction ends complete: {action:?}"),
+                (false, _) => None,
+            }
+        })
+        .expect("each memory holds its block's window")
+    }
+
+    /// A request, today and on the bus.
+    #[derive(Clone, Copy, Debug)]
+    enum Case {
+        ReadByte,
+        WriteByte,
+        ReadField,
+        WriteField,
+    }
+
+    impl Case {
+        const ALL: [Self; 4] = [
+            Self::ReadByte,
+            Self::WriteByte,
+            Self::ReadField,
+            Self::WriteField,
+        ];
+
+        /// Where the transaction may end: done, or its fault with no
+        /// command and in each command; for a field write, also between
+        /// the read's end and the write's start.
+        fn ends(self) -> &'static [(bool, HostEnd)] {
+            const ONE: [(bool, HostEnd); 3] = [
+                (true, end(1, false)),
+                (false, end(0, true)),
+                (false, end(1, true)),
+            ];
+            const TWO: [(bool, HostEnd); 5] = [
+                (true, end(2, false)),
+                (false, end(0, true)),
+                (false, end(1, true)),
+                (false, end(1, false)),
+                (false, end(2, true)),
+            ];
+            match self {
+                Self::ReadByte | Self::WriteByte | Self::ReadField => &ONE,
+                Self::WriteField => &TWO,
+            }
+        }
+
+        /// Today's request.
+        const fn request(self) -> PhyColdI2cRequest {
+            match self {
+                Self::ReadByte => PhyColdI2cRequest::read_byte(BYTE.address()),
+                Self::WriteByte => PhyColdI2cRequest::write_byte(BYTE.address(), ANSWERED),
+                Self::ReadField => PhyColdI2cRequest::read_field(FIELD),
+                Self::WriteField => PhyColdI2cRequest::write_field(PLACED),
+            }
+        }
+
+        /// The bus's transaction over `master` in `settle`: the byte or field
+        /// read, none for a write.
+        fn on_the_bus<P: oer_portable_mmio::Placement>(
+            self,
+            master: bus::Master<'_, P>,
+            settle: oer_portable_settle::Settle<'_, Stepping>,
+        ) -> Result<Option<u8>, Fault<Unsettled>> {
+            match self {
+                Self::ReadByte => read_byte(master, BYTE, settle).map(Some),
+                Self::WriteByte => write_byte(master, BYTE, ANSWERED, settle).map(|()| None),
+                Self::ReadField => read_field(master, ROUTED_FIELD, settle).map(Some),
+                Self::WriteField => write_field(master, ROUTED_PLACED, settle).map(|()| None),
+            }
+        }
+    }
+
+    /// The bus's transaction of `case` over the PHY's master, in the PHY's
+    /// observation settle.
+    fn on_the_bus<A: Answers>(
+        log: &mut JournalLog<A>,
+        case: Case,
+    ) -> Result<Option<u8>, Fault<Unsettled>> {
+        let memories = RadioMemories::new(log, 0);
+        let timer = Stepping::default();
+        with_hardware(log, memories, |hardware| {
+            case.on_the_bus(analog_master(hardware), observation_settle(&timer))
+        })
+        .expect("each memory holds its block's window")
+    }
+
+    #[test]
+    fn each_transaction_makes_today_s_accesses_and_ends_as_today() {
+        for case in Case::ALL {
+            let mut ends = std::collections::BTreeSet::new();
+            for idle in HostIdle::every_for(SETTLE_ATTEMPTS) {
+                let old = Cell::new(None);
+                let new = Cell::new(None);
+                let difference = compare_runs(
+                    answers(idle),
+                    |log| old.set(Some(today(log, case.request()))),
+                    |log| {
+                        let outcome = on_the_bus(log, case);
+                        new.set(Some((outcome, HostEnd::of(&log.accesses()))));
+                    },
+                );
+                assert_eq!(difference, None, "{case:?} {idle:?}");
+                let (old, (new, end)) = (old.get().expect("ran"), new.get().expect("ran"));
+                match (old, new) {
+                    (Some(PhyColdI2cOutcome::Read { value, .. }), Ok(Some(read))) => {
+                        assert_eq!(value, read, "{case:?} {idle:?}");
+                    }
+                    (Some(PhyColdI2cOutcome::Written { .. }), Ok(None)) => {}
+                    (None, Err(fault)) => {
+                        assert_eq!(fault.address, case.request().address());
+                        assert_eq!(fault.exhausted, Unsettled);
+                    }
+                    (old, new) => panic!("{case:?} {idle:?}: today {old:?}, on the bus {new:?}"),
+                }
+                ends.insert((new.is_ok(), end));
+            }
+            for place in case.ends() {
+                assert!(
+                    ends.contains(place),
+                    "{case:?}: {place:?} not reached: {ends:?}"
+                );
+            }
+        }
+    }
+}

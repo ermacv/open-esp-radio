@@ -1,11 +1,9 @@
-//! Owned access to the ESP32-S31 PHY analog-register I2C master.
-//!
-//! The PAC renders the analog-I²C vocabulary (identities, fields, routes)
-//! and the master's registers. [`commands`] holds the recovered command
-//! tables, [`master`] the owned master atoms. The family PHY serial driver
-//! owns byte starts and completion observations. This module owns the
-//! calibration configuration and Bluetooth TX-power phase machines and the
-//! Bluetooth restore obligation; parallel-host waits belong to the family PHY.
+//! The PHY's use of the analog-register I2C master. The PAC renders the
+//! analog-I²C vocabulary and the master's registers; the bus's atoms and
+//! transactions are [`crate::peripherals::analog_bus`]'s. [`commands`] holds
+//! the command tables, [`master`] the old machines' ports over the bus. This
+//! module owns the configuration and Bluetooth TX-power machines and the
+//! restore obligation; parallel-host waits are the family's.
 
 pub use oer_chips_esp32s31_pac::analog_i2c::{
     self as analog_i2c, Address, CAPTURE, Field, Host, Placed, Profile, Route, route,
@@ -26,6 +24,7 @@ pub use crate::radio::phy::restore::{
     BluetoothTxPowerControlPrepareError, BluetoothTxPowerControlRestoreError,
 };
 use crate::{
+    peripherals::analog_bus,
     phy_blocks, phy_blocks_mut,
     radio::phy::restore::PhyRouteState,
     system::owner::{SharedPhyAccess, phy_parts_mut},
@@ -630,7 +629,7 @@ pub fn pulse_master_reset(registers: &mut impl SharedPhyAccess, host: Host) {
 
 /// Sample one PHY-I2C master reset busy edge without retrying.
 pub fn sample_master_reset_busy(registers: &impl SharedPhyAccess, host: Host) -> bool {
-    master::is_busy(&phy_blocks(registers).i2c_ana_mst, host)
+    analog_bus::is_busy(&phy_blocks(registers).i2c_ana_mst, host)
 }
 
 /// Apply all six writes of the recovered PHY-I2C clock selection.
@@ -640,7 +639,7 @@ pub fn sample_master_reset_busy(registers: &impl SharedPhyAccess, host: Host) ->
 /// read and low-field update, preserving all instruction-evidenced
 /// intermediate states.
 pub fn configure_clock_selection(registers: &mut impl SharedPhyAccess) {
-    master::configure_clock_selection(&mut phy_blocks_mut(registers).i2c_ana_mst);
+    analog_bus::configure_clock_selection(&mut phy_blocks_mut(registers).i2c_ana_mst);
 }
 
 /// Configure the PHY-I2C master register mode and enable bit.
@@ -649,7 +648,7 @@ pub fn configure_clock_selection(registers: &mut impl SharedPhyAccess) {
 /// `0x22`. It writes `MASTER_CONTROL.REGISTER_MODE = 2`, then sets
 /// `REGISTER_ENABLE`, using a fresh read for each update.
 pub fn configure_master_registers(registers: &mut impl SharedPhyAccess) {
-    master::configure_master_registers(&mut phy_blocks_mut(registers).i2c_ana_mst);
+    analog_bus::configure_master_registers(&mut phy_blocks_mut(registers).i2c_ana_mst);
 }
 
 /// Select the complete rev0 ROM `phy_bbpll_cal` mode.
@@ -663,7 +662,7 @@ pub fn configure_bbpll_calibration(
     registers: &mut impl SharedPhyAccess,
     mode: crate::types::PhyBbpllCalibration,
 ) {
-    master::set_bbpll_calibration(&mut phy_blocks_mut(registers).i2c_ana_mst, mode);
+    analog_bus::set_bbpll_calibration(&mut phy_blocks_mut(registers).i2c_ana_mst, mode);
 }
 
 /// Program the complete PHY-I²C command memory.
@@ -676,7 +675,8 @@ pub fn configure_command_memory(
     registers: &mut impl SharedPhyAccess,
     inputs: PhyI2cCommandMemoryInputs,
 ) {
-    master::configure_command_memory(&mut phy_blocks_mut(registers).phy_i2c_command_ram, inputs);
+    let entry = |slot| inputs.command_memory_entry(slot);
+    analog_bus::load_command_memory(&mut phy_blocks_mut(registers).phy_i2c_command_ram, entry);
 }
 
 #[cfg(test)]

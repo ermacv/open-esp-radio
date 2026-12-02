@@ -5,7 +5,13 @@ Owners and hardware atoms over the thin PAC (docs/architecture.md,
 fixed sourced vendor write series, interrupt routing, implementations of the
 family drivers' register ports and of the platform contracts, and the DMA
 memory core. A sequence that waits, polls, retries or decides on a read value
-is driver code.
+is driver code, with one exception: the analog bus's whole transactions
+(`peripherals::analog_bus`). Each is a plain function lent the master by
+`&mut` and given its caller's wait by value; it opens that wait once and
+serves the one transaction in it, so the wait's kind and bound stay the
+caller's (the PHY's 20 µs observation settle, the boot's `bod-threshold`
+window under the boot deadline). An address reaches a transaction routed
+by construction, a `Request` made in a const item.
 
 `root` claims the chip and splits its partitions. `platform` holds the chip
 bindings: the hart geometry, core control, each hart's interrupt grant and
@@ -29,7 +35,7 @@ handle of a line fixed at build (`LinePend`) and nothing else: no clear,
 no index made at run time, no access to the part. `fatal_view`
 observes hart 0's routes and lines in hart 0's fatal path only: hart 1's
 routes have no claimed observer and its lines are reachable only from it. Ordinary blocks are `peripherals::<block>`:
-`aes`, `cache_counters`, `efuse`, `entropy`, `reset_cause`, `software_interrupt`,
+`aes`, `analog_bus`, `cache_counters`, `efuse`, `entropy`, `reset_cause`, `software_interrupt`,
 `system_timer`, `timg0_alarm`, `timg1_alarm`, `usb_serial_jtag` and `watchdog`. `system`
 holds what lies below every block: the reset root (`root`), ownership
 (`owner`), the harts (`cores`), the platform port (`platform`), the DMA memory
@@ -174,9 +180,13 @@ its part through the separate runtime root. RC_FAST has no startup profile.
 
 `boot::BrownoutRegisters` implements the family's brownout port: a fixed
 vendor write series, event enable, and individual word samples. Its owner
-lends that port and its analog bus together. Threshold transaction, timeout
-and readback policy live in `oer-chips-family-boot::drivers::brownout`; the
-chip's waits, thresholds and actions live in `oer-chips-esp32s31-platform-bootstrap`.
+lends that port and the analog bus's master together. `system::boot::brownout`
+joins the family's driver to the bus: the master implements the threshold
+port (`ThresholdBus`) by the bus's field write, and the boot's wait opens the
+bus's window; the bus itself names nothing of the boot. The threshold's level is the bootstrap profile's const,
+placed on `boot::BROWNOUT_THRESHOLD`. Order, timeout and readback policy
+live in `oer-chips-family-boot::drivers::brownout`; the chip's waits,
+thresholds and actions live in `oer-chips-esp32s31-platform-bootstrap`.
 
 `boot::Soc` owns the core-control, access-filter and TRNG parts and implements
 `drivers::{cores,access_control,entropy}` ports. The family SoC-init driver

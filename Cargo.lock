@@ -1491,10 +1491,8 @@ dependencies = [
 name = "oer-chips-family-boot"
 version = "0.1.0"
 dependencies = [
- "oer-chips-family-drivers-regi2c",
  "oer-chips-family-drivers-watchdog",
  "oer-chips-family-platform-layout",
- "oer-chips-family-registers-analog-i2c",
  "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-time",

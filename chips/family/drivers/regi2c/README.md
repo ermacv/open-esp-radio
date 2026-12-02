@@ -27,13 +27,17 @@ a start and an observed completion, over its PAC. The address type is the
 chip's own: host selection, read masks and block aliases stay behind it, and
 completion is always observed with the address that started the command.
 `Driver` runs any `ByteTransition` over that bus, at most one bus action per
-`poll`; `FieldRead`, `FieldWrite`, `Configuration` and `ParallelWrites` are
-the polled forms. A chip may instead drive the transitions with its own
+`poll`; `FieldRead`, `Configuration` and `ParallelWrites` are the polled
+forms. A chip may instead drive the transitions with its own
 executor, which then owns every wait and deadline.
 
 The ESP32-S31 PHY drives the transitions from its own executor; its
 HAL configuration transaction and retained-wake parallel stage use
-`ConfigurationTransition` and `ParallelTransition` over the PAC bus.
+`ConfigurationTransition` and `ParallelTransition` over the PAC bus. The
+S31's whole transactions (byte, field, command memory), which the boot's
+brownout threshold uses, are not this crate's: they are the HAL's analog
+bus device, plain functions over the master in one window of the caller's
+wait.
 
 Polled transactions retain an exclusive borrow of one bus from construction
 until they are dropped. `poll` takes no bus argument, and live transactions

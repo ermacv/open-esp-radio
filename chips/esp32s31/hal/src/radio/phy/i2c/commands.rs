@@ -1,5 +1,5 @@
 //! The recovered PHY-I²C command tables: retained-wake initialization,
-//! configuration operations, command-memory template and Bluetooth TX-power
+//! configuration operations, command-memory entries and Bluetooth TX-power
 //! control over the generated analog-I²C vocabulary.
 //!
 //! Values that depend on the explicit PHY parameter snapshot are derived
@@ -9,6 +9,8 @@
 #![forbid(unsafe_code)]
 
 use super::{Address, Field, analog_i2c};
+use oer_chips_esp32s31_pac::i2c_ana_mst_mem::command_memory;
+use oer_portable_bounded::Index;
 
 // SOURCE: BLOB_LIBPHY_PHY_SET_RATE_CLASS; opaque-blobray-phy.md, TXRF.
 // Existing vendor initialization 0x08 selects class 1 with all other bits 0.
@@ -25,78 +27,6 @@ const BIT_6_SET: crate::radio::phy::i2c::Placed =
         Some(value) => value,
         None => panic!("one fits a bit"),
     };
-
-pub(crate) const PHY_I2C_COMMAND_MEMORY_ENTRY_COUNT: usize =
-    oer_chips_esp32s31_pac::i2c_ana_mst_mem::command_memory::COUNT;
-
-// Complete command order recovered from
-// `libphy.a[phy_i2c.o]::phy_i2c_master_cmd_mem_init`. Values which depend on
-// the explicit PHY parameter snapshot are replaced by
-// `PhyI2cCommandMemoryInputs::dynamic_values` below.
-pub(crate) const PHY_I2C_COMMAND_MEMORY_TEMPLATE: [(Address, u8);
-    PHY_I2C_COMMAND_MEMORY_ENTRY_COUNT] = [
-    (analog_i2c::bbtop::rf_close_control::ADDRESS, 0x07),
-    (analog_i2c::txrf::byte_01_opaque::ADDRESS, 0x01),
-    (analog_i2c::txrf::tx_capacitor_low::ADDRESS, 0x73),
-    (
-        analog_i2c::txrf::wifi_tx_temperature_tracking_0::ADDRESS,
-        0xba,
-    ),
-    (analog_i2c::txrf::byte_04_opaque::ADDRESS, 0x88),
-    (analog_i2c::txrf::byte_05_opaque::ADDRESS, 0x01),
-    (analog_i2c::txrf::byte_06_opaque::ADDRESS, 0x11),
-    (
-        analog_i2c::txrf::wifi_tx_temperature_tracking_1::ADDRESS,
-        0xfd,
-    ),
-    (analog_i2c::txrf::byte_08_opaque::ADDRESS, 0xbf),
-    (analog_i2c::txrf::byte_09_opaque::ADDRESS, 0x02),
-    (
-        analog_i2c::txrf::byte_0a_opaque::ADDRESS,
-        TXRF_INITIAL_RATE_CLASS,
-    ),
-    (analog_i2c::txrf::byte_0b_opaque::ADDRESS, 0x04),
-    (analog_i2c::txrf::byte_0c_opaque::ADDRESS, 0xa7),
-    (analog_i2c::txrf::byte_0d_opaque::ADDRESS, 0x77),
-    (analog_i2c::txrf::byte_0e_opaque::ADDRESS, 0xf4),
-    (analog_i2c::txrf::rc_configuration_1::ADDRESS, 0x81),
-    (analog_i2c::rfpll::restart_high::ADDRESS, 0x68),
-    (analog_i2c::rfpll::dcode_ckgen_reset::ADDRESS, 0xa8),
-    (analog_i2c::rfpll::capacitor_search_enable::ADDRESS, 0x44),
-    (analog_i2c::rfpll::byte_0d_opaque::ADDRESS, 0x0a),
-    (
-        analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS,
-        0x00,
-    ),
-    (analog_i2c::rfpll::byte_15_opaque::ADDRESS, 0x08),
-    (analog_i2c::bbpll::oc_ref_div::ADDRESS, 0x70),
-    (analog_i2c::bbtop::rf_close_control::ADDRESS, 0x27),
-    (analog_i2c::bbtop::byte_04_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_05_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_06_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_07_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_0c_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_0d_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_0e_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_0f_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_14_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_15_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_16_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_17_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_18_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_19_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_1c_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::byte_1d_opaque::ADDRESS, 0x00),
-    (analog_i2c::bbtop::bluetooth_tx_power_high_0::ADDRESS, 0x00),
-    (analog_i2c::bbtop::bluetooth_tx_power_high_1::ADDRESS, 0x00),
-    (analog_i2c::sdm::low::ADDRESS, 0x00),
-    (analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS, 0xaf),
-    (analog_i2c::bias::i2c_bias_dreg_1p1_pvt::ADDRESS, 0x7f),
-];
-
-pub(crate) const PHY_I2C_COMMAND_MEMORY_DYNAMIC_INDICES: [usize; 19] = [
-    20, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
-];
 
 /// Parameter facts needed to build the complete PHY-I²C command
 /// memory. Offset-based names remain explicit because their electrical
@@ -130,31 +60,78 @@ impl PhyI2cCommandMemoryInputs {
         }
     }
 
-    pub(crate) const fn dynamic_values(self) -> [u8; 19] {
-        let high_filter = saturate_phy_i2c_value(self.parameter_ed as i32 + 6, 0x3c, 2);
-        let low_filter = saturate_phy_i2c_value(self.parameter_ed as i32 - 2, 0x3c, 2);
-        let auxiliary = self.parameter_ee.wrapping_add(2);
-        [
-            self.parameter_18e,
-            self.parameter_e9,
-            self.parameter_e9,
-            self.parameter_ea,
-            self.parameter_ea,
-            self.parameter_e9,
-            self.parameter_e9,
-            self.parameter_ea,
-            self.parameter_ea,
-            high_filter,
-            high_filter,
-            low_filter,
-            self.parameter_ed,
-            auxiliary,
-            auxiliary,
-            self.parameter_f0,
-            self.parameter_f0,
-            BIT_6_SET.apply(self.parameter_f0),
-            self.parameter_f0,
-        ]
+    /// The command memory's entry of `slot`, in the order recovered from
+    /// `libphy.a[phy_i2c.o]::phy_i2c_master_cmd_mem_init`: the vendor's
+    /// fixed value, or one these inputs give. A slot is below the memory's
+    /// count by its type, so the last arm is slot 44.
+    ///
+    /// SOURCE: BLOB_LIBPHY_PHY_I2C (`phy_i2c_master_cmd_mem_init`).
+    pub const fn command_memory_entry(
+        self,
+        slot: Index<{ command_memory::COUNT }>,
+    ) -> (Address, u8) {
+        use analog_i2c::{bbpll, bbtop, bias, rfpll, sdm, txrf};
+        let Self {
+            parameter_18e: p_18e,
+            parameter_e9: p_e9,
+            parameter_ea: p_ea,
+            parameter_ed: p_ed,
+            parameter_ee: p_ee,
+            parameter_f0: p_f0,
+        } = self;
+        let high_filter = saturate_phy_i2c_value(p_ed as i32 + 6, 0x3c, 2);
+        let low_filter = saturate_phy_i2c_value(p_ed as i32 - 2, 0x3c, 2);
+        let auxiliary = p_ee.wrapping_add(2);
+        match slot.get() {
+            0 => (bbtop::rf_close_control::ADDRESS, 0x07),
+            1 => (txrf::byte_01_opaque::ADDRESS, 0x01),
+            2 => (txrf::tx_capacitor_low::ADDRESS, 0x73),
+            3 => (txrf::wifi_tx_temperature_tracking_0::ADDRESS, 0xba),
+            4 => (txrf::byte_04_opaque::ADDRESS, 0x88),
+            5 => (txrf::byte_05_opaque::ADDRESS, 0x01),
+            6 => (txrf::byte_06_opaque::ADDRESS, 0x11),
+            7 => (txrf::wifi_tx_temperature_tracking_1::ADDRESS, 0xfd),
+            8 => (txrf::byte_08_opaque::ADDRESS, 0xbf),
+            9 => (txrf::byte_09_opaque::ADDRESS, 0x02),
+            10 => (txrf::byte_0a_opaque::ADDRESS, TXRF_INITIAL_RATE_CLASS),
+            11 => (txrf::byte_0b_opaque::ADDRESS, 0x04),
+            12 => (txrf::byte_0c_opaque::ADDRESS, 0xa7),
+            13 => (txrf::byte_0d_opaque::ADDRESS, 0x77),
+            14 => (txrf::byte_0e_opaque::ADDRESS, 0xf4),
+            15 => (txrf::rc_configuration_1::ADDRESS, 0x81),
+            16 => (rfpll::restart_high::ADDRESS, 0x68),
+            17 => (rfpll::dcode_ckgen_reset::ADDRESS, 0xa8),
+            18 => (rfpll::capacitor_search_enable::ADDRESS, 0x44),
+            19 => (rfpll::byte_0d_opaque::ADDRESS, 0x0a),
+            20 => (rfpll::charge_pump_calibration_enable::ADDRESS, p_18e),
+            21 => (rfpll::byte_15_opaque::ADDRESS, 0x08),
+            22 => (bbpll::oc_ref_div::ADDRESS, 0x70),
+            23 => (bbtop::rf_close_control::ADDRESS, 0x27),
+            24 => (bbtop::byte_04_opaque::ADDRESS, p_e9),
+            25 => (bbtop::byte_05_opaque::ADDRESS, p_e9),
+            26 => (bbtop::byte_06_opaque::ADDRESS, p_ea),
+            27 => (bbtop::byte_07_opaque::ADDRESS, p_ea),
+            28 => (bbtop::byte_0c_opaque::ADDRESS, p_e9),
+            29 => (bbtop::byte_0d_opaque::ADDRESS, p_e9),
+            30 => (bbtop::byte_0e_opaque::ADDRESS, p_ea),
+            31 => (bbtop::byte_0f_opaque::ADDRESS, p_ea),
+            32 => (bbtop::byte_14_opaque::ADDRESS, high_filter),
+            33 => (bbtop::byte_15_opaque::ADDRESS, high_filter),
+            34 => (bbtop::byte_16_opaque::ADDRESS, low_filter),
+            35 => (bbtop::byte_17_opaque::ADDRESS, p_ed),
+            36 => (bbtop::byte_18_opaque::ADDRESS, auxiliary),
+            37 => (bbtop::byte_19_opaque::ADDRESS, auxiliary),
+            38 => (bbtop::byte_1c_opaque::ADDRESS, p_f0),
+            39 => (bbtop::byte_1d_opaque::ADDRESS, p_f0),
+            40 => (
+                bbtop::bluetooth_tx_power_high_0::ADDRESS,
+                BIT_6_SET.apply(p_f0),
+            ),
+            41 => (bbtop::bluetooth_tx_power_high_1::ADDRESS, p_f0),
+            42 => (sdm::low::ADDRESS, 0x00),
+            43 => (bias::i2c_bias_dreg_1p6::ADDRESS, 0xaf),
+            _ => (bias::i2c_bias_dreg_1p1_pvt::ADDRESS, 0x7f),
+        }
     }
 }
 
@@ -561,8 +538,9 @@ mod tests {
     #[test]
     fn named_initial_rate_class_preserves_the_vendor_byte() {
         assert_eq!(TXRF_INITIAL_RATE_CLASS, 0x08);
-        let row = PHY_I2C_COMMAND_MEMORY_TEMPLATE
-            .iter()
+        let row = Index::every()
+            .into_iter()
+            .map(|slot| PhyI2cCommandMemoryInputs::new(0, 0, 0, 0, 0, 0).command_memory_entry(slot))
             .find(|(address, _)| *address == analog_i2c::txrf::byte_0a_opaque::ADDRESS)
             .expect("initialization includes the TXRF class byte");
         assert_eq!(row.1, 0x08);

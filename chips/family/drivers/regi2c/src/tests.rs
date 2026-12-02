@@ -96,12 +96,11 @@ fn a_field_write_reads_modifies_and_writes_once() {
     let mut model = Model::new(2);
     model.registers[1] = 0b1010_1010;
     let clock = model.busy.clone();
-    let mut write = FieldWrite::new(
+    let mut write = Driver::new(
         &mut model,
-        AnalogField::new(1_u8, 3, 0).expect("field"),
-        0b0101,
-    )
-    .expect("fits");
+        FieldWriteTransition::new(AnalogField::new(1_u8, 3, 0).expect("field"), 0b0101)
+            .expect("fits"),
+    );
     run(&clock, || write.poll().expect("matching completion"));
     assert_eq!(
         model.operations,
@@ -117,8 +116,10 @@ fn a_busy_host_delays_the_start_without_losing_the_command() {
     let mut model = Model::new(1);
     model.busy.set(5);
     let clock = model.busy.clone();
-    let mut write =
-        FieldWrite::new(&mut model, AnalogField::new(0_u8, 0, 0).expect("field"), 1).expect("fits");
+    let mut write = Driver::new(
+        &mut model,
+        FieldWriteTransition::new(AnalogField::new(0_u8, 0, 0).expect("field"), 1).expect("fits"),
+    );
     run(&clock, || write.poll().expect("matching completion"));
     assert_eq!(
         model.operations,
@@ -130,7 +131,7 @@ fn a_busy_host_delays_the_start_without_losing_the_command() {
 fn a_value_wider_than_its_field_is_rejected() {
     let field = AnalogField::new(0_u8, 1, 0).expect("field");
     assert_eq!(
-        FieldWrite::new(&mut Model::new(0), field, 4).err(),
+        FieldWriteTransition::new(field, 4).err(),
         Some(ValueTooWide)
     );
 }

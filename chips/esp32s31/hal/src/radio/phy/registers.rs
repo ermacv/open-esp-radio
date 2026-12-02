@@ -386,3 +386,13 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
         self.mac_local_time.now()
     }
 }
+
+/// Lend the analog bus's master the PHY holds to one whole transaction of
+/// [`crate::peripherals::analog_bus`].
+pub fn analog_master<A: crate::system::owner::SharedPhyAccess + ?Sized>(
+    registers: &mut A,
+) -> crate::peripherals::analog_bus::Master<'_, <A::Placement as RadioPlacement>::I2c> {
+    crate::peripherals::analog_bus::Master::new(
+        &mut crate::system::owner::phy_blocks_mut(registers).i2c_ana_mst,
+    )
+}

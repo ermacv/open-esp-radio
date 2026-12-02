@@ -14,6 +14,12 @@ const OBSERVATION_SETTLE_LIMIT: SettleLimit =
         None => panic!("the observation settle limit is within the settle bound"),
     };
 
+/// The observation settle on `counter`, not begun: a whole transaction of
+/// the analog bus takes it by value and opens its one window.
+pub(crate) const fn observation_settle<K: SettleCounter + ?Sized>(counter: &K) -> Settle<'_, K> {
+    Settle::new(OBSERVATION_SETTLE_LIMIT, counter)
+}
+
 /// Observe until `attempt` yields a value or [`OBSERVATION_SETTLE_LIMIT`] has
 /// passed on `counter`; the first observation always runs, and so does one
 /// after the limit was seen.
@@ -22,7 +28,7 @@ pub(crate) fn settled<T, K: SettleCounter + ?Sized>(
     counter: &K,
     attempt: impl FnMut() -> Option<T>,
 ) -> Result<T, Unsettled> {
-    oer_portable_settle::settle(Settle::new(OBSERVATION_SETTLE_LIMIT, counter), attempt)
+    oer_portable_settle::settle(observation_settle(counter), attempt)
 }
 
 /// Complete one measured direct edge within the named 20 µs settle on the
