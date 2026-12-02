@@ -281,9 +281,13 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   done about it, and one activity enters another's work only for a reason
   said in numbers, its deadline against the other's longest run. Without
   that reason two activities share a level, and what has no such deadline
-  lies on the application's level. A source's interrupt handler shares no
-  state with anything: it reads and acknowledges its hardware, latches
-  what it read and pends. A machine has one entry, its level's task,
+  lies on the application's level. Two activities that share a level
+  between the handlers and the application are one task, which serves them
+  in an order written in it and holds the level's state by `&mut`. At most
+  one of them waits in the middle of its work; the others run to their end
+  at each entry. A source's interrupt handler shares no state with
+  anything: it reads and acknowledges its hardware, latches what it read
+  and pends. A machine has one entry, its level's task,
   however many sources feed it; what must react sooner than the
   application is the task of a level below the handlers. A driver's
   handler, its levels' tasks and its port's task are on one hart; only the
@@ -298,14 +302,20 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   20 µs, and a poll whose count and period are named. Every stretch that
   holds a level off (a run between two waits, a stretch at a raised
   interrupt threshold or with interrupts masked) has a declared longest
-  length, said at its site and counted against each level it delays.
-  Before an executor exists (the bootstrap and early boot), console output
-  may wait for room in the USB FIFO up to a bounded budget per record, and
-  hardware bring-up (PLL, RC calibration, cache, MSPI, PSRAM) may poll in
-  named boot waits, each with its own bound from its source and all under
-  one boot deadline below the armed RTC watchdog; a timeout is a typed
-  boot failure, never a fallback value. Portable protocols take no
-  `critical-section` and no blocking mutex.
+  length, said at its site and counted against the deadline of each live
+  source of each level it holds off: a stretch that holds the proof that a
+  source is off is not counted against that source's deadline. A task that
+  runs a stretch at a raised threshold takes a higher level for that
+  stretch, by that level's kind of reason, the stretch's deadline against
+  the longest run of each level it holds off: it raises to the lowest
+  level the reason names, and its body is a plain function, so it holds no
+  wait. Before an executor exists (the bootstrap and early boot), console
+  output may wait for room in the USB FIFO up to a bounded budget per
+  record, and hardware bring-up (PLL, RC calibration, cache, MSPI, PSRAM)
+  may poll in named boot waits, each with its own bound from its source
+  and all under one boot deadline below the armed RTC watchdog; a timeout
+  is a typed boot failure, never a fallback value. Portable protocols take
+  no `critical-section` and no blocking mutex.
 - **Static call graph.** Library code an image's roots reach (drivers,
   protocols, runtimes, the platform, the application entry) makes no
   indirect call but through the executor's one waker vtable, the generated
