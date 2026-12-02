@@ -131,3 +131,57 @@ fn a_force_test_s_first_observation_is_its_window_s_first_attempt() {
         (false, WINDOW as usize)
     );
 }
+
+#[test]
+fn each_point_reads_its_own_result_and_the_fifth_selector_one_for_both_paths() {
+    use oer_portable_mmio::journal::Read;
+    // Every word answers an image of its own: a field read from it names
+    // the word and its place in it.
+    let answers = |read: &Read<'_>| {
+        u32::try_from(read.offset)
+            .unwrap_or(u32::MAX)
+            .wrapping_mul(0x9e37_79b1)
+            .rotate_left(7)
+    };
+    let selectors = [
+        Selector::Rfrx,
+        Selector::Bb,
+        Selector::DcoA,
+        Selector::DcoB,
+        Selector::RftxA,
+        Selector::RftxB,
+    ];
+    let mut results = std::vec::Vec::new();
+    for selector in selectors {
+        for path in [PbusPath::First, PbusPath::Second] {
+            let mut log = JournalLog::new(answers);
+            let memories = RadioMemories::new(&mut log, 0);
+            let result = with_hardware(&log, memories, |hardware| {
+                super::read_result(hardware, PbusPoint::new(selector, path))
+            })
+            .expect("each memory holds its block's window");
+            // One read of one word, a nine-bit result.
+            let accesses = log.accesses();
+            assert_eq!(accesses.len(), 1, "{selector:?} {path:?}");
+            assert!(result < 1 << 9, "{selector:?} {path:?}");
+            results.push(((selector, path), result));
+        }
+    }
+    // The fifth selector answers both paths from one window.
+    let fifth: std::vec::Vec<u16> = results
+        .iter()
+        .filter(|((selector, _), _)| *selector == Selector::RftxB)
+        .map(|(_, result)| *result)
+        .collect();
+    assert_eq!(fifth.len(), 2);
+    assert_eq!(fifth[0], fifth[1]);
+    // The other points, and the fifth once, read eleven different results.
+    let mut distinct: std::vec::Vec<u16> = results
+        .iter()
+        .filter(|((selector, path), _)| *selector != Selector::RftxB || *path == PbusPath::First)
+        .map(|(_, result)| *result)
+        .collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 11, "{results:?}");
+}

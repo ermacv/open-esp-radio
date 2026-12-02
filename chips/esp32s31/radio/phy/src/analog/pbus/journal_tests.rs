@@ -1,11 +1,14 @@
 //! The PBUS procedures on the journal of register accesses: the endings
-//! each reaches, read from the journal, its record, and its bound.
+//! each reaches, read from the journal, its record, and its bound; the
+//! table's publications and the wake's restore of its boundaries.
 
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-    HostIdle, PbusAnswers, PbusEnd, RadioMemories, WifiBasebandEnabled, with_hardware,
+    HostIdle, PbusAnswers, PbusEnd, PbusTableEntry, RadioMemories, WifiBasebandEnabled,
+    group_boundary_accesses, with_hardware,
 };
-use oer_portable_mmio::journal::{Answers, JournalLog};
+use oer_portable_mmio::journal::{Access, Answers, Direction, JournalLog};
 use oer_portable_time_virtual::VirtualCounter;
+use std::vec::Vec;
 
 use super::{
     CLEAR, FORCE_TEST_BOUND, FORCE_TXRX_BOUND, ForceTxRx, PBUS_CLEAR_BOUND, force, force_txrx,
@@ -226,4 +229,180 @@ fn a_pair_runs_by_its_depth_the_force_and_release_or_the_force_again_or_nothing(
     );
     let deeper = nested.nested();
     assert_eq!((deeper.enter(), deeper.leave()), (None, None));
+}
+
+/// The table's programming with `parameters` over fresh memories: its
+/// accesses.
+fn table(parameters: super::memory::PhyPbusMemoryParameters) -> Vec<Access> {
+    let mut log = JournalLog::new(PbusAnswers::Idle(HostIdle::AtFirstRead));
+    let memories = RadioMemories::new(&mut log, 0);
+    with_hardware(&log, memories, |hardware| {
+        super::memory::pbus_memory(hardware, parameters);
+    })
+    .expect("each memory holds its block's window");
+    log.accesses()
+}
+
+const NO_PARAMETERS: super::memory::PhyPbusMemoryParameters =
+    super::memory::PhyPbusMemoryParameters {
+        parameter_002: 0,
+        parameter_014: 0,
+    };
+
+#[test]
+fn the_table_publishes_sixty_entries_in_order_each_group_s_first_after_its_boundary() {
+    let entries = PbusTableEntry::of(&table(NO_PARAMETERS));
+    assert_eq!(entries.len(), 60);
+    let mut groups = Vec::new();
+    for (position, entry) in entries.iter().enumerate() {
+        // The commands run from 0x200 on: the index is the entry's place,
+        // bit 9 set, bit 8 clear, each after its data word.
+        assert_eq!(usize::from(entry.index), position);
+        assert_eq!(entry.command, (false, true), "{position}");
+        assert!(entry.data.is_some(), "{position}");
+        match entry.boundaries.as_slice() {
+            [] => {}
+            [boundary] => {
+                let (first, last) = boundary.changed.expect("one half changed");
+                // The boundary written before an entry names it as its
+                // group's first.
+                assert_eq!(usize::from(first), position);
+                groups.push((first, last));
+            }
+            more => panic!("{position}: {} boundaries before one entry", more.len()),
+        }
+    }
+    // Twelve groups laid one after another over the sixty entries.
+    assert_eq!(groups.len(), 12);
+    assert_eq!(groups.first().map(|group| group.0), Some(0));
+    assert_eq!(groups.last().map(|group| group.1), Some(59));
+    for pair in groups.windows(2) {
+        assert_eq!(pair[1].0, pair[0].1 + 1, "{pair:?}");
+    }
+}
+
+#[test]
+fn each_parameter_changes_its_own_words_and_no_other() {
+    let words = |parameters| -> Vec<Option<u32>> {
+        PbusTableEntry::of(&table(parameters))
+            .into_iter()
+            .map(|entry| entry.data)
+            .collect()
+    };
+    let base = words(NO_PARAMETERS);
+    // Each group's first entry, from the boundaries the table wrote.
+    let firsts: Vec<usize> = PbusTableEntry::of(&table(NO_PARAMETERS))
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| !entry.boundaries.is_empty())
+        .map(|(position, _)| position)
+        .collect();
+    // SOURCE: ROM_REV0_PHY_SET_PBUS_MEM: the first parameter is the first
+    // word of groups 0 and 6, the second the third word of group 8.
+    let first_parameter_words = [firsts[0], firsts[6]];
+    let second_parameter_words = [firsts[8] + 2];
+    let changed = |other: &[Option<u32>]| -> Vec<usize> {
+        (0..base.len()).filter(|&n| base[n] != other[n]).collect()
+    };
+    for parameter in 1..=u8::MAX {
+        let first = words(super::memory::PhyPbusMemoryParameters {
+            parameter_002: parameter,
+            ..NO_PARAMETERS
+        });
+        assert_eq!(changed(&first), first_parameter_words, "{parameter}");
+        let second = words(super::memory::PhyPbusMemoryParameters {
+            parameter_014: parameter,
+            ..NO_PARAMETERS
+        });
+        assert_eq!(changed(&second), second_parameter_words, "{parameter}");
+    }
+    // Different values give different words.
+    let mut seen: Vec<_> = (0..=u8::MAX)
+        .map(|parameter| {
+            words(super::memory::PhyPbusMemoryParameters {
+                parameter_002: parameter,
+                parameter_014: parameter,
+            })
+        })
+        .collect();
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 256);
+}
+
+#[test]
+fn the_restore_is_the_twelve_boundary_writes_of_the_table() {
+    let expected = group_boundary_accesses(&table(NO_PARAMETERS));
+    assert_eq!(
+        expected
+            .iter()
+            .filter(|access| access.direction == Direction::Write)
+            .count(),
+        12
+    );
+    let mut log = JournalLog::new(PbusAnswers::Idle(HostIdle::AtFirstRead));
+    let memories = RadioMemories::new(&mut log, 0);
+    with_hardware(&log, memories, |hardware| {
+        super::memory::pbus_boundary_restore(hardware);
+    })
+    .expect("each memory holds its block's window");
+    assert_eq!(log.accesses(), expected);
+}
+
+/// A parent of the test: its inputs name the ending and the command.
+struct Parent(oer_chips_esp32s31_hal::radio::phy::pbus::ForceTest);
+
+impl super::ParentForceTest for Parent {
+    type Completion = Result<
+        oer_chips_esp32s31_hal::radio::phy::pbus::ForceTest,
+        oer_chips_esp32s31_hal::radio::phy::pbus::ForceTest,
+    >;
+
+    fn command(&self) -> oer_chips_esp32s31_hal::radio::phy::pbus::ForceTest {
+        self.0
+    }
+
+    fn completed(self) -> Self::Completion {
+        Ok(self.0)
+    }
+
+    fn timed_out(self) -> Self::Completion {
+        Err(self.0)
+    }
+}
+
+#[test]
+fn a_parent_s_force_test_runs_on_the_bus_and_gives_the_parent_its_ending() {
+    let command = CLEAR[3];
+    let run = |idle| {
+        let mut log = JournalLog::new(PbusAnswers::Idle(idle));
+        let memories = RadioMemories::new(&mut log, 0);
+        let counter = VirtualCounter::new(0, 1);
+        let mut record = PhyRecord::Clean;
+        let completion = with_hardware(&log, memories, |hardware| {
+            super::force_for_parent(
+                &counter,
+                hardware,
+                Parent(command),
+                &mut record,
+                WaitSite::TxIq,
+            )
+        })
+        .expect("each memory holds its block's window");
+        (completion, record, PbusEnd::of(&log.accesses()))
+    };
+    // Idle: the command published and closed, the parent's completed input.
+    let (completion, record, end) = run(HostIdle::AfterEachCommand(WINDOW - 1));
+    assert_eq!(completion, Ok(command));
+    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!((end.commands, end.open), (1, false));
+    // Never idle: the command left open, recorded at the parent's site, the
+    // parent's timed-out input.
+    let (completion, record, end) = run(HostIdle::Never);
+    assert_eq!(completion, Err(command));
+    assert_eq!(
+        record.last().map(|last| (last.site, last.transaction)),
+        Some((WaitSite::TxIq, Transaction::Pbus(command)))
+    );
+    assert_eq!((end.commands, end.open), (1, true));
 }
