@@ -59,6 +59,10 @@ package's tests against each change. A pull request that changes a sans-IO
 crate runs it over its own diff, one package at a time, with its scratch
 under the clone's `target/`, never `/tmp`:
 
+`.cargo/mutants.toml` turns the lints off (`cap_lints`): the workspace's
+table denies every warning, and a mutant that only brings one (an unused
+value) is tested, not unviable.
+
 It runs in two stages. `.cargo/mutants.toml` makes a plain `cargo mutants`
 the first: the library's tests without the searches over every order of
 events (`--lib -- --skip tests::search`: a module's path, so whatever is put

@@ -30,40 +30,9 @@ jobs:
           cargo pins fetch --chip esp32s31 $(sed -n 's/^id = "\(esp-idf\/[^"]*\)"/\1/p' \
             chips/esp32s31/vendor/artifacts.toml)
       - name: Clippy
-        run: |
-          # One JSON run: its errors fail the step, and so does a warning of a
-          # package outside tools/; every warning is counted per package.
-          status=0
-          cargo clippy --all-targets --locked --message-format=json \
-            > "$RUNNER_TEMP/clippy.json" || status=$?
-          jq -rs '[.[] | select(.reason == "compiler-message") | .message.rendered]
-            | unique | .[]' "$RUNNER_TEMP/clippy.json" || true
-          echo "Clippy warnings per package:"
-          jq -rs '
-            [ .[]
-              | select(.reason == "compiler-message" and .message.level == "warning")
-              | { package: (.package_id
-                            | (capture("#(?<name>[^@]+)@").name
-                               // (split("#")[0] | split("/") | last))),
-                  message: .message.rendered } ]
-            | unique
-            | group_by(.package)
-            | map([.[0].package, length])
-            | sort_by(-.[1], .[0])
-            | (["package", "warnings"], .[], ["total", (map(.[1]) | add // 0)])
-            | @tsv' "$RUNNER_TEMP/clippy.json" \
-            | awk -F '\t' '{ printf "%-40s %s\n", $1, $2 }' || true
-          gated=$(jq -rs --arg tools "$PWD/tools/" '
-            [ .[]
-              | select(.reason == "compiler-message" and .message.level == "warning")
-              | select(.manifest_path | startswith($tools) | not)
-              | .message.rendered ]
-            | unique | length' "$RUNNER_TEMP/clippy.json")
-          if [ "$gated" -ne 0 ]; then
-            echo "Clippy warnings outside tools/: $gated"
-            status=1
-          fi
-          exit "$status"
+        # The workspace's lint table denies every warning of the compiler and
+        # of Clippy, in every package: the command's exit is the gate.
+        run: cargo clippy --workspace --all-targets --locked
       - name: Tests
         # The default members: every package but the chip-only firmware ones.
         # This includes host tests of chips/family/platform/interrupt-table.
@@ -121,8 +90,11 @@ jobs:
       - name: Clippy for the chip target
         # Every package the chip builds: the libraries, the platform and
         # image packages, and the probes, the instrumented ones with their
-        # cfgs. One JSON per run; a warning of a package outside tools/
-        # fails the step, but `large_futures`, which stays a report.
+        # cfgs. One JSON per run. `large_futures`, warned at the roots of the
+        # crates that report their futures, stays a report until its own
+        # gate: the lints are capped at warnings here, so that the table's
+        # denial of every warning does not stop its build, and any other
+        # diagnostic fails the step.
         run: |
           : > "$RUNNER_TEMP/empty-runtime.bin"
           export PSRAM_RUNTIME_BIN="$RUNNER_TEMP/empty-runtime.bin"
@@ -163,7 +135,7 @@ jobs:
           }
           chip() {
             cargo clippy --locked --target riscv32imafc-unknown-none-elf --message-format=json "$@" \
-              >> "$json" || status=$?
+              -- --cap-lints warn >> "$json" || status=$?
           }
           chip $(libraries)
           # The image pipeline selects the chip of the application entry; a
@@ -185,15 +157,15 @@ jobs:
           done < <(instrumented)
           jq -rs '[.[] | select(.reason == "compiler-message") | .message.rendered]
             | unique | .[]' "$json" || true
-          gated=$(jq -rs --arg tools "$PWD/tools/" '
+          gated=$(jq -rs '
             [ .[]
-              | select(.reason == "compiler-message" and .message.level == "warning")
-              | select(.manifest_path | startswith($tools) | not)
+              | select(.reason == "compiler-message")
+              | select(.message.level == "warning" or .message.level == "error")
               | select((.message.code.code // "") != "clippy::large_futures")
               | .message.rendered ]
             | unique | length' "$json")
           if [ "$gated" -ne 0 ]; then
-            echo "chip-target Clippy warnings outside tools/ (large_futures aside): $gated"
+            echo "chip-target diagnostics (large_futures aside): $gated"
             status=1
           fi
           exit "$status"

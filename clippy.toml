@@ -3,7 +3,10 @@
 # names in its first line the step that removes it; the tools read
 # `tools/clippy.toml`.
 # `clippy::large_futures`, warned in the crates that report their large
-# futures (the executor, the receive port, the pair's two probes).
+# futures (the executor, the receive port, the pair's two probes). The
+# workspace's table denies every warning, so their chip-target Clippy fails
+# on a large future unless it caps the lints (`-- --cap-lints warn`), as CI's
+# chip step does to keep them a report.
 future-size-threshold = 1024
 disallowed-methods = [
     # Only the interrupt table's once gate constructs entry tokens. Binding

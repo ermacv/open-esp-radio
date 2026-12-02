@@ -4,3 +4,6 @@
 # second stage gives its arguments anew for what this one missed.
 additional_cargo_test_args = ["--lib", "--", "--skip", "tests::search"]
 minimum_test_timeout = 20
+# The workspace's table denies every warning; a warning a mutant brings
+# (an unused value) does not make it unviable.
+cap_lints = true
