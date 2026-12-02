@@ -157,8 +157,8 @@ pub fn wifi_interrupt<E, T, R, X, L>(
     // `Auxiliary` pends the keeper too, not `RxSuccess` alone (the vendor's
     // choice): for an addressed, acknowledged frame its entry comes first,
     // often with the unit complete in the ring, and the `RxSuccess` entry
-    // 11 878 to 12 390 cycles later at 54 Mb/s and 17 378 to 18 282 at
-    // 6 Mb/s (37 to 57 us at 320 cycles a us), the time of the response on
+    // 11 878 to 12 390 cycles later at 54 Mb/s and 17 170 to 18 408 at
+    // 6 Mb/s (37 to 58 us at 320 cycles a us), the time of the response on
     // air.
     // SOURCE: HW_RX_AUXILIARY_BEFORE_RX_SUCCESS_20261202.
     if seen.contains(MacInterruptSeen::RxSuccess) || seen.contains(MacInterruptSeen::Auxiliary) {
