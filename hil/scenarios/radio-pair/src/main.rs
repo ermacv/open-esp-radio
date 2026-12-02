@@ -144,6 +144,27 @@ const DECIDED: [Case; 4] = [
     },
 ];
 
+/// The same cases for the receiver whose keeper is pended on `RxSuccess`
+/// alone (`pend-on-receive`): a case's name is in one group.
+const DECIDED_ON_RECEIVE: [Case; 4] = [
+    Case {
+        name: "top-rate-on-receive",
+        run: figures::top_rate_figures,
+    },
+    Case {
+        name: "top-rate-stalled-on-receive",
+        run: figures::top_rate_stalled,
+    },
+    Case {
+        name: "handler-entries-on-receive",
+        run: figures::handler_entries,
+    },
+    Case {
+        name: "group-silence-on-receive",
+        run: figures::group_silence,
+    },
+];
+
 /// One step that answers at once.
 pub(crate) const STEP: Duration = Duration::from_secs(5);
 /// The bring-up: the PHY's registration and calibration, the MAC's cold
@@ -279,20 +300,20 @@ mod ring_full;
 mod take_down;
 mod whole_list;
 
+/// The scenario's cases by the receiver's build.
+const GROUPS: [oer_tools_hil_harness::Group; 4] = [
+    oer_tools_hil_harness::Group::for_role(RECEIVER, &[], &CASES),
+    oer_tools_hil_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
+    oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
+    oer_tools_hil_harness::Group::for_role(
+        RECEIVER,
+        &["buffers-1664", "pend-on-receive"],
+        &DECIDED_ON_RECEIVE,
+    ),
+];
+
 fn main() -> ExitCode {
-    oer_tools_hil_harness::main(
-        &SCENARIO,
-        &[
-            oer_tools_hil_harness::Group::for_role(RECEIVER, &[], &CASES),
-            oer_tools_hil_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
-            oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
-            oer_tools_hil_harness::Group::for_role(
-                RECEIVER,
-                &["buffers-1664", "pend-on-receive"],
-                &DECIDED,
-            ),
-        ],
-    )
+    oer_tools_hil_harness::main(&SCENARIO, &GROUPS)
 }
 
 /// Which snapshot of a boot.
@@ -857,6 +878,19 @@ fn stop(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The harness refuses a run whose scenario names a case in two groups.
+    #[test]
+    fn a_case_s_name_is_in_one_group() {
+        let mut names: Vec<&str> = GROUPS
+            .iter()
+            .flat_map(|group| group.cases.iter().map(|case| case.name))
+            .collect();
+        let all = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), all);
+    }
 
     #[test]
     fn a_keeper_s_anomaly_fails_its_stop() {
