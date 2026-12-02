@@ -542,10 +542,12 @@ pub(crate) fn ring_state<const N: usize>(
     standing: Standing,
     controls: [oer_chips_esp32s31_hal::layouts::WifiRxDmaDescriptorControl; N],
 ) -> service::RingState {
+    // `from_array` refuses at build a ring of more descriptors than the
+    // service's state holds.
     service::RingState {
         standing: standing_of(standing),
-        controls: controls.iter().map(|control| control.bits()).collect(),
-        seats: controls.iter().map(|control| seat(*control)).collect(),
+        controls: heapless::Vec::from_array(controls.map(|control| control.bits())),
+        seats: heapless::Vec::from_array(controls.map(seat)),
     }
 }
 

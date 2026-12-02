@@ -29,8 +29,9 @@ use serde::{Deserialize, Serialize};
 
 /// The most readings a snapshot page holds.
 pub const PAGE_READINGS: usize = 40;
-/// The most descriptors a ring's state reports: the receiver's 16.
-pub const RING_DESCRIPTORS: usize = 16;
+/// The most descriptors a ring's state reports: the receiver's largest
+/// ring, the decided geometry's 32 (`buffers-1664`).
+pub const RING_DESCRIPTORS: usize = 32;
 /// Case C's cases (`case_c::CASES`).
 pub const CASES: usize = 6;
 /// A case's ends by the frame before it: each case or none.
