@@ -55,7 +55,8 @@ pub(super) async fn series(
             ordinary,
             lease,
             case.length(),
-            frames.power,
+            service::Rate::Ofdm6M,
+            frames.power(service::Rate::Ofdm6M),
             TIMEOUT,
         )
         .map_err(&stop)?;
@@ -96,7 +97,16 @@ pub(super) async fn series(
                     frame.get(offset).copied().unwrap_or(0)
                 })
                 .map_err(&stop)?;
-            start(access, ordinary, lease, length, frames.power, TIMEOUT).map_err(&stop)?;
+            start(
+                access,
+                ordinary,
+                lease,
+                length,
+                service::Rate::Ofdm6M,
+                frames.power(service::Rate::Ofdm6M),
+                TIMEOUT,
+            )
+            .map_err(&stop)?;
             let ended = await_completion(access, ordinary, timer)
                 .await
                 .map_err(&stop)?;

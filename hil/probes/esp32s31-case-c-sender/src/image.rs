@@ -971,6 +971,7 @@ async fn worker(
                                 },
                                 usize::from(length),
                                 next(&mut sequence),
+                                request.rate,
                                 &timer,
                             )
                             .await
@@ -1038,6 +1039,7 @@ async fn worker(
                     },
                     usize::from(request.length),
                     next(&mut sequence),
+                    service::Rate::Ofdm6M,
                     &timer,
                 )
                 .await

@@ -709,12 +709,27 @@ pub enum SentOne {
 }
 
 /// Send `frames` frames to `to`, each awaited, `gap_micros` apart (zero:
-/// back to back).
+/// back to back), at `rate`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Burst {
     pub to: To,
     pub frames: u16,
     pub gap_micros: u32,
+    pub rate: Rate,
+}
+
+/// An OFDM rate of IEEE 802.11-2020 Clause 17, the rates the sender sends
+/// a burst at.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Rate {
+    Ofdm6M,
+    Ofdm9M,
+    Ofdm12M,
+    Ofdm18M,
+    Ofdm24M,
+    Ofdm36M,
+    Ofdm48M,
+    Ofdm54M,
 }
 
 /// What a [`Burst`]'s frames are.

@@ -10,7 +10,7 @@
 //! a record. Every registration's polls and time are kept as a record.
 
 use oer_hil_services_radio_pair::{
-    self as service, BringUp, BroughtUp, Burst, Bursted, Expect, Expecting, Item, PowerPoint,
+    self as service, BringUp, BroughtUp, Burst, Bursted, Expect, Expecting, Item, PowerPoint, Rate,
     Record, Resetting, TakeDown, TakeDownKind, TakenDown, To, Value, WarmReset, WarmResetKind,
     Window, Windowed, Written,
 };
@@ -188,6 +188,7 @@ fn traffic(cx: &mut Cx<'_>) -> Result<Result<(), String>, Failure> {
         to: To::Receiver { length: LENGTH },
         frames: FRAMES,
         gap_micros: 0,
+        rate: Rate::Ofdm6M,
     })?;
     let windowed = cx.device(RECEIVER)?.call(
         Window {

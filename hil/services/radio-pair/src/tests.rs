@@ -331,6 +331,7 @@ fn every_request_fits_the_images_payload_bound() {
             to: To::Receiver { length: u16::MAX },
             frames: u16::MAX,
             gap_micros: u32::MAX,
+            rate: Rate::Ofdm6M,
         }),
     ] {
         assert!(length <= usize::from(MAXIMUM_PAYLOAD_BYTES));

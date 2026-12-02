@@ -81,7 +81,16 @@ async fn rounds(
                     byte(case, station, peer, counter, offset)
                 })
                 .map_err(&stop)?;
-            start(access, ordinary, lease, length, frames.power, TIMEOUT).map_err(&stop)?;
+            start(
+                access,
+                ordinary,
+                lease,
+                length,
+                service::Rate::Ofdm6M,
+                frames.power(service::Rate::Ofdm6M),
+                TIMEOUT,
+            )
+            .map_err(&stop)?;
             let ended = await_completion(access, ordinary, timer)
                 .await
                 .map_err(&stop)?;

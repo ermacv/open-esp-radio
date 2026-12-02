@@ -15,6 +15,7 @@ use oer_chips_esp32s31_hal::{
     },
 };
 use oer_portable_memory::{FrameLen, PinnedDmaTxPool, PinnedDmaTxRadioLease};
+use service::Rate;
 
 /// Case C's longest frame (`tasks/154`, `159`): the provenance series' 1 500.
 pub(super) const FRAME: usize = 1_500;
@@ -64,8 +65,8 @@ const fn transfer(length: usize) -> usize {
 }
 
 /// The legacy program of one frame: the backend's direct-MPDU profile
-/// (`LegacyTxConfig::management`) at 6 Mb/s, answered by an ACK.
-fn parameters(length: usize, power: u8, timeout: u16) -> MacLegacyTxParameters {
+/// (`LegacyTxConfig::management`) at `rate`, answered by an ACK.
+fn parameters(length: usize, rate: Rate, power: u8, timeout: u16) -> MacLegacyTxParameters {
     MacLegacyTxParameters {
         control: MacTxControlFrame {
             protection: MacTxProtection::None,
@@ -73,7 +74,7 @@ fn parameters(length: usize, power: u8, timeout: u16) -> MacLegacyTxParameters {
             power_primary: 0,
             power_alternate: 0,
         },
-        rate: MacLegacyRate::Ofdm6M,
+        rate: legacy(rate),
         // The PSDU: the MPDU and the FCS the hardware appends.
         signal: (length + 4) as u16,
         data_power: power,
@@ -89,15 +90,44 @@ fn parameters(length: usize, power: u8, timeout: u16) -> MacLegacyTxParameters {
     }
 }
 
+/// The MAC's rate of the service's rate.
+const fn legacy(rate: Rate) -> MacLegacyRate {
+    match rate {
+        Rate::Ofdm6M => MacLegacyRate::Ofdm6M,
+        Rate::Ofdm9M => MacLegacyRate::Ofdm9M,
+        Rate::Ofdm12M => MacLegacyRate::Ofdm12M,
+        Rate::Ofdm18M => MacLegacyRate::Ofdm18M,
+        Rate::Ofdm24M => MacLegacyRate::Ofdm24M,
+        Rate::Ofdm36M => MacLegacyRate::Ofdm36M,
+        Rate::Ofdm48M => MacLegacyRate::Ofdm48M,
+        Rate::Ofdm54M => MacLegacyRate::Ofdm54M,
+    }
+}
+
 /// The pool, held for the whole run.
 pub(super) struct Frames {
     pool: &'static Placed,
-    /// The data power code at 6 Mb/s: the calibrated profile's, under the
-    /// regulatory ceiling.
-    pub(super) power: u8,
+    /// The data power code at each rate, in [`Rate`]'s order: the calibrated
+    /// profile's, under the regulatory ceiling.
+    powers: [u8; 8],
 }
 
 impl Frames {
+    /// The data power code at `rate`.
+    pub(super) const fn power(&self, rate: Rate) -> u8 {
+        let [p6, p9, p12, p18, p24, p36, p48, p54] = self.powers;
+        match rate {
+            Rate::Ofdm6M => p6,
+            Rate::Ofdm9M => p9,
+            Rate::Ofdm12M => p12,
+            Rate::Ofdm18M => p18,
+            Rate::Ofdm24M => p24,
+            Rate::Ofdm36M => p36,
+            Rate::Ofdm48M => p48,
+            Rate::Ofdm54M => p54,
+        }
+    }
+
     /// Slot `slot`'s frame of `length` octets, each `byte(offset)`, behind
     /// its TX metadata, as the radio holds it.
     pub(super) fn lease_frame(
@@ -134,10 +164,11 @@ pub(super) fn start(
     descriptor: &mut Descriptor,
     lease: Lease,
     length: usize,
+    rate: Rate,
     power: u8,
     timeout: u16,
 ) -> Result<(), Failure> {
-    start_keyed(access, descriptor, lease, length, power, timeout, 0)
+    start_keyed(access, descriptor, lease, length, rate, power, timeout, 0)
 }
 
 /// [`start`] under hardware key `key`: the MAC seals the frame with that
@@ -147,6 +178,7 @@ pub(super) fn start_keyed(
     descriptor: &mut Descriptor,
     lease: Lease,
     length: usize,
+    rate: Rate,
     power: u8,
     timeout: u16,
     key: u8,
@@ -167,7 +199,7 @@ pub(super) fn start_keyed(
     .map_err(|_| (tx_phase::START, 3))?;
     free.reserve(frame).map_err(|_| (tx_phase::START, 3))?;
     let publication = descriptor.publication().map_err(|_| (tx_phase::START, 4))?;
-    let mut parameters = parameters(length, power, timeout);
+    let mut parameters = parameters(length, rate, power, timeout);
     parameters.hardware_key_selector = key;
     let program = MacLegacyTxProgram::new(&publication, parameters).ok_or((tx_phase::START, 5))?;
     let mut hal = access.wifi_mac_hal();
@@ -253,6 +285,7 @@ pub(super) async fn single(
     addresses: Addresses,
     length: usize,
     sequence: u16,
+    rate: Rate,
     timer: &impl Timer,
 ) -> Result<Ended, Failure> {
     let mut header = [0_u8; 24];
@@ -273,7 +306,15 @@ pub(super) async fn single(
     let lease = frames.lease_frame(ORDINARY_SLOT, length, |offset| {
         header.get(offset).copied().unwrap_or(offset as u8)
     })?;
-    start(access, ordinary, lease, length, frames.power, TIMEOUT)?;
+    start(
+        access,
+        ordinary,
+        lease,
+        length,
+        rate,
+        frames.power(rate),
+        TIMEOUT,
+    )?;
     await_completion(access, ordinary, timer).await
 }
 
@@ -375,7 +416,15 @@ pub(super) async fn probe_request(
             .copied()
             .unwrap_or_else(|| filling(offset.saturating_sub(PROBE_LENGTH), extra, sequence))
     })?;
-    start(access, ordinary, lease, length, frames.power, TIMEOUT)?;
+    start(
+        access,
+        ordinary,
+        lease,
+        length,
+        Rate::Ofdm6M,
+        frames.power(Rate::Ofdm6M),
+        TIMEOUT,
+    )?;
     await_completion(access, ordinary, timer).await
 }
 
@@ -425,7 +474,17 @@ pub(super) fn prepare(sources: &Sources) -> Result<(Frames, Descriptor), Failure
         .map_err(|_| (tx_phase::POOL, 4))?;
     let frames = Frames {
         pool,
-        power: sources.tx_power.pair(MacLegacyRate::Ofdm6M.code()).primary as u8,
+        powers: [
+            Rate::Ofdm6M,
+            Rate::Ofdm9M,
+            Rate::Ofdm12M,
+            Rate::Ofdm18M,
+            Rate::Ofdm24M,
+            Rate::Ofdm36M,
+            Rate::Ofdm48M,
+            Rate::Ofdm54M,
+        ]
+        .map(|rate| sources.tx_power.pair(legacy(rate).code()).primary as u8),
     };
     Ok((frames, ordinary))
 }

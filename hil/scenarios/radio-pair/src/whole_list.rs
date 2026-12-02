@@ -8,7 +8,9 @@
 //! acknowledged given. On the ring of sixteen these cases are not in the
 //! run (their group is for `receiver=small-ring`).
 
-use oer_hil_services_radio_pair::{self as service, Burst, Bursted, Record, To, Window, Windowed};
+use oer_hil_services_radio_pair::{
+    self as service, Burst, Bursted, Rate, Record, To, Window, Windowed,
+};
 use oer_tools_hil_harness::{Cx, Failure};
 
 use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
@@ -76,6 +78,7 @@ fn broadcast(cx: &mut Cx<'_>) -> Result<Bursted, Failure> {
             to: To::ProbeRequest { length: WHOLE },
             frames: 1,
             gap_micros: 0,
+            rate: Rate::Ofdm6M,
         },
         burst_bound(1),
     )
@@ -137,6 +140,7 @@ fn once(
                     to: To::Receiver { length: LENGTH },
                     frames: AFTER,
                     gap_micros: 0,
+                    rate: Rate::Ofdm6M,
                 },
                 burst_bound(AFTER),
             )?;
@@ -148,6 +152,7 @@ fn once(
                 to: To::Receiver { length: LENGTH },
                 frames: THROUGH,
                 gap_micros: 0,
+                rate: Rate::Ofdm6M,
             })?;
             let given = window(cx, THROUGH_MS)?;
             put("given", serde_json::to_value(&given).unwrap_or_default());

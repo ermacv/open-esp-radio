@@ -6,7 +6,7 @@
 //! frame the receiver acknowledged is given.
 
 use oer_hil_services_radio_pair::{
-    self as service, Burst, Bursted, ReceiveCounters, Record, To, Window, Windowed,
+    self as service, Burst, Bursted, Rate, ReceiveCounters, Record, To, Window, Windowed,
 };
 use oer_tools_hil_harness::{Cx, Failure};
 
@@ -69,6 +69,7 @@ pub(crate) fn ring_full(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 to: To::ProbeRequest { length: 0 },
                 frames: PROBES,
                 gap_micros: 0,
+                rate: Rate::Ofdm6M,
             },
             burst_bound(PROBES),
         )?;
@@ -77,6 +78,7 @@ pub(crate) fn ring_full(cx: &mut Cx<'_>) -> Result<(), Failure> {
             to: To::Receiver { length: LENGTH },
             frames: FRAMES,
             gap_micros: 0,
+            rate: Rate::Ofdm6M,
         })?;
         let windowed = cx.device(RECEIVER)?.call(
             Window {
