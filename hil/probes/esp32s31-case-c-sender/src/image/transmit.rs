@@ -66,7 +66,7 @@ const fn transfer(length: usize) -> usize {
 
 /// The legacy program of one frame: the backend's direct-MPDU profile
 /// (`LegacyTxConfig::management`) at `rate`, answered by an ACK.
-fn parameters(length: usize, rate: Rate, power: u8, timeout: u16) -> MacLegacyTxParameters {
+fn parameters(length: usize, air: Air, timeout: u16) -> MacLegacyTxParameters {
     MacLegacyTxParameters {
         control: MacTxControlFrame {
             protection: MacTxProtection::None,
@@ -74,10 +74,10 @@ fn parameters(length: usize, rate: Rate, power: u8, timeout: u16) -> MacLegacyTx
             power_primary: 0,
             power_alternate: 0,
         },
-        rate: legacy(rate),
+        rate: legacy(air.rate),
         // The PSDU: the MPDU and the FCS the hardware appends.
         signal: (length + 4) as u16,
-        data_power: power,
+        data_power: air.power,
         timeout,
         scheduler_priority: 1,
         packet_priority: 1,
@@ -88,6 +88,13 @@ fn parameters(length: usize, rate: Rate, power: u8, timeout: u16) -> MacLegacyTx
         response: MacLegacyTxResponse::Ack,
         hardware_key_selector: 0,
     }
+}
+
+/// A frame's air: its rate and the data power code at it.
+#[derive(Clone, Copy)]
+pub(super) struct Air {
+    pub(super) rate: Rate,
+    pub(super) power: u8,
 }
 
 /// The MAC's rate of the service's rate.
@@ -113,8 +120,16 @@ pub(super) struct Frames {
 }
 
 impl Frames {
+    /// A frame's air at `rate`, with the data power code at it.
+    pub(super) const fn air(&self, rate: Rate) -> Air {
+        Air {
+            rate,
+            power: self.power(rate),
+        }
+    }
+
     /// The data power code at `rate`.
-    pub(super) const fn power(&self, rate: Rate) -> u8 {
+    const fn power(&self, rate: Rate) -> u8 {
         let [p6, p9, p12, p18, p24, p36, p48, p54] = self.powers;
         match rate {
             Rate::Ofdm6M => p6,
@@ -164,11 +179,10 @@ pub(super) fn start(
     descriptor: &mut Descriptor,
     lease: Lease,
     length: usize,
-    rate: Rate,
-    power: u8,
+    air: Air,
     timeout: u16,
 ) -> Result<(), Failure> {
-    start_keyed(access, descriptor, lease, length, rate, power, timeout, 0)
+    start_keyed(access, descriptor, lease, length, air, timeout, 0)
 }
 
 /// [`start`] under hardware key `key`: the MAC seals the frame with that
@@ -178,8 +192,7 @@ pub(super) fn start_keyed(
     descriptor: &mut Descriptor,
     lease: Lease,
     length: usize,
-    rate: Rate,
-    power: u8,
+    air: Air,
     timeout: u16,
     key: u8,
 ) -> Result<(), Failure> {
@@ -199,7 +212,7 @@ pub(super) fn start_keyed(
     .map_err(|_| (tx_phase::START, 3))?;
     free.reserve(frame).map_err(|_| (tx_phase::START, 3))?;
     let publication = descriptor.publication().map_err(|_| (tx_phase::START, 4))?;
-    let mut parameters = parameters(length, rate, power, timeout);
+    let mut parameters = parameters(length, air, timeout);
     parameters.hardware_key_selector = key;
     let program = MacLegacyTxProgram::new(&publication, parameters).ok_or((tx_phase::START, 5))?;
     let mut hal = access.wifi_mac_hal();
@@ -272,9 +285,17 @@ pub(super) struct Addresses {
     pub(super) bssid: [u8; 6],
 }
 
-/// One non-QoS Data frame of `length` octets (without its FCS) with
-/// `addresses` and the sender's frame number `sequence`, awaited: its
-/// completion's status.
+/// One non-QoS Data frame: its addresses, its `length` octets (without its
+/// FCS), the sender's frame number `sequence` and its rate.
+#[derive(Clone, Copy)]
+pub(super) struct Data {
+    pub(super) addresses: Addresses,
+    pub(super) length: usize,
+    pub(super) sequence: u16,
+    pub(super) rate: Rate,
+}
+
+/// The frame `data` sent, awaited: its completion's status.
 ///
 /// IEEE 802.11-2020 9.3.2.1: Frame Control (type Data, subtype Data),
 /// Duration, the three addresses, Sequence Control, then the body.
@@ -282,12 +303,15 @@ pub(super) async fn single(
     frames: &Frames,
     ordinary: &mut Descriptor,
     access: &mut RadioAccess,
-    addresses: Addresses,
-    length: usize,
-    sequence: u16,
-    rate: Rate,
+    data: Data,
     timer: &impl Timer,
 ) -> Result<Ended, Failure> {
+    let Data {
+        addresses,
+        length,
+        sequence,
+        ..
+    } = data;
     let mut header = [0_u8; 24];
     header[0] = 0x08;
     // Sequence Control (9.2.4.4): the sender's frame number, fragment 0.
@@ -311,8 +335,7 @@ pub(super) async fn single(
         ordinary,
         lease,
         length,
-        rate,
-        frames.power(rate),
+        frames.air(data.rate),
         TIMEOUT,
     )?;
     await_completion(access, ordinary, timer).await
@@ -421,8 +444,7 @@ pub(super) async fn probe_request(
         ordinary,
         lease,
         length,
-        Rate::Ofdm6M,
-        frames.power(Rate::Ofdm6M),
+        frames.air(Rate::Ofdm6M),
         TIMEOUT,
     )?;
     await_completion(access, ordinary, timer).await

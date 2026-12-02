@@ -9502,8 +9502,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
         "clippy::large_enum_variant",
-        3,
-        "the hand-over's outcome is one answer by value or the hand-over's two cycle marks; its place is sized for the answer / a state is a sum: the parts at rest lie in the worker's frame either way / a message: the level's task builds its answer once and hands it over",
+        2,
+        "the hand-over's outcome is one answer by value or the hand-over's two cycle marks; its place is sized for the answer / a state is a sum: the parts at rest lie in the worker's frame either way",
     ),
     (
         "hil/probes/esp32s31-rx-ring/src/image.rs",
@@ -9580,7 +9580,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "hil/services/radio-pair/src/lib.rs",
         "clippy::large_enum_variant",
-        4,
+        5,
         "a message: the image builds its answer once and publishes it",
     ),
     (

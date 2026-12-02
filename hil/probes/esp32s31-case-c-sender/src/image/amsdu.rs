@@ -86,8 +86,7 @@ async fn rounds(
                 ordinary,
                 lease,
                 length,
-                service::Rate::Ofdm6M,
-                frames.power(service::Rate::Ofdm6M),
+                frames.air(service::Rate::Ofdm6M),
                 TIMEOUT,
             )
             .map_err(&stop)?;

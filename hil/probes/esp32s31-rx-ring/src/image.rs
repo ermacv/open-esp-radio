@@ -1066,10 +1066,6 @@ static WRITER: static_cell::ConstStaticCell<oer_hil_agent::Writer> =
 /// What the radio level's task gives for a command: one variant an
 /// endpoint's answer, a refusal included. Its copy into the hand-over's
 /// place and out of it is a payload's copy.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a message: the level's task builds its answer once and hands it over"
-)]
 pub(crate) enum Answer {
     SnapshotPage(service::SnapshotPage),
     BroughtUp(service::BroughtUp),
