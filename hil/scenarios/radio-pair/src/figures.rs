@@ -111,6 +111,14 @@ fn acknowledged(frames: &Bursted) -> Result<u16, Failure> {
     }
 }
 
+/// The frames of the burst the sender ended, acknowledged or not.
+fn ended(frames: &Bursted) -> Result<u16, Failure> {
+    match frames {
+        Bursted::Sent { ended, .. } => Ok(*ended),
+        other => Err(Failure::Fail(format!("sender: burst: {other:?}"))),
+    }
+}
+
 /// The verdict on the frames given: every frame the sender saw acknowledged
 /// given once, each at 54 Mb/s, as singles, with no anomaly.
 fn given(counts: &service::Counts, acknowledged: u16) -> Vec<String> {
@@ -195,9 +203,14 @@ pub(crate) fn top_rate_figures(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// The control: the receiver's stall of [`STALL_MS`] under the same load.
-/// The spares withheld, the ring fills: `buffer_full` rises above 0, the
-/// keeper's walk stops for want of a spare (`no_spare` above 0), and every
-/// frame the sender saw acknowledged is still given.
+/// The spares withheld, the ring fills: the MAC refuses addressed frames
+/// on its tail and counts them in `last_unmatched_error`, which rises above
+/// 0; some of the sender's frames go unacknowledged; the keeper's walk
+/// stops for want of a spare (`no_spare` above 0); and every frame the
+/// sender saw acknowledged is still given. `buffer_full` does not count
+/// those refusals (`HW_RX_STALL_UNDER_LOAD_EXIT_20261119`), so it is kept
+/// beside them and decides nothing. The rise is not compared with the
+/// unacknowledged frames: the same record gives the two apart.
 pub(crate) fn top_rate_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let station = fresh_receiver(cx, sender)?;
@@ -220,6 +233,11 @@ pub(crate) fn top_rate_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let keeper = stopped(cx)?;
     let acknowledged = acknowledged(&frames)?;
     let full = after.0.buffer_full.wrapping_sub(before.0.buffer_full);
+    let unmatched = after
+        .0
+        .last_unmatched_error
+        .wrapping_sub(before.0.last_unmatched_error);
+    let unacknowledged = ended(&frames)?.saturating_sub(acknowledged);
     let mut both = second;
     both.patterns = first.patterns.saturating_add(second.patterns);
     both.chains = first.chains.saturating_add(second.chains);
@@ -230,12 +248,7 @@ pub(crate) fn top_rate_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
         other: first.rates.other.saturating_add(second.rates.other),
     };
     let mut failed = given(&both, acknowledged);
-    if full == 0 {
-        failed.push("buffer_full did not rise under the stall".to_owned());
-    }
-    if keeper.no_spare == 0 {
-        failed.push("no service stopped for want of a spare".to_owned());
-    }
+    failed.extend(stalled(unmatched, unacknowledged, keeper.no_spare));
     keep(
         cx,
         RECEIVER,
@@ -249,6 +262,8 @@ pub(crate) fn top_rate_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
             "mac_before": before,
             "mac_after": after,
             "buffer_full": full,
+            "last_unmatched_error": unmatched,
+            "unacknowledged": unacknowledged,
             "keeper": keeper,
             "failed": failed,
         }),
@@ -258,6 +273,23 @@ pub(crate) fn top_rate_stalled(cx: &mut Cx<'_>) -> Result<(), Failure> {
     } else {
         Err(Failure::Fail(failed.join("; ")))
     }
+}
+
+/// The stall's own verdict: the MAC refused frames on the full ring's tail
+/// (`unmatched`, the rise of `last_unmatched_error`), some of the sender's
+/// went unacknowledged, and a service stopped for want of a spare.
+fn stalled(unmatched: u16, unacknowledged: u16, no_spare: u32) -> Vec<String> {
+    let mut failed = Vec::new();
+    if unmatched == 0 {
+        failed.push("last_unmatched_error did not rise under the stall".to_owned());
+    }
+    if unacknowledged == 0 {
+        failed.push("no frame of the sender's went unacknowledged under the stall".to_owned());
+    }
+    if no_spare == 0 {
+        failed.push("no service stopped for want of a spare".to_owned());
+    }
+    failed
 }
 
 /// The receiver's counters now, and the descriptors its ring holds done:
@@ -464,5 +496,22 @@ pub(crate) fn group_silence(cx: &mut Cx<'_>) -> Result<(), Failure> {
         Ok(())
     } else {
         Err(Failure::Fail(failed.join("; ")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stalled;
+
+    #[test]
+    fn the_stall_passes_on_refusals_unacknowledged_frames_and_a_spare_wanted() {
+        // Session 1's first run: 452 refusals, 452 unacknowledged, 127
+        // services stopped; the rise need not equal the unacknowledged.
+        assert!(stalled(452, 452, 127).is_empty());
+        assert!(stalled(400, 452, 1).is_empty());
+        assert_eq!(stalled(0, 452, 127).len(), 1, "no refusal counted");
+        assert_eq!(stalled(452, 0, 127).len(), 1, "every frame acknowledged");
+        assert_eq!(stalled(452, 452, 0).len(), 1, "no spare wanted");
+        assert_eq!(stalled(0, 0, 0).len(), 3);
     }
 }
