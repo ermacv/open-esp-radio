@@ -11,6 +11,9 @@ use oer_portable_mmio::{
 
 use oer_portable_mmio::journal::Read;
 
+extern crate alloc;
+use alloc::vec::Vec;
+
 use super::{
     AgcRegisters, BasebandRegisters, ClockRegisters, FrequencyRegisters, PhyPlacement,
     RadioPhyParts, RadioPhyRegisters, RadioPlacement,
@@ -396,7 +399,7 @@ pub struct PbusTableEntry {
     /// The last data word written since the command before it.
     pub data: Option<u32>,
     /// The group boundaries written since the command before it.
-    pub boundaries: std::vec::Vec<GroupBoundaryWrite>,
+    pub boundaries: Vec<GroupBoundaryWrite>,
 }
 
 /// A write of a group-boundary word: the pair (first entry, last entry)
@@ -410,7 +413,7 @@ pub struct GroupBoundaryWrite {
 
 impl PbusTableEntry {
     /// The entries the run of `accesses` published, in their order.
-    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> std::vec::Vec<Self> {
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
         use oer_portable_mmio::journal::Direction;
         use pac::fe::{data_0, group_boundary as boundary, memory_command as command};
         let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
@@ -419,8 +422,8 @@ impl PbusTableEntry {
             let [low, ..] = field(value, mask).to_le_bytes();
             low
         };
-        let mut entries = std::vec::Vec::new();
-        let (mut data, mut boundaries, mut read) = (None, std::vec::Vec::new(), None);
+        let mut entries = Vec::new();
+        let (mut data, mut boundaries, mut read) = (None, Vec::new(), None);
         for access in accesses.iter().filter(|access| access.block == "fe") {
             match access.direction {
                 Direction::Read => read = Some(*access),
@@ -467,7 +470,7 @@ impl PbusTableEntry {
 /// The accesses of `accesses` to the group-boundary words, in their order.
 pub fn group_boundary_accesses(
     accesses: &[oer_portable_mmio::journal::Access],
-) -> std::vec::Vec<oer_portable_mmio::journal::Access> {
+) -> Vec<oer_portable_mmio::journal::Access> {
     accesses
         .iter()
         .filter(|access| access.block == "fe" && is_group_boundary(access.offset))
