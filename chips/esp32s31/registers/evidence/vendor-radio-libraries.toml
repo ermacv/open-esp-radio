@@ -501,6 +501,10 @@ id = "BLOB_LIBRFTEST_SET_DUMP_MODE"
 description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o set_dump_mode(mode), size 0x2a. It clears bits 22:19 of 0x201008cc, then replaces bits 2:0 of 0x201070b8 with one for mode zero and zero otherwise, in two fresh-read RMWs."
 
 [[sources]]
+id = "BLOB_LIBRFTEST_ADCTRIG_TCM_DATA_DUMP_CTRL"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a (and the same accesses at the same offsets in ESP-IDF v6.1's esp-phy-lib 5695f4f38108658bc4a33e4712c1ebcb34911434, sha256 67157424e468cc1ee62a42f479941c1d41198f617eb68c85c7d3d5e9ead8781b); complete mac_common.o adctrig stores the whole word 0xff000000 to 0x20586114 (HP_SYSTEM HP_TCM_DATA_DUMP_CTRL) at +0x114, after the lane word 0x20109018 and before it clears bits 21:20 of 0x20109004, and stores zero to the same word at +0x2a0, after it clears bit 31 of 0x20109004. No other bit pattern is stored and the word is never read."
+
+[[sources]]
 id = "BLOB_LIBRFTEST_PRINT_DUMP_DATA"
 description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o print_dump_data, size 0x114, reads 160 dump words from 0x2f060000 and interprets bits 9:0 and 19:10 of each as signed ten-bit components whose squares it sums; complete wifi.o sampledeal, size 0x12, performs the same ten-bit sign extension."
 

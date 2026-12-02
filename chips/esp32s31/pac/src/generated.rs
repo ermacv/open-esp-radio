@@ -85409,7 +85409,7 @@ pub mod hp_system {
         pub struct R(pub(super) u32);
 
         impl R {
-            /// hp tcm_data dump switch
+            /// hp tcm_data dump switch. Complete adctrig stores 0xff000000 before a capture and zero after it, and never reads the word. ESP-SDR stores 0xff000000 to hand the upper 128 KiB group of the internal SRAM (0x2f060000) to the capture, 0x00ff0000 for the lower one (0x2f040000) and zero after a capture, and 0xfe000000 in a probe that releases one bit; it claims the bits hand over whole 128 KiB groups and that one bit's words are interleaved, not a contiguous window. What each bit hands over, the bits outside 31:16, and whether the CPU may touch a group while its bits are set are not established.
             #[inline]
             pub const fn hp_tcm_data_dump_en(self) -> u32 {
                 self.0
@@ -85420,7 +85420,7 @@ pub mod hp_system {
         pub struct W(pub(super) u32);
 
         impl W {
-            /// hp tcm_data dump switch
+            /// hp tcm_data dump switch. Complete adctrig stores 0xff000000 before a capture and zero after it, and never reads the word. ESP-SDR stores 0xff000000 to hand the upper 128 KiB group of the internal SRAM (0x2f060000) to the capture, 0x00ff0000 for the lower one (0x2f040000) and zero after a capture, and 0xfe000000 in a probe that releases one bit; it claims the bits hand over whole 128 KiB groups and that one bit's words are interleaved, not a contiguous window. What each bit hands over, the bits outside 31:16, and whether the CPU may touch a group while its bits are set are not established.
             #[inline]
             pub const fn hp_tcm_data_dump_en(&self) -> u32 {
                 self.0
@@ -131106,13 +131106,14 @@ pub mod lp_system_reg {
 ///
 /// The modem data-dump block at DR_REG_MODEM_DATADUMP_BASE. Known only from vendor binaries.
 /// Words 0x4-0x18: Receive sample-dump words programmed by complete librftest adctrig and set_dump_mode. Dumped words are read back from 0x2f060000 as signed ten-bit components in bits 9:0 and 19:10 (complete print_dump_data and sampledeal); that aperture is not radio MMIO.
+/// ESP-SDR's S31 burst firmware programs the same words and clears bit 31 of word 0xc; it places a capture in one of the two 128 KiB groups of the internal SRAM at 0x2f040000 and 0x2f060000, which HP_SYSTEM.HP_TCM_DATA_DUMP_CTRL hands to the writer (the chip facts' [memory] notes).
 pub mod modem_datadump {
     /// The `DUMP_CONTROL` register.
     ///
-    /// Sample-dump length, start and completion word. Complete adctrig programs LENGTH, clears bits 17 and 21:20, sets ENABLE, pulses TRIGGER for selector zero, polls DONE with a bounded wait and finally clears ENABLE.
+    /// Sample-dump length, start and completion word. Complete adctrig programs LENGTH, clears bits 17 and 21:20, sets ENABLE, pulses TRIGGER for selector zero, polls DONE with a bounded wait and finally clears ENABLE. ESP-SDR reads the word once, keeps bits 30:22 as read in every later store, stores LENGTH with bit 17 set, first with DONE set and then clear, sets ENABLE, pulses TRIGGER and clears ENABLE at the end.
     pub mod control {
         /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0x803fffff;
+        pub const FIELDS: u32 = 0xffffffff;
         /// The register's width in bits.
         pub const WIDTH: u32 = 32;
 
@@ -131154,6 +131155,20 @@ pub mod modem_datadump {
         /// Positioned bits of `BITS_20_21_OPAQUE`.
         pub const BITS_20_21_OPAQUE_MASK: u32 = 0x300000;
 
+        /// Width of `BITS_22_25_OPAQUE` in bits.
+        pub const BITS_22_25_OPAQUE_WIDTH: u32 = 4;
+        /// Greatest unsigned image of `BITS_22_25_OPAQUE`.
+        pub const BITS_22_25_OPAQUE_MAX: u32 = 0xf;
+        /// Positioned bits of `BITS_22_25_OPAQUE`.
+        pub const BITS_22_25_OPAQUE_MASK: u32 = 0x3c00000;
+
+        /// Width of `BITS_26_30_OPAQUE` in bits.
+        pub const BITS_26_30_OPAQUE_WIDTH: u32 = 5;
+        /// Greatest unsigned image of `BITS_26_30_OPAQUE`.
+        pub const BITS_26_30_OPAQUE_MAX: u32 = 0x1f;
+        /// Positioned bits of `BITS_26_30_OPAQUE`.
+        pub const BITS_26_30_OPAQUE_MASK: u32 = 0x7c000000;
+
         /// Width of `ENABLE` in bits.
         pub const ENABLE_WIDTH: u32 = 1;
         /// Greatest unsigned image of `ENABLE`.
@@ -131166,19 +131181,19 @@ pub mod modem_datadump {
         pub struct R(pub(super) u32);
 
         impl R {
-            /// Number of dump words: complete adctrig writes its first argument plus one.
+            /// Number of dump words: complete adctrig writes its first argument plus one. ESP-SDR writes 26624 for a snapshot and 16384 for its continuous ring, whose position wraps at that count.
             #[inline]
             pub const fn length(self) -> crate::Bits<17> {
                 crate::Bits::cut(self.0)
             }
 
-            /// Cleared by complete adctrig after LENGTH is written.
+            /// Cleared by complete adctrig after LENGTH is written. ESP-SDR sets it in every store and claims it selects the writer's continuous aperture mode; cleared, the vendor's finite test mode writes at TCM offset zero (ESP-SDR's claim).
             #[inline]
             pub const fn bit_17_opaque(self) -> bool {
                 (self.0 & 0x00020000) != 0
             }
 
-            /// Dump completion: complete adctrig polls this bit after starting the dump and stops waiting once it is set or its 1,000,000-count bound of WIFI_MAC_LOCAL_TIME.COUNTER elapses.
+            /// Dump completion: complete adctrig polls this bit after starting the dump and stops waiting once it is set or its 1,000,000-count bound of WIFI_MAC_LOCAL_TIME.COUNTER elapses. ESP-SDR writes it one and then zero before setting ENABLE and never reads it; what that write does is not established.
             #[inline]
             pub const fn done(self) -> bool {
                 (self.0 & 0x00040000) != 0
@@ -131190,13 +131205,25 @@ pub mod modem_datadump {
                 (self.0 & 0x00080000) != 0
             }
 
-            /// Cleared by complete adctrig before the dump starts.
+            /// Cleared by complete adctrig before the dump starts; ESP-SDR stores zero there in every store of the word.
             #[inline]
             pub const fn bits_20_21_opaque(self) -> crate::Bits<2> {
                 crate::Bits::cut(self.0 >> 20)
             }
 
-            /// Dump enable: complete adctrig sets this bit before starting the dump and clears it after the completion wait.
+            /// ESP-SDR reads the word once and keeps these bits as read in every later store; it observed them set (the word 0x03c00000) and claims that clearing them stalls the writer, even with every dump clock enabled. The vendor's adctrig carries them unchanged. The meaning and the reset value are not established.
+            #[inline]
+            pub const fn bits_22_25_opaque(self) -> crate::Bits<4> {
+                crate::Bits::cut(self.0 >> 22)
+            }
+
+            /// ESP-SDR keeps these bits as read together with 25:22, as implementation-specific reset fields; it observed them clear. The vendor's adctrig carries them unchanged. The meaning and the reset value are not established.
+            #[inline]
+            pub const fn bits_26_30_opaque(self) -> crate::Bits<5> {
+                crate::Bits::cut(self.0 >> 26)
+            }
+
+            /// Dump enable: complete adctrig sets this bit before starting the dump and clears it after the completion wait; ESP-SDR does the same around its capture.
             #[inline]
             pub const fn enable(self) -> bool {
                 (self.0 & 0x80000000) != 0
@@ -131207,19 +131234,19 @@ pub mod modem_datadump {
         pub struct W(pub(super) u32);
 
         impl W {
-            /// Number of dump words: complete adctrig writes its first argument plus one.
+            /// Number of dump words: complete adctrig writes its first argument plus one. ESP-SDR writes 26624 for a snapshot and 16384 for its continuous ring, whose position wraps at that count.
             #[inline]
             pub const fn length(&self) -> crate::Bits<17> {
                 crate::Bits::cut(self.0)
             }
 
-            /// Cleared by complete adctrig after LENGTH is written.
+            /// Cleared by complete adctrig after LENGTH is written. ESP-SDR sets it in every store and claims it selects the writer's continuous aperture mode; cleared, the vendor's finite test mode writes at TCM offset zero (ESP-SDR's claim).
             #[inline]
             pub const fn bit_17_opaque(&self) -> bool {
                 (self.0 & 0x00020000) != 0
             }
 
-            /// Dump completion: complete adctrig polls this bit after starting the dump and stops waiting once it is set or its 1,000,000-count bound of WIFI_MAC_LOCAL_TIME.COUNTER elapses.
+            /// Dump completion: complete adctrig polls this bit after starting the dump and stops waiting once it is set or its 1,000,000-count bound of WIFI_MAC_LOCAL_TIME.COUNTER elapses. ESP-SDR writes it one and then zero before setting ENABLE and never reads it; what that write does is not established.
             #[inline]
             pub const fn done(&self) -> bool {
                 (self.0 & 0x00040000) != 0
@@ -131231,13 +131258,25 @@ pub mod modem_datadump {
                 (self.0 & 0x00080000) != 0
             }
 
-            /// Cleared by complete adctrig before the dump starts.
+            /// Cleared by complete adctrig before the dump starts; ESP-SDR stores zero there in every store of the word.
             #[inline]
             pub const fn bits_20_21_opaque(&self) -> crate::Bits<2> {
                 crate::Bits::cut(self.0 >> 20)
             }
 
-            /// Dump enable: complete adctrig sets this bit before starting the dump and clears it after the completion wait.
+            /// ESP-SDR reads the word once and keeps these bits as read in every later store; it observed them set (the word 0x03c00000) and claims that clearing them stalls the writer, even with every dump clock enabled. The vendor's adctrig carries them unchanged. The meaning and the reset value are not established.
+            #[inline]
+            pub const fn bits_22_25_opaque(&self) -> crate::Bits<4> {
+                crate::Bits::cut(self.0 >> 22)
+            }
+
+            /// ESP-SDR keeps these bits as read together with 25:22, as implementation-specific reset fields; it observed them clear. The vendor's adctrig carries them unchanged. The meaning and the reset value are not established.
+            #[inline]
+            pub const fn bits_26_30_opaque(&self) -> crate::Bits<5> {
+                crate::Bits::cut(self.0 >> 26)
+            }
+
+            /// Dump enable: complete adctrig sets this bit before starting the dump and clears it after the completion wait; ESP-SDR does the same around its capture.
             #[inline]
             pub const fn enable(&self) -> bool {
                 (self.0 & 0x80000000) != 0
@@ -131278,6 +131317,20 @@ pub mod modem_datadump {
                 self
             }
 
+            /// Set `BITS_22_25_OPAQUE`.
+            #[inline]
+            pub fn set_bits_22_25_opaque(&mut self, value: crate::Bits<4>) -> &mut Self {
+                self.0 = (self.0 & 0xfc3fffff) | (value.get() << 22);
+                self
+            }
+
+            /// Set `BITS_26_30_OPAQUE`.
+            #[inline]
+            pub fn set_bits_26_30_opaque(&mut self, value: crate::Bits<5>) -> &mut Self {
+                self.0 = (self.0 & 0x83ffffff) | (value.get() << 26);
+                self
+            }
+
             /// Set `ENABLE`.
             #[inline]
             pub fn set_enable(&mut self, value: bool) -> &mut Self {
@@ -131289,7 +131342,7 @@ pub mod modem_datadump {
 
     /// The `DUMP_CONFIG` register.
     ///
-    /// Sample-dump source and rate word. Complete adctrig replaces bits 24:21 at entry, replaces SOURCE_SELECT on one selector path and reads the whole word after the completion wait.
+    /// Sample-dump source and rate word. Complete adctrig replaces bits 24:21 at entry, replaces SOURCE_SELECT on one selector path and reads the whole word after the completion wait. ESP-SDR replaces bits 24:17 (its divider in 24:21, source 3 in 20:17) and polls bits 16:0 during a capture.
     pub mod config {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xffffffff;
@@ -131299,12 +131352,12 @@ pub mod modem_datadump {
         /// The register's byte offset in its block.
         pub const OFFSET: usize = 0x8;
 
-        /// Width of `BITS_0_15_OPAQUE` in bits.
-        pub const BITS_0_15_OPAQUE_WIDTH: u32 = 16;
-        /// Greatest unsigned image of `BITS_0_15_OPAQUE`.
-        pub const BITS_0_15_OPAQUE_MAX: u32 = 0xffff;
-        /// Positioned bits of `BITS_0_15_OPAQUE`.
-        pub const BITS_0_15_OPAQUE_MASK: u32 = 0xffff;
+        /// Width of `BITS_0_16_OPAQUE` in bits.
+        pub const BITS_0_16_OPAQUE_WIDTH: u32 = 17;
+        /// Greatest unsigned image of `BITS_0_16_OPAQUE`.
+        pub const BITS_0_16_OPAQUE_MAX: u32 = 0x1ffff;
+        /// Positioned bits of `BITS_0_16_OPAQUE`.
+        pub const BITS_0_16_OPAQUE_MASK: u32 = 0x1ffff;
 
         /// Width of `SOURCE_SELECT` in bits.
         pub const SOURCE_SELECT_WIDTH: u32 = 4;
@@ -131320,13 +131373,6 @@ pub mod modem_datadump {
         /// Positioned bits of `BITS_21_24_OPAQUE`.
         pub const BITS_21_24_OPAQUE_MASK: u32 = 0x1e00000;
 
-        /// Width of `BIT_16_OPAQUE` in bits.
-        pub const BIT_16_OPAQUE_WIDTH: u32 = 1;
-        /// Greatest unsigned image of `BIT_16_OPAQUE`.
-        pub const BIT_16_OPAQUE_MAX: u32 = 0x1;
-        /// Positioned bits of `BIT_16_OPAQUE`.
-        pub const BIT_16_OPAQUE_MASK: u32 = 0x10000;
-
         /// Width of `BITS_25_31_OPAQUE` in bits.
         pub const BITS_25_31_OPAQUE_WIDTH: u32 = 7;
         /// Greatest unsigned image of `BITS_25_31_OPAQUE`.
@@ -131339,28 +131385,22 @@ pub mod modem_datadump {
         pub struct R(pub(super) u32);
 
         impl R {
-            /// Read by complete adctrig after the completion wait; it prints the low sixteen bits.
+            /// Read: complete adctrig reads the word after the completion wait and prints its low sixteen bits; ESP-SDR polls all seventeen during a capture as the writer's position (bits 13:0 in its 16384-word ring, 15:0 in a probe that counts the position's wraps), a meaning only ESP-SDR gives. Whether only the hardware writes these bits is not shown: both sources carry them in their read-modify-writes of bits 24:17.
             #[inline]
-            pub const fn bits_0_15_opaque(self) -> u16 {
-                (self.0 & 0xffff) as u16
+            pub const fn bits_0_16_opaque(self) -> crate::Bits<17> {
+                crate::Bits::cut(self.0)
             }
 
-            /// Dump source: one selector path of complete adctrig replaces these bits with its selector argument.
+            /// Dump source: one selector path of complete adctrig replaces these bits with its selector argument; ESP-SDR writes 3. The codes' meanings are not established.
             #[inline]
             pub const fn source_select(self) -> crate::Bits<4> {
                 crate::Bits::cut(self.0 >> 17)
             }
 
-            /// Complete adctrig writes half its fourth argument, or zero when that argument is below two.
+            /// Complete adctrig writes half its fourth argument, or zero when that argument is below two. ESP-SDR writes 0, 1, 3, 5, 7 or 9 and calls the value its rate divider, a meaning only ESP-SDR gives.
             #[inline]
             pub const fn bits_21_24_opaque(self) -> crate::Bits<4> {
                 crate::Bits::cut(self.0 >> 21)
-            }
-
-            /// Observed source use; the individual hardware meaning is unknown.
-            #[inline]
-            pub const fn bit_16_opaque(self) -> bool {
-                (self.0 & 0x00010000) != 0
             }
 
             /// Observed source use; the individual hardware meaning is unknown.
@@ -131369,73 +131409,53 @@ pub mod modem_datadump {
                 crate::Bits::cut(self.0 >> 25)
             }
         }
+    }
+
+    /// The `WORD_000C_OPAQUE` register.
+    ///
+    /// ESP-SDR names this word after the MAC and clears its bit 31 by a read-modify-write while it sets the capture up; no vendor library touches it. Its other bits carry no use and are not fields.
+    pub mod word_000c_opaque {
+        /// The bits of the register's declared fields.
+        pub const FIELDS: u32 = 0x80000000;
+        /// The register's width in bits.
+        pub const WIDTH: u32 = 32;
+
+        /// The register's byte offset in its block.
+        pub const OFFSET: usize = 0xc;
+
+        /// Width of `BIT_31_OPAQUE` in bits.
+        pub const BIT_31_OPAQUE_WIDTH: u32 = 1;
+        /// Greatest unsigned image of `BIT_31_OPAQUE`.
+        pub const BIT_31_OPAQUE_MAX: u32 = 0x1;
+        /// Positioned bits of `BIT_31_OPAQUE`.
+        pub const BIT_31_OPAQUE_MASK: u32 = 0x80000000;
+
+        /// One observation of the register.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct R(pub(super) u32);
+
+        impl R {
+            /// Cleared by ESP-SDR before the capture's clocks are enabled; it is never set or read.
+            #[inline]
+            pub const fn bit_31_opaque(self) -> bool {
+                (self.0 & 0x80000000) != 0
+            }
+        }
 
         /// The register's value while it is changed.
         pub struct W(pub(super) u32);
 
         impl W {
-            /// Read by complete adctrig after the completion wait; it prints the low sixteen bits.
+            /// Cleared by ESP-SDR before the capture's clocks are enabled; it is never set or read.
             #[inline]
-            pub const fn bits_0_15_opaque(&self) -> u16 {
-                (self.0 & 0xffff) as u16
+            pub const fn bit_31_opaque(&self) -> bool {
+                (self.0 & 0x80000000) != 0
             }
 
-            /// Dump source: one selector path of complete adctrig replaces these bits with its selector argument.
+            /// Set `BIT_31_OPAQUE`.
             #[inline]
-            pub const fn source_select(&self) -> crate::Bits<4> {
-                crate::Bits::cut(self.0 >> 17)
-            }
-
-            /// Complete adctrig writes half its fourth argument, or zero when that argument is below two.
-            #[inline]
-            pub const fn bits_21_24_opaque(&self) -> crate::Bits<4> {
-                crate::Bits::cut(self.0 >> 21)
-            }
-
-            /// Observed source use; the individual hardware meaning is unknown.
-            #[inline]
-            pub const fn bit_16_opaque(&self) -> bool {
-                (self.0 & 0x00010000) != 0
-            }
-
-            /// Observed source use; the individual hardware meaning is unknown.
-            #[inline]
-            pub const fn bits_25_31_opaque(&self) -> crate::Bits<7> {
-                crate::Bits::cut(self.0 >> 25)
-            }
-
-            /// Set `BITS_0_15_OPAQUE`.
-            #[inline]
-            pub fn set_bits_0_15_opaque(&mut self, value: u16) -> &mut Self {
-                self.0 = (self.0 & 0xffff0000) | u32::from(value);
-                self
-            }
-
-            /// Set `SOURCE_SELECT`.
-            #[inline]
-            pub fn set_source_select(&mut self, value: crate::Bits<4>) -> &mut Self {
-                self.0 = (self.0 & 0xffe1ffff) | (value.get() << 17);
-                self
-            }
-
-            /// Set `BITS_21_24_OPAQUE`.
-            #[inline]
-            pub fn set_bits_21_24_opaque(&mut self, value: crate::Bits<4>) -> &mut Self {
-                self.0 = (self.0 & 0xfe1fffff) | (value.get() << 21);
-                self
-            }
-
-            /// Set `BIT_16_OPAQUE`.
-            #[inline]
-            pub fn set_bit_16_opaque(&mut self, value: bool) -> &mut Self {
-                self.0 = (self.0 & 0xfffeffff) | (u32::from(value) << 16);
-                self
-            }
-
-            /// Set `BITS_25_31_OPAQUE`.
-            #[inline]
-            pub fn set_bits_25_31_opaque(&mut self, value: crate::Bits<7>) -> &mut Self {
-                self.0 = (self.0 & 0x01ffffff) | (value.get() << 25);
+            pub fn set_bit_31_opaque(&mut self, value: bool) -> &mut Self {
+                self.0 = (self.0 & 0x7fffffff) | (u32::from(value) << 31);
                 self
             }
         }
@@ -131443,7 +131463,7 @@ pub mod modem_datadump {
 
     /// The `DUMP_LANE_SELECT` register.
     ///
-    /// Four six-bit dump lane selectors and an enable bit, programmed by complete adctrig: 24, 25, 26 and 27 by default, with other values for selector arguments 11 and 12.
+    /// Four six-bit dump lane selectors and an enable bit, programmed by complete adctrig: 24, 25, 26 and 27 by default, with other values for selector arguments 11 and 12. ESP-SDR writes 24, 25, 26 and 27 and sets bit 24. The selector codes' meanings are not established.
     pub mod lane_select {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0x01ffffff;
@@ -131517,7 +131537,7 @@ pub mod modem_datadump {
                 crate::Bits::cut(self.0 >> 18)
             }
 
-            /// Set by complete adctrig after the lane selectors.
+            /// Set by complete adctrig after the lane selectors; ESP-SDR sets it in the same store as its lanes. Its meaning is not established.
             #[inline]
             pub const fn bit_24_opaque(self) -> bool {
                 (self.0 & 0x01000000) != 0
@@ -131552,7 +131572,7 @@ pub mod modem_datadump {
                 crate::Bits::cut(self.0 >> 18)
             }
 
-            /// Set by complete adctrig after the lane selectors.
+            /// Set by complete adctrig after the lane selectors; ESP-SDR sets it in the same store as its lanes. Its meaning is not established.
             #[inline]
             pub const fn bit_24_opaque(&self) -> bool {
                 (self.0 & 0x01000000) != 0
@@ -131658,15 +131678,6 @@ pub mod modem_datadump {
         #[inline]
         pub fn read_config(&self) -> config::R {
             config::R(self.0.read::<0x8>())
-        }
-
-        /// Read `DUMP_CONFIG`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_config(&mut self, change: impl FnOnce(&mut config::W)) {
-            let mut value = config::W(self.0.read::<0x8>());
-            change(&mut value);
-            self.0.write::<0x8>(value.0);
         }
 
         /// Read `DUMP_LANE_SELECT`.
@@ -145642,7 +145653,7 @@ pub mod modem_syscon {
                 ((self.0 >> 13) & 0xff) as u8
             }
 
-            /// The `CLK_DATA_DUMP_MUX` field.
+            /// The data dump's mux clock: R/W, default one, its header description empty; ESP-IDF's modem_syscon_ll_enable_data_dump_mux_clock writes it. Complete adctrig stores all ones to the word and clears this bit on one selector path; ESP-SDR stores all ones and sets it again.
             #[inline]
             pub const fn clk_data_dump_mux(self) -> bool {
                 (self.0 & 0x00200000) != 0
@@ -145702,7 +145713,7 @@ pub mod modem_syscon {
                 super::dictionaries::ClockGate::from_field(self.0 >> 30)
             }
 
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// The data dump's clock: R/W, default zero, its header description empty; ESP-IDF's modem_syscon_ll_enable_data_dump_clock writes it. Complete adctrig sets it by storing all ones to the word; ESP-SDR stores all ones and sets it again.
             #[inline]
             pub const fn clk_data_dump_en(self) -> bool {
                 (self.0 & 0x80000000) != 0
@@ -145762,7 +145773,7 @@ pub mod modem_syscon {
                 ((self.0 >> 13) & 0xff) as u8
             }
 
-            /// The `CLK_DATA_DUMP_MUX` field.
+            /// The data dump's mux clock: R/W, default one, its header description empty; ESP-IDF's modem_syscon_ll_enable_data_dump_mux_clock writes it. Complete adctrig stores all ones to the word and clears this bit on one selector path; ESP-SDR stores all ones and sets it again.
             #[inline]
             pub const fn clk_data_dump_mux(&self) -> bool {
                 (self.0 & 0x00200000) != 0
@@ -145822,7 +145833,7 @@ pub mod modem_syscon {
                 super::dictionaries::ClockGate::from_field(self.0 >> 30)
             }
 
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// The data dump's clock: R/W, default zero, its header description empty; ESP-IDF's modem_syscon_ll_enable_data_dump_clock writes it. Complete adctrig sets it by storing all ones to the word; ESP-SDR stores all ones and sets it again.
             #[inline]
             pub const fn clk_data_dump_en(&self) -> bool {
                 (self.0 & 0x80000000) != 0
@@ -146172,7 +146183,7 @@ pub mod modem_syscon {
                 (self.0 & 0x40000000) != 0
             }
 
-            /// The `CLK_DATA_DUMP_FO` field.
+            /// Forces the data dump's clock on: R/W, default zero, its header description empty; ESP-IDF's modem_syscon_ll_enable_data_dump_force_clock sets it. ESP-SDR sets it while it sets the capture up; no vendor library writes it.
             #[inline]
             pub const fn clk_data_dump_fo(self) -> bool {
                 (self.0 & 0x80000000) != 0
@@ -146261,7 +146272,7 @@ pub mod modem_syscon {
                 (self.0 & 0x40000000) != 0
             }
 
-            /// The `CLK_DATA_DUMP_FO` field.
+            /// Forces the data dump's clock on: R/W, default zero, its header description empty; ESP-IDF's modem_syscon_ll_enable_data_dump_force_clock sets it. ESP-SDR sets it while it sets the capture up; no vendor library writes it.
             #[inline]
             pub const fn clk_data_dump_fo(&self) -> bool {
                 (self.0 & 0x80000000) != 0
@@ -146899,7 +146910,7 @@ pub mod modem_syscon {
                 super::super::dictionaries::Reset::from_field(self.0 >> 30)
             }
 
-            /// The `RST_DATA_DUMP` field.
+            /// The data dump's reset: R/W, default zero, its header description empty; ESP-IDF's modem_syscon_ll_reset_data_dump sets and then clears it. ESP-SDR does the same while it sets the capture up; no vendor library writes it.
             #[inline]
             pub const fn rst_data_dump(self) -> bool {
                 (self.0 & 0x80000000) != 0
@@ -147043,7 +147054,7 @@ pub mod modem_syscon {
                 super::super::dictionaries::Reset::from_field(self.0 >> 30)
             }
 
-            /// The `RST_DATA_DUMP` field.
+            /// The data dump's reset: R/W, default zero, its header description empty; ESP-IDF's modem_syscon_ll_reset_data_dump sets and then clears it. ESP-SDR does the same while it sets the capture up; no vendor library writes it.
             #[inline]
             pub const fn rst_data_dump(&self) -> bool {
                 (self.0 & 0x80000000) != 0
@@ -296062,7 +296073,7 @@ pub mod wifi_mac {
 
     /// The `WORD_0E3C_OPAQUE` register.
     ///
-    /// Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established.
+    /// Aligned 32-bit bus view explicitly addressed by the cited vendor source: case 7 of complete adctrig's selector sets bit 8 by one read-modify-write and then replaces bits 7:0 by another. No reset or hardware write effect is established.
     pub mod word_0e3c_opaque {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0x000001ff;
@@ -296072,22 +296083,35 @@ pub mod wifi_mac {
         /// The register's byte offset in its block.
         pub const OFFSET: usize = 0xe3c;
 
-        /// Width of `BITS_0_8_OPAQUE` in bits.
-        pub const BITS_0_8_OPAQUE_WIDTH: u32 = 9;
-        /// Greatest unsigned image of `BITS_0_8_OPAQUE`.
-        pub const BITS_0_8_OPAQUE_MAX: u32 = 0x1ff;
-        /// Positioned bits of `BITS_0_8_OPAQUE`.
-        pub const BITS_0_8_OPAQUE_MASK: u32 = 0x1ff;
+        /// Width of `BITS_0_7_OPAQUE` in bits.
+        pub const BITS_0_7_OPAQUE_WIDTH: u32 = 8;
+        /// Greatest unsigned image of `BITS_0_7_OPAQUE`.
+        pub const BITS_0_7_OPAQUE_MAX: u32 = 0xff;
+        /// Positioned bits of `BITS_0_7_OPAQUE`.
+        pub const BITS_0_7_OPAQUE_MASK: u32 = 0xff;
+
+        /// Width of `BIT_8_OPAQUE` in bits.
+        pub const BIT_8_OPAQUE_WIDTH: u32 = 1;
+        /// Greatest unsigned image of `BIT_8_OPAQUE`.
+        pub const BIT_8_OPAQUE_MAX: u32 = 0x1;
+        /// Positioned bits of `BIT_8_OPAQUE`.
+        pub const BIT_8_OPAQUE_MASK: u32 = 0x100;
 
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
 
         impl R {
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// Replaced by complete adctrig's selector case 7 with the low byte of its third argument, after bit 8 is set.
             #[inline]
-            pub const fn bits_0_8_opaque(self) -> crate::Bits<9> {
-                crate::Bits::cut(self.0)
+            pub const fn bits_0_7_opaque(self) -> u8 {
+                (self.0 & 0xff) as u8
+            }
+
+            /// Set by complete adctrig's selector case 7 before bits 7:0 are replaced.
+            #[inline]
+            pub const fn bit_8_opaque(self) -> bool {
+                (self.0 & 0x00000100) != 0
             }
         }
 
@@ -296095,16 +296119,29 @@ pub mod wifi_mac {
         pub struct W(pub(super) u32);
 
         impl W {
-            /// Observed source use; the individual hardware meaning is unknown.
+            /// Replaced by complete adctrig's selector case 7 with the low byte of its third argument, after bit 8 is set.
             #[inline]
-            pub const fn bits_0_8_opaque(&self) -> crate::Bits<9> {
-                crate::Bits::cut(self.0)
+            pub const fn bits_0_7_opaque(&self) -> u8 {
+                (self.0 & 0xff) as u8
             }
 
-            /// Set `BITS_0_8_OPAQUE`.
+            /// Set by complete adctrig's selector case 7 before bits 7:0 are replaced.
             #[inline]
-            pub fn set_bits_0_8_opaque(&mut self, value: crate::Bits<9>) -> &mut Self {
-                self.0 = (self.0 & 0xfffffe00) | value.get();
+            pub const fn bit_8_opaque(&self) -> bool {
+                (self.0 & 0x00000100) != 0
+            }
+
+            /// Set `BITS_0_7_OPAQUE`.
+            #[inline]
+            pub fn set_bits_0_7_opaque(&mut self, value: u8) -> &mut Self {
+                self.0 = (self.0 & 0xffffff00) | u32::from(value);
+                self
+            }
+
+            /// Set `BIT_8_OPAQUE`.
+            #[inline]
+            pub fn set_bit_8_opaque(&mut self, value: bool) -> &mut Self {
+                self.0 = (self.0 & 0xfffffeff) | (u32::from(value) << 8);
                 self
             }
         }

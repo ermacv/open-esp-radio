@@ -71,6 +71,29 @@ psram-origin = 0x50000000
 retained = { origin = 0x2e000000, length = 0x8000 }
 # The runtime's task stacks lie in PSRAM.
 task-stacks = "psram"
+# The receive sample capture (MODEM_DATADUMP) writes into the internal
+# SRAM; these are cited facts, and no layout, reservation or link symbol is
+# made from them.
+# - The vendor's adctrig stores 0xff000000 to
+#   HP_SYSTEM.HP_TCM_DATA_DUMP_CTRL before a capture and zero after it, and
+#   prints 0x2f060000 and 0x20000 after it.
+# - By ESP-SDR, the capture's memory is two 128 KiB groups,
+#   0x2f040000..0x2f060000 and 0x2f060000..0x2f080000, which that word hands
+#   to the capture: 0x00ff0000 the lower, 0xff000000 the upper, zero none.
+# - ESP-SDR keeps a capture at or below 0x2f07afb0, the bootloader's usable
+#   end below the ROM's reserve (`[boot-chain] second-stage-loader-start`'s
+#   source), and keeps its static sections below 0x2f040000. It claims the
+#   vendor's finite test mode writes at TCM offset zero, over the
+#   application.
+# - A captured word holds two signed ten-bit components in bits 9:0 and
+#   19:10 (the vendor's print_dump_data and sampledeal) and, by ESP-SDR, the
+#   receiver's gain index in bits 27:20.
+#
+# SOURCE: BLOB_LIBRFTEST_ADCTRIG, BLOB_LIBRFTEST_ADCTRIG_TCM_DATA_DUMP_CTRL
+# and BLOB_LIBRFTEST_PRINT_DUMP_DATA
+# (`registers/evidence/vendor-radio-libraries.toml`);
+# ESP_SDR_3AB3B65B_S31_BURST_RECEIVER and ESP_SDR_3AB3B65B_S31_BURST_SPECTRUM
+# (`registers/evidence/esp-sdr.toml`), facts only.
 
 # What each region is. The internal SRAM is instruction and data RAM at one
 # address and the radio's DMA window; LP RAM is executable and outside that

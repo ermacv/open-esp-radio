@@ -4,8 +4,8 @@ schema = 3
 
 [type]
 name = "MODEM_DATADUMP"
-description = "The modem data-dump block at DR_REG_MODEM_DATADUMP_BASE. Known only from vendor binaries.\n\nWords 0x4-0x18: Receive sample-dump words programmed by complete librftest adctrig and set_dump_mode. Dumped words are read back from 0x2f060000 as signed ten-bit components in bits 9:0 and 19:10 (complete print_dump_data and sampledeal); that aperture is not radio MMIO."
-sources = ["BLOB_LIBRFTEST_ADCTRIG", "BLOB_LIBRFTEST_SET_DUMP_MODE", "BLOB_LIBRFTEST_PRINT_DUMP_DATA"]
+description = "The modem data-dump block at DR_REG_MODEM_DATADUMP_BASE. Known only from vendor binaries.\n\nWords 0x4-0x18: Receive sample-dump words programmed by complete librftest adctrig and set_dump_mode. Dumped words are read back from 0x2f060000 as signed ten-bit components in bits 9:0 and 19:10 (complete print_dump_data and sampledeal); that aperture is not radio MMIO.\n\nESP-SDR's S31 burst firmware programs the same words and clears bit 31 of word 0xc; it places a capture in one of the two 128 KiB groups of the internal SRAM at 0x2f040000 and 0x2f060000, which HP_SYSTEM.HP_TCM_DATA_DUMP_CTRL hands to the writer (the chip facts' [memory] notes)."
+sources = ["BLOB_LIBRFTEST_ADCTRIG", "BLOB_LIBRFTEST_SET_DUMP_MODE", "BLOB_LIBRFTEST_PRINT_DUMP_DATA", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER", "ESP_SDR_3AB3B65B_S31_BURST_SPECTRUM"]
 
 [review]
 sources = ["BLOB_LIBRFTEST_ADCTRIG"]
@@ -21,21 +21,50 @@ accuracy = "unknown"
 completeness = "unknown"
 
 [review.entity."DUMP_CONTROL"]
+sources = ["BLOB_LIBRFTEST_ADCTRIG", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER", "ESP_SDR_3AB3B65B_S31_BURST_SPECTRUM"]
 completeness = "unknown"
 
-[review.entity."DUMP_CONFIG"]
-completeness = "unknown"
+[review.entity."DUMP_CONTROL.LENGTH"]
+sources = ["BLOB_LIBRFTEST_ADCTRIG", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER", "ESP_SDR_3AB3B65B_S31_BURST_SPECTRUM"]
 
-[review.entity."DUMP_CONFIG.BITS_0_15_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20109008"]
+[review.entity."DUMP_CONTROL.BIT_17_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20109004", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER", "ESP_SDR_3AB3B65B_S31_BURST_SPECTRUM"]
 
-[review.entity."DUMP_CONFIG.BITS_21_24_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20109008"]
+[review.entity."DUMP_CONTROL.DONE"]
+sources = ["BLOB_LIBRFTEST_ADCTRIG", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER", "ESP_SDR_3AB3B65B_S31_BURST_SPECTRUM"]
+completeness = "partial"
 
-[review.entity."DUMP_CONFIG.BIT_16_OPAQUE"]
-sources = ["S31_MMIO_USE_20109008", "S31_MMIO_DECLARED_20109008"]
+[review.entity."DUMP_CONTROL.BITS_22_25_OPAQUE"]
+sources = ["ESP_SDR_3AB3B65B_S31_BURST_RECEIVER"]
+accuracy = "positional"
+
+[review.entity."DUMP_CONTROL.BITS_26_30_OPAQUE"]
+sources = ["ESP_SDR_3AB3B65B_S31_BURST_RECEIVER"]
+accuracy = "positional"
+
+[review.entity."WORD_000C_OPAQUE"]
+sources = ["ESP_SDR_3AB3B65B_S31_BURST_RECEIVER"]
 accuracy = "exact"
 completeness = "partial"
+
+[review.entity."WORD_000C_OPAQUE.BIT_31_OPAQUE"]
+sources = ["ESP_SDR_3AB3B65B_S31_BURST_RECEIVER"]
+accuracy = "positional"
+
+[review.entity."DUMP_CONFIG"]
+sources = ["BLOB_LIBRFTEST_ADCTRIG", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER", "ESP_SDR_3AB3B65B_S31_BURST_SPECTRUM"]
+completeness = "unknown"
+
+[review.entity."DUMP_CONFIG.BITS_0_16_OPAQUE"]
+sources = ["S31_MMIO_USE_20109008", "S31_MMIO_DECLARED_20109008", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER", "ESP_SDR_3AB3B65B_S31_BURST_SPECTRUM"]
+accuracy = "positional"
+completeness = "partial"
+
+[review.entity."DUMP_CONFIG.SOURCE_SELECT"]
+sources = ["BLOB_LIBRFTEST_ADCTRIG", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER", "ESP_SDR_3AB3B65B_S31_BURST_SPECTRUM"]
+
+[review.entity."DUMP_CONFIG.BITS_21_24_OPAQUE"]
+sources = ["S31_MMIO_DECLARED_20109008", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER", "ESP_SDR_3AB3B65B_S31_BURST_SPECTRUM"]
 
 [review.entity."DUMP_CONFIG.BITS_25_31_OPAQUE"]
 sources = ["S31_MMIO_USE_20109008", "S31_MMIO_DECLARED_20109008"]
@@ -43,34 +72,35 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."DUMP_LANE_SELECT"]
+sources = ["BLOB_LIBRFTEST_ADCTRIG", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER"]
 completeness = "unknown"
 
 [review.entity."DUMP_LANE_SELECT.BIT_24_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20109018"]
+sources = ["S31_MMIO_DECLARED_20109018", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER"]
 
 [[registers]]
 name = "DUMP_CONTROL"
 offset = 0x4
-description = "Sample-dump length, start and completion word. Complete adctrig programs LENGTH, clears bits 17 and 21:20, sets ENABLE, pulses TRIGGER for selector zero, polls DONE with a bounded wait and finally clears ENABLE."
+description = "Sample-dump length, start and completion word. Complete adctrig programs LENGTH, clears bits 17 and 21:20, sets ENABLE, pulses TRIGGER for selector zero, polls DONE with a bounded wait and finally clears ENABLE. ESP-SDR reads the word once, keeps bits 30:22 as read in every later store, stores LENGTH with bit 17 set, first with DONE set and then clear, sets ENABLE, pulses TRIGGER and clears ENABLE at the end."
 
 [[registers.fields]]
 name = "LENGTH"
 bits = "16:0"
 class = "plain"
-description = "Number of dump words: complete adctrig writes its first argument plus one."
+description = "Number of dump words: complete adctrig writes its first argument plus one. ESP-SDR writes 26624 for a snapshot and 16384 for its continuous ring, whose position wraps at that count."
 write-range = { min = 0x0, max = 0x1ffff }
 
 [[registers.fields]]
 name = "BIT_17_OPAQUE"
 bits = "17"
 class = "plain"
-description = "Cleared by complete adctrig after LENGTH is written."
+description = "Cleared by complete adctrig after LENGTH is written. ESP-SDR sets it in every store and claims it selects the writer's continuous aperture mode; cleared, the vendor's finite test mode writes at TCM offset zero (ESP-SDR's claim)."
 
 [[registers.fields]]
 name = "DONE"
 bits = "18"
 class = "plain"
-description = "Dump completion: complete adctrig polls this bit after starting the dump and stops waiting once it is set or its 1,000,000-count bound of WIFI_MAC_LOCAL_TIME.COUNTER elapses."
+description = "Dump completion: complete adctrig polls this bit after starting the dump and stops waiting once it is set or its 1,000,000-count bound of WIFI_MAC_LOCAL_TIME.COUNTER elapses. ESP-SDR writes it one and then zero before setting ENABLE and never reads it; what that write does is not established."
 
 [[registers.fields]]
 name = "TRIGGER"
@@ -82,44 +112,50 @@ description = "Software dump start: complete adctrig sets and then clears this b
 name = "BITS_20_21_OPAQUE"
 bits = "21:20"
 class = "plain"
-description = "Cleared by complete adctrig before the dump starts."
+description = "Cleared by complete adctrig before the dump starts; ESP-SDR stores zero there in every store of the word."
+
+[[registers.fields]]
+name = "BITS_22_25_OPAQUE"
+bits = "25:22"
+class = "plain"
+description = "ESP-SDR reads the word once and keeps these bits as read in every later store; it observed them set (the word 0x03c00000) and claims that clearing them stalls the writer, even with every dump clock enabled. The vendor's adctrig carries them unchanged. The meaning and the reset value are not established."
+
+[[registers.fields]]
+name = "BITS_26_30_OPAQUE"
+bits = "30:26"
+class = "plain"
+description = "ESP-SDR keeps these bits as read together with 25:22, as implementation-specific reset fields; it observed them clear. The vendor's adctrig carries them unchanged. The meaning and the reset value are not established."
 
 [[registers.fields]]
 name = "ENABLE"
 bits = "31"
 class = "plain"
-description = "Dump enable: complete adctrig sets this bit before starting the dump and clears it after the completion wait."
+description = "Dump enable: complete adctrig sets this bit before starting the dump and clears it after the completion wait; ESP-SDR does the same around its capture."
 
 [[registers]]
 name = "DUMP_CONFIG"
 offset = 0x8
-description = "Sample-dump source and rate word. Complete adctrig replaces bits 24:21 at entry, replaces SOURCE_SELECT on one selector path and reads the whole word after the completion wait."
+description = "Sample-dump source and rate word. Complete adctrig replaces bits 24:21 at entry, replaces SOURCE_SELECT on one selector path and reads the whole word after the completion wait. ESP-SDR replaces bits 24:17 (its divider in 24:21, source 3 in 20:17) and polls bits 16:0 during a capture."
 
 [[registers.fields]]
-name = "BITS_0_15_OPAQUE"
-bits = "15:0"
-class = "plain"
-description = "Read by complete adctrig after the completion wait; it prints the low sixteen bits."
+name = "BITS_0_16_OPAQUE"
+bits = "16:0"
+class = "read-observed"
+description = "Read: complete adctrig reads the word after the completion wait and prints its low sixteen bits; ESP-SDR polls all seventeen during a capture as the writer's position (bits 13:0 in its 16384-word ring, 15:0 in a probe that counts the position's wraps), a meaning only ESP-SDR gives. Whether only the hardware writes these bits is not shown: both sources carry them in their read-modify-writes of bits 24:17."
 
 [[registers.fields]]
 name = "SOURCE_SELECT"
 bits = "20:17"
 class = "plain"
-description = "Dump source: one selector path of complete adctrig replaces these bits with its selector argument."
+description = "Dump source: one selector path of complete adctrig replaces these bits with its selector argument; ESP-SDR writes 3. The codes' meanings are not established."
 write-range = { min = 0x0, max = 0xf }
 
 [[registers.fields]]
 name = "BITS_21_24_OPAQUE"
 bits = "24:21"
 class = "plain"
-description = "Complete adctrig writes half its fourth argument, or zero when that argument is below two."
+description = "Complete adctrig writes half its fourth argument, or zero when that argument is below two. ESP-SDR writes 0, 1, 3, 5, 7 or 9 and calls the value its rate divider, a meaning only ESP-SDR gives."
 write-range = { min = 0x0, max = 0xf }
-
-[[registers.fields]]
-name = "BIT_16_OPAQUE"
-bits = "16"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers.fields]]
 name = "BITS_25_31_OPAQUE"
@@ -128,9 +164,20 @@ class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers]]
+name = "WORD_000C_OPAQUE"
+offset = 0xc
+description = "ESP-SDR names this word after the MAC and clears its bit 31 by a read-modify-write while it sets the capture up; no vendor library touches it. Its other bits carry no use and are not fields."
+
+[[registers.fields]]
+name = "BIT_31_OPAQUE"
+bits = "31"
+class = "plain"
+description = "Cleared by ESP-SDR before the capture's clocks are enabled; it is never set or read."
+
+[[registers]]
 name = "DUMP_LANE_SELECT"
 offset = 0x18
-description = "Four six-bit dump lane selectors and an enable bit, programmed by complete adctrig: 24, 25, 26 and 27 by default, with other values for selector arguments 11 and 12."
+description = "Four six-bit dump lane selectors and an enable bit, programmed by complete adctrig: 24, 25, 26 and 27 by default, with other values for selector arguments 11 and 12. ESP-SDR writes 24, 25, 26 and 27 and sets bit 24. The selector codes' meanings are not established."
 
 [[registers.fields]]
 name = "LANE_0"
@@ -164,4 +211,4 @@ write-range = { min = 0x0, max = 0x3f }
 name = "BIT_24_OPAQUE"
 bits = "24"
 class = "plain"
-description = "Set by complete adctrig after the lane selectors."
+description = "Set by complete adctrig after the lane selectors; ESP-SDR sets it in the same store as its lanes. Its meaning is not established."

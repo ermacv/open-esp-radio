@@ -414,6 +414,10 @@ id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L37"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:37, pinned in chips/esp32s31/vendor/artifacts.toml (Apache-2.0). Static clock/reset field or selector encoding."
 
 [[sources]]
+id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L205"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:205, pinned in chips/esp32s31/vendor/artifacts.toml (Apache-2.0). Static clock/reset field or selector encoding."
+
+[[sources]]
 id = "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L373"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, esp-idf-clocks:components/hal/esp32s31/include/hal/modem_syscon_ll.h:373, pinned in chips/esp32s31/vendor/artifacts.toml (Apache-2.0). Static clock/reset field or selector encoding."
 

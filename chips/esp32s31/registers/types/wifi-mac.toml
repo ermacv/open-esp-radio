@@ -3997,9 +3997,14 @@ sources = ["S31_MMIO_USE_20104E3C"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_0E3C_OPAQUE.BITS_0_8_OPAQUE"]
-sources = ["S31_MMIO_USE_20104E3C", "S31_MMIO_DECLARED_20104E3C"]
-accuracy = "exact"
+[review.entity."WORD_0E3C_OPAQUE.BITS_0_7_OPAQUE"]
+sources = ["S31_MMIO_USE_20104E3C", "S31_MMIO_DECLARED_20104E3C", "BLOB_LIBRFTEST_ADCTRIG"]
+accuracy = "positional"
+completeness = "partial"
+
+[review.entity."WORD_0E3C_OPAQUE.BIT_8_OPAQUE"]
+sources = ["S31_MMIO_USE_20104E3C", "S31_MMIO_DECLARED_20104E3C", "BLOB_LIBRFTEST_ADCTRIG"]
+accuracy = "positional"
 completeness = "partial"
 
 [review.entity."DIAG0"]
@@ -12143,13 +12148,19 @@ class = "read-only"
 [[registers]]
 name = "WORD_0E3C_OPAQUE"
 offset = 0xe3c
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source: case 7 of complete adctrig's selector sets bit 8 by one read-modify-write and then replaces bits 7:0 by another. No reset or hardware write effect is established."
 
 [[registers.fields]]
-name = "BITS_0_8_OPAQUE"
-bits = "8:0"
+name = "BITS_0_7_OPAQUE"
+bits = "7:0"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Replaced by complete adctrig's selector case 7 with the low byte of its third argument, after bit 8 is set."
+
+[[registers.fields]]
+name = "BIT_8_OPAQUE"
+bits = "8"
+class = "plain"
+description = "Set by complete adctrig's selector case 7 before bits 7:0 are replaced."
 
 [[registers]]
 name = "DIAG0"

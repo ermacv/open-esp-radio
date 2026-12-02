@@ -1469,6 +1469,11 @@ registers = ["WORD_0144_OPAQUE"]
 reason = "Observed in vendor sources for bit-use coverage only: no transaction or read-safe snapshot reaches these words."
 
 [[unclaimed]]
+instance = "MODEM_DATADUMP"
+registers = ["WORD_000C_OPAQUE"]
+reason = "A capture word that only ESP-SDR's firmware writes; no owner of the capture exists."
+
+[[unclaimed]]
 instance = "MODEM_PWR"
 registers = ["WORD_0848_OPAQUE", "WORD_0850_OPAQUE", "WORD_08D0_OPAQUE"]
 reason = "Unclaimed auxiliary modem words; no production owner is assigned."

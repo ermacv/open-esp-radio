@@ -64,7 +64,7 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "S3
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "S31_MMIO_USE_20109C04", "S31_MMIO_DECLARED_20109C04"]
 
 [review.entity."CLK_CONF.CLK_DATA_DUMP_MUX"]
-sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "S31_MMIO_USE_20109C04", "S31_MMIO_DECLARED_20109C04"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L73", "S31_MMIO_USE_20109C04", "S31_MMIO_DECLARED_20109C04", "BLOB_LIBRFTEST_ADCTRIG", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER"]
 
 [review.entity."CLK_CONF.BITS_13_20_OPAQUE"]
 sources = ["S31_MMIO_USE_20109C04", "S31_MMIO_DECLARED_20109C04"]
@@ -73,7 +73,13 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."CLK_CONF.CLK_DATA_DUMP_EN"]
-sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "S31_MMIO_USE_20109C04", "S31_MMIO_DECLARED_20109C04"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L163", "S31_MMIO_USE_20109C04", "S31_MMIO_DECLARED_20109C04", "BLOB_LIBRFTEST_ADCTRIG", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER"]
+
+[review.entity."CLK_CONF_FORCE_ON.CLK_DATA_DUMP_FO"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L205", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER"]
+
+[review.entity."MODEM_RST_CONF.RST_DATA_DUMP"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L373", "ESP_SDR_3AB3B65B_S31_BURST_RECEIVER"]
 
 [review.entity."CLK_CONF_POWER_ST"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_MODEM_SYSCON_REG_H", "S31_MODEM_SYSCON_STRUCT", "S31_ESP_PACS_SVD"]
@@ -376,6 +382,7 @@ description = "Observed source use; the individual hardware meaning is unknown. 
 name = "CLK_DATA_DUMP_MUX"
 bits = "21"
 class = "plain"
+description = "The data dump's mux clock: R/W, default one, its header description empty; ESP-IDF's modem_syscon_ll_enable_data_dump_mux_clock writes it. Complete adctrig stores all ones to the word and clears this bit on one selector path; ESP-SDR stores all ones and sets it again."
 
 [[registers.fields]]
 name = "CLK_ETM_EN"
@@ -453,7 +460,7 @@ write-values-only = true
 name = "CLK_DATA_DUMP_EN"
 bits = "31"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "The data dump's clock: R/W, default zero, its header description empty; ESP-IDF's modem_syscon_ll_enable_data_dump_clock writes it. Complete adctrig sets it by storing all ones to the word; ESP-SDR stores all ones and sets it again."
 
 [[registers]]
 name = "CLK_CONF_FORCE_ON"
@@ -530,6 +537,7 @@ class = "plain"
 name = "CLK_DATA_DUMP_FO"
 bits = "31"
 class = "plain"
+description = "Forces the data dump's clock on: R/W, default zero, its header description empty; ESP-IDF's modem_syscon_ll_enable_data_dump_force_clock sets it. ESP-SDR sets it while it sets the capture up; no vendor library writes it."
 
 [[registers]]
 name = "CLK_CONF_POWER_ST"
@@ -734,6 +742,7 @@ write-values-only = true
 name = "RST_DATA_DUMP"
 bits = "31"
 class = "plain"
+description = "The data dump's reset: R/W, default zero, its header description empty; ESP-IDF's modem_syscon_ll_reset_data_dump sets and then clears it. ESP-SDR does the same while it sets the capture up; no vendor library writes it."
 
 [[registers]]
 name = "CLK_CONF1"
