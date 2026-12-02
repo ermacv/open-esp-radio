@@ -66,15 +66,21 @@ use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 /// are the spares a lent unit is exchanged for. Each buffer is 256 octets
 /// with the 64-octet header below its floor: case C's 700- and 1 500-octet
 /// frames are chains of three and of seven descriptors.
-#[cfg(not(feature = "small-ring"))]
+#[cfg(not(any(feature = "small-ring", feature = "buffers-1664")))]
 pub(crate) const RING: usize = 16;
 /// Six descriptors with `small-ring`: 960 bytes above the floors, so the
 /// sender's broadcast of 1 350 octets is one chain over the whole ring.
 #[cfg(feature = "small-ring")]
 pub(crate) const RING: usize = 6;
-const SIZE: usize = 256;
-const FLOOR: usize = 64;
-const BUFFERS: usize = 32;
+/// The decided geometry with `buffers-1664`: thirty-two descriptors of
+/// 1 664 octets, one ordinary MPDU a buffer (1 600 octets above the floor),
+/// and twenty-four spares, the probe's number for these runs.
+#[cfg(feature = "buffers-1664")]
+pub(crate) const RING: usize = 32;
+/// The arena's geometry, from the arena itself.
+const SIZE: usize = <RingRx as oer_portable_memory::arena::Brand>::SIZE;
+const FLOOR: usize = <RingRx as oer_portable_memory::arena::Brand>::FLOOR;
+const BUFFERS: usize = <RingRx as oer_portable_memory::arena::Brand>::COUNT;
 pub(crate) const SPARES: usize = BUFFERS - RING;
 pub(crate) const BYTES: usize = BUFFERS * SIZE;
 /// A long place: the longest frame joined, its FCS and padding included.
@@ -87,9 +93,18 @@ const RING_LONGEST: usize = COPY;
 #[cfg(feature = "small-ring")]
 const RING_LONGEST: usize = (RING - 2) * (SIZE - FLOOR);
 
+#[cfg(not(feature = "buffers-1664"))]
 oer_portable_memory::arena! {
     /// The ring's buffers and the spares.
     pub(crate) RingRx: window DmaWindow, count 32, size 256, floor 64,
+        placed by oer_chips_esp32s31_hal::dma_static
+        as oer_chips_esp32s31_hal::system::memory::dma_static::DmaStatic
+        in ".dma.bss.rx_ring_probe";
+}
+#[cfg(feature = "buffers-1664")]
+oer_portable_memory::arena! {
+    /// The ring's buffers and the spares, of the decided geometry.
+    pub(crate) RingRx: window DmaWindow, count 56, size 1664, floor 64,
         placed by oer_chips_esp32s31_hal::dma_static
         as oer_chips_esp32s31_hal::system::memory::dma_static::DmaStatic
         in ".dma.bss.rx_ring_probe";

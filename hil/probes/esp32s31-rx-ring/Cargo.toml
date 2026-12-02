@@ -13,6 +13,9 @@ build = "build.rs"
 # The ring of six descriptors (960 bytes above the floors), for the cases of
 # a chain over the whole ring: the sender's frames fit no ring of sixteen so.
 small-ring = []
+# The decided geometry: thirty-two descriptors of 1 664 octets, one ordinary
+# MPDU a buffer, and twenty-four spares.
+buffers-1664 = []
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
