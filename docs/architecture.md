@@ -408,7 +408,11 @@ A level is given by a deadline: the levels stand in the order of the time
 from an event to the end of what must be done about it. One activity enters
 another's work only for a reason said in numbers, its deadline against the
 other's longest run; without that reason two activities share a level, and
-what has no such deadline lies on the application's level.
+what has no such deadline lies on the application's level. Two activities
+that share a level between the handlers and the application are one task:
+it serves them in an order written in it and holds the level's state by
+`&mut`. At most one of them waits in the middle of its work; the others run
+to their end at each entry.
 
 | Context | Runs | Rule |
 | --- | --- | --- |
@@ -587,7 +591,23 @@ what has no such deadline lies on the application's level.
   a poll whose count and period are named. Every stretch that holds a level
   off (a run between two waits, a stretch at a raised interrupt threshold or
   with interrupts masked) has a declared longest length, said at its site
-  and counted against each level it delays.
+  and counted against the deadline of each live source of each level it
+  holds off: a stretch that holds the proof that a source is off is not
+  counted against that source's deadline. A task that runs a stretch at a
+  raised threshold takes a higher level for that stretch, by that level's
+  kind of reason, the stretch's deadline against the longest run of each
+  level it holds off: it raises to the lowest level the reason names, and
+  its body is a plain function, so it holds no wait.
+  No task raises its threshold today. In the pair's probes the threshold is
+  written by an interrupt's exit, which gives back the interrupted
+  context's own, and by the panic and fatal paths, which raise it to the
+  maximum and do not return. The critical section's implementation raises
+  it to the maximum too, but no code of the tree enters a section, and the
+  image check's `critical-section.txt` finds no caller linked in those
+  images. `mstatus.MIE` is cleared by the vectors, by the thread-mode
+  executor's check before it waits for an interrupt, by the painting of the
+  interrupt stack at boot, before interrupts are enabled, and by the panic
+  and fatal paths (`interrupt-masks.txt`).
   The AES driver waits for each Typical block synchronously on its `STATE`
   flag within such a settle, sourced from the measured block time; a block
   still working at its end is a typed timeout.
