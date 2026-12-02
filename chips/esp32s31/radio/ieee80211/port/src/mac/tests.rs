@@ -13,7 +13,7 @@ use oer_chips_esp32s31_hal::radio::ieee80211::registers::{MacInterruptSeen, MacI
 use oer_chips_family_platform_interrupt_table::{Here, Pend, PendLine, Router, WithPend};
 use oer_portable_hand_over::{AffineSpscQueue, Latch};
 
-use super::{MacEvents, MacRaise, mac_hand_over, wifi_interrupt};
+use super::{KeeperPendOn, MacEvents, MacRaise, mac_hand_over, wifi_interrupt};
 
 oer_chips_family_platform_interrupt_table::__fake_parts!();
 oer_chips_family_platform_interrupt_table::__fake_controller!();
@@ -120,6 +120,7 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_the_keeper_as_it_names(
         Box::leak(Box::new(Latch::new())),
         Box::leak(Box::new(AffineSpscQueue::new())),
         Pend::new(&keeper, KeeperLine),
+        KeeperPendOn::ReceiveAndAuxiliary,
     );
     let _mac = router
         .bind(
@@ -175,4 +176,21 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_the_keeper_as_it_names(
     assert_eq!(enter(Some(11), none), (std::vec![Ack::Raw(Some(11))], 0));
     assert_eq!(seen.take(), MacInterruptSeen::FatalAssertion.set());
     assert_eq!(seen.fatal_word(), Some(11));
+}
+
+#[test]
+fn an_auxiliary_event_pends_the_keeper_only_where_the_composition_names_it() {
+    let rx = MacInterruptSeen::RxSuccess.set();
+    let auxiliary = MacInterruptSeen::Auxiliary.set();
+    let other = MacInterruptSeen::TxComplete.set();
+    for pend_on in [KeeperPendOn::ReceiveAndAuxiliary, KeeperPendOn::Receive] {
+        assert!(pend_on.pends(rx), "{pend_on:?}: a receive pends");
+        assert!(pend_on.pends(rx.union(auxiliary)), "{pend_on:?}: with it");
+        assert!(
+            !pend_on.pends(other),
+            "{pend_on:?}: a transmit's end does not"
+        );
+    }
+    assert!(KeeperPendOn::ReceiveAndAuxiliary.pends(auxiliary));
+    assert!(!KeeperPendOn::Receive.pends(auxiliary));
 }

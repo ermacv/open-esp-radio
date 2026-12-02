@@ -220,6 +220,15 @@ static MAC_SEEN: static_cell::ConstStaticCell<Latch<MacInterruptSeenSet>> =
 static MAC_FATAL: static_cell::ConstStaticCell<AffineSpscQueue<u32, 1>> =
     static_cell::ConstStaticCell::new(AffineSpscQueue::new());
 
+/// The receive events that pend the keeper: both by default, `RxSuccess`
+/// alone with `pend-on-receive`.
+#[cfg(not(feature = "pend-on-receive"))]
+const PEND_ON: oer_chips_esp32s31_radio_ieee80211_port::KeeperPendOn =
+    oer_chips_esp32s31_radio_ieee80211_port::KeeperPendOn::ReceiveAndAuxiliary;
+#[cfg(feature = "pend-on-receive")]
+const PEND_ON: oer_chips_esp32s31_radio_ieee80211_port::KeeperPendOn =
+    oer_chips_esp32s31_radio_ieee80211_port::KeeperPendOn::Receive;
+
 /// The MAC handler's entries and its longest run in CPU cycles, from its
 /// first statement to its last: the probe's own record, taken by each
 /// window.
@@ -366,6 +375,7 @@ fn main(
         latch,
         kept,
         crate::receive::KeeperPend::of_task(&keeper_bound, pend_lines.line::<20>()),
+        PEND_ON,
     );
     let Ok(wifi_bound) = adopted.router().bind(
         interrupts.wifi,
