@@ -28,6 +28,7 @@ impl BootProfile for S31 {
         Monotonic<system_timer::SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
     type Soc = boot::Soc;
     type Brownout = boot::Brownout;
+    type BrownoutFault = super::BrownoutFault;
     type LpFast = boot::LpFastClock;
     type Clock = boot::ClockRegisters;
     type Active = oer_chips_esp32s31_hal::power::active_power::ActivePower<
@@ -112,7 +113,8 @@ impl BootProfile for S31 {
     fn brownout(
         owner: &mut Self::Brownout,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<(), oer_chips_family_boot::drivers::brownout::BrownoutFailure> {
+    ) -> Result<(), oer_chips_family_boot::drivers::brownout::BrownoutFailure<Self::BrownoutFault>>
+    {
         super::apply_brownout(owner, deadline)
     }
     fn loan_psram(

@@ -11,13 +11,9 @@ use super::{Address, Host, Profile, Route};
 use crate::peripherals::analog_bus::{
     configure_host_map, data, is_busy, publish_command, publish_read_mask, select_parallel_host_map,
 };
-use oer_chips_esp32s31_pac::{
-    i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
-    i2c_ana_mst_mem::PhyI2cCommandRam,
-};
+use oer_chips_esp32s31_pac::i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite};
 use oer_chips_family_drivers_regi2c::BusRefusal;
 use oer_chips_family_radio_phy::serial::{AnalogBus, PhyI2cAccessError, Port, SamplePort};
-use oer_portable_bounded::Index;
 use oer_portable_mmio::Placement;
 
 /// Exclusive atom loan from the master owner.
@@ -150,34 +146,6 @@ impl PhyI2cCommandMemoryInputs {
             }
         }
         entries
-    }
-}
-
-/// Program the complete reviewed 45-entry PHY-I²C command memory.
-///
-/// SOURCE: BLOB_LIBPHY_PHY_I2C (`phy_i2c_master_cmd_mem_init`). Callers
-/// provide only the six retained vendor-parameter facts.
-pub(crate) fn configure_command_memory<P: Placement>(
-    command_ram: &mut PhyI2cCommandRam<P>,
-    inputs: PhyI2cCommandMemoryInputs,
-) {
-    let mut dynamic = PHY_I2C_COMMAND_MEMORY_DYNAMIC_INDICES
-        .into_iter()
-        .zip(inputs.dynamic_values())
-        .peekable();
-    for (slot, (address, fixed_value)) in PHY_I2C_COMMAND_MEMORY_TEMPLATE.into_iter().enumerate() {
-        let value = match dynamic.next_if(|(index, _)| *index == slot) {
-            Some((_, value)) => value,
-            None => fixed_value,
-        };
-        let Ok(index) = Index::<PHY_I2C_COMMAND_MEMORY_ENTRY_COUNT>::new(slot) else {
-            unreachable!("the template has one entry per command slot")
-        };
-        command_ram.write_command_memory(index, |w| {
-            w.set_block(address.block())
-                .set_register(address.index())
-                .set_data(value);
-        });
     }
 }
 

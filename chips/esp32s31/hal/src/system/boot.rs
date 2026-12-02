@@ -16,7 +16,7 @@ mod flash;
 mod psram;
 mod soc;
 
-pub use brownout::BrownoutRegisters;
+pub use brownout::{BROWNOUT_THRESHOLD, BrownoutLevel, BrownoutRegisters};
 pub use cache::{CacheMap, CacheRegisters};
 pub use clock::{
     BusDividers, ClockRegisters, CpllDividers, CpuRoot, FlashClockWord, LpFastClock, LpFastSource,
@@ -35,6 +35,7 @@ pub use oer_chips_family_boot::{
 pub use psram::PsramRegisters;
 pub use soc::Soc;
 
+use crate::peripherals::analog_bus;
 pub use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{lp_ana::LpAnaBrownout, ownership::AnalogBusPeripherals};
 use oer_portable_time::Duration;
@@ -93,19 +94,20 @@ impl Brownout {
         }
     }
 
-    /// Lend disjoint detector atoms and the owned analog bus to its driver.
+    /// Lend disjoint detector atoms and the owned analog bus's master to
+    /// its driver.
     pub fn parts(
         &mut self,
     ) -> (
         &mut BrownoutRegisters,
-        crate::radio::phy::i2c::master::ConfigurationBus<
+        analog_bus::Master<
             '_,
             oer_portable_mmio::Fixed<{ oer_chips_esp32s31_pac::instances::i2c_ana_mst::BASE }>,
         >,
     ) {
         (
             &mut self.registers,
-            crate::radio::phy::i2c::master::ConfigurationBus::new(&mut self.analog.i2c_ana_mst),
+            analog_bus::Master::new(&mut self.analog.i2c_ana_mst),
         )
     }
 }

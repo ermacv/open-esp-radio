@@ -1,10 +1,9 @@
-//! The PHY's use of the analog-register I2C master.
-//!
-//! The PAC renders the analog-I²C vocabulary and the master's registers; the
-//! bus's atoms and transactions are [`crate::peripherals::analog_bus`]'s.
-//! [`commands`] holds the command tables, [`master`] the old machines' ports
-//! over the bus. This module owns the configuration and Bluetooth TX-power
-//! machines and the restore obligation; parallel-host waits are the family's.
+//! The PHY's use of the analog-register I2C master. The PAC renders the
+//! analog-I²C vocabulary and the master's registers; the bus's atoms and
+//! transactions are [`crate::peripherals::analog_bus`]'s. [`commands`] holds
+//! the command tables, [`master`] the old machines' ports over the bus. This
+//! module owns the configuration and Bluetooth TX-power machines and the
+//! restore obligation; parallel-host waits are the family's.
 
 pub use oer_chips_esp32s31_pac::analog_i2c::{
     self as analog_i2c, Address, CAPTURE, Field, Host, Placed, Profile, Route, route,
@@ -676,7 +675,8 @@ pub fn configure_command_memory(
     registers: &mut impl SharedPhyAccess,
     inputs: PhyI2cCommandMemoryInputs,
 ) {
-    master::configure_command_memory(&mut phy_blocks_mut(registers).phy_i2c_command_ram, inputs);
+    let entries = inputs.command_memory_entries();
+    analog_bus::load_command_memory(&mut phy_blocks_mut(registers).phy_i2c_command_ram, &entries);
 }
 
 #[cfg(test)]

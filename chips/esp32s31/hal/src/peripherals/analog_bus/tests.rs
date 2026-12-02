@@ -1,34 +1,27 @@
-//! The bus's transactions on the journal of register accesses: each against
-//! today's path over the same answers, and their outcomes, bounds and
-//! exhaustion.
+//! The bus's transactions on the journal of register accesses: their
+//! outcomes, bounds and exhaustion. The command memory's load is the
+//! golden of `radio/phy/ops_tests.rs`.
 
 use core::cell::Cell;
 
 use oer_chips_esp32s31_pac::{
     analog_i2c::{self, Request},
     i2c_ana_mst::I2cAnaMst,
-    i2c_ana_mst_mem::PhyI2cCommandRam,
     instances,
 };
 use oer_chips_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
-use oer_chips_family_drivers_regi2c::{FieldWrite, Step};
 use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
 use oer_portable_clock::Clock;
 use oer_portable_mmio::{
     Block,
-    journal::{Answers, JournalLog, compare_runs},
+    journal::{Answers, JournalLog},
 };
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualCounter;
 
-use super::{
-    Fault, Master, load_command_memory, read_byte, routed, routed_field, write_byte, write_field,
-};
-use crate::radio::phy::{
-    i2c::{PhyI2cCommandMemoryInputs, master},
-    registers::journal::{HostAnswers, HostEnd, HostIdle},
-};
+use super::{Fault, Master, read_byte, routed, routed_field, write_byte, write_field};
+use crate::radio::phy::registers::journal::{HostAnswers, HostIdle};
 
 /// The brownout detector's threshold field, on its routed byte.
 const THRESHOLD: AnalogField<Request> =
@@ -85,27 +78,6 @@ fn deadline<'clock>(clock: &'clock Ticking) -> BootDeadline<'clock, Ticking> {
     BootDeadline::start(clock, crate::system::boot::BOOT_BUDGET)
 }
 
-/// Today's boot threshold: the polled field write over the configuration
-/// bus, one bus action an attempt of the threshold's wait.
-fn today_threshold<A: Answers>(log: &mut JournalLog<A>) -> Result<(), WaitFailure> {
-    let mut master = master(log);
-    let clock = Ticking::default();
-    let deadline = deadline(&clock);
-    let mut bus = master::ConfigurationBus::new(&mut master);
-    let Ok(mut write) = FieldWrite::new(
-        &mut bus,
-        analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD,
-        LEVEL.value(),
-    ) else {
-        panic!("the level fits the field");
-    };
-    deadline.poll(BOD_THRESHOLD, || match write.poll() {
-        Ok(Step::Ready(())) => Some(()),
-        Ok(Step::Pending) => None,
-        Err(error) => panic!("today's write refused: {error:?}"),
-    })
-}
-
 /// The bus's field write in the threshold's window.
 fn bus_threshold<A: Answers>(log: &mut JournalLog<A>) -> Result<(), Fault<WaitFailure>> {
     let mut master = master(log);
@@ -118,56 +90,21 @@ fn bus_threshold<A: Answers>(log: &mut JournalLog<A>) -> Result<(), Fault<WaitFa
     )
 }
 
-/// The threshold window's attempts at most: one a microsecond of its bound,
-/// the boot clock moving a microsecond at each reading.
-const THRESHOLD_ATTEMPTS: u32 = 1_000;
-
-/// Where a field write may end: done, or its fault with no command, in the
-/// read's command, between the read's end and the write's start, and in the
-/// write's command.
-const FIELD_WRITE_ENDS: [(bool, HostEnd); 5] = [
-    (true, end(2, false)),
-    (false, end(0, true)),
-    (false, end(1, true)),
-    (false, end(1, false)),
-    (false, end(2, true)),
-];
-
-const fn end(commands: usize, busy: bool) -> HostEnd {
-    HostEnd {
-        commands,
-        busy_at_last_read: Some(busy),
-    }
-}
-
 #[test]
-fn the_boot_threshold_makes_today_s_accesses_for_every_answer() {
-    let mut ends = std::collections::BTreeSet::new();
-    for idle in HostIdle::every_for(THRESHOLD_ATTEMPTS) {
-        let today = Cell::new(None);
-        let bus = Cell::new(None);
-        let difference = compare_runs(
-            answers(idle),
-            |log| today.set(Some(today_threshold(log))),
-            |log| {
-                let outcome = bus_threshold(log);
-                bus.set(Some((outcome, HostEnd::of(&log.accesses()))));
-            },
-        );
-        assert_eq!(difference, None, "{idle:?}");
-        let (today, (bus, end)) = (today.get().expect("ran"), bus.get().expect("ran"));
-        match bus {
-            Ok(()) => assert_eq!(today, Ok(()), "{idle:?}"),
-            Err(fault) => {
-                assert_eq!(fault.address, LEVEL.address().address(), "{idle:?}");
-                assert_eq!(fault.exhausted, WaitFailure::TimedOut("bod-threshold"));
-                assert_eq!(today, Err(WaitFailure::TimedOut("bod-threshold")));
-            }
+fn the_boot_threshold_ends_for_a_host_that_idles_and_faults_for_one_that_never_does() {
+    for idle in IDLE {
+        let mut log = JournalLog::new(answers(idle));
+        let written = bus_threshold(&mut log);
+        match idle {
+            HostIdle::Never => assert_eq!(
+                written,
+                Err(Fault {
+                    address: LEVEL.address().address(),
+                    exhausted: WaitFailure::TimedOut("bod-threshold"),
+                })
+            ),
+            _ => assert_eq!(written, Ok(()), "{idle:?}"),
         }
-        ends.insert((bus.is_ok(), end));
-    }
-    for place in FIELD_WRITE_ENDS {
-        assert!(ends.contains(&place), "{place:?} not reached: {ends:?}");
     }
 }
 
@@ -250,27 +187,6 @@ fn a_field_read_extracts_its_field_from_the_byte() {
     let counter = VirtualCounter::new(0, 1);
     let read = super::read_field(Master::new(&mut master), THRESHOLD, settle(&counter));
     assert_eq!(read, Ok(THRESHOLD.extract(ANSWERED)));
-}
-
-fn ram<A: Answers>(
-    log: &mut JournalLog<A>,
-) -> PhyI2cCommandRam<oer_portable_mmio::journal::Journal<'_, A>> {
-    let memory = log.block("i2c_ana_mst_mem", instances::i2c_ana_mst_mem::SIZE, 0);
-    PhyI2cCommandRam::new(Block::journal(log, memory).expect("the memory holds the table"))
-}
-
-#[test]
-fn the_command_memory_load_makes_today_s_accesses() {
-    let inputs = PhyI2cCommandMemoryInputs::new(0x11, 0x22, 0x33, 0x3e, 0x55, 0x66);
-    // The load reads no host, so every answer finds the same accesses.
-    for idle in HostIdle::every_for(20) {
-        let difference = compare_runs(
-            answers(idle),
-            |log| master::configure_command_memory(&mut ram(log), inputs),
-            |log| load_command_memory(&mut ram(log), &inputs.command_memory_entries()),
-        );
-        assert_eq!(difference, None, "{idle:?}");
-    }
 }
 
 #[test]

@@ -21,8 +21,8 @@
 //! host selection, read masks and block aliases stay in the chip
 //! implementation, and every completion is observed with the same address
 //! that started the command. [`Driver`] runs a transition over that bus;
-//! [`FieldRead`], [`FieldWrite`], [`Configuration`] and [`ParallelWrites`] are
-//! the polled forms, and a chip may drive the transitions from its own
+//! [`FieldRead`], [`Configuration`] and [`ParallelWrites`] are the polled
+//! forms, and a chip may drive the transitions from its own
 //! executor instead.
 //!
 //! This crate performs no MMIO and holds no delay or deadline; those belong
@@ -573,47 +573,6 @@ impl<'bus, Bus: AnalogRegisterBus> FieldRead<'bus, Bus> {
 
     /// Advance the read by at most one bus action.
     pub fn poll(&mut self) -> Result<Step<u8>, DriverError> {
-        self.0.poll()
-    }
-}
-
-/// Polled `phy_i2c_writeReg_Mask` over a bus.
-///
-/// ```compile_fail,E0499
-/// use oer_chips_family_drivers_regi2c::{AnalogRegisterBus, FieldWrite};
-/// use oer_chips_family_registers_analog_i2c::AnalogField;
-/// fn interleave<B: AnalogRegisterBus>(bus: &mut B, field: AnalogField<B::Address>) {
-///     let mut first = FieldWrite::new(bus, field, 0).ok().expect("fits");
-///     let mut second = FieldWrite::new(bus, field, 0).ok().expect("fits");
-///     first.poll();
-///     second.poll();
-/// }
-/// ```
-#[must_use = "a field write does nothing until it is polled to completion"]
-#[derive(Debug)]
-pub struct FieldWrite<'bus, Bus: AnalogRegisterBus>(
-    Driver<'bus, Bus, FieldWriteTransition<Bus::Address>>,
-);
-
-impl<'bus, Bus: AnalogRegisterBus> FieldWrite<'bus, Bus> {
-    /// A write of `value` to `field`.
-    ///
-    /// # Errors
-    ///
-    /// `value` does not fit the field.
-    pub const fn new(
-        bus: &'bus mut Bus,
-        field: AnalogField<Bus::Address>,
-        value: u8,
-    ) -> Result<Self, ValueTooWide> {
-        match FieldWriteTransition::new(field, value) {
-            Ok(write) => Ok(Self(Driver::new(bus, write))),
-            Err(error) => Err(error),
-        }
-    }
-
-    /// Advance the write by at most one bus action.
-    pub fn poll(&mut self) -> Result<Step<()>, DriverError> {
         self.0.poll()
     }
 }

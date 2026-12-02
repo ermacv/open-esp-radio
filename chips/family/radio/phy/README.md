@@ -12,7 +12,9 @@ chip, PAC, executor or terminal owner:
   cancellation retains the current hardware state with its outer owner.
 - `pbus`: debug/work-mode ordering and one completion observation before clear.
 
-The S31 binding owns the retained-wake pair profile. The HAL supplies atom ports,
+The S31 binding owns the retained-wake pair profile. The HAL supplies atom ports
+(the analog bus's are its `peripherals::analog_bus`, beside the bus's whole
+transactions),
 fixed vendor write series, exclusive register custody and restore backing.
 Registration, SAR transfer, exact consuming reunion and cancellation remain
 obligations of those affine owners. The family driver owns no fatal slot

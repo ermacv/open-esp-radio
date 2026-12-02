@@ -28,6 +28,8 @@ pub trait BootProfile: Sized {
     type Monotonic: Clock;
     type Soc: cores::Registers + access_control::Registers + entropy::Registers;
     type Brownout;
+    /// How the brownout threshold's write ends when it does not.
+    type BrownoutFault;
     type LpFast: drivers::clock::LpFastRegisters;
     type Clock: clock::CpuClockRegisters
         + clock::ClockUpdate
@@ -78,7 +80,7 @@ pub trait BootProfile: Sized {
     fn brownout(
         owner: &mut Self::Brownout,
         deadline: &BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<(), drivers::brownout::BrownoutFailure>;
+    ) -> Result<(), drivers::brownout::BrownoutFailure<Self::BrownoutFault>>;
     /// Consume the successful affine witness through the HAL loan primitive.
     fn loan_psram(mapped: psram::MappedPsram<Self::Psram>) -> &'static mut [u8];
 }

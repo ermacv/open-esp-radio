@@ -23,7 +23,10 @@ use oer_chips_esp32s31_pac::{
     i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
     i2c_ana_mst_mem::{PhyI2cCommandRam, command_memory},
 };
-use oer_chips_family_boot::wait::{BootWindow, Opening, WaitFailure};
+use oer_chips_family_boot::{
+    drivers::brownout::ThresholdBus,
+    wait::{BootWindow, Opening, WaitFailure},
+};
 use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
 use oer_portable_bounded::Index;
 use oer_portable_clock::Clock;
@@ -145,6 +148,20 @@ impl<C: Clock + ?Sized> Window for BootWindow<'_, '_, C> {
     }
 }
 
+/// The boot's threshold port: the bus writes the brownout field to its end
+/// in the threshold's window.
+impl<P: Placement> ThresholdBus for Master<'_, P> {
+    type Value = FieldValue<Request>;
+    type Fault = Fault<WaitFailure>;
+    fn write_field<C: Clock + ?Sized>(
+        &mut self,
+        value: FieldValue<Request>,
+        wait: Opening<'_, '_, C>,
+    ) -> Result<(), Fault<WaitFailure>> {
+        write_field(Master(&mut *self.0), value, wait)
+    }
+}
+
 /// `phy_chip_i2c_readReg`: one byte, a transaction of its own.
 ///
 /// # Errors
@@ -242,6 +259,10 @@ fn read<P: Placement, W: Window>(
     // `phy_chip_i2c_readReg_org` (rev0 ROM, 0x2f829ffa) publishes the read
     // mask and the command without one and polls only after the start. A
     // host busy at the start waits in the transaction's window.
+    // SOURCE: BX12_S31_I2C_HOST_PUBLICATION_20261027
+    // (`chips/esp32s31/registers/evidence/bx-irq-123-131.toml`): read-org
+    // complete, the command published at +0x22, the busy poll at
+    // +0x24..+0x2a, the data at +0x2e..+0x32.
     window
         .until_idle(|| !is_busy(master, route.host))
         .map_err(fault)?;
@@ -260,6 +281,11 @@ fn read<P: Placement, W: Window>(
 ///
 /// SOURCE: rev0 ROM `phy_chip_i2c_writeReg` (0x2f82a30e) waits for the
 /// host's idle before it publishes the command and after.
+/// BX12_S31_I2C_HOST_PUBLICATION_20261027
+/// (`chips/esp32s31/registers/evidence/bx-irq-123-131.toml`): the command
+/// published at +0x4c, the busy poll at +0x4e..+0x54; the leaf's calls
+/// through its function table (before the start and its tail call) are
+/// what that record leaves unresolved, and none is made here.
 fn write<P: Placement, W: Window>(
     master: &mut I2cAnaMst<P>,
     byte: Request,

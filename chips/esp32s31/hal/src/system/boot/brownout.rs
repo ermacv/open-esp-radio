@@ -18,13 +18,26 @@
 //! the same order. The interrupt enables (`LP_ANA.INT_ENA`) are left as
 //! found: no handler is installed.
 
+use crate::peripherals::analog_bus::{Request, routed_field};
 use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{analog_i2c, instances, lp_ana::LpAnaBrownout};
 use oer_chips_family_boot::{
     Access,
     drivers::brownout::{Mode0, Registers, Settings},
 };
+use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
 use oer_portable_mmio::{Fixed, Placement};
+
+/// The detector's threshold field on its routed byte.
+pub const BROWNOUT_THRESHOLD: AnalogField<Request> =
+    match routed_field(analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD) {
+        Some(field) => field,
+        None => panic!("a host serves the brownout block"),
+    };
+
+/// A threshold level in its field, made by [`AnalogField::place`] on
+/// [`BROWNOUT_THRESHOLD`].
+pub type BrownoutLevel = FieldValue<Request>;
 
 /// The brownout detector's control words.
 #[must_use = "dropping a register owner permanently loses its register authority"]
@@ -41,7 +54,6 @@ impl BrownoutRegisters {
 
 impl<P: Placement> Registers for BrownoutRegisters<P> {
     type Wait = Bits<10>;
-    type Address = oer_chips_family_registers_analog_i2c::ByteAddress;
     fn configure_mode0(&mut self, _: Access<'_>, settings: Settings<Self::Wait>) {
         // brownout_ll_ana_reset_enable(false): take mode 1 into software
         // control, then disarm its reset.
@@ -103,9 +115,6 @@ impl<P: Placement> Registers for BrownoutRegisters<P> {
     }
     fn mode1_reset(&self, _: Access<'_>) -> bool {
         self.0.read_bod_mode1_cntl().bod_mode1_reset_ena()
-    }
-    fn threshold_field() -> oer_chips_family_registers_analog_i2c::AnalogField<Self::Address> {
-        analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD
     }
 }
 #[cfg(any(test, feature = "test-support"))]

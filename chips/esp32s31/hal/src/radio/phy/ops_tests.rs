@@ -24,7 +24,7 @@ use oer_chips_esp32s31_pac::{
 use std::{vec, vec::Vec};
 
 use crate::radio::phy::{
-    agc::ops as agc, baseband::ops as bb, clock::ops as clk, frequency::ops as fr, i2c::master,
+    agc::ops as agc, baseband::ops as bb, clock::ops as clk, frequency::ops as fr,
     iq_estimator::ops as iq, memory::ops as mm, pbus::ops as pb, power_detector::platform as pd,
     temperature::ops as ts,
 };
@@ -1106,11 +1106,12 @@ golden!(
     PhyI2cCommandRam,
     instances::i2c_ana_mst_mem::SIZE / 4,
     |b| {
-        master::configure_command_memory(
+        crate::peripherals::analog_bus::load_command_memory(
             &mut b,
-            crate::radio::phy::i2c::PhyI2cCommandMemoryInputs::new(
+            &crate::radio::phy::i2c::PhyI2cCommandMemoryInputs::new(
                 0x11, 0x22, 0x33, 0x3e, 0x55, 0x66,
-            ),
+            )
+            .command_memory_entries(),
         );
     },
     [

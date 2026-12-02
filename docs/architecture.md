@@ -1274,7 +1274,12 @@ ports. The serial port uses an opaque S31-validated address for command
 publication; a fake port cannot manufacture an address for the hardware port. The S31 PHY supplies the retained-wake
 command profile and adopted-clock delay binding. HAL retains the physical
 parts, fixed vendor write series, calibration restore storage and exact affine
-transaction custody, including the existing fault ABI.
+transaction custody, including the existing fault ABI. The analog bus is
+the HAL's device (`peripherals::analog_bus`): its atoms and its whole
+transactions (byte read and write, field read and write, the command
+memory's load), each opening the wait its caller gives; the PHY's old
+machines and the family's ports run over those atoms, and the boot's
+brownout threshold is the bus's field write.
 
 ## Radio system
 
