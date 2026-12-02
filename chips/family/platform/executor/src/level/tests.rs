@@ -400,6 +400,7 @@ fn two_waits_pending_at_once_each_end_at_its_time_and_the_driver_disarms_at_the_
         .await
     };
     {
+        let body = core::pin::pin!(body);
         let mut driven = core::pin::pin!(drive(&timer, &mut alarm, body));
         assert!(poll(driven.as_mut()).is_pending());
         timer.clock.0.set(100);
@@ -432,6 +433,7 @@ fn a_wait_withdrawn_leaves_no_alarm_at_its_deadline() {
         Poll::<()>::Pending
     });
     {
+        let body = core::pin::pin!(body);
         let mut driven = core::pin::pin!(drive(&timer, &mut alarm, body));
         assert!(poll(driven.as_mut()).is_pending());
         assert!(poll(driven.as_mut()).is_pending());
@@ -523,4 +525,32 @@ fn a_driver_starts_pends_ends_and_retires_the_line_through_the_contract() {
     );
     assert_eq!(output, 1, "the output came with the end");
     give_back(line, resting, &model, shared);
+}
+
+/// The size of the future a pin names.
+fn pinned_size<F>(_: &core::pin::Pin<&mut F>) -> usize {
+    core::mem::size_of::<F>()
+}
+
+#[test]
+fn the_driver_of_a_pinned_body_is_smaller_than_the_body() {
+    use oer_portable_clock::Timer as _;
+    let timer = LevelTimer::new(Clock::default());
+    let mut alarm = Alarm::default();
+    // A body that holds a large local across its wait.
+    let body = core::pin::pin!(async {
+        let large = [1u8; 4096];
+        timer.wait_until(Instant::from_micros(100)).await;
+        core::hint::black_box(&large);
+    });
+    let body_bytes = pinned_size(&body);
+    let mut driven = core::pin::pin!(drive(&timer, &mut alarm, body));
+    assert!(
+        pinned_size(&driven) < body_bytes,
+        "the driver holds the body by its pin, not a copy: {} against {body_bytes}",
+        pinned_size(&driven)
+    );
+    assert!(poll(driven.as_mut()).is_pending());
+    timer.clock.0.set(100);
+    assert_eq!(poll(driven.as_mut()), Poll::Ready(()));
 }

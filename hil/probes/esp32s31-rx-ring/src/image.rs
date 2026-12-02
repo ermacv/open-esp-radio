@@ -1293,10 +1293,9 @@ fn session_future(
         // Made in this future's own state, once: each poll counted. Its
         // borrow of the alarm ends with the block.
         let worked = {
+            let body = core::pin::pin!(worker(parts, ring, work, reset, &timer, own));
             let mut driven = core::pin::pin!(oer_chips_family_platform_executor::level::drive(
-                &timer,
-                &mut alarm,
-                worker(parts, ring, work, reset, &timer, own),
+                &timer, &mut alarm, body,
             ));
             core::future::poll_fn(|cx| {
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -2289,10 +2288,16 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 // A registration let go is made here, the guard gone.
                 let taken = match taken {
                     Taken::Registration { polls } => {
-                        let register =
-                            crate::radio::register(timer, radio, right, memory, platform, identity);
-                        let (ended, taken, dropped) =
-                            let_go_after(register, polls, || cycles.sample()).await;
+                        let (ended, taken, began) = {
+                            let register = core::pin::pin!(crate::radio::register(
+                                timer, radio, right, memory, platform, identity
+                            ));
+                            let (ended, taken) = polled_at_most(register, polls).await;
+                            (ended, taken, cycles.sample())
+                            // The registration's future is let go here, at
+                            // its scope's end, with what it holds.
+                        };
+                        let dropped = cycles.sample().wrapping_sub(began);
                         let finished = ended.is_some();
                         // Ended by itself: its guard, if any, is let go here.
                         let began = cycles.sample();
@@ -2768,35 +2773,25 @@ async fn take_down(
     }
 }
 
-/// A future polled at most `polls` times: its output if it ended by then,
-/// with the polls it took, and the cycles (`stamp`'s) its drop took. A
-/// future not ended is let go here, with what it holds; an ended one's
-/// output is the caller's to drop.
-async fn let_go_after<F: core::future::Future>(
-    future: F,
+/// A future, pinned where its caller made it, polled at most `polls` times:
+/// its output if it ended by then, and the polls it took. It owns nothing:
+/// the caller's scope holds the future, and its end lets it go.
+async fn polled_at_most<F: core::future::Future>(
+    mut future: core::pin::Pin<&mut F>,
     polls: u32,
-    stamp: impl Fn() -> u32,
-) -> (Option<F::Output>, u32, u32) {
-    let began;
-    let (output, taken) = {
-        let mut future = core::pin::pin!(future);
-        let mut taken = 0u32;
-        let ended = core::future::poll_fn(|context| {
-            if taken >= polls {
-                return core::task::Poll::Ready((None, taken));
-            }
-            taken = taken.saturating_add(1);
-            match crate::radio::poll_apart(future.as_mut(), context) {
-                core::task::Poll::Ready(output) => core::task::Poll::Ready((Some(output), taken)),
-                core::task::Poll::Pending => core::task::Poll::Pending,
-            }
-        })
-        .await;
-        began = stamp();
-        ended
-        // The future is dropped here.
-    };
-    (output, taken, stamp().wrapping_sub(began))
+) -> (Option<F::Output>, u32) {
+    let mut taken = 0u32;
+    core::future::poll_fn(|context| {
+        if taken >= polls {
+            return core::task::Poll::Ready((None, taken));
+        }
+        taken = taken.saturating_add(1);
+        match crate::radio::poll_apart(future.as_mut(), context) {
+            core::task::Poll::Ready(output) => core::task::Poll::Ready((Some(output), taken)),
+            core::task::Poll::Pending => core::task::Poll::Pending,
+        }
+    })
+    .await
 }
 
 /// Reset with the radio up, as `kind` asks: the fatal path's software reset
