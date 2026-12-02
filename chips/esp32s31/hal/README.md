@@ -180,9 +180,10 @@ its part through the separate runtime root. RC_FAST has no startup profile.
 
 `boot::BrownoutRegisters` implements the family's brownout port: a fixed
 vendor write series, event enable, and individual word samples. Its owner
-lends that port and the analog bus's master together; the master implements
-the family's threshold port (`ThresholdBus`) by the bus's field write in the
-threshold's window. The threshold's level is the bootstrap profile's const,
+lends that port and the analog bus's master together. `system::boot::brownout`
+joins the family's driver to the bus: the master implements the threshold
+port (`ThresholdBus`) by the bus's field write, and the boot's wait opens the
+bus's window; the bus itself names nothing of the boot. The threshold's level is the bootstrap profile's const,
 placed on `boot::BROWNOUT_THRESHOLD`. Order, timeout and readback policy
 live in `oer-chips-family-boot::drivers::brownout`; the chip's waits,
 thresholds and actions live in `oer-chips-esp32s31-platform-bootstrap`.

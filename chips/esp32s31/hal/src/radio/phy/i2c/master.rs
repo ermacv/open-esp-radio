@@ -3,10 +3,6 @@
 //! binding. Serial-byte sequencing belongs to
 //! `oer_chips_family_radio_phy::serial`.
 #![forbid(unsafe_code)]
-use super::commands::{
-    PHY_I2C_COMMAND_MEMORY_DYNAMIC_INDICES, PHY_I2C_COMMAND_MEMORY_ENTRY_COUNT,
-    PHY_I2C_COMMAND_MEMORY_TEMPLATE, PhyI2cCommandMemoryInputs,
-};
 use super::{Address, Host, Profile, Route};
 use crate::peripherals::analog_bus::{
     configure_host_map, data, is_busy, publish_command, publish_read_mask, select_parallel_host_map,
@@ -129,23 +125,6 @@ impl<P: Placement> oer_chips_family_radio_phy::i2c::PhyI2cParallelAccess for Mas
         publish_command(self.master, Host::Host0, address, value, ReadWrite::Write);
         let (address, value) = pair.second;
         publish_command(self.master, Host::Host1, address, value, ReadWrite::Write);
-    }
-}
-impl PhyI2cCommandMemoryInputs {
-    /// The command memory's entries in slot order: the template, its
-    /// dynamic slots holding these inputs' values.
-    pub fn command_memory_entries(self) -> [(Address, u8); PHY_I2C_COMMAND_MEMORY_ENTRY_COUNT] {
-        let mut entries = PHY_I2C_COMMAND_MEMORY_TEMPLATE;
-        let mut dynamic = PHY_I2C_COMMAND_MEMORY_DYNAMIC_INDICES
-            .into_iter()
-            .zip(self.dynamic_values())
-            .peekable();
-        for (slot, entry) in entries.iter_mut().enumerate() {
-            if let Some((_, value)) = dynamic.next_if(|(index, _)| *index == slot) {
-                entry.1 = value;
-            }
-        }
-        entries
     }
 }
 

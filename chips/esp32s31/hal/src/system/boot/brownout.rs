@@ -1,4 +1,6 @@
-//! The brownout detector's register port for the family driver.
+//! The brownout detector's register port for the family driver, and the
+//! analog bus as the driver's threshold port, with the boot's wait as the
+//! bus's: where the HAL joins the family's driver to the bus.
 //! The application policy: ESP-IDF's application replaces the
 //! bootloader's analog mode-1 reset with the software-controlled mode-0
 //! detector, once, before the application runs, and the boot stops unless
@@ -18,15 +20,20 @@
 //! the same order. The interrupt enables (`LP_ANA.INT_ENA`) are left as
 //! found: no handler is installed.
 
-use crate::peripherals::analog_bus::{Request, routed_field};
+use crate::peripherals::analog_bus::{self, Fault, Master, Request, Wait, Window, routed_field};
 use oer_chips_esp32s31_pac::Bits;
 use oer_chips_esp32s31_pac::{analog_i2c, instances, lp_ana::LpAnaBrownout};
 use oer_chips_family_boot::{
     Access,
-    drivers::brownout::{Mode0, Registers, Settings},
+    drivers::brownout::{Mode0, Registers, Settings, ThresholdBus},
+    wait::{BootWindow, Opening, WaitFailure},
 };
 use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
+use oer_portable_clock::Clock;
 use oer_portable_mmio::{Fixed, Placement};
+
+#[cfg(test)]
+mod tests;
 
 /// The detector's threshold field on its routed byte.
 pub const BROWNOUT_THRESHOLD: AnalogField<Request> =
@@ -38,6 +45,41 @@ pub const BROWNOUT_THRESHOLD: AnalogField<Request> =
 /// A threshold level in its field, made by [`AnalogField::place`] on
 /// [`BROWNOUT_THRESHOLD`].
 pub type BrownoutLevel = FieldValue<Request>;
+
+/// The boot's wait: a named boot wait under the boot's deadline.
+impl<'window, 'clock, C: Clock + ?Sized> Wait for Opening<'window, 'clock, C> {
+    type Exhausted = WaitFailure;
+    type Window = BootWindow<'window, 'clock, C>;
+    fn open<R>(self, body: impl FnOnce(&mut BootWindow<'window, 'clock, C>) -> R) -> R {
+        Opening::open(self, body)
+    }
+}
+
+impl<C: Clock + ?Sized> Window for BootWindow<'_, '_, C> {
+    type Exhausted = WaitFailure;
+    fn until_idle(&mut self, mut idle: impl FnMut() -> bool) -> Result<(), WaitFailure> {
+        self.poll(|| idle().then_some(()))
+    }
+    /// A boot window's attempt is one sample: the first observation of a
+    /// published command is an attempt of its own.
+    fn after_start(&mut self, idle: impl FnMut() -> bool) -> Result<(), WaitFailure> {
+        self.until_idle(idle)
+    }
+}
+
+/// The boot's threshold port: the bus writes the brownout field to its end
+/// in the threshold's window.
+impl<P: Placement> ThresholdBus for Master<'_, P> {
+    type Value = FieldValue<Request>;
+    type Fault = Fault<WaitFailure>;
+    fn write_field<C: Clock + ?Sized>(
+        &mut self,
+        value: FieldValue<Request>,
+        wait: Opening<'_, '_, C>,
+    ) -> Result<(), Fault<WaitFailure>> {
+        analog_bus::write_field(self.renew(), value, wait)
+    }
+}
 
 /// The brownout detector's control words.
 #[must_use = "dropping a register owner permanently loses its register authority"]

@@ -1106,13 +1106,12 @@ golden!(
     PhyI2cCommandRam,
     instances::i2c_ana_mst_mem::SIZE / 4,
     |b| {
-        crate::peripherals::analog_bus::load_command_memory(
-            &mut b,
-            &crate::radio::phy::i2c::PhyI2cCommandMemoryInputs::new(
-                0x11, 0x22, 0x33, 0x3e, 0x55, 0x66,
-            )
-            .command_memory_entries(),
+        let inputs = crate::radio::phy::i2c::PhyI2cCommandMemoryInputs::new(
+            0x11, 0x22, 0x33, 0x3e, 0x55, 0x66,
         );
+        crate::peripherals::analog_bus::load_command_memory(&mut b, |slot| {
+            inputs.command_memory_entry(slot)
+        });
     },
     [
         (

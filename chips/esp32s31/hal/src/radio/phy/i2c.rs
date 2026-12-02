@@ -675,8 +675,8 @@ pub fn configure_command_memory(
     registers: &mut impl SharedPhyAccess,
     inputs: PhyI2cCommandMemoryInputs,
 ) {
-    let entries = inputs.command_memory_entries();
-    analog_bus::load_command_memory(&mut phy_blocks_mut(registers).phy_i2c_command_ram, &entries);
+    let entry = |slot| inputs.command_memory_entry(slot);
+    analog_bus::load_command_memory(&mut phy_blocks_mut(registers).phy_i2c_command_ram, entry);
 }
 
 #[cfg(test)]

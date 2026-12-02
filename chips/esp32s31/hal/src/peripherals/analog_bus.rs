@@ -1,6 +1,5 @@
 //! The analog I2C master (`I2C_ANA_MST`) and its command memory: the bus of
-//! the analog register space, a device below every user of that space (the
-//! boot's brownout threshold, the PHY).
+//! the analog register space, a device below every user of that space.
 //!
 //! A transaction is a plain function lent the master by `&mut`, generic over
 //! its placement, that runs to its end: a byte read, a byte write, a field
@@ -23,24 +22,24 @@ use oer_chips_esp32s31_pac::{
     i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
     i2c_ana_mst_mem::{PhyI2cCommandRam, command_memory},
 };
-use oer_chips_family_boot::{
-    drivers::brownout::ThresholdBus,
-    wait::{BootWindow, Opening, WaitFailure},
-};
 use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
 use oer_portable_bounded::Index;
-use oer_portable_clock::Clock;
 use oer_portable_mmio::Placement;
 use oer_portable_settle::{Settle, SettleCounter, Started, Unsettled};
 
-/// The master lent to one transaction by its owner (the boot, the PHY): the
-/// transaction takes the lend by value, so the lend ends with it.
+/// The master lent to one transaction by its owner: the transaction takes the
+/// lend by value, so the lend ends with it.
 pub struct Master<'a, P: Placement>(&'a mut I2cAnaMst<P>);
 
 impl<'a, P: Placement> Master<'a, P> {
     /// Lend `master` to one transaction.
     pub(crate) const fn new(master: &'a mut I2cAnaMst<P>) -> Self {
         Self(master)
+    }
+
+    /// Lend the master again to one transaction, while this lend lasts.
+    pub(crate) const fn renew(&mut self) -> Master<'_, P> {
+        Master(self.0)
     }
 }
 
@@ -127,41 +126,6 @@ impl<K: SettleCounter + ?Sized> Window for Started<'_, K> {
     }
 }
 
-/// The boot's wait: a named boot wait under the boot's deadline.
-impl<'window, 'clock, C: Clock + ?Sized> Wait for Opening<'window, 'clock, C> {
-    type Exhausted = WaitFailure;
-    type Window = BootWindow<'window, 'clock, C>;
-    fn open<R>(self, body: impl FnOnce(&mut BootWindow<'window, 'clock, C>) -> R) -> R {
-        Opening::open(self, body)
-    }
-}
-
-impl<C: Clock + ?Sized> Window for BootWindow<'_, '_, C> {
-    type Exhausted = WaitFailure;
-    fn until_idle(&mut self, mut idle: impl FnMut() -> bool) -> Result<(), WaitFailure> {
-        self.poll(|| idle().then_some(()))
-    }
-    /// A boot window's attempt is one sample: the first observation of a
-    /// published command is an attempt of its own.
-    fn after_start(&mut self, idle: impl FnMut() -> bool) -> Result<(), WaitFailure> {
-        self.until_idle(idle)
-    }
-}
-
-/// The boot's threshold port: the bus writes the brownout field to its end
-/// in the threshold's window.
-impl<P: Placement> ThresholdBus for Master<'_, P> {
-    type Value = FieldValue<Request>;
-    type Fault = Fault<WaitFailure>;
-    fn write_field<C: Clock + ?Sized>(
-        &mut self,
-        value: FieldValue<Request>,
-        wait: Opening<'_, '_, C>,
-    ) -> Result<(), Fault<WaitFailure>> {
-        write_field(Master(&mut *self.0), value, wait)
-    }
-}
-
 /// `phy_chip_i2c_readReg`: one byte, a transaction of its own.
 ///
 /// # Errors
@@ -225,20 +189,20 @@ pub fn write_field<P: Placement, W: Wait>(
     })
 }
 
-/// `phy_i2c_master_cmd_mem_init`: the command memory's entries, stored in
-/// slot order. The entries are the table's user's; the memory holds what the
-/// master's hardware sequences replay.
+/// `phy_i2c_master_cmd_mem_init`: every slot of the command memory, in slot
+/// order, holds the entry `entry` gives for it. The entries are the user's.
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_I2C (`phy_i2c_master_cmd_mem_init`).
 pub fn load_command_memory<P: Placement>(
     command_ram: &mut PhyI2cCommandRam<P>,
-    entries: &[(Address, u8); command_memory::COUNT],
+    entry: impl Fn(Index<{ command_memory::COUNT }>) -> (Address, u8),
 ) {
-    for (index, (address, value)) in Index::every().into_iter().zip(entries) {
-        command_ram.write_command_memory(index, |w| {
+    for slot in Index::every() {
+        let (address, value) = entry(slot);
+        command_ram.write_command_memory(slot, |w| {
             w.set_block(address.block())
                 .set_register(address.index())
-                .set_data(*value);
+                .set_data(value);
         });
     }
 }
@@ -465,4 +429,4 @@ pub(crate) fn set_bbpll_calibration<P: Placement>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
