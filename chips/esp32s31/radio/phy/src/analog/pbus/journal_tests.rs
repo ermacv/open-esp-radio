@@ -348,3 +348,61 @@ fn the_restore_is_the_twelve_boundary_writes_of_the_table() {
     .expect("each memory holds its block's window");
     assert_eq!(log.accesses(), expected);
 }
+
+/// A parent of the test: its inputs name the ending and the command.
+struct Parent(oer_chips_esp32s31_hal::radio::phy::pbus::ForceTest);
+
+impl super::ParentForceTest for Parent {
+    type Completion = Result<
+        oer_chips_esp32s31_hal::radio::phy::pbus::ForceTest,
+        oer_chips_esp32s31_hal::radio::phy::pbus::ForceTest,
+    >;
+
+    fn command(&self) -> oer_chips_esp32s31_hal::radio::phy::pbus::ForceTest {
+        self.0
+    }
+
+    fn completed(self) -> Self::Completion {
+        Ok(self.0)
+    }
+
+    fn timed_out(self) -> Self::Completion {
+        Err(self.0)
+    }
+}
+
+#[test]
+fn a_parent_s_force_test_runs_on_the_bus_and_gives_the_parent_its_ending() {
+    let command = CLEAR[3];
+    let run = |idle| {
+        let mut log = JournalLog::new(PbusAnswers::Idle(idle));
+        let memories = RadioMemories::new(&mut log, 0);
+        let counter = VirtualCounter::new(0, 1);
+        let mut record = PhyRecord::Clean;
+        let completion = with_hardware(&log, memories, |hardware| {
+            super::force_for_parent(
+                &counter,
+                hardware,
+                Parent(command),
+                &mut record,
+                WaitSite::TxIq,
+            )
+        })
+        .expect("each memory holds its block's window");
+        (completion, record, PbusEnd::of(&log.accesses()))
+    };
+    // Idle: the command published and closed, the parent's completed input.
+    let (completion, record, end) = run(HostIdle::AfterEachCommand(WINDOW - 1));
+    assert_eq!(completion, Ok(command));
+    assert_eq!(record, PhyRecord::Clean);
+    assert_eq!((end.commands, end.open), (1, false));
+    // Never idle: the command left open, recorded at the parent's site, the
+    // parent's timed-out input.
+    let (completion, record, end) = run(HostIdle::Never);
+    assert_eq!(completion, Err(command));
+    assert_eq!(
+        record.last().map(|last| (last.site, last.transaction)),
+        Some((WaitSite::TxIq, Transaction::Pbus(command)))
+    );
+    assert_eq!((end.commands, end.open), (1, true));
+}
