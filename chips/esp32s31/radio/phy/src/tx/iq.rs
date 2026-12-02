@@ -16,10 +16,7 @@ use crate::{
     analog::{
         i2c::{Address, Field, analog_i2c},
         pbus::ForceTest,
-        rfpll::{
-            RfpllFrequencyAction, RfpllFrequencyCompletion, RfpllFrequencyFailure,
-            RfpllFrequencyRequest, RfpllFrequencyTransition,
-        },
+        rfpll::{RfpllFrequencyOutcome, RfpllFrequencyRequest},
         temperature::{
             PhyTemperatureAction, PhyTemperatureCompletion, PhyTemperatureFailure,
             PhyTemperatureOutcome, PhyTemperatureTransition,
@@ -1289,16 +1286,25 @@ pub struct PhyTxIqInitOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxIqInitFailure {
-    Rfpll(RfpllFrequencyFailure),
+    /// The direct frequency; the record keeps
+    /// [`crate::record::WaitSite::TxIqInitFrequency`].
+    Rfpll(crate::fault::PhyFault),
     Calibration(PhyTxIqCalibrationFailure),
     Temperature(PhyTemperatureFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxIqInitAction {
-    Rfpll(RfpllFrequencyAction),
-    WriteI2c { address: Address, value: u8 },
-    ReadI2cMasked { field: Field },
+    /// The direct frequency, whole: its driver runs
+    /// [`crate::analog::rfpll::set_frequency`].
+    Rfpll(RfpllFrequencyRequest),
+    WriteI2c {
+        address: Address,
+        value: u8,
+    },
+    ReadI2cMasked {
+        field: Field,
+    },
     Calibration(PhyTxIqCalibrationAction),
     Temperature(PhyTemperatureAction),
     Complete(PhyTxIqInitOutcome),
@@ -1307,7 +1313,7 @@ pub enum PhyTxIqInitAction {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxIqInitCompletion {
-    Rfpll(RfpllFrequencyCompletion),
+    Rfpll(Result<RfpllFrequencyOutcome, crate::fault::PhyFault>),
     I2cWritten { address: Address, value: u8 },
     I2cMaskedRead { field: Field, value: u8 },
     Calibration(PhyTxIqCalibrationCompletion),
@@ -1322,7 +1328,7 @@ pub enum PhyTxIqInitTransitionError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum InitStep {
-    Rfpll(RfpllFrequencyTransition),
+    Rfpll,
     TxCap,
     Dcode0,
     Dcode1,
@@ -1363,11 +1369,7 @@ impl PhyTxIqInitTransition {
         let step = if parameters.already_calibrated {
             InitStep::Complete
         } else {
-            InitStep::Rfpll(RfpllFrequencyTransition::new(RfpllFrequencyRequest {
-                crystal_selector: parameters.crystal_selector,
-                frequency_code: 0x985,
-                offset: 0,
-            }))
+            InitStep::Rfpll
         };
         Self {
             parameters,
@@ -1411,7 +1413,11 @@ impl PhyTxIqInitTransition {
 
     pub const fn action(&self) -> PhyTxIqInitAction {
         match self.step {
-            InitStep::Rfpll(transition) => PhyTxIqInitAction::Rfpll(transition.action()),
+            InitStep::Rfpll => PhyTxIqInitAction::Rfpll(RfpllFrequencyRequest {
+                crystal_selector: self.parameters.crystal_selector,
+                frequency_code: 0x985,
+                offset: 0,
+            }),
             InitStep::TxCap => PhyTxIqInitAction::WriteI2c {
                 address: TX_CAP_ADDRESS,
                 value: self.parameters.capacitance[2] | 0xc0,
@@ -1457,18 +1463,10 @@ impl PhyTxIqInitTransition {
         completion: PhyTxIqInitCompletion,
     ) -> Result<(), PhyTxIqInitTransitionError> {
         match (self.step, completion) {
-            (InitStep::Rfpll(mut transition), PhyTxIqInitCompletion::Rfpll(completion)) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyTxIqInitTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    RfpllFrequencyAction::Complete(_) => self.step = InitStep::TxCap,
-                    RfpllFrequencyAction::Failed(failure) => {
-                        self.step = InitStep::Failed(PhyTxIqInitFailure::Rfpll(failure));
-                    }
-                    _ => self.step = InitStep::Rfpll(transition),
-                }
-            }
+            (InitStep::Rfpll, PhyTxIqInitCompletion::Rfpll(result)) => match result {
+                Ok(_) => self.step = InitStep::TxCap,
+                Err(fault) => self.step = InitStep::Failed(PhyTxIqInitFailure::Rfpll(fault)),
+            },
             (
                 InitStep::TxCap,
                 PhyTxIqInitCompletion::I2cWritten {
@@ -2129,7 +2127,7 @@ impl PhyTxIqInitI2cBinding {
 /// Exhaustive lowering of every non-terminal `phy_txiq_cal_init` action.
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyTxIqInitExternalBinding {
-    Rfpll(crate::analog::rfpll::RfpllFrequencyExternalBinding),
+    Rfpll(RfpllFrequencyRequest),
     I2c(PhyTxIqInitI2cBinding),
     Calibration(PhyTxIqCalibrationExternalBinding),
     Temperature(crate::analog::temperature::PhyTemperatureExternalBinding),
@@ -2138,11 +2136,7 @@ pub enum PhyTxIqInitExternalBinding {
 impl PhyTxIqInitExternalBinding {
     pub fn lower(action: PhyTxIqInitAction) -> Result<Self, PhyTxIqExternalBindingError> {
         match action {
-            PhyTxIqInitAction::Rfpll(action) => {
-                crate::analog::rfpll::RfpllFrequencyExternalBinding::lower(action)
-                    .map(Self::Rfpll)
-                    .map_err(|_| PhyTxIqExternalBindingError::UnsupportedAction)
-            }
+            PhyTxIqInitAction::Rfpll(request) => Ok(Self::Rfpll(request)),
             PhyTxIqInitAction::WriteI2c { .. } | PhyTxIqInitAction::ReadI2cMasked { .. } => {
                 PhyTxIqInitI2cBinding::new(action).map(Self::I2c)
             }

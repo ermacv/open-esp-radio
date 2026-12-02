@@ -6,15 +6,16 @@
 
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_portable_settle::SettleCounter;
+#[cfg(test)]
 use oer_portable_time::Duration;
 
 use super::PhyDcodeOutcome;
 use crate::{
     analog::{
         i2c::{FieldValue, RoutedField, analog_i2c, read_field, write_field},
-        rfpll::{SET_TABLE_FREQUENCY_BOUND, TableFrequency, set_table_frequency, table_frequency},
+        rfpll::{TableFrequency, set_table_frequency, table_frequency},
     },
-    executor::wait::{PhyShortDelay, poll::OBSERVATION_MICROS},
+    executor::wait::PhyShortDelay,
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
 };
@@ -47,17 +48,21 @@ const DCODE_HIGH: RoutedField =
 
 /// The longest the clock generator's reset waits: its four field writes'
 /// waits, four each.
+#[cfg(test)]
 pub(crate) const RESET_CKGEN_BOUND: Duration = Duration::from_micros(
-    CKGEN.len() as u64 * crate::analog::i2c::FIELD_WRITE_WAITS * OBSERVATION_MICROS,
+    CKGEN.len() as u64
+        * crate::analog::i2c::FIELD_WRITE_WAITS
+        * crate::executor::wait::poll::OBSERVATION_MICROS,
 );
 
 /// The longest a D-code calibration waits: a table frequency, the reset and
 /// the two reads, for each of the four channels.
+#[cfg(test)]
 pub(crate) const DCODE_BOUND: Duration = Duration::from_micros(
     CHANNELS.len() as u64
-        * (SET_TABLE_FREQUENCY_BOUND.as_micros()
+        * (crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
             + RESET_CKGEN_BOUND.as_micros()
-            + 2 * OBSERVATION_MICROS),
+            + 2 * crate::executor::wait::poll::OBSERVATION_MICROS),
 );
 
 /// `phy_reset_ckgen`, whole: the two D-code sources selected off and the

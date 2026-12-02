@@ -2,10 +2,7 @@
 mod hardware;
 use super::wait::{PhyShortDelay, Waited};
 use crate::{
-    analog::{
-        pbus::ForceTest,
-        rfpll::{RfpllFrequencyAction, RfpllFrequencyCompletion},
-    },
+    analog::{pbus::ForceTest, rfpll::TableFrequency},
     calibration::{
         baseband::PhyGainMemoryEntry,
         estimator::{PhyDcIqAction, PhyDcIqCompletion},
@@ -43,11 +40,14 @@ pub(crate) trait Hardware {
         counter: &K,
         command: PhyDcIqAction,
     ) -> Result<PhyDcIqCompletion, RxError>;
+    /// The table frequency, whole: set, or not ready, its record written;
+    /// the program decides on it.
     fn frequency<D: PhyShortDelay, C: Clock + oer_portable_settle::SettleCounter>(
         &mut self,
         clock: &C,
-        command: RfpllFrequencyAction,
-    ) -> Result<RfpllFrequencyCompletion, RxError>;
+        frequency: TableFrequency,
+        record: &mut crate::record::PhyRecord,
+    ) -> Result<(), crate::fault::PhyFault>;
     /// The field write, whole, each wait in its own settle; one that ran out is written
     /// to the record.
     fn write_field<C: Clock + oer_portable_settle::SettleCounter>(
@@ -129,8 +129,7 @@ fn atom<D: PhyShortDelay, R: Hardware, C: Clock + oer_portable_settle::SettleCou
             complete!(step, result)
         }
         RxStep::Frequency(step) => {
-            let command = step.command();
-            let result = registers.frequency::<D, _>(clock, command);
+            let result = registers.frequency::<D, _>(clock, step.frequency(), record);
             complete!(step, result)
         }
         RxStep::Estimator(step) => {

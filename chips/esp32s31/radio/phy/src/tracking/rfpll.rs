@@ -26,21 +26,22 @@ pub struct Observation {
 }
 
 use crate::analog::frequency::{
-    PhyFrequencyCapCorrection, PhyFrequencyCapMemoryAction, PhyFrequencyCapMemoryCompletion,
-    PhyFrequencyCapMemoryOutcome, PhyFrequencyCapMemoryRequest, PhyFrequencyCapMemoryTransition,
+    PhyFrequencyCapCorrection, PhyFrequencyCapMemoryOutcome, PhyFrequencyCapMemoryRequest,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Search(search::Action),
-    Memory(PhyFrequencyCapMemoryAction),
+    /// The memory's correction, whole: its executor runs
+    /// [`crate::analog::frequency::cap_memory`].
+    Memory(PhyFrequencyCapMemoryRequest),
     Complete(Outcome),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Completion {
     Search(search::Completion),
-    Memory(PhyFrequencyCapMemoryCompletion),
+    Memory(PhyFrequencyCapMemoryOutcome),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,7 +62,7 @@ enum Step {
     Search(search::Search),
     Memory {
         search: search::Outcome,
-        transition: PhyFrequencyCapMemoryTransition,
+        request: PhyFrequencyCapMemoryRequest,
     },
     Complete(Outcome),
 }
@@ -86,7 +87,7 @@ impl Correction {
     pub const fn action(&self) -> Action {
         match &self.step {
             Step::Search(search) => Action::Search(search.action()),
-            Step::Memory { transition, .. } => Action::Memory(transition.action()),
+            Step::Memory { request, .. } => Action::Memory(*request),
             Step::Complete(outcome) => Action::Complete(*outcome),
         }
     }
@@ -106,28 +107,19 @@ impl Correction {
                     } else {
                         Step::Memory {
                             search,
-                            transition: PhyFrequencyCapMemoryTransition::new(
-                                PhyFrequencyCapMemoryRequest {
-                                    correction: PhyFrequencyCapCorrection::from_delta(
-                                        search.delta(),
-                                    ),
-                                    current_channel: self.current_channel,
-                                },
-                            ),
+                            request: PhyFrequencyCapMemoryRequest {
+                                correction: PhyFrequencyCapCorrection::from_delta(search.delta()),
+                                current_channel: self.current_channel,
+                            },
                         }
                     };
                 }
             }
-            (Step::Memory { search, transition }, Completion::Memory(completion)) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| Error::WrongCompletion)?;
-                if let PhyFrequencyCapMemoryAction::Complete(memory) = transition.action() {
-                    self.step = Step::Complete(Outcome {
-                        search: *search,
-                        memory: Some(memory),
-                    });
-                }
+            (Step::Memory { search, .. }, Completion::Memory(memory)) => {
+                self.step = Step::Complete(Outcome {
+                    search: *search,
+                    memory: Some(memory),
+                });
             }
             (Step::Complete(_), _) => return Err(Error::AlreadyComplete),
             _ => return Err(Error::WrongCompletion),

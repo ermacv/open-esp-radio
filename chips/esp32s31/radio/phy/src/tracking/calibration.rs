@@ -146,7 +146,7 @@ pub struct PhyCalibrationPbusClearCompletion {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyCalibrationDcodeCompletion {
-    result: Result<crate::analog::dcode::PhyDcodeOutcome, crate::analog::dcode::PhyDcodeFailure>,
+    result: Result<crate::analog::dcode::PhyDcodeOutcome, crate::fault::PhyFault>,
 }
 
 /// Opaque terminal result of complete RX-DC calibration and table generation.
@@ -241,7 +241,8 @@ pub struct PhyCalibrationTxGainCompletion {
 pub enum PhyCalibrationTrackingFailure {
     /// A force test of the PBUS clear ran out; the record keeps which.
     PbusClearTimedOut,
-    Dcode(crate::analog::dcode::PhyDcodeFailure),
+    /// The D-code; the record keeps [`crate::record::WaitSite::TrackingDcode`].
+    Dcode(crate::fault::PhyFault),
     RxGain(crate::rx::gain::PhyRxGainInitFailure),
     Channel(crate::channel::PhyChipChannelFailure),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetFailure),
@@ -685,12 +686,11 @@ impl PhyCalibrationTrackingTransition {
         PhyCalibrationPbusClearTransition::lower(self.action())
     }
 
-    /// Lower the selected common calibration step into the existing complete
-    /// RFPLL/MMIO/PHY-I2C DCODE graph.
+    /// Lower the selected common calibration step into its whole D-code.
     pub fn begin_dcode(
         &self,
     ) -> Result<PhyCalibrationDcodeTransition, PhyCalibrationTrackingChildError> {
-        PhyCalibrationDcodeTransition::lower(self.action(), self.parameters.crystal_selector)
+        PhyCalibrationDcodeTransition::lower(self.action())
     }
 
     /// Lower the selected common refresh into complete RX-DC calibration and
@@ -805,10 +805,10 @@ pub struct PhyCalibrationPbusClearTransition {
     _owned: (),
 }
 
-/// Non-cloneable calibration-child owner for complete DCODE calibration.
+/// Non-cloneable calibration-child owner for one whole D-code.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyCalibrationDcodeTransition {
-    child: crate::analog::dcode::PhyDcodeTransition,
+    _owned: (),
 }
 
 /// Non-cloneable calibration-child owner for complete RX-gain recalibration.
@@ -1028,46 +1028,33 @@ impl PhyCalibrationRxGainTransition {
 }
 
 impl PhyCalibrationDcodeTransition {
-    pub(crate) fn transition_mut(&mut self) -> &mut crate::analog::dcode::PhyDcodeTransition {
-        &mut self.child
-    }
     fn lower(
         parent_action: PhyCalibrationTrackingAction,
-        crystal_selector: u8,
     ) -> Result<Self, PhyCalibrationTrackingChildError> {
         if parent_action != PhyCalibrationTrackingAction::CalibrateDcode {
             return Err(PhyCalibrationTrackingChildError::UnsupportedAction);
         }
-        Ok(Self {
-            child: crate::analog::dcode::PhyDcodeTransition::new(
-                crate::analog::dcode::PhyDcodeParameters { crystal_selector },
-            ),
-        })
+        Ok(Self { _owned: () })
     }
 
-    pub const fn action(&self) -> crate::analog::dcode::PhyDcodeAction {
-        self.child.action()
-    }
-
-    #[cfg(test)]
-    pub fn lower_external(
-        &self,
-    ) -> Result<
-        crate::analog::dcode::PhyDcodeExternalBinding,
-        crate::analog::dcode::PhyDcodeBindingError,
-    > {
-        crate::analog::dcode::PhyDcodeExternalBinding::lower(self.action())
-    }
-
-    pub fn commit(self) -> Result<PhyCalibrationTrackingCompletion, Self> {
-        let result = match self.child.action() {
-            crate::analog::dcode::PhyDcodeAction::Complete(outcome) => Ok(outcome),
-            crate::analog::dcode::PhyDcodeAction::Failed(failure) => Err(failure),
-            _ => return Err(self),
-        };
-        Ok(PhyCalibrationTrackingCompletion::DcodeCompleted(
-            PhyCalibrationDcodeCompletion { result },
-        ))
+    /// The D-code, whole, and its proof; a wait that runs out is written to
+    /// `record`.
+    pub fn run<
+        D: crate::executor::wait::PhyShortDelay,
+        K: oer_portable_settle::SettleCounter + ?Sized,
+    >(
+        self,
+        counter: &K,
+        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+        record: &mut crate::record::PhyRecord,
+    ) -> PhyCalibrationTrackingCompletion {
+        let result = crate::analog::dcode::dcode::<D, _>(
+            counter,
+            registers,
+            record,
+            crate::record::WaitSite::TrackingDcode,
+        );
+        PhyCalibrationTrackingCompletion::DcodeCompleted(PhyCalibrationDcodeCompletion { result })
     }
 }
 

@@ -3,7 +3,6 @@ use crate::serial::PhyI2cError;
 use oer_portable_clock::Timer;
 mod channel_gain;
 mod dc_iq;
-mod dcode;
 mod power;
 mod wifi_i2c;
 pub(crate) struct TestDelay;
@@ -50,8 +49,6 @@ impl Wake for WakeCount {
 pub(crate) struct Io {
     actions: Vec<PhyColdI2cAction>,
     rfpll_actions: Vec<crate::tracking::rfpll::Action>,
-    frequency_actions: Vec<crate::analog::rfpll::RfpllFrequencyAction>,
-    frequency_failure: bool,
     i2c_write_publication: Option<(Rc<VirtualClock<1>>, u64)>,
     i2c_busy_after_write: bool,
     i2c_observation_clock: Option<Rc<VirtualClock<1>>>,
@@ -124,47 +121,6 @@ impl Io {
             },
         )
     }
-    pub(super) fn frequency<D: crate::executor::wait::PhyShortDelay>(
-        &mut self,
-        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
-    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure> {
-        use crate::analog::rfpll::{
-            RfpllFrequencyAction as Action, RfpllFrequencyCompletion as Completion,
-            RfpllFrequencyExternalBinding as Binding,
-        };
-        self.atom();
-        if self.frequency_failure {
-            return Err(Failure::Binding);
-        }
-        Ok(match binding {
-            Binding::Mmio(binding) => {
-                self.frequency_actions.push(binding.action());
-                match binding.action() {
-                    Action::StartChannelSwitch {
-                        frequency_index,
-                        crystal_selector,
-                    } => Completion::ChannelSwitchStarted {
-                        frequency_index,
-                        crystal_selector,
-                    },
-                    Action::ClearChannelSwitch => Completion::ChannelSwitchCleared,
-                    Action::ReadChannelReady { .. } => {
-                        Completion::ChannelReadyObserved { ready: true }
-                    }
-                    Action::ConfigureNrx { frequency_mhz } => {
-                        Completion::NrxConfigured { frequency_mhz }
-                    }
-                    _ => return Err(Failure::Binding),
-                }
-            }
-            Binding::Timer(binding) => {
-                crate::executor::wait::short_limit::<D>(u64::from(binding.micros()))
-                    .ok_or(Failure::Binding)?;
-                binding.into_completion()
-            }
-            Binding::I2c(_) => return Err(Failure::Binding),
-        })
-    }
     pub(super) fn prepare_rfpll_command(
         &mut self,
         kind: crate::tracking::observation::RfpllCommand,
@@ -202,9 +158,6 @@ impl Io {
         &mut self,
         action: crate::tracking::rfpll::Action,
     ) -> Result<crate::tracking::rfpll::Completion, Failure> {
-        use crate::analog::frequency::{
-            PhyFrequencyCapMemoryAction as Memory, PhyFrequencyCapMemoryCompletion as Done,
-        };
         use crate::tracking::rfpll::{Action, Completion, search};
         self.atom();
         if self.rfpll_failure == Some(self.rfpll_actions.len()) {
@@ -249,32 +202,17 @@ impl Io {
                 }
                 search::Action::Complete(_) => return Err(Failure::Binding),
             }),
-            Action::Memory(action) => Completion::Memory(match action {
-                Memory::ReadMemory {
-                    entry_index,
-                    address,
-                } => Done::MemoryRead {
-                    entry_index,
-                    address,
-                    value: crate::analog::frequency::read_word(
-                        0xa500_0000 | u32::from(entry_index),
+            // The whole correction as one atom: every entry written.
+            Action::Memory(request) => {
+                Completion::Memory(crate::analog::frequency::PhyFrequencyCapMemoryOutcome {
+                    entries_updated: crate::analog::frequency::PHY_FREQUENCY_TABLE_ENTRY_COUNT,
+                    entries_out_of_range: 0,
+                    correction: request.correction,
+                    restored_frequency_index: crate::analog::frequency::phy_frequency_channel_index(
+                        request.current_channel,
                     ),
-                },
-                Memory::WriteMemory {
-                    entry_index,
-                    address,
-                    mode,
-                    ..
-                } => Done::MemoryWritten {
-                    entry_index,
-                    address,
-                    mode,
-                },
-                Memory::RestoreChannelIndex { frequency_index } => {
-                    Done::ChannelIndexRestored { frequency_index }
-                }
-                Memory::Complete(_) => return Err(Failure::Binding),
-            }),
+                })
+            }
             Action::Complete(_) => return Err(Failure::Binding),
         })
     }
@@ -382,16 +320,6 @@ impl Registers for Io {
             measured,
         )
         .unwrap_or_else(Step::Failure)
-    }
-    fn rfpll_atom<
-        D: crate::executor::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
-    >(
-        &mut self,
-        _clock: &C,
-        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
-    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure> {
-        self.frequency::<D>(binding)
     }
     fn i2c_status(&mut self) -> u8 {
         self.atom();
@@ -959,16 +887,6 @@ impl Registers for CommandCost<'_> {
         }
         step
     }
-    fn rfpll_atom<
-        D: crate::executor::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
-    >(
-        &mut self,
-        clock: &C,
-        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
-    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure> {
-        self.io.rfpll_atom::<D, _>(clock, binding)
-    }
     fn i2c_status(&mut self) -> u8 {
         self.io.i2c_status()
     }
@@ -1112,7 +1030,6 @@ fn a_voluntary_yield_between_rmw_commands_is_not_a_hardware_timeout() {
 
 #[test]
 fn rfpll_preserves_signed_search_and_all_memory_effects_at_bounded_checkpoints() {
-    use crate::analog::frequency::PhyFrequencyCapMemoryAction as Memory;
     use crate::tracking::rfpll::{Action, Correction, search::Status};
     // Exhausted search, directional boundaries, accepted negative requests,
     // nine-bit upper boundary, and a nonzero correction in each direction.
@@ -1214,17 +1131,6 @@ fn rfpll_preserves_signed_search_and_all_memory_effects_at_bounded_checkpoints()
                                 ]
                             ));
                         }
-                        Action::Memory(Memory::ReadMemory { entry_index, .. }) => {
-                            // A read entry is written in the same atom, or
-                            // left unwritten when its code leaves the range.
-                            let unwritten = actions.len() == 1;
-                            let written_here = matches!(
-                                actions,
-                                [_, Action::Memory(Memory::WriteMemory { entry_index: w, .. })]
-                                    if *w == entry_index
-                            );
-                            assert!(unwritten || written_here);
-                        }
                         _ => assert_eq!(actions.len(), 1),
                     }
                     clock
@@ -1245,29 +1151,36 @@ fn rfpll_preserves_signed_search_and_all_memory_effects_at_bounded_checkpoints()
                     })
                     .collect::<Vec<_>>()
             };
-            let native_written = old
-                .rfpll_actions
-                .iter()
-                .filter(|a| matches!(a, Action::Memory(Memory::WriteMemory { .. })))
-                .count();
-            assert_eq!(
-                effects(io.rfpll_actions.clone()),
-                effects(old.rfpll_actions)
-            );
-            assert_eq!(correction.action(), Action::Complete(expected));
-            let writes = |actions: &[Action]| {
+            let memories = |actions: &[Action]| {
                 actions
                     .iter()
-                    .filter(|a| matches!(a, Action::Memory(Memory::WriteMemory { .. })))
-                    .count()
+                    .filter_map(|a| match a {
+                        Action::Memory(request) => Some(*request),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
             };
-            let written = writes(&io.rfpll_actions);
-            assert_eq!(written, native_written);
+            assert_eq!(
+                effects(io.rfpll_actions.clone()),
+                effects(old.rfpll_actions.clone())
+            );
+            assert_eq!(correction.action(), Action::Complete(expected));
+            let requested = memories(&io.rfpll_actions);
+            assert_eq!(requested, memories(&old.rfpll_actions));
             match (expected.search.delta(), expected.memory) {
-                (0, _) => assert_eq!(written, 0),
-                (_, Some(memory)) => {
-                    assert_eq!(written, usize::from(memory.entries_updated));
-                    assert_eq!(memory.entries_updated + memory.entries_out_of_range, 85);
+                (0, memory) => {
+                    assert!(requested.is_empty());
+                    assert_eq!(memory, None);
+                }
+                (delta, Some(memory)) => {
+                    // One whole correction, of the search's delta, at the
+                    // channel it was asked for.
+                    let [request] = requested[..] else {
+                        panic!("one correction: {requested:?}");
+                    };
+                    assert_eq!(request.correction.delta(), delta);
+                    assert_eq!(request.current_channel, channel);
+                    assert_eq!(memory.correction, request.correction);
                 }
                 (_, None) => panic!("a correction updates the memory"),
             }
@@ -1742,141 +1655,6 @@ fn rfpll_ready_peer_stops_after_each_atom() {
         (timing.polls, timing.pending, timing.maximum_micros),
         (3, 3, 10)
     );
-}
-
-#[test]
-fn cold_rfpll_keeps_the_first_sample_wait_and_the_native_attempt_budget() {
-    let clock = VirtualClock::<1>::new();
-    let mut io = Io {
-        byte: 15,
-        ..Io::default()
-    };
-    let atoms = io.atoms.clone();
-    let mut transaction = read();
-    let mut job = Job::counted_i2c(&mut transaction, clock.now()).expect("deadline fits");
-    let (waker, _) = context();
-    let mut cx = Context::from_waker(&waker);
-    {
-        let mut driver = core::pin::pin!(drive::<TestDelay, _, _>(
-            &mut job, &mut io, &clock, None, None, None
-        ));
-        assert!(driver.as_mut().poll(&mut cx).is_pending()); // publish
-        assert_eq!(atoms.get(), 1);
-        assert!(driver.as_mut().poll(&mut cx).is_pending()); // register the first 1-us wait
-        assert_eq!(atoms.get(), 1);
-        assert!(driver.as_mut().poll(&mut cx).is_pending()); // no early observation
-        assert_eq!(atoms.get(), 1);
-        clock.advance(Duration::from_micros(1)).expect("time fits");
-        assert!(driver.as_mut().poll(&mut cx).is_pending()); // consume ready
-        assert_eq!(atoms.get(), 2);
-        assert_eq!(driver.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
-    }
-    assert!(job.finished);
-    // The old for-loop needs a software terminal-recognition attempt after
-    // observing readiness; using that last attempt for hardware still fails.
-    let mut transaction = read();
-    let mut cursor = i2c::Counted::new(&mut transaction);
-    cursor.remaining = 2;
-    let mut hw = super::io::Io::Test(&mut io);
-    assert_eq!(cursor.advance_one(&mut hw, clock.now()), Ok(Step::Runnable));
-    assert!(matches!(
-        cursor.advance_one(&mut hw, clock.now()),
-        Ok(Step::WaitAt(_))
-    ));
-    clock.advance(Duration::from_micros(1)).expect("time fits");
-    assert_eq!(cursor.advance_one(&mut hw, clock.now()), Ok(Step::Runnable));
-    assert_eq!(
-        cursor.advance_one(&mut hw, clock.now()),
-        Err(Failure::TimedOut)
-    );
-}
-
-#[test]
-fn cold_and_direct_rfpll_share_the_same_rmw_atoms_and_preserve_identity() {
-    use crate::analog::rfpll::{RfpllFrequencyAction, RfpllFrequencyI2cBinding};
-    let clock = VirtualClock::<1>::new();
-    let action = RfpllFrequencyAction::WriteMasked {
-        value: placed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 1),
-    };
-    let mut direct = Io {
-        byte: 0xa5,
-        ..Io::default()
-    };
-    let mut cold = Io {
-        byte: 0xa5,
-        ..Io::default()
-    };
-    let mut direct_binding = RfpllFrequencyI2cBinding::new(action).expect("valid RFPLL write");
-    rfpll::direct_i2c(
-        &mut super::io::Io::Test(&mut direct),
-        &clock,
-        direct_binding.transaction_mut(),
-        None,
-        false,
-        rfpll::I2cBoundary::Transaction,
-    )
-    .expect("direct command completes");
-    let expected = direct_binding
-        .into_completion()
-        .expect("direct identity retained");
-    let mut binding = RfpllFrequencyI2cBinding::new(action).expect("valid RFPLL write");
-    let (waker, _) = context();
-    let mut cx = Context::from_waker(&waker);
-    {
-        let mut job =
-            Job::counted_i2c(binding.transaction_mut(), clock.now()).expect("deadline fits");
-        let mut driver = core::pin::pin!(drive::<TestDelay, _, _>(
-            &mut job, &mut cold, &clock, None, None, None
-        ));
-        loop {
-            match driver.as_mut().poll(&mut cx) {
-                Poll::Ready(result) => {
-                    assert_eq!(result, Ok(()));
-                    break;
-                }
-                Poll::Pending => {
-                    clock.advance_to_next_deadline();
-                }
-            }
-        }
-    }
-    assert_eq!(
-        binding.into_completion().expect("cold command completes"),
-        expected
-    );
-    assert_eq!(cold.byte, direct.byte);
-    assert_eq!(cold.actions, direct.actions);
-}
-
-#[test]
-fn cold_rfpll_waits_between_busy_retries_and_fails_overflow_before_publishing() {
-    let clock = VirtualClock::<1>::new();
-    let mut io = Io::default();
-    io.busy.set(true);
-    let mut transaction = read();
-    let mut cursor = i2c::Counted::new(&mut transaction);
-    cursor.remaining = 2;
-    let mut hw = super::io::Io::Test(&mut io);
-    for _ in 0..2 {
-        assert!(matches!(
-            cursor.advance_one(&mut hw, clock.now()),
-            Ok(Step::WaitAt(_))
-        ));
-        clock.advance(Duration::from_micros(1)).expect("time fits");
-    }
-    assert_eq!(
-        cursor.advance_one(&mut hw, clock.now()),
-        Err(Failure::TimedOut)
-    );
-    assert_eq!(io.actions.len(), 2);
-    assert!(matches!(
-        transaction.action(),
-        PhyColdI2cAction::StartRead { .. }
-    ));
-    assert!(matches!(
-        Job::counted_i2c(&mut transaction, Instant::from_micros(u64::MAX)),
-        Err(Failure::DeadlineOverflow)
-    ));
 }
 
 #[test]

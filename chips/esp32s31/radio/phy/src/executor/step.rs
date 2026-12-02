@@ -1,6 +1,5 @@
 //! Private PHY transport jobs. Hardware ownership stays with the caller.
 mod channel_gain;
-mod i2c;
 mod io;
 pub(crate) mod power;
 pub(crate) mod rfpll;
@@ -66,14 +65,7 @@ enum Work<'a> {
         completion: &'a mut Option<crate::channel::PhyChipChannelCompletion>,
         gain: channel_gain::Cursor,
     },
-    Dcode {
-        transition: &'a mut crate::analog::dcode::PhyDcodeTransition,
-        lock: &'a mut Option<bool>,
-        remaining: u32,
-        i2c: Option<crate::analog::dcode::PhyDcodeI2cBinding>,
-    },
     Rfpll(rfpll::Run<'a>),
-    CountedI2c(i2c::Counted<'a>),
     I2c(&'a mut PhyColdI2cTransaction),
     Code(Option<u8>),
 }
@@ -118,34 +110,8 @@ impl<'a> Job<'a> {
     pub(crate) fn rfpll(cursor: rfpll::Cursor<'a>, now: Instant) -> Result<Self, Failure> {
         Self::new(Work::Rfpll(rfpll::Run::new(cursor)), now, false)
     }
-    pub(crate) fn counted_i2c(
-        transaction: &'a mut PhyColdI2cTransaction,
-        now: Instant,
-    ) -> Result<Self, Failure> {
-        let mut job = Self::new(Work::CountedI2c(i2c::Counted::new(transaction)), now, false)?;
-        // Counted paths use the existing attempt budget rather than an elapsed answer
-        // window; Driver must not clamp its real waits to a direct deadline.
-        job.deadline = Instant::from_micros(u64::MAX);
-        Ok(job)
-    }
     pub(crate) fn code(now: Instant) -> Result<Self, Failure> {
         Self::new(Work::Code(None), now, false)
-    }
-    pub(crate) fn dcode(
-        transition: &'a mut crate::analog::dcode::PhyDcodeTransition,
-        lock: &'a mut Option<bool>,
-        now: Instant,
-    ) -> Result<Self, Failure> {
-        Self::new(
-            Work::Dcode {
-                transition,
-                lock,
-                remaining: 100_000,
-                i2c: None,
-            },
-            now,
-            false,
-        )
     }
     pub(crate) fn channel(
         binding: &'a mut Option<crate::channel::PhyChipChannelExternalBinding>,
@@ -237,80 +203,6 @@ impl<'a> Job<'a> {
                     Ok(Step::Runnable)
                 };
             }
-            Work::Dcode {
-                transition,
-                lock,
-                remaining,
-                i2c,
-            } => {
-                use crate::analog::dcode::{
-                    PhyDcodeAction as Action, PhyDcodeCompletion as Completion,
-                    PhyDcodeExternalBinding as Binding,
-                };
-                if lock.is_some()
-                    || matches!(transition.action(), Action::Complete(_) | Action::Failed(_))
-                {
-                    return Ok(Step::Complete);
-                }
-                if *remaining == 0 {
-                    return Err(Failure::Target(
-                        crate::target_executor::PhyTargetPortError::RfOperationLimit,
-                    ));
-                }
-                *remaining -= 1;
-                self.ready_started = Some(clock.now());
-                let next = if i2c.is_none() {
-                    Some(Binding::lower(transition.action()).map_err(|_| Failure::Binding)?)
-                } else {
-                    None
-                };
-                let completion = match next {
-                    Some(Binding::Rfpll(binding)) => {
-                        Some(Completion::Rfpll(io.frequency::<D, _>(clock, binding)?))
-                    }
-                    Some(Binding::I2c(binding)) => {
-                        // Retain both RMW bytes before publishing the first.
-                        *i2c = Some(binding);
-                        None
-                    }
-                    None => None,
-                };
-                let completion = if let Some(completion) = completion {
-                    completion
-                } else {
-                    let binding = i2c.as_mut().ok_or(Failure::Binding)?;
-                    // A byte command retains its original twenty-us settle;
-                    // previous bytes and executor suspension use none of it.
-                    rfpll::direct_i2c(
-                        &mut io,
-                        clock,
-                        binding.transaction_mut(),
-                        None,
-                        false,
-                        rfpll::I2cBoundary::Command,
-                    )?;
-                    if !matches!(binding.action(), PhyColdI2cAction::Complete(_)) {
-                        return Ok(Step::Runnable);
-                    }
-                    i2c.take()
-                        .ok_or(Failure::Binding)?
-                        .into_completion()
-                        .map_err(|_| Failure::Binding)?
-                };
-                if let Completion::Rfpll(
-                    crate::analog::rfpll::RfpllFrequencyCompletion::MaskedRead {
-                        field: crate::analog::i2c::analog_i2c::rfpll::lock_status::LOCK_STATUS,
-                        value,
-                    },
-                ) = completion
-                {
-                    **lock = Some(value != 0);
-                }
-                transition
-                    .advance(completion)
-                    .map_err(|_| Failure::Binding)?;
-                return Ok(Step::Runnable);
-            }
             Work::Rfpll(run) => {
                 return io.advance_rfpll::<D, _>(
                     clock,
@@ -319,7 +211,6 @@ impl<'a> Job<'a> {
                     self.rfpll_observed,
                 );
             }
-            Work::CountedI2c(cursor) => return cursor.advance_one(&mut io, now),
             Work::Code(code) => {
                 if code.is_some() {
                     return Ok(Step::Complete);
@@ -610,7 +501,7 @@ impl<
                         },
                         _ => None,
                     });
-                    let now = if matches!(&job.work, Work::Rfpll(_) | Work::Dcode { .. }) {
+                    let now = if matches!(&job.work, Work::Rfpll(_)) {
                         Instant::EPOCH
                     } else {
                         clock.now()

@@ -1,7 +1,7 @@
 //! Typed physical leaves, shared by production and validation owners.
 use super::{
     Clock, ControlCommand, ForceTest, Hardware, PhyDcIqAction, PhyDcIqCompletion,
-    PhyGainMemoryEntry, PhyShortDelay, RfpllFrequencyAction, RfpllFrequencyCompletion, RxError,
+    PhyGainMemoryEntry, PhyShortDelay, RxError, TableFrequency,
 };
 
 impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Hardware for R {
@@ -95,17 +95,16 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Hardware for R 
     fn frequency<D: PhyShortDelay, C: Clock + oer_portable_settle::SettleCounter>(
         &mut self,
         clock: &C,
-        command: RfpllFrequencyAction,
-    ) -> Result<RfpllFrequencyCompletion, RxError> {
-        use crate::analog::rfpll::RfpllFrequencyExternalBinding as B;
-        match B::lower(command).map_err(|_| RxError::WrongCompletion)? {
-            B::Mmio(binding) => Ok(binding.execute_target(self)),
-            B::Timer(binding) => {
-                settle::<D, _>(clock, binding.micros())?;
-                Ok(binding.into_completion())
-            }
-            B::I2c(_) => Err(RxError::WrongCompletion),
-        }
+        frequency: TableFrequency,
+        record: &mut crate::record::PhyRecord,
+    ) -> Result<(), crate::fault::PhyFault> {
+        crate::analog::rfpll::set_table_frequency::<D, _>(
+            clock,
+            self,
+            frequency,
+            record,
+            crate::record::WaitSite::RxProgramFrequency,
+        )
     }
     #[inline]
     fn write_field<C: Clock + oer_portable_settle::SettleCounter>(

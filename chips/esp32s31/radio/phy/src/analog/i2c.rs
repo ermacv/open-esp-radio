@@ -21,10 +21,8 @@ use crate::analog::{
         XtalDutyCalibrationParameters, XtalDutyCalibrationTransition,
     },
     frequency::{
-        PhyChannelFrequencyInitAction, PhyChannelFrequencyInitCompletion,
-        PhyChannelFrequencyInitControl, PhyChannelFrequencyInitFailure,
-        PhyChannelFrequencyInitOutcome, PhyChannelFrequencyInitRequest,
-        PhyChannelFrequencyInitTransition,
+        PhyChannelFrequencyInitControl, PhyChannelFrequencyInitOutcome,
+        PhyChannelFrequencyInitRequest,
     },
     pbus::PhyPbusClearOutcome,
 };
@@ -316,10 +314,12 @@ pub(crate) type FieldValue = oer_chips_family_registers_analog_i2c::FieldValue<
 
 /// The waits of one command on the bus, an observation settle each: an idle
 /// host before its start and its completion.
+#[cfg(test)]
 pub(crate) const COMMAND_WAITS: u64 = 2;
 
 /// The waits of a field write (`write_field` below): its read's two and its
 /// write's two.
+#[cfg(test)]
 pub(crate) const FIELD_WRITE_WAITS: u64 = 2 * COMMAND_WAITS;
 
 /// `phy_i2c_writeReg_Mask`: the bus's field write, one transaction of two
@@ -360,12 +360,12 @@ fn bus_fault(
     crate::fault::PhyFault::AnalogBus
 }
 
-/// `phy_chip_i2c_readReg`: the bus's byte read, one transaction in the
-/// observation window.
+/// `phy_chip_i2c_readReg`: the bus's byte read, one transaction, each of its
+/// two waits an observation settle of its own.
 ///
 /// # Errors
 ///
-/// The window ran out: the record keeps the byte and `site`.
+/// A wait ran out: the record keeps the byte and `site`.
 pub(crate) fn read_byte<K: oer_portable_settle::SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -381,12 +381,12 @@ pub(crate) fn read_byte<K: oer_portable_settle::SettleCounter + ?Sized>(
     .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
-/// `phy_chip_i2c_writeReg`: the bus's byte write, one transaction in the
-/// observation window.
+/// `phy_chip_i2c_writeReg`: the bus's byte write, one transaction, each of its
+/// two waits an observation settle of its own.
 ///
 /// # Errors
 ///
-/// The window ran out: the record keeps the byte and `site`.
+/// A wait ran out: the record keeps the byte and `site`.
 pub(crate) fn write_byte<K: oer_portable_settle::SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -404,12 +404,12 @@ pub(crate) fn write_byte<K: oer_portable_settle::SettleCounter + ?Sized>(
     .map_err(|fault| bus_fault(record, site, fault.address))
 }
 
-/// `phy_i2c_readReg_Mask`: the bus's field read, one transaction in the
-/// observation window.
+/// `phy_i2c_readReg_Mask`: the bus's field read, one transaction, each of its
+/// two waits an observation settle of its own.
 ///
 /// # Errors
 ///
-/// The window ran out: the record keeps the byte and `site`.
+/// A wait ran out: the record keeps the byte and `site`.
 pub(crate) fn read_field<K: oer_portable_settle::SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -849,7 +849,9 @@ pub enum PhyRfInitPrefixOutcome {
         xtal_duty: XtalDutyCalibrationOutcome,
         channel_frequency: PhyChannelFrequencyInitOutcome,
     },
-    ChannelFrequencyInitializationFailed(PhyChannelFrequencyInitFailure),
+    /// The channel frequency's initialization; the record keeps
+    /// [`crate::record::WaitSite::ChannelFrequencyInit`].
+    ChannelFrequencyInitializationFailed(crate::fault::PhyFault),
     XtalDutyCalibrationFailed(crate::analog::crystal_duty::XtalDutyFailure),
     SdmTimedOut,
     /// A force test of the PBUS clear ran out; the record keeps which.
@@ -896,7 +898,9 @@ pub enum PhyRfInitPrefixAction {
     XtalDuty(XtalDutyCalibrationAction),
     ConfigureFrontEndRegisterUpdate,
     CaptureChannelFrequencyControl,
-    ChannelFrequency(PhyChannelFrequencyInitAction),
+    /// The channel frequency's initialization, whole: its driver runs
+    /// [`crate::analog::frequency::channel_frequency_init`].
+    ChannelFrequency(PhyChannelFrequencyInitRequest),
     DelayMicros(u32),
     Complete(PhyRfInitPrefixOutcome),
 }
@@ -931,7 +935,7 @@ pub enum PhyRfInitPrefixCompletion {
     XtalDuty(XtalDutyCalibrationCompletion),
     FrontEndRegisterUpdateConfigured,
     ChannelFrequencyControlCaptured(PhyChannelFrequencyInitControl),
-    ChannelFrequency(PhyChannelFrequencyInitCompletion),
+    ChannelFrequency(Result<PhyChannelFrequencyInitOutcome, crate::fault::PhyFault>),
     DelayElapsed,
 }
 
@@ -1010,7 +1014,7 @@ enum PhyRfInitPrefixStep {
         xtal_duty: XtalDutyCalibrationOutcome,
     },
     ChannelFrequency {
-        transition: PhyChannelFrequencyInitTransition,
+        request: PhyChannelFrequencyInitRequest,
         parameter: PhyRfInitParameterSnapshot,
         rfpll_lock_observed: bool,
         sar2_reinitialized: bool,
@@ -1148,8 +1152,8 @@ impl PhyRfInitPrefixTransition {
             PhyRfInitPrefixStep::ChannelFrequencyControl { .. } => {
                 PhyRfInitPrefixAction::CaptureChannelFrequencyControl
             }
-            PhyRfInitPrefixStep::ChannelFrequency { transition, .. } => {
-                PhyRfInitPrefixAction::ChannelFrequency(transition.action())
+            PhyRfInitPrefixStep::ChannelFrequency { request, .. } => {
+                PhyRfInitPrefixAction::ChannelFrequency(request)
             }
             PhyRfInitPrefixStep::Complete(outcome) => PhyRfInitPrefixAction::Complete(outcome),
         }
@@ -1455,16 +1459,14 @@ impl PhyRfInitPrefixTransition {
                 },
                 PhyRfInitPrefixCompletion::ChannelFrequencyControlCaptured(control),
             ) => PhyRfInitPrefixStep::ChannelFrequency {
-                transition: PhyChannelFrequencyInitTransition::new(
-                    PhyChannelFrequencyInitRequest {
-                        frequency_register_mode: control.frequency_register_mode,
-                        frequency_table_initialized: control.frequency_table_initialized,
-                        crystal_selector: xtal_parameters.rf_frequency_offset_base,
-                        middle_xtal_duty: xtal_duty.low_frequency.best_candidate,
-                        outer_xtal_duty: xtal_duty.high_frequency.best_candidate,
-                        front_end_parameter_bit: control.front_end_parameter_bit,
-                    },
-                ),
+                request: PhyChannelFrequencyInitRequest {
+                    frequency_register_mode: control.frequency_register_mode,
+                    frequency_table_initialized: control.frequency_table_initialized,
+                    crystal_selector: xtal_parameters.rf_frequency_offset_base,
+                    middle_xtal_duty: xtal_duty.low_frequency.best_candidate,
+                    outer_xtal_duty: xtal_duty.high_frequency.best_candidate,
+                    front_end_parameter_bit: control.front_end_parameter_bit,
+                },
                 parameter,
                 rfpll_lock_observed,
                 sar2_reinitialized,
@@ -1472,43 +1474,23 @@ impl PhyRfInitPrefixTransition {
             },
             (
                 PhyRfInitPrefixStep::ChannelFrequency {
-                    mut transition,
                     parameter,
                     rfpll_lock_observed,
                     sar2_reinitialized,
                     xtal_duty,
+                    ..
                 },
-                PhyRfInitPrefixCompletion::ChannelFrequency(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRfInitPrefixTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    PhyChannelFrequencyInitAction::Complete(channel_frequency) => {
-                        PhyRfInitPrefixStep::Complete(
-                            PhyRfInitPrefixOutcome::ChannelFrequencyInitialized {
-                                parameter,
-                                rfpll_lock_observed,
-                                sar2_reinitialized,
-                                xtal_duty,
-                                channel_frequency,
-                            },
-                        )
-                    }
-                    PhyChannelFrequencyInitAction::Failed(failure) => {
-                        PhyRfInitPrefixStep::Complete(
-                            PhyRfInitPrefixOutcome::ChannelFrequencyInitializationFailed(failure),
-                        )
-                    }
-                    _ => PhyRfInitPrefixStep::ChannelFrequency {
-                        transition,
-                        parameter,
-                        rfpll_lock_observed,
-                        sar2_reinitialized,
-                        xtal_duty,
-                    },
-                }
-            }
+                PhyRfInitPrefixCompletion::ChannelFrequency(result),
+            ) => PhyRfInitPrefixStep::Complete(match result {
+                Ok(channel_frequency) => PhyRfInitPrefixOutcome::ChannelFrequencyInitialized {
+                    parameter,
+                    rfpll_lock_observed,
+                    sar2_reinitialized,
+                    xtal_duty,
+                    channel_frequency,
+                },
+                Err(fault) => PhyRfInitPrefixOutcome::ChannelFrequencyInitializationFailed(fault),
+            }),
             (PhyRfInitPrefixStep::Complete(_), _) => {
                 return Err(PhyRfInitPrefixTransitionError::AlreadyComplete);
             }

@@ -13,11 +13,7 @@ use crate::{
             XtalDutyRestoreAction, XtalDutyRestoreCompletion, XtalDutySearchAction,
             XtalDutySearchCompletion,
         },
-        frequency::{
-            PhyChannelFrequencyInitAction, PhyChannelFrequencyInitCompletion,
-            PhyFrequencyI2cAction, PhyFrequencyI2cCompletion, PhyFrequencyTableAction,
-            PhyFrequencyTableCompletion,
-        },
+        frequency::PhyChannelFrequencyInitRequest,
         i2c::{
             AdcRateAction, AdcRateCompletion, Address, Field, FilterDcapAction,
             FilterDcapCompletion, I2cInit1Action, I2cInit1Completion, OpenI2cXpdAction,
@@ -27,7 +23,7 @@ use crate::{
             RfpllChargePumpCompletion,
         },
         pbus::ForceTest,
-        rfpll::{RfpllFrequencyAction, RfpllFrequencyCompletion},
+        rfpll::RfpllFrequencyRequest,
     },
     calibration::estimator::{
         PhyDcIqAccumulatorSnapshot, PhyDcIqAction, PhyDcIqCompletion, PhyDcIqEstimateRequest,
@@ -474,79 +470,31 @@ impl PhyColdI2cConfigurationBinding {
 
 fn lower_prefix_i2c_request(action: PhyRfInitPrefixAction) -> Option<PhyColdI2cRequest> {
     match action {
-        PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::WriteByte {
-            address,
-            value,
-        })
-        | PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Rfpll {
-            action: RfpllFrequencyAction::WriteByte { address, value },
-            ..
-        })
-        | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
+        PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
             XtalDutyPassAction::WriteByte { address, value },
-        ))
-        | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-            XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-                RfpllFrequencyAction::WriteByte { address, value },
-            )),
         )) => Some(PhyColdI2cRequest::write_byte(address, value)),
         PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
             XtalDutyPassAction::Search(XtalDutySearchAction::WriteCandidate { address, candidate }),
         )) => Some(PhyColdI2cRequest::write_byte(address, candidate)),
         PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::ReadSdmSample { address })
         | PhyRfInitPrefixAction::ReadParameter18e { address }
-        | PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::ReadByte { address })
-        | PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::ReadByte {
-            address,
-        })
-        | PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Rfpll {
-            action: RfpllFrequencyAction::ReadByte { address },
-            ..
-        })
-        | PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::I2c(
-            PhyFrequencyI2cAction::ReadByte { address },
-        ))
-        | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-            XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-                RfpllFrequencyAction::ReadByte { address },
-            )),
-        )) => Some(PhyColdI2cRequest::read_byte(address)),
+        | PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::ReadByte { address }) => {
+            Some(PhyColdI2cRequest::read_byte(address))
+        }
         PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::WriteMasked { value })
         | PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::WriteMasked { value })
-        | PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::WriteMasked {
-            value,
-        })
-        | PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::I2c(
-            PhyFrequencyI2cAction::WriteMasked { value },
-        ))
         | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::DisableCalibrationPath {
             value,
         })
         | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
             XtalDutyPassAction::WriteMasked { value },
-        ))
-        | PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Rfpll {
-            action: RfpllFrequencyAction::WriteMasked { value },
-            ..
-        })
-        | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-            XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-                RfpllFrequencyAction::WriteMasked { value },
-            )),
         )) => Some(PhyColdI2cRequest::write_field(value)),
         PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::ReadMasked { field })
         | PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::ReadMasked { field })
         | PhyRfInitPrefixAction::ReadMasked69 { field }
-        | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::ReadInitialDuty { field })
-        | PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Rfpll {
-            action: RfpllFrequencyAction::ReadMasked { field },
-            ..
-        })
-        | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-            XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-                RfpllFrequencyAction::ReadMasked { field },
-            )),
-        )) => Some(PhyColdI2cRequest::read_field(field)),
+        | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::ReadInitialDuty { field }) => {
+            Some(PhyColdI2cRequest::read_field(field))
+        }
         _ => None,
     }
 }
@@ -611,112 +559,6 @@ fn lower_prefix_i2c_completion(
             Some(PhyRfInitPrefixCompletion::Masked69Read(value))
         }
         (
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::WriteMasked {
-                value,
-            }),
-            PhyColdI2cOutcome::Written { address: completed },
-        ) if value.address() == completed => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::MaskedWrite {
-                field: value.field(),
-            },
-        )),
-        (
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::WriteByte {
-                address,
-                ..
-            }),
-            PhyColdI2cOutcome::Written { address: completed },
-        ) if address == completed => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::ByteWrite { address },
-        )),
-        (
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::ReadByte {
-                address,
-            }),
-            PhyColdI2cOutcome::Read {
-                address: completed,
-                value,
-            },
-        ) if address == completed => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::ByteRead { address, value },
-        )),
-        (
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Rfpll {
-                action: RfpllFrequencyAction::WriteMasked { value, .. },
-                ..
-            }),
-            PhyColdI2cOutcome::Written { address: completed },
-        ) if value.address() == completed => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::Rfpll(RfpllFrequencyCompletion::MaskedWrite {
-                field: value.field(),
-            }),
-        )),
-        (
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Rfpll {
-                action: RfpllFrequencyAction::WriteByte { address, .. },
-                ..
-            }),
-            PhyColdI2cOutcome::Written { address: completed },
-        ) if address == completed => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::Rfpll(RfpllFrequencyCompletion::ByteWrite {
-                address,
-            }),
-        )),
-        (
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Rfpll {
-                action: RfpllFrequencyAction::ReadMasked { field },
-                ..
-            }),
-            PhyColdI2cOutcome::Read {
-                address: completed,
-                value,
-            },
-        ) if field.address() == completed => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::Rfpll(RfpllFrequencyCompletion::MaskedRead {
-                field,
-                value,
-            }),
-        )),
-        (
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Rfpll {
-                action: RfpllFrequencyAction::ReadByte { address },
-                ..
-            }),
-            PhyColdI2cOutcome::Read {
-                address: completed,
-                value,
-            },
-        ) if address == completed => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::Rfpll(RfpllFrequencyCompletion::ByteRead {
-                address,
-                value,
-            }),
-        )),
-        (
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::I2c(
-                PhyFrequencyI2cAction::WriteMasked { value, .. },
-            )),
-            PhyColdI2cOutcome::Written { address: completed },
-        ) if value.address() == completed => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::I2c(PhyFrequencyI2cCompletion::MaskedWrite {
-                field: value.field(),
-            }),
-        )),
-        (
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::I2c(
-                PhyFrequencyI2cAction::ReadByte { address },
-            )),
-            PhyColdI2cOutcome::Read {
-                address: completed,
-                value,
-            },
-        ) if address == completed => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::I2c(PhyFrequencyI2cCompletion::ByteRead {
-                address,
-                value,
-            }),
-        )),
-        (
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::ReadInitialDuty { field }),
             PhyColdI2cOutcome::Read {
                 address: completed,
@@ -752,68 +594,6 @@ fn lower_prefix_i2c_completion(
             PhyColdI2cOutcome::Written { address: completed },
         ) if address == completed => Some(PhyRfInitPrefixCompletion::XtalDuty(
             XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::ByteWrite { address }),
-        )),
-        (
-            PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-                XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-                    RfpllFrequencyAction::WriteMasked { value, .. },
-                )),
-            )),
-            PhyColdI2cOutcome::Written { address: completed },
-        ) if value.address() == completed => Some(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::Rfpll(RfpllFrequencyCompletion::MaskedWrite {
-                    field: value.field(),
-                }),
-            )),
-        )),
-        (
-            PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-                XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-                    RfpllFrequencyAction::WriteByte { address, .. },
-                )),
-            )),
-            PhyColdI2cOutcome::Written { address: completed },
-        ) if address == completed => Some(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::Rfpll(RfpllFrequencyCompletion::ByteWrite { address }),
-            )),
-        )),
-        (
-            PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-                XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-                    RfpllFrequencyAction::ReadMasked { field },
-                )),
-            )),
-            PhyColdI2cOutcome::Read {
-                address: completed,
-                value,
-            },
-        ) if field.address() == completed => Some(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::Rfpll(RfpllFrequencyCompletion::MaskedRead {
-                    field,
-                    value,
-                }),
-            )),
-        )),
-        (
-            PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-                XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-                    RfpllFrequencyAction::ReadByte { address },
-                )),
-            )),
-            PhyColdI2cOutcome::Read {
-                address: completed,
-                value,
-            },
-        ) if address == completed => Some(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::Rfpll(RfpllFrequencyCompletion::ByteRead {
-                    address,
-                    value,
-                }),
-            )),
         )),
         (
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
@@ -921,34 +701,6 @@ impl PhyColdMmioBinding {
             PhyRfInitPrefixAction::ConfigureFrontEndRegisterUpdate => {
                 crate::hardware::configure_phy_front_end_update(registers)
             }
-            PhyRfInitPrefixAction::ChannelFrequency(
-                PhyChannelFrequencyInitAction::ConfigureFrequencyRegisters { mode },
-            ) => {
-                oer_chips_esp32s31_hal::radio::phy::frequency::initialize_registers(registers, mode)
-            }
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Table(
-                PhyFrequencyTableAction::WriteMemory {
-                    address,
-                    value,
-                    mode,
-                    ..
-                },
-            ))
-            | PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::I2c(
-                PhyFrequencyI2cAction::WriteMemory {
-                    address,
-                    value,
-                    mode,
-                    ..
-                },
-            )) => oer_chips_esp32s31_hal::radio::phy::frequency::write_memory(
-                registers, address, value, mode,
-            ),
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::I2c(
-                PhyFrequencyI2cAction::ConfigureNumberAddresses(addresses),
-            )) => oer_chips_esp32s31_hal::radio::phy::frequency::configure_i2c_number_addresses(
-                registers, addresses,
-            ),
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Prepare(XtalDutyPrepareAction::ConfigureCalibrationTone {
                     enabled,
@@ -1088,46 +840,6 @@ fn lower_prefix_mmio_completion(
         PhyRfInitPrefixAction::ConfigureFrontEndRegisterUpdate => {
             Some(PhyRfInitPrefixCompletion::FrontEndRegisterUpdateConfigured)
         }
-        PhyRfInitPrefixAction::ChannelFrequency(
-            PhyChannelFrequencyInitAction::ConfigureFrequencyRegisters { mode },
-        ) => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::FrequencyRegistersConfigured { mode },
-        )),
-        PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Table(
-            PhyFrequencyTableAction::WriteMemory {
-                entry_index,
-                word_index,
-                address,
-                ..
-            },
-        )) => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::Table(PhyFrequencyTableCompletion {
-                entry_index,
-                word_index,
-                address,
-            }),
-        )),
-        PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::I2c(
-            PhyFrequencyI2cAction::WriteMemory {
-                descriptor_index,
-                copy_index,
-                address,
-                ..
-            },
-        )) => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::I2c(PhyFrequencyI2cCompletion::MemoryWrite {
-                descriptor_index,
-                copy_index,
-                address,
-            }),
-        )),
-        PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::I2c(
-            PhyFrequencyI2cAction::ConfigureNumberAddresses(addresses),
-        )) => Some(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::I2c(
-                PhyFrequencyI2cCompletion::NumberAddressesConfigured(addresses),
-            ),
-        )),
         PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
             XtalDutyPassAction::Prepare(XtalDutyPrepareAction::ConfigureCalibrationTone {
                 enabled,
@@ -1321,17 +1033,10 @@ impl PhyColdTimerBinding {
             PhyRfInitPrefixAction::DelayMicros(micros)
             | PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::DelayMicros(micros))
             | PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::DelayMicros(micros))
-            | PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::DelayMicros(micros))
-            | PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Rfpll {
-                action: RfpllFrequencyAction::DelayMicros(micros),
-                ..
-            }) => micros,
+            | PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::DelayMicros(micros)) => {
+                micros
+            }
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-                XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-                    RfpllFrequencyAction::DelayMicros(micros),
-                )),
-            ))
-            | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(
                     PhyRxDcoAction::DelayMicros { micros, .. },
                 )),
@@ -1383,25 +1088,6 @@ impl PhyColdTimerBinding {
             PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::DelayMicros(_)) => Ok(
                 PhyRfInitPrefixCompletion::RfpllChargePump(RfpllChargePumpCompletion::Delay),
             ),
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::Rfpll {
-                action: RfpllFrequencyAction::DelayMicros(micros),
-                ..
-            }) => Ok(PhyRfInitPrefixCompletion::ChannelFrequency(
-                PhyChannelFrequencyInitCompletion::Rfpll(RfpllFrequencyCompletion::DelayElapsed(
-                    micros,
-                )),
-            )),
-            PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-                XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-                    RfpllFrequencyAction::DelayMicros(micros),
-                )),
-            )) => Ok(PhyRfInitPrefixCompletion::XtalDuty(
-                XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                    XtalDutyPrepareCompletion::Rfpll(RfpllFrequencyCompletion::DelayElapsed(
-                        micros,
-                    )),
-                )),
-            )),
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(
                     PhyRxDcoAction::DelayMicros { iteration, micros },
@@ -1483,13 +1169,36 @@ pub enum PhyColdExternalBinding {
     /// The PBUS clear, whole: its driver runs
     /// [`crate::analog::pbus::pbus_clear`].
     PbusClear,
+    /// The crystal duty's direct frequency, whole: its driver runs
+    /// [`crate::analog::rfpll::set_frequency`] and gives the prefix
+    /// [`PhyColdExternalBinding::crystal_duty_frequency`].
+    CrystalDutyFrequency(RfpllFrequencyRequest),
+    /// The channel frequency's initialization, whole: its driver runs
+    /// [`crate::analog::frequency::channel_frequency_init`].
+    ChannelFrequencyInit(PhyChannelFrequencyInitRequest),
     Timer(PhyColdTimerBinding),
 }
 
 impl PhyColdExternalBinding {
+    /// The prefix's input from the crystal duty's direct frequency.
+    pub const fn crystal_duty_frequency(
+        result: Result<crate::analog::rfpll::RfpllFrequencyOutcome, crate::fault::PhyFault>,
+    ) -> PhyRfInitPrefixCompletion {
+        PhyRfInitPrefixCompletion::XtalDuty(XtalDutyCalibrationCompletion::Pass(
+            XtalDutyPassCompletion::Prepare(XtalDutyPrepareCompletion::Rfpll(result)),
+        ))
+    }
+
     pub fn lower(action: PhyRfInitPrefixAction) -> Result<Self, PhyColdLoweringError> {
-        if action == PhyRfInitPrefixAction::PbusClear {
-            return Ok(Self::PbusClear);
+        match action {
+            PhyRfInitPrefixAction::PbusClear => return Ok(Self::PbusClear),
+            PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
+                XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(request)),
+            )) => return Ok(Self::CrystalDutyFrequency(request)),
+            PhyRfInitPrefixAction::ChannelFrequency(request) => {
+                return Ok(Self::ChannelFrequencyInit(request));
+            }
+            _ => {}
         }
         if let Ok(binding) = PhyColdI2cConfigurationBinding::new(action) {
             return Ok(Self::I2cConfiguration(binding));

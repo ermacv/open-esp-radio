@@ -4,6 +4,7 @@
 
 use oer_chips_esp32s31_hal::{radio::phy::frequency, system::owner::SharedPhyAccess};
 use oer_portable_settle::SettleCounter;
+#[cfg(test)]
 use oer_portable_time::Duration;
 
 use super::{
@@ -19,9 +20,9 @@ use super::{
 use crate::{
     analog::{
         i2c::{Byte, FieldValue, analog_i2c, read_byte, write_byte, write_field},
-        rfpll::{RfpllFrequencyRequest, SET_FREQUENCY_BOUND, set_frequency},
+        rfpll::{RfpllFrequencyRequest, set_frequency},
     },
-    executor::wait::{PhyShortDelay, poll::OBSERVATION_MICROS},
+    executor::wait::PhyShortDelay,
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
 };
@@ -49,18 +50,20 @@ const FRONT_END_REGISTER_3: Byte = routed_byte!(
 
 /// The longest a frequency I2C publication waits: the search enable's four
 /// waits and the three byte reads' two each.
+#[cfg(test)]
 pub(crate) const FREQUENCY_I2C_BOUND: Duration = Duration::from_micros(
     (crate::analog::i2c::FIELD_WRITE_WAITS + 3 * crate::analog::i2c::COMMAND_WAITS)
-        * OBSERVATION_MICROS,
+        * crate::executor::wait::poll::OBSERVATION_MICROS,
 );
 
 /// The longest a channel frequency's initialization waits: its three
 /// direct runs, the waits of its own commands (four field writes, a byte
 /// write and a byte read) and the publication's.
+#[cfg(test)]
 pub(crate) const CHANNEL_FREQUENCY_INIT_BOUND: Duration = Duration::from_micros(
-    3 * SET_FREQUENCY_BOUND.as_micros()
+    3 * crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
         + (4 * crate::analog::i2c::FIELD_WRITE_WAITS + 2 * crate::analog::i2c::COMMAND_WAITS)
-            * OBSERVATION_MICROS
+            * crate::executor::wait::poll::OBSERVATION_MICROS
         + FREQUENCY_I2C_BOUND.as_micros(),
 );
 

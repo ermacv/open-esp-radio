@@ -20,10 +20,7 @@ use crate::{
     analog::{
         i2c::{self, FieldValue},
         pbus::ForceTest,
-        rfpll::{
-            RfpllFrequencyAction, RfpllFrequencyCompletion, RfpllFrequencyRequest,
-            RfpllFrequencyTransition,
-        },
+        rfpll::{TableFrequency, table_frequency},
     },
     calibration::{
         baseband::{
@@ -34,6 +31,7 @@ use crate::{
             PhyDcIqAction, PhyDcIqCompletion, PhyDcIqEstimateRequest, PhyDcIqEstimateTransition,
         },
     },
+    fault::PhyFault,
 };
 use oer_chips_esp32s31_hal::types::{PhyClockPair, PhyRxGainDcCalibration};
 
@@ -152,7 +150,6 @@ struct Calibration {
 #[derive(Debug, Eq, PartialEq)]
 enum Work {
     Idle,
-    Frequency(RfpllFrequencyTransition),
     Calibration(Calibration),
 }
 
@@ -245,8 +242,10 @@ const SHARED_CALIBRATION_ON: FieldValue = routed!(
 );
 pub(crate) struct FrequencyStep<'a> {
     program: &'a mut RxProgram,
-    command: RfpllFrequencyAction,
 }
+
+/// The table frequency the calibration's DC search runs at: 2 484 MHz.
+const CALIBRATION_FREQUENCY: TableFrequency = table_frequency!(0x9b4);
 pub(crate) struct EstimatorStep<'a> {
     program: &'a mut RxProgram,
     command: PhyDcIqAction,
@@ -409,7 +408,7 @@ impl RxProgram {
                     PhyDcIqAction::ReadAccumulators(_) => 25,
                     _ => 0,
                 },
-                _ => 0,
+                Work::Idle => 0,
             },
             Pc::PublishDebug => 26,
             Pc::PublishRxOn | Pc::PublishRestoreRxOn => 27,
@@ -489,16 +488,7 @@ impl RxProgram {
                     command,
                 }))
             }
-            Pc::Frequency => {
-                let Work::Frequency(model) = &self.work else {
-                    return Err(RxError::WrongCompletion);
-                };
-                let command = model.action();
-                Ok(RxStep::Frequency(FrequencyStep {
-                    program: self,
-                    command,
-                }))
-            }
+            Pc::Frequency => Ok(RxStep::Frequency(FrequencyStep { program: self })),
             Pc::SharedI2c => Ok(RxStep::Field(FieldStep {
                 program: self,
                 value: SHARED_CALIBRATION_OFF,
@@ -610,36 +600,18 @@ impl RxProgram {
         result
     }
     fn start_frequency(&mut self) {
-        let request = RfpllFrequencyRequest {
-            crystal_selector: self.inputs.crystal_selector,
-            frequency_code: 0x9b4,
-            offset: 0,
-        };
         #[cfg(feature = "radio-health")]
         {
-            self.health_frequency = Some(request.frequency_code);
+            self.health_frequency = Some(CALIBRATION_FREQUENCY.mhz());
         }
-        self.work = Work::Frequency(RfpllFrequencyTransition::channel(request));
+        self.work = Work::Idle;
         self.cursor.pc = Pc::Frequency;
     }
-    fn frequency_completed(&mut self, completion: RfpllFrequencyCompletion) -> Result<(), RxError> {
-        let Work::Frequency(model) = &mut self.work else {
-            return Err(RxError::WrongCompletion);
-        };
-        model
-            .advance(completion)
-            .map_err(|_| RxError::WrongCompletion)?;
-        match model.action() {
-            RfpllFrequencyAction::Complete(_) => {
-                self.work = Work::Idle;
-                self.cursor.pc = Pc::Debug;
-            }
-            RfpllFrequencyAction::Failed(failure) => {
-                self.fail_dc(PhyRxGainDcFailure::Rfpll(failure))
-            }
-            _ => {}
+    fn frequency_completed(&mut self, result: Result<(), PhyFault>) {
+        match result {
+            Ok(()) => self.cursor.pc = Pc::Debug,
+            Err(fault) => self.fail_dc(PhyRxGainDcFailure::Rfpll(fault)),
         }
-        Ok(())
     }
     fn start_field(&mut self, restore: bool) {
         self.work = Work::Idle;
@@ -1083,15 +1055,13 @@ impl ReadPbusStep<'_> {
     }
 }
 impl FrequencyStep<'_> {
-    pub(crate) fn command(&self) -> RfpllFrequencyAction {
-        self.command
+    pub(crate) const fn frequency(&self) -> TableFrequency {
+        CALIBRATION_FREQUENCY
     }
-    pub(crate) fn complete(
-        self,
-        result: Result<RfpllFrequencyCompletion, RxError>,
-    ) -> Result<(), RxError> {
-        let result = self.program.hardware_result(result)?;
-        self.program.frequency_completed(result)
+    /// The table frequency's result, whole: the program decides on it.
+    pub(crate) fn complete(self, result: Result<(), PhyFault>) -> Result<(), RxError> {
+        self.program.frequency_completed(result);
+        Ok(())
     }
 }
 impl EstimatorStep<'_> {

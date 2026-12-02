@@ -467,6 +467,109 @@ impl PbusTableEntry {
     }
 }
 
+/// One word the frequency memory was written, read from its journal: the
+/// address the write pulse carried, and the data word and mode written
+/// before it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FrequencyMemoryWrite {
+    /// The memory address the pulse's control word carried.
+    pub address: crate::radio::phy::frequency::FrequencyMemoryAddress,
+    /// The data written before the pulse: its 24 bits.
+    pub data: u32,
+    /// The mode written with the data.
+    pub mode: u8,
+}
+
+impl FrequencyMemoryWrite {
+    /// The memory writes of `accesses`, in their order: each write of the
+    /// control word with its write pulse set.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+        use crate::radio::phy::frequency::FrequencyMemoryAddress;
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::{frequency_control as control, frequency_memory_data as memory};
+        let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
+        let pulse = |access: &&oer_portable_mmio::journal::Access| {
+            access.offset == control::OFFSET && access.value & control::MEMORY_WRITE_PULSE_MASK != 0
+        };
+        let written: Vec<_> = accesses
+            .iter()
+            .filter(|access| access.block == "fe" && access.direction == Direction::Write)
+            .collect();
+        written
+            .iter()
+            .enumerate()
+            .filter(|(_, access)| pulse(access))
+            .filter_map(|(at, access)| {
+                // The data word of this pulse: the last one written since
+                // the pulse before it.
+                let word = written
+                    .get(..at)?
+                    .iter()
+                    .rev()
+                    .take_while(|before| !pulse(before))
+                    .find(|before| before.offset == memory::OFFSET)?
+                    .value;
+                let address = field(access.value, control::MEMORY_ADDRESS_LOW_MASK)
+                    | (field(access.value, control::MEMORY_ADDRESS_HIGH_MASK)
+                        << control::MEMORY_ADDRESS_LOW_MASK.count_ones());
+                Some(Self {
+                    address: u16::try_from(address)
+                        .ok()
+                        .and_then(FrequencyMemoryAddress::new)?,
+                    data: field(word, memory::DATA_MASK),
+                    mode: u8::try_from(field(word, memory::MODE_MASK)).ok()?,
+                })
+            })
+            .collect()
+    }
+}
+
+/// The frequency indices the channel switches of `accesses` started, in
+/// their order: each write of the frequency control word with its switch
+/// pulse set.
+pub fn channel_switches(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u8> {
+    use oer_portable_mmio::journal::Direction;
+    use pac::fe::frequency_control as control;
+    accesses
+        .iter()
+        .filter(|access| {
+            access.block == "fe"
+                && access.direction == Direction::Write
+                && access.offset == control::OFFSET
+                && access.value & control::CHANNEL_SWITCH_PULSE_MASK != 0
+        })
+        .filter_map(|access| {
+            u8::try_from(
+                (access.value & control::CHANNEL_INDEX_MASK)
+                    >> control::CHANNEL_INDEX_MASK.trailing_zeros(),
+            )
+            .ok()
+        })
+        .collect()
+}
+
+/// The channel index the last write of the frequency control word in
+/// `accesses` left, none without such a write.
+pub fn last_channel_index(accesses: &[oer_portable_mmio::journal::Access]) -> Option<u8> {
+    use oer_portable_mmio::journal::Direction;
+    use pac::fe::frequency_control as control;
+    accesses
+        .iter()
+        .rev()
+        .find(|access| {
+            access.block == "fe"
+                && access.direction == Direction::Write
+                && access.offset == control::OFFSET
+        })
+        .and_then(|access| {
+            u8::try_from(
+                (access.value & control::CHANNEL_INDEX_MASK)
+                    >> control::CHANNEL_INDEX_MASK.trailing_zeros(),
+            )
+            .ok()
+        })
+}
+
 /// The accesses of `accesses` to the group-boundary words, in their order.
 pub fn group_boundary_accesses(
     accesses: &[oer_portable_mmio::journal::Access],
@@ -599,14 +702,53 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> Answers for HostAnswe
     }
 }
 
+/// One command a run published to an analog host, read from its journal:
+/// the analog register it addresses and, for a write, the byte written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AnalogCommand {
+    /// The analog register the command addresses.
+    pub address: crate::radio::phy::i2c::Address,
+    /// The byte a write command carries; none for a read.
+    pub written: Option<u8>,
+}
+
+impl AnalogCommand {
+    /// The commands of `accesses`, in their order: each write of a host's
+    /// control word.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+        use crate::radio::phy::i2c::Host;
+        use oer_portable_mmio::journal::Direction;
+        use pac::i2c_ana_mst::{dictionaries::ReadWrite, i2c0_ctrl, i2c1_ctrl};
+        accesses
+            .iter()
+            .filter(|access| access.block == "i2c_ana_mst" && access.direction == Direction::Write)
+            .filter_map(|access| {
+                let host = match access.offset {
+                    i2c0_ctrl::OFFSET => Host::Host0,
+                    i2c1_ctrl::OFFSET => Host::Host1,
+                    _ => return None,
+                };
+                let (direction, address, data) = host_command(access.value, host)?;
+                let written = match direction {
+                    ReadWrite::Write => Some(data),
+                    ReadWrite::Read => None,
+                };
+                Some(Self { address, written })
+            })
+            .collect()
+    }
+}
+
 /// The command a host's control word holds, read by the PAC's accessors
-/// over a copy of the master's words: its direction and its analog byte.
+/// over a copy of the master's words: its direction, its analog byte and
+/// its data.
 fn host_command(
     written: u32,
     host: crate::radio::phy::i2c::Host,
 ) -> Option<(
     pac::i2c_ana_mst::dictionaries::ReadWrite,
     crate::radio::phy::i2c::Address,
+    u8,
 )> {
     use crate::radio::phy::i2c::{Address, Host};
     use pac::i2c_ana_mst::{I2cAnaMst, i2c0_ctrl, i2c1_ctrl};
@@ -618,13 +760,14 @@ fn host_command(
     let mut words = [0; WORDS];
     *words.get_mut(offset / 4)? = written;
     let master = I2cAnaMst::host(&mut words).ok()?;
-    let (direction, block, register) = match host {
+    let (direction, block, register, data) = match host {
         Host::Host0 => {
             let command = master.read_i2c0_ctrl();
             (
                 command.read_write(),
                 command.slave_addr(),
                 command.slave_reg_addr(),
+                command.data(),
             )
         }
         Host::Host1 => {
@@ -633,10 +776,11 @@ fn host_command(
                 command.read_write(),
                 command.slave_addr(),
                 command.slave_reg_addr(),
+                command.data(),
             )
         }
     };
-    Some((direction, Address::new(block, register)))
+    Some((direction, Address::new(block, register), data))
 }
 
 /// A host's control word as a read finds it: busy, or idle and, for a read
@@ -658,11 +802,11 @@ fn host_word<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>>(
     }
     let idle = written & !busy;
     match host_command(idle, host) {
-        Some((ReadWrite::Read, address)) => match analog(address) {
+        Some((ReadWrite::Read, address, _)) => match analog(address) {
             Some(value) => (idle & !data) | (u32::from(value) << data.trailing_zeros()),
             None => idle,
         },
-        Some((ReadWrite::Write, _)) | None => idle,
+        Some((ReadWrite::Write, ..)) | None => idle,
     }
 }
 
@@ -699,17 +843,19 @@ impl<G: Fn(crate::radio::phy::i2c::Address, u32) -> Option<u8>> Answers for Coun
         };
         let written = read.written();
         let earlier = match host_command(written, host) {
-            Some((ReadWrite::Read, address)) => read
+            Some((ReadWrite::Read, address, _)) => read
                 .history()
                 .iter()
                 .filter(|access| {
                     access.block == "i2c_ana_mst" && access.direction == Direction::Write
                 })
                 .filter_map(|access| host_command(access.value, host_of(access.offset)?))
-                .filter(|&(direction, command)| direction == ReadWrite::Read && command == address)
+                .filter(|&(direction, command, _)| {
+                    direction == ReadWrite::Read && command == address
+                })
                 .count()
                 .saturating_sub(1),
-            Some((ReadWrite::Write, _)) | None => 0,
+            Some((ReadWrite::Write, ..)) | None => 0,
         };
         let earlier = u32::try_from(earlier).unwrap_or(u32::MAX);
         host_word(

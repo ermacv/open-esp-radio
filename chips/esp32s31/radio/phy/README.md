@@ -361,6 +361,21 @@ publication, the first observation the wait's first attempt), the clear (twelve 
 between the debug and work modes) and the force-TX/RX pair (`ForceTxRx`:
 two phases of one word, each followed by a 1 µs settle, no observation).
 
+The RFPLL and frequency procedures are whole too. The direct frequency
+([`analog::rfpll::set_frequency`](src/analog/rfpll/procedure.rs)) programs
+the SDM, polls the lock at most 100 times 20 µs apart (a lock not seen goes
+on, written to the record as `RfpllLock`, and the outcome says so) and runs
+the capacitor search; the table frequency (`set_table_frequency`) switches
+to a built table's frequency and polls its ready flag at most 10 000 times
+a microsecond apart, `PhyFault::FrequencyReady` when it never comes. The
+D-code and the clock generator's reset are [`analog::dcode`](src/analog/dcode.rs)'s;
+the table, the capacitor correction of all 85 entries, the frequency's
+publication and the channel frequency's initialization are
+[`analog::frequency`](src/analog/frequency/procedure.rs)'s. Each is lent the
+registers, the settle counter and the record, and ends in its outcome or in
+one `PhyFault`; a parent's failure carries that fault, and the record keeps
+the site.
+
 Diagnostics retain bounded timing and command observations and report only
 after the root returns. Overflow or incomplete event pairing invalidates the
 report; observer time and interrupts remain included.

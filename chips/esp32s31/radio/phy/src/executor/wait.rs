@@ -71,9 +71,6 @@ pub struct Report {
     pub rfpll_i2c: Bus,
     /// Explicit RFPLL settling/lock delays, separate from its I2C transactions.
     pub rfpll_settle: Timing,
-    /// Existing analog RFPLL_LOCK_STATUS samples, decoded without extra reads.
-    pub pll_locked: u16,
-    pub pll_unlocked: u16,
 }
 
 #[derive(Default)]
@@ -151,18 +148,6 @@ impl Recorder {
                     maximum_lateness_micros: timing.maximum_lateness_micros.max(lateness),
                 };
             }
-        }
-    }
-
-    pub(crate) fn pll_lock(&mut self, locked: bool) {
-        let count = if locked {
-            &mut self.report.pll_locked
-        } else {
-            &mut self.report.pll_unlocked
-        };
-        match count.checked_add(1) {
-            Some(next) => *count = next,
-            None => self.invalid = true,
         }
     }
 

@@ -26,14 +26,6 @@ pub(crate) trait Registers {
     ) -> Step {
         Step::Failure(Failure::Binding)
     }
-    fn rfpll_atom<
-        D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
-    >(
-        &mut self,
-        clock: &C,
-        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
-    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure>;
     fn i2c_status(&mut self) -> u8;
 }
 pub(super) enum Io<'a> {
@@ -73,16 +65,6 @@ impl Registers for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
             measured,
         )
         .unwrap_or_else(Step::Failure)
-    }
-    fn rfpll_atom<
-        D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
-    >(
-        &mut self,
-        clock: &C,
-        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
-    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure> {
-        Io::Shared(self.reborrow()).rfpll_frequency::<D, _>(clock, binding)
     }
     fn i2c_status(&mut self) -> u8 {
         Io::Shared(self.reborrow()).i2c_status()
@@ -155,35 +137,6 @@ impl Io<'_> {
         *completion = Some(result);
         Ok(waiting)
     }
-    pub(super) fn frequency<
-        D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
-    >(
-        &mut self,
-        clock: &C,
-        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
-    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure> {
-        // A test's route takes a bus transaction command by command.
-        #[cfg(test)]
-        if matches!(self, Self::Test(_))
-            && let crate::analog::rfpll::RfpllFrequencyExternalBinding::I2c(mut binding) = binding
-        {
-            super::rfpll::direct_i2c(
-                self,
-                clock,
-                binding.transaction_mut(),
-                None,
-                false,
-                super::rfpll::I2cBoundary::Transaction,
-            )?;
-            return binding.into_completion().map_err(|_| Failure::Binding);
-        }
-        match self {
-            Self::Shared(_) => self.rfpll_frequency::<D, _>(clock, binding),
-            #[cfg(test)]
-            Self::Test(io) => io.frequency::<D>(binding),
-        }
-    }
     pub(super) fn gain_base(
         &mut self,
         action: crate::tracking::power::PhyTxPowerTrackingAction,
@@ -240,52 +193,6 @@ impl Io<'_> {
         }
     }
 
-    #[inline(always)]
-    fn rfpll_frequency<
-        D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
-    >(
-        &mut self,
-        clock: &C,
-        binding: crate::analog::rfpll::RfpllFrequencyExternalBinding,
-    ) -> Result<crate::analog::rfpll::RfpllFrequencyCompletion, Failure> {
-        use crate::analog::rfpll::{
-            RfpllFrequencyAction as Action, RfpllFrequencyCompletion as Completion,
-            RfpllFrequencyExternalBinding as Binding,
-        };
-        match binding {
-            Binding::I2c(mut binding) => {
-                super::rfpll::direct_i2c(
-                    self,
-                    clock,
-                    binding.transaction_mut(),
-                    None,
-                    false,
-                    super::rfpll::I2cBoundary::Transaction,
-                )?;
-                binding.into_completion().map_err(|_| Failure::Binding)
-            }
-            Binding::Timer(binding) => {
-                let limit = crate::executor::wait::short_limit::<D>(u64::from(binding.micros()))
-                    .ok_or(Failure::Target(
-                        crate::target_executor::PhyTargetPortError::HardwareCapabilityUnavailable,
-                    ))?;
-                D::settle(clock, limit);
-                Ok(binding.into_completion())
-            }
-            Binding::Mmio(binding) => {
-                if matches!(binding.action(), Action::ReadChannelReady { samples } if samples >= crate::target_port::CHANNEL_READY_SAMPLE_LIMIT)
-                {
-                    return Ok(Completion::ChannelReadyTimedOut);
-                }
-                Ok(match self {
-                    Self::Shared(registers) => binding.execute_target(registers),
-                    #[cfg(test)]
-                    Self::Test(..) => return Err(Failure::Binding),
-                })
-            }
-        }
-    }
     /// Execute at most one bus command, retaining partial helper/transaction
     /// state across the waker checkpoint. Memory entries remain whole.
     #[inline(never)]
@@ -300,10 +207,7 @@ impl Io<'_> {
         observed: bool,
     ) -> Result<Step, Failure> {
         use crate::{
-            analog::{
-                frequency::PhyFrequencyCapMemoryAction as Memory, i2c::analog_i2c,
-                rfpll::RfpllCapacitorCode,
-            },
+            analog::{i2c::analog_i2c, rfpll::RfpllCapacitorCode},
             calibration::cold::{
                 PhyColdI2cAction as I2c, PhyColdI2cOutcome as Done, PhyColdI2cRequest as Request,
             },
@@ -391,14 +295,7 @@ impl Io<'_> {
                 if let Self::Test(io) = self {
                     io.prepare_rfpll_command(kind);
                 }
-                sample = super::rfpll::direct_i2c(
-                    self,
-                    clock,
-                    transaction,
-                    Some(kind),
-                    observed,
-                    super::rfpll::I2cBoundary::Command,
-                )?;
+                sample = super::rfpll::direct_i2c(self, clock, transaction, Some(kind), observed)?;
                 let outcome = match transaction.action() {
                     I2c::Complete(outcome) => outcome,
                     // A masked read owns its captured byte until the next poll
@@ -446,27 +343,12 @@ impl Io<'_> {
                 }
                 Completion::Search(done)
             }
-            Action::Memory(memory) => {
-                let kind = if matches!(memory, Memory::RestoreChannelIndex { .. }) {
-                    Kind::Restore
-                } else {
-                    Kind::Memory
-                };
+            Action::Memory(request) => {
                 let started = observed.then(|| super::rfpll::clock_now(clock));
-                let mut done = self.rfpll_memory(memory)?;
-                run.cursor.advance(Completion::Memory(done))?;
-                // A read entry is written in the same atom, unless its
-                // corrected code left the range and the walk went on.
-                if let (
-                    Memory::ReadMemory { .. },
-                    Action::Memory(next @ Memory::WriteMemory { .. }),
-                ) = (memory, run.cursor.action())
-                {
-                    done = self.rfpll_memory(next)?;
-                    run.cursor.advance(Completion::Memory(done))?;
-                }
+                let memory = self.rfpll_memory(request)?;
+                run.cursor.advance(Completion::Memory(memory))?;
                 return Ok(Step::Rfpll(RfpllCommandSample::elapsed(
-                    kind,
+                    Kind::Memory,
                     started,
                     &super::rfpll::OutlinedClock(clock),
                 )));
@@ -488,20 +370,19 @@ impl Io<'_> {
         Ok(Step::Rfpll(sample))
     }
 
+    /// The memory's correction, whole: 85 entries read and written and the
+    /// channel index restored, in one atom with no wait and no bus.
     fn rfpll_memory(
         &mut self,
-        action: crate::analog::frequency::PhyFrequencyCapMemoryAction,
-    ) -> Result<crate::analog::frequency::PhyFrequencyCapMemoryCompletion, Failure> {
+        request: crate::analog::frequency::PhyFrequencyCapMemoryRequest,
+    ) -> Result<crate::analog::frequency::PhyFrequencyCapMemoryOutcome, Failure> {
         match self {
-            Self::Shared(registers) => {
-                crate::target_port::rfpll::complete_memory(registers, action)
-                    .map_err(Failure::Target)
-            }
+            Self::Shared(registers) => Ok(crate::analog::frequency::cap_memory(registers, request)),
             #[cfg(test)]
             Self::Test(io) => {
                 let crate::tracking::rfpll::Completion::Memory(done) = io
                     .rfpll::<super::tests::TestDelay>(crate::tracking::rfpll::Action::Memory(
-                        action,
+                        request,
                     ))?
                 else {
                     return Err(Failure::Binding);

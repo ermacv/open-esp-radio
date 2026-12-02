@@ -101,24 +101,6 @@ impl Oracle {
             accumulators: Some(snapshot),
         }
     }
-    pub(crate) fn frequency(&self, action: RfpllFrequencyAction) -> RfpllFrequencyCompletion {
-        use RfpllFrequencyAction as A;
-        use RfpllFrequencyCompletion as C;
-        match action {
-            A::StartChannelSwitch {
-                frequency_index,
-                crystal_selector,
-            } => C::ChannelSwitchStarted {
-                frequency_index,
-                crystal_selector,
-            },
-            A::ClearChannelSwitch => C::ChannelSwitchCleared,
-            A::ReadChannelReady { .. } => C::ChannelReadyObserved { ready: true },
-            A::ConfigureNrx { frequency_mhz } => C::NrxConfigured { frequency_mhz },
-            A::DelayMicros(micros) => C::DelayElapsed(micros),
-            _ => panic!("unexpected frequency action"),
-        }
-    }
     pub(crate) fn step(&mut self, program: &mut RxProgram) -> bool {
         match program.step().expect("valid program") {
             RxStep::Complete => return false,
@@ -137,10 +119,27 @@ impl Oracle {
                 step.complete(Ok(self.read_pbus())).expect("read accepted");
             }
             RxStep::Frequency(step) => {
-                let action = step.command();
-                self.record("frequency", action);
-                step.complete(Ok(self.frequency(action)))
-                    .expect("frequency accepted");
+                // One whole table frequency, ready at its first sample: the
+                // frozen trace has the six commands its old machine made,
+                // with the crystal selector every case's parameters give, 0.
+                let frequency = step.frequency();
+                let index = frequency.mhz().wrapping_sub(2_400);
+                for line in [
+                    format!(
+                        "frequency:StartChannelSwitch {{ frequency_index: {index}, crystal_selector: 0 }}"
+                    ),
+                    "frequency:DelayMicros(1)".into(),
+                    "frequency:ClearChannelSwitch".into(),
+                    "frequency:DelayMicros(10)".into(),
+                    "frequency:ReadChannelReady { samples: 0 }".into(),
+                    format!(
+                        "frequency:ConfigureNrx {{ frequency_mhz: {} }}",
+                        frequency.mhz()
+                    ),
+                ] {
+                    self.trace.push(line);
+                }
+                step.complete(Ok(())).expect("frequency accepted");
             }
             RxStep::Field(step) => {
                 // One whole field write: the frozen trace has the two byte

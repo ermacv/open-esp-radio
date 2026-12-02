@@ -262,50 +262,6 @@ fn open_wake_i2c_power<
     Err(PhyTargetPortError::RfOperationLimit)
 }
 
-pub(super) fn publish_wake_frequency_i2c<
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
->(
-    clock: &C,
-    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    front_end_parameter_bit: bool,
-) -> Result<(), PhyTargetPortError> {
-    use crate::analog::frequency::{
-        PhyFrequencyI2cAction, PhyFrequencyI2cCompletion, PhyFrequencyI2cRequest,
-        PhyFrequencyI2cTransition,
-    };
-    let mut transition = PhyFrequencyI2cTransition::new(PhyFrequencyI2cRequest::retained_wake(
-        front_end_parameter_bit,
-    ));
-    for _ in 0..RF_OPERATION_LIMIT {
-        let completion = match transition.action() {
-            PhyFrequencyI2cAction::WriteMasked { value } => {
-                crate::target_executor::write_i2c_field_direct(clock, registers, value)?;
-                PhyFrequencyI2cCompletion::MaskedWrite {
-                    field: value.field(),
-                }
-            }
-            PhyFrequencyI2cAction::ReadByte { address } => {
-                let value = crate::target_executor::read_i2c_direct(clock, registers, address)?;
-                PhyFrequencyI2cCompletion::ByteRead { address, value }
-            }
-            PhyFrequencyI2cAction::ConfigureNumberAddresses(addresses) => {
-                oer_chips_esp32s31_hal::radio::phy::frequency::configure_i2c_number_addresses(
-                    registers, addresses,
-                );
-                PhyFrequencyI2cCompletion::NumberAddressesConfigured(addresses)
-            }
-            PhyFrequencyI2cAction::Complete(_) => return Ok(()),
-            PhyFrequencyI2cAction::WriteMemory { .. } => {
-                return Err(PhyTargetPortError::UnexpectedBinding);
-            }
-        };
-        transition
-            .advance(completion)
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-    }
-    Err(PhyTargetPortError::RfOperationLimit)
-}
-
 /// Execute current-vendor retained RF wake against the existing registered
 /// calibration state, through any route's shared-PHY borrow.
 ///
@@ -464,11 +420,18 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                     })?;
                 }
                 PhyRfWakeOperation::PublishRetainedFrequencyI2c => {
-                    publish_wake_frequency_i2c(
+                    // A bus window that runs out ends the wake as its edge's
+                    // timeout, the record keeping which.
+                    crate::analog::frequency::frequency_i2c(
                         timer,
                         registers,
-                        frequency_control.front_end_parameter_bit,
-                    )?;
+                        crate::analog::frequency::PhyFrequencyI2cRequest::retained_wake(
+                            frequency_control.front_end_parameter_bit,
+                        ),
+                        state.record_mut(),
+                        crate::record::WaitSite::WakeFrequencyI2c,
+                    )
+                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
                 }
                 PhyRfWakeOperation::RestoreChannelFrequency => {
                     oer_chips_esp32s31_hal::radio::phy::frequency::start_channel_switch(
@@ -543,7 +506,14 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                     }
                 }
                 PhyRfWakeOperation::ResetClockGenerator => {
-                    crate::target_executor::reset_clock_generator_direct(timer, registers)?;
+                    // As the publication above: the record keeps which window.
+                    crate::analog::dcode::reset_ckgen(
+                        timer,
+                        registers,
+                        state.record_mut(),
+                        crate::record::WaitSite::WakeClockGenerator,
+                    )
+                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
                 }
             }
         }

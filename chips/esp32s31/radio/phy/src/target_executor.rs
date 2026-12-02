@@ -12,10 +12,7 @@ use core::future::Future;
 
 use crate::{
     HARDWARE_EDGE_LIMIT,
-    analog::{
-        dcode::{PhyDcodeCompletion, PhyDcodeI2cBinding},
-        temperature::{PhyTemperatureCompletion, PhyTemperatureI2cBinding},
-    },
+    analog::temperature::{PhyTemperatureCompletion, PhyTemperatureI2cBinding},
     calibration::{
         bluetooth::{PhyBluetoothI2cAction, PhyBluetoothI2cBinding, PhyBluetoothTxPowerCompletion},
         cold::{
@@ -90,47 +87,6 @@ pub(crate) fn write_i2c_direct<
     } else {
         Err(PhyTargetPortError::HardwareEdgeTimedOut)
     }
-}
-
-/// Read, replace and write one reviewed analog-I2C field as one blocking
-/// vendor-shaped operation.
-#[inline]
-pub(crate) fn write_i2c_field_direct<
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
->(
-    clock: &C,
-    registers: &mut impl SharedPhyAccess,
-    value: oer_chips_esp32s31_hal::radio::phy::i2c::Placed,
-) -> Result<(), PhyTargetPortError> {
-    let current = read_i2c_direct(clock, registers, value.address())?;
-    write_i2c_direct(clock, registers, value.address(), value.apply(current))
-}
-
-/// Execute the four masked analog-I²C writes of complete ROM
-/// `phy_reset_ckgen` within named 20 µs completion settles.
-pub(crate) fn reset_clock_generator_direct<
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
->(
-    clock: &C,
-    registers: &mut impl SharedPhyAccess,
-) -> Result<(), PhyTargetPortError> {
-    use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c;
-
-    for value in [
-        placed!(
-            analog_i2c::rfpll::dcode_0_source_select::DCODE_0_SOURCE_SELECT,
-            0
-        ),
-        placed!(
-            analog_i2c::rfpll::dcode_1_source_select::DCODE_1_SOURCE_SELECT,
-            0
-        ),
-        placed!(analog_i2c::rfpll::dcode_ckgen_reset::DCODE_CKGEN_RESET, 0),
-        placed!(analog_i2c::rfpll::dcode_ckgen_reset::DCODE_CKGEN_RESET, 1),
-    ] {
-        write_i2c_field_direct(clock, registers, value)?;
-    }
-    Ok(())
 }
 
 /// Production PHY delay provider: a named settle on the adopted rate's
@@ -368,7 +324,6 @@ pub async fn complete_i2c_configuration<D: PhyShortDelay>(
     }
     Err(PhyTargetPortError::HardwareEdgeTimedOut)
 }
-define_i2c_executor!(complete_dcode_i2c, PhyDcodeI2cBinding, PhyDcodeCompletion);
 define_i2c_executor!(
     complete_txiq_init_i2c,
     PhyTxIqInitI2cBinding,

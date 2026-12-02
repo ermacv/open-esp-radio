@@ -8,7 +8,7 @@
 use crate::rx::gain_calibration::FINE_CODES;
 use crate::{
     analog::crystal_duty::XtalDutyCalibrationParameters,
-    analog::dcode::{PhyDcodeOutcome, PhyDcodeParameters},
+    analog::dcode::PhyDcodeOutcome,
     analog::frequency::PhyChannelFrequencyInitControl,
     analog::i2c::{FilterDcapParameters, PhyRfInitParameterSnapshot, PhyRfInitPrefixOutcome},
     analog::pbus::memory::PhyPbusMemoryParameters,
@@ -1226,12 +1226,6 @@ impl PhyState {
             .commit_power_tracking(outcome.tracking_temperature);
         self.common.tracking_gain_base = outcome.tracking_gain_base;
         self.wifi.tracking_gain_base = outcome.wifi_gain_base as u8;
-    }
-
-    pub const fn dcode_parameters(&self) -> PhyDcodeParameters {
-        PhyDcodeParameters {
-            crystal_selector: self.common.crystal_selector,
-        }
     }
 
     pub fn apply_dcode_outcome(&mut self, outcome: PhyDcodeOutcome) {

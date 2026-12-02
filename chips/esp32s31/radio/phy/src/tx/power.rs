@@ -12,11 +12,9 @@ use crate::ordinal::Ordinal;
 use crate::{
     analog::{
         i2c::{Address, analog_i2c},
-        rfpll::{
-            RfpllFrequencyAction, RfpllFrequencyCompletion, RfpllFrequencyFailure,
-            RfpllFrequencyRequest, RfpllFrequencyTransition,
-        },
+        rfpll::{TableFrequency, table_frequency},
     },
+    fault::PhyFault,
     tx::calibration::{
         PhyToneSarAction, PhyToneSarCompletion, PhyToneSarFailure, PhyToneSarRequest,
         PhyToneSarTransition, PhyTxCalibrationEnvironment, PhyTxCalibrationEnvironmentAction,
@@ -133,6 +131,12 @@ const fn rate_to_target_index(rate: u8) -> Option<usize> {
 
 const TX_CAP_ADDRESS: Address = analog_i2c::txrf::tx_capacitor_low::ADDRESS;
 const CHANNEL_CODES: [u16; 3] = [1, 6, 11];
+/// The table frequency of each of [`CHANNEL_CODES`].
+const CHANNEL_FREQUENCIES: [TableFrequency; CHANNEL_CODES.len()] = [
+    table_frequency!(CHANNEL_CODES[0]),
+    table_frequency!(CHANNEL_CODES[1]),
+    table_frequency!(CHANNEL_CODES[2]),
+];
 
 type PointChannel = Ordinal<{ CHANNEL_CODES.len() }>;
 const POWER_CONTROL_MAX_ITERATIONS: u8 = 10;
@@ -453,14 +457,18 @@ pub struct PhyTxPowerOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxPowerFailure {
     Environment(PhyTxCalibrationEnvironmentFailure),
-    Rfpll(RfpllFrequencyFailure),
+    /// The point's table frequency; the record keeps
+    /// [`crate::record::WaitSite::TxPowerFrequency`].
+    Rfpll(PhyFault),
     ToneSar(PhyToneSarFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxPowerAction {
     Environment(PhyTxCalibrationEnvironmentAction),
-    Rfpll(RfpllFrequencyAction),
+    /// The point's table frequency, whole: its driver runs
+    /// [`crate::analog::rfpll::set_table_frequency`].
+    Rfpll(TableFrequency),
     WriteI2c {
         address: Address,
         value: u8,
@@ -482,7 +490,7 @@ pub enum PhyTxPowerAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxPowerCompletion {
     Environment(PhyTxCalibrationEnvironmentCompletion),
-    Rfpll(RfpllFrequencyCompletion),
+    Rfpll(Result<(), PhyFault>),
     I2cWritten {
         address: Address,
         value: u8,
@@ -534,7 +542,7 @@ impl ReferenceControl {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TxPowerStep {
     Enter(PhyTxCalibrationEnvironmentTransition),
-    Rfpll(RfpllFrequencyTransition),
+    Rfpll,
     TxCap,
     ReferenceTone,
     ReferenceControl {
@@ -678,12 +686,8 @@ impl PhyTxPowerTransition {
         self.exit(TxPowerTerminal::Failed(failure));
     }
 
-    fn rfpll(&self) -> RfpllFrequencyTransition {
-        RfpllFrequencyTransition::channel(RfpllFrequencyRequest {
-            crystal_selector: self.parameters.crystal_selector,
-            frequency_code: self.channel.at(&CHANNEL_CODES),
-            offset: 0,
-        })
+    const fn frequency(&self) -> TableFrequency {
+        self.channel.at(&CHANNEL_FREQUENCIES)
     }
 
     const fn tx_cap_channel_code(&self) -> u16 {
@@ -747,7 +751,7 @@ impl PhyTxPowerTransition {
             TxPowerStep::Enter(transition) | TxPowerStep::Exit { transition, .. } => {
                 PhyTxPowerAction::Environment(transition.action())
             }
-            TxPowerStep::Rfpll(transition) => PhyTxPowerAction::Rfpll(transition.action()),
+            TxPowerStep::Rfpll => PhyTxPowerAction::Rfpll(self.frequency()),
             TxPowerStep::TxCap => PhyTxPowerAction::WriteI2c {
                 address: TX_CAP_ADDRESS,
                 value: tx_cap_value(self.parameters.capacitance, self.tx_cap_channel_code()),
@@ -781,30 +785,22 @@ impl PhyTxPowerTransition {
                 match transition.action() {
                     PhyTxCalibrationEnvironmentAction::Complete(
                         PhyTxCalibrationEnvironment::Debug,
-                    ) => self.step = TxPowerStep::Rfpll(self.rfpll()),
+                    ) => self.step = TxPowerStep::Rfpll,
                     PhyTxCalibrationEnvironmentAction::Failed(failure) => {
                         self.fail(PhyTxPowerFailure::Environment(failure));
                     }
                     _ => self.step = TxPowerStep::Enter(transition),
                 }
             }
-            (TxPowerStep::Rfpll(mut transition), PhyTxPowerCompletion::Rfpll(completion)) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyTxPowerTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    RfpllFrequencyAction::Complete(_) => {
-                        self.step = match self.mode {
-                            PhyTxPowerMode::Wifi => TxPowerStep::TxCap,
-                            PhyTxPowerMode::Bluetooth { .. } => TxPowerStep::Point(self.point()),
-                        }
+            (TxPowerStep::Rfpll, PhyTxPowerCompletion::Rfpll(result)) => match result {
+                Ok(()) => {
+                    self.step = match self.mode {
+                        PhyTxPowerMode::Wifi => TxPowerStep::TxCap,
+                        PhyTxPowerMode::Bluetooth { .. } => TxPowerStep::Point(self.point()),
                     }
-                    RfpllFrequencyAction::Failed(failure) => {
-                        self.fail(PhyTxPowerFailure::Rfpll(failure));
-                    }
-                    _ => self.step = TxPowerStep::Rfpll(transition),
                 }
-            }
+                Err(fault) => self.fail(PhyTxPowerFailure::Rfpll(fault)),
+            },
             (TxPowerStep::TxCap, PhyTxPowerCompletion::I2cWritten { address, value })
                 if address == TX_CAP_ADDRESS
                     && value
@@ -818,7 +814,7 @@ impl PhyTxPowerTransition {
                         TxPowerStep::ReferenceTone
                     }
                     PhyTxPowerMode::Wifi => TxPowerStep::Point(self.point()),
-                    PhyTxPowerMode::Bluetooth { .. } => TxPowerStep::Rfpll(self.rfpll()),
+                    PhyTxPowerMode::Bluetooth { .. } => TxPowerStep::Rfpll,
                 };
             }
             (
@@ -891,7 +887,7 @@ impl PhyTxPowerTransition {
                             None => self.finish_points(),
                             Some(channel) => {
                                 self.channel = channel;
-                                self.step = TxPowerStep::Rfpll(self.rfpll());
+                                self.step = TxPowerStep::Rfpll;
                             }
                         }
                     }
@@ -1168,7 +1164,7 @@ impl PhyTxPowerI2cBinding {
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyTxPowerExternalBinding {
     Environment(crate::tx::calibration::PhyTxCalibrationEnvironmentExternalBinding),
-    Rfpll(crate::analog::rfpll::RfpllFrequencyExternalBinding),
+    Rfpll(TableFrequency),
     I2c(PhyTxPowerI2cBinding),
     Mmio(PhyTxPowerMmioBinding),
     ToneSar(crate::tx::calibration::PhyToneSarExternalBinding),
@@ -1183,11 +1179,7 @@ impl PhyTxPowerExternalBinding {
                     .map(Self::Environment)
                     .map_err(|_| PhyTxPowerExternalBindingError::UnsupportedAction)
             }
-            PhyTxPowerAction::Rfpll(action) => {
-                crate::analog::rfpll::RfpllFrequencyExternalBinding::lower(action)
-                    .map(Self::Rfpll)
-                    .map_err(|_| PhyTxPowerExternalBindingError::UnsupportedAction)
-            }
+            PhyTxPowerAction::Rfpll(frequency) => Ok(Self::Rfpll(frequency)),
             PhyTxPowerAction::WriteI2c { .. } => PhyTxPowerI2cBinding::new(action).map(Self::I2c),
             PhyTxPowerAction::ConfigureTone { .. }
             | PhyTxPowerAction::WriteReferenceControl { .. } => PhyTxPowerMmioBinding::new(action)

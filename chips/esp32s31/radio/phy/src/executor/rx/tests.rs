@@ -148,10 +148,11 @@ impl Hardware for Fake<'_> {
     fn frequency<D: PhyShortDelay, C: Clock + oer_portable_settle::SettleCounter>(
         &mut self,
         _: &C,
-        command: RfpllFrequencyAction,
-    ) -> Result<RfpllFrequencyCompletion, RxError> {
+        _: TableFrequency,
+        _: &mut crate::record::PhyRecord,
+    ) -> Result<(), crate::fault::PhyFault> {
         self.atom();
-        Ok(self.oracle.frequency(command))
+        Ok(())
     }
     fn write_field<C: Clock + oer_portable_settle::SettleCounter>(
         &mut self,

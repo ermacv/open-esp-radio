@@ -25,8 +25,6 @@ fn direct_i2c_nested_i2c_and_settling_are_separate() {
     completed(&mut recorder, Scope::Rfpll, Kind::BusBusy, 1, 5);
     completed(&mut recorder, Scope::Rfpll, Kind::Completion, 1, 7);
     completed(&mut recorder, Scope::Rfpll, Kind::Settle, 20, 35);
-    recorder.pll_lock(false);
-    recorder.pll_lock(true);
     assert!(recorder.is_complete());
     let report = recorder.report();
     assert_eq!(report.i2c.timing.count, 1);
@@ -45,7 +43,6 @@ fn direct_i2c_nested_i2c_and_settling_are_separate() {
             maximum_lateness_micros: 15,
         }
     );
-    assert_eq!((report.pll_locked, report.pll_unlocked), (1, 1));
 }
 
 #[test]
@@ -118,12 +115,6 @@ fn count_overflow_invalidates_evidence_without_wrapping() {
         recorder.report().rfpll_settle.elapsed_micros,
         u32::from(u16::MAX)
     );
-    let mut recorder = Recorder::default();
-    for _ in 0..=u16::MAX {
-        recorder.pll_lock(false);
-    }
-    assert!(!recorder.is_complete());
-    assert_eq!(recorder.report().pll_unlocked, u16::MAX);
 }
 
 mod delays {

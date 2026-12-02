@@ -21,7 +21,7 @@ use crate::{
     analog::i2c::{
         Byte, FieldValue, RoutedField, analog_i2c, read_byte, read_field, write_byte, write_field,
     },
-    executor::wait::{PhyShortDelay, SETTLE_ONE_MICRO, poll::OBSERVATION_MICROS},
+    executor::wait::{PhyShortDelay, SETTLE_ONE_MICRO},
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
 };
@@ -104,6 +104,7 @@ pub(crate) const FREQUENCY_READY_SAMPLES: u32 = 10_000;
 ///   byte a sample and once for the final code;
 /// - reads, two waits each: every lock read, the two capacitor reads and a
 ///   status a sample.
+#[cfg(test)]
 const SET_FREQUENCY_WAITS: u64 = {
     let samples = 2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64;
     (3 + 3 + 4 + 1 + samples + 1) * crate::analog::i2c::FIELD_WRITE_WAITS
@@ -113,14 +114,16 @@ const SET_FREQUENCY_WAITS: u64 = {
 
 /// The longest a direct run waits: every lock settle, a capacitor settle a
 /// sample and one after the final code, and every wait of the bus.
+#[cfg(test)]
 pub(crate) const SET_FREQUENCY_BOUND: Duration = Duration::from_micros(
     LOCK_ATTEMPTS as u64 * LOCK_SETTLE_MICROS
         + (2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64 + 1) * CAP_SETTLE_MICROS
-        + SET_FREQUENCY_WAITS * OBSERVATION_MICROS,
+        + SET_FREQUENCY_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS,
 );
 
 /// The longest a table run waits: the switch's two settles and a settle
 /// between each two ready samples.
+#[cfg(test)]
 pub(crate) const SET_TABLE_FREQUENCY_BOUND: Duration =
     Duration::from_micros(1 + SWITCH_SETTLE_MICROS + (FREQUENCY_READY_SAMPLES as u64 - 1));
 

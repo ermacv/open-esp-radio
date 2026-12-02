@@ -497,7 +497,7 @@ fn force_txrx_parent_proof_requires_both_writes_and_timer_edges() {
 }
 
 #[test]
-fn dcode_parent_proof_starts_the_existing_complete_hardware_graph() {
+fn dcode_parent_proof_runs_the_dcode_whole_and_records_its_fault() {
     let mut transition = admitted(PARAMETERS);
     transition
         .advance(completion(PhyCalibrationTrackingAction::ForceTxRxOff {
@@ -508,16 +508,47 @@ fn dcode_parent_proof_starts_the_existing_complete_hardware_graph() {
         .advance(completion(PhyCalibrationTrackingAction::ClearPbus))
         .unwrap();
 
-    let child = transition.begin_dcode().unwrap();
-    assert!(matches!(
-        child.action(),
-        crate::analog::dcode::PhyDcodeAction::Rfpll(_)
-    ));
-    assert!(matches!(
-        child.lower_external(),
-        Ok(crate::analog::dcode::PhyDcodeExternalBinding::Rfpll(_))
-    ));
-    assert!(child.commit().is_err());
+    // The proof runs the D-code whole, at the tracking's site: a frequency
+    // never ready ends it with its fault and its record.
+    use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
+        FrequencyAnswers, FrequencyReady, HostAnswers, HostIdle, RadioMemories, with_hardware,
+    };
+    for (ready, done) in [
+        (FrequencyReady::After(0), true),
+        (FrequencyReady::Never, false),
+    ] {
+        let child = transition.begin_dcode().unwrap();
+        let mut log = oer_portable_mmio::journal::JournalLog::new(FrequencyAnswers {
+            ready,
+            rest: HostAnswers::new(HostIdle::AtFirstRead, |_| Some(0)),
+        });
+        let memories = RadioMemories::new(&mut log, 0);
+        let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
+        let mut record = crate::record::PhyRecord::Clean;
+        let completion = with_hardware(&log, memories, |hardware| {
+            child.run::<crate::RomShortDelay, _>(&counter, hardware, &mut record)
+        })
+        .expect("each memory holds its block's window");
+        let PhyCalibrationTrackingCompletion::DcodeCompleted(PhyCalibrationDcodeCompletion {
+            result,
+        }) = completion
+        else {
+            panic!("the D-code's completion: {completion:?}");
+        };
+        if done {
+            assert_eq!(result.map(|outcome| outcome.codes), Ok([0; 8]));
+            assert_eq!(record, crate::record::PhyRecord::Clean);
+        } else {
+            assert_eq!(result, Err(crate::fault::PhyFault::FrequencyReady));
+            assert_eq!(
+                record.last().map(|last| (last.site, last.transaction)),
+                Some((
+                    crate::record::WaitSite::TrackingDcode,
+                    crate::record::Transaction::FrequencyReady
+                ))
+            );
+        }
+    }
 }
 
 #[test]
@@ -531,12 +562,7 @@ fn dcode_failure_restores_gain_without_publishing_common_progress() {
     transition
         .advance(completion(PhyCalibrationTrackingAction::ClearPbus))
         .unwrap();
-    let failure = crate::analog::dcode::PhyDcodeFailure::Rfpll {
-        calibration_index: 0,
-        failure: crate::analog::rfpll::RfpllFrequencyFailure::FrequencyReadyDeadlineExceeded {
-            samples: 100,
-        },
-    };
+    let failure = crate::fault::PhyFault::FrequencyReady;
     transition
         .advance(PhyCalibrationTrackingCompletion::DcodeCompleted(
             PhyCalibrationDcodeCompletion {

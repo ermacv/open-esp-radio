@@ -346,12 +346,11 @@ fn tx_cap_lowering_covers_every_nested_operation_class() {
         Ok(PhyTxCalibrationEnvironmentExternalBinding::Timer(_))
     ));
     assert!(matches!(
-        PhyTxCapExternalBinding::lower(PhyTxCapAction::Rfpll(RfpllFrequencyAction::DelayMicros(
-            20
-        ))),
-        Ok(PhyTxCapExternalBinding::Rfpll(
-            crate::analog::rfpll::RfpllFrequencyExternalBinding::Timer(_)
-        ))
+        PhyTxCapExternalBinding::lower(PhyTxCapAction::Rfpll(
+            crate::analog::rfpll::table_frequency!(2_412)
+        )),
+        Ok(PhyTxCapExternalBinding::Rfpll(frequency))
+            if frequency == crate::analog::rfpll::table_frequency!(2_412)
     ));
     assert!(matches!(
         PhyTxCapExternalBinding::lower(PhyTxCapAction::WriteField(field)),

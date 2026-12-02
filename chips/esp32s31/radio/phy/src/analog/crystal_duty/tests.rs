@@ -10,10 +10,11 @@ use super::{
 use crate::analog::i2c::analog_i2c;
 use crate::analog::pbus::ForceTest;
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-use crate::analog::rfpll::{RfpllFrequencyAction, RfpllFrequencyCompletion};
+use crate::analog::rfpll::RfpllFrequencyOutcome;
 use crate::calibration::estimator::{
     PhyDcIqAccumulatorSnapshot, PhyDcIqAction, PhyDcIqCompletion, PhyDcIqReadinessSnapshot,
 };
+use crate::fault::PhyFault;
 use crate::rx::dc_offset::{PhyRxDcoAction, PhyRxDcoCompletion};
 use crate::rx::signal_power::{
     PhySignalPowerAccumulatorSnapshot, PhySignalPowerAction, PhySignalPowerCompletion,
@@ -172,56 +173,17 @@ fn complete_rx_dco_action(action: PhyRxDcoAction) -> PhyRxDcoCompletion {
     }
 }
 
-fn complete_rfpll_action(
-    action: RfpllFrequencyAction,
-    cap_status_reads: &mut u8,
-) -> RfpllFrequencyCompletion {
-    match action {
-        RfpllFrequencyAction::WriteMasked { value, .. } => RfpllFrequencyCompletion::MaskedWrite {
-            field: value.field(),
-        },
-        RfpllFrequencyAction::WriteByte { address, .. } => {
-            RfpllFrequencyCompletion::ByteWrite { address }
-        }
-        RfpllFrequencyAction::ReadMasked { field } => {
-            let value = if field == crate::analog::i2c::analog_i2c::rfpll::lock_status::LOCK_STATUS {
-                1
-            } else if field == crate::analog::i2c::analog_i2c::rfpll::capacitor_search_status::CAPACITOR_SEARCH_STATUS {
-                let value = if (*cap_status_reads).is_multiple_of(3) {
-                    0
-                } else {
-                    1
-                };
-                *cap_status_reads = (*cap_status_reads).wrapping_add(1);
-                value
-            } else {
-                0
-            };
-            RfpllFrequencyCompletion::MaskedRead { field, value }
-        }
-        RfpllFrequencyAction::ReadByte { address } => {
-            let value = if address
-                == crate::analog::i2c::analog_i2c::rfpll::calibrated_capacitor_low::ADDRESS
-            {
-                100
-            } else {
-                0
-            };
-            RfpllFrequencyCompletion::ByteRead { address, value }
-        }
-        RfpllFrequencyAction::DelayMicros(micros) => RfpllFrequencyCompletion::DelayElapsed(micros),
-        action => panic!("unexpected terminal RFPLL action: {action:?}"),
-    }
-}
+/// The direct frequency, whole, as its driver completes it.
+const RFPLL_DONE: Result<RfpllFrequencyOutcome, PhyFault> = Ok(RfpllFrequencyOutcome {
+    lock_observed: true,
+    initial_cap: 100,
+    final_cap: 100,
+    accepted_cap_samples: 20,
+});
 
-fn complete_prepare_action(
-    action: XtalDutyPrepareAction,
-    rfpll_cap_status_reads: &mut u8,
-) -> XtalDutyPrepareCompletion {
+fn complete_prepare_action(action: XtalDutyPrepareAction) -> XtalDutyPrepareCompletion {
     match action {
-        XtalDutyPrepareAction::Rfpll(action) => {
-            XtalDutyPrepareCompletion::Rfpll(complete_rfpll_action(action, rfpll_cap_status_reads))
-        }
+        XtalDutyPrepareAction::Rfpll(_) => XtalDutyPrepareCompletion::Rfpll(RFPLL_DONE),
         XtalDutyPrepareAction::ConfigureCalibrationTone {
             enabled,
             selector,
@@ -293,7 +255,6 @@ fn drive_pass(
 ) {
     let mut current_candidate = None;
     let mut duty_writes = 0;
-    let mut rfpll_cap_status_reads = 0;
     loop {
         match transition.action() {
             XtalDutyCalibrationAction::Pass(XtalDutyPassAction::WriteMasked { value })
@@ -326,10 +287,7 @@ fn drive_pass(
             XtalDutyCalibrationAction::Pass(XtalDutyPassAction::Prepare(action)) => {
                 transition
                     .advance(XtalDutyCalibrationCompletion::Pass(
-                        XtalDutyPassCompletion::Prepare(complete_prepare_action(
-                            action,
-                            &mut rfpll_cap_status_reads,
-                        )),
+                        XtalDutyPassCompletion::Prepare(complete_prepare_action(action)),
                     ))
                     .unwrap();
             }
@@ -488,16 +446,15 @@ fn preparation_exposes_all_ten_pbus_commands_and_owned_rx_dco_field() {
         pbus_rx_path_value: 0x42,
     };
     let mut transition = XtalDutyPrepareTransition::new(0x988, parameter);
-    let mut rfpll_cap_status_reads = 0;
 
-    while let XtalDutyPrepareAction::Rfpll(action) = transition.action() {
-        transition
-            .advance(XtalDutyPrepareCompletion::Rfpll(complete_rfpll_action(
-                action,
-                &mut rfpll_cap_status_reads,
-            )))
-            .unwrap();
-    }
+    // The direct frequency first, as one action.
+    assert!(matches!(
+        transition.action(),
+        XtalDutyPrepareAction::Rfpll(request) if request.frequency_code == 0x988 - 5
+    ));
+    transition
+        .advance(XtalDutyPrepareCompletion::Rfpll(RFPLL_DONE))
+        .unwrap();
 
     for expected in [
         XtalDutyPrepareAction::ConfigureCalibrationTone {
@@ -515,10 +472,7 @@ fn preparation_exposes_all_ten_pbus_commands_and_owned_rx_dco_field() {
     ] {
         assert_eq!(transition.action(), expected);
         transition
-            .advance(complete_prepare_action(
-                expected,
-                &mut rfpll_cap_status_reads,
-            ))
+            .advance(complete_prepare_action(expected))
             .unwrap();
     }
 
@@ -705,17 +659,16 @@ fn pass_rejects_wrong_field_and_stale_parameter_completion() {
     transition
         .advance(XtalDutyPassCompletion::ByteWrite { address })
         .unwrap();
+    // The preparation's later completion does not end its direct frequency.
     assert_eq!(
         transition.advance(XtalDutyPassCompletion::Prepare(
-            XtalDutyPrepareCompletion::Rfpll(RfpllFrequencyCompletion::DelayElapsed(20))
+            XtalDutyPrepareCompletion::PbusDebugModeConfigured
         )),
         Err(XtalDutyPassTransitionError::WrongCompletion)
     );
     assert!(matches!(
         transition.action(),
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-            RfpllFrequencyAction::WriteMasked { .. }
-        ))
+        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(_))
     ));
 }
 

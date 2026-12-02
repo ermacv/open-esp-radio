@@ -533,10 +533,15 @@ fn init_skip_does_not_emit_any_hardware_action() {
 fn external_lowering_covers_every_txiq_operation_layer() {
     let i2c = analog_i2c::rfpll::capacitor_low::ADDRESS;
     assert!(matches!(
-        PhyTxIqInitExternalBinding::lower(PhyTxIqInitAction::Rfpll(
-            RfpllFrequencyAction::DelayMicros(5)
-        )),
-        Ok(PhyTxIqInitExternalBinding::Rfpll(_))
+        PhyTxIqInitExternalBinding::lower(PhyTxIqInitAction::Rfpll(RfpllFrequencyRequest {
+            crystal_selector: 1,
+            frequency_code: 0x985,
+            offset: 0,
+        })),
+        Ok(PhyTxIqInitExternalBinding::Rfpll(RfpllFrequencyRequest {
+            frequency_code: 0x985,
+            ..
+        }))
     ));
     assert!(matches!(
         PhyTxIqInitExternalBinding::lower(PhyTxIqInitAction::WriteI2c {

@@ -128,8 +128,8 @@ pub enum RfpllCommand {
     CapHighRead,
     CapHighWrite,
     Status,
+    /// The memory's correction, whole, with its channel index restored.
     Memory,
-    Restore,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct RfpllCommandSample {
@@ -189,7 +189,7 @@ pub struct RfpllCommandMaximum {
 /// Observer-owned bounded diagnostics; the admitted future borrows this store.
 #[derive(Debug, Default)]
 pub struct RfpllEngineTrace {
-    pub commands: [RfpllCommandMaximum; 10],
+    pub commands: [RfpllCommandMaximum; 9],
     pub invalid: bool,
 }
 impl RfpllEngineTrace {
@@ -841,14 +841,6 @@ impl Recorder {
             return;
         }
         self.wait.observe(scope, kind, event);
-    }
-
-    pub fn observe_dcode_pll_lock(&mut self, locked: bool) {
-        if self.active[Operation::Dcode as usize].is_none() {
-            self.invalid = true;
-            return;
-        }
-        self.wait.pll_lock(locked);
     }
 
     pub fn report(&self) -> Report {
