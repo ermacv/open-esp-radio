@@ -90,11 +90,11 @@ jobs:
       - name: Clippy for the chip target
         # Every package the chip builds: the libraries, the platform and
         # image packages, and the probes, the instrumented ones with their
-        # cfgs. One JSON per run. `large_futures`, warned at the roots of the
-        # crates that report their futures, stays a report until its own
-        # gate: the lints are capped at warnings here, so that the table's
-        # denial of every warning does not stop its build, and any other
-        # diagnostic fails the step.
+        # cfgs. One JSON per run. The step's exit code is its gate: the
+        # table denies every warning. `large_futures`, a report until its own
+        # gate, is forced to a warning in every chip package
+        # (`--force-warn`), which no denial raises, and the JSON is read for
+        # its list alone.
         run: |
           : > "$RUNNER_TEMP/empty-runtime.bin"
           export PSRAM_RUNTIME_BIN="$RUNNER_TEMP/empty-runtime.bin"
@@ -135,7 +135,7 @@ jobs:
           }
           chip() {
             cargo clippy --locked --target riscv32imafc-unknown-none-elf --message-format=json "$@" \
-              -- --cap-lints warn >> "$json" || status=$?
+              -- --force-warn clippy::large_futures >> "$json" || status=$?
           }
           chip $(libraries)
           # The image pipeline selects the chip of the application entry; a
@@ -155,19 +155,14 @@ jobs:
                 chip -p "$package" "${choice[@]}" $(entry "$package")
             done
           done < <(instrumented)
+          # Every diagnostic, then the report: the futures above the
+          # threshold.
           jq -rs '[.[] | select(.reason == "compiler-message") | .message.rendered]
             | unique | .[]' "$json" || true
-          gated=$(jq -rs '
-            [ .[]
-              | select(.reason == "compiler-message")
-              | select(.message.level == "warning" or .message.level == "error")
-              | select((.message.code.code // "") != "clippy::large_futures")
-              | .message.rendered ]
-            | unique | length' "$json")
-          if [ "$gated" -ne 0 ]; then
-            echo "chip-target diagnostics (large_futures aside): $gated"
-            status=1
-          fi
+          futures=$(jq -rs '[.[] | select(.reason == "compiler-message")
+            | select((.message.code.code // "") == "clippy::large_futures")
+            | .message.rendered] | unique | length' "$json" || echo "unread")
+          echo "large_futures: $futures"
           exit "$status"
       - name: Firmware packages for the chip target
         run: |
