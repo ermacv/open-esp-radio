@@ -454,7 +454,7 @@ mod tests {
     fn the_tracked_catalog_names_its_projects() {
         let repository = crate::tests::repository();
         let root = repository.path();
-        let entries = entries(&root).unwrap();
+        let entries = entries(root).unwrap();
         for image in ["wifi-injector-peer", "phy-tracking-reference"] {
             assert!(entries.iter().any(|entry| entry.image == image), "{image}");
         }

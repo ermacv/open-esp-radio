@@ -122,7 +122,7 @@ pub(super) fn binary(
 fn uniform(test: BranchTest, a: u32, b: u32, maximum: u32) -> Option<bool> {
     let mut result = None;
     let mut check = |value: u32| -> Option<()> {
-        if value > maximum || value % 4 != 0 {
+        if value > maximum || !value.is_multiple_of(4) {
             return Some(());
         }
         let taken = test.evaluate(value.wrapping_add(a), value.wrapping_add(b));

@@ -17,7 +17,6 @@ const ADDI_T1_MINUS_0X300: u32 = 0xd003_0313; // addi t1, t1, -0x300
 const ADDI_T1_0: u32 = 0x0003_0313; // addi t1, t1, 0
 const JR_T1: u32 = 0x0003_0067; // jalr zero, 0(t1)
 const BEQ_TO_PLUS_8: u32 = 0x0000_0463; // beq zero, zero, +8
-const ADDI_SP_MINUS_4: u32 = 0xffc1_0113; // addi sp, sp, -4
 const SW_A0_0_SP: u32 = 0x00a1_2023; // sw a0, 0(sp)
 
 fn code(name: &'static str, words: Vec<u32>) -> Code {

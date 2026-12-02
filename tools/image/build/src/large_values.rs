@@ -238,10 +238,12 @@ struct Collector {
 
 impl Collector {
     fn new(
-        root: &Path,
-        cache: &Path,
-        target: &str,
-        profile: &str,
+        &CargoBuild {
+            root,
+            cache,
+            target,
+            profile,
+        }: &CargoBuild<'_>,
         command: &Command,
     ) -> Result<Self> {
         let environment = |name: &str| {
@@ -464,19 +466,25 @@ impl Collector {
     }
 }
 
+/// What one Cargo build is: the workspace, the cache of compiler facts, and
+/// the target and profile it builds for.
+pub(crate) struct CargoBuild<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) cache: &'a Path,
+    pub(crate) target: &'a str,
+    pub(crate) profile: &'a str,
+}
+
 /// Run Cargo, restoring only workspace package fingerprints whose exact
 /// artifacts lack current facts. Cargo messages include newly built and Fresh units.
 pub(crate) fn build(
     command: &mut Command,
     log: &BuildLog,
-    root: &Path,
-    cache: &Path,
-    target: &str,
-    profile: &str,
+    cargo: &CargoBuild<'_>,
     stage: &str,
     output: &Path,
 ) -> Result<Report> {
-    let collector = Collector::new(root, cache, target, profile, command)?;
+    let collector = Collector::new(cargo, command)?;
     let messages = output.join(format!("{stage}-compiler-artifacts.jsonl"));
     if !command
         .get_args()

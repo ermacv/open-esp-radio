@@ -202,7 +202,7 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
         .as_bytes(),
     );
     archive.extend_from_slice(&bytes);
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         archive.push(b'\n');
     }
     std::fs::write(&archive_path, archive).unwrap();

@@ -268,64 +268,77 @@ mod tests {
         let entry = |state: &str| {
             format!("10.231.0.100 dev br-oer-station lladdr 02:00:00:00:00:01 {state}\n")
         };
-        // (answers as (exit, stdout, stderr), success, flush attempted,
-        // recorded states)
-        let cases: Vec<(Vec<(i32, String, &str)>, bool, bool, Vec<Option<&str>>)> = vec![
+        struct Case<'a> {
+            /// The commands' answers, as (exit, stdout, stderr).
+            answers: Vec<(i32, String, &'a str)>,
+            success: bool,
+            /// Whether the flush was attempted.
+            flushed: bool,
+            /// The states recorded.
+            expected: Vec<Option<&'a str>>,
+        }
+        let cases = vec![
             // Entry recreated by traffic right after the flush.
-            (
-                vec![
+            Case {
+                answers: vec![
                     (0, "ip".into(), ""),
                     (0, entry("STALE"), ""),
                     (0, String::new(), ""),
                     (0, entry("INCOMPLETE"), ""),
                 ],
-                true,
-                true,
-                vec![Some("STALE"), Some("INCOMPLETE")],
-            ),
-            (
-                vec![
+                success: true,
+                flushed: true,
+                expected: vec![Some("STALE"), Some("INCOMPLETE")],
+            },
+            Case {
+                answers: vec![
                     (0, "ip".into(), ""),
                     (0, entry("REACHABLE"), ""),
                     (0, String::new(), ""),
                     (0, entry("REACHABLE"), ""),
                 ],
-                true,
-                true,
-                vec![Some("REACHABLE"), Some("REACHABLE")],
-            ),
+                success: true,
+                flushed: true,
+                expected: vec![Some("REACHABLE"), Some("REACHABLE")],
+            },
             // Absent before and after; a failed read does not fail the step.
-            (
-                vec![
+            Case {
+                answers: vec![
                     (0, "ip".into(), ""),
                     (0, String::new(), ""),
                     (0, String::new(), ""),
                     (1, String::new(), "read"),
                 ],
-                true,
-                true,
-                vec![None, None],
-            ),
+                success: true,
+                flushed: true,
+                expected: vec![None, None],
+            },
             // Flush failure carries stderr.
-            (
-                vec![
+            Case {
+                answers: vec![
                     (0, "ip".into(), ""),
                     (0, entry("STALE"), ""),
                     (2, String::new(), "RTNETLINK diagnostic"),
                 ],
-                false,
-                true,
-                vec![Some("STALE")],
-            ),
+                success: false,
+                flushed: true,
+                expected: vec![Some("STALE")],
+            },
             // Missing command.
-            (
-                vec![(127, String::new(), "not found")],
-                false,
-                false,
-                vec![],
-            ),
+            Case {
+                answers: vec![(127, String::new(), "not found")],
+                success: false,
+                flushed: false,
+                expected: vec![],
+            },
         ];
-        for (answers, success, flushed, expected) in cases {
+        for Case {
+            answers,
+            success,
+            flushed,
+            expected,
+        } in cases
+        {
             let mut answers = VecDeque::from(answers);
             let mut scripts = Vec::new();
             let mut states = Vec::new();

@@ -179,7 +179,16 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
                 }
             }
             *values.borrow_mut() = crate::large_values::build(
-                &mut cargo, &log, root, &cache, target, PROFILE, "probe", &output,
+                &mut cargo,
+                &log,
+                &crate::large_values::CargoBuild {
+                    root,
+                    cache: &cache,
+                    target,
+                    profile: PROFILE,
+                },
+                "probe",
+                &output,
             )?;
             *images.borrow_mut() = linked_images(&std::fs::read(
                 output.join("probe-compiler-artifacts.jsonl"),

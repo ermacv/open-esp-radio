@@ -385,7 +385,7 @@ impl MultipleHandlers {
         self.stacks.table.push(TableEntry {
             kind: oer_tools_image_stack::Kind::Routed {
                 source: index,
-                class: class,
+                class,
             },
             line: 16 + index,
             level,

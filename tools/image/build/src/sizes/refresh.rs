@@ -64,32 +64,6 @@ fn recorded_application(provenance: &serde_json::Value) -> Result<crate::Applica
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::recorded_application;
-
-    #[test]
-    fn an_older_summary_names_its_application_or_its_refresh_fails() {
-        let mut provenance = serde_json::json!({
-            "package": "image",
-            "binary": "image",
-            "features": ["oer/esp32s31"],
-            "default_features": false,
-        });
-        let application = recorded_application(&provenance).unwrap();
-        assert_eq!(application.package, "image");
-        assert_eq!(application.features, ["oer/esp32s31"]);
-        assert!(!application.default_features);
-        // No value stands in for a missing one.
-        provenance
-            .as_object_mut()
-            .unwrap()
-            .remove("default_features");
-        let error = recorded_application(&provenance).unwrap_err().to_string();
-        assert!(error.contains("no default_features"), "{error}");
-    }
-}
-
 fn prospective_path(path: &Path) -> Result<std::path::PathBuf> {
     if path.exists() {
         return Ok(path.canonicalize()?);
@@ -181,4 +155,30 @@ fn one(input: &Path, output: &Path, root: &Path) -> Result<()> {
     oer_tools_os_durable::atomic_json(&output.join(FILE), &summary)?;
     eprintln!("sizes-refresh: {} → {}", input.display(), output.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recorded_application;
+
+    #[test]
+    fn an_older_summary_names_its_application_or_its_refresh_fails() {
+        let mut provenance = serde_json::json!({
+            "package": "image",
+            "binary": "image",
+            "features": ["oer/esp32s31"],
+            "default_features": false,
+        });
+        let application = recorded_application(&provenance).unwrap();
+        assert_eq!(application.package, "image");
+        assert_eq!(application.features, ["oer/esp32s31"]);
+        assert!(!application.default_features);
+        // No value stands in for a missing one.
+        provenance
+            .as_object_mut()
+            .unwrap()
+            .remove("default_features");
+        let error = recorded_application(&provenance).unwrap_err().to_string();
+        assert!(error.contains("no default_features"), "{error}");
+    }
 }

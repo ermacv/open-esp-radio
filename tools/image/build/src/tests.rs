@@ -26,8 +26,8 @@ fn an_application_selects_its_features_alone() {
 fn every_chip_with_images_names_its_flash_map() {
     let repository = repository();
     let root = repository.path();
-    for chip in oer_tools_chip_profile::supported(&root).unwrap() {
-        let profile = profile(&root, &chip).unwrap();
+    for chip in oer_tools_chip_profile::supported(root).unwrap() {
+        let profile = profile(root, &chip).unwrap();
         let flash = profile.facts.flash.unwrap();
         assert!(
             flash.bootloader < flash.partition_table && flash.partition_table < flash.application
@@ -75,8 +75,8 @@ fn requested(placement: bool) -> Gates {
 fn empty_bundle(directory: &Path) -> oer_tools_image_bundle::ImageBundle {
     let repository = repository();
     let root = repository.path();
-    let chip = oer_tools_chip_profile::supported(&root).unwrap().remove(0);
-    let profile = profile(&root, &chip).unwrap();
+    let chip = oer_tools_chip_profile::supported(root).unwrap().remove(0);
+    let profile = profile(root, &chip).unwrap();
     let flash = profile.facts.flash.clone().unwrap();
     oer_tools_image_bundle::ImageBundle::new(directory, &profile, flash, package_build())
 }
@@ -223,7 +223,7 @@ fn runtime_checks_refuse_requested_link_time_gates() {
     let directory = tempfile::tempdir().unwrap();
     let repository = repository();
     let root = repository.path();
-    let chip = oer_tools_chip_profile::supported(&root).unwrap().remove(0);
+    let chip = oer_tools_chip_profile::supported(root).unwrap().remove(0);
     let spec = ImageSpec {
         purpose: oer_tools_image_bundle::Purpose::Flash,
         root: root.to_owned(),

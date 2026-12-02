@@ -34,7 +34,7 @@ pub fn doctor(root: &Path, path: &Path) -> Vec<Check> {
     let stand_check = match &stand {
         Ok(stand) => oer_tools_chip_profile::Profile::all(root)
             .map_err(|error| error.to_string().into())
-            .and_then(|chips| stand.validate_chips(&chips).map_err(Into::into)),
+            .and_then(|chips| stand.validate_chips(&chips)),
         Err(error) => Err(error.to_string().into()),
     };
     let mut checks = vec![check("stand file", stand_check)];

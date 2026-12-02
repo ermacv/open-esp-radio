@@ -81,10 +81,12 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
             values = crate::large_values::build(
                 &mut runtime,
                 log,
-                root,
-                &cache,
-                target,
-                crate::FIRMWARE_PROFILE,
+                &crate::large_values::CargoBuild {
+                    root,
+                    cache: &cache,
+                    target,
+                    profile: crate::FIRMWARE_PROFILE,
+                },
                 "runtime",
                 output,
             )?;
@@ -199,10 +201,12 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
     values.append(crate::large_values::build(
         &mut bootstrap,
         log,
-        root,
-        &cache,
-        target,
-        crate::FIRMWARE_PROFILE,
+        &crate::large_values::CargoBuild {
+            root,
+            cache: &cache,
+            target,
+            profile: crate::FIRMWARE_PROFILE,
+        },
         "bootstrap",
         output,
     )?);

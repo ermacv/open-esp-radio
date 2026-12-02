@@ -2,8 +2,10 @@
 # lints). A crate that cannot yet pass it keeps a local `clippy.toml` that
 # names in its first line the step that removes it; the tools read
 # `tools/clippy.toml`.
-# `clippy::large_futures`, warned in the crates that report their large
-# futures (the executor, the receive port, the pair's two probes).
+# `clippy::large_futures` is a report until its own gate: CI's chip step
+# forces it to a warning (`-- --force-warn clippy::large_futures`) in every
+# chip package, which the table's denial of every warning does not raise, and
+# lists what it finds. Allowed by default, it is silent elsewhere.
 future-size-threshold = 1024
 disallowed-methods = [
     # Only the interrupt table's once gate constructs entry tokens. Binding

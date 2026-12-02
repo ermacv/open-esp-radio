@@ -1280,7 +1280,7 @@ fn register_accesses(
         writeln!(out).map_err(io_error)?;
     } else {
         if let Some(groups) = &groups {
-            for line in oer_tools_analysis_cli::access_groups::human(&groups) {
+            for line in oer_tools_analysis_cli::access_groups::human(groups) {
                 writeln!(out, "{line}").map_err(io_error)?;
             }
         }

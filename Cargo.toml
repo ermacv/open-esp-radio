@@ -338,6 +338,10 @@ oer-chips-family-platform-runtime = { path = "chips/family/platform/runtime" }
 critical-section = "1.2.0"
 
 [workspace.lints.rust]
+# Lints and the rules: a warning of the compiler or of Clippy in any package
+# fails the build; a lint that may stay is allowed or expected by its name,
+# with its reason.
+warnings = { level = "deny", priority = -1 }
 unsafe_op_in_unsafe_fn = "deny"
 # `oer_probe`: `cargo fw` sets it for the images of `hil/probes/`
 # alone, in their own target directory; no production crate of the S31

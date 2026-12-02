@@ -329,7 +329,7 @@ fn conflicting_mappings_demote_but_a_missing_source_does_not_demote() {
         .flows
         .values(join)
         .expect("flow")
-        .get(0)
+        .first()
         .expect("source");
     assert_eq!(dependency.selected(u32::MAX), (0, u32::MAX));
 }

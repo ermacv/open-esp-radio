@@ -1403,10 +1403,13 @@ fn binding(source: u16, line: u8, level: u8, class: u8, hart: u8) -> [u32; 2] {
     ]
 }
 
-/// An image whose `__OER_INTERRUPT_TABLE` lists `entries` (source, line,
-/// level, class, hart, handler symbol index or none) in the interrupt
+/// One binding of a test table: source, line, level, class, hart, and the
+/// handler's address or none.
+type TableBinding = (u16, u8, u8, u8, u8, Option<u32>);
+
+/// An image whose `__OER_INTERRUPT_TABLE` lists `entries` in the interrupt
 /// table's binding layout.
-fn table_image(entries: &[(u16, u8, u8, u8, u8, Option<u32>)], relocate_handlers: bool) -> Vec<u8> {
+fn table_image(entries: &[TableBinding], relocate_handlers: bool) -> Vec<u8> {
     let handler = Symbol {
         name: "handler",
         words: vec![SP_DOWN_16, SP_UP_16, RET],
@@ -1759,8 +1762,8 @@ fn compiled_linking(source: &str, link: &[&str], optimization: &str) -> Vec<u8> 
         .status()
         .unwrap();
     assert!(status.success());
-    let elf = std::fs::read(&output).unwrap();
-    elf
+
+    std::fs::read(&output).unwrap()
 }
 
 /// `program` linked against the library crate `shared` built from `library`
@@ -1833,8 +1836,8 @@ fn compiled_named_library(
             program_source.as_os_str(),
         ],
     );
-    let elf = std::fs::read(&output).unwrap();
-    elf
+
+    std::fs::read(&output).unwrap()
 }
 
 const SHARED_LIBRARY: &str = r#"
@@ -3316,8 +3319,8 @@ fn a_compressed_debug_section_is_an_error_not_a_read() {
 }
 
 #[test]
-fn source_symbol_kinds_preserve_the_two_address_audits_distinct_policies() {
-    use crate::relocations::{FunctionUsePolicy, function_use};
+fn the_typed_storage_audit_takes_the_source_symbol_of_either_kind() {
+    use crate::relocations::function_use;
     use oer_tools_analysis_elf::{Elf, SectionKind};
     let f = Symbol {
         name: "f",
@@ -3350,22 +3353,16 @@ fn source_symbol_kinds_preserve_the_two_address_audits_distinct_policies() {
         bytes[info_at..info_at + 4].copy_from_slice(&info.to_le_bytes());
         bytes[info_at + 4..info_at + 8].copy_from_slice(&4_i32.to_le_bytes());
         if !text_symbol {
-            // A global untyped code entry remains a function, but only the
+            // A global untyped code entry remains a function, and the
             // typed-storage audit prefers this source identity over f+4.
             bytes[symbol_at + 12] = 0x10;
         }
         let analysis = analyze(&bytes, &[], &[]).unwrap();
         with_facts(&bytes, |image| {
             let use_ = &image.address_uses()[0];
-            let task = function_use(use_, &analysis, FunctionUsePolicy::TaskPoll)?.unwrap();
-            let typed = function_use(use_, &analysis, FunctionUsePolicy::TypedStorage)?.unwrap();
+            let typed = function_use(use_, &analysis)?.unwrap();
             assert_eq!(typed.function, Some(TEXT));
             assert!(!typed.exact);
-            assert_eq!(
-                task.function,
-                Some(if text_symbol { TEXT } else { TEXT + 4 })
-            );
-            assert_eq!(task.exact, !text_symbol);
             assert_eq!(
                 crate::taken_addresses(image, &mut ledger(), &mut || Ok(()))?,
                 BTreeSet::from([TEXT + 4])
@@ -3403,7 +3400,7 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
     let analysis = analyze(&main, &[&companion], &[]).unwrap();
     with_facts(&main, |main| {
         with_facts(&companion, |companion| {
-            use crate::relocations::{FunctionUsePolicy, function_use};
+            use crate::relocations::function_use;
             assert_ne!(
                 main.functions()[0].section,
                 companion.functions()[0].section
@@ -3412,16 +3409,9 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
             let b = &companion.address_uses()[0];
             assert_eq!(a.function.nearest.unwrap().entry, TEXT);
             assert_eq!(b.function.nearest.unwrap().entry, companion_base);
+            assert_eq!(function_use(a, &analysis)?.unwrap().function, Some(TEXT));
             assert_eq!(
-                function_use(a, &analysis, FunctionUsePolicy::TaskPoll)?
-                    .unwrap()
-                    .function,
-                Some(TEXT)
-            );
-            assert_eq!(
-                function_use(b, &analysis, FunctionUsePolicy::TaskPoll)?
-                    .unwrap()
-                    .function,
+                function_use(b, &analysis)?.unwrap().function,
                 Some(companion_base)
             );
             assert_eq!(

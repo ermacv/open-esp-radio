@@ -8,7 +8,8 @@ The kind of a row:
 - **build**: a type, a const check, a denied lint or a test fails. The host
   checks run on every pull request (`cargo test`, `cargo clippy --workspace
   --all-targets`). Image checks (`cargo fw build`, the HIL image builds) and
-  the chip target's Clippy run in CI on `main`.
+  the chip target's Clippy run in CI on `main`. The workspace's lint table
+  denies every warning, so a lint at its default level is denied too.
 - **stand**: a HIL scenario fails on a stand run. Nothing runs it on its own.
 - **report**: a tool prints it and nothing fails.
 - **review**: a person reads it.
@@ -38,7 +39,7 @@ fails it, and so does a stale entry.
 | | `layers.rs` `contracts_answer_no_bare_yes_or_no`: a trait method of `protocols/` and `chips/` that answers `bool`, listed in `BOOL_TRAIT_METHODS` | build |
 | | A free or inherent function another module calls that answers `bool` or a bare variant | review |
 | State stays in its place | Lints: `large_types_passed_by_value`, `trivially_copy_pass_by_ref`; the lifetime lints `unused_lifetimes`, `redundant_lifetimes`, `elided_lifetimes_in_paths`, `explicit_outlives_requirements` | build |
-| | The image's copy report (`runtime-copies.txt`) and frame reports (`runtime-frames.txt`, `bootstrap-frames.txt`); `large_futures`, warned in the executor, the receive port and the pair's two probes | report |
+| | The image's copy report (`runtime-copies.txt`) and frame reports (`runtime-frames.txt`, `bootstrap-frames.txt`); `large_futures`, forced to a warning in every chip package by the chip target's Clippy step (`--force-warn`) and listed there | report |
 | One owner | `sync_impls.rs`: `unsafe impl Sync`/`Send` only in `oer-portable-memory` and its listed exceptions; `wakes.rs`: raw atomic wakers within the reviewed inventory | build |
 | | `layers.rs` `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
 | | Lints: `mutex_atomic`, `rc_buffer`, `await_holding_lock`, `await_holding_refcell_ref` | build |
@@ -58,6 +59,7 @@ fails it, and so does a stale entry.
 | | The image's panic budgets (`runtime-panics.txt`, `bootstrap-panics.txt`) | report |
 | Sans-IO crates | `layers.rs`: `every_crate_above_the_unsafe_boundary_forbids_unsafe_code`, `root_policy_is_an_unconditional_inner_attribute`, `sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners`, `protocol_cores_never_wait_outside_their_tests`, `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
 | Panic lints | The workspace's lint table; `layers.rs`: `every_package_inherits_the_workspace_lints_and_no_more`, `every_clippy_config_retains_all_common_method_bans`, `a_local_clippy_configuration_is_the_exception_and_names_its_step`, `no_clippy_configuration_hides_and_no_cargo_configuration_lowers_a_lint`, `attributes_that_silence_a_lint_are_listed_and_only_shrink` (`SILENCED`) | build |
+| | Every warning of the compiler and of Clippy, in every package, `tools/` included: `warnings` denied in the workspace's table. The chip target's step fails by its exit code; it forces `large_futures` alone to a warning, which the denial does not raise | build |
 | | `allow_attributes`, `allow_attributes_without_reason`: an outer `allow` is an `expect` with its reason | build |
 | | What `allow_attributes` does not see: an inner attribute, an attribute written inside a macro's invocation, and a macro's body expanded in another crate | review |
 | Terminal decisions | `terminal_sites.rs`: every terminal site and every `HW_PANIC_SOURCE` proof matches `tools/test/layers/terminal-sites.toml` | build |

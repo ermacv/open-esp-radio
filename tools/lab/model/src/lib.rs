@@ -737,7 +737,7 @@ impl Stand {
             }
         }
         match DeviceId::parse(query) {
-            Ok(mac) => self.board_by_mac(&mac.to_string()).ok_or_else(|| {
+            Ok(mac) => self.board_by_mac(mac.as_ref()).ok_or_else(|| {
                 format!("no board of the stand file has the MAC {mac}; add it to the stand file")
                     .into()
             }),

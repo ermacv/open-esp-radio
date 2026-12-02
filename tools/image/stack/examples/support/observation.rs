@@ -6,7 +6,7 @@ use oer_tools_analysis_riscv_analysis::{
 };
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
-use oer_tools_analysis_riscv_program::{ProgramView, facts::ImageFacts, tables::ImageTables};
+use oer_tools_analysis_riscv_program::{ProgramView, facts::ImageFacts};
 
 // Same DispatchTables contract as the stack pipeline: the sweep owns known
 // jumps, while recognized tables are re-proved on every common-engine pass.

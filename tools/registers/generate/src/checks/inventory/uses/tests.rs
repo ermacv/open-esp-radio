@@ -1033,7 +1033,7 @@ fn independent_input_limits_are_summed_and_retained_in_inventory_json() {
         total.merge(&input);
     }
     let mut resources = resources();
-    resources.limited = Box::new(total);
+    *resources.limited = total;
     let directory = tempfile::tempdir().unwrap();
     crate::checks::inventory::run::write_report(
         directory.path(),

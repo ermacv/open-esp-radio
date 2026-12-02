@@ -182,10 +182,12 @@ fn a_plain_cargo_cache_is_repaired_and_then_produces_identical_reports() {
     let mut first = build(
         &mut command,
         &log,
-        root,
-        &cache,
-        target,
-        "firmware",
+        &CargoBuild {
+            root,
+            cache: &cache,
+            target,
+            profile: "firmware",
+        },
         "runtime",
         root,
     )
@@ -218,10 +220,12 @@ fn a_plain_cargo_cache_is_repaired_and_then_produces_identical_reports() {
     let mut second = build(
         &mut command,
         &log,
-        root,
-        &cache,
-        target,
-        "firmware",
+        &CargoBuild {
+            root,
+            cache: &cache,
+            target,
+            profile: "firmware",
+        },
         "runtime",
         root,
     )
@@ -297,10 +301,12 @@ fn a_plain_cargo_cache_is_repaired_and_then_produces_identical_reports() {
     let repaired = build(
         &mut command,
         &log,
-        root,
-        &cache,
-        target,
-        "firmware",
+        &CargoBuild {
+            root,
+            cache: &cache,
+            target,
+            profile: "firmware",
+        },
         "runtime",
         root,
     )

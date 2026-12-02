@@ -255,11 +255,7 @@ pub fn audit_function_addresses<'a, 'elf>(
                     && let Ok(target) = u32::try_from(value)
                 {
                     observation.target = Some(target);
-                    if let Some(projected) = crate::relocations::function_use(
-                        original,
-                        analysis,
-                        crate::relocations::FunctionUsePolicy::TypedStorage,
-                    )? {
+                    if let Some(projected) = crate::relocations::function_use(original, analysis)? {
                         for function in [projected.function, projected.containing]
                             .into_iter()
                             .flatten()
@@ -325,12 +321,7 @@ pub fn audit_function_addresses<'a, 'elf>(
         {
             keep.entry(&mut uses, function, Vec::new, control)?;
         }
-        let Some(projected) = crate::relocations::function_use(
-            address_use,
-            analysis,
-            crate::relocations::FunctionUsePolicy::TypedStorage,
-        )?
-        else {
+        let Some(projected) = crate::relocations::function_use(address_use, analysis)? else {
             continue;
         };
         // Arithmetic can relate the source symbol and result to different

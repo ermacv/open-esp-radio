@@ -4944,8 +4944,6 @@ fn bool_methods(name: &str, body: TokenStream, found: &mut BTreeSet<String>) {
 /// a decision with the package that removes it. The list only shrinks.
 /// A register or hardware port's sampled bit: a predicate of one fact.
 const SAMPLED_BIT: &str = "predicate: a sampled bit of the hardware";
-/// A conformance harness's observation, in a testing package.
-const HARNESS: &str = "predicate: a test harness observation (testing package)";
 const PHASE_C: &str = "decision: the pump, the entry and the images";
 
 const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
