@@ -1,7 +1,5 @@
 //! Closed hardware routes; all dispatch is static or an enum match.
 use super::{Failure, Job, Step};
-#[cfg(test)]
-use crate::analog::pbus::{PhyPbusHardwareBinding, PhyPbusHardwareObservation};
 use crate::calibration::cold::{PhyColdI2cError, PhyColdI2cObservation, PhyColdI2cTransaction};
 use oer_portable_time::Instant;
 
@@ -227,12 +225,16 @@ impl Io<'_> {
         }
     }
 
-    pub(super) fn power(
+    pub(super) fn power<
+        D: super::super::wait::PhyShortDelay,
+        K: oer_portable_settle::SettleCounter + ?Sized,
+    >(
         &mut self,
+        counter: &K,
         binding: crate::tracking::power::ControlBinding,
     ) -> Result<crate::tracking::power::PhyTxPowerTrackingCompletion, Failure> {
         match self {
-            Self::Shared(registers) => Ok(binding.execute_target(registers)),
+            Self::Shared(registers) => Ok(binding.execute_target::<D, _>(counter, registers)),
             #[cfg(test)]
             Self::Test(io) => io.power(binding),
         }
@@ -562,41 +564,6 @@ impl Io<'_> {
             }
         }
     }
-    #[cfg(test)]
-    pub(super) fn pbus(
-        &mut self,
-        binding: &mut PhyPbusHardwareBinding,
-        start: bool,
-    ) -> Result<PhyPbusHardwareObservation, Failure> {
-        fn apply(
-            registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-            binding: &mut PhyPbusHardwareBinding,
-            start: bool,
-        ) -> Result<PhyPbusHardwareObservation, Failure> {
-            if start {
-                binding
-                    .start_target(registers)
-                    .map_err(|_| Failure::Binding)?;
-                Ok(PhyPbusHardwareObservation::EdgeConsumed)
-            } else {
-                binding
-                    .observe_target_edge(registers)
-                    .map_err(|_| Failure::Binding)
-            }
-        }
-        match self {
-            Self::Shared(registers) => apply(registers, binding, start),
-            #[cfg(test)]
-            Self::Test(io) => {
-                if start {
-                    io.start_pbus(binding)
-                        .map(|()| PhyPbusHardwareObservation::EdgeConsumed)
-                } else {
-                    io.sample_pbus(binding)
-                }
-            }
-        }
-    }
     pub(super) fn temperature_code(&mut self) -> u8 {
         match self {
             Self::Shared(registers) => {
@@ -604,45 +571,6 @@ impl Io<'_> {
             }
             #[cfg(test)]
             Self::Test(io) => io.temperature_code(),
-        }
-    }
-    #[cfg(test)]
-    pub(super) fn pbus_control<K: oer_portable_settle::SettleCounter + ?Sized>(
-        &mut self,
-        counter: &K,
-        work_mode: bool,
-    ) -> Result<bool, Failure> {
-        fn apply<K: oer_portable_settle::SettleCounter + ?Sized>(
-            registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-            counter: &K,
-            work_mode: bool,
-        ) -> Result<bool, Failure> {
-            use crate::RomShortDelay;
-            use oer_chips_esp32s31_hal::radio::phy::agc;
-            if !work_mode {
-                oer_chips_family_radio_phy::pbus::configure_debug_mode(
-                    &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-                );
-                return Ok(false);
-            }
-            let settled = oer_chips_family_radio_phy::pbus::configure_work_mode(
-                &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-            );
-            if settled {
-                RomShortDelay::settle(counter, crate::executor::wait::SETTLE_ONE_MICRO);
-                agc::configure_pbus_work_mode_pulse(registers);
-                RomShortDelay::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
-                agc::clear_pbus_work_mode_pulse(registers);
-            }
-            Ok(settled)
-        }
-        match self {
-            Self::Shared(registers) => apply(registers, counter, work_mode),
-            #[cfg(test)]
-            Self::Test(io) => {
-                let _ = counter;
-                io.clear_pbus_control(work_mode)
-            }
         }
     }
 }

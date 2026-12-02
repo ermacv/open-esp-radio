@@ -4,13 +4,14 @@
 //! The cold caller passes `debug = 0`, so both vendor
 //! `phy_printf` branches are dead and are intentionally absent here.
 
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use oer_chips_esp32s31_hal::radio::phy::i2c::Placed;
 
 use oer_chips_esp32s31_hal::types::PhyClockPair;
 
 use crate::{
     analog::i2c::Address,
-    analog::pbus::PhyPbusForceTest,
+    analog::pbus::ForceTest,
     analog::rfpll::{
         RfpllFrequencyAction, RfpllFrequencyCompletion, RfpllFrequencyFailure,
         RfpllFrequencyRequest, RfpllFrequencyTransition,
@@ -351,33 +352,36 @@ pub struct XtalDutyCalibrationParameters {
     pub pbus_rx_path_value: u8,
 }
 
-const fn prepare_pbus_transaction(index: u8, pbus_rx_path_value: u8) -> PhyPbusForceTest {
+const fn prepare_pbus_transaction(index: u8, pbus_rx_path_value: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(4, 1, 0),
-        1 => PhyPbusForceTest::new(4, 2, 1),
-        2 => PhyPbusForceTest::new(5, 1, 0),
-        3 => PhyPbusForceTest::new(0, 1, 0x40),
-        4 => PhyPbusForceTest::new(0, 2, pbus_rx_path_value as u16),
-        5 => PhyPbusForceTest::new(1, 1, 0x189),
-        6 => PhyPbusForceTest::new(1, 2, 0xf0),
-        7 => PhyPbusForceTest::new(0, 1, 0x43),
-        8 => PhyPbusForceTest::new(1, 1, 0x38),
-        _ => PhyPbusForceTest::new(1, 1, 0x189),
+        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
+        4 => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+            pbus_rx_path_value as u16,
+        ),
+        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+        6 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0xf0),
+        7 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x43),
+        8 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x38),
+        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
     }
 }
 
-const fn restore_pbus_transaction(index: u8) -> PhyPbusForceTest {
+const fn restore_pbus_transaction(index: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(0, 1, 0),
-        1 => PhyPbusForceTest::new(1, 1, 0),
-        _ => PhyPbusForceTest::new(1, 2, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
+        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum XtalDutyHardwareFailure {
     Rfpll(RfpllFrequencyFailure),
-    PbusForceTestTimedOut(PhyPbusForceTest),
+    PbusForceTestTimedOut(ForceTest),
     RxDco(PhyRxDcoFailure),
 }
 
@@ -400,7 +404,7 @@ pub enum XtalDutyPrepareAction {
         state: PhyClockPair,
     },
     ConfigurePbusDebugMode,
-    ForcePbus(PhyPbusForceTest),
+    ForcePbus(ForceTest),
     /// Retain the field in the route restore slot and clear it in the same serialized
     /// radio-owner operation.
     PrepareRxDcoControlRestore,
@@ -426,8 +430,8 @@ pub enum XtalDutyPrepareCompletion {
         state: PhyClockPair,
     },
     PbusDebugModeConfigured,
-    PbusForceCompleted(PhyPbusForceTest),
-    PbusForceTimedOut(PhyPbusForceTest),
+    PbusForceCompleted(ForceTest),
+    PbusForceTimedOut(ForceTest),
     RxDcoControlRestorePrepared,
     RxDco(PhyRxDcoCompletion),
     RxDcoControlRestored,
@@ -639,7 +643,7 @@ pub enum XtalDutyRestoreAction {
     ConfigureTxClock {
         state: PhyClockPair,
     },
-    ForcePbus(PhyPbusForceTest),
+    ForcePbus(ForceTest),
     ConfigurePbusWorkMode,
     DelayMicros(u32),
     ConfigurePbusWorkModePulse,
@@ -661,8 +665,8 @@ pub enum XtalDutyRestoreCompletion {
     TxClockConfigured {
         state: PhyClockPair,
     },
-    PbusForceCompleted(PhyPbusForceTest),
-    PbusForceTimedOut(PhyPbusForceTest),
+    PbusForceCompleted(ForceTest),
+    PbusForceTimedOut(ForceTest),
     PbusWorkModeConfigured {
         settle_required: bool,
     },

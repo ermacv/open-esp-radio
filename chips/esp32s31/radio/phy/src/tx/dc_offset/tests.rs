@@ -1,4 +1,5 @@
 use super::*;
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 
 #[test]
 fn external_lowering_covers_each_txdc_operation_class_and_rejects_terminals() {
@@ -7,14 +8,14 @@ fn external_lowering_covers_each_txdc_operation_class_and_rejects_terminals() {
         Ok(PhyTxDcExternalBinding::Mmio(_))
     ));
     assert!(matches!(
-        PhyTxDcExternalBinding::lower(PhyTxDcAction::ReadPbus {
-            selector: 1,
-            path: 1,
-        }),
+        PhyTxDcExternalBinding::lower(PhyTxDcAction::ReadPbus(crate::analog::pbus::BB_FIRST)),
         Ok(PhyTxDcExternalBinding::Mmio(_))
     ));
     assert!(matches!(
-        PhyTxDcExternalBinding::lower(PhyTxDcAction::ForcePbus(PhyPbusForceTest::new(4, 1, 0))),
+        PhyTxDcExternalBinding::lower(PhyTxDcAction::ForcePbus(ForceTest::new(
+            PbusPoint::new(Selector::RftxA, PbusPath::First),
+            0
+        ))),
         Ok(PhyTxDcExternalBinding::Pbus(_))
     ));
     assert!(matches!(
@@ -152,33 +153,32 @@ fn bluetooth_variant_retains_the_complete_extra_pbus_prefix() {
 
     assert_eq!(
         transition.action(),
-        PhyTxDcAction::ReadPbus {
-            selector: 1,
-            path: 1,
-        }
+        PhyTxDcAction::ReadPbus(crate::analog::pbus::BB_FIRST)
     );
     transition
         .advance(PhyTxDcCompletion::PbusRead {
-            selector: 1,
-            path: 1,
+            point: crate::analog::pbus::BB_FIRST,
             value: 0x40,
         })
         .unwrap();
 
-    let gain_control = PhyPbusForceTest::new(1, 1, 0x42);
+    let gain_control = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x42);
     assert_eq!(transition.action(), PhyTxDcAction::ForcePbus(gain_control));
     transition
         .advance(PhyTxDcCompletion::PbusCompleted(gain_control))
         .unwrap();
 
-    let tx_path = PhyPbusForceTest::new(4, 2, 0x35 << 3);
+    let tx_path = ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 0x35 << 3);
     assert_eq!(transition.action(), PhyTxDcAction::ForcePbus(tx_path));
     transition
         .advance(PhyTxDcCompletion::PbusCompleted(tx_path))
         .unwrap();
     assert_eq!(
         transition.action(),
-        PhyTxDcAction::ForcePbus(PhyPbusForceTest::new(1, 2, 0))
+        PhyTxDcAction::ForcePbus(ForceTest::new(
+            PbusPoint::new(Selector::Bb, PbusPath::Second),
+            0
+        ))
     );
     assert_eq!(transition.gain_count(), 3);
     assert_eq!(transition.selected_gain(0), 0);
@@ -200,11 +200,7 @@ fn bluetooth_variant_completes_exactly_three_common_comparator_searches() {
         let action = transition.action();
         let completion = match action {
             PhyTxDcAction::ConfigurePbusDebugMode => PhyTxDcCompletion::PbusDebugModeConfigured,
-            PhyTxDcAction::ReadPbus { selector, path } => PhyTxDcCompletion::PbusRead {
-                selector,
-                path,
-                value: 0x40,
-            },
+            PhyTxDcAction::ReadPbus(point) => PhyTxDcCompletion::PbusRead { point, value: 0x40 },
             PhyTxDcAction::ForcePbus(transaction) => PhyTxDcCompletion::PbusCompleted(transaction),
             PhyTxDcAction::ConfigureTxClock => PhyTxDcCompletion::TxClockConfigured,
             PhyTxDcAction::ConfigureTone {

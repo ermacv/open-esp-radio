@@ -1,6 +1,34 @@
 use super::*;
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use crate::calibration::estimator::{PhyDcIqAccumulatorSnapshot, PhyDcIqReadinessSnapshot};
 use std::{format, string::String, vec::Vec};
+
+/// A point as the frozen trace wrote it: the selector's and the path's
+/// field values.
+fn old_point(point: PbusPoint) -> (u8, u8) {
+    (
+        point.selector as u8,
+        match point.path {
+            PbusPath::First => 1,
+            PbusPath::Second => 2,
+        },
+    )
+}
+
+/// A force test as the frozen trace wrote it, before the points were named.
+struct OldForceTest(ForceTest);
+
+impl core::fmt::Debug for OldForceTest {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let (selector, path) = old_point(self.0.point);
+        formatter
+            .debug_struct("PhyPbusForceTest")
+            .field("selector", &selector)
+            .field("path", &path)
+            .field("value", &self.0.value)
+            .finish()
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Oracle {
@@ -91,35 +119,7 @@ impl Oracle {
             _ => panic!("unexpected frequency action"),
         }
     }
-    pub(crate) fn bus(&self, transaction: &mut PhyColdI2cTransaction) {
-        loop {
-            match transaction.action() {
-                PhyColdI2cAction::StartRead { .. } => {
-                    transaction.read_started().expect("read starts")
-                }
-                PhyColdI2cAction::StartWrite { .. } => {
-                    transaction.write_started().expect("write starts")
-                }
-                PhyColdI2cAction::AwaitReadCompletionEdge { .. } => {
-                    transaction
-                        .observe_read_result(Ok(0xa5))
-                        .expect("read completes");
-                }
-                PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
-                    transaction
-                        .observe_write_result(Ok(()))
-                        .expect("write completes");
-                }
-                PhyColdI2cAction::Complete(_) => return,
-            }
-        }
-    }
     pub(crate) fn step(&mut self, program: &mut RxProgram) -> bool {
-        let bus_action = match &program.work {
-            Work::Frequency(model) => Some(format!("frequency:{:?}", model.action())),
-            Work::Field(model) => Some(format!("field:{:?}", model.action())),
-            _ => None,
-        };
         match program.step().expect("valid program") {
             RxStep::Complete => return false,
             RxStep::Control(mut step) => {
@@ -128,12 +128,12 @@ impl Oracle {
                 step.complete(Ok(())).expect("control accepted");
             }
             RxStep::Pbus(mut step) => {
-                self.record("pbus", step.command());
+                self.record("pbus", OldForceTest(step.command()));
                 step.prepare_publication();
                 step.complete(Ok(true)).expect("pbus accepted");
             }
             RxStep::ReadPbus(step) => {
-                self.record("read", step.command());
+                self.record("read", old_point(step.command()));
                 step.complete(Ok(self.read_pbus())).expect("read accepted");
             }
             RxStep::Frequency(step) => {
@@ -142,11 +142,23 @@ impl Oracle {
                 step.complete(Ok(self.frequency(action)))
                     .expect("frequency accepted");
             }
-            RxStep::I2c(mut step) => {
-                self.trace.push(bus_action.expect("bus owner"));
-                step.prepare_publication();
-                self.bus(step.transaction_mut().expect("retained transaction"));
-                step.complete(Ok(())).expect("i2c accepted");
+            RxStep::Field(step) => {
+                // One whole field write: the frozen trace has the two byte
+                // commands it makes, the read answered 0xa5.
+                let value = step.value();
+                let address = value.address().address();
+                self.trace.push(format!(
+                    "field:{:?}",
+                    oer_chips_family_drivers_regi2c::Action::<_, ()>::Read { address }
+                ));
+                self.trace.push(format!(
+                    "field:{:?}",
+                    oer_chips_family_drivers_regi2c::Action::<_, ()>::Write {
+                        address,
+                        value: value.apply(0xa5),
+                    }
+                ));
+                step.complete(Ok(())).expect("field accepted");
             }
             RxStep::GainEntry(step) => {
                 self.record("entry", step.command());
@@ -421,13 +433,19 @@ fn calibration_failure_cleans_up_with_initial_values_before_outer_restore() {
     let RxStep::Pbus(mut step) = program.step().expect("I cleanup") else {
         panic!("I cleanup")
     };
-    assert_eq!(step.command(), PhyPbusForceTest::new(2, 1, initial[0]));
+    assert_eq!(
+        step.command(),
+        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), initial[0])
+    );
     step.prepare_publication();
     step.complete(Ok(true)).expect("cleanup I");
     let RxStep::Pbus(mut step) = program.step().expect("Q cleanup") else {
         panic!("Q cleanup")
     };
-    assert_eq!(step.command(), PhyPbusForceTest::new(3, 1, initial[1]));
+    assert_eq!(
+        step.command(),
+        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), initial[1])
+    );
     step.prepare_publication();
     step.complete(Ok(true)).expect("cleanup Q");
     assert_eq!(program.cursor.pc, Pc::CalRestore);
@@ -479,29 +497,19 @@ fn publication_timeout_preserves_identity_and_finishes_work_mode_cleanup() {
 }
 
 #[test]
-fn i2c_completion_requires_the_retained_transaction_to_finish() {
+fn a_field_write_that_runs_out_keeps_the_program_s_obligations_and_fault() {
     let mut program = at_field();
-    let RxStep::I2c(step) = program.step().expect("field") else {
+    let RxStep::Field(step) = program.step().expect("field") else {
         panic!("field token")
     };
-    assert_eq!(step.complete(Ok(())), Err(RxError::WrongCompletion));
-    assert_eq!(program.cursor.pc, Pc::SharedI2c);
-    assert!(program.bus.is_some());
-    let RxStep::I2c(mut step) = program.step().expect("same field") else {
-        panic!("field token")
-    };
-    step.prepare_publication();
     assert_eq!(
-        step.complete(Err(RxError::Hardware)),
-        Err(RxError::Hardware)
+        step.complete(Err(RxError::TimedOut)),
+        Err(RxError::TimedOut)
     );
-    assert!(
-        program.bus.is_some()
-            && program.restore.bus
-            && program.restore.root
-            && program.restore.registers
-    );
+    assert!(program.restore.bus && program.restore.root && program.restore.registers);
+    assert_eq!(program.cursor.pc, Pc::SharedI2c);
     assert!(program.terminal().is_none());
+    assert!(matches!(program.step(), Err(RxError::TimedOut)));
 }
 
 #[test]
@@ -661,14 +669,14 @@ fn correction_thresholds_and_shared_mixer_commands_keep_the_reference_policy() {
     assert_eq!(dc::rx_dc_calibration_correction(-24, 2, 3), -3);
     assert_eq!(
         dc::shared_mixer_dgain_transaction(8, 0xbf),
-        PhyPbusForceTest::new(0, 2, 0xb8)
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0xb8)
     );
     assert_eq!(
         dc::shared_mixer_dgain_transaction(9, 0xbf),
-        PhyPbusForceTest::new(0, 2, 0xbc)
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0xbc)
     );
     assert_eq!(
         dc::shared_mixer_dgain_transaction(10, 0xbf),
-        PhyPbusForceTest::new(0, 2, 0xbf)
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0xbf)
     );
 }

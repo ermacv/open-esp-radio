@@ -76666,6 +76666,59 @@ pub mod fe {
         /// Positioned bits of `SELECTOR`.
         pub const SELECTOR_MASK: u32 = 0x3c;
 
+        /// The declared values of the `SELECTOR` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum Selector {
+            /// The RFRX group.
+            Rfrx = 0x0,
+            /// The BB group.
+            Bb = 0x1,
+            /// The DCO group's first selector.
+            DcoA = 0x2,
+            /// The DCO group's second selector.
+            DcoB = 0x3,
+            /// The RFTX group's first selector.
+            RftxA = 0x4,
+            /// The RFTX group's second selector.
+            RftxB = 0x5,
+        }
+
+        impl Selector {
+            /// The value's field bits.
+            #[inline]
+            pub const fn bits(self) -> u32 {
+                self as u32
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits() << 2
+            }
+
+            /// The declared value `bits`, if it is one.
+            #[inline]
+            pub const fn from_bits(bits: u32) -> Option<Self> {
+                match bits {
+                    0x0 => Some(Self::Rfrx),
+                    0x1 => Some(Self::Bb),
+                    0x2 => Some(Self::DcoA),
+                    0x3 => Some(Self::DcoB),
+                    0x4 => Some(Self::RftxA),
+                    0x5 => Some(Self::RftxB),
+                    _ => None,
+                }
+            }
+        }
+
+        /// A named value of the `SELECTOR` field, written as the field's value.
+        impl From<Selector> for crate::Bits<4> {
+            #[inline]
+            fn from(value: Selector) -> Self {
+                crate::Bits::cut(value.bits())
+            }
+        }
+
         /// Width of `TEST_VALUE` in bits.
         pub const TEST_VALUE_WIDTH: u32 = 9;
         /// Greatest unsigned image of `TEST_VALUE`.
@@ -76679,6 +76732,47 @@ pub mod fe {
         pub const PATH_MAX: u32 = 0x3;
         /// Positioned bits of `PATH`.
         pub const PATH_MASK: u32 = 0x18000;
+
+        /// The declared values of the `PATH` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum Path {
+            /// Path 1: the debug printer's first path of a group.
+            First = 0x1,
+            /// Path 2: the debug printer's second path of a group.
+            Second = 0x2,
+        }
+
+        impl Path {
+            /// The value's field bits.
+            #[inline]
+            pub const fn bits(self) -> u32 {
+                self as u32
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits() << 15
+            }
+
+            /// The declared value `bits`, if it is one.
+            #[inline]
+            pub const fn from_bits(bits: u32) -> Option<Self> {
+                match bits {
+                    0x1 => Some(Self::First),
+                    0x2 => Some(Self::Second),
+                    _ => None,
+                }
+            }
+        }
+
+        /// A named value of the `PATH` field, written as the field's value.
+        impl From<Path> for crate::Bits<2> {
+            #[inline]
+            fn from(value: Path) -> Self {
+                crate::Bits::cut(value.bits())
+            }
+        }
 
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76703,6 +76797,12 @@ pub mod fe {
                 crate::Bits::cut(self.0 >> 2)
             }
 
+            /// The `SELECTOR` field as its declared value, if it is one.
+            #[inline]
+            pub const fn selector_variant(self) -> Option<Selector> {
+                Selector::from_bits((self.0 >> 2) & 0xf)
+            }
+
             /// Physical nine-bit value field. The ROM publication expression
             /// accepts a wider signed halfword before the combined command
             /// mask; use the PAC ROM encoder when reproducing that behavior.
@@ -76719,6 +76819,12 @@ pub mod fe {
             #[inline]
             pub const fn path(self) -> crate::Bits<2> {
                 crate::Bits::cut(self.0 >> 15)
+            }
+
+            /// The `PATH` field as its declared value, if it is one.
+            #[inline]
+            pub const fn path_variant(self) -> Option<Path> {
+                Path::from_bits((self.0 >> 15) & 0x3)
             }
         }
 
@@ -76744,6 +76850,12 @@ pub mod fe {
                 crate::Bits::cut(self.0 >> 2)
             }
 
+            /// The `SELECTOR` field as its declared value, if it is one.
+            #[inline]
+            pub const fn selector_variant(&self) -> Option<Selector> {
+                Selector::from_bits((self.0 >> 2) & 0xf)
+            }
+
             /// Physical nine-bit value field. The ROM publication expression
             /// accepts a wider signed halfword before the combined command
             /// mask; use the PAC ROM encoder when reproducing that behavior.
@@ -76760,6 +76872,12 @@ pub mod fe {
             #[inline]
             pub const fn path(&self) -> crate::Bits<2> {
                 crate::Bits::cut(self.0 >> 15)
+            }
+
+            /// The `PATH` field as its declared value, if it is one.
+            #[inline]
+            pub const fn path_variant(&self) -> Option<Path> {
+                Path::from_bits((self.0 >> 15) & 0x3)
             }
 
             /// Set `DEBUG_MODE_ENABLE`.

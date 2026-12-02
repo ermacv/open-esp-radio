@@ -10,9 +10,10 @@
 //! each SAR/PWDET conversion transfers hardware custody to the P2 timer
 //! handler and returns before the search advances.
 
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use crate::ordinal::Ordinal;
 use crate::{
-    analog::pbus::PhyPbusForceTest,
+    analog::pbus::ForceTest,
     tx::calibration::{
         PhyToneSarAction, PhyToneSarCompletion, PhyToneSarFailure, PhyToneSarRequest,
         PhyToneSarTransition,
@@ -47,7 +48,7 @@ pub struct PhyTxDcPwdetSearchOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxDcPwdetSearchAction {
-    ForcePbus(PhyPbusForceTest),
+    ForcePbus(ForceTest),
     DelayMicros {
         identity: u8,
         component: u8,
@@ -61,8 +62,8 @@ pub enum PhyTxDcPwdetSearchAction {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxDcPwdetSearchCompletion {
-    PbusCompleted(PhyPbusForceTest),
-    PbusTimedOut(PhyPbusForceTest),
+    PbusCompleted(ForceTest),
+    PbusTimedOut(ForceTest),
     DelayElapsed {
         identity: u8,
         component: u8,
@@ -74,7 +75,7 @@ pub enum PhyTxDcPwdetSearchCompletion {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxDcPwdetSearchFailure {
-    PbusTimedOut(PhyPbusForceTest),
+    PbusTimedOut(ForceTest),
     ToneSar(PhyToneSarFailure),
 }
 
@@ -171,20 +172,31 @@ impl PhyTxDcPwdetSearchTransition {
             u32,
         ) -> Result<(), crate::target_executor::PhyTargetPortError>,
         mut observe_wait: impl FnMut(u64, u16, bool),
+        record: &mut crate::record::PhyRecord,
     ) -> Result<
         Result<PhyTxDcPwdetSearchOutcome, PhyTxDcPwdetSearchFailure>,
         crate::target_executor::PhyTargetPortError,
     > {
         use crate::{
-            executor::wait::tx::Scope,
-            target_executor::{PhyTargetPortError, force_pbus_direct},
+            executor::wait::tx::Scope, record::WaitSite, target_executor::PhyTargetPortError,
+        };
+        let mut force = |physical: &mut oer_chips_esp32s31_hal::radio::domain::PhyLoan<'_>,
+                         command| {
+            crate::analog::pbus::force(
+                clock,
+                physical.hardware_mut(),
+                command,
+                record,
+                WaitSite::TxDcPowerDetectorSearch,
+            )
+            .is_ok()
         };
 
         for _ in 0..DIRECT_OPERATION_LIMIT {
             match self.step {
                 SearchStep::ProgramDco { transaction, kind } => {
                     let command = self.dco_transaction(transaction);
-                    if !force_pbus_direct(clock, physical.hardware_mut(), command) {
+                    if !force(physical, command) {
                         return Ok(Err(PhyTxDcPwdetSearchFailure::PbusTimedOut(command)));
                     }
                     self.step = if transaction == 3 {
@@ -251,7 +263,7 @@ impl PhyTxDcPwdetSearchTransition {
                 }
                 SearchStep::CommitDco { transaction } => {
                     let command = self.dco_transaction(transaction);
-                    if !force_pbus_direct(clock, physical.hardware_mut(), command) {
+                    if !force(physical, command) {
                         return Ok(Err(PhyTxDcPwdetSearchFailure::PbusTimedOut(command)));
                     }
                     self.step = if transaction == 3 {
@@ -287,12 +299,24 @@ impl PhyTxDcPwdetSearchTransition {
         *(if self.component == 0 { first } else { second }) = value;
     }
 
-    const fn dco_transaction(&self, transaction: u8) -> PhyPbusForceTest {
+    const fn dco_transaction(&self, transaction: u8) -> ForceTest {
         match transaction {
-            0 => PhyPbusForceTest::new(2, 1, self.working[0]),
-            1 => PhyPbusForceTest::new(3, 1, self.working[1]),
-            2 => PhyPbusForceTest::new(2, 2, self.working[2]),
-            _ => PhyPbusForceTest::new(3, 2, self.working[3]),
+            0 => ForceTest::new(
+                PbusPoint::new(Selector::DcoA, PbusPath::First),
+                self.working[0],
+            ),
+            1 => ForceTest::new(
+                PbusPoint::new(Selector::DcoB, PbusPath::First),
+                self.working[1],
+            ),
+            2 => ForceTest::new(
+                PbusPoint::new(Selector::DcoA, PbusPath::Second),
+                self.working[2],
+            ),
+            _ => ForceTest::new(
+                PbusPoint::new(Selector::DcoB, PbusPath::Second),
+                self.working[3],
+            ),
         }
     }
 
@@ -600,7 +624,7 @@ pub struct PhyTxDcPwdetOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxDcPwdetFailure {
-    PbusTimedOut(PhyPbusForceTest),
+    PbusTimedOut(ForceTest),
     Search(PhyTxDcPwdetSearchFailure),
 }
 
@@ -619,11 +643,8 @@ pub enum PhyTxDcPwdetAction {
     },
     ConfigurePowerDetector,
     ConfigurePbusDebugMode,
-    ReadPbus {
-        selector: u8,
-        path: u8,
-    },
-    ForcePbus(PhyPbusForceTest),
+    ReadPbus(crate::analog::pbus::PbusPoint),
+    ForcePbus(ForceTest),
     ConfigureTone {
         enabled: bool,
         selector: u16,
@@ -652,12 +673,11 @@ pub enum PhyTxDcPwdetCompletion {
     PowerDetectorConfigured,
     PbusDebugModeConfigured,
     PbusRead {
-        selector: u8,
-        path: u8,
+        point: crate::analog::pbus::PbusPoint,
         value: u16,
     },
-    PbusCompleted(PhyPbusForceTest),
-    PbusTimedOut(PhyPbusForceTest),
+    PbusCompleted(ForceTest),
+    PbusTimedOut(ForceTest),
     ToneConfigured {
         enabled: bool,
         selector: u16,
@@ -741,48 +761,88 @@ enum PhyTxDcPwdetMode {
     Bluetooth { tx_path_value: u8 },
 }
 
-const fn tx_off(index: u8) -> PhyPbusForceTest {
+const fn tx_off(index: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(4, 1, 0),
-        1 => PhyPbusForceTest::new(5, 1, 0),
-        2 => PhyPbusForceTest::new(1, 1, 0),
-        3 => PhyPbusForceTest::new(1, 2, 0),
-        _ => PhyPbusForceTest::new(0, 1, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        2 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+        _ => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
     }
 }
 
-const fn rx_off(index: u8) -> PhyPbusForceTest {
+const fn rx_off(index: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(0, 1, 0),
-        1 => PhyPbusForceTest::new(1, 1, 0),
-        _ => PhyPbusForceTest::new(1, 2, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
+        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     }
 }
 
-const fn tx_on(index: u8) -> PhyPbusForceTest {
+const fn tx_on(index: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(0, 1, 0x80),
-        1 => PhyPbusForceTest::new(0, 2, 0),
-        2 => PhyPbusForceTest::new(4, 2, 0),
-        3 => PhyPbusForceTest::new(1, 1, 0x7c),
-        4 => PhyPbusForceTest::new(2, 1, 0x100),
-        5 => PhyPbusForceTest::new(3, 1, 0x100),
-        6 => PhyPbusForceTest::new(2, 2, 0x100),
-        7 => PhyPbusForceTest::new(3, 2, 0x100),
-        8 => PhyPbusForceTest::new(1, 2, 0),
-        9 => PhyPbusForceTest::new(4, 1, 0x0b),
+        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x80),
+        1 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x7c),
+        4 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x100),
+        5 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x100),
+        6 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
+        7 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
+        8 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+        9 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x0b),
         // Complete ROM phy_pbus_xpd_tx_on(15, 0) ends with selector 5.
         // This precedes SAR setup and the per-row gain selection.
-        _ => PhyPbusForceTest::new(5, 1, 0x1cf),
+        _ => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1cf),
     }
 }
 
-const fn default_dco(index: u8) -> PhyPbusForceTest {
+/// The cleanup's force tests: the four default DCO values, then the five
+/// TX-off commands. Each is tried, as the archive's cleanup tries them: one
+/// that runs out is written to `record` and the next goes on.
+///
+/// # Errors
+///
+/// The first command whose window ran out.
+fn cleanup_force_tests<K: oer_portable_settle::SettleCounter + ?Sized>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    record: &mut crate::record::PhyRecord,
+) -> Result<(), ForceTest> {
+    let mut first = Ok(());
+    for command in (0..4).map(default_dco).chain((0..5).map(tx_off)) {
+        let forced = crate::analog::pbus::force(
+            counter,
+            registers,
+            command,
+            record,
+            crate::record::WaitSite::TxDcPowerDetector,
+        );
+        if forced.is_err() && first.is_ok() {
+            first = Err(command);
+        }
+    }
+    first
+}
+
+const fn default_dco(index: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(2, 1, DEFAULT_DCO[0]),
-        1 => PhyPbusForceTest::new(3, 1, DEFAULT_DCO[1]),
-        2 => PhyPbusForceTest::new(2, 2, DEFAULT_DCO[2]),
-        _ => PhyPbusForceTest::new(3, 2, DEFAULT_DCO[3]),
+        0 => ForceTest::new(
+            PbusPoint::new(Selector::DcoA, PbusPath::First),
+            DEFAULT_DCO[0],
+        ),
+        1 => ForceTest::new(
+            PbusPoint::new(Selector::DcoB, PbusPath::First),
+            DEFAULT_DCO[1],
+        ),
+        2 => ForceTest::new(
+            PbusPoint::new(Selector::DcoA, PbusPath::Second),
+            DEFAULT_DCO[2],
+        ),
+        _ => ForceTest::new(
+            PbusPoint::new(Selector::DcoB, PbusPath::Second),
+            DEFAULT_DCO[3],
+        ),
     }
 }
 
@@ -842,8 +902,23 @@ impl PhyTxDcPwdetTransition {
             u32,
         ) -> Result<(), crate::target_executor::PhyTargetPortError>,
         mut observe_wait: impl FnMut(u64, u16, bool),
+        record: &mut crate::record::PhyRecord,
     ) -> Result<(), crate::target_executor::PhyTargetPortError> {
-        use crate::target_executor::{PhyTargetPortError, force_pbus_direct};
+        use crate::{record::WaitSite, target_executor::PhyTargetPortError};
+        // The parent's input until its own area: a window that ran out is
+        // `false`, and the record keeps which.
+        let force = |physical: &mut oer_chips_esp32s31_hal::radio::domain::PhyLoan<'_>,
+                     record: &mut crate::record::PhyRecord,
+                     command| {
+            crate::analog::pbus::force(
+                clock,
+                physical.hardware_mut(),
+                command,
+                record,
+                WaitSite::TxDcPowerDetector,
+            )
+            .is_ok()
+        };
 
         if self.step != RootStep::Prepare {
             return Err(PhyTargetPortError::UnexpectedBinding);
@@ -867,7 +942,7 @@ impl PhyTxDcPwdetTransition {
         let mut terminal = RootTerminal::Complete;
         for index in 0..5 {
             let transaction = tx_off(index);
-            if !force_pbus_direct(clock, physical.hardware_mut(), transaction) {
+            if !force(physical, record, transaction) {
                 terminal = RootTerminal::Failed(PhyTxDcPwdetFailure::PbusTimedOut(transaction));
                 break;
             }
@@ -875,7 +950,7 @@ impl PhyTxDcPwdetTransition {
         if terminal == RootTerminal::Complete {
             for index in 0..3 {
                 let transaction = rx_off(index);
-                if !force_pbus_direct(clock, physical.hardware_mut(), transaction) {
+                if !force(physical, record, transaction) {
                     terminal = RootTerminal::Failed(PhyTxDcPwdetFailure::PbusTimedOut(transaction));
                     break;
                 }
@@ -891,7 +966,7 @@ impl PhyTxDcPwdetTransition {
             settle(crate::executor::wait::tx::Scope::Root, 1)?;
             for index in 0..11 {
                 let transaction = tx_on(index);
-                if !force_pbus_direct(clock, physical.hardware_mut(), transaction) {
+                if !force(physical, record, transaction) {
                     terminal = RootTerminal::Failed(PhyTxDcPwdetFailure::PbusTimedOut(transaction));
                     break;
                 }
@@ -900,17 +975,18 @@ impl PhyTxDcPwdetTransition {
         if terminal == RootTerminal::Complete
             && let PhyTxDcPwdetMode::Bluetooth { tx_path_value } = self.mode
         {
-            let value = require_pbus_result(oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
+            let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
                 physical.hardware_mut(),
-                1,
-                1,
-            ))
-            .map_err(|_| PhyTargetPortError::HardwareInvariant)?;
+                crate::analog::pbus::BB_FIRST,
+            );
             for transaction in [
-                PhyPbusForceTest::new(1, 1, value | 2),
-                PhyPbusForceTest::new(4, 2, u16::from(tx_path_value) << 3),
+                ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), value | 2),
+                ForceTest::new(
+                    PbusPoint::new(Selector::RftxA, PbusPath::Second),
+                    u16::from(tx_path_value) << 3,
+                ),
             ] {
-                if !force_pbus_direct(clock, physical.hardware_mut(), transaction) {
+                if !force(physical, record, transaction) {
                     terminal = RootTerminal::Failed(PhyTxDcPwdetFailure::PbusTimedOut(transaction));
                     break;
                 }
@@ -924,10 +1000,16 @@ impl PhyTxDcPwdetTransition {
             while let Some(row) = next_row {
                 next_row = row.next();
                 for transaction in [
-                    PhyPbusForceTest::new(5, 1, if row.next().is_none() { 0x1e7 } else { 0x1ef }),
-                    PhyPbusForceTest::new(1, 2, row.at(&TX_BB_GAIN)),
+                    ForceTest::new(
+                        PbusPoint::new(Selector::RftxB, PbusPath::First),
+                        if row.next().is_none() { 0x1e7 } else { 0x1ef },
+                    ),
+                    ForceTest::new(
+                        PbusPoint::new(Selector::Bb, PbusPath::Second),
+                        row.at(&TX_BB_GAIN),
+                    ),
                 ] {
-                    if !force_pbus_direct(clock, physical.hardware_mut(), transaction) {
+                    if !force(physical, record, transaction) {
                         terminal =
                             RootTerminal::Failed(PhyTxDcPwdetFailure::PbusTimedOut(transaction));
                         break;
@@ -942,7 +1024,13 @@ impl PhyTxDcPwdetTransition {
                     clear_tone_after_ready: self.parameters.clear_tone_after_ready,
                 });
                 match search
-                    .execute_target_direct::<D>(clock, physical, &mut settle, &mut observe_wait)
+                    .execute_target_direct::<D>(
+                        clock,
+                        physical,
+                        &mut settle,
+                        &mut observe_wait,
+                        record,
+                    )
                     .await?
                 {
                     Ok(outcome) => {
@@ -959,14 +1047,14 @@ impl PhyTxDcPwdetTransition {
             }
         }
 
-        // The archive cleanup is unconditional after every typed PBus/search
-        // failure. Its PBus writes are best effort, but the register restore
-        // remains a hard epoch invariant.
-        for index in 0..4 {
-            let _ = force_pbus_direct(clock, physical.hardware_mut(), default_dco(index));
-        }
-        for index in 0..5 {
-            let _ = force_pbus_direct(clock, physical.hardware_mut(), tx_off(index));
+        // The archive's cleanup runs after every ending, a failure's too. A
+        // run that had completed ends failed at the cleanup's first force
+        // test that ran out; an earlier failure stays the ending. The
+        // register restore remains a hard epoch invariant.
+        if let Err(command) = cleanup_force_tests(clock, physical.hardware_mut(), record)
+            && terminal == RootTerminal::Complete
+        {
+            terminal = RootTerminal::Failed(PhyTxDcPwdetFailure::PbusTimedOut(command));
         }
         crate::hardware::configure_phy_calibration_tone_wide(
             physical.hardware_mut(),
@@ -1009,16 +1097,18 @@ impl PhyTxDcPwdetTransition {
             },
             RootStep::PowerDetector => PhyTxDcPwdetAction::ConfigurePowerDetector,
             RootStep::Debug => PhyTxDcPwdetAction::ConfigurePbusDebugMode,
-            RootStep::BluetoothReadForcedPath { .. } => PhyTxDcPwdetAction::ReadPbus {
-                selector: 1,
-                path: 1,
-            },
-            RootStep::BluetoothForcePath { value, .. } => {
-                PhyTxDcPwdetAction::ForcePbus(PhyPbusForceTest::new(1, 1, value | 2))
+            RootStep::BluetoothReadForcedPath { .. } => {
+                PhyTxDcPwdetAction::ReadPbus(crate::analog::pbus::BB_FIRST)
             }
-            RootStep::BluetoothForceTxPath { tx_path_value } => PhyTxDcPwdetAction::ForcePbus(
-                PhyPbusForceTest::new(4, 2, (tx_path_value as u16) << 3),
+            RootStep::BluetoothForcePath { value, .. } => PhyTxDcPwdetAction::ForcePbus(
+                ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), value | 2),
             ),
+            RootStep::BluetoothForceTxPath { tx_path_value } => {
+                PhyTxDcPwdetAction::ForcePbus(ForceTest::new(
+                    PbusPoint::new(Selector::RftxA, PbusPath::Second),
+                    (tx_path_value as u16) << 3,
+                ))
+            }
             RootStep::TxOff { index } | RootStep::CleanupTxOff { index, .. } => {
                 PhyTxDcPwdetAction::ForcePbus(tx_off(index))
             }
@@ -1034,18 +1124,18 @@ impl PhyTxDcPwdetTransition {
             },
             RootStep::TxOn { index } => PhyTxDcPwdetAction::ForcePbus(tx_on(index)),
             RootStep::Sar => PhyTxDcPwdetAction::ConfigureSarCalibration,
-            RootStep::ForceTxPath => PhyTxDcPwdetAction::ForcePbus(PhyPbusForceTest::new(
-                5,
-                1,
+            RootStep::ForceTxPath => PhyTxDcPwdetAction::ForcePbus(ForceTest::new(
+                PbusPoint::new(Selector::RftxB, PbusPath::First),
                 if self.row.next().is_none() {
                     0x1e7
                 } else {
                     0x1ef
                 },
             )),
-            RootStep::Gain => {
-                PhyTxDcPwdetAction::ForcePbus(PhyPbusForceTest::new(1, 2, self.row.at(&TX_BB_GAIN)))
-            }
+            RootStep::Gain => PhyTxDcPwdetAction::ForcePbus(ForceTest::new(
+                PbusPoint::new(Selector::Bb, PbusPath::Second),
+                self.row.at(&TX_BB_GAIN),
+            )),
             RootStep::Search(ref transition) => PhyTxDcPwdetAction::Search(transition.action()),
             RootStep::CleanupDco { index, .. } => PhyTxDcPwdetAction::ForcePbus(default_dco(index)),
             RootStep::ToneOff(_) => PhyTxDcPwdetAction::ConfigureTone {
@@ -1081,7 +1171,7 @@ impl PhyTxDcPwdetTransition {
 
     fn pbus_completion(
         &mut self,
-        completed: PhyPbusForceTest,
+        completed: ForceTest,
         timed_out: bool,
     ) -> Result<(), PhyTxDcPwdetTransitionError> {
         let (expected, next) = match self.step {
@@ -1118,17 +1208,19 @@ impl PhyTxDcPwdetTransition {
                 value,
                 tx_path_value,
             } => (
-                PhyPbusForceTest::new(1, 1, value | 2),
+                ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), value | 2),
                 RootStep::BluetoothForceTxPath { tx_path_value },
             ),
             RootStep::BluetoothForceTxPath { tx_path_value } => (
-                PhyPbusForceTest::new(4, 2, u16::from(tx_path_value) << 3),
+                ForceTest::new(
+                    PbusPoint::new(Selector::RftxA, PbusPath::Second),
+                    u16::from(tx_path_value) << 3,
+                ),
                 RootStep::Sar,
             ),
             RootStep::ForceTxPath => (
-                PhyPbusForceTest::new(
-                    5,
-                    1,
+                ForceTest::new(
+                    PbusPoint::new(Selector::RftxB, PbusPath::First),
                     if self.row.next().is_none() {
                         0x1e7
                     } else {
@@ -1138,7 +1230,10 @@ impl PhyTxDcPwdetTransition {
                 RootStep::Gain,
             ),
             RootStep::Gain => (
-                PhyPbusForceTest::new(1, 2, self.row.at(&TX_BB_GAIN)),
+                ForceTest::new(
+                    PbusPoint::new(Selector::Bb, PbusPath::Second),
+                    self.row.at(&TX_BB_GAIN),
+                ),
                 RootStep::Search(PhyTxDcPwdetSearchTransition::new(
                     PhyTxDcPwdetSearchRequest {
                         identity: self.row.get(),
@@ -1230,8 +1325,7 @@ impl PhyTxDcPwdetTransition {
             (
                 RootStep::BluetoothReadForcedPath { tx_path_value },
                 PhyTxDcPwdetCompletion::PbusRead {
-                    selector: 1,
-                    path: 1,
+                    point: crate::analog::pbus::BB_FIRST,
                     value,
                 },
             ) => {
@@ -1365,12 +1459,6 @@ pub enum PhyTxDcPwdetHardwareInvariant {
     RestoreAlreadyPending,
     /// Cleanup reached restore without a successful prepare operation.
     RestoreNotPending,
-    /// The transition requested a PBus selector/path without a result window.
-    UnsupportedPbusRead,
-}
-
-fn require_pbus_result(result: Option<u16>) -> Result<u16, PhyTxDcPwdetHardwareInvariant> {
-    result.ok_or(PhyTxDcPwdetHardwareInvariant::UnsupportedPbusRead)
 }
 
 /// The actions this binding admits.
@@ -1382,10 +1470,7 @@ enum PhyTxDcPwdetMmioAction {
     },
     ConfigurePowerDetector,
     ConfigurePbusDebugMode,
-    ReadPbus {
-        selector: u8,
-        path: u8,
-    },
+    ReadPbus(crate::analog::pbus::PbusPoint),
     ConfigureTone {
         enabled: bool,
         selector: u16,
@@ -1416,9 +1501,7 @@ impl PhyTxDcPwdetMmioBinding {
             PhyTxDcPwdetAction::ConfigurePbusDebugMode => {
                 PhyTxDcPwdetMmioAction::ConfigurePbusDebugMode
             }
-            PhyTxDcPwdetAction::ReadPbus { selector, path } => {
-                PhyTxDcPwdetMmioAction::ReadPbus { selector, path }
-            }
+            PhyTxDcPwdetAction::ReadPbus(point) => PhyTxDcPwdetMmioAction::ReadPbus(point),
             PhyTxDcPwdetAction::ConfigureTone {
                 enabled,
                 selector,
@@ -1472,16 +1555,9 @@ impl PhyTxDcPwdetMmioBinding {
                 );
                 Ok(PhyTxDcPwdetCompletion::PbusDebugModeConfigured)
             }
-            PhyTxDcPwdetMmioAction::ReadPbus { selector, path } => {
-                let value =
-                    require_pbus_result(oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
-                        registers, selector, path,
-                    ))?;
-                Ok(PhyTxDcPwdetCompletion::PbusRead {
-                    selector,
-                    path,
-                    value,
-                })
+            PhyTxDcPwdetMmioAction::ReadPbus(point) => {
+                let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, point);
+                Ok(PhyTxDcPwdetCompletion::PbusRead { point, value })
             }
             PhyTxDcPwdetMmioAction::ConfigureTone {
                 enabled,
@@ -1533,13 +1609,13 @@ impl PhyTxDcPwdetMmioBinding {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxDcPwdetExternalBindingError {
     UnsupportedAction,
-    Pbus(crate::analog::pbus::PhyPbusHardwareBindingError),
 }
 
+/// The force test of one action: its command, and the parent's two
+/// inputs, done or its window run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyTxDcPwdetSearchPbusBinding {
-    transaction: PhyPbusForceTest,
-    hardware: crate::analog::pbus::PhyPbusHardwareBinding,
+    transaction: ForceTest,
 }
 
 impl PhyTxDcPwdetSearchPbusBinding {
@@ -1547,39 +1623,22 @@ impl PhyTxDcPwdetSearchPbusBinding {
         let PhyTxDcPwdetSearchAction::ForcePbus(transaction) = action else {
             return Err(PhyTxDcPwdetExternalBindingError::UnsupportedAction);
         };
-        Ok(Self {
-            transaction,
-            hardware: crate::analog::pbus::PhyPbusHardwareBinding::new(transaction),
-        })
+        Ok(Self { transaction })
+    }
+}
+
+impl crate::analog::pbus::ParentForceTest for PhyTxDcPwdetSearchPbusBinding {
+    type Completion = PhyTxDcPwdetSearchCompletion;
+
+    fn command(&self) -> crate::analog::pbus::ForceTest {
+        self.transaction
     }
 
-    pub fn start_target(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.start_target(registers)
+    fn completed(self) -> PhyTxDcPwdetSearchCompletion {
+        PhyTxDcPwdetSearchCompletion::PbusCompleted(self.transaction)
     }
 
-    pub fn observe_target_edge(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_target_edge(registers)
-    }
-
-    pub fn into_completion(
-        self,
-    ) -> Result<PhyTxDcPwdetSearchCompletion, PhyTxDcPwdetExternalBindingError> {
-        self.hardware
-            .into_transaction()
-            .map(PhyTxDcPwdetSearchCompletion::PbusCompleted)
-            .map_err(PhyTxDcPwdetExternalBindingError::Pbus)
-    }
-
-    pub const fn into_timeout_completion(self) -> PhyTxDcPwdetSearchCompletion {
+    fn timed_out(self) -> PhyTxDcPwdetSearchCompletion {
         PhyTxDcPwdetSearchCompletion::PbusTimedOut(self.transaction)
     }
 }
@@ -1654,10 +1713,11 @@ impl PhyTxDcPwdetSearchExternalBinding {
     }
 }
 
+/// The force test of one action: its command, and the parent's two
+/// inputs, done or its window run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyTxDcPwdetPbusBinding {
-    transaction: PhyPbusForceTest,
-    hardware: crate::analog::pbus::PhyPbusHardwareBinding,
+    transaction: ForceTest,
 }
 
 impl PhyTxDcPwdetPbusBinding {
@@ -1665,39 +1725,22 @@ impl PhyTxDcPwdetPbusBinding {
         let PhyTxDcPwdetAction::ForcePbus(transaction) = action else {
             return Err(PhyTxDcPwdetExternalBindingError::UnsupportedAction);
         };
-        Ok(Self {
-            transaction,
-            hardware: crate::analog::pbus::PhyPbusHardwareBinding::new(transaction),
-        })
+        Ok(Self { transaction })
+    }
+}
+
+impl crate::analog::pbus::ParentForceTest for PhyTxDcPwdetPbusBinding {
+    type Completion = PhyTxDcPwdetCompletion;
+
+    fn command(&self) -> crate::analog::pbus::ForceTest {
+        self.transaction
     }
 
-    pub fn start_target(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.start_target(registers)
+    fn completed(self) -> PhyTxDcPwdetCompletion {
+        PhyTxDcPwdetCompletion::PbusCompleted(self.transaction)
     }
 
-    pub fn observe_target_edge(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_target_edge(registers)
-    }
-
-    pub fn into_completion(
-        self,
-    ) -> Result<PhyTxDcPwdetCompletion, PhyTxDcPwdetExternalBindingError> {
-        self.hardware
-            .into_transaction()
-            .map(PhyTxDcPwdetCompletion::PbusCompleted)
-            .map_err(PhyTxDcPwdetExternalBindingError::Pbus)
-    }
-
-    pub const fn into_timeout_completion(self) -> PhyTxDcPwdetCompletion {
+    fn timed_out(self) -> PhyTxDcPwdetCompletion {
         PhyTxDcPwdetCompletion::PbusTimedOut(self.transaction)
     }
 }

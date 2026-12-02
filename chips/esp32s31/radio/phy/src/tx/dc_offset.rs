@@ -11,7 +11,8 @@
 //! evidenced, so the readiness poll is retained as one owned sample per
 //! issued binding under an outer finite async deadline.
 
-use crate::analog::pbus::PhyPbusForceTest;
+use crate::analog::pbus::ForceTest;
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use oer_chips_esp32s31_hal::types::PhyClockPair;
 
 pub const PHY_TX_DC_GAIN_COUNT: u8 = 5;
@@ -38,7 +39,7 @@ pub struct PhyTxDcOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxDcFailure {
-    PbusTimedOut(PhyPbusForceTest),
+    PbusTimedOut(ForceTest),
     ReadyDeadlineElapsed { gain_index: u8, iteration: u8 },
 }
 
@@ -53,11 +54,8 @@ pub enum PhyTxDcDelayPhase {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxDcAction {
     ConfigurePbusDebugMode,
-    ReadPbus {
-        selector: u8,
-        path: u8,
-    },
-    ForcePbus(PhyPbusForceTest),
+    ReadPbus(crate::analog::pbus::PbusPoint),
+    ForcePbus(ForceTest),
     ConfigureTxClock,
     ConfigureTone {
         enabled: bool,
@@ -92,12 +90,11 @@ pub enum PhyTxDcAction {
 pub enum PhyTxDcCompletion {
     PbusDebugModeConfigured,
     PbusRead {
-        selector: u8,
-        path: u8,
+        point: crate::analog::pbus::PbusPoint,
         value: u16,
     },
-    PbusCompleted(PhyPbusForceTest),
-    PbusTimedOut(PhyPbusForceTest),
+    PbusCompleted(ForceTest),
+    PbusTimedOut(ForceTest),
     TxClockConfigured,
     ToneConfigured {
         enabled: bool,
@@ -197,8 +194,11 @@ impl Search {
 }
 
 /// The PBus force selecting the Bluetooth transmit path.
-const fn bluetooth_tx_path_transaction(tx_path_value: u8) -> PhyPbusForceTest {
-    PhyPbusForceTest::new(4, 2, (tx_path_value as u16) << 3)
+const fn bluetooth_tx_path_transaction(tx_path_value: u8) -> ForceTest {
+    ForceTest::new(
+        PbusPoint::new(Selector::RftxA, PbusPath::Second),
+        (tx_path_value as u16) << 3,
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -258,31 +258,34 @@ pub const fn adjusted_dco(current: u16, step: u16, subtract: bool) -> u16 {
     }
 }
 
-const fn enter_pbus_transaction(index: u8) -> PhyPbusForceTest {
+const fn enter_pbus_transaction(index: u8) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(0, 1, 0x080),
-        1 => PhyPbusForceTest::new(0, 2, 0),
-        2 => PhyPbusForceTest::new(4, 2, 0),
-        3 => PhyPbusForceTest::new(1, 1, 0x07c),
-        4 => PhyPbusForceTest::new(2, 1, 0x100),
-        5 => PhyPbusForceTest::new(3, 1, 0x100),
-        6 => PhyPbusForceTest::new(2, 2, 0x100),
-        7 => PhyPbusForceTest::new(3, 2, 0x100),
-        8 => PhyPbusForceTest::new(1, 2, 0),
-        9 => PhyPbusForceTest::new(4, 1, 0x00b),
-        _ => PhyPbusForceTest::new(5, 1, 0x1cf),
+        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x080),
+        1 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x07c),
+        4 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x100),
+        5 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x100),
+        6 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
+        7 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
+        8 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+        9 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x00b),
+        _ => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1cf),
     }
 }
 
-const fn exit_pbus_transaction(index: u8, parameters: PhyTxDcParameters) -> PhyPbusForceTest {
+const fn exit_pbus_transaction(index: u8, parameters: PhyTxDcParameters) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(4, 1, 0),
-        1 => PhyPbusForceTest::new(4, 2, 1),
-        2 => PhyPbusForceTest::new(5, 1, 0),
-        3 => PhyPbusForceTest::new(0, 1, 0x040),
-        4 => PhyPbusForceTest::new(0, 2, parameters.pbus_rx_path_value as u16),
-        5 => PhyPbusForceTest::new(1, 1, 0x189),
-        _ => PhyPbusForceTest::new(1, 2, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x040),
+        4 => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+            parameters.pbus_rx_path_value as u16,
+        ),
+        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     }
 }
 
@@ -293,7 +296,7 @@ const fn terminal_step(terminal: Terminal) -> Step {
     }
 }
 
-const fn preserve_failure(terminal: Terminal, transaction: PhyPbusForceTest) -> Terminal {
+const fn preserve_failure(terminal: Terminal, transaction: ForceTest) -> Terminal {
     match terminal {
         Terminal::Complete(_) => Terminal::Failed(PhyTxDcFailure::PbusTimedOut(transaction)),
         failure @ Terminal::Failed(_) => failure,
@@ -352,25 +355,29 @@ impl PhyTxDcTransition {
         match self.step {
             Step::ConfigurePbusDebugMode => PhyTxDcAction::ConfigurePbusDebugMode,
             Step::EnterPbus { index } => PhyTxDcAction::ForcePbus(enter_pbus_transaction(index)),
-            Step::ReadBluetoothGainControl { .. } => PhyTxDcAction::ReadPbus {
-                selector: 1,
-                path: 1,
-            },
-            Step::ForceBluetoothGainControl { value, .. } => {
-                PhyTxDcAction::ForcePbus(PhyPbusForceTest::new(1, 1, value | 2))
+            Step::ReadBluetoothGainControl { .. } => {
+                PhyTxDcAction::ReadPbus(crate::analog::pbus::BB_FIRST)
             }
+            Step::ForceBluetoothGainControl { value, .. } => PhyTxDcAction::ForcePbus(
+                ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), value | 2),
+            ),
             Step::ConfigureBluetoothTxPath { tx_path_value } => {
                 PhyTxDcAction::ForcePbus(bluetooth_tx_path_transaction(tx_path_value))
             }
-            Step::SelectGain { gain_index } => PhyTxDcAction::ForcePbus(PhyPbusForceTest::new(
-                1,
-                2,
+            Step::SelectGain { gain_index } => PhyTxDcAction::ForcePbus(ForceTest::new(
+                PbusPoint::new(Selector::Bb, PbusPath::Second),
                 self.selected_gain(gain_index.get()),
             )),
             Step::InitializeDco { index, .. } => PhyTxDcAction::ForcePbus(if index == 0 {
-                PhyPbusForceTest::new(2, 2, INITIAL_DCO)
+                ForceTest::new(
+                    PbusPoint::new(Selector::DcoA, PbusPath::Second),
+                    INITIAL_DCO,
+                )
             } else {
-                PhyPbusForceTest::new(3, 2, INITIAL_DCO)
+                ForceTest::new(
+                    PbusPoint::new(Selector::DcoB, PbusPath::Second),
+                    INITIAL_DCO,
+                )
             }),
             Step::ConfigureTxClock { .. } => PhyTxDcAction::ConfigureTxClock,
             Step::ConfigureTone { enabled, .. } => PhyTxDcAction::ConfigureTone {
@@ -378,12 +385,14 @@ impl PhyTxDcTransition {
                 selector: TONE_SELECTOR,
                 step: TONE_STEP,
             },
-            Step::ForceSearchQ(search) => {
-                PhyTxDcAction::ForcePbus(PhyPbusForceTest::new(3, 1, search.q))
-            }
-            Step::ForceSearchI(search) => {
-                PhyTxDcAction::ForcePbus(PhyPbusForceTest::new(2, 1, search.i))
-            }
+            Step::ForceSearchQ(search) => PhyTxDcAction::ForcePbus(ForceTest::new(
+                PbusPoint::new(Selector::DcoB, PbusPath::First),
+                search.q,
+            )),
+            Step::ForceSearchI(search) => PhyTxDcAction::ForcePbus(ForceTest::new(
+                PbusPoint::new(Selector::DcoA, PbusPath::First),
+                search.i,
+            )),
             Step::SearchDelay(search) => PhyTxDcAction::DelayMicros {
                 phase: PhyTxDcDelayPhase::ComparatorSettle {
                     gain_index: search.gain_index.get(),
@@ -403,12 +412,14 @@ impl PhyTxDcTransition {
                 gain_index: search.gain_index.get(),
                 iteration: search.iteration,
             },
-            Step::ForceFinalQ { average, .. } => {
-                PhyTxDcAction::ForcePbus(PhyPbusForceTest::new(3, 1, average[1]))
-            }
-            Step::ForceFinalI { average, .. } => {
-                PhyTxDcAction::ForcePbus(PhyPbusForceTest::new(2, 1, average[0]))
-            }
+            Step::ForceFinalQ { average, .. } => PhyTxDcAction::ForcePbus(ForceTest::new(
+                PbusPoint::new(Selector::DcoB, PbusPath::First),
+                average[1],
+            )),
+            Step::ForceFinalI { average, .. } => PhyTxDcAction::ForcePbus(ForceTest::new(
+                PbusPoint::new(Selector::DcoA, PbusPath::First),
+                average[0],
+            )),
             Step::ClearMeasurement { .. } => PhyTxDcAction::ClearMeasurement,
             Step::DisableTone { .. } | Step::CleanupTone(_) => PhyTxDcAction::ConfigureTone {
                 enabled: false,
@@ -469,8 +480,7 @@ impl PhyTxDcTransition {
             (
                 Step::ReadBluetoothGainControl { tx_path_value },
                 PhyTxDcCompletion::PbusRead {
-                    selector: 1,
-                    path: 1,
+                    point: crate::analog::pbus::BB_FIRST,
                     value,
                 },
             ) => Step::ForceBluetoothGainControl {
@@ -483,13 +493,17 @@ impl PhyTxDcTransition {
                     tx_path_value,
                 },
                 PhyTxDcCompletion::PbusCompleted(transaction),
-            ) if transaction == PhyPbusForceTest::new(1, 1, value | 2) => {
+            ) if transaction
+                == ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), value | 2) =>
+            {
                 Step::ConfigureBluetoothTxPath { tx_path_value }
             }
             (
                 Step::ForceBluetoothGainControl { value, .. },
                 PhyTxDcCompletion::PbusTimedOut(transaction),
-            ) if transaction == PhyPbusForceTest::new(1, 1, value | 2) => {
+            ) if transaction
+                == ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), value | 2) =>
+            {
                 Step::ConfigurePbusWorkMode(Terminal::Failed(PhyTxDcFailure::PbusTimedOut(
                     transaction,
                 )))
@@ -510,7 +524,10 @@ impl PhyTxDcTransition {
             }
             (Step::SelectGain { gain_index }, PhyTxDcCompletion::PbusCompleted(transaction))
                 if transaction
-                    == PhyPbusForceTest::new(1, 2, self.selected_gain(gain_index.get())) =>
+                    == ForceTest::new(
+                        PbusPoint::new(Selector::Bb, PbusPath::Second),
+                        self.selected_gain(gain_index.get()),
+                    ) =>
             {
                 Step::InitializeDco {
                     gain_index,
@@ -519,7 +536,10 @@ impl PhyTxDcTransition {
             }
             (Step::SelectGain { gain_index }, PhyTxDcCompletion::PbusTimedOut(transaction))
                 if transaction
-                    == PhyPbusForceTest::new(1, 2, self.selected_gain(gain_index.get())) =>
+                    == ForceTest::new(
+                        PbusPoint::new(Selector::Bb, PbusPath::Second),
+                        self.selected_gain(gain_index.get()),
+                    ) =>
             {
                 Step::ConfigurePbusWorkMode(Terminal::Failed(PhyTxDcFailure::PbusTimedOut(
                     transaction,
@@ -530,9 +550,15 @@ impl PhyTxDcTransition {
                 PhyTxDcCompletion::PbusCompleted(transaction),
             ) if transaction
                 == if index == 0 {
-                    PhyPbusForceTest::new(2, 2, INITIAL_DCO)
+                    ForceTest::new(
+                        PbusPoint::new(Selector::DcoA, PbusPath::Second),
+                        INITIAL_DCO,
+                    )
                 } else {
-                    PhyPbusForceTest::new(3, 2, INITIAL_DCO)
+                    ForceTest::new(
+                        PbusPoint::new(Selector::DcoB, PbusPath::Second),
+                        INITIAL_DCO,
+                    )
                 } =>
             {
                 if index == 0 {
@@ -547,9 +573,15 @@ impl PhyTxDcTransition {
             (Step::InitializeDco { index, .. }, PhyTxDcCompletion::PbusTimedOut(transaction))
                 if transaction
                     == if index == 0 {
-                        PhyPbusForceTest::new(2, 2, INITIAL_DCO)
+                        ForceTest::new(
+                            PbusPoint::new(Selector::DcoA, PbusPath::Second),
+                            INITIAL_DCO,
+                        )
                     } else {
-                        PhyPbusForceTest::new(3, 2, INITIAL_DCO)
+                        ForceTest::new(
+                            PbusPoint::new(Selector::DcoB, PbusPath::Second),
+                            INITIAL_DCO,
+                        )
                     } =>
             {
                 Step::ConfigurePbusWorkMode(Terminal::Failed(PhyTxDcFailure::PbusTimedOut(
@@ -574,12 +606,20 @@ impl PhyTxDcTransition {
                 },
             ) => Step::ForceSearchQ(search),
             (Step::ForceSearchQ(search), PhyTxDcCompletion::PbusCompleted(transaction))
-                if transaction == PhyPbusForceTest::new(3, 1, search.q) =>
+                if transaction
+                    == ForceTest::new(
+                        PbusPoint::new(Selector::DcoB, PbusPath::First),
+                        search.q,
+                    ) =>
             {
                 Step::ForceSearchI(search)
             }
             (Step::ForceSearchI(search), PhyTxDcCompletion::PbusCompleted(transaction))
-                if transaction == PhyPbusForceTest::new(2, 1, search.i) =>
+                if transaction
+                    == ForceTest::new(
+                        PbusPoint::new(Selector::DcoA, PbusPath::First),
+                        search.i,
+                    ) =>
             {
                 Step::SearchDelay(search)
             }
@@ -588,8 +628,10 @@ impl PhyTxDcTransition {
                 PhyTxDcCompletion::PbusTimedOut(transaction),
             ) => {
                 let expected = match self.step {
-                    Step::ForceSearchQ(_) => PhyPbusForceTest::new(3, 1, search.q),
-                    _ => PhyPbusForceTest::new(2, 1, search.i),
+                    Step::ForceSearchQ(_) => {
+                        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), search.q)
+                    }
+                    _ => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), search.i),
                 };
                 if transaction != expected {
                     return Err(PhyTxDcTransitionError::WrongCompletion);
@@ -659,13 +701,17 @@ impl PhyTxDcTransition {
             (
                 Step::ForceFinalQ { search, average },
                 PhyTxDcCompletion::PbusCompleted(transaction),
-            ) if transaction == PhyPbusForceTest::new(3, 1, average[1]) => {
+            ) if transaction
+                == ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), average[1]) =>
+            {
                 Step::ForceFinalI { search, average }
             }
             (
                 Step::ForceFinalI { search, average },
                 PhyTxDcCompletion::PbusCompleted(transaction),
-            ) if transaction == PhyPbusForceTest::new(2, 1, average[0]) => {
+            ) if transaction
+                == ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), average[0]) =>
+            {
                 *search.gain_index.slot(&mut self.dco) =
                     [average[0], average[1], INITIAL_DCO, INITIAL_DCO];
                 Step::ClearMeasurement {
@@ -677,8 +723,12 @@ impl PhyTxDcTransition {
                 PhyTxDcCompletion::PbusTimedOut(transaction),
             ) => {
                 let expected = match self.step {
-                    Step::ForceFinalQ { .. } => PhyPbusForceTest::new(3, 1, average[1]),
-                    _ => PhyPbusForceTest::new(2, 1, average[0]),
+                    Step::ForceFinalQ { .. } => {
+                        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), average[1])
+                    }
+                    _ => {
+                        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), average[0])
+                    }
                 };
                 if transaction != expected {
                     return Err(PhyTxDcTransitionError::WrongCompletion);
@@ -842,10 +892,7 @@ impl PhyTxDcReadyBinding {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyTxDcMmioAction {
     ConfigurePbusDebugMode,
-    ReadPbus {
-        selector: u8,
-        path: u8,
-    },
+    ReadPbus(crate::analog::pbus::PbusPoint),
     ConfigureTxClock,
     ConfigureTone {
         enabled: bool,
@@ -875,9 +922,7 @@ impl PhyTxDcMmioBinding {
     pub fn new(action: PhyTxDcAction) -> Result<Self, PhyTxDcBindingError> {
         let action = match action {
             PhyTxDcAction::ConfigurePbusDebugMode => PhyTxDcMmioAction::ConfigurePbusDebugMode,
-            PhyTxDcAction::ReadPbus { selector, path } => {
-                PhyTxDcMmioAction::ReadPbus { selector, path }
-            }
+            PhyTxDcAction::ReadPbus(point) => PhyTxDcMmioAction::ReadPbus(point),
             PhyTxDcAction::ConfigureTxClock => PhyTxDcMmioAction::ConfigureTxClock,
             PhyTxDcAction::ConfigureTone {
                 enabled,
@@ -916,9 +961,7 @@ impl PhyTxDcMmioBinding {
     pub const fn action(&self) -> PhyTxDcAction {
         match self.action {
             PhyTxDcMmioAction::ConfigurePbusDebugMode => PhyTxDcAction::ConfigurePbusDebugMode,
-            PhyTxDcMmioAction::ReadPbus { selector, path } => {
-                PhyTxDcAction::ReadPbus { selector, path }
-            }
+            PhyTxDcMmioAction::ReadPbus(point) => PhyTxDcAction::ReadPbus(point),
             PhyTxDcMmioAction::ConfigureTxClock => PhyTxDcAction::ConfigureTxClock,
             PhyTxDcMmioAction::ConfigureTone {
                 enabled,
@@ -963,19 +1006,9 @@ impl PhyTxDcMmioBinding {
                 );
                 PhyTxDcCompletion::PbusDebugModeConfigured
             }
-            PhyTxDcMmioAction::ReadPbus { selector, path } => PhyTxDcCompletion::PbusRead {
-                selector,
-                path,
-                value: {
-                    let result = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
-                        registers, selector, path,
-                    );
-                    debug_assert!(
-                        result.is_some(),
-                        "TX-DC transition emitted an unrecovered PBus selector"
-                    );
-                    result.unwrap_or(0)
-                },
+            PhyTxDcMmioAction::ReadPbus(point) => PhyTxDcCompletion::PbusRead {
+                point,
+                value: oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, point),
             },
             PhyTxDcMmioAction::ConfigureTxClock => {
                 oer_chips_esp32s31_hal::radio::phy::pbus::configure_tx_clock(
@@ -1054,13 +1087,13 @@ impl PhyTxDcMmioBinding {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxDcExternalBindingError {
     UnsupportedAction,
-    Pbus(crate::analog::pbus::PhyPbusHardwareBindingError),
 }
 
+/// The force test of one action: its command, and the parent's two
+/// inputs, done or its window run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyTxDcPbusBinding {
-    transaction: PhyPbusForceTest,
-    hardware: crate::analog::pbus::PhyPbusHardwareBinding,
+    transaction: ForceTest,
 }
 
 impl PhyTxDcPbusBinding {
@@ -1068,37 +1101,22 @@ impl PhyTxDcPbusBinding {
         let PhyTxDcAction::ForcePbus(transaction) = action else {
             return Err(PhyTxDcExternalBindingError::UnsupportedAction);
         };
-        Ok(Self {
-            transaction,
-            hardware: crate::analog::pbus::PhyPbusHardwareBinding::new(transaction),
-        })
+        Ok(Self { transaction })
+    }
+}
+
+impl crate::analog::pbus::ParentForceTest for PhyTxDcPbusBinding {
+    type Completion = PhyTxDcCompletion;
+
+    fn command(&self) -> crate::analog::pbus::ForceTest {
+        self.transaction
     }
 
-    pub fn start_target(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.start_target(registers)
+    fn completed(self) -> PhyTxDcCompletion {
+        PhyTxDcCompletion::PbusCompleted(self.transaction)
     }
 
-    pub fn observe_target_edge(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_target_edge(registers)
-    }
-
-    pub fn into_completion(self) -> Result<PhyTxDcCompletion, PhyTxDcExternalBindingError> {
-        self.hardware
-            .into_transaction()
-            .map(PhyTxDcCompletion::PbusCompleted)
-            .map_err(PhyTxDcExternalBindingError::Pbus)
-    }
-
-    pub const fn into_timeout_completion(self) -> PhyTxDcCompletion {
+    fn timed_out(self) -> PhyTxDcCompletion {
         PhyTxDcCompletion::PbusTimedOut(self.transaction)
     }
 }

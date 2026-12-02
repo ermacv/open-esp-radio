@@ -7,8 +7,9 @@
 //! child is another Rust-owned transition, so the ROM hardware-ready spin and
 //! synchronous delays are absent from the complete reachable graph.
 
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use crate::{
-    analog::pbus::PhyPbusForceTest,
+    analog::pbus::ForceTest,
     calibration::estimator::{
         PhyDcIqAction, PhyDcIqCompletion, PhyDcIqEstimateOutcome, PhyDcIqEstimateTransition,
         PhyDcIqFailure,
@@ -55,15 +56,15 @@ pub struct PhyRxDcoOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxDcoFailure {
-    PbusForceTimedOut(PhyPbusForceTest),
+    PbusForceTimedOut(ForceTest),
     DcIq(PhyDcIqFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxDcoAction {
     PrepareRxDcoControlRestore,
-    ReadPbus { selector: u8, path: u8 },
-    ForcePbus(PhyPbusForceTest),
+    ReadPbus(crate::analog::pbus::PbusPoint),
+    ForcePbus(ForceTest),
     DelayMicros { iteration: u8, micros: u32 },
     DcIq(PhyDcIqAction),
     RestoreRxDcoControl,
@@ -74,10 +75,16 @@ pub enum PhyRxDcoAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxDcoCompletion {
     RxDcoControlRestorePrepared,
-    PbusRead { selector: u8, path: u8, value: u32 },
-    PbusForceCompleted(PhyPbusForceTest),
-    PbusForceTimedOut(PhyPbusForceTest),
-    DelayElapsed { iteration: u8, micros: u32 },
+    PbusRead {
+        point: crate::analog::pbus::PbusPoint,
+        value: u32,
+    },
+    PbusForceCompleted(ForceTest),
+    PbusForceTimedOut(ForceTest),
+    DelayElapsed {
+        iteration: u8,
+        micros: u32,
+    },
     DcIq(PhyDcIqCompletion),
     RxDcoControlRestored,
 }
@@ -225,12 +232,18 @@ pub fn rx_dco_compensation_step(measurement: i32, previous: i32, population: u8,
     }
 }
 
-const fn setup_transaction(index: u8, initial_i: i16, initial_q: i16) -> PhyPbusForceTest {
+const fn setup_transaction(index: u8, initial_i: i16, initial_q: i16) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(2, 1, initial_i as u16),
-        1 => PhyPbusForceTest::new(3, 1, initial_q as u16),
-        2 => PhyPbusForceTest::new(2, 2, 0x100),
-        _ => PhyPbusForceTest::new(3, 2, 0x100),
+        0 => ForceTest::new(
+            PbusPoint::new(Selector::DcoA, PbusPath::First),
+            initial_i as u16,
+        ),
+        1 => ForceTest::new(
+            PbusPoint::new(Selector::DcoB, PbusPath::First),
+            initial_q as u16,
+        ),
+        2 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
+        _ => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
     }
 }
 
@@ -310,21 +323,20 @@ impl PhyRxDcoTransition {
     pub const fn action(self) -> PhyRxDcoAction {
         match self.step {
             PhyRxDcoStep::PrepareControlRestore => PhyRxDcoAction::PrepareRxDcoControlRestore,
-            PhyRxDcoStep::ReadPbus => PhyRxDcoAction::ReadPbus {
-                selector: 1,
-                path: 2,
-            },
+            PhyRxDcoStep::ReadPbus => PhyRxDcoAction::ReadPbus(crate::analog::pbus::BB_SECOND),
             PhyRxDcoStep::SetupPbus { index, .. } => PhyRxDcoAction::ForcePbus(setup_transaction(
                 index,
                 initial_i(self.request.configuration),
                 initial_q(self.request.configuration),
             )),
-            PhyRxDcoStep::ForceI => {
-                PhyRxDcoAction::ForcePbus(PhyPbusForceTest::new(2, 1, self.current_i as u16))
-            }
-            PhyRxDcoStep::ForceQ => {
-                PhyRxDcoAction::ForcePbus(PhyPbusForceTest::new(3, 1, self.current_q as u16))
-            }
+            PhyRxDcoStep::ForceI => PhyRxDcoAction::ForcePbus(ForceTest::new(
+                PbusPoint::new(Selector::DcoA, PbusPath::First),
+                self.current_i as u16,
+            )),
+            PhyRxDcoStep::ForceQ => PhyRxDcoAction::ForcePbus(ForceTest::new(
+                PbusPoint::new(Selector::DcoB, PbusPath::First),
+                self.current_q as u16,
+            )),
             PhyRxDcoStep::Delay => PhyRxDcoAction::DelayMicros {
                 iteration: self.iteration,
                 micros: self.request.delay_micros,
@@ -338,7 +350,7 @@ impl PhyRxDcoTransition {
         }
     }
 
-    fn pbus_failure(&mut self, transaction: PhyPbusForceTest) {
+    fn pbus_failure(&mut self, transaction: ForceTest) {
         self.step = PhyRxDcoStep::RestoreFailure {
             failure: PhyRxDcoFailure::PbusForceTimedOut(transaction),
         };
@@ -415,8 +427,7 @@ impl PhyRxDcoTransition {
             (
                 PhyRxDcoStep::ReadPbus,
                 PhyRxDcoCompletion::PbusRead {
-                    selector: 1,
-                    path: 2,
+                    point: crate::analog::pbus::BB_SECOND,
                     value,
                 },
             ) => {
@@ -455,22 +466,38 @@ impl PhyRxDcoTransition {
                 self.pbus_failure(transaction);
             }
             (PhyRxDcoStep::ForceI, PhyRxDcoCompletion::PbusForceCompleted(transaction))
-                if transaction == PhyPbusForceTest::new(2, 1, self.current_i as u16) =>
+                if transaction
+                    == ForceTest::new(
+                        PbusPoint::new(Selector::DcoA, PbusPath::First),
+                        self.current_i as u16,
+                    ) =>
             {
                 self.step = PhyRxDcoStep::ForceQ;
             }
             (PhyRxDcoStep::ForceI, PhyRxDcoCompletion::PbusForceTimedOut(transaction))
-                if transaction == PhyPbusForceTest::new(2, 1, self.current_i as u16) =>
+                if transaction
+                    == ForceTest::new(
+                        PbusPoint::new(Selector::DcoA, PbusPath::First),
+                        self.current_i as u16,
+                    ) =>
             {
                 self.pbus_failure(transaction);
             }
             (PhyRxDcoStep::ForceQ, PhyRxDcoCompletion::PbusForceCompleted(transaction))
-                if transaction == PhyPbusForceTest::new(3, 1, self.current_q as u16) =>
+                if transaction
+                    == ForceTest::new(
+                        PbusPoint::new(Selector::DcoB, PbusPath::First),
+                        self.current_q as u16,
+                    ) =>
             {
                 self.step = PhyRxDcoStep::Delay;
             }
             (PhyRxDcoStep::ForceQ, PhyRxDcoCompletion::PbusForceTimedOut(transaction))
-                if transaction == PhyPbusForceTest::new(3, 1, self.current_q as u16) =>
+                if transaction
+                    == ForceTest::new(
+                        PbusPoint::new(Selector::DcoB, PbusPath::First),
+                        self.current_q as u16,
+                    ) =>
             {
                 self.pbus_failure(transaction);
             }
@@ -523,7 +550,6 @@ impl PhyRxDcoTransition {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxDcoBindingError {
     UnsupportedAction,
-    Pbus(crate::analog::pbus::PhyPbusHardwareBindingError),
 }
 
 /// An RX-DCO restore-stack invariant was violated by target execution.
@@ -543,7 +569,7 @@ pub enum PhyRxDcoRestoreInvariant {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyRxDcoMmioAction {
     PrepareRxDcoControlRestore,
-    ReadPbus { selector: u8, path: u8 },
+    ReadPbus(crate::analog::pbus::PbusPoint),
     RestoreRxDcoControl,
 }
 
@@ -558,9 +584,7 @@ impl PhyRxDcoMmioBinding {
             PhyRxDcoAction::PrepareRxDcoControlRestore => {
                 PhyRxDcoMmioAction::PrepareRxDcoControlRestore
             }
-            PhyRxDcoAction::ReadPbus { selector, path } => {
-                PhyRxDcoMmioAction::ReadPbus { selector, path }
-            }
+            PhyRxDcoAction::ReadPbus(point) => PhyRxDcoMmioAction::ReadPbus(point),
             PhyRxDcoAction::RestoreRxDcoControl => PhyRxDcoMmioAction::RestoreRxDcoControl,
             _ => return Err(PhyRxDcoBindingError::UnsupportedAction),
         };
@@ -588,19 +612,11 @@ impl PhyRxDcoMmioBinding {
                 )?;
                 Ok(PhyRxDcoCompletion::RxDcoControlRestorePrepared)
             }
-            PhyRxDcoMmioAction::ReadPbus { selector, path } => Ok(PhyRxDcoCompletion::PbusRead {
-                selector,
-                path,
-                value: {
-                    let result = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
-                        registers, selector, path,
-                    );
-                    debug_assert!(
-                        result.is_some(),
-                        "RX-DCO transition emitted an unrecovered PBus selector"
-                    );
-                    u32::from(result.unwrap_or(0))
-                },
+            PhyRxDcoMmioAction::ReadPbus(point) => Ok(PhyRxDcoCompletion::PbusRead {
+                point,
+                value: u32::from(oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
+                    registers, point,
+                )),
             }),
             PhyRxDcoMmioAction::RestoreRxDcoControl => {
                 oer_chips_esp32s31_hal::radio::phy::rx_dco::restore_control(registers)
@@ -611,10 +627,11 @@ impl PhyRxDcoMmioBinding {
     }
 }
 
+/// The force test of one action: its command, and the parent's two
+/// inputs, done or its window run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyRxDcoPbusBinding {
-    transaction: PhyPbusForceTest,
-    hardware: crate::analog::pbus::PhyPbusHardwareBinding,
+    transaction: ForceTest,
 }
 
 impl PhyRxDcoPbusBinding {
@@ -622,37 +639,22 @@ impl PhyRxDcoPbusBinding {
         let PhyRxDcoAction::ForcePbus(transaction) = action else {
             return Err(PhyRxDcoBindingError::UnsupportedAction);
         };
-        Ok(Self {
-            transaction,
-            hardware: crate::analog::pbus::PhyPbusHardwareBinding::new(transaction),
-        })
+        Ok(Self { transaction })
+    }
+}
+
+impl crate::analog::pbus::ParentForceTest for PhyRxDcoPbusBinding {
+    type Completion = PhyRxDcoCompletion;
+
+    fn command(&self) -> crate::analog::pbus::ForceTest {
+        self.transaction
     }
 
-    pub fn start_target(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.start_target(registers)
+    fn completed(self) -> PhyRxDcoCompletion {
+        PhyRxDcoCompletion::PbusForceCompleted(self.transaction)
     }
 
-    pub fn observe_target_edge(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_target_edge(registers)
-    }
-
-    pub fn into_completion(self) -> Result<PhyRxDcoCompletion, PhyRxDcoBindingError> {
-        self.hardware
-            .into_transaction()
-            .map(PhyRxDcoCompletion::PbusForceCompleted)
-            .map_err(PhyRxDcoBindingError::Pbus)
-    }
-
-    pub const fn into_timeout_completion(self) -> PhyRxDcoCompletion {
+    fn timed_out(self) -> PhyRxDcoCompletion {
         PhyRxDcoCompletion::PbusForceTimedOut(self.transaction)
     }
 }

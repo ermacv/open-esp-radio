@@ -97,9 +97,36 @@ pub struct Read<'m> {
     pub since_write: Option<u32>,
     memories: &'m [Memory],
     index: usize,
+    history: &'m [Access],
 }
 
 impl Read<'_> {
+    /// The accesses before this read, in order.
+    pub fn history(&self) -> &[Access] {
+        self.history
+    }
+
+    /// How many reads of this word came between the last write of the word
+    /// at byte `offset` of the same memory and this read; none while that
+    /// word was not written. A device whose command is one word and whose
+    /// status is another answers by it.
+    pub fn since_write_of(&self, offset: usize) -> Option<u32> {
+        let mut reads: u32 = 0;
+        for access in self.history.iter().rev() {
+            if access.block != self.block {
+                continue;
+            }
+            match access.direction {
+                Direction::Write if access.offset / 4 == offset / 4 => return Some(reads),
+                Direction::Read if access.offset / 4 == self.offset / 4 => {
+                    reads = reads.saturating_add(1);
+                }
+                Direction::Read | Direction::Write => {}
+            }
+        }
+        None
+    }
+
     /// The value this read finds in memory: what was last written there,
     /// or the memory's fill. A byte's is its byte, zero-extended.
     pub fn written(&self) -> u32 {
@@ -206,6 +233,7 @@ impl<A: Answers> JournalLog<A> {
                     .set(since_write.map(|reads| reads.saturating_add(1)));
                 (earlier, since_write)
             });
+        let mut record = self.record.take();
         let read = Read {
             block: self.name(index),
             offset,
@@ -214,18 +242,21 @@ impl<A: Answers> JournalLog<A> {
             since_write,
             memories: &self.memories,
             index,
+            history: &record,
         };
         let value = match width {
             Width::Word => self.answers.answer(&read),
             Width::Byte => self.answers.answer(&read) & 0xff,
         };
-        self.push(Access {
-            block: read.block,
+        let block = read.block;
+        record.push(Access {
+            block,
             offset,
             width,
             direction: Direction::Read,
             value,
         });
+        self.record.set(record);
         value
     }
 

@@ -14,7 +14,7 @@
 //! completion, so an outer owner decides how to wait.
 //!
 //! The vendor transactions are transitions: [`FieldReadTransition`],
-//! [`FieldWriteTransition`], [`ConfigurationTransition`] and
+//! [`ConfigurationTransition`] and
 //! [`ParallelTransition`] name the next whole-byte read or write, or the host
 //! map step, and accept its completion, without touching the bus. A chip
 //! implements [`AnalogRegisterBus`] over its PAC. Its address type is opaque:
@@ -197,100 +197,6 @@ impl<Address: Copy + Eq> ByteTransition for FieldReadTransition<Address> {
             }
             (None, _) => Err(TransitionError::WrongCompletion),
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum FieldWriteStep {
-    Read,
-    Write(u8),
-    Complete,
-}
-
-/// Why a field write was not constructed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ValueTooWide;
-
-/// `phy_i2c_writeReg_Mask`: read the register, replace the field and write
-/// the byte back.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FieldWriteTransition<Address> {
-    /// The value in its field's place.
-    value: FieldValue<Address>,
-    step: FieldWriteStep,
-}
-
-impl<Address: Copy> FieldWriteTransition<Address> {
-    /// A write of `value` to `field`.
-    ///
-    /// # Errors
-    ///
-    /// `value` does not fit the field.
-    pub const fn new(field: AnalogField<Address>, value: u8) -> Result<Self, ValueTooWide> {
-        let Some(value) = field.place(value) else {
-            return Err(ValueTooWide);
-        };
-        Ok(Self {
-            value,
-            step: FieldWriteStep::Read,
-        })
-    }
-
-    /// The written field.
-    pub const fn field(&self) -> AnalogField<Address> {
-        self.value.field()
-    }
-
-    /// The next byte transaction, or completion.
-    pub const fn action(&self) -> Action<Address, ()> {
-        let address = self.value.address();
-        match self.step {
-            FieldWriteStep::Read => Action::Read { address },
-            FieldWriteStep::Write(value) => Action::Write { address, value },
-            FieldWriteStep::Complete => Action::Complete(()),
-        }
-    }
-}
-
-impl<Address: Copy + Eq> FieldWriteTransition<Address> {
-    /// Accept the completion of the pending byte transaction.
-    ///
-    /// # Errors
-    ///
-    /// The completion does not answer the pending action; the transition is
-    /// unchanged.
-    pub fn advance(&mut self, completion: Completion<Address>) -> Result<(), TransitionError> {
-        let address = self.value.address();
-        self.step = match (self.step, completion) {
-            (
-                FieldWriteStep::Read,
-                Completion::Read {
-                    address: read,
-                    value,
-                },
-            ) if read == address => FieldWriteStep::Write(self.value.apply(value)),
-            (FieldWriteStep::Write(_), Completion::Written { address: written })
-                if written == address =>
-            {
-                FieldWriteStep::Complete
-            }
-            (FieldWriteStep::Complete, _) => return Err(TransitionError::AlreadyComplete),
-            _ => return Err(TransitionError::WrongCompletion),
-        };
-        Ok(())
-    }
-}
-
-impl<Address: Copy + Eq> ByteTransition for FieldWriteTransition<Address> {
-    type Address = Address;
-    type Output = ();
-
-    fn action(&self) -> Action<Address, ()> {
-        FieldWriteTransition::action(self)
-    }
-
-    fn advance(&mut self, completion: Completion<Address>) -> Result<(), TransitionError> {
-        FieldWriteTransition::advance(self, completion)
     }
 }
 

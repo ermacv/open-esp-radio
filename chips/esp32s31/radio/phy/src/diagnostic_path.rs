@@ -61,7 +61,7 @@ impl<E: DiagnosticPath> DiagnosticPath for crate::executor::PhyCalibrationTracki
             Self::Radio(failure) => {
                 path.name("Radio");
                 path.name(match failure {
-                    Failure::PbusClearTimedOut(_) => "PbusClearTimedOut",
+                    Failure::PbusClearTimedOut => "PbusClearTimedOut",
                     Failure::Dcode(_) => "Dcode",
                     Failure::RxGain(_) => "RxGain",
                     Failure::Channel(_) => "Channel",

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    analog::pbus::PhyForceTxRxEdge as Force,
+    analog::pbus::ForceTxRx,
     state::{PhyConfig, PhyState},
     tracking::{
         parameters::{
@@ -11,7 +11,6 @@ use crate::{
     },
 };
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
-use oer_chips_esp32s31_hal::types::PhyForceTxRxPhase;
 
 impl Io {
     pub(in crate::executor::step) fn power_gain_base(
@@ -41,9 +40,7 @@ impl Io {
         binding: crate::tracking::power::ControlBinding,
     ) -> Result<Completion, Failure> {
         let action = binding.action();
-        if !matches!(action, Action::ForceTxRx(Force::DelayMicros { .. })) {
-            self.atom();
-        }
+        self.atom();
         if self.power_failure == Some(self.power_actions.len()) {
             return Err(Failure::Binding);
         }
@@ -52,20 +49,7 @@ impl Io {
             Action::SetBbpllCalibration { calibration } => {
                 Completion::BbpllCalibrationSet { calibration }
             }
-            Action::ForceTxRx(action) => Completion::ForceTxRx(match action {
-                Force::Configure { phase } => {
-                    crate::analog::pbus::PhyForceTxRxCompletion::Configured { phase }
-                }
-                Force::DelayMicros {
-                    enabled,
-                    completed_phase,
-                    micros,
-                } => crate::analog::pbus::PhyForceTxRxCompletion::DelayElapsed {
-                    enabled,
-                    completed_phase,
-                    micros,
-                },
-            }),
+            Action::ForceTxRx(force) => Completion::TxRxForced(force),
             Action::RegenerateWifiGain { .. } => {
                 panic!("the gain cursor publishes the regeneration, not a control edge")
             }
@@ -162,7 +146,7 @@ fn power_yields_between_atoms_keeps_force_settles_and_commits_after_bbpll_off() 
                 timing.resumes,
                 timing.ready_edges
             ),
-            (40, 39, 0, 33)
+            (38, 37, 0, 33)
         );
         assert_eq!(clock.next_deadline(), None, "Runnable uses the waker only");
         assert_ne!(state.tx_power_tracking_parameters(false), before);
@@ -190,26 +174,10 @@ fn power_yields_between_atoms_keeps_force_settles_and_commits_after_bbpll_off() 
                 _ => None,
             })
             .collect();
-        let expected: Vec<_> = [true, false]
-            .into_iter()
-            .flat_map(|enabled| {
-                (0..2).flat_map(move |phase| {
-                    [
-                        Force::Configure {
-                            phase: phase_image(enabled, phase),
-                        },
-                        Force::DelayMicros {
-                            enabled,
-                            completed_phase: phase,
-                            micros: 1,
-                        },
-                    ]
-                })
-            })
-            .collect();
+        let expected = [ForceTxRx::Hold, ForceTxRx::Release];
         assert_eq!(force, expected);
         assert!(matches!(
-            io.power_actions.get(5),
+            io.power_actions.get(2),
             Some(Action::RegenerateWifiGain { .. })
         ));
     }
@@ -218,7 +186,8 @@ fn power_yields_between_atoms_keeps_force_settles_and_commits_after_bbpll_off() 
 #[test]
 fn failure_or_drop_after_publication_never_commits_the_power_reference() {
     {
-        for failure in [Some(0), Some(5), Some(10), None] {
+        // BBPLL on, the force, the regeneration, the release, BBPLL off.
+        for failure in [Some(0), Some(2), Some(4), None] {
             let clock = VirtualClock::<1>::new();
             let mut io = Io {
                 power_failure: failure,
@@ -238,7 +207,7 @@ fn failure_or_drop_after_publication_never_commits_the_power_reference() {
                 ));
                 // Even after every gain record and BBPLL-off, only the terminal
                 // poll may mint the identity-bound parent acknowledgement.
-                for _ in 0..39 {
+                for _ in 0..37 {
                     if let Poll::Ready((result, _, _)) = future.as_mut().poll(&mut cx) {
                         assert_eq!(result, Err(Failure::Binding));
                         assert!(failure.is_some());
@@ -350,8 +319,9 @@ fn failure_or_drop_between_gain_records_never_commits() {
                     >(
                         &clock, child(&mut state), &mut io, false
                     ));
-                    // Three setup atoms, one lower, then precisely position records.
-                    for _ in 0..4 + position {
+                    // Two setup atoms (BBPLL on, the force), one lower, then
+                    // precisely position records.
+                    for _ in 0..3 + position {
                         assert!(future.as_mut().poll(&mut cx).is_pending());
                     }
                     if fail {
@@ -365,17 +335,5 @@ fn failure_or_drop_between_gain_records_never_commits() {
                 assert_eq!(state.tx_power_tracking_parameters(false), before);
             }
         }
-    }
-}
-
-/// The force-mode image the vendor writes for a sequence of `enabled`
-/// at its `phase` (0 the initial write, 1 the final), written apart from
-/// the code under test.
-fn phase_image(enabled: bool, phase: u8) -> PhyForceTxRxPhase {
-    match (enabled, phase) {
-        (true, 0) => PhyForceTxRxPhase::EnableInitialPhase,
-        (true, _) => PhyForceTxRxPhase::EnableFinalPhase,
-        (false, 0) => PhyForceTxRxPhase::DisableInitialPhase,
-        (false, _) => PhyForceTxRxPhase::DisableFinalPhase,
     }
 }

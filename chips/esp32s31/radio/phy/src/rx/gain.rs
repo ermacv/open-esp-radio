@@ -5,7 +5,7 @@
 pub use super::program::RxProgram;
 
 use crate::{
-    analog::pbus::PhyPbusForceTest,
+    analog::pbus::ForceTest,
     calibration::baseband::{
         PhyGeneratedRxGainTable, PhyRxGainBank, PhyRxGainMemoryParameters,
         generate_phy_rx_gain_table,
@@ -28,7 +28,7 @@ pub(super) const fn generated_table(bank: PhyRxGainBank) -> &'static PhyGenerate
 pub enum PhyRxGainPublishFailure {
     PbusTimedOut {
         bank: PhyRxGainBank,
-        transaction: PhyPbusForceTest,
+        transaction: ForceTest,
     },
 }
 

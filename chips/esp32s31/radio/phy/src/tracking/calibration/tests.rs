@@ -1,4 +1,8 @@
 use super::*;
+use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
+    HostIdle, PbusAnswers, RadioMemories, with_hardware,
+};
 use std::vec::Vec;
 
 const PARAMETERS: PhyCalibrationTrackingParameters = PhyCalibrationTrackingParameters {
@@ -425,9 +429,7 @@ fn external_lowering_owns_only_complete_direct_hardware_leaves() {
             channel: None,
             wifi_tx_dc_pwdet: None,
         }),
-        PhyCalibrationTrackingAction::Failed(PhyCalibrationTrackingFailure::PbusClearTimedOut(
-            crate::analog::pbus::PhyPbusForceTest::new(4, 1, 0),
-        )),
+        PhyCalibrationTrackingAction::Failed(PhyCalibrationTrackingFailure::PbusClearTimedOut),
     ];
     for action in unresolved {
         assert_eq!(
@@ -463,25 +465,22 @@ fn force_txrx_parent_proof_requires_both_writes_and_timer_edges() {
 
     let child = transition.begin_force_txrx().unwrap();
     assert_eq!(child.parent_action(), transition.action());
-    let mut child = child.commit().unwrap_err();
-    loop {
-        let completion = match child.lower_external() {
-            Ok(crate::analog::pbus::PhyForceTxRxExternalBinding::Mmio(binding)) => {
-                let crate::analog::pbus::PhyForceTxRxAction::Configure { phase } = binding.action()
-                else {
-                    panic!("force MMIO binding lost its identity")
-                };
-                crate::analog::pbus::PhyForceTxRxCompletion::Configured { phase }
-            }
-            Ok(crate::analog::pbus::PhyForceTxRxExternalBinding::Timer(binding)) => {
-                assert_eq!(binding.micros(), 1);
-                binding.into_completion()
-            }
-            Err(_) => break,
-        };
-        child.advance(completion).unwrap();
-    }
-    let completion = child.commit().unwrap();
+    // The whole force over the journal: two phases of one word.
+    let mut log = oer_portable_mmio::journal::JournalLog::new(
+        oer_chips_esp32s31_hal::radio::phy::registers::journal::PbusAnswers::Idle(
+            oer_chips_esp32s31_hal::radio::phy::registers::journal::HostIdle::AtFirstRead,
+        ),
+    );
+    let memories =
+        oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories::new(&mut log, 0);
+    let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
+    let completion = oer_chips_esp32s31_hal::radio::phy::registers::journal::with_hardware(
+        &log,
+        memories,
+        |hardware| child.run::<crate::RomShortDelay, _>(&counter, hardware),
+    )
+    .unwrap();
+    assert_eq!(log.accesses().len(), 4);
     transition.advance(completion).unwrap();
     assert_eq!(
         transition.action(),
@@ -838,9 +837,10 @@ fn tx_dc_pwdet_failure_runs_outer_force_frequency_and_gain_cleanup() {
         let action = transition.action();
         transition.advance(completion(action)).unwrap();
     }
-    let failure = crate::tx::dc_power_detector::PhyTxDcPwdetFailure::PbusTimedOut(
-        crate::analog::pbus::PhyPbusForceTest::new(4, 1, 0),
-    );
+    let failure = crate::tx::dc_power_detector::PhyTxDcPwdetFailure::PbusTimedOut(ForceTest::new(
+        PbusPoint::new(Selector::RftxA, PbusPath::First),
+        0,
+    ));
     transition
         .advance(PhyCalibrationTrackingCompletion::TxDcPwdetCalibrated(
             PhyCalibrationTxDcPwdetCompletion {
@@ -882,7 +882,7 @@ fn rx_gain_failure_restores_gain_without_publishing_common_progress() {
     let failure = crate::rx::gain::PhyRxGainInitFailure::Publish(
         crate::rx::gain::PhyRxGainPublishFailure::PbusTimedOut {
             bank: crate::calibration::baseband::PhyRxGainBank::Wifi,
-            transaction: crate::analog::pbus::PhyPbusForceTest::new(4, 1, 0),
+            transaction: ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
         },
     );
     transition
@@ -944,31 +944,22 @@ fn class_pbus_timeout_restores_force_frequency_and_gain_before_failure() {
             gain: PhyForcedDigitalGain::Enabled,
         })
         .unwrap();
+    // The clear runs whole over a PBUS that never finishes: its first force
+    // test runs out and is recorded.
     let child = transition.begin_pbus_clear().unwrap();
-    let mut child = child.commit().unwrap_err();
-    let crate::calibration::cold::PhyColdExternalBinding::Mmio(binding) =
-        child.lower_external().unwrap()
-    else {
-        panic!("PBus clear must begin with debug-mode MMIO")
-    };
-    child
-        .advance_external(binding.into_completion().unwrap())
-        .unwrap();
-
-    let crate::analog::pbus::PhyPbusClearAction::ForceTest(transaction) = child.action() else {
-        panic!("PBus clear did not publish its first transaction")
-    };
-    let crate::calibration::cold::PhyColdExternalBinding::Pbus(mut binding) =
-        child.lower_external().unwrap()
-    else {
-        panic!("force-test action did not lower to a PBus owner")
-    };
-    binding.started().unwrap();
-    child
-        .advance_external(binding.into_timeout_completion().unwrap())
-        .unwrap();
-    let completion = child.commit().unwrap();
+    let mut record = crate::record::PhyRecord::Clean;
+    let mut log = oer_portable_mmio::journal::JournalLog::new(PbusAnswers::Idle(HostIdle::Never));
+    let memories = RadioMemories::new(&mut log, 0);
+    let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
+    let completion = with_hardware(&log, memories, |hardware| {
+        child.run::<crate::RomShortDelay, _>(&counter, hardware, &mut record)
+    })
+    .expect("each memory holds its block's window");
     transition.advance(completion).unwrap();
+    assert_eq!(
+        record.last().map(|last| last.site),
+        Some(crate::record::WaitSite::TrackingPbusClear)
+    );
 
     assert_eq!(
         transition.action(),
@@ -1013,9 +1004,7 @@ fn class_pbus_timeout_restores_force_frequency_and_gain_before_failure() {
     grant(&mut transition, false);
     assert_eq!(
         transition.action(),
-        PhyCalibrationTrackingAction::Failed(PhyCalibrationTrackingFailure::PbusClearTimedOut(
-            transaction
-        ))
+        PhyCalibrationTrackingAction::Failed(PhyCalibrationTrackingFailure::PbusClearTimedOut)
     );
     assert_eq!(
         transition.advance(PhyCalibrationTrackingCompletion::TxGainCompensationRestored),
@@ -1092,7 +1081,7 @@ fn failed_calibration_cannot_publish_partial_results_even_after_cleanup() {
     let failure = crate::rx::gain::PhyRxGainInitFailure::Publish(
         crate::rx::gain::PhyRxGainPublishFailure::PbusTimedOut {
             bank: crate::calibration::baseband::PhyRxGainBank::Wifi,
-            transaction: crate::analog::pbus::PhyPbusForceTest::new(4, 1, 0),
+            transaction: ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
         },
     );
     child.advance(Completion::WifiBasebandDisabled).unwrap();

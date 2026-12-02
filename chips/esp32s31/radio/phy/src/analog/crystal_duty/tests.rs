@@ -8,7 +8,8 @@ use super::{
     XtalDutySearchOutcome, XtalDutySearchTransition, XtalDutySearchTransitionError,
 };
 use crate::analog::i2c::analog_i2c;
-use crate::analog::pbus::PhyPbusForceTest;
+use crate::analog::pbus::ForceTest;
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use crate::analog::rfpll::{RfpllFrequencyAction, RfpllFrequencyCompletion};
 use crate::calibration::estimator::{
     PhyDcIqAccumulatorSnapshot, PhyDcIqAction, PhyDcIqCompletion, PhyDcIqReadinessSnapshot,
@@ -158,11 +159,7 @@ fn complete_rx_dco_action(action: PhyRxDcoAction) -> PhyRxDcoCompletion {
         PhyRxDcoAction::PrepareRxDcoControlRestore => {
             PhyRxDcoCompletion::RxDcoControlRestorePrepared
         }
-        PhyRxDcoAction::ReadPbus { selector, path } => PhyRxDcoCompletion::PbusRead {
-            selector,
-            path,
-            value: 0,
-        },
+        PhyRxDcoAction::ReadPbus(point) => PhyRxDcoCompletion::PbusRead { point, value: 0 },
         PhyRxDcoAction::ForcePbus(transaction) => {
             PhyRxDcoCompletion::PbusForceCompleted(transaction)
         }
@@ -526,16 +523,16 @@ fn preparation_exposes_all_ten_pbus_commands_and_owned_rx_dco_field() {
     }
 
     let expected_pbus = [
-        PhyPbusForceTest::new(4, 1, 0),
-        PhyPbusForceTest::new(4, 2, 1),
-        PhyPbusForceTest::new(5, 1, 0),
-        PhyPbusForceTest::new(0, 1, 0x40),
-        PhyPbusForceTest::new(0, 2, 0x42),
-        PhyPbusForceTest::new(1, 1, 0x189),
-        PhyPbusForceTest::new(1, 2, 0xf0),
-        PhyPbusForceTest::new(0, 1, 0x43),
-        PhyPbusForceTest::new(1, 1, 0x38),
-        PhyPbusForceTest::new(1, 1, 0x189),
+        ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0x42),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0xf0),
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x43),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x38),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
     ];
     for transaction in expected_pbus {
         assert_eq!(
@@ -611,9 +608,9 @@ fn restoration_requires_external_pbus_and_timer_completions() {
     }
 
     for transaction in [
-        PhyPbusForceTest::new(0, 1, 0),
-        PhyPbusForceTest::new(1, 1, 0),
-        PhyPbusForceTest::new(1, 2, 0),
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     ] {
         assert_eq!(
             transition.action(),

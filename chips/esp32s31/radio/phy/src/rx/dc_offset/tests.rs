@@ -47,8 +47,7 @@ fn complete_until_measurement(transition: &mut PhyRxDcoTransition) {
         .unwrap();
     transition
         .advance(PhyRxDcoCompletion::PbusRead {
-            selector: 1,
-            path: 2,
+            point: crate::analog::pbus::BB_SECOND,
             value: 0,
         })
         .unwrap();
@@ -169,8 +168,7 @@ fn pbus_timeout_restores_control_field_before_typed_failure() {
         .unwrap();
     transition
         .advance(PhyRxDcoCompletion::PbusRead {
-            selector: 1,
-            path: 2,
+            point: crate::analog::pbus::BB_SECOND,
             value: 0,
         })
         .unwrap();

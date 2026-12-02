@@ -98,6 +98,32 @@ fn a_read_counts_the_reads_of_its_word_since_the_word_s_last_write() {
 }
 
 #[test]
+fn a_read_counts_the_reads_of_its_word_since_another_word_s_last_write() {
+    let seen = core::cell::RefCell::new(Vec::new());
+    let answers = |read: &Read<'_>| {
+        seen.borrow_mut().push(read.since_write_of(0));
+        0
+    };
+    let (log, memory) = log(answers, 0);
+    let mut block = Block::<_, Words>::journal(&log, memory).unwrap();
+    // Word 4 is the status, word 0 the command.
+    block.read::<4>();
+    block.write::<0>(1);
+    block.read::<4>();
+    block.read::<0>();
+    block.read::<4>();
+    // A write of another word is not the command's.
+    block.write::<4>(2);
+    block.read::<4>();
+    block.write::<0>(3);
+    block.read::<4>();
+    assert_eq!(
+        *seen.borrow(),
+        [None, Some(0), Some(0), Some(1), Some(2), Some(0)]
+    );
+}
+
+#[test]
 fn blocks_over_one_memory_see_each_others_writes() {
     let (log, memory) = log(AsWritten, 0);
     let mut first = Block::<_, Words>::journal(&log, memory).unwrap();

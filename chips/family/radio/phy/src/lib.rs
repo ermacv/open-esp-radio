@@ -41,19 +41,11 @@ pub mod pbus {
     pub trait PbusAccess {
         fn set_work_mode(&mut self, enabled: bool);
         fn set_debug_mode(&mut self, enabled: bool);
-        fn is_busy(&self) -> bool;
-        fn clear_transaction(&mut self);
     }
 
     /// Work mode's semantic observation, supplied by the same PHY context.
     pub trait PbusContext: PbusAccess {
         fn wifi_baseband_enabled(&self) -> bool;
-    }
-
-    /// A command is still owned by the hardware host.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub enum PbusError {
-        Busy,
     }
 
     /// Clear work mode before setting debug mode, preserving both fresh writes.
@@ -69,15 +61,6 @@ pub mod pbus {
         registers.wifi_baseband_enabled()
     }
 
-    /// Clear the transaction only after one non-busy observation.
-    pub fn try_finish_force_test(registers: &mut impl PbusAccess) -> Result<(), PbusError> {
-        if registers.is_busy() {
-            return Err(PbusError::Busy);
-        }
-        registers.clear_transaction();
-        Ok(())
-    }
-
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -88,12 +71,9 @@ pub mod pbus {
             Work(bool),
             Debug(bool),
             Wifi,
-            Busy,
-            Clear,
         }
         struct Port {
             events: RefCell<Vec<Edge>>,
-            busy: bool,
             enabled: bool,
         }
         impl PbusAccess for Port {
@@ -102,13 +82,6 @@ pub mod pbus {
             }
             fn set_debug_mode(&mut self, enabled: bool) {
                 self.events.borrow_mut().push(Edge::Debug(enabled));
-            }
-            fn is_busy(&self) -> bool {
-                self.events.borrow_mut().push(Edge::Busy);
-                self.busy
-            }
-            fn clear_transaction(&mut self) {
-                self.events.borrow_mut().push(Edge::Clear);
             }
         }
         impl PbusContext for Port {
@@ -122,7 +95,6 @@ pub mod pbus {
             for enabled in [false, true] {
                 let mut port = Port {
                     events: RefCell::new(Vec::new()),
-                    busy: false,
                     enabled,
                 };
                 configure_debug_mode(&mut port);
@@ -138,19 +110,6 @@ pub mod pbus {
                     ]
                 );
             }
-        }
-        #[test]
-        fn a_busy_transaction_is_never_cleared() {
-            let mut port = Port {
-                events: RefCell::new(Vec::new()),
-                busy: true,
-                enabled: true,
-            };
-            assert_eq!(try_finish_force_test(&mut port), Err(PbusError::Busy));
-            assert_eq!(*port.events.borrow(), [Edge::Busy]);
-            port.busy = false;
-            assert_eq!(try_finish_force_test(&mut port), Ok(()));
-            assert_eq!(*port.events.borrow(), [Edge::Busy, Edge::Busy, Edge::Clear]);
         }
     }
 }

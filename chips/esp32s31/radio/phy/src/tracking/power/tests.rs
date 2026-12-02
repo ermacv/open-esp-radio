@@ -1,5 +1,4 @@
 use super::*;
-use oer_chips_esp32s31_hal::types::PhyForceTxRxPhase;
 
 const PARAMETERS: PhyTxPowerTrackingParameters = PhyTxPowerTrackingParameters {
     current_temperature: 25,
@@ -93,35 +92,16 @@ fn disabled_or_equal_gain_base_commits_nothing() {
     );
 }
 
-/// Complete every pending force-TX/RX edge; returns the configured writes.
-fn complete_force(
-    transition: &mut PhyTxPowerTrackingTransition,
-) -> std::vec::Vec<PhyForceTxRxPhase> {
-    let mut writes = std::vec::Vec::new();
-    while let PhyTxPowerTrackingAction::ForceTxRx(action) = transition.action() {
-        let completion = match action {
-            PhyForceTxRxEdge::Configure { phase } => {
-                writes.push(phase);
-                PhyForceTxRxCompletion::Configured { phase }
-            }
-            PhyForceTxRxEdge::DelayMicros {
-                enabled,
-                completed_phase,
-                micros,
-            } => {
-                assert_eq!(micros, 1);
-                PhyForceTxRxCompletion::DelayElapsed {
-                    enabled,
-                    completed_phase,
-                    micros,
-                }
-            }
-        };
-        transition
-            .advance(PhyTxPowerTrackingCompletion::ForceTxRx(completion))
-            .unwrap();
-    }
-    writes
+/// Complete the pending force or release of TX/RX, if one is asked;
+/// returns what was asked.
+fn complete_force(transition: &mut PhyTxPowerTrackingTransition) -> Option<ForceTxRx> {
+    let PhyTxPowerTrackingAction::ForceTxRx(force) = transition.action() else {
+        return None;
+    };
+    transition
+        .advance(PhyTxPowerTrackingCompletion::TxRxForced(force))
+        .unwrap();
+    Some(force)
 }
 
 #[test]
@@ -140,10 +120,7 @@ fn wifi_update_owns_bbpll_and_gain_order() {
         })
         .unwrap();
     // The gain child runs at nesting level zero and owns the force pair.
-    assert_eq!(
-        complete_force(&mut transition),
-        [phase_image(true, 0), phase_image(true, 1)]
-    );
+    assert_eq!(complete_force(&mut transition), Some(ForceTxRx::Hold));
     assert_eq!(
         transition.action(),
         PhyTxPowerTrackingAction::RegenerateWifiGain {
@@ -152,10 +129,7 @@ fn wifi_update_owns_bbpll_and_gain_order() {
         }
     );
     transition.gain_published().unwrap();
-    assert_eq!(
-        complete_force(&mut transition),
-        [phase_image(false, 0), phase_image(false, 1)]
-    );
+    assert_eq!(complete_force(&mut transition), Some(ForceTxRx::Release));
     transition
         .advance(PhyTxPowerTrackingCompletion::BbpllCalibrationSet {
             calibration: PhyBbpllCalibration::Disabled,
@@ -186,27 +160,15 @@ fn skipped_wifi_publication_leaves_force_mode_unchanged() {
             calibration: PhyBbpllCalibration::Enabled,
         })
         .unwrap();
-    assert!(complete_force(&mut transition).is_empty());
+    assert_eq!(complete_force(&mut transition), None);
     transition.gain_published().unwrap();
-    assert!(complete_force(&mut transition).is_empty());
+    assert_eq!(complete_force(&mut transition), None);
     assert_eq!(
         transition.action(),
         PhyTxPowerTrackingAction::SetBbpllCalibration {
             calibration: PhyBbpllCalibration::Disabled
         }
     );
-}
-
-/// The force-mode image the vendor writes for a sequence of `enabled`
-/// at its `phase` (0 the initial write, 1 the final), written apart from
-/// the code under test.
-fn phase_image(enabled: bool, phase: u8) -> PhyForceTxRxPhase {
-    match (enabled, phase) {
-        (true, 0) => PhyForceTxRxPhase::EnableInitialPhase,
-        (true, _) => PhyForceTxRxPhase::EnableFinalPhase,
-        (false, 0) => PhyForceTxRxPhase::DisableInitialPhase,
-        (false, _) => PhyForceTxRxPhase::DisableFinalPhase,
-    }
 }
 
 impl PhyTxPowerTrackingTransition {
@@ -223,7 +185,7 @@ impl ControlBinding {
             ControlEdge::SetBbpllCalibration { calibration } => {
                 PhyTxPowerTrackingAction::SetBbpllCalibration { calibration }
             }
-            ControlEdge::ForceTxRx(edge) => PhyTxPowerTrackingAction::ForceTxRx(edge),
+            ControlEdge::ForceTxRx(force) => PhyTxPowerTrackingAction::ForceTxRx(force),
         }
     }
 }

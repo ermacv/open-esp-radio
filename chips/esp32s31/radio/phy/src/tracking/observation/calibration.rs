@@ -5,7 +5,7 @@ use crate::channel::PhyChipChannelAction as Channel;
 pub(crate) fn channel(action: &Channel) -> u8 {
     match action {
         Channel::SetAgc { .. } => 1,
-        Channel::ConfigureForceTxRx { .. } => 2,
+        Channel::ForceTxRx(_) => 2,
         Channel::SetBbpllCalibration { .. } => 3,
         Channel::Temperature(_) => 4,
         Channel::StartFrequencySwitch { .. } => 5,
@@ -31,7 +31,7 @@ pub fn name(channel: bool, tag: u8) -> oer_portable_diagnostics::Name<64> {
     if channel {
         match tag {
             1 => oer_portable_diagnostics::name!("SetAgc"; 64),
-            2 => oer_portable_diagnostics::name!("ConfigureForceTxRx"; 64),
+            2 => oer_portable_diagnostics::name!("ForceTxRx"; 64),
             3 => oer_portable_diagnostics::name!("SetBbpllCalibration"; 64),
             4 => oer_portable_diagnostics::name!("Temperature"; 64),
             5 => oer_portable_diagnostics::name!("StartFrequencySwitch"; 64),

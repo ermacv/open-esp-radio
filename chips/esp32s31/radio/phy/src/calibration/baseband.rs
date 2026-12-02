@@ -622,7 +622,9 @@ pub enum PhyBbInitAction {
     TxIq(crate::tx::iq::PhyTxIqInitAction),
     TxCfr(PhyTxCfrAction),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitAction),
-    PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryAction),
+    /// The PBUS memory table, whole: its driver runs
+    /// [`crate::analog::pbus::memory::pbus_memory`].
+    PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryParameters),
     RxIq(crate::rx::iq::PhyRxIqInitAction),
     RxSaturation(crate::rx::saturation::PhyRxSaturationAction),
     Channel(crate::channel::PhyChipChannelAction),
@@ -642,7 +644,7 @@ pub enum PhyBbInitCompletion {
     TxIq(crate::tx::iq::PhyTxIqInitCompletion),
     TxCfr(PhyTxCfrCompletion),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitCompletion),
-    PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryCompletion),
+    PbusMemoryProgrammed,
     RxIq(crate::rx::iq::PhyRxIqInitCompletion),
     RxSaturation(crate::rx::saturation::PhyRxSaturationCompletion),
     Channel(crate::channel::PhyChipChannelCompletion),
@@ -672,7 +674,7 @@ pub enum PhyBbExternalBinding {
     TxIq(crate::tx::iq::PhyTxIqInitExternalBinding),
     TxCfr(PhyTxCfrMmioBinding),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitExternalBinding),
-    PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryMmioBinding),
+    PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryParameters),
     RxIq(crate::rx::iq::PhyRxIqInitExternalBinding),
     RxSaturation(crate::rx::saturation::PhyRxSaturationExternalBinding),
     Channel(crate::channel::PhyChipChannelExternalBinding),
@@ -730,11 +732,7 @@ impl PhyBbExternalBinding {
                     .map(Self::BluetoothTxGain)
                     .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
             }
-            PhyBbInitAction::PbusMemory(action) => {
-                crate::analog::pbus::memory::PhyPbusMemoryMmioBinding::new(action)
-                    .map(Self::PbusMemory)
-                    .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
-            }
+            PhyBbInitAction::PbusMemory(parameters) => Ok(Self::PbusMemory(parameters)),
             PhyBbInitAction::RxIq(action) => {
                 crate::rx::iq::PhyRxIqInitExternalBinding::lower(action)
                     .map(Self::RxIq)
@@ -777,7 +775,7 @@ enum PhyBbInitStep {
     TxIq(crate::tx::iq::PhyTxIqInitTransition),
     TxCfr(PhyTxCfrTransition),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitTransition),
-    PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryTransition),
+    PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryParameters),
     TemperatureSecond(crate::analog::temperature::PhyTemperatureTransition),
     RxIq(crate::rx::iq::PhyRxIqInitTransition),
     RxTable(PhyRxTableInitParameters),
@@ -1027,11 +1025,7 @@ impl PhyBbInitTransition {
                     outcome,
                 ) => {
                     state.apply_bluetooth_tx_gain_init_outcome(outcome);
-                    self.step = PhyBbInitStep::PbusMemory(
-                        crate::analog::pbus::memory::PhyPbusMemoryTransition::new(
-                            state.pbus_memory_parameters(),
-                        ),
-                    );
+                    self.step = PhyBbInitStep::PbusMemory(state.pbus_memory_parameters());
                     PhyBbInitLocalStep::StateAdvanced
                 }
                 crate::calibration::bluetooth::PhyBluetoothTxGainInitLocalStep::Failed(failure) => {
@@ -1039,15 +1033,9 @@ impl PhyBbInitTransition {
                     PhyBbInitLocalStep::StateAdvanced
                 }
             },
-            PhyBbInitStep::PbusMemory(transition) => match transition.action() {
-                crate::analog::pbus::memory::PhyPbusMemoryAction::Complete(_) => {
-                    self.step = PhyBbInitStep::DisableForcedDigitalGain;
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                action @ crate::analog::pbus::memory::PhyPbusMemoryAction::Program(_) => {
-                    PhyBbInitLocalStep::External(PhyBbInitAction::PbusMemory(action))
-                }
-            },
+            PhyBbInitStep::PbusMemory(parameters) => {
+                PhyBbInitLocalStep::External(PhyBbInitAction::PbusMemory(*parameters))
+            }
             PhyBbInitStep::TemperatureSecond(transition) => match transition.action() {
                 crate::analog::temperature::PhyTemperatureAction::Complete(outcome) => {
                     state.apply_temperature_outcome(outcome);
@@ -1264,11 +1252,8 @@ impl PhyBbInitTransition {
                     .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
                 PhyBbInitStep::BluetoothTxGain(*transition)
             }
-            (PhyBbInitStep::PbusMemory(transition), PhyBbInitCompletion::PbusMemory(completed)) => {
-                transition
-                    .advance(completed)
-                    .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
-                PhyBbInitStep::PbusMemory(*transition)
+            (PhyBbInitStep::PbusMemory(_), PhyBbInitCompletion::PbusMemoryProgrammed) => {
+                PhyBbInitStep::DisableForcedDigitalGain
             }
             (
                 PhyBbInitStep::TemperatureSecond(transition),

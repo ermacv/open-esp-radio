@@ -3,12 +3,11 @@ mod hardware;
 use super::wait::{PhyShortDelay, Waited};
 use crate::{
     analog::{
-        pbus::PhyPbusForceTest,
+        pbus::ForceTest,
         rfpll::{RfpllFrequencyAction, RfpllFrequencyCompletion},
     },
     calibration::{
         baseband::PhyGainMemoryEntry,
-        cold::{PhyColdI2cAction, PhyColdI2cObservation, PhyColdI2cTransaction},
         estimator::{PhyDcIqAction, PhyDcIqCompletion},
     },
     rx::program::{ControlCommand, RxError, RxPhase, RxProgram, RxStep},
@@ -29,12 +28,15 @@ pub(crate) trait Hardware {
         counter: &K,
         command: ControlCommand,
     ) -> Result<(), RxError>;
+    /// The force test, whole, in its window: done, or not, its record
+    /// written; the program decides on it.
     fn pbus<C: Clock + oer_portable_settle::SettleCounter>(
         &mut self,
         clock: &C,
-        command: PhyPbusForceTest,
+        command: ForceTest,
+        record: &mut crate::record::PhyRecord,
     ) -> Result<bool, RxError>;
-    fn read_pbus(&mut self, selector: u8, path: u8) -> Result<u32, RxError>;
+    fn read_pbus(&mut self, point: crate::analog::pbus::PbusPoint) -> Result<u32, RxError>;
     fn entry(&mut self, command: PhyGainMemoryEntry) -> Result<(), RxError>;
     fn estimator<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized>(
         &mut self,
@@ -46,16 +48,14 @@ pub(crate) trait Hardware {
         clock: &C,
         command: RfpllFrequencyAction,
     ) -> Result<RfpllFrequencyCompletion, RxError>;
-    fn direct_i2c<C: Clock + oer_portable_settle::SettleCounter>(
+    /// The field write, whole, in its window; one that ran out is written
+    /// to the record.
+    fn write_field<C: Clock + oer_portable_settle::SettleCounter>(
         &mut self,
         clock: &C,
-        transaction: &mut PhyColdI2cTransaction,
+        value: crate::analog::i2c::FieldValue,
+        record: &mut crate::record::PhyRecord,
     ) -> Result<(), RxError>;
-    fn i2c(
-        &mut self,
-        transaction: &mut PhyColdI2cTransaction,
-        start: bool,
-    ) -> Result<PhyColdI2cObservation, RxError>;
 }
 
 enum Atom {
@@ -75,6 +75,7 @@ fn atom<D: PhyShortDelay, R: Hardware, C: Clock + oer_portable_settle::SettleCou
     execution: &mut RxGainExecution,
     measured: bool,
     tag: u8,
+    record: &mut crate::record::PhyRecord,
     #[cfg(feature = "radio-health")] observe: &mut impl FnMut(Operation, Event),
 ) -> Result<Atom, RxError> {
     let begun = measured.then(|| clock.now());
@@ -95,12 +96,11 @@ fn atom<D: PhyShortDelay, R: Hardware, C: Clock + oer_portable_settle::SettleCou
         RxStep::Pbus(mut step) => {
             let command = step.command();
             step.prepare_publication();
-            let result = registers.pbus(clock, command);
+            let result = registers.pbus(clock, command, record);
             complete!(step, result)
         }
         RxStep::ReadPbus(step) => {
-            let (selector, path) = step.command();
-            let result = registers.read_pbus(selector, path);
+            let result = registers.read_pbus(step.command());
             complete!(step, result)
         }
         RxStep::Control(mut step) => {
@@ -194,12 +194,8 @@ fn atom<D: PhyShortDelay, R: Hardware, C: Clock + oer_portable_settle::SettleCou
             }
             completed
         }
-        RxStep::I2c(mut step) => {
-            step.prepare_publication();
-            let result = match step.transaction_mut() {
-                Ok(transaction) => registers.direct_i2c(clock, transaction),
-                Err(error) => Err(error),
-            };
+        RxStep::Field(step) => {
+            let result = registers.write_field(clock, step.value(), record);
             complete!(step, result)
         }
     };
@@ -231,6 +227,7 @@ pin_project_lite::pin_project! {
     struct Driver<'a,R,T,F,M,D,O> {
         program:&'a mut RxProgram,registers:&'a mut R,timer:&'a T,
         execution:&'a mut RxGainExecution,timing:Option<&'a mut EngineTiming>,
+        record:&'a mut crate::record::PhyRecord,
         observe:O,phase:Option<RxPhase>,seen:u64,
         #[pin] wait:Option<F>,wait_at:Instant,wait_ready:bool,make_wait:M,
         // When the engine last gave the executor up, for a counting timer.
@@ -323,6 +320,7 @@ impl<
                 this.execution,
                 this.timing.is_some(),
                 tag,
+                this.record,
                 #[cfg(feature = "radio-health")]
                 &mut this.observe,
             );
@@ -433,6 +431,7 @@ pub(crate) fn drive<
     timer: &'a T,
     execution: &'a mut RxGainExecution,
     timing: Option<&'a mut EngineTiming>,
+    record: &'a mut crate::record::PhyRecord,
     observe: O,
 ) -> impl Future<Output = Result<(), RxError>> + 'a {
     Driver {
@@ -441,6 +440,7 @@ pub(crate) fn drive<
         timer,
         execution,
         timing,
+        record,
         observe,
         phase: None,
         seen: 0,

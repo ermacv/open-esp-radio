@@ -5,11 +5,12 @@
 //! delay and a synchronous SAR callback. Rust exposes both as one externally
 //! completed operation per transition step.
 
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use crate::ordinal::Ordinal;
 use crate::{
     analog::{
         i2c::analog_i2c,
-        pbus::PhyPbusForceTest,
+        pbus::ForceTest,
         rfpll::{
             RfpllFrequencyAction, RfpllFrequencyCompletion, RfpllFrequencyFailure,
             RfpllFrequencyRequest, RfpllFrequencyTransition,
@@ -37,7 +38,7 @@ pub enum PhyTxCalibrationEnvironment {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxCalibrationEnvironmentFailure {
-    PbusTimedOut(PhyPbusForceTest),
+    PbusTimedOut(ForceTest),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,7 +50,7 @@ pub enum PhyTxCalibrationEnvironmentDelayPhase {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxCalibrationEnvironmentAction {
     ConfigurePbusDebugMode,
-    ForcePbus(PhyPbusForceTest),
+    ForcePbus(ForceTest),
     ConfigureTxClock {
         state: PhyClockPair,
     },
@@ -70,8 +71,8 @@ pub enum PhyTxCalibrationEnvironmentAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxCalibrationEnvironmentCompletion {
     PbusDebugModeConfigured,
-    PbusCompleted(PhyPbusForceTest),
-    PbusTimedOut(PhyPbusForceTest),
+    PbusCompleted(ForceTest),
+    PbusTimedOut(ForceTest),
     TxClockConfigured {
         state: PhyClockPair,
     },
@@ -114,35 +115,53 @@ enum EnvironmentStep {
     Failed(PhyTxCalibrationEnvironmentFailure),
 }
 
-const fn tx_debug_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> PhyPbusForceTest {
+const fn tx_debug_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(0, 1, 0x80),
-        1 => PhyPbusForceTest::new(0, 2, 0),
-        2 => PhyPbusForceTest::new(4, 2, 0),
-        3 => PhyPbusForceTest::new(1, 1, 0x7c),
-        4 => PhyPbusForceTest::new(2, 1, 0x100),
-        5 => PhyPbusForceTest::new(3, 1, 0x100),
-        6 => PhyPbusForceTest::new(2, 2, 0x100),
-        7 => PhyPbusForceTest::new(3, 2, 0x100),
-        8 => PhyPbusForceTest::new(1, 2, 0),
-        9 => PhyPbusForceTest::new(4, 1, 0x0b),
-        10 => PhyPbusForceTest::new(5, 1, parameters.pbus_tx_path_value as u16 + 0x1c0),
-        11 => PhyPbusForceTest::new(2, 1, parameters.dco[0]),
-        12 => PhyPbusForceTest::new(3, 1, parameters.dco[1]),
-        13 => PhyPbusForceTest::new(2, 2, parameters.dco[2]),
-        _ => PhyPbusForceTest::new(3, 2, parameters.dco[3]),
+        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x80),
+        1 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x7c),
+        4 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x100),
+        5 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x100),
+        6 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
+        7 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
+        8 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+        9 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x0b),
+        10 => ForceTest::new(
+            PbusPoint::new(Selector::RftxB, PbusPath::First),
+            parameters.pbus_tx_path_value as u16 + 0x1c0,
+        ),
+        11 => ForceTest::new(
+            PbusPoint::new(Selector::DcoA, PbusPath::First),
+            parameters.dco[0],
+        ),
+        12 => ForceTest::new(
+            PbusPoint::new(Selector::DcoB, PbusPath::First),
+            parameters.dco[1],
+        ),
+        13 => ForceTest::new(
+            PbusPoint::new(Selector::DcoA, PbusPath::Second),
+            parameters.dco[2],
+        ),
+        _ => ForceTest::new(
+            PbusPoint::new(Selector::DcoB, PbusPath::Second),
+            parameters.dco[3],
+        ),
     }
 }
 
-const fn tx_work_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> PhyPbusForceTest {
+const fn tx_work_pbus(index: u8, parameters: PhyTxCalibrationParameters) -> ForceTest {
     match index {
-        0 => PhyPbusForceTest::new(4, 1, 0),
-        1 => PhyPbusForceTest::new(4, 2, 1),
-        2 => PhyPbusForceTest::new(5, 1, 0),
-        3 => PhyPbusForceTest::new(0, 1, 0x40),
-        4 => PhyPbusForceTest::new(0, 2, parameters.pbus_rx_path_value as u16),
-        5 => PhyPbusForceTest::new(1, 1, 0x189),
-        _ => PhyPbusForceTest::new(1, 2, 0),
+        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
+        4 => ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+            parameters.pbus_rx_path_value as u16,
+        ),
+        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     }
 }
 
@@ -840,7 +859,8 @@ pub enum PhyTxCapSearchAction {
         attenuation: u8,
         enabled: bool,
     },
-    I2c(oer_chips_family_drivers_regi2c::Action<crate::analog::i2c::Address, ()>),
+    /// A capacitance field, one write, whole.
+    WriteField(crate::analog::i2c::FieldValue),
     ToneSar(PhyToneSarAction),
     Complete(PhyTxCapSearchOutcome),
     Failed(PhyTxCapSearchFailure),
@@ -853,7 +873,7 @@ pub enum PhyTxCapSearchCompletion {
         attenuation: u8,
         enabled: bool,
     },
-    I2c(oer_chips_family_drivers_regi2c::Completion<crate::analog::i2c::Address>),
+    FieldWritten,
     ToneSar(PhyToneSarCompletion),
 }
 
@@ -866,11 +886,9 @@ pub enum PhyTxCapSearchTransitionError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TxCapSearchStep {
     ConfigureTone,
-    WriteCandidate(
-        oer_chips_family_drivers_regi2c::FieldWriteTransition<crate::analog::i2c::Address>,
-    ),
+    WriteCandidate,
     Measure(PhyToneSarTransition),
-    WriteBest(oer_chips_family_drivers_regi2c::FieldWriteTransition<crate::analog::i2c::Address>),
+    WriteBest,
     StopTone,
     Complete(PhyTxCapSearchOutcome),
     Failed(PhyTxCapSearchFailure),
@@ -891,23 +909,34 @@ const fn tx_cap_max(bank: TxCapBank) -> TxCapCandidate {
 /// A value of a capacitance field, four bits wide.
 type TxCapCandidate = Ordinal<16>;
 
-type TxCapWrite =
-    oer_chips_family_drivers_regi2c::FieldWriteTransition<crate::analog::i2c::Address>;
-
-/// Every value's write of one bank.
-const fn tx_cap_writes(bank: u8) -> [TxCapWrite; 16] {
-    let field = tx_cap_field(bank);
-    let mut writes = [crate::analog::i2c::field_write(field, 0); 16];
-    let mut value = 0;
-    while value < 16 {
-        writes[value] = crate::analog::i2c::field_write(field, value as u8);
-        value += 1;
-    }
-    writes
-}
+type TxCapWrite = crate::analog::i2c::FieldValue;
 
 /// The write of each value of each bank: all of them fit, at compile time.
-const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = [tx_cap_writes(0), tx_cap_writes(1)];
+const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
+    /// Every value's write of one bank; read by this item alone.
+    const fn bank(bank: u8) -> [TxCapWrite; 16] {
+        let field =
+            match oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field(tx_cap_field(bank))
+            {
+                Some(field) => field,
+                None => panic!("a host serves the capacitance's block"),
+            };
+        let mut writes = match field.place(0) {
+            Some(zero) => [zero; 16],
+            None => panic!("zero fits every field"),
+        };
+        let mut value = 1;
+        while value < 16 {
+            writes[value] = match field.place(value as u8) {
+                Some(write) => write,
+                None => panic!("every value of four bits fits its field"),
+            };
+            value += 1;
+        }
+        writes
+    }
+    [bank(0), bank(1)]
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCapSearchTransition {
@@ -945,9 +974,11 @@ impl PhyTxCapSearchTransition {
                 attenuation: self.request.attenuation,
                 enabled: true,
             },
-            TxCapSearchStep::WriteCandidate(transition)
-            | TxCapSearchStep::WriteBest(transition) => {
-                PhyTxCapSearchAction::I2c(transition.action())
+            TxCapSearchStep::WriteCandidate => {
+                PhyTxCapSearchAction::WriteField(self.write(self.candidate))
+            }
+            TxCapSearchStep::WriteBest => {
+                PhyTxCapSearchAction::WriteField(self.write(self.bank.at(&self.best)))
             }
             TxCapSearchStep::Measure(transition) => {
                 PhyTxCapSearchAction::ToneSar(transition.action())
@@ -977,18 +1008,10 @@ impl PhyTxCapSearchTransition {
             ) if selector == self.request.tone_selector
                 && attenuation == self.request.attenuation =>
             {
-                self.step = TxCapSearchStep::WriteCandidate(self.write(self.candidate));
+                self.step = TxCapSearchStep::WriteCandidate;
             }
-            (
-                TxCapSearchStep::WriteCandidate(mut transition),
-                PhyTxCapSearchCompletion::I2c(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyTxCapSearchTransitionError::WrongCompletion)?;
-                self.step = if transition.action()
-                    == oer_chips_family_drivers_regi2c::Action::Complete(())
-                {
+            (TxCapSearchStep::WriteCandidate, PhyTxCapSearchCompletion::FieldWritten) => {
+                self.step = {
                     TxCapSearchStep::Measure(PhyToneSarTransition::new_nonzero(PhyToneSarRequest {
                         measurement: self
                             .bank
@@ -998,8 +1021,6 @@ impl PhyTxCapSearchTransition {
                         samples: 1,
                         clear_tone_after_ready: self.request.clear_tone_after_ready,
                     }))
-                } else {
-                    TxCapSearchStep::WriteCandidate(transition)
                 };
             }
             (
@@ -1017,13 +1038,11 @@ impl PhyTxCapSearchTransition {
                         }
                         match self.candidate.previous() {
                             None => {
-                                self.step = TxCapSearchStep::WriteBest(
-                                    self.write(self.bank.at(&self.best)),
-                                );
+                                self.step = TxCapSearchStep::WriteBest;
                             }
                             Some(candidate) => {
                                 self.candidate = candidate;
-                                self.step = TxCapSearchStep::WriteCandidate(self.write(candidate));
+                                self.step = TxCapSearchStep::WriteCandidate;
                             }
                         }
                     }
@@ -1034,24 +1053,14 @@ impl PhyTxCapSearchTransition {
                     _ => self.step = TxCapSearchStep::Measure(transition),
                 }
             }
-            (
-                TxCapSearchStep::WriteBest(mut transition),
-                PhyTxCapSearchCompletion::I2c(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyTxCapSearchTransitionError::WrongCompletion)?;
-                if transition.action() == oer_chips_family_drivers_regi2c::Action::Complete(()) {
-                    if let Some(bank) = self.bank.next() {
-                        self.bank = bank;
-                        self.candidate = tx_cap_max(bank);
-                        self.best_sample = 0;
-                        self.step = TxCapSearchStep::WriteCandidate(self.write(self.candidate));
-                    } else {
-                        self.step = TxCapSearchStep::StopTone;
-                    }
+            (TxCapSearchStep::WriteBest, PhyTxCapSearchCompletion::FieldWritten) => {
+                if let Some(bank) = self.bank.next() {
+                    self.bank = bank;
+                    self.candidate = tx_cap_max(bank);
+                    self.best_sample = 0;
+                    self.step = TxCapSearchStep::WriteCandidate;
                 } else {
-                    self.step = TxCapSearchStep::WriteBest(transition);
+                    self.step = TxCapSearchStep::StopTone;
                 }
             }
             (
@@ -1107,7 +1116,8 @@ pub enum PhyTxCapFailure {
 pub enum PhyTxCapAction {
     Environment(PhyTxCalibrationEnvironmentAction),
     Rfpll(RfpllFrequencyAction),
-    I2c(oer_chips_family_drivers_regi2c::Action<crate::analog::i2c::Address, ()>),
+    /// A capacitance field, one write, whole.
+    WriteField(crate::analog::i2c::FieldValue),
     Attenuation(PhyPowerAttenuationAction),
     Search(PhyTxCapSearchAction),
     Complete(PhyTxCapOutcome),
@@ -1118,7 +1128,7 @@ pub enum PhyTxCapAction {
 pub enum PhyTxCapCompletion {
     Environment(PhyTxCalibrationEnvironmentCompletion),
     Rfpll(RfpllFrequencyCompletion),
-    I2c(oer_chips_family_drivers_regi2c::Completion<crate::analog::i2c::Address>),
+    FieldWritten,
     Attenuation(PhyPowerAttenuationCompletion),
     Search(PhyTxCapSearchCompletion),
 }
@@ -1139,8 +1149,8 @@ enum TxCapTerminal {
 enum TxCapStep {
     Enter(PhyTxCalibrationEnvironmentTransition),
     Rfpll(RfpllFrequencyTransition),
-    SetLow(oer_chips_family_drivers_regi2c::FieldWriteTransition<crate::analog::i2c::Address>),
-    SetHigh(oer_chips_family_drivers_regi2c::FieldWriteTransition<crate::analog::i2c::Address>),
+    SetLow,
+    SetHigh,
     Attenuation(PhyPowerAttenuationTransition),
     Search(PhyTxCapSearchTransition),
     Exit {
@@ -1191,9 +1201,14 @@ impl PhyTxCapTransition {
                 PhyTxCapAction::Environment(transition.action())
             }
             TxCapStep::Rfpll(transition) => PhyTxCapAction::Rfpll(transition.action()),
-            TxCapStep::SetLow(transition) | TxCapStep::SetHigh(transition) => {
-                PhyTxCapAction::I2c(transition.action())
-            }
+            TxCapStep::SetLow => PhyTxCapAction::WriteField(routed!(
+                analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_LOW,
+                7
+            )),
+            TxCapStep::SetHigh => PhyTxCapAction::WriteField(routed!(
+                analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_HIGH,
+                13
+            )),
             TxCapStep::Attenuation(transition) => PhyTxCapAction::Attenuation(transition.action()),
             TxCapStep::Search(transition) => PhyTxCapAction::Search(transition.action()),
             TxCapStep::Complete => PhyTxCapAction::Complete(PhyTxCapOutcome {
@@ -1237,14 +1252,7 @@ impl PhyTxCapTransition {
                     .map_err(|_| PhyTxCapTransitionError::WrongCompletion)?;
                 match transition.action() {
                     RfpllFrequencyAction::Complete(_) => {
-                        self.step = TxCapStep::SetLow(
-                            const {
-                                crate::analog::i2c::field_write(
-                                    analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_LOW,
-                                    7,
-                                )
-                            },
-                        );
+                        self.step = TxCapStep::SetLow;
                     }
                     RfpllFrequencyAction::Failed(failure) => {
                         self.fail(PhyTxCapFailure::Rfpll(failure));
@@ -1252,50 +1260,27 @@ impl PhyTxCapTransition {
                     _ => self.step = TxCapStep::Rfpll(transition),
                 }
             }
-            (TxCapStep::SetLow(mut transition), PhyTxCapCompletion::I2c(completion)) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyTxCapTransitionError::WrongCompletion)?;
-                self.step = if transition.action()
-                    == oer_chips_family_drivers_regi2c::Action::Complete(())
-                {
-                    TxCapStep::SetHigh(
-                        const {
-                            crate::analog::i2c::field_write(
-                                analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_HIGH,
-                                13,
-                            )
-                        },
-                    )
-                } else {
-                    TxCapStep::SetLow(transition)
-                };
+            (TxCapStep::SetLow, PhyTxCapCompletion::FieldWritten) => {
+                self.step = TxCapStep::SetHigh;
             }
-            (TxCapStep::SetHigh(mut transition), PhyTxCapCompletion::I2c(completion)) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyTxCapTransitionError::WrongCompletion)?;
-                if transition.action() == oer_chips_family_drivers_regi2c::Action::Complete(()) {
-                    self.step = if self.channel == Ordinal::FIRST {
-                        TxCapStep::Attenuation(PhyPowerAttenuationTransition::new(
-                            PhyPowerAttenuationRequest {
-                                tone_selector: 0x80,
-                                initial_attenuation: self.attenuation,
-                                target_power: 0x28,
-                                power_offset: self.parameters.power_offset,
-                                reference_codes: self.parameters.reference_codes,
-                            },
-                        ))
-                    } else {
-                        TxCapStep::Search(PhyTxCapSearchTransition::new(PhyTxCapSearchRequest {
+            (TxCapStep::SetHigh, PhyTxCapCompletion::FieldWritten) => {
+                self.step = if self.channel == Ordinal::FIRST {
+                    TxCapStep::Attenuation(PhyPowerAttenuationTransition::new(
+                        PhyPowerAttenuationRequest {
                             tone_selector: 0x80,
-                            attenuation: self.attenuation,
-                            clear_tone_after_ready: self.parameters.clear_tone_after_ready,
-                        }))
-                    };
+                            initial_attenuation: self.attenuation,
+                            target_power: 0x28,
+                            power_offset: self.parameters.power_offset,
+                            reference_codes: self.parameters.reference_codes,
+                        },
+                    ))
                 } else {
-                    self.step = TxCapStep::SetHigh(transition);
-                }
+                    TxCapStep::Search(PhyTxCapSearchTransition::new(PhyTxCapSearchRequest {
+                        tone_selector: 0x80,
+                        attenuation: self.attenuation,
+                        clear_tone_after_ready: self.parameters.clear_tone_after_ready,
+                    }))
+                };
             }
             (
                 TxCapStep::Attenuation(mut transition),
@@ -1736,13 +1721,13 @@ impl PhyTxCapSearchMmioBinding {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxCapExternalBindingError {
     UnsupportedAction,
-    Pbus(crate::analog::pbus::PhyPbusHardwareBindingError),
 }
 
+/// The force test of one action: its command, and the parent's two
+/// inputs, done or its window run out.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyTxCalibrationEnvironmentPbusBinding {
-    transaction: PhyPbusForceTest,
-    hardware: crate::analog::pbus::PhyPbusHardwareBinding,
+    transaction: ForceTest,
 }
 
 impl PhyTxCalibrationEnvironmentPbusBinding {
@@ -1752,39 +1737,22 @@ impl PhyTxCalibrationEnvironmentPbusBinding {
         let PhyTxCalibrationEnvironmentAction::ForcePbus(transaction) = action else {
             return Err(PhyTxCapExternalBindingError::UnsupportedAction);
         };
-        Ok(Self {
-            transaction,
-            hardware: crate::analog::pbus::PhyPbusHardwareBinding::new(transaction),
-        })
+        Ok(Self { transaction })
+    }
+}
+
+impl crate::analog::pbus::ParentForceTest for PhyTxCalibrationEnvironmentPbusBinding {
+    type Completion = PhyTxCalibrationEnvironmentCompletion;
+
+    fn command(&self) -> crate::analog::pbus::ForceTest {
+        self.transaction
     }
 
-    pub fn start_target(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), crate::analog::pbus::PhyPbusHardwareBindingError> {
-        self.hardware.start_target(registers)
+    fn completed(self) -> PhyTxCalibrationEnvironmentCompletion {
+        PhyTxCalibrationEnvironmentCompletion::PbusCompleted(self.transaction)
     }
 
-    pub fn observe_target_edge(
-        &mut self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<
-        crate::analog::pbus::PhyPbusHardwareObservation,
-        crate::analog::pbus::PhyPbusHardwareBindingError,
-    > {
-        self.hardware.observe_target_edge(registers)
-    }
-
-    pub fn into_completion(
-        self,
-    ) -> Result<PhyTxCalibrationEnvironmentCompletion, PhyTxCapExternalBindingError> {
-        self.hardware
-            .into_transaction()
-            .map(PhyTxCalibrationEnvironmentCompletion::PbusCompleted)
-            .map_err(PhyTxCapExternalBindingError::Pbus)
-    }
-
-    pub const fn into_timeout_completion(self) -> PhyTxCalibrationEnvironmentCompletion {
+    fn timed_out(self) -> PhyTxCalibrationEnvironmentCompletion {
         PhyTxCalibrationEnvironmentCompletion::PbusTimedOut(self.transaction)
     }
 }
@@ -1932,7 +1900,7 @@ impl PhyPowerAttenuationExternalBinding {
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyTxCapSearchExternalBinding {
     Mmio(PhyTxCapSearchMmioBinding),
-    I2c(crate::analog::i2c::MaskedI2cWriteBinding),
+    Field(crate::analog::i2c::FieldValue),
     ToneSar(PhyToneSarExternalBinding),
 }
 
@@ -1942,11 +1910,7 @@ impl PhyTxCapSearchExternalBinding {
             PhyTxCapSearchAction::ConfigureTone { .. } => PhyTxCapSearchMmioBinding::new(action)
                 .map(Self::Mmio)
                 .map_err(|_| PhyTxCapExternalBindingError::UnsupportedAction),
-            PhyTxCapSearchAction::I2c(action) => {
-                crate::analog::i2c::MaskedI2cWriteBinding::new(action)
-                    .map(Self::I2c)
-                    .map_err(|_| PhyTxCapExternalBindingError::UnsupportedAction)
-            }
+            PhyTxCapSearchAction::WriteField(value) => Ok(Self::Field(value)),
             PhyTxCapSearchAction::ToneSar(action) => {
                 PhyToneSarExternalBinding::lower(action).map(Self::ToneSar)
             }
@@ -1962,7 +1926,7 @@ impl PhyTxCapSearchExternalBinding {
 pub enum PhyTxCapExternalBinding {
     Environment(PhyTxCalibrationEnvironmentExternalBinding),
     Rfpll(crate::analog::rfpll::RfpllFrequencyExternalBinding),
-    I2c(crate::analog::i2c::MaskedI2cWriteBinding),
+    Field(crate::analog::i2c::FieldValue),
     Attenuation(PhyPowerAttenuationExternalBinding),
     Search(PhyTxCapSearchExternalBinding),
 }
@@ -1978,9 +1942,7 @@ impl PhyTxCapExternalBinding {
                     .map(Self::Rfpll)
                     .map_err(|_| PhyTxCapExternalBindingError::UnsupportedAction)
             }
-            PhyTxCapAction::I2c(action) => crate::analog::i2c::MaskedI2cWriteBinding::new(action)
-                .map(Self::I2c)
-                .map_err(|_| PhyTxCapExternalBindingError::UnsupportedAction),
+            PhyTxCapAction::WriteField(value) => Ok(Self::Field(value)),
             PhyTxCapAction::Attenuation(action) => {
                 PhyPowerAttenuationExternalBinding::lower(action).map(Self::Attenuation)
             }

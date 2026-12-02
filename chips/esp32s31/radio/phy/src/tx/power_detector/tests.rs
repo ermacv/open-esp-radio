@@ -1,4 +1,5 @@
 use super::*;
+use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 
 const PARAMETERS: PhyPwdetParameters = PhyPwdetParameters {
     already_calibrated: false,
@@ -121,41 +122,41 @@ fn complete_restore(transition: &mut PhyPwdetTransition, expected_terminal: PhyP
 #[test]
 fn pbus_sequences_match_both_recovered_helpers() {
     let enter = [
-        (0, 1, 0x080),
-        (0, 2, 0),
-        (4, 2, 0),
-        (1, 1, 0x07c),
-        (2, 1, 0x100),
-        (3, 1, 0x100),
-        (2, 2, 0x100),
-        (3, 2, 0x100),
-        (1, 2, 0),
-        (4, 1, 0x00b),
-        (5, 1, 0x1df),
-        (2, 1, 0x101),
-        (3, 1, 0x102),
-        (2, 2, 0x103),
-        (3, 2, 0x104),
+        (Selector::Rfrx, PbusPath::First, 0x080),
+        (Selector::Rfrx, PbusPath::Second, 0),
+        (Selector::RftxA, PbusPath::Second, 0),
+        (Selector::Bb, PbusPath::First, 0x07c),
+        (Selector::DcoA, PbusPath::First, 0x100),
+        (Selector::DcoB, PbusPath::First, 0x100),
+        (Selector::DcoA, PbusPath::Second, 0x100),
+        (Selector::DcoB, PbusPath::Second, 0x100),
+        (Selector::Bb, PbusPath::Second, 0),
+        (Selector::RftxA, PbusPath::First, 0x00b),
+        (Selector::RftxB, PbusPath::First, 0x1df),
+        (Selector::DcoA, PbusPath::First, 0x101),
+        (Selector::DcoB, PbusPath::First, 0x102),
+        (Selector::DcoA, PbusPath::Second, 0x103),
+        (Selector::DcoB, PbusPath::Second, 0x104),
     ];
     for (index, (selector, path, value)) in enter.into_iter().enumerate() {
         assert_eq!(
             enter_pbus_transaction(index as u8, PARAMETERS),
-            PhyPbusForceTest::new(selector, path, value)
+            ForceTest::new(PbusPoint::new(selector, path), value)
         );
     }
     let exit = [
-        (4, 1, 0),
-        (4, 2, 1),
-        (5, 1, 0),
-        (0, 1, 0x40),
-        (0, 2, 0xbf),
-        (1, 1, 0x189),
-        (1, 2, 0),
+        (Selector::RftxA, PbusPath::First, 0),
+        (Selector::RftxA, PbusPath::Second, 1),
+        (Selector::RftxB, PbusPath::First, 0),
+        (Selector::Rfrx, PbusPath::First, 0x40),
+        (Selector::Rfrx, PbusPath::Second, 0xbf),
+        (Selector::Bb, PbusPath::First, 0x189),
+        (Selector::Bb, PbusPath::Second, 0),
     ];
     for (index, (selector, path, value)) in exit.into_iter().enumerate() {
         assert_eq!(
             exit_pbus_transaction(index as u8, PARAMETERS),
-            PhyPbusForceTest::new(selector, path, value)
+            ForceTest::new(PbusPoint::new(selector, path), value)
         );
     }
 }
@@ -294,26 +295,19 @@ fn terminal_and_non_poll_actions_cannot_be_lowered_as_ready_samples() {
 }
 
 #[test]
-fn pbus_and_timer_bindings_preserve_identity_without_internal_retry() {
-    let transaction = PhyPbusForceTest::new(5, 1, 0x1df);
-    let mut pbus = PhyPwdetPbusBinding::new(PhyPwdetAction::ForcePbus(transaction)).unwrap();
-    assert_eq!(pbus.action(), PhyPwdetPbusBindingAction::Start(transaction));
-    pbus.started().unwrap();
+fn pbus_and_timer_bindings_keep_the_command_and_its_two_inputs() {
+    let transaction = ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1df);
+    use crate::analog::pbus::ParentForceTest;
+    let pbus = PhyPwdetPbusBinding::new(PhyPwdetAction::ForcePbus(transaction)).unwrap();
+    assert_eq!(pbus.command(), transaction);
     assert_eq!(
-        pbus.observe_completed(false),
-        Ok(PhyPwdetPbusObservation::StillPending)
+        pbus.completed(),
+        PhyPwdetCompletion::PbusCompleted(transaction)
     );
+    let pbus = PhyPwdetPbusBinding::new(PhyPwdetAction::ForcePbus(transaction)).unwrap();
     assert_eq!(
-        pbus.action(),
-        PhyPwdetPbusBindingAction::SampleCompletion(transaction)
-    );
-    assert_eq!(
-        pbus.observe_completed(true),
-        Ok(PhyPwdetPbusObservation::Completed)
-    );
-    assert_eq!(
-        pbus.into_completion(),
-        Ok(PhyPwdetCompletion::PbusCompleted(transaction))
+        pbus.timed_out(),
+        PhyPwdetCompletion::PbusTimedOut(transaction)
     );
 
     let phase = PhyPwdetDelayPhase::ToneArmed {
@@ -336,7 +330,10 @@ fn external_lowering_covers_each_pwdet_operation_class_and_rejects_terminals() {
         Ok(PhyPwdetExternalBinding::Mmio(_))
     ));
     assert!(matches!(
-        PhyPwdetExternalBinding::lower(PhyPwdetAction::ForcePbus(PhyPbusForceTest::new(4, 1, 0))),
+        PhyPwdetExternalBinding::lower(PhyPwdetAction::ForcePbus(ForceTest::new(
+            PbusPoint::new(Selector::RftxA, PbusPath::First),
+            0
+        ))),
         Ok(PhyPwdetExternalBinding::Pbus(_))
     ));
     assert!(matches!(

@@ -102,7 +102,7 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A>) -> Outcomes {
         })
         .map(|()| oer_chips_esp32s31_hal::radio::phy::temperature::release(hardware));
         let woken = run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
-            &timer, hardware, &state,
+            &timer, hardware, &mut state,
         ));
         Outcomes { closed, woken }
     })
@@ -113,10 +113,10 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A>) -> Outcomes {
 fn wake<A: Answers>(log: &mut JournalLog<A>) {
     let memories = RadioMemories::new(log, 0);
     let timer = Stepping::default();
-    let state = PhyState::new(PhyConfig::esp32s31_default());
+    let mut state = PhyState::new(PhyConfig::esp32s31_default());
     let woken = with_hardware(log, memories, |hardware| {
         run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
-            &timer, hardware, &state,
+            &timer, hardware, &mut state,
         ))
     })
     .expect("each memory holds its block's window");

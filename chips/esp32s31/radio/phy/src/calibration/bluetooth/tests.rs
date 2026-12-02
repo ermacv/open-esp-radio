@@ -1,5 +1,6 @@
 use super::*;
-use oer_chips_esp32s31_hal::types::PhyForceTxRxPhase;
+use crate::analog::pbus::ForceTxRx;
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 
 #[test]
 fn gain_index_conversion_preserves_only_the_two_rom_encodings() {
@@ -129,8 +130,8 @@ fn bluetooth_power_root_preserves_vendor_prefix_and_bt_child_mode() {
     }
 
     for expected in [
-        crate::analog::pbus::PhyPbusForceTest::new(5, 1, 0x1c7),
-        crate::analog::pbus::PhyPbusForceTest::new(1, 2, 0),
+        ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1c7),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
     ] {
         assert_eq!(
             transition.action(),
@@ -142,25 +143,21 @@ fn bluetooth_power_root_preserves_vendor_prefix_and_bt_child_mode() {
     }
     assert_eq!(
         transition.action(),
-        PhyBluetoothTxPowerAction::ReadPbus {
-            selector: 1,
-            path: 1
-        }
+        PhyBluetoothTxPowerAction::ReadPbus(PbusPoint::new(Selector::Bb, PbusPath::First))
     );
     transition
         .advance(PhyBluetoothTxPowerCompletion::PbusRead {
-            selector: 1,
-            path: 1,
+            point: PbusPoint::new(Selector::Bb, PbusPath::First),
             value: 0x41,
         })
         .unwrap();
     for expected in [
-        crate::analog::pbus::PhyPbusForceTest::new(1, 1, 0x43),
-        crate::analog::pbus::PhyPbusForceTest::new(4, 2, 0x48),
-        crate::analog::pbus::PhyPbusForceTest::new(2, 1, 0x101),
-        crate::analog::pbus::PhyPbusForceTest::new(3, 1, 0x102),
-        crate::analog::pbus::PhyPbusForceTest::new(2, 2, 0x103),
-        crate::analog::pbus::PhyPbusForceTest::new(3, 2, 0x104),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x43),
+        ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 0x48),
+        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x101),
+        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x102),
+        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x103),
+        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x104),
     ] {
         assert_eq!(
             transition.action(),
@@ -298,11 +295,10 @@ fn retained_bluetooth_calibration_skips_only_expensive_children() {
 }
 
 /// Drive a transition parked before publication to completion; returns the
-/// force-TX/RX writes before and after the gain-memory publication.
+/// forces of TX/RX before and after the gain-memory publication.
 fn force_writes_around_publication(
     depth: crate::analog::pbus::PhyForceTxRxDepth,
-) -> [std::vec::Vec<PhyForceTxRxPhase>; 2] {
-    use crate::analog::pbus::{PhyForceTxRxAction, PhyForceTxRxCompletion};
+) -> [std::vec::Vec<ForceTxRx>; 2] {
     let state = crate::state::PhyState::default();
     let mut transition = state.bluetooth_tx_gain_init_transition(depth);
     let publication = PhyBluetoothTxGainPublication::new(state.bluetooth_tx_gain_image());
@@ -331,25 +327,10 @@ fn force_writes_around_publication(
                     published = true;
                     PhyBluetoothTxGainInitCompletion::Published(publication)
                 }
-                PhyBluetoothTxGainInitAction::ForceTxRx(PhyForceTxRxAction::Configure {
-                    phase,
-                }) => {
-                    writes[usize::from(published)].push(phase);
-                    PhyBluetoothTxGainInitCompletion::ForceTxRx(
-                        PhyForceTxRxCompletion::Configured { phase },
-                    )
+                PhyBluetoothTxGainInitAction::ForceTxRx(force) => {
+                    writes[usize::from(published)].push(force);
+                    PhyBluetoothTxGainInitCompletion::TxRxForced(force)
                 }
-                PhyBluetoothTxGainInitAction::ForceTxRx(PhyForceTxRxAction::DelayMicros {
-                    enabled,
-                    completed_phase,
-                    micros,
-                }) => PhyBluetoothTxGainInitCompletion::ForceTxRx(
-                    PhyForceTxRxCompletion::DelayElapsed {
-                        enabled,
-                        completed_phase,
-                        micros,
-                    },
-                ),
                 action => panic!("unexpected action {action:?}"),
             },
         };
@@ -362,33 +343,15 @@ fn gain_child_force_pair_follows_the_vendor_nesting_count() {
     let outermost = crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST;
     assert_eq!(
         force_writes_around_publication(outermost),
-        [
-            std::vec![phase_image(true, 0), phase_image(true, 1)],
-            std::vec![phase_image(false, 0), phase_image(false, 1)]
-        ]
+        [std::vec![ForceTxRx::Hold], std::vec![ForceTxRx::Release]]
     );
     // Inside the registration pair the child's release forces again.
     assert_eq!(
         force_writes_around_publication(outermost.nested()),
-        [
-            std::vec![],
-            std::vec![phase_image(true, 0), phase_image(true, 1)]
-        ]
+        [std::vec![], std::vec![ForceTxRx::Hold]]
     );
     assert_eq!(
         force_writes_around_publication(outermost.nested().nested()),
         [std::vec![], std::vec![]]
     );
-}
-
-/// The force-mode image the vendor writes for a sequence of `enabled`
-/// at its `phase` (0 the initial write, 1 the final), written apart from
-/// the code under test.
-fn phase_image(enabled: bool, phase: u8) -> PhyForceTxRxPhase {
-    match (enabled, phase) {
-        (true, 0) => PhyForceTxRxPhase::EnableInitialPhase,
-        (true, _) => PhyForceTxRxPhase::EnableFinalPhase,
-        (false, 0) => PhyForceTxRxPhase::DisableInitialPhase,
-        (false, _) => PhyForceTxRxPhase::DisableFinalPhase,
-    }
 }

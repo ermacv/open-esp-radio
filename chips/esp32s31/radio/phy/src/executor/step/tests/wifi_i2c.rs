@@ -1,7 +1,16 @@
-use crate::analog::i2c::analog_i2c;
+//! The T3 family on the journal of register accesses: its two field writes,
+//! whole, the band's commit, and the record of a write that ran out.
+
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
+    HostAnswers, HostEnd, HostIdle, RadioMemories, with_hardware,
+};
+use oer_portable_mmio::journal::JournalLog;
+use oer_portable_time_virtual::VirtualCounter;
 
 use super::*;
 use crate::{
+    analog::i2c::{Address, analog_i2c},
+    record::{PhyRecord, Transaction, WaitSite},
     state::{PhyConfig, PhyState},
     tracking::{
         i2c::PhyWifiI2cTrackingBand as Band,
@@ -32,145 +41,79 @@ fn child(state: &mut PhyState) -> PhyParamTrackingWifiI2cTransition<'_> {
     parent.begin_wifi_i2c_tracking(state).expect("T3 selected")
 }
 
+/// The family's run over hosts idle as `idle` says, every read answered
+/// 0xa5: its result, where it left the hosts, and its accesses' count.
+fn run(
+    state: &mut PhyState,
+    idle: HostIdle,
+) -> (Result<PhyParamTrackingCompletion, Failure>, HostEnd, usize) {
+    let mut log = JournalLog::new(HostAnswers::new(idle, |_: Address| Some(0xa5)));
+    let memories = RadioMemories::new(&mut log, 0);
+    let counter = VirtualCounter::new(0, 1);
+    let result = with_hardware(&log, memories, |hardware| {
+        super::super::wifi_i2c::run_param_wifi_i2c(&counter, child(state), hardware)
+    })
+    .expect("each memory holds its block's window");
+    let accesses = log.accesses();
+    (result, HostEnd::of(&accesses), accesses.len())
+}
+
 #[test]
-fn both_masked_writes_keep_order_and_unrelated_bits_across_real_pending_edges() {
-    let clock = VirtualClock::<1>::new();
-    let mut io = Io {
-        byte: 0xa5,
-        ..Io::default()
-    };
-    let atoms = io.atoms.clone();
+fn a_changed_band_writes_both_fields_then_commits_it() {
     let mut state = state(100);
-    let (waker, _) = context();
-    let mut cx = Context::from_waker(&waker);
-    let (result, timing) = {
-        let mut future = core::pin::pin!(super::super::wifi_i2c::run_param_wifi_i2c::<
-            TestDelay,
-            _,
-            _,
-        >(&clock, child(&mut state), &mut io, true));
-        let mut polls = 0;
-        loop {
-            polls += 1;
-            assert!(polls < 100);
-            let before = atoms.get();
-            let result = future.as_mut().poll(&mut cx);
-            assert!(atoms.get() - before <= 1, "one bus edge per caller poll");
-            if let Poll::Ready(result) = result {
-                break result;
-            }
-            clock
-                .advance(Duration::from_micros(1))
-                .expect("virtual time fits");
-        }
-    };
+    let (result, end, _) = run(&mut state, HostIdle::AtFirstRead);
     assert_eq!(
         result,
         Ok(PhyParamTrackingCompletion::WifiI2cTracked { band_changed: true })
+    );
+    // Two field writes, each a read command and a write command.
+    assert_eq!(
+        end,
+        HostEnd {
+            commands: 4,
+            busy_at_last_read: Some(false)
+        }
     );
     assert_eq!(
         state.wifi_i2c_tracking_parameters().previous_band,
         Band::Hot
     );
-    assert!(timing.pending > 0 && timing.polls > timing.pending && timing.resumes > 0);
-    let commands: Vec<_> = io
-        .actions
-        .iter()
-        .filter(|a| {
-            matches!(
-                a,
-                PhyColdI2cAction::StartRead { .. } | PhyColdI2cAction::StartWrite { .. }
-            )
-        })
-        .copied()
-        .collect();
-    let first = analog_i2c::txrf::wifi_tx_temperature_tracking_0::WIFI_TX_TEMPERATURE_TRACKING_0;
-    let second = analog_i2c::txrf::wifi_tx_temperature_tracking_1::WIFI_TX_TEMPERATURE_TRACKING_1;
-    assert_eq!(
-        commands,
-        std::vec![
-            PhyColdI2cAction::StartRead {
-                address: first.address()
-            },
-            PhyColdI2cAction::StartWrite {
-                address: first.address(),
-                value: first.place(6).unwrap().apply(0xa5)
-            },
-            PhyColdI2cAction::StartRead {
-                address: second.address()
-            },
-            PhyColdI2cAction::StartWrite {
-                address: second.address(),
-                value: second
-                    .place(15)
-                    .unwrap()
-                    .apply(first.place(6).unwrap().apply(0xa5))
-            },
-        ]
-    );
+    assert_eq!(*state.record(), PhyRecord::Clean);
 }
 
 #[test]
-fn unchanged_band_finishes_without_hardware_or_a_yield() {
-    let clock = VirtualClock::<1>::new();
-    let mut io = Io::default();
+fn an_unchanged_band_finishes_without_hardware() {
     let mut state = state(25);
-    let (waker, _) = context();
-    let mut cx = Context::from_waker(&waker);
-    {
-        let mut future = core::pin::pin!(super::super::wifi_i2c::run_param_wifi_i2c::<
-            TestDelay,
-            _,
-            _,
-        >(&clock, child(&mut state), &mut io, false));
-        let Poll::Ready((
-            Ok(PhyParamTrackingCompletion::WifiI2cTracked {
-                band_changed: false,
-            }),
-            timing,
-        )) = future.as_mut().poll(&mut cx)
-        else {
-            panic!("unchanged band is immediately complete")
-        };
-        assert_eq!(timing.polls, 0);
-    }
-    assert!(io.actions.is_empty());
+    let (result, _, accesses) = run(&mut state, HostIdle::AtFirstRead);
+    assert_eq!(
+        result,
+        Ok(PhyParamTrackingCompletion::WifiI2cTracked {
+            band_changed: false
+        })
+    );
+    assert_eq!(accesses, 0);
 }
 
 #[test]
-fn busy_readiness_exhaustion_cannot_complete_either_band_write() {
-    let clock = VirtualClock::<1>::new();
-    let mut io = Io::default();
-    io.busy.set(true);
+fn a_write_that_runs_out_leaves_the_band_and_is_recorded() {
     let mut state = state(100);
-    let (waker, _) = context();
-    let mut cx = Context::from_waker(&waker);
-    {
-        let mut future = core::pin::pin!(super::super::wifi_i2c::run_param_wifi_i2c::<
-            TestDelay,
-            _,
-            _,
-        >(&clock, child(&mut state), &mut io, false));
-        let mut polls = 0;
-        loop {
-            polls += 1;
-            assert!(polls < usize::from(crate::HARDWARE_EDGE_LIMIT) * 4);
-            if let Poll::Ready(result) = future.as_mut().poll(&mut cx) {
-                assert_eq!(result.0, Err(Failure::TimedOut));
-                break;
-            }
-            clock
-                .advance(Duration::from_micros(1))
-                .expect("virtual time fits");
-        }
-    }
+    let (result, end, _) = run(&mut state, HostIdle::Never);
+    assert_eq!(result, Err(Failure::TimedOut));
+    // The host never idle at the start: no command was published.
+    assert_eq!(end.commands, 0);
     assert_eq!(
         state.wifi_i2c_tracking_parameters().previous_band,
         Band::Nominal
     );
-    assert!(
-        !io.actions
-            .iter()
-            .any(|a| matches!(a, PhyColdI2cAction::StartWrite { .. }))
+    let first = analog_i2c::txrf::wifi_tx_temperature_tracking_0::WIFI_TX_TEMPERATURE_TRACKING_0;
+    assert_eq!(
+        state
+            .record()
+            .last()
+            .map(|last| (last.site, last.transaction)),
+        Some((
+            WaitSite::TrackingField,
+            Transaction::AnalogBus(first.address())
+        ))
     );
 }

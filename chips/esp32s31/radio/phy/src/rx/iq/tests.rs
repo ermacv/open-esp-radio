@@ -1,4 +1,5 @@
 use crate::analog::i2c::analog_i2c;
+use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 
 use super::*;
 
@@ -138,27 +139,16 @@ fn rfpll_completion(
 
 fn loopback_completion(action: PhyTxIqLoopbackAction) -> PhyTxIqLoopbackCompletion {
     match action {
-        PhyTxIqLoopbackAction::I2c(oer_chips_family_drivers_regi2c::Action::Read { address }) => {
-            PhyTxIqLoopbackCompletion::I2c(oer_chips_family_drivers_regi2c::Completion::Read {
-                address,
-                value: 0,
-            })
-        }
-        PhyTxIqLoopbackAction::I2c(oer_chips_family_drivers_regi2c::Action::Write {
-            address,
-            ..
-        }) => {
-            PhyTxIqLoopbackCompletion::I2c(oer_chips_family_drivers_regi2c::Completion::Written {
-                address,
-            })
-        }
+        PhyTxIqLoopbackAction::WriteField(_) => PhyTxIqLoopbackCompletion::FieldWritten,
         PhyTxIqLoopbackAction::ConfigureTxClock { state } => {
             PhyTxIqLoopbackCompletion::TxClockConfigured { state }
         }
         PhyTxIqLoopbackAction::ConfigureRxClock { state } => {
             PhyTxIqLoopbackCompletion::RxClockConfigured { state }
         }
-        action => panic!("unexpected loopback terminal: {action:?}"),
+        action @ PhyTxIqLoopbackAction::Complete { .. } => {
+            panic!("unexpected loopback terminal: {action:?}")
+        }
     }
 }
 
@@ -207,11 +197,7 @@ fn dco_completion(action: PhyRxDcoAction) -> PhyRxDcoCompletion {
         PhyRxDcoAction::PrepareRxDcoControlRestore => {
             PhyRxDcoCompletion::RxDcoControlRestorePrepared
         }
-        PhyRxDcoAction::ReadPbus { selector, path } => PhyRxDcoCompletion::PbusRead {
-            selector,
-            path,
-            value: 0,
-        },
+        PhyRxDcoAction::ReadPbus(point) => PhyRxDcoCompletion::PbusRead { point, value: 0 },
         PhyRxDcoAction::ForcePbus(transaction) => {
             PhyRxDcoCompletion::PbusForceCompleted(transaction)
         }
@@ -535,7 +521,7 @@ fn root_success_traverses_every_child_and_commits_channel_six() {
 
 #[test]
 fn external_lowering_covers_every_rxiq_operation_layer() {
-    let transaction = PhyPbusForceTest::new(1, 2, 0);
+    let transaction = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0);
     assert!(matches!(
         PhyRxIqEstimatorExternalBinding::lower(PhyRxIqEstimatorAction::Configure(POWER_REQUEST)),
         Ok(PhyRxIqEstimatorExternalBinding::Mmio(_))

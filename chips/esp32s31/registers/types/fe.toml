@@ -2435,6 +2435,7 @@ name = "SELECTOR"
 bits = "5:2"
 class = "plain"
 description = "Debug group selector: 0 RFRX, 1 BB, 2/3 DCO, 4/5 RFTX for the evidenced paths. Treat other selector/path combinations as undocumented."
+values = [{ name = "RFRX", value = 0, description = "The RFRX group.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "BB", value = 1, description = "The BB group.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "DCO_A", value = 2, description = "The DCO group's first selector.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "DCO_B", value = 3, description = "The DCO group's second selector.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "RFTX_A", value = 4, description = "The RFTX group's first selector.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }, { name = "RFTX_B", value = 5, description = "The RFTX group's second selector.", sources = ["BLOB_LIBPHY_PHY_DEBUG_PBUS", "VENDOR_PHY_PBUS_GROUPS"] }]
 
 [[registers.fields]]
 name = "TEST_VALUE"
@@ -2447,6 +2448,7 @@ name = "PATH"
 bits = "16:15"
 class = "plain"
 description = "Physical two-bit path field. High retained bits of a wide\n                test-value argument are ORed into this field by the complete\n                ROM command encoder. The debug printer exercises paths 1 and\n                2 for RFRX, BB, DCO and selector-4 RFTX, and path 1 for\n                selector-5 RFTX."
+values = [{ name = "FIRST", value = 1, description = "Path 1: the debug printer's first path of a group.", sources = ["VENDOR_PHY_PBUS_GROUPS", "ROM_REV0_PHY_PBUS"] }, { name = "SECOND", value = 2, description = "Path 2: the debug printer's second path of a group.", sources = ["VENDOR_PHY_PBUS_GROUPS", "ROM_REV0_PHY_PBUS"] }]
 
 [[registers]]
 name = "MODE"

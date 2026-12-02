@@ -29,15 +29,21 @@ const PARAM_TRACKING_PARENT_EDGE_LIMIT: u8 = 16;
 pub trait PhyRegisterPort {
     type Error;
 
+    /// The RX gain's program, whole; a wait of its hardware that runs out
+    /// is written to `record`.
     fn rx_gain<'a>(
         &'a mut self,
         program: &'a mut crate::rx::gain::RxProgram,
+        record: &'a mut crate::record::PhyRecord,
     ) -> impl Future<Output = Result<(), Self::Error>> + 'a;
 
-    fn complete(
-        &mut self,
+    /// One external edge; a wait of its hardware that runs out is written
+    /// to `record`.
+    fn complete<'a>(
+        &'a mut self,
         binding: PhyRegisterExternalBinding,
-    ) -> impl Future<Output = Result<PhyRegisterCompletion, Self::Error>> + '_;
+        record: &'a mut crate::record::PhyRecord,
+    ) -> impl Future<Output = Result<PhyRegisterCompletion, Self::Error>> + 'a;
 }
 
 /// Async completion boundary for one complete periodic-calibration child.
@@ -147,7 +153,7 @@ pub async fn run_phy_register<P: PhyRegisterPort>(
                         .ok_or(PhyRegisterRunError::Transition(
                             PhyRegisterTransitionError::WrongCompletion,
                         ))?;
-                port.rx_gain(program)
+                port.rx_gain(program, state.record_mut())
                     .await
                     .map_err(PhyRegisterRunError::Port)?;
             }
@@ -159,7 +165,7 @@ pub async fn run_phy_register<P: PhyRegisterPort>(
                     }
                 })?;
                 let completion = port
-                    .complete(binding)
+                    .complete(binding, state.record_mut())
                     .await
                     .map_err(PhyRegisterRunError::Port)?;
                 transition

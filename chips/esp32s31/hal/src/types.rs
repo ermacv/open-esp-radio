@@ -87,6 +87,6 @@ pub use crate::radio::phy::{
     baseband::ops::TxIqMismatchPolarity,
     frequency::ops::FrequencyRegisterMode,
     i2c::PhyAdcRate,
-    memory::{PbusMemoryGroupBoundary, PhyGainMemoryEntry, PhyMemoryError},
+    memory::{PbusMemoryGroupBoundary, PhyGainMemoryEntry},
     pbus::PhyClockPair,
 };

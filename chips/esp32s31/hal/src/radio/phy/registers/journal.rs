@@ -268,6 +268,121 @@ impl HostIdle {
     }
 }
 
+impl HostIdle {
+    /// Whether a read finds the device idle: the `earlier` reads of its
+    /// status word, and the reads of it `since` the last command.
+    fn idle(self, earlier: u32, since: Option<u32>) -> bool {
+        match self {
+            Self::AtFirstRead => true,
+            Self::After(reads) => earlier >= reads,
+            Self::AfterEachCommand(reads) => since.is_none_or(|since| since >= reads),
+            Self::NeverAfterCommand => since.is_none(),
+            Self::Never => false,
+        }
+    }
+}
+
+/// The answers of PBUS alone: its status reads busy as the answers say, a
+/// command being a write of the command word that sets its transaction bit
+/// and a read one of the status word; every other word reads as written.
+#[derive(Clone, Copy, Debug)]
+pub enum PbusAnswers {
+    /// Idle as `HostIdle` says, a command being a write of the command word.
+    Idle(HostIdle),
+    /// Idle for the commands before this one, counted from 0, and busy from
+    /// it on.
+    StuckFrom(usize),
+}
+
+impl Answers for PbusAnswers {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::{pbus_command, status_clock_force};
+        if read.block != "fe" || read.offset != status_clock_force::OFFSET {
+            return read.written();
+        }
+        let idle = match *self {
+            Self::Idle(idle) => idle.idle(read.earlier, read.since_write_of(pbus_command::OFFSET)),
+            Self::StuckFrom(command) => {
+                read.history()
+                    .iter()
+                    .filter(|access| {
+                        access.block == "fe"
+                            && access.offset == pbus_command::OFFSET
+                            && access.direction == Direction::Write
+                            && access.value & pbus_command::TRANSACTION_START_MASK != 0
+                    })
+                    .count()
+                    <= command
+            }
+        };
+        if idle {
+            read.written() & !status_clock_force::BUSY_MASK
+        } else {
+            read.written() | status_clock_force::BUSY_MASK
+        }
+    }
+}
+
+/// Answers `A`, with the Wi-Fi baseband's enable read set: the PBUS work
+/// mode's pulse runs.
+#[derive(Clone, Copy, Debug)]
+pub struct WifiBasebandEnabled<A>(pub A);
+
+impl<A: Answers> Answers for WifiBasebandEnabled<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::modem_syscon::wifi_bb_cfg;
+        match read.block {
+            "modem_syscon" if read.offset == wifi_bb_cfg::OFFSET => {
+                self.0.answer(read) | wifi_bb_cfg::WIFI_ENABLE_MASK
+            }
+            _ => self.0.answer(read),
+        }
+    }
+}
+
+/// Where a run left PBUS, read from its journal: the commands it published,
+/// whether the last write of the command word left a transaction open, and
+/// whether the last read of the status found it busy (none without such a
+/// read).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
+pub struct PbusEnd {
+    /// The writes of the command word that set its transaction bit.
+    pub commands: usize,
+    /// Whether the last write of the command word set its transaction bit.
+    pub open: bool,
+    /// Whether the last read of the status found it busy.
+    pub busy_at_last_read: Option<bool>,
+}
+
+impl PbusEnd {
+    /// Where the run of `accesses` left PBUS.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::{pbus_command, status_clock_force};
+        let mut end = Self {
+            commands: 0,
+            open: false,
+            busy_at_last_read: None,
+        };
+        for access in accesses.iter().filter(|access| access.block == "fe") {
+            match (access.offset, access.direction) {
+                (pbus_command::OFFSET, Direction::Write) => {
+                    end.open = access.value & pbus_command::TRANSACTION_START_MASK != 0;
+                    if end.open {
+                        end.commands = end.commands.saturating_add(1);
+                    }
+                }
+                (status_clock_force::OFFSET, Direction::Read) => {
+                    end.busy_at_last_read = Some(access.value & status_clock_force::BUSY_MASK != 0);
+                }
+                _ => {}
+            }
+        }
+        end
+    }
+}
+
 /// Where a run left the analog master's hosts, read from its journal: how
 /// many commands it published, and whether the last read of a host's
 /// control word found the host busy (none without such a read).
@@ -328,15 +443,7 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> HostAnswers<F> {
 impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> Answers for HostAnswers<F> {
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::i2c_ana_mst::{i2c0_ctrl, i2c1_ctrl};
-        let idle = match self.idle {
-            HostIdle::AtFirstRead => true,
-            HostIdle::After(reads) => read.earlier >= reads,
-            HostIdle::AfterEachCommand(reads) => {
-                read.since_write.is_none_or(|since| since >= reads)
-            }
-            HostIdle::NeverAfterCommand => read.since_write.is_none(),
-            HostIdle::Never => false,
-        };
+        let idle = self.idle.idle(read.earlier, read.since_write);
         match read.block {
             "i2c_ana_mst" if read.offset == i2c0_ctrl::OFFSET => host_word(
                 &self.analog,

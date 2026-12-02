@@ -4996,7 +4996,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ),
     ("OwnedTransmit::notice_waiting", PHASE_C),
     ("ParallelAnalogBus::is_busy", SAMPLED_BIT),
-    ("PbusAccess::is_busy", SAMPLED_BIT),
     ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
     ("PhyI2cParallelAccess::is_busy", SAMPLED_BIT),
     ("PllRegisters::calibration_done", SAMPLED_BIT),
@@ -6056,16 +6055,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/phy/src/analog/pbus.rs",
-        3,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/analog/pbus/memory.rs",
-        2,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/analog/rfpll.rs",
         1,
         BY_PHY_PROGRAMS,
@@ -6087,7 +6076,7 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/calibration/cold.rs",
-        3,
+        2,
         BY_PHY_PROGRAMS,
     ),
     (
@@ -6179,7 +6168,7 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/tx/power_detector.rs",
-        2,
+        1,
         BY_PHY_PROGRAMS,
     ),
     ("chips/family/drivers/regi2c/src/lib.rs", 1, BY_PHY_PROGRAMS),

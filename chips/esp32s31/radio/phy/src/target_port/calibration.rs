@@ -9,75 +9,9 @@ use super::{
 };
 use crate::{
     executor::wait::PhyShortDelay,
-    tracking::calibration::{
-        PhyCalibrationChannelTransition, PhyCalibrationDcodeTransition,
-        PhyCalibrationPbusClearTransition, PhyCalibrationTrackingCompletion,
-    },
+    tracking::calibration::{PhyCalibrationChannelTransition, PhyCalibrationDcodeTransition},
 };
 use oer_chips_esp32s31_hal::system::owner::{SharedPhyAccess, SharedPhyContext};
-
-/// Run the bounded PBus-clear child, including readiness and work-mode settling.
-/// Once polled, keep the physical maintenance borrow until terminal completion;
-/// an error does not establish a safe state for resuming radio traffic.
-pub fn clear_pbus<
-    D: PhyShortDelay,
-    O: PhyTargetObserver,
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
->(
-    clock: &C,
-    mut child: PhyCalibrationPbusClearTransition,
-    registers: &mut impl SharedPhyContext,
-    _observer: &mut O,
-) -> Result<PhyCalibrationTrackingCompletion, PhyTargetPortError> {
-    use crate::analog::pbus::{PhyPbusClearAction as Action, PhyPbusClearCompletion as Completion};
-    use oer_chips_esp32s31_hal::radio::phy::agc;
-
-    // Keep the admitted child and its exact command/settle order. This small
-    // runtime child does not need the cold-init action/completion envelopes.
-    for _ in 0..RF_OPERATION_LIMIT {
-        child = match child.commit() {
-            Ok(completion) => return Ok(completion),
-            Err(child) => child,
-        };
-        let completion = match child.action() {
-            Action::ConfigureDebugMode => {
-                oer_chips_family_radio_phy::pbus::configure_debug_mode(
-                    &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-                );
-                Completion::DebugModeConfigured
-            }
-            Action::ForceTest(transaction) => {
-                if crate::target_executor::force_pbus_direct(clock, registers, transaction) {
-                    Completion::ForceTestCompleted(transaction)
-                } else {
-                    Completion::ForceTestTimedOut(transaction)
-                }
-            }
-            Action::ConfigureWorkMode => Completion::WorkModeConfigured {
-                settle_required: oer_chips_family_radio_phy::pbus::configure_work_mode(
-                    &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-                ),
-            },
-            Action::DelayMicros(micros) => {
-                short_settle::<D, _>(clock, micros)?;
-                Completion::DelayElapsed
-            }
-            Action::ConfigureWorkModePulse => {
-                agc::configure_pbus_work_mode_pulse(registers);
-                Completion::WorkModePulseConfigured
-            }
-            Action::ClearWorkModePulse => {
-                agc::clear_pbus_work_mode_pulse(registers);
-                Completion::WorkModePulseCleared
-            }
-            Action::Complete(_) => return Err(PhyTargetPortError::UnexpectedBinding),
-        };
-        child
-            .advance(completion)
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-    }
-    Err(PhyTargetPortError::RfOperationLimit)
-}
 
 pin_project_lite::pin_project! {
     struct Dcode<F> { #[pin] inner: F }
@@ -174,6 +108,7 @@ pub async fn rx_gain_init<
     observe: impl FnMut(crate::tracking::observation::Operation, crate::tracking::observation::Event),
     mut summarize: impl FnMut(crate::tracking::observation::RxGainExecution),
     timing: Option<&mut crate::tracking::observation::EngineTiming>,
+    record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyTargetPortError> {
     let mut execution = crate::tracking::observation::RxGainExecution::default();
     let result = crate::executor::rx::drive::<D, _, _, _>(
@@ -182,6 +117,7 @@ pub async fn rx_gain_init<
         clock,
         &mut execution,
         timing,
+        record,
         observe,
     )
     .await
@@ -215,6 +151,7 @@ pub async fn tx_dc_pwdet_init<D: PhyShortDelay, O: PhyTargetObserver>(
          + oer_portable_settle::SettleCounter
          + crate::executor::wait::WaitTally
      ),
+    record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyTargetPortError> {
     child
         .execute_target_direct::<D>(
@@ -224,6 +161,7 @@ pub async fn tx_dc_pwdet_init<D: PhyShortDelay, O: PhyTargetObserver>(
             |elapsed, observations, ready| {
                 observer.with(|observer| observer.tx_sar_wait(elapsed, observations, ready))
             },
+            record,
         )
         .await
 }
@@ -408,6 +346,10 @@ pub(crate) fn complete_channel_direct<
         }
         PhyChipChannelExternalBinding::I2c(binding) => {
             complete_channel_i2c_direct(clock, binding, registers)
+        }
+        PhyChipChannelExternalBinding::ForceTxRx(force) => {
+            crate::analog::pbus::force_txrx::<D, _>(clock, registers, force);
+            Ok(PhyChipChannelCompletion::TxRxForced(force))
         }
         PhyChipChannelExternalBinding::TxGain(binding) => {
             let request = binding.request();
