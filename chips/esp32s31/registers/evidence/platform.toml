@@ -122,6 +122,10 @@ id = "IEEE80211_HT_SIG"
 description = "IEEE Std 802.11 HT-SIG field layout: HT-SIG1 bit 7 is CBW, with zero selecting 20 MHz and one selecting 40 MHz. This standard semantic is joined only to the instruction-exact descriptor-word1-bit-15 mapping proved by BLOB_LIBPP_HAL_MAC_TX."
 
 [[sources]]
+id = "IEEE80211_L_SIG_RATE"
+description = "IEEE Std 802.11-2020, 17.3.4.2 and Table 17-6: the L-SIG RATE field's four bits R1 to R4 for the OFDM rates, 6 Mb/s 1101, 9 Mb/s 1111, 12 Mb/s 0101, 18 Mb/s 0111, 24 Mb/s 1001, 36 Mb/s 1011, 48 Mb/s 0001 and 54 Mb/s 0011; with R1 as bit 0 they are 0x0b, 0x0f, 0x0a, 0x0e, 0x09, 0x0d, 0x08 and 0x0c, the values ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_wifi/include/esp_wifi_types_generic.h:1228-1235 gives wifi_phy_rate_t's OFDM rates."
+
+[[sources]]
 id = "IEEE80211_HE_PHY_CAP_DCM"
 description = "IEEE 802.11 HE PHY Capabilities byte three field semantics as exposed by Linux include/linux/ieee80211-he.h: bits 1:0 encode DCM maximum TX constellation and bits 4:3 encode DCM maximum RX constellation, with encodings NotSupported, BPSK, QPSK and 16-QAM."
 

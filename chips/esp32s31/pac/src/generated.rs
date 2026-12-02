@@ -321334,10 +321334,34 @@ pub mod layouts {
         pub const RATE_WIDTH: u32 = 5;
         /// Greatest unsigned image of `RATE`.
         pub const RATE_MAX: u32 = 0x1f;
-        /// Project-assigned name. The PHY rate code; for 802.11b the transmission rate.
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, IEEE80211_L_SIG_RATE.
+        /// Named image of `RATE`.
+        pub const RATE_OFDM_48M: u8 = 8;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, IEEE80211_L_SIG_RATE.
+        /// Named image of `RATE`.
+        pub const RATE_OFDM_24M: u8 = 9;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, IEEE80211_L_SIG_RATE.
+        /// Named image of `RATE`.
+        pub const RATE_OFDM_12M: u8 = 10;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, IEEE80211_L_SIG_RATE.
+        /// Named image of `RATE`.
+        pub const RATE_OFDM_6M: u8 = 11;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, IEEE80211_L_SIG_RATE.
+        /// Named image of `RATE`.
+        pub const RATE_OFDM_54M: u8 = 12;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, IEEE80211_L_SIG_RATE.
+        /// Named image of `RATE`.
+        pub const RATE_OFDM_36M: u8 = 13;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, IEEE80211_L_SIG_RATE.
+        /// Named image of `RATE`.
+        pub const RATE_OFDM_18M: u8 = 14;
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, IEEE80211_L_SIG_RATE.
+        /// Named image of `RATE`.
+        pub const RATE_OFDM_9M: u8 = 15;
+        /// Project-assigned name. The PHY rate code; for 802.11b the transmission rate, otherwise the RATE field of the L-SIG, its bit R1 in bit 0: the values name the OFDM rates of IEEE 802.11-2020 Table 17-6. SOURCE: ESP_WIFI_SYS_S31_RXCTRL (esp_wifi_he_types.h:180), IEEE80211_L_SIG_RATE.
         ///
         /// `RATE`, bits 4:0; written by the hardware.
-        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL.
+        /// SOURCE: ESP_WIFI_SYS_S31_RXCTRL, IEEE80211_L_SIG_RATE.
         pub const fn rate(self) -> u8 {
             self.0 & 0x1f
         }

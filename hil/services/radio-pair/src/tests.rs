@@ -91,11 +91,19 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         mismatched: u32::MAX,
         lengths: u32::MAX,
         foreign: u32::MAX,
+        group: u32::MAX,
         indications: u32::MAX,
         patterns: u32::MAX,
         pattern_written: u32::MAX,
         interrupts: Interrupts {
             entries: u32::MAX,
+            with_receive: u32::MAX,
+            auxiliary_alone: u32::MAX,
+            auxiliary_to_receive: Spans {
+                count: u32::MAX,
+                shortest: Some(u32::MAX),
+                longest: u32::MAX,
+            },
             longest_cycles: u32::MAX,
             tx_complete: u32::MAX,
             tx_queue_collision: u32::MAX,
@@ -107,16 +115,48 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             fatal_word_not_kept: u32::MAX,
             fatal_word: Some(u32::MAX),
         },
+        keeper: KeeperTimes {
+            serving: u32::MAX,
+            units: u32::MAX,
+            serving_cycles: u32::MAX,
+            exchange: Longest {
+                poll: u32::MAX,
+                service: u32::MAX,
+            },
+            join: Longest {
+                poll: u32::MAX,
+                service: u32::MAX,
+            },
+            empty: u32::MAX,
+            empty_cycles: u32::MAX,
+            empty_longest: u32::MAX,
+            wait_longest: u32::MAX,
+            gaps: u32::MAX,
+            gap_shortest: Some(u32::MAX),
+            gap_longest: u32::MAX,
+            least_spares: Some(u32::MAX),
+        },
+        rates: Rates {
+            ofdm_6m: u32::MAX,
+            ofdm_54m: u32::MAX,
+            other: u32::MAX,
+        },
     };
     let chain = ChainCase {
         tag: u32::MAX,
         chains: u32::MAX,
         mismatched: u32::MAX,
     };
+    let foreign = ForeignUnit {
+        transmitter: Some([u8::MAX; 6]),
+        length: u32::MAX,
+        kind: UnitKind::Joined,
+    };
     let windowed = Windowed::Counted {
         counts,
         spares: u8::MAX,
         chains: core::iter::repeat_n(chain, CASES).collect(),
+        foreign: core::iter::repeat_n(foreign, FOREIGN).collect(),
     };
     let keeper = KeeperRecord {
         entries: u32::MAX,
@@ -331,6 +371,7 @@ fn every_request_fits_the_images_payload_bound() {
             to: To::Receiver { length: u16::MAX },
             frames: u16::MAX,
             gap_micros: u32::MAX,
+            rate: Rate::Ofdm6M,
         }),
     ] {
         assert!(length <= usize::from(MAXIMUM_PAYLOAD_BYTES));

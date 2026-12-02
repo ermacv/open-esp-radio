@@ -29,8 +29,9 @@ use serde::{Deserialize, Serialize};
 
 /// The most readings a snapshot page holds.
 pub const PAGE_READINGS: usize = 40;
-/// The most descriptors a ring's state reports: the receiver's 16.
-pub const RING_DESCRIPTORS: usize = 16;
+/// The most descriptors a ring's state reports: the receiver's largest
+/// ring, the decided geometry's 32 (`buffers-1664`).
+pub const RING_DESCRIPTORS: usize = 32;
 /// Case C's cases (`case_c::CASES`).
 pub const CASES: usize = 6;
 /// A case's ends by the frame before it: each case or none.
@@ -709,12 +710,27 @@ pub enum SentOne {
 }
 
 /// Send `frames` frames to `to`, each awaited, `gap_micros` apart (zero:
-/// back to back).
+/// back to back), at `rate`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Burst {
     pub to: To,
     pub frames: u16,
     pub gap_micros: u32,
+    pub rate: Rate,
+}
+
+/// An OFDM rate of IEEE 802.11-2020 Clause 17, the rates the sender sends
+/// a burst at.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Rate {
+    Ofdm6M,
+    Ofdm9M,
+    Ofdm12M,
+    Ofdm18M,
+    Ofdm24M,
+    Ofdm36M,
+    Ofdm48M,
+    Ofdm54M,
 }
 
 /// What a [`Burst`]'s frames are.
@@ -808,14 +824,42 @@ pub enum Record {
 
 /// The answer to [`Window`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a message: the image builds its answer once and publishes it"
+)]
 pub enum Windowed {
     Counted {
         counts: Counts,
         spares: u8,
         chains: heapless::Vec<ChainCase, CASES>,
+        /// The window's first foreign units, named.
+        foreign: heapless::Vec<ForeignUnit, FOREIGN>,
     },
     Failed(Failure),
     Refused(Refusal),
+}
+
+/// The foreign units a window names: its first ones.
+pub const FOREIGN: usize = 4;
+
+/// A unit that is not the sender's to the station: its transmitter's
+/// address (Address 2), when its header holds one, and the bytes the walker
+/// wrote of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ForeignUnit {
+    pub transmitter: Option<[u8; 6]>,
+    pub length: u32,
+    pub kind: UnitKind,
+}
+
+/// What a unit came down as.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum UnitKind {
+    /// A single unit, rebound.
+    Single,
+    /// A chain, joined.
+    Joined,
 }
 
 /// A window's units by kind.
@@ -827,6 +871,8 @@ pub struct Counts {
     pub mismatched: u32,
     pub lengths: u32,
     pub foreign: u32,
+    /// The sender's broadcast Probe Requests ([`To::ProbeRequest`]).
+    pub group: u32,
     /// The rounds that took the keeper's indication: its walk saw what the
     /// hardware must not do. The kind and the word are the keeper's record,
     /// given with the stop's answer.
@@ -839,6 +885,64 @@ pub struct Counts {
     pub pattern_written: u32,
     /// What the MAC handler saw over the window.
     pub interrupts: Interrupts,
+    /// The keeper's run over the window, by the receiver's stamps.
+    pub keeper: KeeperTimes,
+    /// The rates the receive header reported for the sender's single
+    /// units.
+    pub rates: Rates,
+}
+
+/// The keeper's run as the receiver's probe stamps it, in CPU cycles, each
+/// since the last window's end. A poll is one poll of the keeper's future,
+/// from its first statement to its return; a service is one call of its
+/// ring's `serve` inside it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct KeeperTimes {
+    /// The polls that served units.
+    pub serving: u32,
+    /// The units they served, singles rebound and chains joined.
+    pub units: u32,
+    /// Their cycles, summed.
+    pub serving_cycles: u32,
+    /// The longest poll that rebound one unit and joined none.
+    pub exchange: Longest,
+    /// The longest poll that joined a chain.
+    pub join: Longest,
+    /// The polls that served nothing.
+    pub empty: u32,
+    /// Their cycles, summed.
+    pub empty_cycles: u32,
+    /// The longest of them.
+    pub empty_longest: u32,
+    /// The longest wait of a unit: from the first statement of the first
+    /// MAC handler's entry after the last service whose STATUS sample held
+    /// `RxSuccess`, to the start of the service that served it. A unit served
+    /// before such an entry is not timed.
+    pub wait_longest: u32,
+    /// The polls whose first statement followed a MAC handler's last one,
+    /// with the shortest and longest such gap.
+    pub gaps: u32,
+    pub gap_shortest: Option<u32>,
+    pub gap_longest: u32,
+    /// The fewest spares in the keeper's queue at a service's start.
+    pub least_spares: Option<u32>,
+}
+
+/// A longest poll and its service's part.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Longest {
+    pub poll: u32,
+    pub service: u32,
+}
+
+/// The sender's single units by the rate their receive header reported
+/// (the L-SIG RATE field).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Rates {
+    pub ofdm_6m: u32,
+    pub ofdm_54m: u32,
+    /// Any other code.
+    pub other: u32,
 }
 
 /// What the MAC handler saw, as a window takes it: its latch each round
@@ -848,6 +952,14 @@ pub struct Counts {
 pub struct Interrupts {
     /// The handler's entries.
     pub entries: u32,
+    /// Its entries whose STATUS sample held `RxSuccess`.
+    pub with_receive: u32,
+    /// Its entries whose STATUS sample held `Auxiliary` without
+    /// `RxSuccess`.
+    pub auxiliary_alone: u32,
+    /// From an entry with `Auxiliary` alone to the next entry with
+    /// `RxSuccess`, in CPU cycles between their first statements.
+    pub auxiliary_to_receive: Spans,
     /// The longest entry, from the handler's first statement to its last,
     /// in CPU cycles.
     pub longest_cycles: u32,
@@ -867,6 +979,15 @@ pub struct Interrupts {
     pub fatal_word_not_kept: u32,
     /// The first fatal RAW word taken.
     pub fatal_word: Option<u32>,
+}
+
+/// Spans between two events, in CPU cycles: how many, the shortest and the
+/// longest.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Spans {
+    pub count: u32,
+    pub shortest: Option<u32>,
+    pub longest: u32,
 }
 
 /// One case's chains in a window: those joined, and those whose bytes or

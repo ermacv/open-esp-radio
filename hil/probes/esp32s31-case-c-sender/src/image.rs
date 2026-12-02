@@ -964,13 +964,16 @@ async fn worker(
                                 &frames,
                                 &mut ordinary,
                                 &mut access,
-                                transmit::Addresses {
-                                    receiver: peer,
-                                    transmitter: station,
-                                    bssid: peer,
+                                transmit::Data {
+                                    addresses: transmit::Addresses {
+                                        receiver: peer,
+                                        transmitter: station,
+                                        bssid: peer,
+                                    },
+                                    length: usize::from(length),
+                                    sequence: next(&mut sequence),
+                                    rate: request.rate,
                                 },
-                                usize::from(length),
-                                next(&mut sequence),
                                 &timer,
                             )
                             .await
@@ -1031,13 +1034,16 @@ async fn worker(
                     &frames,
                     &mut ordinary,
                     &mut access,
-                    transmit::Addresses {
-                        receiver: peer,
-                        transmitter: station,
-                        bssid: peer,
+                    transmit::Data {
+                        addresses: transmit::Addresses {
+                            receiver: peer,
+                            transmitter: station,
+                            bssid: peer,
+                        },
+                        length: usize::from(request.length),
+                        sequence: next(&mut sequence),
+                        rate: service::Rate::Ofdm6M,
                     },
-                    usize::from(request.length),
-                    next(&mut sequence),
                     &timer,
                 )
                 .await
