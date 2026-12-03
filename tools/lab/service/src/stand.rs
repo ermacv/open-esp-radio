@@ -21,7 +21,7 @@ use std::{
 
 use oer_tools_lab_arbiter::{
     claims::{AIR, Claim, covers},
-    journal::{ImageIdentity, Journal, Repair},
+    journal::{ImageIdentity, Journal},
     readiness::{Confirmation, Emission, ROUTER, Recovery},
 };
 use oer_tools_lab_board::stand::{Board, BoardConsole, ProfiledBoard, Via};
@@ -280,11 +280,7 @@ impl StandDrivers {
                     ..image.clone()
                 },
             )
-            // A torn tail the append cut is kept beside the journal; the
-            // protocol carries no repair.
-            .map(|repair| match repair {
-                Repair::Clean | Repair::Cut(_) => {}
-            })
+            .map(|repair| crate::service::report_cut(self.journal.path(), repair))
             .map_err(text)
     }
 

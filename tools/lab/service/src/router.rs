@@ -8,9 +8,7 @@
 
 use std::{sync::atomic::Ordering, time::Duration};
 
-use oer_tools_lab_arbiter::journal::{
-    AirtimeChange, AirtimePhase, BoardEventKind, Journal, Repair,
-};
+use oer_tools_lab_arbiter::journal::{AirtimeChange, AirtimePhase, BoardEventKind, Journal};
 use oer_tools_lab_client::protocol::{RouterAccessCategory, RouterChannelWidth, RouterOperation};
 use oer_tools_lab_model::Stand;
 use oer_tools_lab_router::{
@@ -290,11 +288,7 @@ fn record(journal: &Journal, owner: String, entry: &airtime::Record<'_>) -> Resu
                 reason: entry.reason.map(str::to_owned),
             },
         )
-        // A torn tail the append cut is kept beside the journal; the
-        // protocol carries no repair.
-        .map(|repair| match repair {
-            Repair::Clean | Repair::Cut(_) => {}
-        })
+        .map(|repair| crate::service::report_cut(journal.path(), repair))
         .map_err(|error| error.to_string())
 }
 

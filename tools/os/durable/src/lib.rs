@@ -63,6 +63,17 @@ pub(crate) struct System;
 
 impl Disk for System {}
 
+/// The directory that holds `path`'s name: its parent, or the current
+/// directory for a bare name, whose parent is the empty path. A path with
+/// no parent (a root, the empty path) names no file; its callers refuse it
+/// by its missing name.
+pub(crate) fn holder(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        Some(_) | None => Path::new("."),
+    }
+}
+
 /// Create `directory` and every missing ancestor, and make each link the
 /// call created durable: the directory that holds it is synced. A link
 /// another process creates meanwhile is taken as it is.
@@ -86,12 +97,9 @@ pub(crate) fn create_directories_with(disk: &impl Disk, directory: &Path) -> Res
         }
     }
     for created in missing.iter().rev() {
-        let holder = match created.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent,
-            _ => Path::new("."),
-        };
-        disk.sync_directory(holder)
-            .map_err(|error| format!("sync {}: {error}", holder.display()))?;
+        let parent = holder(created);
+        disk.sync_directory(parent)
+            .map_err(|error| format!("sync {}: {error}", parent.display()))?;
     }
     Ok(())
 }
@@ -151,17 +159,15 @@ pub(crate) fn atomic_write_with(
     path: &Path,
     bytes: &[u8],
 ) -> std::result::Result<(), ReplaceError> {
-    let parent = path.parent().ok_or_else(|| {
-        ReplaceError::NotReplaced(format!("path has no parent: {}", path.display()).into())
-    })?;
-    create_directories_with(disk, parent).map_err(ReplaceError::NotReplaced)?;
-    let counter = UNIQUE_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let file_name = path
         .file_name()
         .ok_or_else(|| {
             ReplaceError::NotReplaced(format!("path has no file name: {}", path.display()).into())
         })?
         .to_string_lossy();
+    let parent = holder(path);
+    create_directories_with(disk, parent).map_err(ReplaceError::NotReplaced)?;
+    let counter = UNIQUE_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = parent.join(format!(".{file_name}.tmp-{}-{counter}", std::process::id()));
     let staged = (|| -> Result<()> {
         let mut file = OpenOptions::new()
@@ -368,6 +374,15 @@ mod tests {
         assert!(matches!(error, ReplaceError::NotKnownDurable(_)), "{error}");
         assert_eq!(fs::read(&path).unwrap(), b"new");
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_name_is_held_by_its_parent_and_a_bare_name_by_the_current_directory() {
+        assert_eq!(holder(Path::new("a/b/state.json")), Path::new("a/b"));
+        assert_eq!(holder(Path::new("/state.json")), Path::new("/"));
+        assert_eq!(holder(Path::new("state.json")), Path::new("."));
+        assert_eq!(holder(Path::new("./state.json")), Path::new("."));
+        assert_eq!(holder(Path::new("")), Path::new("."));
     }
 
     #[test]

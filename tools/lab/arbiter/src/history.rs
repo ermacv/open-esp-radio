@@ -89,34 +89,16 @@ pub fn append(path: &Path, record: &LeaseRecord) -> crate::Result<Repair> {
     Ok(crate::journal::first_cut(appended, trimmed))
 }
 
-/// Records in append order; lines another version cannot parse are skipped.
-/// Rename the owner `old` to `new` in every record. Callers hold the state
-/// lock. Lines this build cannot read are kept as they are.
-/// Name `new` wherever the history at `path` names `old`.
-pub fn rename_owner(path: &Path, old: &str, new: &str) -> crate::Result<()> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    let mut renamed = String::with_capacity(text.len());
-    for line in text.lines() {
-        match serde_json::from_str::<LeaseRecord>(line) {
-            Ok(mut record) if record.owner == old => {
-                record.owner = new.to_owned();
-                renamed.push_str(&serde_json::to_string(&record)?);
-            }
-            _ => renamed.push_str(line),
-        }
-        renamed.push('\n');
-    }
-    oer_tools_os_durable::atomic_write(path, renamed.as_bytes()).map_err(|error| match error {
-        // Not replaced, or replaced and not known to be durable: either
-        // fails this call.
-        error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
-        | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
-            Box::<dyn std::error::Error + Send + Sync>::from(error)
-        }
+/// Name `new` wherever the history at `path` names `old`, and answer what
+/// a torn tail's cut kept. Lines this build cannot read are kept as they
+/// are. Its writer is the history's one writer, under the state's mutex
+/// (see [`append`]).
+pub fn rename_owner(path: &Path, old: &str, new: &str) -> crate::Result<Repair> {
+    oer_tools_os_durable::jsonl::rewrite(path, |mut record: LeaseRecord| {
+        (record.owner == old).then(|| {
+            new.clone_into(&mut record.owner);
+            record
+        })
     })
 }
 
@@ -200,5 +182,54 @@ mod tests {
         };
         assert_eq!(fs::read(&kept.path).unwrap(), b"{\"id\":2,\"own");
         assert_eq!(read(&path).unwrap(), [record.clone(), record]);
+    }
+
+    #[test]
+    fn a_rename_renames_the_records_keeps_an_unreadable_line_and_cuts_a_torn_tail() {
+        let record = |owner: &str| LeaseRecord {
+            id: 1,
+            owner: owner.into(),
+            work: "run x".into(),
+            granted_unix: 10,
+            released_unix: 70,
+            outcome: LeaseOutcome::Released,
+            charged_ms: 60_000,
+            balance_after_ms: -60_000,
+            reason: None,
+            preempted: None,
+            scenarios: Vec::new(),
+            run: None,
+            unknown: Default::default(),
+        };
+        let unreadable = b"\xff{\"owner\":\"phy\"}\n";
+        for tail in [&b"{\"id\":2,\"own"[..], b"{\"owner\":\"ph\xc3"] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("history.jsonl");
+            assert_eq!(append(&path, &record("phy")).unwrap(), Repair::Clean);
+            let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            file.write_all(unreadable).unwrap();
+            drop(file);
+            assert_eq!(append(&path, &record("mac")).unwrap(), Repair::Clean);
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap()
+                .write_all(tail)
+                .unwrap();
+            let Repair::Cut(kept) = rename_owner(&path, "phy", "radio").unwrap() else {
+                panic!("the torn tail was not cut");
+            };
+            assert_eq!(fs::read(&kept.path).unwrap(), tail);
+            assert_eq!(read(&path).unwrap(), [record("radio"), record("mac")]);
+            let bytes = fs::read(&path).unwrap();
+            assert!(
+                bytes
+                    .windows(unreadable.len())
+                    .any(|line| line == unreadable),
+                "the unreadable line is not kept byte for byte"
+            );
+            assert!(bytes.ends_with(b"\n"));
+            assert!(!bytes.windows(tail.len()).any(|part| part == tail));
+        }
     }
 }

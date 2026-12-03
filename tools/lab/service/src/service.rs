@@ -26,7 +26,7 @@ use oer_tools_lab_arbiter::{
     HARD_LIMIT, LeaseOutcome, Priority,
     balance::MIN_SLICE,
     claims::{Claim, covers, normalize},
-    journal::Repair,
+    journal::{Kept, Repair},
     process::ProcessIdentity,
     readiness::{Confirmation, Recovery},
     scheduler::{Due, Queued, Scheduler},
@@ -428,11 +428,10 @@ impl Service {
         let (scheduler, resumed) = Scheduler::open(&state_path, stand, clock())?;
         scheduler.save(&state_path)?;
         for record in &resumed.abandoned {
-            // A torn tail the append cut is kept beside the history; the
-            // service reports no repair.
-            match oer_tools_lab_arbiter::history::append(&history_path, record)? {
-                Repair::Clean | Repair::Cut(_) => {}
-            }
+            report_cut(
+                &history_path,
+                oer_tools_lab_arbiter::history::append(&history_path, record)?,
+            );
         }
         let service = Self {
             shared: Arc::new(Shared {
@@ -702,7 +701,10 @@ impl Service {
                     &old,
                     &new,
                 ) {
-                    Ok(()) => outbox.push(&Reply::Done { changed: true }),
+                    Ok(repair) => {
+                        report_cut(&self.shared.history_path, repair);
+                        outbox.push(&Reply::Done { changed: true });
+                    }
                     Err(error) => outbox.push(&Reply::Refused {
                         reason: error.to_string(),
                     }),
@@ -718,17 +720,13 @@ impl Service {
                 let recorded = oer_tools_lab_model::device_id::DeviceId::parse(&mac)
                     .map_err(|error| error.to_string())
                     .and_then(|mac| {
-                        // A torn tail the append cut is kept beside the
-                        // journal; the protocol carries no repair.
-                        match self
-                            .shared
-                            .arbiter
-                            .journal()
-                            .record_flash(owner, &mac, &image)
-                            .map_err(|error| error.to_string())?
-                        {
-                            Repair::Clean | Repair::Cut(_) => {}
-                        }
+                        let journal = self.shared.arbiter.journal();
+                        report_cut(
+                            journal.path(),
+                            journal
+                                .record_flash(owner, &mac, &image)
+                                .map_err(|error| error.to_string())?,
+                        );
                         // The flash went past the board's crate: no receipt
                         // of an earlier write tells what the board runs.
                         oer_tools_lab_board::image::Store::open()
@@ -744,19 +742,18 @@ impl Service {
                 owner,
                 device,
                 event,
-            } => match self
-                .shared
-                .arbiter
-                .journal()
-                .record_by(owner, device, event)
-            {
-                // A torn tail the append cut is kept beside the journal; the
-                // protocol carries no repair.
-                Ok(Repair::Clean | Repair::Cut(_)) => outbox.push(&Reply::Done { changed: true }),
-                Err(error) => outbox.push(&Reply::Refused {
-                    reason: error.to_string(),
-                }),
-            },
+            } => {
+                let journal = self.shared.arbiter.journal();
+                match journal.record_by(owner, device, event) {
+                    Ok(repair) => {
+                        report_cut(journal.path(), repair);
+                        outbox.push(&Reply::Done { changed: true });
+                    }
+                    Err(error) => outbox.push(&Reply::Refused {
+                        reason: error.to_string(),
+                    }),
+                }
+            }
             Request::Preempt { lease, by, reason } => {
                 let mut inner = lock(&self.shared.inner);
                 let now = (self.shared.clock)();
@@ -1098,9 +1095,7 @@ impl Service {
         };
         self.persist(inner);
         match oer_tools_lab_arbiter::history::append(&self.shared.history_path, &ended.record) {
-            // A torn tail the append cut is kept beside the history; the
-            // service reports no repair.
-            Ok(Repair::Clean | Repair::Cut(_)) => {}
+            Ok(repair) => report_cut(&self.shared.history_path, repair),
             Err(error) => eprintln!("lab-service: cannot record lease #{lease}: {error}"),
         }
         inner.closing.insert(
@@ -1496,6 +1491,26 @@ fn status(inner: &Inner) -> Status {
         recovering: inner.recovering.iter().cloned().collect(),
         resources: inner.scheduler.resources(),
     }
+}
+
+/// Report on the service's standard error a torn tail that a write to the
+/// journal or history at `log` cut off and kept beside it. The tail is an
+/// earlier writer's record, not the client's, so no answer carries it.
+pub(crate) fn report_cut(log: &std::path::Path, repair: Repair) {
+    match repair {
+        Repair::Clean => {}
+        Repair::Cut(kept) => eprintln!("{}", cut_report(log, &kept)),
+    }
+}
+
+/// The line that reports the cut of `log`'s torn tail into `kept`.
+fn cut_report(log: &std::path::Path, kept: &Kept) -> String {
+    format!(
+        "lab-service: {} ended in a torn tail of {} bytes; it was cut off and kept in {}",
+        log.display(),
+        kept.bytes,
+        kept.path.display()
+    )
 }
 
 #[cfg(test)]

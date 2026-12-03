@@ -29,7 +29,7 @@ use std::{
 
 use oer_tools_lab_model::rom::{RecoveryStep, ResetPath};
 use oer_tools_os_durable::jsonl::Durability;
-pub use oer_tools_os_durable::jsonl::Repair;
+pub use oer_tools_os_durable::jsonl::{Kept, Repair};
 use oer_tools_os_process::lock::{FileLock, Mode};
 use serde::{Deserialize, Serialize};
 

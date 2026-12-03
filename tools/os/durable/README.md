@@ -20,8 +20,10 @@
   disk) or `Cached`. `read_strict` answers the committed records and the
   tail (`Committed`), refusing a committed line that does not parse;
   `read_lossy` skips such lines; neither reads the tail as a record.
-  `retain_newest` keeps the newest records through `atomic_write`, cutting
-  a torn tail as `append` does. The caller excludes a second writer;
+  `retain_newest` keeps the newest records and `rewrite` replaces the
+  records its edit answers, keeping every other committed line byte for
+  byte; both write through `atomic_write` and cut a torn tail as `append`
+  does. The caller excludes a second writer;
 - `sha256_file` and `sha256_bytes`, lowercase hex;
 - `unix_millis` and `unix_seconds`, wall-clock time;
 - `xdg`: the user's state directories. Every cache, store, lock directory and

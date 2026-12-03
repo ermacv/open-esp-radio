@@ -93,7 +93,7 @@ pub(crate) fn append_with(
 ) -> crate::Result<Repair> {
     let mut line = serde_json::to_vec(value)?;
     line.push(b'\n');
-    let parent = holder(path);
+    let parent = crate::holder(path);
     match durability {
         Durability::Synced => crate::create_directories_with(disk, parent)?,
         Durability::Cached => fs::create_dir_all(parent)?,
@@ -128,14 +128,6 @@ pub(crate) fn append_with(
         }
     }
     Ok(repair)
-}
-
-/// The directory that holds `path`'s name.
-fn holder(path: &Path) -> &Path {
-    match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    }
 }
 
 /// Cut `file` (the log at `path`) back to its last newline, keeping what
@@ -204,7 +196,7 @@ fn keep(
     })?;
     if durability == Durability::Synced {
         disk.sync_data(&file)?;
-        disk.sync_directory(holder(path))?;
+        disk.sync_directory(crate::holder(path))?;
     }
     Ok(Kept {
         path: kept,
@@ -300,12 +292,7 @@ fn retain_newest_with<T: for<'a> Deserialize<'a> + Serialize>(
     retained: usize,
 ) -> crate::Result<Repair> {
     let bytes = bytes(path)?;
-    let (committed, tail) = split(&bytes)?;
-    let repair = if tail.is_empty() {
-        Repair::Clean
-    } else {
-        Repair::Cut(keep(disk, path, committed.len(), tail, Durability::Synced)?)
-    };
+    let (committed, repair) = cut_beside(disk, path, &bytes)?;
     let (lines, _) = lines(committed)?;
     let records: Vec<T> = lines
         .filter_map(|(_, line)| serde_json::from_slice(line).ok())
@@ -317,8 +304,72 @@ fn retain_newest_with<T: for<'a> Deserialize<'a> + Serialize>(
         text.extend(serde_json::to_vec(record)?);
         text.push(b'\n');
     }
-    crate::atomic_write_with(disk, path, &text)?;
+    replace(disk, path, &text)?;
     Ok(repair)
+}
+
+/// Replace each committed record of `path` that `edit` answers a record
+/// for, through [`crate::atomic_write`]; a line this build cannot read, and
+/// a record `edit` answers none for, stays byte for byte, and blank lines,
+/// which are no records, are dropped. A torn tail is no record: it is cut
+/// and kept beside the log, as [`append`] does. A log that does not exist
+/// is not made. The caller excludes a second writer, as for [`append`].
+pub fn rewrite<T: for<'a> Deserialize<'a> + Serialize>(
+    path: &Path,
+    edit: impl FnMut(T) -> Option<T>,
+) -> crate::Result<Repair> {
+    rewrite_with(&System, path, edit)
+}
+
+fn rewrite_with<T: for<'a> Deserialize<'a> + Serialize>(
+    disk: &impl Disk,
+    path: &Path,
+    mut edit: impl FnMut(T) -> Option<T>,
+) -> crate::Result<Repair> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Repair::Clean),
+        Err(error) => return Err(error.into()),
+    };
+    let (committed, repair) = cut_beside(disk, path, &bytes)?;
+    let (lines, _) = lines(committed)?;
+    let mut text = Vec::with_capacity(committed.len());
+    for (_, line) in lines {
+        match serde_json::from_slice::<T>(line).ok().and_then(&mut edit) {
+            Some(record) => text.extend(serde_json::to_vec(&record)?),
+            None => text.extend_from_slice(line),
+        }
+        text.push(b'\n');
+    }
+    replace(disk, path, &text)?;
+    Ok(repair)
+}
+
+/// `bytes`, the content of the log at `path`, split after their last
+/// newline: the committed lines, and the cut of the tail that follows them,
+/// kept beside the log and synced before the log is rewritten without it.
+fn cut_beside<'a>(
+    disk: &impl Disk,
+    path: &Path,
+    bytes: &'a [u8],
+) -> crate::Result<(&'a [u8], Repair)> {
+    let (committed, tail) = split(bytes)?;
+    if tail.is_empty() {
+        return Ok((committed, Repair::Clean));
+    }
+    let kept = keep(disk, path, committed.len(), tail, Durability::Synced)?;
+    Ok((committed, Repair::Cut(kept)))
+}
+
+/// Replace the log at `path` with `text`.
+fn replace(disk: &impl Disk, path: &Path, text: &[u8]) -> crate::Result<()> {
+    crate::atomic_write_with(disk, path, text).map_err(|error| match error {
+        // Not replaced, or replaced and not known to be durable: either
+        // fails the rewrite, as it fails every caller of a replacement.
+        error @ (crate::ReplaceError::NotReplaced(_) | crate::ReplaceError::NotKnownDurable(_)) => {
+            Box::<dyn std::error::Error + Send + Sync>::from(error)
+        }
+    })
 }
 
 #[cfg(test)]
@@ -650,5 +701,45 @@ mod tests {
         };
         assert_eq!(fs::read(&kept.path).unwrap(), b"4");
         assert_eq!(fs::read_to_string(&path).unwrap(), "2\n3\n");
+    }
+
+    #[test]
+    fn a_rewrite_replaces_what_its_edit_answers_keeps_the_rest_and_cuts_a_torn_tail() {
+        for tail in [&b"{\"a\":"[..], b"{\"a\":\"\xc3"] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("log.jsonl");
+            let mut bytes = b"{\"a\":1}\n\xff{\"a\":1}\n{\"a\":2}\n\n{\"a\":1, \"b\":0}\n".to_vec();
+            bytes.extend_from_slice(tail);
+            fs::write(&path, &bytes).unwrap();
+            let repair = rewrite(&path, |record: serde_json::Value| {
+                (record["a"] == 1).then(|| serde_json::json!({"a": 3}))
+            })
+            .unwrap();
+            let Repair::Cut(kept) = repair else {
+                panic!("the tail is not cut");
+            };
+            assert_eq!(fs::read(&kept.path).unwrap(), tail);
+            assert_eq!(
+                fs::read(&path).unwrap(),
+                b"{\"a\":3}\n\xff{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n"
+            );
+        }
+        // A log that does not exist is not made.
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("log.jsonl");
+        assert_eq!(
+            rewrite(&path, |record: u32| Some(record)).unwrap(),
+            Repair::Clean
+        );
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_value_that_does_not_serialize_is_refused_before_the_log_is_made() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("log.jsonl");
+        let value = std::collections::BTreeMap::from([((1_u8, 2_u8), 3_u8)]);
+        assert!(append(&path, &value, Durability::Synced).is_err());
+        assert!(!path.exists());
     }
 }
