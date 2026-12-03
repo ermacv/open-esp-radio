@@ -18,5 +18,9 @@ serde_json = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
 tempfile = { workspace = true }
 
+[[test]]
+name = "ending"
+harness = false
+
 [lints]
 workspace = true

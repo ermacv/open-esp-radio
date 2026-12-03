@@ -16,27 +16,6 @@
     clippy::print_stderr,
     reason = "host tool: the rule covers the code an image reaches"
 )]
-#![cfg_attr(
-    test,
-    expect(
-        let_underscore_drop,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_wrap,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::let_underscore_must_use,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 #![forbid(unsafe_code)]
 #![cfg_attr(
     test,
@@ -49,15 +28,13 @@
     )
 )]
 
-use std::process::{Command as Process, ExitCode};
+use std::process::ExitCode;
 
-use oer_tools_os_process::{deadline::Deadline, ending::Ending, grace::Grace};
+use oer_tools_os_process::{Parent, Program, deadline::Deadline, ending::Ending, grace::Grace};
 
 use clap::{Parser, Subcommand};
 
 mod scenarios;
-#[cfg(test)]
-mod tests;
 
 #[derive(Parser)]
 #[command(name = "cargo hil", about = "List and run the HIL scenarios")]
@@ -79,8 +56,12 @@ enum Command {
     },
 }
 
-fn main() -> ExitCode {
-    match run(Cli::parse()) {
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(hil)
+}
+
+fn hil(parent: Parent) -> ExitCode {
+    match run(parent, Cli::parse()) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("error: {error}");
@@ -89,7 +70,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> scenarios::Result<ExitCode> {
+fn run(parent: Parent, cli: Cli) -> scenarios::Result<ExitCode> {
     let _signals = oer_tools_os_process::install_signal_handlers()?;
     let root = oer_tools_repository_checkout::Checkout::discover("cargo hil")?.root;
     let found = scenarios::discover(&scenarios::metadata(&root)?)?;
@@ -106,7 +87,7 @@ fn run(cli: Cli) -> scenarios::Result<ExitCode> {
         } => {
             let scenario = scenarios::find(&found, &scenario)?;
             let mut command =
-                Process::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+                Program::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
             command
                 .current_dir(&root)
                 .args([
@@ -122,6 +103,7 @@ fn run(cli: Cli) -> scenarios::Result<ExitCode> {
             // A stopped scenario finishes its session: it ends its
             // operations, brings the board back and releases its lease.
             owned(
+                parent,
                 &mut command,
                 oer_tools_os_process::grace::ENDS_A_STAND_SESSION,
             )
@@ -131,9 +113,9 @@ fn run(cli: Cli) -> scenarios::Result<ExitCode> {
 
 /// Run `command` in an owned process group to its end; its exit code, in
 /// every outcome. A cancelled tool gives the group `grace` before it kills
-/// it, and says so when it had to.
-fn owned(command: &mut Process, grace: Grace) -> scenarios::Result<ExitCode> {
-    let mut child = oer_tools_os_process::owned::Child::spawn_with_grace(command, grace)?;
+/// it, and says so when it had to. Its parent is the stub under `parent`.
+fn owned(parent: Parent, command: &mut Program, grace: Grace) -> scenarios::Result<ExitCode> {
+    let mut child = oer_tools_os_process::owned::Child::spawn_with_grace(parent, command, grace)?;
     let outcome = child.wait_or_end(Deadline::never())?;
     if let Some(Ending::Killed { grace, .. }) = outcome.ending() {
         eprintln!(
