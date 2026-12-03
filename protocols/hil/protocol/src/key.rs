@@ -72,6 +72,16 @@ pub trait Endpoint: Message {
     type Response: Message;
 }
 
+/// What a mounted service puts on the wire: the keys of the endpoints it
+/// serves and of their responses. An image's key set is the union of its
+/// services' keys, and a scenario requires the keys of the services it uses.
+pub trait Service {
+    const KEYS: &'static [Key];
+    /// The keys of the endpoints it serves: no two services of an image
+    /// serve the same one (the agent's `image_keys!` checks it).
+    const REQUESTS: &'static [Key];
+}
+
 /// Declares a module's messages: their paths, how they are used and the
 /// module's `KEYS`.
 ///

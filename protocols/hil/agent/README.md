@@ -14,8 +14,9 @@ firmware links.
 ## Image keys
 
 A request service is a `service!` declaration: its enum decodes the
-endpoints it serves, its `Service::KEYS` holds each endpoint's key and the key
-of that endpoint's response, and its `Service::REQUESTS` the endpoints' keys.
+endpoints it serves, and it implements the protocol's `Service`: its `KEYS`
+hold each endpoint's key and the key of that endpoint's response, and its
+`REQUESTS` the endpoints' keys.
 `image_keys!` declares an image's `ImageKeySet` from the `Base` service (the
 intake's own module) and the services the image mounts. The set is sorted,
 deduplicated (a response two endpoints share counts once) and checked against

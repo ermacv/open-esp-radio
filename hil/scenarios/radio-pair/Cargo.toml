@@ -10,7 +10,7 @@ default-run = "oer-hil-scenarios-radio-pair"
 description = "The HIL radio pair: the receive ring's cases R1 to R4 over case C's frames from the sender, each boot's snapshots and receive counters, and the compare of two runs' words"
 
 [dependencies]
-oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
+oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-tools-hil-harness = { path = "../../../tools/hil/harness" }
 oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
 serde_json = "1.0"

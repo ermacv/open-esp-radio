@@ -29,7 +29,7 @@ use oer_hil_services_timer_facts::{
     MOST_ATTEMPTS, MOST_TRIALS, Mixed, New, Order, Ran, Reached, Request, Run, SWEEP_NEW, Short,
     Shot, Spread, Standing, Sweep, Swept, TOLERANCE, Tally, Timed, Words, WordsRead,
 };
-use oer_protocols_hil_agent::base::Service as _;
+use oer_protocols_hil_protocol::Service as _;
 use oer_tools_hil_harness::{Case, Cx, Failure, Scenario, check};
 
 const SCENARIO: Scenario = Scenario::new("timer-facts", "esp32s31-timer-facts", &[Request::KEYS]);
