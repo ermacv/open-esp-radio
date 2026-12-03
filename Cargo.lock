@@ -1879,7 +1879,7 @@ dependencies = [
  "aes",
  "heapless",
  "oer-hil-services-aes",
- "oer-protocols-hil-agent",
+ "oer-protocols-hil-protocol",
  "oer-tools-hil-harness",
 ]
 
@@ -1888,7 +1888,7 @@ name = "oer-hil-scenarios-radio-pair"
 version = "0.1.0"
 dependencies = [
  "oer-hil-services-radio-pair",
- "oer-protocols-hil-agent",
+ "oer-protocols-hil-protocol",
  "oer-tools-hil-harness",
  "serde",
  "serde_json",
@@ -1899,7 +1899,7 @@ name = "oer-hil-scenarios-timer-facts"
 version = "0.1.0"
 dependencies = [
  "oer-hil-services-timer-facts",
- "oer-protocols-hil-agent",
+ "oer-protocols-hil-protocol",
  "oer-tools-hil-harness",
  "serde_json",
 ]

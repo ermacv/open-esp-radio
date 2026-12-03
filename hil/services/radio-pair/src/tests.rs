@@ -1,7 +1,6 @@
 extern crate std;
 
-use oer_protocols_hil_agent::base::Service;
-use oer_protocols_hil_protocol::MAX_POSTCARD_BYTES;
+use oer_protocols_hil_protocol::{MAX_POSTCARD_BYTES, Service};
 use serde::Serialize;
 use std::collections::BTreeSet;
 

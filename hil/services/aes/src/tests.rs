@@ -152,7 +152,7 @@ fn refusals_are_typed_answers() {
 
 #[test]
 fn the_service_serves_exactly_its_endpoint() {
-    use oer_protocols_hil_agent::base::Service;
+    use oer_protocols_hil_protocol::Service;
     assert_eq!(Request::REQUESTS, [UnwrapKey::KEY]);
     assert_eq!(Request::KEYS, [UnwrapKey::KEY, Unwrapped::KEY]);
 }

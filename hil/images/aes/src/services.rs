@@ -15,8 +15,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use oer_protocols_hil_agent::base::{Base, Service};
-    use oer_protocols_hil_protocol::{Key, MAX_POSTCARD_BYTES};
+    use oer_protocols_hil_agent::base::Base;
+    use oer_protocols_hil_protocol::{Key, MAX_POSTCARD_BYTES, Service};
 
     #[test]
     fn the_image_reports_the_base_module_and_the_aes_service() {

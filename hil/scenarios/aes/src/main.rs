@@ -22,7 +22,7 @@
 use std::time::Duration;
 
 use oer_hil_services_aes::{MAX_WRAPPED, UnwrapError, UnwrapKey, Unwrapped};
-use oer_protocols_hil_agent::base::Service as _;
+use oer_protocols_hil_protocol::Service as _;
 use oer_tools_hil_harness::{Case, Cx, Failure, Scenario, check};
 
 mod reference;

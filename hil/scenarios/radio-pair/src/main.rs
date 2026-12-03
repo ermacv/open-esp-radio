@@ -31,7 +31,7 @@ use oer_hil_services_radio_pair::{
     Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped, Target, Targeted,
     Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
-use oer_protocols_hil_agent::base::Service as _;
+use oer_protocols_hil_protocol::Service as _;
 use oer_tools_hil_harness::{Case, Cx, Failure, Role, Scenario, check};
 
 const RECEIVER: &str = "receiver";
