@@ -1,6 +1,6 @@
 //! The base module every image serves, and the console's request intake.
 //!
-//! A console feeds the bytes it reads to [`Intake::receive`]. Each complete
+//! A console feeds the bytes it reads to [`Intake::receive_byte`]. Each complete
 //! request comes back either answered — by the base module, or refused
 //! because it names another boot, carries a session, or has a key the image
 //! does not serve — or as one of the image's own requests to serve.

@@ -66,7 +66,7 @@ fn a_call_returns_its_typed_response_and_a_refusal_returns_its_reason() {
         let request = device.request().unwrap();
         assert_eq!((request.boot_id, request.key), (7, Ping::KEY));
         let Ping(value) = postcard::from_bytes(&request.payload).unwrap();
-        // An unrelated event first: it does not answer the request.
+        // An unrelated message first: it does not answer the request.
         device.send(0, Pong(0));
         device.send(request.request_id, Pong(value + 1));
         let request = device.request().unwrap();

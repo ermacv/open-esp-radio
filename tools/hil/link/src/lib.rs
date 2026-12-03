@@ -305,8 +305,8 @@ impl Link {
     }
 
     /// Wait up to `timeout` for the response to `posted`, a request this
-    /// link sent to `boot`. Without one, the request is unconfirmed: its
-    /// slot stays reserved for a late answer to be told from another's.
+    /// link sent to `boot`. Without one, the request is unconfirmed. Either
+    /// way its slot is released: a later answer to it is unawaited.
     ///
     /// # Errors
     /// As [`Link::call`].
