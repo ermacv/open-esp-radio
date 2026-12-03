@@ -482,3 +482,46 @@ fn the_loader_count_gate_rejects_one_and_three_mappings_without_executable_code(
         assert!(audit_loader_mappings(&profile, &image).is_err());
     }
 }
+
+/// What the library's bundled loader decides is the boot file alone: a
+/// bootstrap linked through the shared script encodes to the application
+/// image held here, whichever loader the library bundles. The boot file is
+/// that loader under the flash map's header, so the test holds its header
+/// and its length, not its bytes.
+#[test]
+fn a_linked_bootstrap_encodes_to_the_held_application_image_and_boot_file_header() {
+    use sha2::{Digest as _, Sha256};
+    let repository = repository();
+    let root = repository.path();
+    let profile = oer_tools_chip_profile::Profile::load(root, "esp32s31").unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let elf = loader_fixture(directory.path(), &profile, true);
+    let mut bundle = ImageBundle::new(
+        directory.path(),
+        &profile,
+        profile.facts.flash.clone().unwrap(),
+        crate::tests::package_build(),
+    );
+    let (application, _) = encode_application(root, &profile, &elf, &bundle).unwrap();
+    let digest = Sha256::digest(&application)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    assert_eq!(
+        digest,
+        "8f34bdbfe5d4b93d8ed523ef2800ff363b3bce9802a49580e22957c577b1f37c"
+    );
+    encode_boot_files(root, &profile, &elf, &mut bundle).unwrap();
+    let boot = std::fs::read(bundle.bootloader()).unwrap();
+    assert_eq!(boot.len(), 22384);
+    // Magic, three segments, DIO, the flash map's size and clock (16 MiB,
+    // 80 MHz), the entry, the WP pin, the drive settings, the chip id, the
+    // minimum and maximum revisions, the reserved bytes and the digest flag.
+    assert_eq!(
+        boot[..24],
+        [
+            0xe9, 3, 2, 0x4f, 0xba, 0xa2, 0x06, 0x2f, 0xee, 0, 0, 0, 0x20, 0, 0, 0, 0, 0x63, 0, 0,
+            0, 0, 0, 1
+        ]
+    );
+}
