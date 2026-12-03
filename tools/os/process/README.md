@@ -15,8 +15,7 @@ the running image (`/proc/self/exe`) behind the hidden argument
 holds one end of a `SOCK_SEQPACKET` socket pair whose other end is the
 owner's (the messages are listed in `src/stub.rs`). The stub's end reaches it
 as its standard input, which `std`'s `Command` puts in place; the child's
-standard streams and the descriptors it is handed cross the channel with
-`SCM_RIGHTS`, so nothing runs between `fork` and `exec` in the tool but what
+standard streams cross the channel with `SCM_RIGHTS`, so nothing runs between `fork` and `exec` in the tool but what
 `std` does, and no descriptor is left inheritable there. The stub runs in a
 process group of its own (neither the terminal's signals nor a signal to the
 tool's group reach it), sets no signal disposition and prints nothing. It
@@ -29,8 +28,8 @@ set-user-ID file), not where it leaves it (file capabilities).
 
 A program is a `Program`, which holds what `std`'s `Command` holds as values
 the crate can read: arguments, environment (`env_clear` included),
-directory, the three `Stream`s, `without_core_dumps` and `hand_over` (a
-descriptor the child gets at the same number). It has no `pre_exec`: code
+directory and the three `Stream`s. The child gets its three standard
+streams and no other descriptor of the crate's. It has no `pre_exec`: code
 between `fork` and `exec` cannot be given to a spawn of this crate, and what
 a child is set up with is what the stub is told. The spawn's acceptance point
 is the stub's answer "started": before it a refusal with the operating
@@ -81,8 +80,8 @@ ours: under the `test-support` feature (turned on by other packages under
 `[dev-dependencies]`, by no product build) `Parent::test_owner()` gives the
 owner itself for its children's parent. The answering end and the last
 resort then run in the test's own process (the code that ends a group is
-the one the stub runs), nothing covers the test binary's own death, and a
-child cannot be handed descriptors or a core limit. The crate's own stub
+the one the stub runs) and nothing covers the test binary's own death. The
+crate's own stub
 tests are `tests/stub.rs`, a test with `harness = false` whose `main`
 routes the stub first.
 
@@ -96,8 +95,7 @@ A child that needs the terminal (`foreground::Child`) keeps the tool for
 its parent: it stays in the tool's process group, the terminal's foreground
 job, reads the terminal, and while it runs Ctrl-C is its own, so SIGINT
 cancels nothing in the parent; SIGTERM and SIGHUP still do. Its spawn takes
-a `Program`; as its parent is the tool, it cannot be handed descriptors or
-a core limit, and a piped stream is closed at the spawn. `terminate`
+a `Program`, and a piped stream is closed at the spawn. `terminate`
 stops the child alone (SIGTERM, then SIGKILL after the grace its spawn
 named) and answers the same `Ending`; what it started is its own to end. No
 stub covers the tool's death for it.

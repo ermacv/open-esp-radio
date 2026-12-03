@@ -71,17 +71,8 @@ pub(crate) enum Base {
     Cleared,
 }
 
-/// Whether the child may write a core dump.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CoreDumps {
-    /// As the tool's limit allows.
-    Allowed,
-    /// None: its core-file size limit is zero.
-    None,
-}
-
-/// A program with its arguments, environment, directory, standard streams
-/// and the descriptors it is handed. Every program starts as the leader of
+/// A program with its arguments, environment, directory and standard
+/// streams. Every program starts as the leader of
 /// a process group of its own, with the operation context
 /// ([`crate::Context`]) removed from its environment.
 #[derive(Debug)]
@@ -95,9 +86,6 @@ pub struct Program {
     pub(crate) stdin: Stream,
     pub(crate) stdout: Stream,
     pub(crate) stderr: Stream,
-    pub(crate) core_dumps: CoreDumps,
-    /// Descriptors the child gets at the same numbers.
-    pub(crate) handed_over: Vec<OwnedFd>,
 }
 
 impl Program {
@@ -115,8 +103,6 @@ impl Program {
             stdin: Stream::Inherit,
             stdout: Stream::Inherit,
             stderr: Stream::Inherit,
-            core_dumps: CoreDumps::Allowed,
-            handed_over: Vec::new(),
         }
     }
 
@@ -186,20 +172,6 @@ impl Program {
         self
     }
 
-    /// The child writes no core dump.
-    pub fn without_core_dumps(&mut self) -> &mut Self {
-        self.core_dumps = CoreDumps::None;
-        self
-    }
-
-    /// The child gets `descriptor` at the number it has in this process.
-    /// The program keeps it open until it is dropped: drop the program
-    /// after the spawn to close this process's copy.
-    pub fn hand_over(&mut self, descriptor: OwnedFd) -> &mut Self {
-        self.handed_over.push(descriptor);
-        self
-    }
-
     pub fn get_program(&self) -> &OsStr {
         &self.program
     }
@@ -241,16 +213,8 @@ impl Program {
     }
 
     /// The `std` command that starts this program as a child of this
-    /// process, with its streams. Such a child cannot be handed descriptors
-    /// or a core limit: only a stub sets them up without code between
-    /// `fork` and `exec`.
+    /// process, with its streams.
     pub(crate) fn std_command(&self) -> std::io::Result<std::process::Command> {
-        if !self.handed_over.is_empty() || self.core_dumps == CoreDumps::None {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "a child of this process cannot be handed descriptors or a core limit",
-            ));
-        }
         let mut command = self.command(&self.program, &self.args);
         command
             .stdin(self.stdin.stdio()?)

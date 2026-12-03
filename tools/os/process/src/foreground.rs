@@ -50,9 +50,8 @@ pub struct Child {
 
 impl Child {
     /// Spawn `program` as a child that `terminate` gives `grace` between
-    /// SIGTERM and SIGKILL. Its parent is this process, so it cannot be
-    /// handed descriptors or a core limit; a piped stream's end is closed
-    /// at the spawn, since nothing here reads it.
+    /// SIGTERM and SIGKILL. Its parent is this process; a piped stream's
+    /// end is closed at the spawn, since nothing here reads it.
     pub fn spawn(program: &mut Program, grace: Grace) -> Result<Self> {
         super::check_cancelled()?;
         let mut command = program.std_command()?;

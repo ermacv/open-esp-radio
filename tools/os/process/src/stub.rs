@@ -6,13 +6,13 @@
 //! The channel is one `SOCK_SEQPACKET` socket pair, close-on-exec in the
 //! tool. The stub's end reaches the stub as its standard input, which
 //! `std`'s `Command` puts in place, so no descriptor is ever left
-//! inheritable in the tool; every other descriptor the child gets (its
-//! standard streams and the ones handed over) crosses the channel with
-//! `SCM_RIGHTS`. Each message is one packet:
+//! inheritable in the tool; the child's standard streams cross the channel
+//! with `SCM_RIGHTS`, and the child gets no other descriptor. Each message is
+//! one packet:
 //!
 //! | From | Message | Fields |
 //! |---|---|---|
-//! | owner | `S` start | the grace; whether core dumps are allowed; each standard stream's kind; the numbers of the handed-over descriptors; the descriptors |
+//! | owner | `S` start | the grace; each standard stream's kind; the streams' descriptors |
 //! | owner | `E` end | (the answering end: SIGTERM, the grace, SIGKILL, reap) |
 //! | owner | `K` kill | (the last resort: SIGKILL, reap) |
 //! | stub | `S` started | the leader's pid (the spawn's acceptance point) |
@@ -34,11 +34,11 @@
 use crate::{
     ending::Left,
     group::{Ended, Group},
-    program::{CoreDumps, Program, Stream},
+    program::{Program, Stream},
 };
 use rustix::{
     event::{PollFd, PollFlags},
-    fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
+    fd::{AsFd, BorrowedFd, OwnedFd},
     net::{
         AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
         SendAncillaryMessage, SendFlags, SocketFlags, SocketType,
@@ -117,11 +117,11 @@ pub fn route<T>(tool: impl FnOnce(Parent) -> T) -> Role<T> {
     }
 }
 
-/// The most descriptors one message carries (the kernel's `SCM_MAX_FD`).
-const MOST_DESCRIPTORS: usize = 253;
-/// The longest start message: its fixed fields and a number for each
-/// handed-over descriptor.
-const START_SPACE: usize = 2048;
+/// The most descriptors a start carries: the three standard streams.
+const MOST_DESCRIPTORS: usize = 3;
+/// The start message: its byte, the grace (seconds and nanoseconds) and the
+/// three streams' kinds.
+const START_SPACE: usize = 1 + 8 + 4 + 3;
 /// The longest answer.
 const ANSWER_SPACE: usize = 16;
 
@@ -408,10 +408,6 @@ impl Link {
         put.u8(START);
         put.bytes(&grace.as_secs().to_le_bytes());
         put.bytes(&grace.subsec_nanos().to_le_bytes());
-        put.u8(match program.core_dumps {
-            CoreDumps::Allowed => 1,
-            CoreDumps::None => 0,
-        });
         let mut descriptors: Vec<BorrowedFd<'_>> = Vec::new();
         for sent in [kind(&stdin), kind(&stdout), kind(&stderr)] {
             match sent {
@@ -421,10 +417,6 @@ impl Link {
                 }
                 None => put.u8(NULL),
             }
-        }
-        for handed in &program.handed_over {
-            put.i32(handed.as_raw_fd());
-            descriptors.push(handed.as_fd());
         }
         let length = put.length;
         let mut space =
@@ -520,12 +512,9 @@ fn owned<Own>(sent: Sent<Own>) -> Option<Own> {
 /// What a start message tells the stub.
 struct Start {
     grace: Duration,
-    core_dumps: CoreDumps,
     stdin: Option<OwnedFd>,
     stdout: Option<OwnedFd>,
     stderr: Option<OwnedFd>,
-    /// Each handed-over descriptor with the number the child gets it at.
-    handed_over: Vec<(i32, OwnedFd)>,
 }
 
 fn decode_start(bytes: &[u8], mut descriptors: std::vec::IntoIter<OwnedFd>) -> Option<Start> {
@@ -534,11 +523,6 @@ fn decode_start(bytes: &[u8], mut descriptors: std::vec::IntoIter<OwnedFd>) -> O
         return None;
     }
     let grace = Duration::new(take.u64()?, take.u32()?);
-    let core_dumps = match take.u8()? {
-        1 => CoreDumps::Allowed,
-        0 => CoreDumps::None,
-        _ => return None,
-    };
     let mut stream = |take: &mut Take<'_>| match take.u8() {
         Some(NULL) => Some(None),
         Some(DESCRIPTOR) => descriptors.next().map(Some),
@@ -547,17 +531,11 @@ fn decode_start(bytes: &[u8], mut descriptors: std::vec::IntoIter<OwnedFd>) -> O
     let stdin = stream(&mut take)?;
     let stdout = stream(&mut take)?;
     let stderr = stream(&mut take)?;
-    let mut handed_over = Vec::new();
-    while !take.0.is_empty() {
-        handed_over.push((take.i32()?, descriptors.next()?));
-    }
-    descriptors.next().is_none().then_some(Start {
+    (take.0.is_empty() && descriptors.next().is_none()).then_some(Start {
         grace,
-        core_dumps,
         stdin,
         stdout,
         stderr,
-        handed_over,
     })
 }
 
@@ -605,9 +583,9 @@ fn serve(arguments: Vec<OsString>) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let grace = start.grace;
-    let (channel, mut group) = match launch(channel, program, args, start) {
-        Ok(launched) => launched,
-        Err((channel, error)) => {
+    let mut group = match launch(program, args, start) {
+        Ok(group) => group,
+        Err(error) => {
             let _ = send_answer(&channel, Answer::Refused(errno(&error)));
             return ExitCode::FAILURE;
         }
@@ -752,87 +730,20 @@ fn receive_start(channel: &OwnedFd) -> Option<Start> {
     decode_start(bytes.get(..received.bytes)?, descriptors.into_iter())
 }
 
-/// Put the handed-over descriptors at their numbers, without close-on-exec,
-/// set the core limit, and start the child as the leader of its group.
-/// Every other descriptor of the stub, the channel first, moves above every
-/// number the child gets, so that no number is taken when its descriptor is
-/// put there.
-fn launch(
-    channel: OwnedFd,
-    program: &OsStr,
-    args: &[OsString],
-    start: Start,
-) -> Result<(OwnedFd, Group), (OwnedFd, std::io::Error)> {
-    let floor = start
-        .handed_over
-        .iter()
-        .map(|(number, _)| number.saturating_add(1))
-        .fold(3, i32::max);
-    let channel = match rustix::io::fcntl_dupfd_cloexec(&channel, floor) {
-        Ok(lifted) => {
-            drop(channel);
-            lifted
-        }
-        Err(error) => return Err((channel, error.into())),
-    };
-    match place_and_start(floor, program, args, start) {
-        Ok(group) => Ok((channel, group)),
-        Err(error) => Err((channel, error)),
-    }
-}
-
-/// `descriptor` moved to `floor` or above.
-fn lift(descriptor: OwnedFd, floor: i32) -> std::io::Result<OwnedFd> {
-    Ok(rustix::io::fcntl_dupfd_cloexec(&descriptor, floor)?)
-}
-
-fn place_and_start(
-    floor: i32,
-    program: &OsStr,
-    args: &[OsString],
-    start: Start,
-) -> std::io::Result<Group> {
-    let lift_stream =
-        |descriptor: Option<OwnedFd>| descriptor.map(|fd| lift(fd, floor)).transpose();
-    let stdin = lift_stream(start.stdin)?;
-    let stdout = lift_stream(start.stdout)?;
-    let stderr = lift_stream(start.stderr)?;
-    let mut lifted = Vec::new();
-    for (number, descriptor) in start.handed_over {
-        if number < 3 {
-            return Err(rustix::io::Errno::BADF.into());
-        }
-        lifted.push((number, lift(descriptor, floor)?));
-    }
-    let mut placed = Vec::new();
-    for (number, descriptor) in lifted {
-        let at = rustix::io::fcntl_dupfd_cloexec(&descriptor, number)?;
-        if at.as_raw_fd() != number {
-            return Err(rustix::io::Errno::BADF.into());
-        }
-        rustix::io::fcntl_setfd(&at, rustix::io::FdFlags::empty())?;
-        placed.push(at);
-    }
-    if let CoreDumps::None = start.core_dumps {
-        rustix::process::setrlimit(
-            rustix::process::Resource::Core,
-            rustix::process::Rlimit {
-                current: Some(0),
-                maximum: Some(0),
-            },
-        )?;
-    }
+/// Start the child as the leader of its group, with the streams the start
+/// carried and no other descriptor of the stub: every descriptor the stub
+/// holds but these is close-on-exec.
+fn launch(program: &OsStr, args: &[OsString], start: Start) -> std::io::Result<Group> {
     let stream = |descriptor: Option<OwnedFd>| descriptor.map_or_else(Stdio::null, Stdio::from);
     let mut command = std::process::Command::new(program);
     command
         .args(args)
-        .stdin(stream(stdin))
-        .stdout(stream(stdout))
-        .stderr(stream(stderr));
+        .stdin(stream(start.stdin))
+        .stdout(stream(start.stdout))
+        .stderr(stream(start.stderr));
     let group = Group::start(&mut command);
     // The stub keeps no copy of what the child got: a reader of the child's
     // output ends with the group.
     drop(command);
-    drop(placed);
     group
 }

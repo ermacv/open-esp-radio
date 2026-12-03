@@ -64,7 +64,7 @@ fn cases(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
         .filter(|argument| !argument.starts_with('-'))
         .map(str::to_owned)
         .collect();
-    let all: [Case; 14] = [
+    let all: [Case; 12] = [
         (
             "a_program_that_does_not_exist_is_refused_as_not_found",
             not_found,
@@ -107,14 +107,6 @@ fn cases(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
         ),
         ("captured_output_reaches_the_owner_whole", output_whole),
         ("the_reader_ends_when_the_group_ends", reader_ends),
-        (
-            "a_handed_over_descriptor_reaches_the_child_at_its_number",
-            handed_over,
-        ),
-        (
-            "a_child_without_core_dumps_has_a_core_limit_of_zero",
-            without_core_dumps,
-        ),
     ];
     let mut failed = 0_usize;
     let mut report = String::new();
@@ -302,12 +294,12 @@ fn foreign_channel(_: Parent, directory: &Path) -> Checked {
         .spawn()
         .map_err(|error| format!("starter: {error}"))?;
     drop(command);
-    // The start a stub accepts, written here byte by byte: no grace, core
-    // dumps allowed, the three streams `/dev/null`, nothing handed over.
+    // The start a stub accepts, written here byte by byte: no grace and the
+    // three streams `/dev/null`.
     let mut start = vec![b'S'];
     start.extend_from_slice(&0_u64.to_le_bytes());
     start.extend_from_slice(&0_u32.to_le_bytes());
-    start.extend_from_slice(&[1, 0, 0, 0]);
+    start.extend_from_slice(&[0, 0, 0]);
     rustix::net::send(&ours, &start, rustix::net::SendFlags::NOSIGNAL)
         .map_err(|error| format!("start: {error}"))?;
     let stub = published_pid(directory, "stub")?;
@@ -472,40 +464,6 @@ fn reader_ends(parent: Parent, directory: &Path) -> Checked {
     gone(&[descendant], "the descendant")
 }
 
-fn handed_over(parent: Parent, directory: &Path) -> Checked {
-    use std::{io::Read, os::fd::AsRawFd};
-    let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
-        .map_err(|error| error.to_string())?;
-    let number = write.as_raw_fd().to_string();
-    let mut program = role_program("writes-to", directory, &[number.as_str()])?;
-    program.stdout(Stream::piped()).hand_over(write);
-    let output = oer_tools_os_process::output(parent, &mut program, PATIENCE)
-        .map_err(|error| error.to_string())?;
-    check(output.status.success(), "the child could not write to it")?;
-    // The program holds this process's copy of the write end.
-    drop(program);
-    let mut written = String::new();
-    std::fs::File::from(read)
-        .read_to_string(&mut written)
-        .map_err(|error| error.to_string())?;
-    check(written == "handed\n", "the child's write did not arrive")
-}
-
-fn without_core_dumps(parent: Parent, directory: &Path) -> Checked {
-    let core_limit = |program: &mut Program| -> Result<String, String> {
-        let output = oer_tools_os_process::output(parent, program, PATIENCE)
-            .map_err(|error| error.to_string())?;
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    };
-    let mut limited = role_program("core-limit", directory, &[])?;
-    limited.without_core_dumps();
-    let limited = core_limit(&mut limited)?;
-    let mut ordinary = role_program("core-limit", directory, &[])?;
-    let ordinary = core_limit(&mut ordinary)?;
-    check(limited == "0 0", "the limit is not zero")?;
-    check(ordinary != limited, "the limit is zero without being asked")
-}
-
 /// The byte a printing role writes at `index`.
 fn pattern(index: usize) -> u8 {
     u8::try_from(index % 251).unwrap_or_default()
@@ -528,8 +486,6 @@ fn role(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
         Some("exits-on-term") => return exits_on_term_role(&directory),
         Some("prints") => prints(),
         Some("prints-and-leaves") => prints_and_leaves(&directory),
-        Some("writes-to") => writes_to(first),
-        Some("core-limit") => core_limit(),
         Some("owner-before-handshake") => owner_before_handshake_role(&directory),
         Some("starts-a-stub") => starts_a_stub_role(&directory),
         Some("owner-after-handshake") => owner_after_handshake_role(parent, &directory),
@@ -655,29 +611,6 @@ fn prints() -> Checked {
 }
 
 /// Write a line to the descriptor whose number `argument` names.
-fn writes_to(argument: Option<&OsStr>) -> Checked {
-    let number = argument.and_then(OsStr::to_str).ok_or("no descriptor")?;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(format!("/proc/self/fd/{number}"))
-        .and_then(|mut file| file.write_all(b"handed\n"))
-        .map_err(|error| error.to_string())
-}
-
-/// Print this process's core-file size limits, soft and hard.
-fn core_limit() -> Checked {
-    let limits = std::fs::read_to_string("/proc/self/limits").map_err(|error| error.to_string())?;
-    let line = limits
-        .lines()
-        .find_map(|line| line.strip_prefix("Max core file size"))
-        .ok_or("no core limit")?;
-    let values: Vec<&str> = line.split_whitespace().take(2).collect();
-    std::io::stdout()
-        .lock()
-        .write_all(values.join(" ").as_bytes())
-        .map_err(|error| error.to_string())
-}
-
 /// Print a line and exit, leaving a descendant that holds standard output.
 fn prints_and_leaves(directory: &Path) -> Checked {
     let mut command = role_command("descendant", directory, &["exits"])?;
