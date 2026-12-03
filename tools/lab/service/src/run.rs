@@ -137,7 +137,7 @@ mod tests {
             oer_tools_os_durable::ClockError::BeforeEpoch(std::time::Duration::from_secs(2));
         assert_eq!(
             time_or_cause(Err(before)),
-            Err("lab-service: the wall clock is set 2s before the Unix epoch".to_owned())
+            Err("lab-service: the wall clock is set 2000 ms before the Unix epoch".to_owned())
         );
     }
 }

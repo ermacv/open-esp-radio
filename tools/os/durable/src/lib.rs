@@ -254,11 +254,13 @@ impl std::fmt::Display for ClockError {
         match self {
             Self::BeforeEpoch(by) => write!(
                 formatter,
-                "the wall clock is set {by:?} before the Unix epoch"
+                "the wall clock is set {} ms before the Unix epoch",
+                by.as_millis()
             ),
             Self::TooLate(since) => write!(
                 formatter,
-                "the wall clock is {since:?} past the Unix epoch, beyond a count of milliseconds"
+                "the wall clock is {} s past the Unix epoch, beyond a count of milliseconds",
+                since.as_secs()
             ),
         }
     }
