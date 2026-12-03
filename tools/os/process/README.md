@@ -113,12 +113,6 @@ budget is shared by nested cleanup scopes and limits subprocesses started there.
 Leaving the scope restores cancellation, including during unwinding. Arbitrary
 blocking code inside a closure is not forcibly interrupted.
 
-`command(program)` creates a `std` command with inherited operation context
-cleared, for detached std spawns; `Program::new` clears it too.
-`Context::current` parses this process's context once and rejects
-malformed input. The environment is the exec transport, rather than an
-application API for globally mutating child authority.
-
 Two more jobs have their one owner here:
 
 - `lock`: `FileLock`, the one advisory file lock (`flock`), `Shared` or

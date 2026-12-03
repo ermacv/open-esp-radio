@@ -86,7 +86,7 @@ pub(crate) fn run(
         // standard streams, so it owns password echo, input and job control,
         // and its exit status is the command's. Nothing stops it: a partial
         // installation is worse than a late one.
-        let status = oer_tools_os_process::command("sudo")
+        let status = std::process::Command::new("sudo")
             .arg(root.join("target/debug").join(INSTALLER_BINARY))
             .args(["--provider", provider.as_str(), "--bundle"])
             .arg(bundle)
@@ -134,7 +134,7 @@ fn install_lease(provider: Provider) -> Result<oer_tools_lab_client::client::Cli
 
 #[cfg(target_os = "linux")]
 fn current_operator() -> Result<String> {
-    let output = oer_tools_os_process::command("/usr/bin/id")
+    let output = std::process::Command::new("/usr/bin/id")
         .arg("-un")
         .output()?;
     if !output.status.success() {

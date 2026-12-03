@@ -81,7 +81,7 @@ pub fn enter(target: LaunchTarget) -> crate::Result<std::fs::File> {
     use std::os::unix::process::CommandExt as _;
 
     if std::env::var(handoff::BOUND).as_deref() != Ok(target.marker()) {
-        let error = oer_tools_os_process::command(target.launcher())
+        let error = std::process::Command::new(target.launcher())
             .args(std::env::args_os().skip(1))
             .exec();
         return Err(format!("{}: {error}", target.launcher()).into());
@@ -153,7 +153,7 @@ fn launch(target: LaunchTarget) -> crate::Result<std::convert::Infallible> {
     }
     let helper = lease.artifact(target.role())?;
     handoff::LEASE.pass(lease.file())?;
-    let error = oer_tools_os_process::command(&helper)
+    let error = std::process::Command::new(&helper)
         .args(std::env::args_os().skip(1))
         .env(handoff::BOUND, target.marker())
         .env(handoff::DIRECTORY, lease.generation())

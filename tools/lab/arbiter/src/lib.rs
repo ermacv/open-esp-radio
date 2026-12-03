@@ -11,10 +11,6 @@
     clippy::trivially_copy_pass_by_ref,
     reason = "host tool: the rule covers the code an image reaches"
 )]
-#![expect(
-    let_underscore_drop,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![cfg_attr(
     test,
     expect(
@@ -36,10 +32,6 @@
 )]
 #![expect(
     clippy::cast_possible_wrap,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::let_underscore_must_use,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![forbid(unsafe_code)]
@@ -67,7 +59,6 @@ pub mod history;
 pub mod import;
 
 pub mod maintenance;
-pub mod notify;
 pub mod preempt;
 pub mod process;
 mod queue;

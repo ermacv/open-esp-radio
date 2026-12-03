@@ -1610,7 +1610,7 @@ mod linux {
         if sudo_uid == 0 {
             return Err("SUDO_UID must identify a non-root operator".into());
         }
-        let output = oer_tools_os_process::command("/usr/bin/id")
+        let output = std::process::Command::new("/usr/bin/id")
             .args(["-u", operator])
             .output()?;
         if !output.status.success()

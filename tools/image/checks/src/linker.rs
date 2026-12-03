@@ -262,7 +262,7 @@ fn output_file(arguments: &[OsString]) -> Option<PathBuf> {
 /// `rust-lld -flavor gnu` with the arguments, from the `PATH` rustc gives
 /// its linker (the sysroot's tool directory).
 fn run_linker(arguments: &[OsString]) -> i32 {
-    let mut command = oer_tools_os_process::command("rust-lld");
+    let mut command = std::process::Command::new("rust-lld");
     if arguments.first().map(OsString::as_os_str) != Some(OsStr::new("-flavor")) {
         command.args(["-flavor", "gnu"]);
     }

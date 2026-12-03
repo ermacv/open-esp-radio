@@ -202,7 +202,7 @@ _Static_assert(sizeof(void *) == 4 && sizeof(int) == 4 && sizeof(long) == 4, \"R
         let source = directory.join(format!("{stage}.c"));
         fs::write(&source, self.source(header, extra)?)?;
         let ast_path = directory.join(format!("{stage}.json"));
-        let mut command = oer_tools_os_process::command(&self.options.clang);
+        let mut command = std::process::Command::new(&self.options.clang);
         command.args([
             "--target=riscv32-unknown-elf",
             "-march=rv32im",
@@ -756,7 +756,7 @@ fn reduce(tree: &Value, stage: &str, names: &BTreeSet<String>, root: &Path) -> R
 /// (`<case>/<header>.<stage>.json`): the one place a case meets a compiler.
 pub(super) fn record_cases(clang: &std::ffi::OsStr, directory: &Path) -> Result<()> {
     let version = String::from_utf8_lossy(
-        &oer_tools_os_process::command(clang)
+        &std::process::Command::new(clang)
             .arg("--version")
             .output()?
             .stdout,

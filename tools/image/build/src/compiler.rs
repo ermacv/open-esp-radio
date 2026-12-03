@@ -446,7 +446,7 @@ mod tests {
                 .unwrap();
                 // Object emission runs code generation's move lint without
                 // invoking the image linker or depending on a chip's inputs.
-                let output = oer_tools_os_process::command(&rustc)
+                let output = std::process::Command::new(&rustc)
                     .env("RUSTC_BOOTSTRAP", "1")
                     .args(["--edition=2024", "--crate-type=lib", "--emit=obj"])
                     .args(["-C", "opt-level=3"])
@@ -589,7 +589,7 @@ mod tests {
                 flags.retain(|flag| flag != "-Zmerge-functions=disabled");
             }
             let object = directory.path().join(format!("origins-{merge_disabled}.o"));
-            let output = oer_tools_os_process::command(&rustc)
+            let output = std::process::Command::new(&rustc)
                 .env("RUSTC_BOOTSTRAP", "1")
                 .args([
                     "--edition=2024",

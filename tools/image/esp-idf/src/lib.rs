@@ -233,7 +233,7 @@ fn prepare_tree(parent: Parent, cache: &Path, pins: &[GitPin]) -> Result<(PathBu
 
 fn bash(script: &str, env: &[(&str, &Path)], log: &Path) -> Result<()> {
     let file = std::fs::File::create(log)?;
-    let status = oer_tools_os_process::command("bash")
+    let status = std::process::Command::new("bash")
         .args(["-ec", script])
         .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
         .stdout(file.try_clone()?)

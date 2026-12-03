@@ -88,7 +88,7 @@ pub fn inputs(root: &Path) -> Result<Inputs> {
 }
 
 fn git(directory: &Path) -> std::process::Command {
-    let mut command = oer_tools_os_process::command("git");
+    let mut command = std::process::Command::new("git");
     command.arg("-C").arg(directory);
     command
 }
@@ -192,7 +192,7 @@ fn fetch_sail(sail: &Sail, directory: &Path) -> Result<()> {
         return Err(format!("{}: sha256 {actual}, pinned {}", sail.url, sail.sha256).into());
     }
     run(
-        oer_tools_os_process::command("tar")
+        std::process::Command::new("tar")
             .arg("-xzf")
             .arg(&archive)
             .arg("-C")

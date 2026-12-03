@@ -126,7 +126,7 @@ pub(crate) fn download(url: &str, destination: &Path) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let partial = destination.with_extension("partial");
-    let status = oer_tools_os_process::command("curl")
+    let status = std::process::Command::new("curl")
         .args([
             "--fail",
             "--silent",
@@ -202,7 +202,7 @@ fn fetch(root: &Path, artifact: &Artifact, source: &FetchedSource, pin: &str) ->
                     return Err(format!("{asset}: sha256 {actual}, pinned {expected}").into());
                 }
             }
-            let status = oer_tools_os_process::command("tar")
+            let status = std::process::Command::new("tar")
                 .arg("-xzf")
                 .arg(&tarball)
                 .arg("-C")
