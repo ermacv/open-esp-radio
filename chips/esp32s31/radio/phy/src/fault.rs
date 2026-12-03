@@ -2,8 +2,8 @@
 //! ran out, and on what transaction, is the diagnostic record's
 //! ([`crate::record::PhyRecord`]).
 
-/// A procedure that did not end because its hardware did not answer
-/// within the procedure's bound.
+/// A procedure that did not end: its hardware did not answer within the
+/// procedure's bound, or answered outside what the procedure admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyFault {
     /// An analog-bus transaction's host stayed busy past its wait.
@@ -13,4 +13,7 @@ pub enum PhyFault {
     /// The frequency control did not report its selected frequency ready
     /// within its poll.
     FrequencyReady,
+    /// The temperature sensor's DAC, read from the bus, is none of its
+    /// table's.
+    TemperatureDac,
 }

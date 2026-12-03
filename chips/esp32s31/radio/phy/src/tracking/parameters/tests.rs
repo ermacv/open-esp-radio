@@ -424,7 +424,7 @@ fn calibration_progress_counts_only_accepted_completed_branches() {
 }
 
 #[test]
-fn failed_temperature_child_cannot_complete_parent_or_mutate_state() {
+fn an_uncommitted_temperature_child_leaves_parent_and_state_alone() {
     let mut policy = POLICY;
     policy.rfpll_cap_tracking_enabled = false;
     policy.calibration_tracking_enabled = false;
@@ -444,32 +444,38 @@ fn failed_temperature_child_cannot_complete_parent_or_mutate_state() {
     assert_eq!(transition.action(), PhyParamTrackingAction::TemperatureRead);
 
     let mut state = crate::state::PhyState::new(crate::state::PhyConfig::production());
-    let mut temperature = transition.begin_temperature_read(&mut state).unwrap();
-    let crate::analog::temperature::PhyTemperatureAction::ReadMasked { field } =
-        temperature.action()
-    else {
-        panic!("temperature child did not begin with its DAC read")
-    };
-    temperature
-        .transition_mut()
-        .advance(
-            crate::analog::temperature::PhyTemperatureCompletion::MaskedRead { field, value: 3 },
-        )
-        .unwrap();
+    // A fault of the procedure lets the child go uncommitted.
+    {
+        let _uncommitted = transition.begin_temperature_read(&mut state).unwrap();
+    }
     assert_eq!(
-        temperature.action(),
-        crate::analog::temperature::PhyTemperatureAction::Failed(
-            crate::analog::temperature::PhyTemperatureFailure::InvalidDac(3),
-        )
-    );
-    let temperature = temperature.commit_observed(None, None).unwrap_err();
-    assert_eq!(
-        temperature
-            .state()
+        state
             .tx_power_tracking_parameters(false)
             .current_temperature,
         0
     );
+    assert_eq!(transition.action(), PhyParamTrackingAction::TemperatureRead);
+    let committed = transition
+        .begin_temperature_read(&mut state)
+        .unwrap()
+        .commit_observed(
+            crate::analog::temperature::PhyTemperatureOutcome {
+                temperature: 35,
+                sensor_index: 2,
+                next_dac: 15,
+            },
+            None,
+            None,
+        );
+    assert_eq!(committed, PhyParamTrackingCompletion::TemperatureRead);
+    assert_eq!(
+        state
+            .tx_power_tracking_parameters(false)
+            .current_temperature,
+        35
+    );
+    transition.advance(committed).unwrap();
+    assert_ne!(transition.action(), PhyParamTrackingAction::TemperatureRead);
 }
 
 #[test]
@@ -577,16 +583,6 @@ impl PhyParamTrackingCalibrationCompletion {
 impl PhyParamTrackingCalibrationTransition<'_> {
     pub(crate) const fn parent_action(&self) -> PhyParamTrackingAction {
         self.parent_action
-    }
-
-    pub(crate) const fn state(&self) -> &crate::state::PhyState {
-        self.state
-    }
-}
-
-impl PhyParamTrackingTemperatureTransition<'_> {
-    pub(crate) const fn action(&self) -> crate::analog::temperature::PhyTemperatureAction {
-        self.child.action()
     }
 
     pub(crate) const fn state(&self) -> &crate::state::PhyState {

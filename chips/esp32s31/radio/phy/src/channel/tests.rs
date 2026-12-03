@@ -35,18 +35,14 @@ fn channel_gain_adds_independent_adjustment_with_signed_byte_wrapping() {
     }
 }
 
-fn temperature_completion(action: PhyTemperatureAction) -> PhyTemperatureCompletion {
-    match action {
-        PhyTemperatureAction::ReadMasked { field } => {
-            PhyTemperatureCompletion::MaskedRead { field, value: 15 }
-        }
-        PhyTemperatureAction::SampleCode => PhyTemperatureCompletion::CodeSampled { value: 128 },
-        PhyTemperatureAction::WriteMasked { value } => {
-            PhyTemperatureCompletion::MaskedWrite { value }
-        }
-        action => panic!("unexpected terminal temperature action: {action:?}"),
-    }
-}
+/// What the sensor at DAC 15 answers for code 128: 35 degrees, inside its
+/// range.
+const TEMPERATURE: crate::analog::temperature::PhyTemperatureOutcome =
+    crate::analog::temperature::PhyTemperatureOutcome {
+        temperature: 35,
+        sensor_index: 2,
+        next_dac: 15,
+    };
 
 fn direct_completion(action: PhyChipChannelAction, ready: bool) -> PhyChipChannelCompletion {
     match action {
@@ -55,9 +51,7 @@ fn direct_completion(action: PhyChipChannelAction, ready: bool) -> PhyChipChanne
         PhyChipChannelAction::SetBbpllCalibration { calibration } => {
             PhyChipChannelCompletion::BbpllCalibrationSet { calibration }
         }
-        PhyChipChannelAction::Temperature(action) => {
-            PhyChipChannelCompletion::Temperature(temperature_completion(action))
-        }
+        PhyChipChannelAction::Temperature => PhyChipChannelCompletion::Temperature(Ok(TEMPERATURE)),
         PhyChipChannelAction::StartFrequencySwitch {
             frequency_index,
             crystal_selector,
@@ -382,10 +376,8 @@ fn external_lowering_covers_each_channel_operation_class() {
         Ok(PhyChipChannelExternalBinding::Mmio(_))
     ));
     assert!(matches!(
-        PhyChipChannelExternalBinding::lower(PhyChipChannelAction::Temperature(
-            PhyTemperatureTransition::new().action()
-        )),
-        Ok(PhyChipChannelExternalBinding::Temperature(_))
+        PhyChipChannelExternalBinding::lower(PhyChipChannelAction::Temperature),
+        Ok(PhyChipChannelExternalBinding::Temperature)
     ));
     assert!(matches!(
         PhyChipChannelExternalBinding::lower(PhyChipChannelAction::DelayMicros {

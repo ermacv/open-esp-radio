@@ -89,18 +89,15 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A>) -> Outcomes {
     let timer = Stepping::default();
     let mut state = PhyState::new(PhyConfig::esp32s31_default());
     with_hardware(log, memories, |hardware| {
-        let closed = run(radio_lifecycle::observe_temperature_with_hal::<
-            (),
-            RomShortDelay,
-        >(&timer, &mut (), hardware, &mut state))
-        .map_err(|failure| match failure {
-            super::PhyRfCloseTemperatureFailure::Recoverable(error)
-            | super::PhyRfCloseTemperatureFailure::HardwareAmbiguous(error) => error,
-        })
-        .and_then(|()| {
-            radio_lifecycle::execute_rf_close_with_hal::<RomShortDelay, _>(&timer, hardware)
-        })
-        .map(|()| oer_chips_esp32s31_hal::radio::phy::temperature::release(hardware));
+        let closed = radio_lifecycle::observe_temperature_with_hal(&timer, hardware, &mut state)
+            .map_err(|failure| match failure {
+                super::PhyRfCloseTemperatureFailure::Recoverable(error)
+                | super::PhyRfCloseTemperatureFailure::HardwareAmbiguous(error) => error,
+            })
+            .and_then(|()| {
+                radio_lifecycle::execute_rf_close_with_hal::<RomShortDelay, _>(&timer, hardware)
+            })
+            .map(|()| oer_chips_esp32s31_hal::radio::phy::temperature::release(hardware));
         let woken = run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
             &timer, hardware, &mut state,
         ));
@@ -180,6 +177,8 @@ fn the_comparison_names_the_first_access_where_two_paths_part() {
     assert_eq!(difference.first, close_first.first().copied());
     assert_eq!(difference.second, wake_first.first().copied());
 }
+
+mod analog;
 
 /// The analog bus's whole transactions against today's direct completion
 /// (`executor/wait/i2c.rs`) of the same request, over the same answers.

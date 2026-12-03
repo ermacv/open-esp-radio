@@ -6041,11 +6041,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/analog/i2c.rs",
-        7,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/analog/temperature.rs",
         1,
         BY_PHY_PROGRAMS,
     ),
@@ -6184,11 +6179,6 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/analog/crystal_duty.rs",
         5,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/analog/temperature.rs",
-        1,
         BY_PHY_PROGRAMS,
     ),
     (

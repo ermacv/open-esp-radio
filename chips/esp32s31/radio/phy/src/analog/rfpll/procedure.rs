@@ -21,7 +21,10 @@ use crate::{
     analog::i2c::{
         Byte, FieldValue, RoutedField, analog_i2c, read_byte, read_field, write_byte, write_field,
     },
-    executor::wait::{PhyShortDelay, SETTLE_ONE_MICRO},
+    executor::wait::{
+        PhyShortDelay, Polled, SETTLE_ONE_MICRO,
+        poll::{poll_ended, poll_started},
+    },
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
 };
@@ -208,7 +211,9 @@ struct Bus<'a, K: ?Sized, R> {
     site: WaitSite,
 }
 
-impl<K: SettleCounter + ?Sized, R: SharedPhyAccess> Bus<'_, K, R> {
+impl<K: SettleCounter + crate::executor::wait::WaitTally + ?Sized, R: SharedPhyAccess>
+    Bus<'_, K, R>
+{
     fn write_field(&mut self, value: FieldValue) -> Result<(), PhyFault> {
         write_field(self.counter, self.registers, value, self.record, self.site)
     }
@@ -255,7 +260,10 @@ impl<K: SettleCounter + ?Sized, R: SharedPhyAccess> Bus<'_, K, R> {
 ///
 /// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
 /// keeps its byte and `site`.
-pub(crate) fn set_frequency<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+pub(crate) fn set_frequency<
+    D: PhyShortDelay,
+    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: RfpllFrequencyRequest,
@@ -292,13 +300,23 @@ pub(crate) fn set_frequency<D: PhyShortDelay, K: SettleCounter + ?Sized>(
         bus.write_field(value)?;
     }
     let mut lock_observed = false;
+    let started = poll_started(bus.counter);
+    let mut reads = 0_u32;
     for _ in 0..LOCK_ATTEMPTS {
         D::settle(bus.counter, LOCK_SETTLE);
+        reads = reads.saturating_add(1);
         if bus.read_field(LOCK_STATUS)? != 0 {
             lock_observed = true;
             break;
         }
     }
+    poll_ended(
+        bus.counter,
+        Polled::RfpllLock,
+        started,
+        reads,
+        lock_observed,
+    );
     if !lock_observed {
         bus.record.exhausted(site, Transaction::RfpllLock);
     }
@@ -327,7 +345,11 @@ pub(crate) fn set_frequency<D: PhyShortDelay, K: SettleCounter + ?Sized>(
 /// One direction of `phy_rfpll_cap_init_cal_new`: each candidate written,
 /// its settle, its status read, until 30 samples or two boundaries; an
 /// upward direction also ends past the nine-bit code.
-fn search<D: PhyShortDelay, K: SettleCounter + ?Sized, R: SharedPhyAccess>(
+fn search<
+    D: PhyShortDelay,
+    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: SharedPhyAccess,
+>(
     bus: &mut Bus<'_, K, R>,
     initial: u16,
     direction: Direction,
@@ -373,7 +395,10 @@ fn search<D: PhyShortDelay, K: SettleCounter + ?Sized, R: SharedPhyAccess>(
 /// [`PhyFault::FrequencyReady`]: the frequency was not ready within its
 /// [`FREQUENCY_READY_SAMPLES`]; the record keeps `site`, and the NRX is not
 /// set.
-pub(crate) fn set_table_frequency<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+pub(crate) fn set_table_frequency<
+    D: PhyShortDelay,
+    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     frequency: TableFrequency,
@@ -391,15 +416,19 @@ pub(crate) fn set_table_frequency<D: PhyShortDelay, K: SettleCounter + ?Sized>(
     frequency::clear_channel_switch(registers);
     D::settle(counter, SWITCH_SETTLE);
     let mut ready = false;
+    let started = poll_started(counter);
+    let mut reads = 0_u32;
     for sample in 0..FREQUENCY_READY_SAMPLES {
         if sample != 0 {
             D::settle(counter, SETTLE_ONE_MICRO);
         }
+        reads = reads.saturating_add(1);
         if frequency::sample_frequency_ready(registers) {
             ready = true;
             break;
         }
     }
+    poll_ended(counter, Polled::FrequencyReady, started, reads, ready);
     if !ready {
         record.exhausted(site, Transaction::FrequencyReady);
         return Err(PhyFault::FrequencyReady);

@@ -2,9 +2,7 @@
 
 use super::{
     HARDWARE_EDGE_LIMIT, Kind, PhyInitializationAccess, PhyShortDelay, PhyState,
-    PhyTargetPortError, PhyTemperatureAction, PhyTemperatureExternalBinding,
-    PhyTemperatureTransition, RF_OPERATION_LIMIT, SharedPhyAccess, TargetCompleter, delay,
-    write_i2c_direct,
+    PhyTargetPortError, RF_OPERATION_LIMIT, SharedPhyAccess, delay, write_i2c_direct,
 };
 use crate::lifecycle::{PhyRfCloseOperation, drive_rf_close};
 
@@ -27,50 +25,46 @@ const fn preclose_i2c_failure(error: PhyTargetPortError) -> PhyRfCloseTemperatur
     PhyRfCloseTemperatureFailure::HardwareAmbiguous(error)
 }
 
-pub(super) async fn observe_temperature_with_hal<P, D: PhyShortDelay>(
-    timer: &(
-         impl oer_portable_cooperate::CooperativeTimer
-         + oer_portable_settle::SettleCounter
-         + crate::executor::wait::WaitTally
-     ),
-    platform: &mut P,
+/// The close's temperature read, whole, dated by `clock`, then published to
+/// `state`.
+///
+/// # Errors
+///
+/// A DAC outside the sensor's table: nothing was sampled or written, so the
+/// owner stays usable ([`PhyRfCloseTemperatureFailure::Recoverable`]). A
+/// bus wait that ran out: its command may still be in flight
+/// ([`PhyRfCloseTemperatureFailure::HardwareAmbiguous`]). The record keeps
+/// [`crate::record::WaitSite::CloseTemperature`].
+pub(super) fn observe_temperature_with_hal<
+    K: oer_portable_clock::Clock
+        + oer_portable_settle::SettleCounter
+        + crate::executor::wait::WaitTally
+        + ?Sized,
+>(
+    clock: &K,
     registers: &mut impl SharedPhyAccess,
     state: &mut PhyState,
 ) -> Result<(), PhyRfCloseTemperatureFailure> {
-    let started = Some(timer.now().as_micros());
-    let mut transition = PhyTemperatureTransition::new();
-    for _ in 0..RF_OPERATION_LIMIT {
-        match transition.action() {
-            PhyTemperatureAction::Complete(outcome) => {
-                state.apply_observed_temperature_outcome(
-                    outcome,
-                    started,
-                    Some(timer.now().as_micros()),
-                );
-                return Ok(());
-            }
-            PhyTemperatureAction::Failed(_) => {
-                return Err(PhyRfCloseTemperatureFailure::Recoverable(
-                    PhyTargetPortError::HardwareInvariant,
-                ));
-            }
-            action => {
-                let binding = PhyTemperatureExternalBinding::lower(action).map_err(|_| {
-                    PhyRfCloseTemperatureFailure::Recoverable(PhyTargetPortError::UnexpectedBinding)
-                })?;
-                let completion = TargetCompleter::<D, _>::new(timer)
-                    .complete_temperature(binding, platform, registers)
-                    .await
-                    .map_err(preclose_i2c_failure)?;
-                transition.advance(completion).map_err(|_| {
-                    PhyRfCloseTemperatureFailure::Recoverable(PhyTargetPortError::UnexpectedBinding)
-                })?;
-            }
+    let started = Some(clock.now().as_micros());
+    match crate::analog::temperature::temperature(
+        clock,
+        registers,
+        state.record_mut(),
+        crate::record::WaitSite::CloseTemperature,
+    ) {
+        Ok(outcome) => {
+            state.apply_observed_temperature_outcome(
+                outcome,
+                started,
+                Some(clock.now().as_micros()),
+            );
+            Ok(())
         }
+        Err(fault @ crate::fault::PhyFault::TemperatureDac) => {
+            Err(PhyRfCloseTemperatureFailure::Recoverable(fault.into()))
+        }
+        Err(fault) => Err(preclose_i2c_failure(fault.into())),
     }
-    Err(PhyRfCloseTemperatureFailure::Recoverable(
-        PhyTargetPortError::RfOperationLimit,
-    ))
 }
 
 pub(super) fn execute_rf_close_with_hal<
@@ -138,52 +132,6 @@ pub(super) fn execute_rf_close_step<
     Ok(())
 }
 
-async fn drive_wake_i2c_configuration<D: PhyShortDelay>(
-    timer: &(
-         impl oer_portable_cooperate::CooperativeTimer
-         + oer_portable_settle::SettleCounter
-         + crate::executor::wait::WaitTally
-     ),
-    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    operation: oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation,
-) -> Result<(), PhyTargetPortError> {
-    use oer_chips_esp32s31_hal::radio::phy::i2c::{
-        PhyI2cConfigurationAction, PhyI2cConfigurationError, PhyI2cConfigurationObservation,
-        PhyI2cConfigurationTransaction,
-    };
-
-    let mut transaction = PhyI2cConfigurationTransaction::new(operation);
-    for _ in 0..RF_OPERATION_LIMIT {
-        match transaction.action() {
-            PhyI2cConfigurationAction::StartCommand => {
-                match oer_chips_esp32s31_hal::radio::phy::i2c::start_configuration(
-                    &mut transaction,
-                    registers,
-                ) {
-                    Ok(()) => {}
-                    Err(PhyI2cConfigurationError::BusyAtStart) => {
-                        delay::<D, _>(timer, Kind::BusBusy, 1).await?;
-                    }
-                    Err(_) => return Err(PhyTargetPortError::UnexpectedBinding),
-                }
-            }
-            PhyI2cConfigurationAction::AwaitCompletionEdge => {
-                delay::<D, _>(timer, Kind::Completion, 1).await?;
-                match oer_chips_esp32s31_hal::radio::phy::i2c::observe_configuration(
-                    &mut transaction,
-                    registers,
-                ) {
-                    Ok(PhyI2cConfigurationObservation::StillPending)
-                    | Ok(PhyI2cConfigurationObservation::EdgeConsumed) => {}
-                    Err(_) => return Err(PhyTargetPortError::UnexpectedBinding),
-                }
-            }
-            PhyI2cConfigurationAction::Complete => return Ok(()),
-        }
-    }
-    Err(PhyTargetPortError::RfOperationLimit)
-}
-
 pub(crate) fn reset_wake_i2c_master<
     C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
 >(
@@ -209,57 +157,6 @@ pub(crate) fn reset_wake_i2c_master<
         }
     }
     Ok(())
-}
-
-fn open_wake_i2c_power<
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
->(
-    clock: &C,
-    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-) -> Result<(), PhyTargetPortError> {
-    use crate::analog::i2c::{
-        OpenI2cXpdAction, OpenI2cXpdCompletion, OpenI2cXpdOutcome, OpenI2cXpdTransition,
-    };
-    let mut transition = OpenI2cXpdTransition::new(false);
-    for _ in 0..RF_OPERATION_LIMIT {
-        let completion = match transition.action() {
-            OpenI2cXpdAction::ConfigurePowerAndPulse => {
-                crate::analog::i2c::configure_open_i2c_power_and_pulse(registers);
-                OpenI2cXpdCompletion::PowerAndPulseConfigured {
-                    started_at_cycle:
-                        oer_chips_esp32s31_hal::radio::phy::prelude::sample_sdm_deadline_counter(
-                            registers,
-                        ),
-                }
-            }
-            OpenI2cXpdAction::CheckSdmDeadline {
-                started_at_cycle,
-                maximum_cycles,
-            } => {
-                let current =
-                    oer_chips_esp32s31_hal::radio::phy::prelude::sample_sdm_deadline_counter(
-                        registers,
-                    );
-                OpenI2cXpdCompletion::DeadlineObserved {
-                    expired: current.wrapping_sub(started_at_cycle) > maximum_cycles,
-                }
-            }
-            OpenI2cXpdAction::ReadSdmSample { address } => OpenI2cXpdCompletion::SdmSample(
-                crate::target_executor::read_i2c_direct(clock, registers, address)?,
-            ),
-            OpenI2cXpdAction::Complete(OpenI2cXpdOutcome::Stable) => return Ok(()),
-            OpenI2cXpdAction::Complete(OpenI2cXpdOutcome::TimedOut) => {
-                return Err(PhyTargetPortError::HardwareEdgeTimedOut);
-            }
-            OpenI2cXpdAction::ConfigurePreDelay | OpenI2cXpdAction::DelayMicros(_) => {
-                return Err(PhyTargetPortError::UnexpectedBinding);
-            }
-        };
-        transition
-            .advance(completion)
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-    }
-    Err(PhyTargetPortError::RfOperationLimit)
 }
 
 /// Execute current-vendor retained RF wake against the existing registered
@@ -332,12 +229,16 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                     );
                 }
                 PhyRfWakeOperation::ConfigureBiasRegisters => {
-                    drive_wake_i2c_configuration::<D>(
+                    // A wait that runs out ends the wake as its edge's
+                    // timeout, the record keeping which.
+                    crate::analog::i2c::i2c_configuration(
                         timer,
                         registers,
                         PhyI2cConfigurationOperation::BiasRegisters,
+                        state.record_mut(),
+                        crate::record::WaitSite::WakeI2cConfiguration,
                     )
-                    .await?;
+                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
                 }
                 PhyRfWakeOperation::PowerTemperatureSensor => {
                     oer_chips_esp32s31_hal::radio::phy::temperature::acquire(registers, || {
@@ -353,7 +254,18 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                         registers,
                     );
                 }
-                PhyRfWakeOperation::OpenI2cPower => open_wake_i2c_power(timer, registers)?,
+                PhyRfWakeOperation::OpenI2cPower => {
+                    // A poll that never sees the SDM stable goes on, as the
+                    // vendor's does; the record keeps it. A sample's wait
+                    // that runs out ends the wake as its edge's timeout.
+                    crate::analog::i2c::open_i2c_power::<D, _>(
+                        timer,
+                        registers,
+                        state.record_mut(),
+                        crate::record::WaitSite::WakeOpenI2c,
+                    )
+                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
+                }
                 PhyRfWakeOperation::ClearPbusRegisters => {
                     // The wake's input until its own area: a force test that
                     // ran out ends the wake as its edge's timeout, the record
@@ -373,13 +285,14 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                     oer_chips_esp32s31_hal::radio::phy::baseband::reset_frontend_txrx(registers);
                 }
                 PhyRfWakeOperation::ConfigureAdcRate => {
-                    drive_wake_i2c_configuration::<D>(
+                    crate::analog::i2c::adc_rate(
                         timer,
                         registers,
-                        PhyI2cConfigurationOperation::ConfigureAdcRate(PhyAdcRate::High),
+                        PhyAdcRate::High,
+                        state.record_mut(),
+                        crate::record::WaitSite::WakeI2cConfiguration,
                     )
-                    .await?;
-                    crate::hardware::configure_phy_adc_rate(registers, PhyAdcRate::High);
+                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
                 }
                 PhyRfWakeOperation::ConfigureI2cMasterRegisters => {
                     oer_chips_esp32s31_hal::radio::phy::i2c::configure_master_registers(registers);

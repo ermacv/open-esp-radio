@@ -15,6 +15,7 @@ pub mod master;
 pub use commands::{
     BluetoothTxPowerControlRegister, PhyAdcRate, PhyFilterDcapInputs, PhyI2cCommandMemoryInputs,
     PhyI2cConfigurationCommand, PhyI2cConfigurationOperation, PhyI2cInitializationStageOneInputs,
+    RoutedCommand,
 };
 use master::{ConfigurationBus, MasterPort};
 use oer_chips_family_drivers_regi2c::BusRefusal;

@@ -85,7 +85,7 @@ fn state(temperature: i16) -> PhyState {
         ],
     };
     state.apply_tx_dc_outcome(dco);
-    state.apply_temperature_outcome(PhyTemperatureOutcome {
+    state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
         temperature,
         sensor_index: 3,
         next_dac: 4,

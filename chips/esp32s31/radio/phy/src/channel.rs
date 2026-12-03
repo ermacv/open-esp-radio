@@ -18,10 +18,7 @@
 use crate::analog::{
     i2c::{Address, analog_i2c},
     pbus::{ForceTxRx, PhyForceTxRxDepth},
-    temperature::{
-        PhyTemperatureAction, PhyTemperatureCompletion, PhyTemperatureFailure,
-        PhyTemperatureOutcome, PhyTemperatureTransition,
-    },
+    temperature::PhyTemperatureOutcome,
 };
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
 
@@ -197,9 +194,15 @@ pub enum PhyChipChannelFailure {
     UnsupportedChannel(u16),
     UnsupportedFrequency(u16),
     Channel14MicEnabled,
-    Temperature(PhyTemperatureFailure),
-    FrequencyReadyTimedOut { samples: u32 },
-    I2cTimedOut { address: Address },
+    /// The temperature read; the record keeps
+    /// [`crate::record::WaitSite::ChannelTemperature`].
+    Temperature(crate::fault::PhyFault),
+    FrequencyReadyTimedOut {
+        samples: u32,
+    },
+    I2cTimedOut {
+        address: Address,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -225,7 +228,9 @@ pub enum PhyChipChannelAction {
     SetBbpllCalibration {
         calibration: PhyBbpllCalibration,
     },
-    Temperature(PhyTemperatureAction),
+    /// The temperature read, whole: its driver runs
+    /// [`crate::analog::temperature::temperature`].
+    Temperature,
     StartFrequencySwitch {
         frequency_index: u8,
         crystal_selector: u8,
@@ -276,7 +281,7 @@ pub enum PhyChipChannelCompletion {
     BbpllCalibrationSet {
         calibration: PhyBbpllCalibration,
     },
-    Temperature(PhyTemperatureCompletion),
+    Temperature(Result<PhyTemperatureOutcome, crate::fault::PhyFault>),
     FrequencySwitchStarted {
         frequency_index: u8,
         crystal_selector: u8,
@@ -368,7 +373,7 @@ enum Step {
     DisableAgc,
     ForceTxRx(ForceTxRx),
     EnableBbpll,
-    Temperature(PhyTemperatureTransition),
+    Temperature,
     /// Every step past the temperature reading, which it carries.
     Tuning {
         temperature: PhyTemperatureOutcome,
@@ -589,7 +594,7 @@ impl PhyChipChannelTransition {
             Step::EnableBbpll => PhyChipChannelAction::SetBbpllCalibration {
                 calibration: PhyBbpllCalibration::Enabled,
             },
-            Step::Temperature(transition) => PhyChipChannelAction::Temperature(transition.action()),
+            Step::Temperature => PhyChipChannelAction::Temperature,
             Step::Tuning { step, .. } => self.tuning_action(step),
             Step::DisableBbpll(_) => PhyChipChannelAction::SetBbpllCalibration {
                 calibration: PhyBbpllCalibration::Disabled,
@@ -781,28 +786,16 @@ impl PhyChipChannelTransition {
                 PhyChipChannelCompletion::BbpllCalibrationSet {
                     calibration: PhyBbpllCalibration::Enabled,
                 },
-            ) => Step::Temperature(PhyTemperatureTransition::new()),
-            (
-                Step::Temperature(mut transition),
-                PhyChipChannelCompletion::Temperature(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyChipChannelTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    PhyTemperatureAction::Complete(outcome) => Step::Tuning {
-                        temperature: outcome,
-                        step: Tuning::StartFrequencySwitch,
-                    },
-                    PhyTemperatureAction::Failed(failure) => {
-                        let continuation = CleanupContinuation::Failed(
-                            PhyChipChannelFailure::Temperature(failure),
-                        );
-                        Step::DisableBbpll(continuation)
-                    }
-                    _ => Step::Temperature(transition),
-                }
-            }
+            ) => Step::Temperature,
+            (Step::Temperature, PhyChipChannelCompletion::Temperature(result)) => match result {
+                Ok(outcome) => Step::Tuning {
+                    temperature: outcome,
+                    step: Tuning::StartFrequencySwitch,
+                },
+                Err(fault) => Step::DisableBbpll(CleanupContinuation::Failed(
+                    PhyChipChannelFailure::Temperature(fault),
+                )),
+            },
             (Step::Tuning { temperature, step }, completion) => {
                 self.advance_tuning(temperature, step, completion)?
             }
@@ -1293,7 +1286,9 @@ impl PhyChipChannelI2cBinding {
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyChipChannelExternalBinding {
     Mmio(PhyChipChannelMmioBinding),
-    Temperature(crate::analog::temperature::PhyTemperatureExternalBinding),
+    /// The temperature read, whole: its driver runs
+    /// [`crate::analog::temperature::temperature`].
+    Temperature,
     Timer(PhyChipChannelTimerBinding),
     I2c(PhyChipChannelI2cBinding),
     TxGain(PhyWifiTxGainBinding),
@@ -1308,11 +1303,7 @@ impl PhyChipChannelExternalBinding {
             return Ok(Self::Mmio(binding));
         }
         match action {
-            PhyChipChannelAction::Temperature(action) => {
-                crate::analog::temperature::PhyTemperatureExternalBinding::lower(action)
-                    .map(Self::Temperature)
-                    .map_err(|_| PhyChipChannelExternalBindingError::UnsupportedAction)
-            }
+            PhyChipChannelAction::Temperature => Ok(Self::Temperature),
             PhyChipChannelAction::DelayMicros { .. } => {
                 PhyChipChannelTimerBinding::new(action).map(Self::Timer)
             }

@@ -551,10 +551,8 @@ fn external_lowering_covers_every_txiq_operation_layer() {
         Ok(PhyTxIqInitExternalBinding::I2c(_))
     ));
     assert!(matches!(
-        PhyTxIqInitExternalBinding::lower(PhyTxIqInitAction::Temperature(
-            PhyTemperatureTransition::new().action()
-        )),
-        Ok(PhyTxIqInitExternalBinding::Temperature(_))
+        PhyTxIqInitExternalBinding::lower(PhyTxIqInitAction::Temperature),
+        Ok(PhyTxIqInitExternalBinding::Temperature)
     ));
     assert!(matches!(
         PhyTxIqCalibrationExternalBinding::lower(PhyTxIqCalibrationAction::ConfigureCorrection {

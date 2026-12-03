@@ -7,7 +7,9 @@ use crate::tracking::{
 
 /// Write the band's fields and commit it; a write that ran out is written
 /// to the record and leaves the band uncommitted.
-pub(crate) fn run_param_wifi_i2c<K: oer_portable_settle::SettleCounter + ?Sized>(
+pub(crate) fn run_param_wifi_i2c<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     mut child: PhyParamTrackingWifiI2cTransition<'_>,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,

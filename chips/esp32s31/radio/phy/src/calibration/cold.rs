@@ -15,12 +15,9 @@ use crate::{
         },
         frequency::PhyChannelFrequencyInitRequest,
         i2c::{
-            AdcRateAction, AdcRateCompletion, Address, Field, FilterDcapAction,
-            FilterDcapCompletion, I2cInit1Action, I2cInit1Completion, OpenI2cXpdAction,
-            OpenI2cXpdCompletion, PhyRfInitPrefixAction, PhyRfInitPrefixCompletion,
-            PhyRfInitPrefixOutcome, PhyRfInitPrefixTransition, PhyRfInitPrefixTransitionError,
-            RcCalibrationAction, RcCalibrationCompletion, RfpllChargePumpAction,
-            RfpllChargePumpCompletion,
+            Address, Field, FilterDcapParameters, PhyRfInitParameterSnapshot,
+            PhyRfInitPrefixAction, PhyRfInitPrefixCompletion, PhyRfInitPrefixOutcome,
+            PhyRfInitPrefixRead, PhyRfInitPrefixTransition, PhyRfInitPrefixTransitionError,
         },
         pbus::ForceTest,
         rfpll::RfpllFrequencyRequest,
@@ -355,119 +352,6 @@ impl PhyColdI2cBinding {
     }
 }
 
-/// Non-cloneable identity-bound owner of a HAL PHY-I²C configuration.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyColdI2cConfigurationBinding {
-    outer_action: PhyRfInitPrefixAction,
-    transaction: oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationTransaction,
-}
-
-impl PhyColdI2cConfigurationBinding {
-    pub fn new(outer_action: PhyRfInitPrefixAction) -> Result<Self, PhyColdLoweringError> {
-        let operation = match outer_action {
-            PhyRfInitPrefixAction::ConfigureBiasRegisters => {
-                oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation::BiasRegisters
-            }
-            PhyRfInitPrefixAction::ConfigureI2cBbpll => {
-                oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation::EnableBbpllCalibration
-            }
-            PhyRfInitPrefixAction::AdcRate(AdcRateAction::ConfigureI2c { rate }) => {
-                oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation::ConfigureAdcRate(rate)
-            }
-            PhyRfInitPrefixAction::ConfigureRcCalibrationSettings => {
-                oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation::RcCalibrationSettings
-            }
-            PhyRfInitPrefixAction::ConfigureSar2 => {
-                oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation::Sar2Initialization
-            }
-            PhyRfInitPrefixAction::FilterDcap(FilterDcapAction::Configure(parameters)) => {
-                oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation::FilterDcap(
-                    parameters.pac_inputs(),
-                )
-            }
-            PhyRfInitPrefixAction::I2cInit1(I2cInit1Action::Configure(parameters)) => {
-                oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation::InitializationStageOne(
-                    parameters.pac_initialization_stage_one_inputs(),
-                )
-            }
-            _ => return Err(PhyColdLoweringError::UnsupportedAction),
-        };
-        Ok(Self {
-            outer_action,
-            transaction:
-                oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationTransaction::new(
-                    operation,
-                ),
-        })
-    }
-
-    pub fn action(&self) -> oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationAction {
-        self.transaction.action()
-    }
-
-    pub fn start_target(
-        &mut self,
-        platform: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<(), PhyColdI2cError> {
-        oer_chips_esp32s31_hal::radio::phy::i2c::start_configuration(
-            &mut self.transaction,
-            platform,
-        )
-        .map_err(|error| match error {
-            oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationError::BusyAtStart => {
-                PhyColdI2cError::BusyAtStart
-            }
-            _ => PhyColdI2cError::WrongEdge,
-        })
-    }
-
-    pub fn observe_target_edge(
-        &mut self,
-        platform: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<PhyColdI2cObservation, PhyColdI2cError> {
-        oer_chips_esp32s31_hal::radio::phy::i2c::observe_configuration(&mut self.transaction, platform)
-            .map(|observation| match observation {
-                oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationObservation::StillPending => {
-                    PhyColdI2cObservation::StillPending
-                }
-                oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationObservation::EdgeConsumed => {
-                    PhyColdI2cObservation::EdgeConsumed
-                }
-            })
-            .map_err(|_| PhyColdI2cError::WrongEdge)
-    }
-
-    pub fn into_completion(self) -> Result<PhyRfInitPrefixCompletion, PhyColdLoweringError> {
-        if self.action()
-            != oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationAction::Complete
-        {
-            return Err(PhyColdLoweringError::IncompleteTransaction);
-        }
-        match self.outer_action {
-            PhyRfInitPrefixAction::ConfigureBiasRegisters => {
-                Ok(PhyRfInitPrefixCompletion::BiasRegistersConfigured)
-            }
-            PhyRfInitPrefixAction::ConfigureI2cBbpll => {
-                Ok(PhyRfInitPrefixCompletion::I2cBbpllConfigured)
-            }
-            PhyRfInitPrefixAction::AdcRate(AdcRateAction::ConfigureI2c { .. }) => Ok(
-                PhyRfInitPrefixCompletion::AdcRate(AdcRateCompletion::I2cConfigured),
-            ),
-            PhyRfInitPrefixAction::ConfigureRcCalibrationSettings => {
-                Ok(PhyRfInitPrefixCompletion::RcCalibrationSettingsConfigured)
-            }
-            PhyRfInitPrefixAction::ConfigureSar2 => Ok(PhyRfInitPrefixCompletion::Sar2Configured),
-            PhyRfInitPrefixAction::FilterDcap(FilterDcapAction::Configure(_)) => Ok(
-                PhyRfInitPrefixCompletion::FilterDcap(FilterDcapCompletion::Configured),
-            ),
-            PhyRfInitPrefixAction::I2cInit1(I2cInit1Action::Configure(_)) => Ok(
-                PhyRfInitPrefixCompletion::I2cInit1(I2cInit1Completion::Configured),
-            ),
-            _ => Err(PhyColdLoweringError::UnexpectedOutcome),
-        }
-    }
-}
-
 fn lower_prefix_i2c_request(action: PhyRfInitPrefixAction) -> Option<PhyColdI2cRequest> {
     match action {
         PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
@@ -476,23 +360,13 @@ fn lower_prefix_i2c_request(action: PhyRfInitPrefixAction) -> Option<PhyColdI2cR
         PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
             XtalDutyPassAction::Search(XtalDutySearchAction::WriteCandidate { address, candidate }),
         )) => Some(PhyColdI2cRequest::write_byte(address, candidate)),
-        PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::ReadSdmSample { address })
-        | PhyRfInitPrefixAction::ReadParameter18e { address }
-        | PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::ReadByte { address }) => {
-            Some(PhyColdI2cRequest::read_byte(address))
-        }
-        PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::WriteMasked { value })
-        | PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::WriteMasked { value })
-        | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::DisableCalibrationPath {
+        PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::DisableCalibrationPath {
             value,
         })
         | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
             XtalDutyPassAction::WriteMasked { value },
         )) => Some(PhyColdI2cRequest::write_field(value)),
-        PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::ReadMasked { field })
-        | PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::ReadMasked { field })
-        | PhyRfInitPrefixAction::ReadMasked69 { field }
-        | PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::ReadInitialDuty { field }) => {
+        PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::ReadInitialDuty { field }) => {
             Some(PhyColdI2cRequest::read_field(field))
         }
         _ => None,
@@ -504,60 +378,6 @@ fn lower_prefix_i2c_completion(
     outcome: PhyColdI2cOutcome,
 ) -> Option<PhyRfInitPrefixCompletion> {
     match (action, outcome) {
-        (
-            PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::ReadSdmSample { address }),
-            PhyColdI2cOutcome::Read {
-                address: completed,
-                value,
-            },
-        ) if address == completed => Some(PhyRfInitPrefixCompletion::OpenI2cXpd(
-            OpenI2cXpdCompletion::SdmSample(value),
-        )),
-        (
-            PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::WriteMasked { .. }),
-            PhyColdI2cOutcome::Written { .. },
-        ) => Some(PhyRfInitPrefixCompletion::RcCalibration(
-            RcCalibrationCompletion::Write,
-        )),
-        (
-            PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::ReadMasked { .. }),
-            PhyColdI2cOutcome::Read { value, .. },
-        ) => Some(PhyRfInitPrefixCompletion::RcCalibration(
-            RcCalibrationCompletion::Read(value),
-        )),
-        (
-            PhyRfInitPrefixAction::ReadParameter18e { address },
-            PhyColdI2cOutcome::Read {
-                address: completed,
-                value,
-            },
-        ) if address == completed => {
-            Some(PhyRfInitPrefixCompletion::Parameter18eRead { address, value })
-        }
-        (
-            PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::WriteMasked { .. }),
-            PhyColdI2cOutcome::Written { .. },
-        ) => Some(PhyRfInitPrefixCompletion::RfpllChargePump(
-            RfpllChargePumpCompletion::Write,
-        )),
-        (
-            PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::ReadMasked { .. }),
-            PhyColdI2cOutcome::Read { value, .. },
-        ) => Some(PhyRfInitPrefixCompletion::RfpllChargePump(
-            RfpllChargePumpCompletion::ReadMasked(value),
-        )),
-        (
-            PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::ReadByte { address }),
-            PhyColdI2cOutcome::Read {
-                address: completed,
-                value,
-            },
-        ) if address == completed => Some(PhyRfInitPrefixCompletion::RfpllChargePump(
-            RfpllChargePumpCompletion::ReadByte { address, value },
-        )),
-        (PhyRfInitPrefixAction::ReadMasked69 { .. }, PhyColdI2cOutcome::Read { value, .. }) => {
-            Some(PhyRfInitPrefixCompletion::Masked69Read(value))
-        }
         (
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::ReadInitialDuty { field }),
             PhyColdI2cOutcome::Read {
@@ -649,10 +469,6 @@ impl PhyColdMmioBinding {
                 );
                 return self.into_completion();
             }
-            PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::ConfigurePreDelay) => {
-                crate::analog::i2c::configure_open_i2c_pre_delay(registers);
-                return self.into_completion();
-            }
             PhyRfInitPrefixAction::ConfigurePowerDetectorRegisters => {
                 oer_chips_esp32s31_hal::radio::phy::power_detector::initialize_registers(registers)
                     .map_err(|_| PhyColdLoweringError::HardwareRestoreInvariant)?;
@@ -689,9 +505,6 @@ impl PhyColdMmioBinding {
         }
 
         match self.outer_action {
-            PhyRfInitPrefixAction::AdcRate(AdcRateAction::ConfigureMmio { rate }) => {
-                crate::hardware::configure_phy_adc_rate(registers, rate)
-            }
             PhyRfInitPrefixAction::ConfigureFrontEndRegisters => {
                 crate::hardware::configure_phy_front_end_registers(registers)
             }
@@ -810,15 +623,9 @@ fn lower_prefix_mmio_completion(
         PhyRfInitPrefixAction::ConfigureBbpllCalibration { .. } => {
             Some(PhyRfInitPrefixCompletion::BbpllCalibrationConfigured)
         }
-        PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::ConfigurePreDelay) => Some(
-            PhyRfInitPrefixCompletion::OpenI2cXpd(OpenI2cXpdCompletion::PreDelayConfigured),
-        ),
         PhyRfInitPrefixAction::ConfigureI2cClockSelection => {
             Some(PhyRfInitPrefixCompletion::I2cClockSelectionConfigured)
         }
-        PhyRfInitPrefixAction::AdcRate(AdcRateAction::ConfigureMmio { .. }) => Some(
-            PhyRfInitPrefixCompletion::AdcRate(AdcRateCompletion::MmioConfigured),
-        ),
         PhyRfInitPrefixAction::ConfigureI2cMasterRegisters => {
             Some(PhyRfInitPrefixCompletion::I2cMasterRegistersConfigured)
         }
@@ -1030,12 +837,7 @@ pub struct PhyColdTimerBinding {
 impl PhyColdTimerBinding {
     pub fn new(outer_action: PhyRfInitPrefixAction) -> Result<Self, PhyColdLoweringError> {
         let micros = match outer_action {
-            PhyRfInitPrefixAction::DelayMicros(micros)
-            | PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::DelayMicros(micros))
-            | PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::DelayMicros(micros))
-            | PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::DelayMicros(micros)) => {
-                micros
-            }
+            PhyRfInitPrefixAction::DelayMicros(micros) => micros,
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(
                     PhyRxDcoAction::DelayMicros { micros, .. },
@@ -1079,15 +881,6 @@ impl PhyColdTimerBinding {
     ) -> Result<PhyRfInitPrefixCompletion, PhyColdLoweringError> {
         match self.outer_action {
             PhyRfInitPrefixAction::DelayMicros(_) => Ok(PhyRfInitPrefixCompletion::DelayElapsed),
-            PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::DelayMicros(_)) => Ok(
-                PhyRfInitPrefixCompletion::OpenI2cXpd(OpenI2cXpdCompletion::DelayElapsed),
-            ),
-            PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::DelayMicros(_)) => Ok(
-                PhyRfInitPrefixCompletion::RcCalibration(RcCalibrationCompletion::Delay),
-            ),
-            PhyRfInitPrefixAction::RfpllChargePump(RfpllChargePumpAction::DelayMicros(_)) => Ok(
-                PhyRfInitPrefixCompletion::RfpllChargePump(RfpllChargePumpCompletion::Delay),
-            ),
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(
                     PhyRxDcoAction::DelayMicros { iteration, micros },
@@ -1161,7 +954,30 @@ impl PhyColdTimerBinding {
 /// generic vendor callback or synchronous fallback variant.
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyColdExternalBinding {
-    I2cConfiguration(PhyColdI2cConfigurationBinding),
+    /// A configuration operation, whole: its driver runs
+    /// [`crate::analog::i2c::i2c_configuration`] and gives the prefix
+    /// [`PhyRfInitPrefixCompletion::I2cConfigured`].
+    I2cConfiguration(oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation),
+    /// The analog supply's opening, whole: its driver runs
+    /// [`crate::analog::i2c::open_i2c_xpd`].
+    OpenI2cXpd,
+    /// The ADC rate, whole: its driver runs [`crate::analog::i2c::adc_rate`].
+    AdcRate(oer_chips_esp32s31_hal::radio::phy::i2c::PhyAdcRate),
+    /// The RC calibration, whole: its driver runs
+    /// [`crate::analog::i2c::rc_calibration`].
+    RcCalibration,
+    /// The filter DCAP, whole: its driver runs
+    /// [`crate::analog::i2c::filter_dcap`].
+    FilterDcap(FilterDcapParameters),
+    /// One read of the analog bus: its driver runs
+    /// [`crate::analog::i2c::read_byte`] or [`crate::analog::i2c::read_field`].
+    Read(PhyRfInitPrefixRead),
+    /// The first initialization stage, whole: its driver runs
+    /// [`crate::analog::i2c::i2c_init1`].
+    I2cInit1(PhyRfInitParameterSnapshot),
+    /// The charge pump calibration, whole: its driver runs
+    /// [`crate::analog::i2c::rfpll_charge_pump`].
+    RfpllChargePump,
     I2c(PhyColdI2cBinding),
     Mmio(PhyColdMmioBinding),
     Observation(PhyColdObservationBinding),
@@ -1192,6 +1008,18 @@ impl PhyColdExternalBinding {
     pub fn lower(action: PhyRfInitPrefixAction) -> Result<Self, PhyColdLoweringError> {
         match action {
             PhyRfInitPrefixAction::PbusClear => return Ok(Self::PbusClear),
+            PhyRfInitPrefixAction::I2cConfiguration(operation) => {
+                return Ok(Self::I2cConfiguration(operation));
+            }
+            PhyRfInitPrefixAction::OpenI2cXpd => return Ok(Self::OpenI2cXpd),
+            PhyRfInitPrefixAction::AdcRate(rate) => return Ok(Self::AdcRate(rate)),
+            PhyRfInitPrefixAction::RcCalibration => return Ok(Self::RcCalibration),
+            PhyRfInitPrefixAction::FilterDcap(parameters) => {
+                return Ok(Self::FilterDcap(parameters));
+            }
+            PhyRfInitPrefixAction::Read(read) => return Ok(Self::Read(read)),
+            PhyRfInitPrefixAction::I2cInit1(parameter) => return Ok(Self::I2cInit1(parameter)),
+            PhyRfInitPrefixAction::RfpllChargePump => return Ok(Self::RfpllChargePump),
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(request)),
             )) => return Ok(Self::CrystalDutyFrequency(request)),
@@ -1199,9 +1027,6 @@ impl PhyColdExternalBinding {
                 return Ok(Self::ChannelFrequencyInit(request));
             }
             _ => {}
-        }
-        if let Ok(binding) = PhyColdI2cConfigurationBinding::new(action) {
-            return Ok(Self::I2cConfiguration(binding));
         }
         if let Ok(binding) = PhyColdI2cBinding::new(action) {
             return Ok(Self::I2c(binding));
@@ -1224,11 +1049,6 @@ impl PhyColdExternalBinding {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyColdObservationRequest {
-    ConfigureOpenI2cPowerAndPulse,
-    CheckOpenI2cSdmDeadline {
-        started_at_cycle: u32,
-        maximum_cycles: u32,
-    },
     ConfigurePbusWorkMode,
     ReadRxDcoPbus(crate::analog::pbus::PbusPoint),
     ObserveDcIqReadiness {
@@ -1247,12 +1067,6 @@ pub enum PhyColdObservationRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyColdObservationResult {
-    OpenI2cPowerAndPulse {
-        started_at_cycle: u32,
-    },
-    OpenI2cSdmDeadline {
-        expired: bool,
-    },
     PbusWorkMode {
         settle_required: bool,
     },
@@ -1293,16 +1107,6 @@ pub struct PhyColdObservationBinding {
 impl PhyColdObservationBinding {
     pub fn new(outer_action: PhyRfInitPrefixAction) -> Result<Self, PhyColdLoweringError> {
         let request = match outer_action {
-            PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::ConfigurePowerAndPulse) => {
-                PhyColdObservationRequest::ConfigureOpenI2cPowerAndPulse
-            }
-            PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::CheckSdmDeadline {
-                started_at_cycle,
-                maximum_cycles,
-            }) => PhyColdObservationRequest::CheckOpenI2cSdmDeadline {
-                started_at_cycle,
-                maximum_cycles,
-            },
             PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                 XtalDutyPassAction::Restore(XtalDutyRestoreAction::ConfigurePbusWorkMode),
             )) => PhyColdObservationRequest::ConfigurePbusWorkMode,
@@ -1370,18 +1174,6 @@ impl PhyColdObservationBinding {
         result: PhyColdObservationResult,
     ) -> Result<PhyRfInitPrefixCompletion, PhyColdLoweringError> {
         match (self.outer_action, result) {
-            (
-                PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::ConfigurePowerAndPulse),
-                PhyColdObservationResult::OpenI2cPowerAndPulse { started_at_cycle },
-            ) => Ok(PhyRfInitPrefixCompletion::OpenI2cXpd(
-                OpenI2cXpdCompletion::PowerAndPulseConfigured { started_at_cycle },
-            )),
-            (
-                PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::CheckSdmDeadline { .. }),
-                PhyColdObservationResult::OpenI2cSdmDeadline { expired },
-            ) => Ok(PhyRfInitPrefixCompletion::OpenI2cXpd(
-                OpenI2cXpdCompletion::DeadlineObserved { expired },
-            )),
             (
                 PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
                     XtalDutyPassAction::Restore(XtalDutyRestoreAction::ConfigurePbusWorkMode),
@@ -1518,36 +1310,7 @@ impl PhyColdObservationBinding {
         self,
         registers: &mut R,
     ) -> Result<PhyRfInitPrefixCompletion, PhyColdLoweringError> {
-        if self.request == PhyColdObservationRequest::ConfigureOpenI2cPowerAndPulse {
-            crate::analog::i2c::configure_open_i2c_power_and_pulse(registers);
-            let started_at_cycle =
-                oer_chips_esp32s31_hal::radio::phy::prelude::sample_sdm_deadline_counter(registers);
-            return self.into_completion(PhyColdObservationResult::OpenI2cPowerAndPulse {
-                started_at_cycle,
-            });
-        }
-
         match self.request {
-            // Consumed by the semantic shared-PHY branch above.
-            PhyColdObservationRequest::ConfigureOpenI2cPowerAndPulse => {
-                Err(PhyColdLoweringError::UnexpectedOutcome)
-            }
-            PhyColdObservationRequest::CheckOpenI2cSdmDeadline {
-                started_at_cycle,
-                maximum_cycles,
-            } => {
-                let current_cycle =
-                    oer_chips_esp32s31_hal::radio::phy::prelude::sample_sdm_deadline_counter(
-                        registers,
-                    );
-                self.into_completion(PhyColdObservationResult::OpenI2cSdmDeadline {
-                    expired: phy_sdm_deadline_expired(
-                        started_at_cycle,
-                        current_cycle,
-                        maximum_cycles,
-                    ),
-                })
-            }
             PhyColdObservationRequest::ConfigurePbusWorkMode => {
                 let settle_required = oer_chips_family_radio_phy::pbus::configure_work_mode(
                     &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
@@ -1593,14 +1356,6 @@ impl PhyColdObservationBinding {
             }
         }
     }
-}
-
-const fn phy_sdm_deadline_expired(
-    started_at_cycle: u32,
-    current_cycle: u32,
-    maximum_cycles: u32,
-) -> bool {
-    current_cycle.wrapping_sub(started_at_cycle) > maximum_cycles
 }
 
 /// The force test of one crystal-duty action: its command, and the
@@ -1758,9 +1513,9 @@ impl PhyRfColdInit {
                     already_complete: state.rc_calibration_complete(),
                 }
             }
-            PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::ApplyResult(result)) => {
+            PhyRfInitPrefixAction::ApplyRcCalibration(result) => {
                 state.apply_rc_calibration(result);
-                PhyRfInitPrefixCompletion::RcCalibration(RcCalibrationCompletion::Applied)
+                PhyRfInitPrefixCompletion::RcCalibrationApplied
             }
             PhyRfInitPrefixAction::CaptureFilterDcapParameters => {
                 PhyRfInitPrefixCompletion::FilterDcapParametersCaptured(

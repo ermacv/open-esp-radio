@@ -9,6 +9,38 @@
 #![forbid(unsafe_code)]
 
 use super::{Address, Field, analog_i2c};
+use crate::peripherals::analog_bus::Request;
+use oer_chips_family_registers_analog_i2c::FieldValue;
+
+/// The byte `$address` as the analog bus routes it, built at compile time:
+/// a byte of a block no host serves fails the build.
+macro_rules! byte {
+    ($address:expr) => {
+        const {
+            match crate::peripherals::analog_bus::routed($address) {
+                Some(byte) => byte,
+                None => panic!("a host serves the byte's block"),
+            }
+        }
+    };
+}
+
+/// `$value` in `$field` on its routed byte, built at compile time: a field
+/// of a block no host serves, or a value wider than its field, fails the
+/// build.
+macro_rules! field_value {
+    ($field:expr, $value:expr) => {
+        const {
+            match crate::peripherals::analog_bus::routed_field($field) {
+                Some(field) => match field.place($value) {
+                    Some(value) => value,
+                    None => panic!("the constant fits its analog field"),
+                },
+                None => panic!("a host serves the field's block"),
+            }
+        }
+    };
+}
 use oer_chips_esp32s31_pac::i2c_ana_mst_mem::command_memory;
 use oer_portable_bounded::Index;
 
@@ -179,6 +211,16 @@ pub enum PhyI2cConfigurationCommand {
     Modify(Field, u8),
 }
 
+/// One step of a configuration operation on its routed byte: a byte read
+/// whose value the vendor's leaf discards, a byte written whole, or a field
+/// written with every other lane of its byte kept.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RoutedCommand {
+    Read(Request),
+    Write(Request, u8),
+    Modify(FieldValue<Request>),
+}
+
 impl PhyI2cConfigurationCommand {
     /// The byte register addressed by this command.
     pub const fn address(self) -> Address {
@@ -189,10 +231,13 @@ impl PhyI2cConfigurationCommand {
     }
 }
 
-const fn bias_register_command(index: u8) -> Option<(Address, u8)> {
+const fn bias_register_command(index: u8) -> Option<(Request, u8)> {
     match index {
-        0 => Some((analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS, 0xaf)),
-        1 => Some((analog_i2c::bias::i2c_bias_dreg_1p1_pvt::ADDRESS, 0x7f)),
+        0 => Some((byte!(analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS), 0xaf)),
+        1 => Some((
+            byte!(analog_i2c::bias::i2c_bias_dreg_1p1_pvt::ADDRESS),
+            0x7f,
+        )),
         _ => None,
     }
 }
@@ -228,71 +273,80 @@ impl PhyFilterDcapInputs {
         }
     }
 
-    const fn command(self, index: u8) -> Option<(Address, u8)> {
+    const fn command(self, index: u8) -> Option<(Request, u8)> {
         let high_filter = saturate_phy_i2c_value(self.parameter_ed as i32 + 6, 0x3c, 2);
         let low_filter = saturate_phy_i2c_value(self.parameter_ed as i32 - 2, 0x3c, 2);
         match index {
-            0 => Some((analog_i2c::bbtop::byte_14_opaque::ADDRESS, high_filter)),
-            1 => Some((analog_i2c::bbtop::byte_15_opaque::ADDRESS, high_filter)),
-            2 => Some((analog_i2c::bbtop::byte_16_opaque::ADDRESS, low_filter)),
+            0 => Some((
+                byte!(analog_i2c::bbtop::byte_14_opaque::ADDRESS),
+                high_filter,
+            )),
+            1 => Some((
+                byte!(analog_i2c::bbtop::byte_15_opaque::ADDRESS),
+                high_filter,
+            )),
+            2 => Some((
+                byte!(analog_i2c::bbtop::byte_16_opaque::ADDRESS),
+                low_filter,
+            )),
             3 => Some((
-                analog_i2c::bbtop::byte_17_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_17_opaque::ADDRESS),
                 self.parameter_ed,
             )),
             4 => Some((
-                analog_i2c::bbtop::byte_18_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_18_opaque::ADDRESS),
                 self.parameter_ee,
             )),
             5 => Some((
-                analog_i2c::bbtop::byte_19_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_19_opaque::ADDRESS),
                 self.parameter_ee,
             )),
             6 => Some((
-                analog_i2c::bbtop::byte_1c_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_1c_opaque::ADDRESS),
                 self.parameter_f0,
             )),
             7 => Some((
-                analog_i2c::bbtop::byte_1d_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_1d_opaque::ADDRESS),
                 self.parameter_f0,
             )),
             8 => Some((
-                analog_i2c::bbtop::bluetooth_tx_power_high_0::ADDRESS,
+                byte!(analog_i2c::bbtop::bluetooth_tx_power_high_0::ADDRESS),
                 BIT_6_SET.apply(self.parameter_f0),
             )),
             9 => Some((
-                analog_i2c::bbtop::bluetooth_tx_power_high_1::ADDRESS,
+                byte!(analog_i2c::bbtop::bluetooth_tx_power_high_1::ADDRESS),
                 self.parameter_f0,
             )),
             10 => Some((
-                analog_i2c::bbtop::byte_04_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_04_opaque::ADDRESS),
                 self.parameter_e9,
             )),
             11 => Some((
-                analog_i2c::bbtop::byte_05_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_05_opaque::ADDRESS),
                 self.parameter_e9,
             )),
             12 => Some((
-                analog_i2c::bbtop::byte_06_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_06_opaque::ADDRESS),
                 self.parameter_ea,
             )),
             13 => Some((
-                analog_i2c::bbtop::byte_07_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_07_opaque::ADDRESS),
                 self.parameter_ea,
             )),
             14 => Some((
-                analog_i2c::bbtop::byte_0c_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_0c_opaque::ADDRESS),
                 self.parameter_e9,
             )),
             15 => Some((
-                analog_i2c::bbtop::byte_0d_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_0d_opaque::ADDRESS),
                 self.parameter_e9,
             )),
             16 => Some((
-                analog_i2c::bbtop::byte_0e_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_0e_opaque::ADDRESS),
                 self.parameter_ea,
             )),
             17 => Some((
-                analog_i2c::bbtop::byte_0f_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_0f_opaque::ADDRESS),
                 self.parameter_ea,
             )),
             _ => None,
@@ -315,51 +369,54 @@ impl PhyI2cInitializationStageOneInputs {
         }
     }
 
-    const fn command(self, index: u8) -> Option<(Address, u8)> {
+    const fn command(self, index: u8) -> Option<(Request, u8)> {
         let parameter_ee_plus_two = self.parameter_ee.wrapping_add(2);
         match index {
-            0 => Some((analog_i2c::txrf::byte_01_opaque::ADDRESS, 0x01)),
-            1 => Some((analog_i2c::txrf::tx_capacitor_low::ADDRESS, 0x73)),
+            0 => Some((byte!(analog_i2c::txrf::byte_01_opaque::ADDRESS), 0x01)),
+            1 => Some((byte!(analog_i2c::txrf::tx_capacitor_low::ADDRESS), 0x73)),
             2 => Some((
-                analog_i2c::txrf::wifi_tx_temperature_tracking_0::ADDRESS,
+                byte!(analog_i2c::txrf::wifi_tx_temperature_tracking_0::ADDRESS),
                 0xba,
             )),
-            3 => Some((analog_i2c::txrf::byte_04_opaque::ADDRESS, 0x88)),
-            4 => Some((analog_i2c::txrf::byte_0e_opaque::ADDRESS, 0xf4)),
-            5 => Some((analog_i2c::txrf::byte_09_opaque::ADDRESS, 0x02)),
+            3 => Some((byte!(analog_i2c::txrf::byte_04_opaque::ADDRESS), 0x88)),
+            4 => Some((byte!(analog_i2c::txrf::byte_0e_opaque::ADDRESS), 0xf4)),
+            5 => Some((byte!(analog_i2c::txrf::byte_09_opaque::ADDRESS), 0x02)),
             6 => Some((
-                analog_i2c::txrf::wifi_tx_temperature_tracking_1::ADDRESS,
+                byte!(analog_i2c::txrf::wifi_tx_temperature_tracking_1::ADDRESS),
                 0xfd,
             )),
-            7 => Some((analog_i2c::txrf::byte_08_opaque::ADDRESS, 0xbf)),
-            8 => Some((analog_i2c::txrf::byte_05_opaque::ADDRESS, 0x01)),
-            9 => Some((analog_i2c::txrf::byte_06_opaque::ADDRESS, 0x11)),
-            10 => Some((analog_i2c::txrf::byte_0c_opaque::ADDRESS, 0xa7)),
-            11 => Some((analog_i2c::txrf::byte_0d_opaque::ADDRESS, 0x77)),
+            7 => Some((byte!(analog_i2c::txrf::byte_08_opaque::ADDRESS), 0xbf)),
+            8 => Some((byte!(analog_i2c::txrf::byte_05_opaque::ADDRESS), 0x01)),
+            9 => Some((byte!(analog_i2c::txrf::byte_06_opaque::ADDRESS), 0x11)),
+            10 => Some((byte!(analog_i2c::txrf::byte_0c_opaque::ADDRESS), 0xa7)),
+            11 => Some((byte!(analog_i2c::txrf::byte_0d_opaque::ADDRESS), 0x77)),
             12 => Some((
-                analog_i2c::txrf::byte_0a_opaque::ADDRESS,
+                byte!(analog_i2c::txrf::byte_0a_opaque::ADDRESS),
                 TXRF_INITIAL_RATE_CLASS,
             )),
-            13 => Some((analog_i2c::txrf::byte_0b_opaque::ADDRESS, 0x04)),
-            14 => Some((analog_i2c::txrf::rc_configuration_1::ADDRESS, 0x81)),
-            15 => Some((analog_i2c::rfpll::restart_high::ADDRESS, 0x68)),
-            16 => Some((analog_i2c::rfpll::dcode_ckgen_reset::ADDRESS, 0xa8)),
+            13 => Some((byte!(analog_i2c::txrf::byte_0b_opaque::ADDRESS), 0x04)),
+            14 => Some((byte!(analog_i2c::txrf::rc_configuration_1::ADDRESS), 0x81)),
+            15 => Some((byte!(analog_i2c::rfpll::restart_high::ADDRESS), 0x68)),
+            16 => Some((byte!(analog_i2c::rfpll::dcode_ckgen_reset::ADDRESS), 0xa8)),
             17 => Some((
-                analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS,
+                byte!(analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS),
                 self.parameter_18e,
             )),
-            18 => Some((analog_i2c::rfpll::capacitor_search_enable::ADDRESS, 0x44)),
-            19 => Some((analog_i2c::rfpll::byte_15_opaque::ADDRESS, 0x08)),
-            20 => Some((analog_i2c::sdm::low::ADDRESS, 0x00)),
-            21 => Some((analog_i2c::rfpll::byte_0d_opaque::ADDRESS, 0x0a)),
-            22 => Some((analog_i2c::bbtop::rf_close_control::ADDRESS, 0x27)),
-            23 => Some((analog_i2c::bbpll::oc_ref_div::ADDRESS, 0x70)),
+            18 => Some((
+                byte!(analog_i2c::rfpll::capacitor_search_enable::ADDRESS),
+                0x44,
+            )),
+            19 => Some((byte!(analog_i2c::rfpll::byte_15_opaque::ADDRESS), 0x08)),
+            20 => Some((byte!(analog_i2c::sdm::low::ADDRESS), 0x00)),
+            21 => Some((byte!(analog_i2c::rfpll::byte_0d_opaque::ADDRESS), 0x0a)),
+            22 => Some((byte!(analog_i2c::bbtop::rf_close_control::ADDRESS), 0x27)),
+            23 => Some((byte!(analog_i2c::bbpll::oc_ref_div::ADDRESS), 0x70)),
             24 => Some((
-                analog_i2c::bbtop::byte_18_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_18_opaque::ADDRESS),
                 parameter_ee_plus_two,
             )),
             25 => Some((
-                analog_i2c::bbtop::byte_19_opaque::ADDRESS,
+                byte!(analog_i2c::bbtop::byte_19_opaque::ADDRESS),
                 parameter_ee_plus_two,
             )),
             _ => None,
@@ -441,7 +498,81 @@ impl PhyI2cConfigurationOperation {
             }
         };
         match write {
-            Some((address, value)) => Some(PhyI2cConfigurationCommand::Write(address, value)),
+            Some((byte, value)) => Some(PhyI2cConfigurationCommand::Write(byte.address(), value)),
+            None => None,
+        }
+    }
+
+    /// The command at `index` on its routed byte, or `None` after the last:
+    /// every byte and field value is built at compile time.
+    pub const fn routed_command(self, index: u8) -> Option<RoutedCommand> {
+        let write = match self {
+            Self::ConfigureAdcRate(PhyAdcRate::Low) => {
+                return match index {
+                    0 => Some(RoutedCommand::Modify(field_value!(
+                        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION,
+                        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION_LOW
+                    ))),
+                    _ => None,
+                };
+            }
+            Self::ConfigureAdcRate(PhyAdcRate::High) => {
+                return match index {
+                    0 => Some(RoutedCommand::Modify(field_value!(
+                        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION,
+                        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION_HIGH
+                    ))),
+                    _ => None,
+                };
+            }
+            Self::BiasRegisters => bias_register_command(index),
+            Self::EnableBbpllCalibration => {
+                return match index {
+                    0 => Some(RoutedCommand::Modify(field_value!(
+                        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION,
+                        0
+                    ))),
+                    1 => Some(RoutedCommand::Read(byte!(
+                        analog_i2c::bbpll::rstb_div_adc::ADDRESS
+                    ))),
+                    _ => None,
+                };
+            }
+            Self::FilterDcap(inputs) => inputs.command(index),
+            Self::InitializationStageOne(inputs) => inputs.command(index),
+            Self::RcCalibrationSettings => {
+                return match index {
+                    0 => Some(RoutedCommand::Modify(field_value!(
+                        analog_i2c::txrf::rc_configuration_0::RC_CONFIGURATION_0,
+                        3
+                    ))),
+                    1 => Some(RoutedCommand::Modify(field_value!(
+                        analog_i2c::txrf::rc_configuration_1::RC_CONFIGURATION_1,
+                        1
+                    ))),
+                    2 => Some(RoutedCommand::Modify(field_value!(
+                        analog_i2c::txrf::rc_calibration_enable::RC_CONFIGURATION_2,
+                        9
+                    ))),
+                    _ => None,
+                };
+            }
+            Self::Sar2Initialization => {
+                return match index {
+                    0 => Some(RoutedCommand::Modify(field_value!(
+                        analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR,
+                        0x05
+                    ))),
+                    1 => Some(RoutedCommand::Write(
+                        byte!(analog_i2c::saradc::adc_sar2_initial_code_low_addr::ADDRESS),
+                        0x78,
+                    )),
+                    _ => None,
+                };
+            }
+        };
+        match write {
+            Some((byte, value)) => Some(RoutedCommand::Write(byte, value)),
             None => None,
         }
     }
@@ -546,7 +677,11 @@ mod tests {
         assert_eq!(row.1, 0x08);
         assert_eq!(
             PhyI2cInitializationStageOneInputs::new(0, 0).command(12),
-            Some((analog_i2c::txrf::byte_0a_opaque::ADDRESS, 0x08)),
+            Some((
+                crate::peripherals::analog_bus::routed(analog_i2c::txrf::byte_0a_opaque::ADDRESS)
+                    .expect("a host serves the TXRF block"),
+                0x08
+            )),
         );
     }
 }

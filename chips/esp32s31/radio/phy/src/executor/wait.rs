@@ -201,6 +201,23 @@ pub enum Polled {
     ToneSarReady,
     /// The power detector's SAR ready word, read inside one short settle.
     PwdetReady,
+    /// The frequency control's ready word after a table frequency's switch
+    /// (`phy_wait_freq_set_busy`): its samples.
+    FrequencyReady,
+    /// The RFPLL calibration's lock status (`phy_wait_rfpll_cal_end`): its
+    /// reads, each after its settle.
+    RfpllLock,
+    /// One wait of an analog-bus command: before its start, or for its
+    /// completion.
+    BusCommand,
+    /// A PBUS force test's wait.
+    PbusForceTest,
+    /// The SDM's stable value after the analog supply opens
+    /// (`phy_wait_i2c_sdm_stable`): its samples, each a bus read.
+    SdmStable,
+    /// The charge pump calibration's lock status (`phy_rfpll_chgp_cal`): its
+    /// reads, each after its settle.
+    ChargePumpLock,
 }
 
 /// Where a timer's waits are counted: each wait's kind, the time it asked

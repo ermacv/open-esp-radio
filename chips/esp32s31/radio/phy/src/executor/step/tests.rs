@@ -17,14 +17,8 @@ impl crate::executor::wait::PhyShortDelay for TestDelay {
 
 use crate::executor::test_clock::VirtualClock;
 use crate::{
-    analog::{
-        i2c::analog_i2c,
-        temperature::{
-            PhyTemperatureAction, PhyTemperatureCompletion, PhyTemperatureI2cBinding,
-            PhyTemperatureOutcome, PhyTemperatureTransition,
-        },
-    },
-    calibration::cold::PhyColdI2cRequest,
+    calibration::cold::{PhyColdI2cAction, PhyColdI2cObservation, PhyColdI2cTransaction},
+    channel::{PhyChipChannelCompletion, PhyChipChannelExternalBinding},
 };
 use oer_portable_clock::Clock;
 use oer_portable_time::Duration;
@@ -68,7 +62,8 @@ pub(crate) struct Io {
     power_gain_entries: Vec<oer_chips_esp32s31_hal::types::PhyGainMemoryEntry>,
     power_gain_failure: Option<usize>,
     channel_base_reads: usize,
-    code: u8,
+    /// The answer of the channel's one direct command.
+    channel_answer: Option<PhyChipChannelCompletion>,
     byte: u8,
     busy: Rc<Cell<bool>>,
     pub(crate) atoms: Rc<Cell<usize>>,
@@ -283,15 +278,17 @@ impl Io {
         }
         .map_err(|_| Failure::Binding)
     }
-    pub(super) fn temperature_code(&mut self) -> u8 {
+    pub(super) fn channel_direct(&mut self) -> Result<PhyChipChannelCompletion, Failure> {
         self.atom();
-        self.code
+        self.channel_answer.take().ok_or(Failure::Binding)
     }
 }
 impl Registers for Io {
     fn advance<
         D: crate::executor::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
     >(
         &mut self,
         job: &mut Job<'_>,
@@ -302,7 +299,9 @@ impl Registers for Io {
     }
     fn advance_power<
         D: crate::executor::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
     >(
         &mut self,
         child: &mut crate::tracking::parameters::PhyParamTrackingTxPowerTransition<'_>,
@@ -321,266 +320,22 @@ impl Registers for Io {
         )
         .unwrap_or_else(Step::Failure)
     }
-    fn i2c_status(&mut self) -> u8 {
-        self.atom();
-        u8::from(self.busy.get())
-    }
 }
 fn context() -> (Waker, Arc<WakeCount>) {
     let wakes = Arc::new(WakeCount(std::sync::atomic::AtomicUsize::new(0)));
     (Waker::from(wakes.clone()), wakes)
 }
-fn read() -> PhyColdI2cTransaction {
-    PhyColdI2cTransaction::new(PhyColdI2cRequest::read_field(
-        analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC,
-    ))
-}
-#[test]
-fn every_hardware_atom_yields_even_when_the_timer_is_already_ready() {
-    let clock = VirtualClock::<1>::new();
-    let mut io = Io::default();
-    let atoms = io.atoms.clone();
-    let mut transaction = PhyColdI2cTransaction::new(PhyColdI2cRequest::write_field(
-        analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC
-            .place(15)
-            .unwrap(),
-    ));
-    let mut job =
-        Job::i2c(&mut transaction, clock.now(), I2cTiming::Direct).expect("deadline fits");
-    let mut stats = EngineTiming::default();
-    let (waker, wakes) = context();
-    let mut cx = Context::from_waker(&waker);
-    {
-        let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-            &mut job,
-            &mut io,
-            &clock,
-            Some(&mut stats),
-            None,
-            None
-        ));
-        for _ in 0..4 {
-            let before = atoms.get();
-            assert!(future.as_mut().poll(&mut cx).is_pending());
-            assert_eq!(atoms.get() - before, 1);
-        }
-        assert!(matches!(future.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
-    }
-    assert_eq!(atoms.get(), 4);
-    assert_eq!(wakes.0.load(std::sync::atomic::Ordering::Relaxed), 4);
-    assert_eq!(
-        (stats.polls, stats.pending, stats.resumes, stats.ready_edges),
-        (5, 4, 0, 2)
-    );
-    assert!(!stats.invalid);
-}
-#[test]
-fn timer_wait_does_no_atoms_until_the_deadline_and_records_resume_lateness() {
-    let clock = VirtualClock::<1>::new();
-    let mut io = Io::default();
-    let busy = io.busy.clone();
-    let atoms = io.atoms.clone();
-    let mut transaction = read();
-    let mut job =
-        Job::i2c(&mut transaction, clock.now(), I2cTiming::Temperature).expect("deadline fits");
-    let mut stats = EngineTiming::default();
-    let (waker, _) = context();
-    let mut cx = Context::from_waker(&waker);
-    {
-        let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-            &mut job,
-            &mut io,
-            &clock,
-            Some(&mut stats),
-            None,
-            None
-        ));
-        assert!(future.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(atoms.get(), 1);
-        assert!(future.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(atoms.get(), 1);
-        busy.set(true);
-        clock.advance(Duration::from_micros(1)).expect("time fits");
-        assert!(future.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(atoms.get(), 2);
-        assert!(future.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(atoms.get(), 2);
-        busy.set(false);
-        clock.advance(Duration::from_micros(3)).expect("time fits");
-        assert!(future.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(atoms.get(), 3);
-        assert!(future.as_mut().poll(&mut cx).is_ready());
-    }
-    assert_eq!(stats.maximum_ready_micros, 4);
-    assert_eq!(stats.maximum_lateness_micros, 2);
-    assert_eq!((stats.polls, stats.pending, stats.ready_edges), (6, 5, 1));
-}
-#[test]
-fn a_late_sample_consumes_a_finished_answer_and_times_out_only_a_busy_bus() {
-    // At the deadline and after it, the one sample decides: a finished answer
-    // is consumed however late the job resumed; a bus still busy times out.
-    for (late, busy) in [
-        (20, false),
-        (21, false),
-        (500, false),
-        (20, true),
-        (21, true),
-    ] {
-        let clock = VirtualClock::<1>::new();
-        let mut io = Io::default();
-        let mut transaction = read();
-        let mut job =
-            Job::i2c(&mut transaction, clock.now(), I2cTiming::Direct).expect("deadline fits");
-        assert_eq!(
-            io.advance::<TestDelay, _>(&mut job, &clock, clock.now()),
-            Step::Runnable
-        );
-        clock
-            .advance(Duration::from_micros(late))
-            .expect("time fits");
-        io.busy.set(busy);
-        let next = io.advance::<TestDelay, _>(&mut job, &clock, clock.now());
-        assert_eq!(io.atoms.get(), 2, "one sample after {late} us");
-        if busy {
-            assert_eq!(next, Step::Failure(Failure::TimedOut));
-            assert!(matches!(
-                transaction.action(),
-                PhyColdI2cAction::AwaitReadCompletionEdge { .. }
-            ));
-        } else {
-            assert_eq!(next, Step::Runnable);
-            assert!(matches!(
-                io.advance::<TestDelay, _>(&mut job, &clock, clock.now()),
-                Step::Complete
-            ));
-            assert!(matches!(
-                transaction.action(),
-                PhyColdI2cAction::Complete(_)
-            ));
-        }
-    }
+/// A channel job of one direct command, which the fixture answers with
+/// `answer`.
+fn direct(io: &mut Io, answer: PhyChipChannelCompletion) -> Option<PhyChipChannelExternalBinding> {
+    io.channel_answer = Some(answer);
+    Some(PhyChipChannelExternalBinding::Temperature)
 }
 
-#[test]
-fn a_start_busy_at_its_deadline_gets_one_last_attempt() {
-    for busy in [false, true] {
-        let clock = VirtualClock::<1>::new();
-        let mut io = Io::default();
-        let mut transaction = read();
-        let mut job =
-            Job::i2c(&mut transaction, clock.now(), I2cTiming::Temperature).expect("deadline fits");
-        io.busy.set(true);
-        assert!(matches!(
-            io.advance::<TestDelay, _>(&mut job, &clock, clock.now()),
-            Step::WaitAt(_)
-        ));
-        // The executor resumes the job far beyond the busy-at-start bound.
-        clock
-            .advance(Duration::from_micros(300))
-            .expect("time fits");
-        io.busy.set(busy);
-        let next = io.advance::<TestDelay, _>(&mut job, &clock, clock.now());
-        assert_eq!(io.atoms.get(), 2);
-        if busy {
-            assert_eq!(next, Step::Failure(Failure::TimedOut));
-            assert!(matches!(
-                transaction.action(),
-                PhyColdI2cAction::StartRead { .. }
-            ));
-        } else {
-            // Published: the answer window now runs from this start.
-            assert!(matches!(next, Step::WaitAt(_)));
-            assert!(matches!(
-                transaction.action(),
-                PhyColdI2cAction::AwaitReadCompletionEdge { .. }
-            ));
-        }
-    }
-}
-#[test]
-fn overflowing_deadlines_are_typed_failures_before_publication() {
-    let clock = VirtualClock::<1>::starting_at(Instant::from_micros(u64::MAX - 10));
-    let mut transaction = read();
-    assert!(matches!(
-        Job::i2c(&mut transaction, clock.now(), I2cTiming::Direct),
-        Err(Failure::DeadlineOverflow)
-    ));
-}
-fn old_temperature(io: &mut Io) -> PhyTemperatureOutcome {
-    let mut transition = PhyTemperatureTransition::new();
-    loop {
-        match transition.action() {
-            PhyTemperatureAction::Complete(outcome) => return outcome,
-            PhyTemperatureAction::SampleCode => transition
-                .advance(PhyTemperatureCompletion::CodeSampled {
-                    value: io.temperature_code(),
-                })
-                .expect("sample matches"),
-            action => {
-                let mut binding = PhyTemperatureI2cBinding::new(action).expect("valid action");
-                while !matches!(binding.action(), PhyColdI2cAction::Complete(_)) {
-                    let t = binding.transaction_mut();
-                    match t.action() {
-                        PhyColdI2cAction::StartRead { .. }
-                        | PhyColdI2cAction::StartWrite { .. } => {
-                            io.start_i2c(t).expect("start succeeds");
-                        }
-                        _ => {
-                            io.sample_i2c(t).expect("completion succeeds");
-                        }
-                    }
-                }
-                transition
-                    .advance(binding.into_completion().expect("identity matches"))
-                    .expect("completion matches");
-            }
-        }
-    }
-}
-// The complete T7 orchestration is tested below through the production helper.
-#[test]
-fn sliced_t7_matches_the_old_action_write_and_result_sequence_for_all_sensor_codes() {
-    let (waker, _) = context();
-    let mut cx = Context::from_waker(&waker);
-    for dac in [0, 5, 7, 15, 11, 10] {
-        for code in 0..=u8::MAX {
-            let clock = VirtualClock::<1>::new();
-            let mut old = Io {
-                byte: dac,
-                code,
-                ..Io::default()
-            };
-            let expected = old_temperature(&mut old);
-            let mut io = Io {
-                byte: dac,
-                code,
-                ..Io::default()
-            };
-            let atoms = io.atoms.clone();
-            let mut transition = PhyTemperatureTransition::new();
-            let actual = {
-                let mut future = core::pin::pin!(super::temperature::sample::<TestDelay, _, _>(
-                    &mut transition,
-                    &mut io,
-                    &clock,
-                    None,
-                    None
-                ));
-                loop {
-                    let before = atoms.get();
-                    let next = future.as_mut().poll(&mut cx);
-                    assert!(atoms.get() - before <= 1, "one atom per enclosing T7 poll");
-                    if let Poll::Ready(outcome) = next {
-                        break outcome.expect("T7 completes");
-                    }
-                    clock.advance_to_next_deadline();
-                }
-            };
-            assert_eq!(actual, expected);
-            assert_eq!(io.actions, old.actions);
-        }
-    }
-}
+const NOT_READY: PhyChipChannelCompletion =
+    PhyChipChannelCompletion::FrequencyReadyObserved { ready: false };
+const READY: PhyChipChannelCompletion =
+    PhyChipChannelCompletion::FrequencyReadyObserved { ready: true };
 
 #[test]
 fn an_immediately_ready_async_timer_is_not_polled_after_completion() {
@@ -623,20 +378,25 @@ fn an_immediately_ready_async_timer_is_not_polled_after_completion() {
     let clock = AsyncTimer(VirtualClock::<1>::new());
     let mut io = Io::default();
     let atoms = io.atoms.clone();
-    let mut transaction = read();
-    let mut job =
-        Job::i2c(&mut transaction, clock.now(), I2cTiming::Direct).expect("deadline fits");
+    let mut binding = direct(&mut io, NOT_READY);
+    let mut completion = None;
+    let mut job = Job::channel(&mut binding, &mut completion, clock.now()).expect("clock fits");
     let (waker, _) = context();
     let mut cx = Context::from_waker(&waker);
-    let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-        &mut job, &mut io, &clock, None, None, None
-    ));
-    assert!(future.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(atoms.get(), 1);
-    assert!(future.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(atoms.get(), 2);
-    assert!(future.as_mut().poll(&mut cx).is_ready());
-    assert_eq!(atoms.get(), 2);
+    {
+        let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
+            &mut job, &mut io, &clock, None, None
+        ));
+        assert!(future.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(atoms.get(), 1);
+        clock
+            .0
+            .advance(Duration::from_micros(1))
+            .expect("time fits");
+        assert_eq!(future.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
+        assert_eq!(atoms.get(), 1);
+    }
+    assert_eq!(completion, Some(NOT_READY));
 }
 
 /// A tally that keeps every wait it is told of.
@@ -657,25 +417,21 @@ fn a_counting_timer_is_told_of_each_yield_and_its_time() {
     use crate::executor::wait::Waited;
     let clock = VirtualClock::<1>::new();
     let kept = Kept::default();
+    clock.set_ready_peers(true);
     let timer = crate::executor::wait::PhyTimer::counted(&clock, &clock, &kept);
     let mut io = Io::default();
-    let mut transaction = read();
-    let mut job =
-        Job::i2c(&mut transaction, clock.now(), I2cTiming::Direct).expect("deadline fits");
+    let mut binding = direct(&mut io, READY);
+    let mut completion = None;
+    let mut job = Job::channel(&mut binding, &mut completion, clock.now()).expect("clock fits");
     let (waker, _) = context();
     let mut cx = Context::from_waker(&waker);
     let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-        &mut job, &mut io, &timer, None, None, None
+        &mut job, &mut io, &timer, None, None
     ));
     assert!(future.as_mut().poll(&mut cx).is_pending());
     clock.advance(Duration::from_micros(3)).expect("time fits");
-    assert!(future.as_mut().poll(&mut cx).is_pending());
-    clock.advance(Duration::from_micros(5)).expect("time fits");
     assert!(future.as_mut().poll(&mut cx).is_ready());
-    assert_eq!(
-        *kept.0.borrow(),
-        [(Waited::Yield, 0, 3), (Waited::Yield, 0, 5)]
-    );
+    assert_eq!(*kept.0.borrow(), [(Waited::Yield, 0, 3)]);
 }
 
 #[test]
@@ -686,101 +442,20 @@ fn a_counting_timer_is_told_of_each_retry_with_what_it_asked_and_took() {
     let kept = Kept::default();
     let timer = crate::executor::wait::PhyTimer::counted(&clock, &clock, &kept);
     let mut io = Io::default();
-    let busy = io.busy.clone();
-    let mut transaction = read();
-    let mut job =
-        Job::i2c(&mut transaction, clock.now(), I2cTiming::Temperature).expect("deadline fits");
+    let mut binding = direct(&mut io, NOT_READY);
+    let mut completion = None;
+    let mut job = Job::channel(&mut binding, &mut completion, clock.now()).expect("clock fits");
     let (waker, _) = context();
     let mut cx = Context::from_waker(&waker);
     let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-        &mut job, &mut io, &timer, None, None, None
+        &mut job, &mut io, &timer, None, None
     ));
-    busy.set(true);
     assert!(future.as_mut().poll(&mut cx).is_pending());
     let asked = kept.0.borrow().len();
     clock.advance(Duration::from_micros(7)).expect("time fits");
-    busy.set(false);
-    let _resumed = future.as_mut().poll(&mut cx);
-    let kept = kept.0.borrow();
+    assert!(future.as_mut().poll(&mut cx).is_ready());
     assert_eq!(asked, 0, "a wait is counted when it ends");
-    let (kind, asked, taken) = kept[0];
-    assert_eq!(kind, Waited::EngineRetry);
-    assert!(asked > 0 && asked <= 7, "asked {asked}");
-    assert_eq!(taken, 7);
-}
-
-#[test]
-fn preparation_trace_survives_a_late_timeout_of_a_busy_bus() {
-    for not_ready_checks in [false, true] {
-        let clock = VirtualClock::<1>::new();
-        let mut io = Io::default();
-        let busy = io.busy.clone();
-        let mut transaction = read();
-        let mut job =
-            Job::i2c(&mut transaction, clock.now(), I2cTiming::Temperature).expect("deadline fits");
-        let mut stats = EngineTiming::default();
-        let mut trace = ReadinessTrace::default();
-        let (waker, _) = context();
-        let mut cx = Context::from_waker(&waker);
-        {
-            let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-                &mut job,
-                &mut io,
-                &clock,
-                Some(&mut stats),
-                Some(&mut trace),
-                None
-            ));
-            assert!(future.as_mut().poll(&mut cx).is_pending());
-            if not_ready_checks {
-                busy.set(true);
-                clock.advance(Duration::from_micros(1)).expect("time fits");
-                assert!(future.as_mut().poll(&mut cx).is_pending());
-                clock.advance(Duration::from_micros(2)).expect("time fits");
-                assert!(future.as_mut().poll(&mut cx).is_pending());
-            }
-            // The bus is still busy when the job resumes late.
-            busy.set(true);
-            clock
-                .advance(Duration::from_micros(130))
-                .expect("time fits");
-            assert_eq!(
-                future.as_mut().poll(&mut cx),
-                Poll::Ready(Err(Failure::TimedOut))
-            );
-        }
-        assert_eq!(trace.commands, 1);
-        // The late check sampled the bus and found it still busy.
-        assert_eq!(trace.failure_busy, Some(1));
-        assert_eq!(
-            trace.maximum_first_check_micros,
-            if not_ready_checks { 1 } else { 130 }
-        );
-        assert_eq!(
-            trace.failure_elapsed_micros,
-            if not_ready_checks { 133 } else { 130 }
-        );
-        assert_eq!(trace.failure_lateness_micros, 129);
-        assert_eq!(stats.maximum_lateness_micros, 129);
-        assert_eq!(
-            trace
-                .not_ready_samples()
-                .iter()
-                .map(|s| s.elapsed_micros)
-                .collect::<Vec<_>>(),
-            if not_ready_checks {
-                std::vec![1, 3, 133]
-            } else {
-                std::vec![130]
-            }
-        );
-        assert!(trace.complete());
-        assert_eq!(io.actions.len(), if not_ready_checks { 4 } else { 2 });
-        assert!(matches!(
-            transaction.action(),
-            PhyColdI2cAction::AwaitReadCompletionEdge { .. }
-        ));
-    }
+    assert_eq!(*kept.0.borrow(), [(Waited::EngineRetry, 1, 7)]);
 }
 
 #[test]
@@ -836,18 +511,14 @@ fn runnable_yields_without_constructing_or_polling_a_timer() {
         polled: Cell::new(0),
     };
     let mut io = Io::default();
-    let mut job = Job::code(clock.now()).expect("deadline fits");
-    let mut trace = ReadinessTrace::default();
+    let mut binding = direct(&mut io, READY);
+    let mut completion = None;
+    let mut job = Job::channel(&mut binding, &mut completion, clock.now()).expect("clock fits");
     let (waker, wakes) = context();
     let mut cx = Context::from_waker(&waker);
     {
         let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-            &mut job,
-            &mut io,
-            &timer,
-            None,
-            Some(&mut trace),
-            None
+            &mut job, &mut io, &timer, None, None
         ));
         assert!(future.as_mut().poll(&mut cx).is_pending());
         clock.advance(Duration::from_micros(3)).expect("time fits");
@@ -855,177 +526,6 @@ fn runnable_yields_without_constructing_or_polling_a_timer() {
     }
     assert_eq!((timer.constructed.get(), timer.polled.get()), (0, 0));
     assert_eq!(wakes.0.load(std::sync::atomic::Ordering::Relaxed), 1);
-    assert_eq!(
-        (
-            trace.yields,
-            trace.yield_total_micros,
-            trace.yield_maximum_micros
-        ),
-        (1, 3, 3)
-    );
-}
-
-struct CommandCost<'a> {
-    io: Io,
-    clock: &'a VirtualClock<1>,
-}
-impl Registers for CommandCost<'_> {
-    fn advance<
-        D: crate::executor::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
-    >(
-        &mut self,
-        job: &mut Job<'_>,
-        clock: &C,
-        now: Instant,
-    ) -> Step {
-        let step = self.io.advance::<D, _>(job, clock, now);
-        if job.first_wait {
-            self.clock
-                .advance(Duration::from_micros(3))
-                .expect("time fits");
-        }
-        step
-    }
-    fn i2c_status(&mut self) -> u8 {
-        self.io.i2c_status()
-    }
-}
-
-#[test]
-fn a_resume_late_beyond_the_answer_window_consumes_the_finished_answer() {
-    // The tracking tick's temperature read yields while it waits; P2 peers
-    // and interrupts may resume it far beyond the window. The hardware
-    // answered meanwhile: the read completes instead of poisoning the domain.
-    let clock = VirtualClock::<1>::new();
-    let mut io = Io::default();
-    let mut transaction = read();
-    let mut job =
-        Job::i2c(&mut transaction, clock.now(), I2cTiming::Temperature).expect("deadline fits");
-    let (waker, _) = context();
-    let mut cx = Context::from_waker(&waker);
-    {
-        let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-            &mut job, &mut io, &clock, None, None, None
-        ));
-        assert!(future.as_mut().poll(&mut cx).is_pending());
-        clock
-            .advance(Duration::from_micros(10 * T7_ANSWER_MICROS))
-            .expect("time fits");
-        let mut result = future.as_mut().poll(&mut cx);
-        if result.is_pending() {
-            result = future.as_mut().poll(&mut cx);
-        }
-        assert_eq!(result, Poll::Ready(Ok(())));
-    }
-    assert!(matches!(
-        transaction.action(),
-        PhyColdI2cAction::Complete(_)
-    ));
-}
-
-#[test]
-fn t7_answer_window_starts_after_publication_and_times_out_only_a_busy_bus() {
-    for (late, busy) in [(0, false), (1, false), (0, true), (1, true)] {
-        let clock = VirtualClock::<1>::new();
-        let mut registers = CommandCost {
-            io: Io::default(),
-            clock: &clock,
-        };
-        let bus = registers.io.busy.clone();
-        let mut transaction = read();
-        let mut job =
-            Job::i2c(&mut transaction, clock.now(), I2cTiming::Temperature).expect("deadline fits");
-        let (waker, _) = context();
-        let mut cx = Context::from_waker(&waker);
-        {
-            let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-                &mut job,
-                &mut registers,
-                &clock,
-                None,
-                None,
-                None
-            ));
-            assert!(future.as_mut().poll(&mut cx).is_pending());
-            clock
-                .advance(Duration::from_micros(T7_ANSWER_MICROS + late))
-                .expect("time fits");
-            bus.set(busy);
-            let result = future.as_mut().poll(&mut cx);
-            if busy {
-                assert_eq!(result, Poll::Ready(Err(Failure::TimedOut)));
-            } else {
-                assert!(result.is_pending());
-                assert_eq!(future.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
-            }
-        }
-        // The publication and the one sample at or after the window's end.
-        assert_eq!(registers.io.actions.len(), 2);
-    }
-}
-
-#[test]
-fn overflow_after_publication_is_typed_and_does_not_sample_the_bus() {
-    let clock =
-        VirtualClock::<1>::starting_at(Instant::from_micros(u64::MAX - T7_ANSWER_MICROS - 2));
-    let mut registers = CommandCost {
-        io: Io::default(),
-        clock: &clock,
-    };
-    let mut transaction = read();
-    let mut job =
-        Job::i2c(&mut transaction, clock.now(), I2cTiming::Temperature).expect("admission fits");
-    let (waker, _) = context();
-    let mut cx = Context::from_waker(&waker);
-    {
-        let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-            &mut job,
-            &mut registers,
-            &clock,
-            None,
-            None,
-            None
-        ));
-        assert_eq!(
-            future.as_mut().poll(&mut cx),
-            Poll::Ready(Err(Failure::DeadlineOverflow))
-        );
-    }
-    assert_eq!(registers.io.actions.len(), 1);
-}
-
-#[test]
-fn a_voluntary_yield_between_rmw_commands_is_not_a_hardware_timeout() {
-    let clock = VirtualClock::<1>::new();
-    let mut io = Io::default();
-    let atoms = io.atoms.clone();
-    let mut transaction = PhyColdI2cTransaction::new(PhyColdI2cRequest::write_field(
-        analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC
-            .place(15)
-            .unwrap(),
-    ));
-    let mut job =
-        Job::i2c(&mut transaction, clock.now(), I2cTiming::Temperature).expect("deadline fits");
-    let (waker, _) = context();
-    let mut cx = Context::from_waker(&waker);
-    {
-        let mut future = core::pin::pin!(drive::<TestDelay, _, _>(
-            &mut job, &mut io, &clock, None, None, None
-        ));
-        for _ in 0..4 {
-            let before = atoms.get();
-            assert!(future.as_mut().poll(&mut cx).is_pending());
-            assert_eq!(atoms.get() - before, 1);
-            clock.advance(Duration::from_micros(40)).expect("time fits");
-        }
-        assert_eq!(future.as_mut().poll(&mut cx), Poll::Ready(Ok(())));
-    }
-    assert_eq!(atoms.get(), 4);
-    assert!(matches!(
-        transaction.action(),
-        PhyColdI2cAction::Complete(_)
-    ));
 }
 
 #[test]
@@ -1307,8 +807,9 @@ fn rfpll_rmw_keeps_the_captured_byte_and_model_owner_across_the_checkpoint() {
             io.rfpll_actions,
             [Action::Search(search::Action::ReadInitialCap)]
         );
-        let captured = analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE
-            .insert_truncated(0xa5, 1);
+        let captured =
+            crate::analog::i2c::analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE
+                .insert_truncated(0xa5, 1);
         io.byte = 0;
         let before = io.actions.len();
         assert_eq!(
@@ -1399,7 +900,7 @@ fn rfpll_standalone_search_returns_after_its_last_write() {
         let mut job =
             Job::rfpll(rfpll::Cursor::Search(&mut search), clock.now()).expect("deadline fits");
         let mut driver = core::pin::pin!(drive::<TestDelay, _, _>(
-            &mut job, &mut io, &clock, None, None, None
+            &mut job, &mut io, &clock, None, None
         ));
         loop {
             if let Poll::Ready(result) = driver.as_mut().poll(&mut cx) {
@@ -1457,7 +958,7 @@ fn rfpll_pending_failure_and_cancellation_keep_the_thermal_envelope_unrestored()
             )
             .expect("deadline fits");
             let mut driver = core::pin::pin!(drive::<TestDelay, _, _>(
-                &mut job, &mut io, &clock, None, None, None
+                &mut job, &mut io, &clock, None, None
             ));
             loop {
                 if let Poll::Ready(result) = driver.as_mut().poll(&mut cx) {
@@ -1493,7 +994,7 @@ fn rfpll_pending_failure_and_cancellation_keep_the_thermal_envelope_unrestored()
         let mut job = Job::rfpll(rfpll::Cursor::Correction(&mut correction), clock.now())
             .expect("deadline fits");
         let mut driver = core::pin::pin!(drive::<TestDelay, _, _>(
-            &mut job, &mut io, &clock, None, None, None
+            &mut job, &mut io, &clock, None, None
         ));
         assert!(driver.as_mut().poll(&mut cx).is_pending());
     }
@@ -1572,7 +1073,6 @@ fn rfpll_driver_wakes_once_per_checkpoint_without_a_timer_or_gap_timeout() {
                 &mut io,
                 &timer,
                 Some(&mut stats),
-                None,
                 observed.then_some(&mut trace)
             ));
             loop {
@@ -1628,7 +1128,6 @@ fn rfpll_ready_peer_stops_after_each_atom() {
             &mut io,
             clock.as_ref(),
             Some(&mut timing),
-            None,
             None
         ));
         for _ in 0..3 {
@@ -1689,7 +1188,6 @@ fn rfpll_no_peer_guard_and_peer_arriving_during_a_poll_bound_continuation() {
                 &mut io,
                 clock.as_ref(),
                 Some(&mut timing),
-                None,
                 None
             ));
             assert!(driver.as_mut().poll(&mut cx).is_pending());

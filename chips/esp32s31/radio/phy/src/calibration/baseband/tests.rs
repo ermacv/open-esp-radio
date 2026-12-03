@@ -471,8 +471,8 @@ fn every_generated_word_records_the_base_gain_it_came_from() {
 fn every_parent_step_produces_the_vendor_s_register_action() {
     use super::PhyBbInitStep as Step;
     let failure = super::PhyBbInitFailure::Temperature {
-        pass: 1,
-        failure: crate::analog::temperature::PhyTemperatureFailure::InvalidDac(0),
+        pass: super::PhyBbTemperaturePass::First,
+        fault: crate::fault::PhyFault::TemperatureDac,
     };
     let rx_table = PhyRxTableInitParameters {
         parameter_002: 0xa5,

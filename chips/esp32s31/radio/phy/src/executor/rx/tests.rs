@@ -93,7 +93,7 @@ impl Hardware for Fake<'_> {
         self.atom();
         Ok(())
     }
-    fn pbus<C: Clock + oer_portable_settle::SettleCounter>(
+    fn pbus<C: Clock + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally>(
         &mut self,
         _: &C,
         _: ForceTest,
@@ -145,7 +145,10 @@ impl Hardware for Fake<'_> {
                 )
         }
     }
-    fn frequency<D: PhyShortDelay, C: Clock + oer_portable_settle::SettleCounter>(
+    fn frequency<
+        D: PhyShortDelay,
+        C: Clock + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    >(
         &mut self,
         _: &C,
         _: TableFrequency,
@@ -154,7 +157,9 @@ impl Hardware for Fake<'_> {
         self.atom();
         Ok(())
     }
-    fn write_field<C: Clock + oer_portable_settle::SettleCounter>(
+    fn write_field<
+        C: Clock + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    >(
         &mut self,
         _: &C,
         _: crate::analog::i2c::FieldValue,

@@ -804,7 +804,9 @@ const fn tx_on(index: u8) -> ForceTest {
 /// # Errors
 ///
 /// The first command whose window ran out.
-fn cleanup_force_tests<K: oer_portable_settle::SettleCounter + ?Sized>(
+fn cleanup_force_tests<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,

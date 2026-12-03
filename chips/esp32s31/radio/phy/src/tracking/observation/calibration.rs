@@ -7,7 +7,7 @@ pub(crate) fn channel(action: &Channel) -> u8 {
         Channel::SetAgc { .. } => 1,
         Channel::ForceTxRx(_) => 2,
         Channel::SetBbpllCalibration { .. } => 3,
-        Channel::Temperature(_) => 4,
+        Channel::Temperature => 4,
         Channel::StartFrequencySwitch { .. } => 5,
         Channel::DelayMicros { .. } => 6,
         Channel::ClearFrequencySwitch => 7,

@@ -55,7 +55,9 @@ pub enum PhyRegisterAction {
     },
     Rf(crate::analog::i2c::PhyRfInitPrefixAction),
     Baseband(crate::calibration::baseband::PhyBbInitAction),
-    Temperature(crate::analog::temperature::PhyTemperatureAction),
+    /// The temperature read, whole: its driver runs
+    /// [`crate::analog::temperature::temperature`].
+    Temperature,
     ReadFinalI2c {
         address: crate::analog::i2c::Address,
     },
@@ -87,7 +89,7 @@ impl PhyRegisterAction {
             Self::SampleI2cMasterReset { .. } => PhyRegisterStage::I2cMasterResetSample,
             Self::Rf(_) => PhyRegisterStage::Rf,
             Self::Baseband(_) => PhyRegisterStage::Baseband,
-            Self::Temperature(_) => PhyRegisterStage::Temperature,
+            Self::Temperature => PhyRegisterStage::Temperature,
             Self::ReadFinalI2c { .. } => PhyRegisterStage::FinalI2cRead,
         }
     }
@@ -108,7 +110,7 @@ pub enum PhyRegisterCompletion {
     },
     Rf(crate::analog::i2c::PhyRfInitPrefixCompletion),
     Baseband(crate::calibration::baseband::PhyBbInitCompletion),
-    Temperature(crate::analog::temperature::PhyTemperatureCompletion),
+    Temperature(Result<crate::analog::temperature::PhyTemperatureOutcome, crate::fault::PhyFault>),
     FinalI2cRead {
         address: crate::analog::i2c::Address,
         value: u8,
@@ -120,10 +122,15 @@ pub enum PhyRegisterCompletion {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRegisterFailure {
-    I2cMasterResetTimedOut { host: Host, samples: u16 },
+    I2cMasterResetTimedOut {
+        host: Host,
+        samples: u16,
+    },
     Rf(crate::analog::i2c::PhyRfInitPrefixOutcome),
     Baseband(crate::calibration::baseband::PhyBbInitFailure),
-    Temperature(crate::analog::temperature::PhyTemperatureFailure),
+    /// The temperature read; the record keeps
+    /// [`crate::record::WaitSite::RegistrationTemperature`].
+    Temperature(crate::fault::PhyFault),
     FinalI2cDeadlineExceeded,
 }
 
@@ -219,7 +226,7 @@ enum Phase {
     ApplyProfile,
     Rf(crate::calibration::cold::PhyRfColdInit),
     Baseband(crate::calibration::baseband::PhyBbInitTransition),
-    Temperature(crate::analog::temperature::PhyTemperatureTransition),
+    Temperature,
     Tail(TailStep),
     Cleanup {
         step: TailStep,
@@ -584,35 +591,14 @@ impl PhyRegisterTransition {
                     }
                 }
             }
-            Phase::Temperature(transition) => match transition.action() {
-                crate::analog::temperature::PhyTemperatureAction::Complete(outcome) => {
-                    let Some(control) = self.temperature_control else {
-                        self.phase = Some(Phase::Temperature(transition));
-                        return Err(PhyRegisterTransitionError::MissingStateOwner);
-                    };
-                    state.apply_register_temperature_outcome(control, outcome);
-                    // Cache replay is intentionally not exposed until the
-                    // driver owns restoration of every retained RF/baseband
-                    // hardware value. Every supported path therefore backs up
-                    // the fresh full-calibration result.
-                    self.phase = Some(Phase::Tail(TailStep::BackupCalibration));
-                    Ok(PhyRegisterLocalStep::StateAdvanced)
-                }
-                crate::analog::temperature::PhyTemperatureAction::Failed(failure) => {
-                    self.begin_cleanup(PhyRegisterFailure::Temperature(failure));
-                    Ok(PhyRegisterLocalStep::StateAdvanced)
-                }
-                action => {
-                    self.phase = Some(Phase::Temperature(transition));
-                    Ok(PhyRegisterLocalStep::External(
-                        PhyRegisterAction::Temperature(action),
-                    ))
-                }
-            },
+            Phase::Temperature => {
+                self.phase = Some(Phase::Temperature);
+                Ok(PhyRegisterLocalStep::External(
+                    PhyRegisterAction::Temperature,
+                ))
+            }
             Phase::Tail(TailStep::Temperature) => {
-                self.phase = Some(Phase::Temperature(
-                    crate::analog::temperature::PhyTemperatureTransition::new(),
-                ));
+                self.phase = Some(Phase::Temperature);
                 Ok(PhyRegisterLocalStep::StateAdvanced)
             }
             Phase::Tail(TailStep::BackupCalibration) => {
@@ -803,13 +789,24 @@ impl PhyRegisterTransition {
             {
                 Phase::Tail(TailStep::Temperature)
             }
-            (Phase::Temperature(mut transition), PhyRegisterCompletion::Temperature(completed)) => {
-                if transition.advance(completed).is_err() {
-                    self.phase = Some(Phase::Temperature(transition));
-                    return Err(PhyRegisterTransitionError::WrongCompletion);
+            (Phase::Temperature, PhyRegisterCompletion::Temperature(result)) => match result {
+                Ok(outcome) => {
+                    let Some(control) = self.temperature_control else {
+                        self.phase = Some(Phase::Temperature);
+                        return Err(PhyRegisterTransitionError::MissingStateOwner);
+                    };
+                    state.apply_register_temperature_outcome(control, outcome);
+                    // Cache replay is intentionally not exposed until the
+                    // driver owns restoration of every retained RF/baseband
+                    // hardware value. Every supported path therefore backs up
+                    // the fresh full-calibration result.
+                    Phase::Tail(TailStep::BackupCalibration)
                 }
-                Phase::Temperature(transition)
-            }
+                Err(fault) => {
+                    self.begin_cleanup(PhyRegisterFailure::Temperature(fault));
+                    return Ok(());
+                }
+            },
             (Phase::Tail(TailStep::BbpllOff), PhyRegisterCompletion::Mmio(completed))
                 if completed.action
                     == (PhyRegisterMmioAction::SetBbpllCalibration {
@@ -1167,7 +1164,9 @@ pub enum PhyRegisterExternalBinding {
     ResetSample(PhyRegisterResetSampleBinding),
     Rf(crate::calibration::cold::PhyColdExternalBinding),
     Baseband(crate::calibration::baseband::PhyBbExternalBinding),
-    Temperature(crate::analog::temperature::PhyTemperatureExternalBinding),
+    /// The temperature read, whole: its driver runs
+    /// [`crate::analog::temperature::temperature`].
+    Temperature,
     FinalI2c(PhyRegisterFinalI2cBinding),
 }
 
@@ -1192,11 +1191,7 @@ impl PhyRegisterExternalBinding {
                     .map(Self::Baseband)
                     .map_err(|_| PhyRegisterBindingError::UnsupportedAction)
             }
-            PhyRegisterAction::Temperature(action) => {
-                crate::analog::temperature::PhyTemperatureExternalBinding::lower(action)
-                    .map(Self::Temperature)
-                    .map_err(|_| PhyRegisterBindingError::UnsupportedAction)
-            }
+            PhyRegisterAction::Temperature => Ok(Self::Temperature),
             PhyRegisterAction::ReadFinalI2c { .. } => {
                 PhyRegisterFinalI2cBinding::new(action).map(Self::FinalI2c)
             }

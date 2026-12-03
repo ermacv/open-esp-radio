@@ -1,9 +1,8 @@
 use super::{
-    PhyColdExternalBinding, PhyColdI2cAction, PhyColdI2cBinding, PhyColdI2cConfigurationBinding,
-    PhyColdI2cError, PhyColdI2cObservation, PhyColdI2cOutcome, PhyColdI2cRequest,
-    PhyColdI2cTransaction, PhyColdLoweringError, PhyColdMmioBinding, PhyColdObservationBinding,
-    PhyColdObservationRequest, PhyColdObservationResult, PhyColdPbusBinding, PhyColdTimerBinding,
-    phy_sdm_deadline_expired,
+    PhyColdExternalBinding, PhyColdI2cAction, PhyColdI2cBinding, PhyColdI2cError,
+    PhyColdI2cObservation, PhyColdI2cOutcome, PhyColdI2cRequest, PhyColdI2cTransaction,
+    PhyColdLoweringError, PhyColdMmioBinding, PhyColdObservationBinding, PhyColdObservationResult,
+    PhyColdPbusBinding, PhyColdTimerBinding,
 };
 use crate::analog::crystal_duty::{
     XtalDutyCalibrationAction, XtalDutyCalibrationCompletion, XtalDutyPassAction,
@@ -12,9 +11,8 @@ use crate::analog::crystal_duty::{
     XtalDutySearchCompletion,
 };
 use crate::analog::i2c::{
-    FilterDcapAction, FilterDcapParameters, I2cInit1Action, OpenI2cXpdAction, OpenI2cXpdCompletion,
-    PhyRfInitParameterSnapshot, PhyRfInitPrefixAction, PhyRfInitPrefixCompletion,
-    RcCalibrationAction, RcCalibrationCompletion, analog_i2c,
+    FilterDcapParameters, PhyRfInitParameterSnapshot, PhyRfInitPrefixAction,
+    PhyRfInitPrefixCompletion, PhyRfInitPrefixRead, analog_i2c,
 };
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use crate::calibration::estimator::PhyDcIqEnable;
@@ -115,11 +113,13 @@ fn masked_write_needs_two_distinct_external_edges() {
 
 #[test]
 fn masked_outer_write_is_two_edges_but_one_identity_bound_completion() {
-    let field = crate::analog::i2c::analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE;
+    let field = crate::analog::i2c::analog_i2c::ulp_bod::xtal_duty_calibration_path_enable::XTAL_DUTY_CALIBRATION_PATH_ENABLE;
     let address = field.address();
-    let outer_action = PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::WriteMasked {
-        value: field.place(1).unwrap(),
-    });
+    let outer_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
+        XtalDutyPassAction::WriteMasked {
+            value: field.place(1).unwrap(),
+        },
+    ));
     let mut binding = PhyColdI2cBinding::new(outer_action).unwrap();
 
     binding.read_started().unwrap();
@@ -128,7 +128,7 @@ fn masked_outer_write_is_two_edges_but_one_identity_bound_completion() {
         binding.action(),
         PhyColdI2cAction::StartWrite {
             address,
-            value: 0x83,
+            value: field.place(1).unwrap().apply(0x83),
         }
     );
     binding.write_started().unwrap();
@@ -144,8 +144,8 @@ fn masked_outer_write_is_two_edges_but_one_identity_bound_completion() {
     binding.observe_write_result(Ok(())).unwrap();
     assert_eq!(
         binding.into_completion(),
-        Ok(PhyRfInitPrefixCompletion::RcCalibration(
-            RcCalibrationCompletion::Write
+        Ok(PhyRfInitPrefixCompletion::XtalDuty(
+            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::MaskedWrite { field })
         ))
     );
 }
@@ -285,15 +285,13 @@ fn nested_calibration_mmio_keeps_every_parent_identity_field() {
 
 #[test]
 fn timer_binding_consumes_one_exact_delay_edge() {
-    let outer_action = PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::DelayMicros(100));
+    let outer_action = PhyRfInitPrefixAction::DelayMicros(10);
     let binding = PhyColdTimerBinding::new(outer_action).unwrap();
     assert_eq!(binding.outer_action(), outer_action);
-    assert_eq!(binding.micros(), 100);
+    assert_eq!(binding.micros(), 10);
     assert_eq!(
         binding.into_elapsed_completion(),
-        Ok(PhyRfInitPrefixCompletion::RcCalibration(
-            RcCalibrationCompletion::Delay
-        ))
+        Ok(PhyRfInitPrefixCompletion::DelayElapsed)
     );
 
     assert_eq!(
@@ -526,51 +524,6 @@ fn sampled_pbus_work_mode_is_bound_to_the_crystal_duty_restore() {
 }
 
 #[test]
-fn open_i2c_deadline_keeps_one_epoch_and_the_inclusive_rom_bound() {
-    assert!(!phy_sdm_deadline_expired(100, 10_099, 9_999));
-    assert!(phy_sdm_deadline_expired(100, 10_100, 9_999));
-    assert!(!phy_sdm_deadline_expired(0xffff_ff00, 0x0000_260f, 9_999));
-    assert!(phy_sdm_deadline_expired(0xffff_ff00, 0x0000_2610, 9_999));
-
-    let configure_action =
-        PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::ConfigurePowerAndPulse);
-    let configure = PhyColdObservationBinding::new(configure_action).unwrap();
-    assert_eq!(
-        configure.request(),
-        PhyColdObservationRequest::ConfigureOpenI2cPowerAndPulse
-    );
-    assert_eq!(
-        configure.into_completion(PhyColdObservationResult::OpenI2cPowerAndPulse {
-            started_at_cycle: 0xffff_ff00,
-        }),
-        Ok(PhyRfInitPrefixCompletion::OpenI2cXpd(
-            OpenI2cXpdCompletion::PowerAndPulseConfigured {
-                started_at_cycle: 0xffff_ff00
-            }
-        ))
-    );
-
-    let deadline_action = PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::CheckSdmDeadline {
-        started_at_cycle: 0xffff_ff00,
-        maximum_cycles: 9_999,
-    });
-    let deadline = PhyColdObservationBinding::new(deadline_action).unwrap();
-    assert_eq!(
-        deadline.request(),
-        PhyColdObservationRequest::CheckOpenI2cSdmDeadline {
-            started_at_cycle: 0xffff_ff00,
-            maximum_cycles: 9_999,
-        }
-    );
-    assert_eq!(
-        deadline.into_completion(PhyColdObservationResult::OpenI2cSdmDeadline { expired: false }),
-        Ok(PhyRfInitPrefixCompletion::OpenI2cXpd(
-            OpenI2cXpdCompletion::DeadlineObserved { expired: false }
-        ))
-    );
-}
-
-#[test]
 fn nested_external_edges_are_one_shot_semantic_bindings() {
     let prepare_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
         XtalDutyPassAction::Prepare(XtalDutyPrepareAction::PrepareRxDcoControlRestore),
@@ -732,37 +685,57 @@ fn external_lowering_has_no_vendor_or_synchronous_fallback_variant() {
         PhyColdExternalBinding::lower(PhyRfInitPrefixAction::ConfigureFrontEndRegisters),
         Ok(PhyColdExternalBinding::Mmio(_))
     ));
-    assert!(matches!(
-        PhyColdExternalBinding::lower(PhyRfInitPrefixAction::ConfigureBiasRegisters),
-        Ok(PhyColdExternalBinding::I2cConfiguration(_))
-    ));
-    assert!(matches!(
-        PhyColdExternalBinding::lower(PhyRfInitPrefixAction::ConfigureRcCalibrationSettings),
-        Ok(PhyColdExternalBinding::I2cConfiguration(_))
-    ));
-    assert!(matches!(
-        PhyColdExternalBinding::lower(PhyRfInitPrefixAction::ConfigureSar2),
-        Ok(PhyColdExternalBinding::I2cConfiguration(_))
-    ));
-
-    let address = analog_i2c::rfpll::capacitor_low::ADDRESS;
-    assert!(matches!(
-        PhyColdExternalBinding::lower(PhyRfInitPrefixAction::ReadParameter18e { address }),
-        Ok(PhyColdExternalBinding::I2c(_))
-    ));
+    use oer_chips_esp32s31_hal::radio::phy::i2c::{
+        PhyAdcRate, PhyI2cConfigurationOperation as Operation,
+    };
+    // Each procedure of the prefix is lowered whole, to the one binding that
+    // names it.
     let filter_parameters = FilterDcapParameters::new(1, 2, 3, 4, 5);
-    assert!(matches!(
-        PhyColdExternalBinding::lower(PhyRfInitPrefixAction::FilterDcap(
-            FilterDcapAction::Configure(filter_parameters)
-        )),
-        Ok(PhyColdExternalBinding::I2cConfiguration(_))
-    ));
-    assert!(matches!(
-        PhyColdExternalBinding::lower(PhyRfInitPrefixAction::I2cInit1(I2cInit1Action::Configure(
-            PhyRfInitParameterSnapshot::new(filter_parameters, 6)
-        ))),
-        Ok(PhyColdExternalBinding::I2cConfiguration(_))
-    ));
+    let snapshot = PhyRfInitParameterSnapshot::new(filter_parameters, 6);
+    for (action, binding) in [
+        (
+            PhyRfInitPrefixAction::I2cConfiguration(Operation::BiasRegisters),
+            PhyColdExternalBinding::I2cConfiguration(Operation::BiasRegisters),
+        ),
+        (
+            PhyRfInitPrefixAction::I2cConfiguration(Operation::Sar2Initialization),
+            PhyColdExternalBinding::I2cConfiguration(Operation::Sar2Initialization),
+        ),
+        (
+            PhyRfInitPrefixAction::OpenI2cXpd,
+            PhyColdExternalBinding::OpenI2cXpd,
+        ),
+        (
+            PhyRfInitPrefixAction::AdcRate(PhyAdcRate::High),
+            PhyColdExternalBinding::AdcRate(PhyAdcRate::High),
+        ),
+        (
+            PhyRfInitPrefixAction::RcCalibration,
+            PhyColdExternalBinding::RcCalibration,
+        ),
+        (
+            PhyRfInitPrefixAction::FilterDcap(filter_parameters),
+            PhyColdExternalBinding::FilterDcap(filter_parameters),
+        ),
+        (
+            PhyRfInitPrefixAction::Read(PhyRfInitPrefixRead::Parameter18e),
+            PhyColdExternalBinding::Read(PhyRfInitPrefixRead::Parameter18e),
+        ),
+        (
+            PhyRfInitPrefixAction::I2cInit1(snapshot),
+            PhyColdExternalBinding::I2cInit1(snapshot),
+        ),
+        (
+            PhyRfInitPrefixAction::RfpllChargePump,
+            PhyColdExternalBinding::RfpllChargePump,
+        ),
+    ] {
+        assert_eq!(PhyColdExternalBinding::lower(action), Ok(binding));
+    }
+    assert_eq!(
+        PhyColdExternalBinding::lower(PhyRfInitPrefixAction::ApplyRcCalibration(0x2d)),
+        Err(PhyColdLoweringError::UnsupportedAction)
+    );
     let transaction = ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0x42);
     assert!(matches!(
         PhyColdExternalBinding::lower(PhyRfInitPrefixAction::XtalDuty(
@@ -775,23 +748,6 @@ fn external_lowering_has_no_vendor_or_synchronous_fallback_variant() {
     assert_eq!(
         PhyColdExternalBinding::lower(PhyRfInitPrefixAction::CaptureFilterDcapParameters),
         Err(PhyColdLoweringError::UnsupportedAction)
-    );
-}
-
-#[test]
-fn i2c_configuration_binding_requires_the_complete_pac_transaction() {
-    let parameters = FilterDcapParameters::new(1, 2, 3, 4, 5);
-    let binding = PhyColdI2cConfigurationBinding::new(PhyRfInitPrefixAction::FilterDcap(
-        FilterDcapAction::Configure(parameters),
-    ))
-    .unwrap();
-    assert_eq!(
-        binding.action(),
-        oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationAction::StartCommand
-    );
-    assert_eq!(
-        binding.into_completion(),
-        Err(PhyColdLoweringError::IncompleteTransaction)
     );
 }
 

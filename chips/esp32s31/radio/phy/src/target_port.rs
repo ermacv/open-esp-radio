@@ -18,13 +18,7 @@ mod step;
 
 use crate::{
     HARDWARE_EDGE_LIMIT, PhyParamTrackingRunError, PhyRegisterRunError,
-    analog::{
-        i2c::{PhyRfInitPrefixAction, PhyRfInitPrefixCompletion},
-        temperature::{
-            PhyTemperatureAction, PhyTemperatureCompletion, PhyTemperatureExternalBinding,
-            PhyTemperatureTransition,
-        },
-    },
+    analog::i2c::{PhyRfInitPrefixAction, PhyRfInitPrefixCompletion},
     calibration::{
         baseband::{PhyBbExternalBinding, PhyBbInitCompletion},
         bluetooth::{
@@ -65,9 +59,8 @@ use crate::{
     state::{PhyCalibrationCache, PhyState},
     target_executor::{
         PhyTargetPortError, complete_bluetooth_i2c, complete_channel_i2c, complete_final_i2c,
-        complete_i2c_configuration, complete_rxiq_adjusted_tx_i2c, complete_rxiq_gain_i2c,
-        complete_rxiq_init_i2c, complete_temperature_i2c, complete_tx_power_i2c,
-        complete_txiq_init_i2c, read_i2c_direct, write_i2c_direct,
+        complete_rxiq_adjusted_tx_i2c, complete_rxiq_gain_i2c, complete_rxiq_init_i2c,
+        complete_tx_power_i2c, complete_txiq_init_i2c, read_i2c_direct, write_i2c_direct,
     },
     tracking::parameters::PhyParamTrackingTransition,
     tracking::{
@@ -205,9 +198,6 @@ pub trait PhyTargetObserver {
     const OBSERVE_HEALTH: bool = false;
     #[cfg(feature = "radio-health")]
     fn pwdet_completed(&mut self, _observation: crate::tracking::observation::health::Pwdet) {}
-    fn readiness_trace(&mut self) -> Option<&mut crate::tracking::observation::ReadinessTrace> {
-        None
-    }
     fn rfpll_engine_trace(
         &mut self,
     ) -> Option<&mut crate::tracking::observation::RfpllEngineTrace> {
@@ -495,23 +485,6 @@ impl<
                 delay(phase, u64::from(micros)).await?;
                 Ok(binding.into_completion())
             }
-        }
-    }
-
-    async fn complete_temperature<P>(
-        &self,
-        binding: PhyTemperatureExternalBinding,
-        _platform: &mut P,
-        registers: &mut impl SharedPhyAccess,
-    ) -> Result<PhyTemperatureCompletion, PhyTargetPortError> {
-        match binding {
-            PhyTemperatureExternalBinding::I2c(binding) => {
-                complete_temperature_i2c(binding, registers, |kind, micros| {
-                    delay::<D, _>(self.timer, kind, micros)
-                })
-                .await
-            }
-            PhyTemperatureExternalBinding::Sample(binding) => Ok(binding.execute_target(registers)),
         }
     }
 
@@ -993,12 +966,14 @@ impl<
                         .await?,
                 ))
             }
-            PhyTxIqInitExternalBinding::Temperature(binding) => {
-                Ok(PhyTxIqInitCompletion::Temperature(
-                    self.complete_temperature(binding, platform, registers)
-                        .await?,
-                ))
-            }
+            PhyTxIqInitExternalBinding::Temperature => Ok(PhyTxIqInitCompletion::Temperature(
+                crate::analog::temperature::temperature(
+                    self.timer,
+                    registers,
+                    record,
+                    WaitSite::TxIqTemperature,
+                ),
+            )),
         }
     }
 
@@ -1246,6 +1221,7 @@ impl<
         platform: &mut P,
         registers: &mut (impl SharedPhyAccess + crate::executor::step::Registers),
         observer: &mut O,
+        record: &mut PhyRecord,
     ) -> Result<PhyChipChannelCompletion, PhyTargetPortError> {
         match binding {
             PhyChipChannelExternalBinding::Mmio(binding) => match binding.action() {
@@ -1257,12 +1233,14 @@ impl<
                 }
                 _ => Ok(binding.execute_target(platform, registers)),
             },
-            PhyChipChannelExternalBinding::Temperature(binding) => {
-                Ok(PhyChipChannelCompletion::Temperature(
-                    self.complete_temperature(binding, platform, registers)
-                        .await?,
-                ))
-            }
+            PhyChipChannelExternalBinding::Temperature => Ok(
+                PhyChipChannelCompletion::Temperature(crate::analog::temperature::temperature(
+                    self.timer,
+                    registers,
+                    record,
+                    WaitSite::ChannelTemperature,
+                )),
+            ),
             PhyChipChannelExternalBinding::Timer(binding) => {
                 delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
                 Ok(binding.into_completion())
@@ -1293,6 +1271,7 @@ impl<
         binding: PhyChipChannelExternalBinding,
         channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
         observer: &mut O,
+        record: &mut PhyRecord,
     ) -> Result<PhyChipChannelCompletion, PhyTargetPortError> {
         match binding {
             PhyChipChannelExternalBinding::Mmio(binding) => match binding.action() {
@@ -1304,19 +1283,14 @@ impl<
                 }
                 _ => Ok(binding.execute_channel_hal(channel)),
             },
-            PhyChipChannelExternalBinding::Temperature(binding) => {
-                Ok(PhyChipChannelCompletion::Temperature(match binding {
-                    PhyTemperatureExternalBinding::I2c(binding) => {
-                        complete_temperature_i2c(binding, channel, |kind, micros| {
-                            delay::<D, _>(self.timer, kind, micros)
-                        })
-                        .await?
-                    }
-                    PhyTemperatureExternalBinding::Sample(binding) => {
-                        binding.execute_target(channel)
-                    }
-                }))
-            }
+            PhyChipChannelExternalBinding::Temperature => Ok(
+                PhyChipChannelCompletion::Temperature(crate::analog::temperature::temperature(
+                    self.timer,
+                    channel,
+                    record,
+                    WaitSite::ChannelTemperature,
+                )),
+            ),
             PhyChipChannelExternalBinding::Timer(binding) => {
                 delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
                 Ok(binding.into_completion())
@@ -1371,7 +1345,7 @@ impl<
                     let binding = PhyChipChannelExternalBinding::lower(action)
                         .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
                     let completion = self
-                        .complete_channel_hal(binding, channel, observer)
+                        .complete_channel_hal(binding, channel, observer, state.record_mut())
                         .await?;
                     transition
                         .advance(completion)
@@ -1531,9 +1505,20 @@ impl<
                 self.complete_tx_cap(binding, platform, registers, record)
                     .await?,
             )),
-            PhyBbExternalBinding::Temperature(binding) => Ok(PhyBbInitCompletion::Temperature(
-                self.complete_temperature(binding, platform, registers)
-                    .await?,
+            PhyBbExternalBinding::Temperature(pass) => Ok(PhyBbInitCompletion::Temperature(
+                crate::analog::temperature::temperature(
+                    self.timer,
+                    registers,
+                    record,
+                    match pass {
+                        crate::calibration::baseband::PhyBbTemperaturePass::First => {
+                            WaitSite::BasebandTemperatureFirst
+                        }
+                        crate::calibration::baseband::PhyBbTemperaturePass::Second => {
+                            WaitSite::BasebandTemperatureSecond
+                        }
+                    },
+                ),
             )),
             PhyBbExternalBinding::TxPower(binding) => Ok(PhyBbInitCompletion::TxPower(
                 self.complete_tx_power(binding, registers, record).await?,
@@ -1579,7 +1564,7 @@ impl<
                     .await?,
             )),
             PhyBbExternalBinding::Channel(binding) => Ok(PhyBbInitCompletion::Channel(
-                self.complete_channel(binding, platform, registers, observer)
+                self.complete_channel(binding, platform, registers, observer, record)
                     .await?,
             )),
         }
@@ -1593,8 +1578,78 @@ impl<
         record: &mut PhyRecord,
     ) -> Result<PhyRfInitPrefixCompletion, PhyTargetPortError> {
         match binding {
-            PhyColdExternalBinding::I2cConfiguration(binding) => {
-                complete_i2c_configuration::<D>(self.timer, binding, registers).await
+            PhyColdExternalBinding::I2cConfiguration(operation) => Ok(
+                PhyRfInitPrefixCompletion::I2cConfigured(crate::analog::i2c::i2c_configuration(
+                    self.timer,
+                    registers,
+                    operation,
+                    record,
+                    WaitSite::ColdI2cConfiguration,
+                )),
+            ),
+            PhyColdExternalBinding::OpenI2cXpd => Ok(PhyRfInitPrefixCompletion::OpenI2cXpd(
+                crate::analog::i2c::open_i2c_xpd::<D, _>(
+                    self.timer,
+                    registers,
+                    record,
+                    WaitSite::ColdOpenI2c,
+                )
+                .await?,
+            )),
+            PhyColdExternalBinding::AdcRate(rate) => Ok(PhyRfInitPrefixCompletion::AdcRate(
+                crate::analog::i2c::adc_rate(
+                    self.timer,
+                    registers,
+                    rate,
+                    record,
+                    WaitSite::ColdI2cConfiguration,
+                ),
+            )),
+            PhyColdExternalBinding::RcCalibration => Ok(PhyRfInitPrefixCompletion::RcCalibration(
+                crate::analog::i2c::rc_calibration::<D, _>(
+                    self.timer,
+                    registers,
+                    record,
+                    WaitSite::ColdRcCalibration,
+                )
+                .await?,
+            )),
+            PhyColdExternalBinding::FilterDcap(parameters) => Ok(
+                PhyRfInitPrefixCompletion::FilterDcap(crate::analog::i2c::filter_dcap(
+                    self.timer,
+                    registers,
+                    parameters,
+                    record,
+                    WaitSite::ColdI2cConfiguration,
+                )),
+            ),
+            PhyColdExternalBinding::Read(read) => Ok(PhyRfInitPrefixCompletion::Read(
+                crate::analog::i2c::prefix_read(
+                    self.timer,
+                    registers,
+                    read,
+                    record,
+                    WaitSite::ColdI2cConfiguration,
+                ),
+            )),
+            PhyColdExternalBinding::I2cInit1(parameter) => Ok(PhyRfInitPrefixCompletion::I2cInit1(
+                crate::analog::i2c::i2c_init1(
+                    self.timer,
+                    registers,
+                    parameter,
+                    record,
+                    WaitSite::ColdI2cConfiguration,
+                ),
+            )),
+            PhyColdExternalBinding::RfpllChargePump => {
+                Ok(PhyRfInitPrefixCompletion::RfpllChargePump(
+                    crate::analog::i2c::rfpll_charge_pump::<D, _>(
+                        self.timer,
+                        registers,
+                        record,
+                        WaitSite::ColdChargePump,
+                    ),
+                ))
             }
             PhyColdExternalBinding::I2c(mut binding) => {
                 for _ in 0..HARDWARE_EDGE_LIMIT {
@@ -1800,7 +1855,6 @@ impl<
                     registers,
                     self.timer,
                     O::OBSERVE_ENGINE_POLLS.then_some(&mut timing),
-                    None,
                     observer.rfpll_engine_trace(),
                 )
                 .await
@@ -1992,6 +2046,7 @@ impl<
                     self.platform,
                     self.physical.hardware_mut(),
                     &mut *self.observer,
+                    transition.record_mut(),
                 )
                 .await?;
                 child
@@ -2151,23 +2206,13 @@ impl<
                 .map_err(step::port_error)?
             }
             PhyParamTrackingAction::TemperatureRead => {
-                let (result, timing) = step::temperature::<D, _, _>(
+                let (completion, outcome) = step::temperature(
                     self.timer,
                     pending
                         .begin_temperature_read(state)
                         .map_err(|_| PhyTargetPortError::UnexpectedBinding)?,
                     self.physical.hardware_mut(),
-                    O::OBSERVE_ENGINE_POLLS,
-                    self.observer.readiness_trace(),
-                )
-                .await;
-                if O::OBSERVE_ENGINE_POLLS {
-                    self.observer.engine_completed(
-                        crate::tracking::observation::Operation::Temperature,
-                        timing,
-                    );
-                }
-                let (completion, outcome) = result?;
+                )?;
                 self.observer.temperature_completed(outcome);
                 completion
             }
@@ -2266,13 +2311,14 @@ impl<
                 self.counters.baseband_operations += 1;
                 Ok(PhyRegisterCompletion::Baseband(completion))
             }
-            PhyRegisterExternalBinding::Temperature(binding) => {
-                Ok(PhyRegisterCompletion::Temperature(
-                    TargetCompleter::<D, T>::new(self.timer)
-                        .complete_temperature(binding, self.platform, self.registers)
-                        .await?,
-                ))
-            }
+            PhyRegisterExternalBinding::Temperature => Ok(PhyRegisterCompletion::Temperature(
+                crate::analog::temperature::temperature(
+                    self.timer,
+                    self.registers,
+                    record,
+                    WaitSite::RegistrationTemperature,
+                ),
+            )),
             PhyRegisterExternalBinding::FinalI2c(binding) => {
                 complete_final_i2c::<D>(self.timer, binding, self.registers).await
             }
