@@ -327,3 +327,96 @@ fn an_overflowing_frame_then_a_good_one_decodes_exactly_the_good_one() {
     assert_eq!(decoder.counters().overflows, 1);
     assert_eq!(decoder.counters().frames, 1);
 }
+
+/// The wire bytes of `command(sequence)`, as the encoder writes them.
+struct Wire {
+    bytes: [u8; MAX_WIRE_FRAME_BYTES],
+    length: usize,
+}
+
+impl Wire {
+    fn of(sequence: u32) -> Self {
+        let mut bytes = [0; MAX_WIRE_FRAME_BYTES];
+        let mut encoder = FrameEncoder::new();
+        let frame = encoder.encode(&command(sequence)).unwrap();
+        bytes[..frame.len()].copy_from_slice(frame);
+        Self {
+            bytes,
+            length: frame.len(),
+        }
+    }
+
+    fn whole(&self) -> &[u8] {
+        &self.bytes[..self.length]
+    }
+
+    /// The frame cut in its body: its closing delimiter never comes.
+    fn torn(&self) -> &[u8] {
+        &self.bytes[..self.length / 2]
+    }
+}
+
+/// Text a device writes between frames.
+const LINE: &[u8] = b"OER-DIAG:text between frames\r\n";
+
+/// The sequence numbers of the frames `feed` delivers whole from `parts`,
+/// in order, and how many frames it refused.
+fn delivered(parts: &[&[u8]]) -> ([Option<u32>; 4], u32) {
+    let mut decoder = FrameDecoder::new();
+    let mut whole = [None; 4];
+    let mut count = 0;
+    let mut refused = 0;
+    for part in parts {
+        decoder.feed(WireKind::Command, part, |result| match result {
+            Ok(frame) => {
+                if let Some(slot) = whole.get_mut(count) {
+                    *slot = Some(frame.message_sequence);
+                }
+                count += 1;
+            }
+            Err(_) => refused += 1,
+        });
+    }
+    (whole, refused)
+}
+
+#[test]
+fn a_torn_frame_followed_at_once_by_a_whole_one_delivers_the_whole_one() {
+    let (torn, whole) = (Wire::of(1), Wire::of(2));
+    assert_eq!(
+        delivered(&[torn.torn(), whole.whole()]),
+        ([Some(2), None, None, None], 1)
+    );
+}
+
+#[test]
+fn a_torn_frame_then_text_and_whole_frames_between_text_delivers_both() {
+    let (torn, first, second) = (Wire::of(1), Wire::of(2), Wire::of(3));
+    assert_eq!(
+        delivered(&[torn.torn(), LINE, first.whole(), LINE, second.whole()]),
+        ([Some(2), Some(3), None, None], 1)
+    );
+}
+
+#[test]
+fn an_overflowing_run_without_a_delimiter_then_a_whole_frame_delivers_it() {
+    let whole = Wire::of(2);
+    let run = [0x55; MAX_WIRE_FRAME_BYTES + 4];
+    assert_eq!(
+        delivered(&[&[0], &run, whole.whole()]),
+        ([Some(2), None, None, None], 0)
+    );
+}
+
+#[test]
+fn a_corrupted_whole_frame_then_text_and_a_whole_frame_delivers_it() {
+    let (mut corrupted, whole) = (Wire::of(1), Wire::of(2));
+    // A body octet changed to another that is no delimiter: the frame is
+    // refused at its own closing delimiter.
+    let octet = &mut corrupted.bytes[corrupted.length / 2];
+    *octet = if *octet == 0x55 { 0x56 } else { 0x55 };
+    assert_eq!(
+        delivered(&[corrupted.whole(), LINE, whole.whole()]),
+        ([Some(2), None, None, None], 1)
+    );
+}
