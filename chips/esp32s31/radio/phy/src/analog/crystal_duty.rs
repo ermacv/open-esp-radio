@@ -418,39 +418,35 @@ impl<
     }
 
     /// The take-down, once: the tone off, both clocks off, three force
-    /// tests and the work mode. Every write runs; whether every force test
-    /// ended, each one that ran out in the record.
-    fn take_down(&mut self) -> bool {
+    /// tests and the work mode. Every write runs; the fault of the first
+    /// force test that ran out, none when every one ended, each one that
+    /// ran out in the record.
+    fn take_down(&mut self) -> Option<PhyFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
-        if self.owed.take().is_none() {
-            return true;
-        }
+        self.owed.take()?;
         crate::hardware::configure_phy_calibration_tone(self.registers, false, 0x80, 0x28);
         pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
-        let mut ended = true;
+        let mut first = None;
         for index in 0..3 {
-            ended &= crate::analog::pbus::force(
+            if let Err(fault) = crate::analog::pbus::force(
                 self.counter,
                 self.registers,
                 restore_pbus_transaction(index),
                 self.record,
                 self.site,
-            )
-            .is_ok();
+            ) {
+                first = first.or(Some(fault));
+            }
         }
         crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
-        ended
+        first
     }
 
-    /// The take-down on the success arm: a force test that ran out is
-    /// the pass's fault.
+    /// The take-down on the success arm: what it observed is the pass's
+    /// fault.
     fn end(mut self) -> Result<(), PhyFault> {
-        if self.take_down() {
-            Ok(())
-        } else {
-            Err(PhyFault::Pbus)
-        }
+        self.take_down().map_or(Ok(()), Err)
     }
 }
 

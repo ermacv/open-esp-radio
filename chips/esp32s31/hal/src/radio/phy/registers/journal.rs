@@ -344,10 +344,31 @@ impl<A: Answers> Answers for WifiBasebandEnabled<A> {
     }
 }
 
+/// PBUS's status answered as `pbus` says, every other word as `rest`.
+#[derive(Clone, Copy, Debug)]
+pub struct PbusOver<A> {
+    /// The status's answers.
+    pub pbus: PbusAnswers,
+    /// Every other word's.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for PbusOver<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::status_clock_force;
+        if read.block == "fe" && read.offset == status_clock_force::OFFSET {
+            self.pbus.answer(read)
+        } else {
+            self.rest.answer(read)
+        }
+    }
+}
+
 /// Where a run left PBUS, read from its journal: the commands it published,
 /// whether the last write of the command word left a transaction open, and
 /// whether the last read of the status found it busy (none without such a
-/// read).
+/// read), and the work mode the mode word was last written with after the
+/// last command (none without such a write).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
 pub struct PbusEnd {
     /// The writes of the command word that set its transaction bit.
@@ -356,17 +377,21 @@ pub struct PbusEnd {
     pub open: bool,
     /// Whether the last read of the status found it busy.
     pub busy_at_last_read: Option<bool>,
+    /// Whether the last write of the mode word after the last command
+    /// enabled the work mode.
+    pub work_mode_after_last_command: Option<bool>,
 }
 
 impl PbusEnd {
     /// Where the run of `accesses` left PBUS.
     pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
         use oer_portable_mmio::journal::Direction;
-        use pac::fe::{pbus_command, status_clock_force};
+        use pac::fe::{mode, pbus_command, status_clock_force};
         let mut end = Self {
             commands: 0,
             open: false,
             busy_at_last_read: None,
+            work_mode_after_last_command: None,
         };
         for access in accesses.iter().filter(|access| access.block == "fe") {
             match (access.offset, access.direction) {
@@ -374,7 +399,12 @@ impl PbusEnd {
                     end.open = access.value & pbus_command::TRANSACTION_START_MASK != 0;
                     if end.open {
                         end.commands = end.commands.saturating_add(1);
+                        end.work_mode_after_last_command = None;
                     }
+                }
+                (mode::OFFSET, Direction::Write) => {
+                    end.work_mode_after_last_command =
+                        Some(access.value & mode::WORK_MODE_ENABLE_MASK != 0);
                 }
                 (status_clock_force::OFFSET, Direction::Read) => {
                     end.busy_at_last_read = Some(access.value & status_clock_force::BUSY_MASK != 0);

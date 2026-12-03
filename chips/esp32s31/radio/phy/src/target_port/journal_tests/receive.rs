@@ -11,7 +11,7 @@ use oer_chips_esp32s31_hal::radio::{
     domain::PhyHardware,
     phy::registers::journal::{
         EstimatorAnswers, EstimatorReads, EstimatorReady, HostIdle, JournalPlacement, PbusAnswers,
-        PbusEnd, RadioMemories, SignalWords, with_hardware,
+        PbusEnd, PbusOver, RadioMemories, SignalWords, with_hardware,
     },
 };
 use oer_portable_mmio::journal::{Answers, JournalLog, compare_runs};
@@ -23,7 +23,7 @@ use crate::{
         PhyDcIqAction, PhyDcIqCompletion, PhyDcIqEstimateRequest, PhyDcIqEstimateTransition,
     },
     fault::PhyFault,
-    record::{PhyRecord, WaitSite},
+    record::{ExhaustedWait, PhyRecord, Transaction, WaitSite},
 };
 
 /// A counter whose time moves a microsecond at each sample.
@@ -307,6 +307,51 @@ mod rx_dc_offset {
                 }
             }
         }
+    }
+}
+
+/// The RX DC offset's control held cleared: its end on the success arm.
+mod control_cleared {
+    use super::*;
+    use crate::rx::dc_offset::ControlCleared;
+
+    /// A restore the slot refuses at the level's end is the end's fault,
+    /// by its own variant, and the record keeps the site.
+    #[test]
+    fn a_restore_the_slot_refuses_is_the_level_s_fault() {
+        let mut log = JournalLog::new(estimator(EstimatorReady::After(0), 0));
+        let (result, record) = on(&mut log, |_, registers, record| {
+            let mut level = ControlCleared::open(registers, record, WaitSite::RxDcOffset)
+                .expect("the slot is free");
+            let (inner, _) = level.parts();
+            // A restore beside the level's empties the slot under it.
+            oer_chips_esp32s31_hal::radio::phy::rx_dco::restore_control(inner)
+                .expect("the slot holds the capture");
+            level.end()
+        });
+        assert_eq!(result, Err(PhyFault::RestoreSlot));
+        assert_eq!(
+            record.last(),
+            Some(ExhaustedWait {
+                site: WaitSite::RxDcOffset,
+                transaction: Transaction::RestoreSlot,
+            })
+        );
+    }
+
+    /// The level's end on the success arm restores the field: the slot
+    /// is free again for a new level.
+    #[test]
+    fn the_level_s_end_restores_the_field() {
+        let mut log = JournalLog::new(estimator(EstimatorReady::After(0), 0));
+        let (result, record) = on(&mut log, |_, registers, record| {
+            ControlCleared::open(registers, record, WaitSite::RxDcOffset)
+                .expect("the slot is free")
+                .end()?;
+            ControlCleared::open(registers, record, WaitSite::RxDcOffset)?.end()
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(record, PhyRecord::Clean);
     }
 }
 
@@ -912,6 +957,62 @@ mod crystal_duty {
             micros <= crate::analog::crystal_duty::CRYSTAL_DUTY_BOUND.as_micros(),
             "{micros} µs"
         );
+    }
+
+    /// The take-down on the success arm: the first of its force tests
+    /// that runs out is the crystal duty's fault, by its own variant, and
+    /// every write after it runs: the two force tests left and the work
+    /// mode.
+    #[test]
+    fn a_force_test_that_runs_out_in_the_take_down_is_the_crystal_duty_s_fault() {
+        let whole = || answers(0x1e, EstimatorReady::After(0), Signal::Flat);
+        fn run<A: Answers>(
+            counter: &Ticking,
+            registers: &mut Hardware<'_, '_, A>,
+            record: &mut PhyRecord,
+        ) -> Result<(), PhyFault> {
+            crate::analog::crystal_duty::crystal_duty::<RomShortDelay, _>(
+                counter,
+                registers,
+                PARAMETER,
+                record,
+                WaitSite::CrystalDuty,
+            )
+            .map(|_| ())
+        }
+        let mut log = JournalLog::new(whole());
+        let (result, record) = on(&mut log, run);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(record, PhyRecord::Clean);
+        let commands = PbusEnd::of(&log.accesses()).commands;
+        // The last pass's take-down is the run's last three force tests.
+        let whole = whole();
+        let mut log = JournalLog::new(EstimatorAnswers {
+            ready: whole.ready,
+            active: whole.active,
+            dc: whole.dc,
+            signal: whole.signal,
+            rest: PbusOver {
+                pbus: PbusAnswers::StuckFrom(commands - 3),
+                rest: whole.rest,
+            },
+        });
+        let (result, record) = on(&mut log, run);
+        assert_eq!(result, Err(PhyFault::Pbus));
+        assert_eq!(record.count(), 3, "each force test that ran out");
+        assert!(matches!(
+            record.last(),
+            Some(ExhaustedWait {
+                site: WaitSite::CrystalDuty,
+                transaction: Transaction::Pbus(_),
+            })
+        ));
+        let end = PbusEnd::of(&log.accesses());
+        // The work mode's clear of the debug mode rewrites the command word
+        // whole, and the last force test that ran out left its transaction
+        // bit set there: one write more that sets it.
+        assert_eq!(end.commands, commands + 1);
+        assert_eq!(end.work_mode_after_last_command, Some(true));
     }
 }
 

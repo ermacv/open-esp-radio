@@ -262,6 +262,8 @@ impl<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> ControlClear
         site: crate::record::WaitSite,
     ) -> Result<Self, crate::fault::PhyFault> {
         if oer_chips_esp32s31_hal::radio::phy::rx_dco::prepare_control_restore(registers).is_err() {
+            // Debt: a slot that can refuse is a runtime check of our own
+            // order, which the nesting's types are to remove.
             record.exhausted(site, crate::record::Transaction::RestoreSlot);
             return Err(crate::fault::PhyFault::RestoreSlot);
         }
@@ -278,19 +280,18 @@ impl<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> ControlClear
         (self.registers, self.record)
     }
 
-    /// The restore the level owes, written now; whether the slot took it,
-    /// a refusal in the record.
-    fn restore(&mut self) -> bool {
-        let Some(Owed(())) = self.owed.take() else {
-            return true;
-        };
-        let restored =
-            oer_chips_esp32s31_hal::radio::phy::rx_dco::restore_control(self.registers).is_ok();
-        if !restored {
-            self.record
-                .exhausted(self.site, crate::record::Transaction::RestoreSlot);
+    /// The restore the level owes, written now; the slot's refusal, none
+    /// when it took it, a refusal in the record.
+    fn restore(&mut self) -> Option<crate::fault::PhyFault> {
+        let Owed(()) = self.owed.take()?;
+        if oer_chips_esp32s31_hal::radio::phy::rx_dco::restore_control(self.registers).is_ok() {
+            return None;
         }
-        restored
+        // Debt: a slot that can refuse is a runtime check of our own
+        // order, which the nesting's types are to remove.
+        self.record
+            .exhausted(self.site, crate::record::Transaction::RestoreSlot);
+        Some(crate::fault::PhyFault::RestoreSlot)
     }
 
     /// The level's answering end: the field restored.
@@ -300,11 +301,7 @@ impl<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> ControlClear
     /// [`crate::fault::PhyFault::RestoreSlot`]: the slot refused the
     /// restore; the record keeps `site`.
     pub(crate) fn end(mut self) -> Result<(), crate::fault::PhyFault> {
-        if self.restore() {
-            Ok(())
-        } else {
-            Err(crate::fault::PhyFault::RestoreSlot)
-        }
+        self.restore().map_or(Ok(()), Err)
     }
 }
 
