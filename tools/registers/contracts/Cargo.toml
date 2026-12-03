@@ -9,12 +9,12 @@ publish = false
 description = "Reviewed knowledge identity and applicability contracts"
 
 [dependencies]
-hex = "=0.4.3"
-serde = { version = "=1.0.229", features = ["derive"] }
-sha2 = "=0.10.9"
+hex = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+sha2 = { workspace = true }
 
 [dev-dependencies]
-serde_json = "=1.0.151"
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

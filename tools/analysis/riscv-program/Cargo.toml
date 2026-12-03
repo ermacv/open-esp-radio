@@ -13,7 +13,7 @@ oer-tools-analysis-elf = { path = "../elf" }
 oer-tools-analysis-riscv-model = { path = "../riscv-model" }
 
 [dev-dependencies]
-object = { version = "=0.39.1", default-features = false, features = ["elf", "std", "write"] }
+object = { workspace = true, features = ["elf", "std", "write"] }
 
 [lints]
 workspace = true

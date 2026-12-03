@@ -9,17 +9,17 @@ publish = false
 description = "Verification probe declaration compiler and ELF catalog validator"
 
 [dependencies]
-proc-macro2 = "=1.0.107"
-quote = "=1.0.47"
-syn = { version = "=2.0.119", features = ["full", "parsing"] }
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.151"
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+syn = { workspace = true, features = ["full", "parsing"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 
 [dev-dependencies]
 oer-tools-os-toolchain = { path = "../../os/toolchain" }
-object = { version = "=0.39.1", default-features = false, features = ["elf", "read_core", "std", "write"] }
-tempfile = "=3.27.0"
+object = { workspace = true, features = ["elf", "read_core", "std", "write"] }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

@@ -32,6 +32,16 @@ library of its domain only when a second program or a library needs it. A
 program called by name (a privileged helper, the linker) keeps that name
 with `[[bin]] name`. The aliases in `.cargo/config.toml` run the programs.
 
+A tool takes a registry crate as `<name> = { workspace = true }`, with its
+own `features` and `optional` beside it; the root manifest's
+`[workspace.dependencies]` states the crate once, under "The host tools'
+shared dependencies.", as an ordinary requirement of the locked version, or
+an exact one with its reason. `espflash` alone is stated by its two tools,
+as an ordinary requirement, because the layer test
+`the_workspace_has_no_esp_dependencies` keeps `esp*` crates out of the root
+manifest; any other version is updated by `cargo update -p <name>` and that
+one line of the table, and the lock is committed with it.
+
 ## Choose a task
 
 | Task | Entry point |
