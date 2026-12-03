@@ -22,7 +22,7 @@ oer-tools-os-toolchain = { path = "../../os/toolchain" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
 oer-portable-wire = { path = "../../../portable/wire" }
-espflash = { version = "=4.5.0", default-features = false }
+espflash = { version = "4.5.0", default-features = false }
 md-5 = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
