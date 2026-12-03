@@ -16,4 +16,9 @@ pub enum PhyFault {
     /// The temperature sensor's DAC, read from the bus, is none of its
     /// table's.
     TemperatureDac,
+    /// The DC/IQ estimator did not report ready within its poll.
+    EstimatorReady,
+    /// The HAL's restore slot refused a capture or a restore. Debt: it
+    /// leaves with the slot.
+    RestoreSlot,
 }

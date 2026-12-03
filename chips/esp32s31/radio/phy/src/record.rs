@@ -59,6 +59,8 @@ pub enum WaitSite {
     ChannelFrequencyInit,
     /// The crystal duty's frequency of the cold RF-init prefix.
     CrystalDutyFrequency,
+    /// The crystal duty of the cold RF-init prefix, but its frequency.
+    CrystalDuty,
     /// The Bluetooth TX gain initialization's frequency.
     BluetoothTxGainFrequency,
     /// The RX IQ initialization's frequency.
@@ -130,6 +132,11 @@ pub enum Transaction {
     /// The temperature sensor's DAC, read from the bus, is none of its
     /// table's: the code read.
     TemperatureDac(u8),
+    /// The DC/IQ estimator did not report ready within its poll.
+    EstimatorReady,
+    /// The HAL's restore slot refused a capture or a restore. Debt: it
+    /// leaves with the slot.
+    RestoreSlot,
 }
 
 /// A wait that ran out: its site and its transaction.

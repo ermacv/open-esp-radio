@@ -1,5 +1,4 @@
 use super::*;
-use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 
 const IDENTITY: crate::calibration::registration::PhyCalibrationIdentity =
     crate::calibration::registration::PhyCalibrationIdentity {
@@ -647,33 +646,19 @@ fn rx_table_preparation_updates_both_semantic_indices() {
 }
 
 #[test]
-fn rx_saturation_is_one_way_and_failures_do_not_commit() {
+fn rx_saturation_is_one_way() {
     let mut state = PhyState::default();
     assert_eq!(state.rx_saturation_parameter_002(), 0xbf);
-    assert_eq!(
-        state.apply_rx_saturation_outcome(PhyRxSaturationOutcome::PbusTimedOut(ForceTest::new(
-            PbusPoint::new(Selector::DcoB, PbusPath::Second),
-            0x100
-        ))),
-        Err(PhyRxSaturationOutcome::PbusTimedOut(ForceTest::new(
-            PbusPoint::new(Selector::DcoB, PbusPath::Second),
-            0x100
-        )))
-    );
+    state.apply_rx_saturation(PhyRxSaturation {
+        saturated_samples: 0,
+    });
     assert!(!state.rx_gain_dc_parameters().rx_saturation_detected);
-
-    state
-        .apply_rx_saturation_outcome(PhyRxSaturationOutcome::Measured {
-            saturated_samples: 1,
-            samples: 100,
-        })
-        .unwrap();
-    state
-        .apply_rx_saturation_outcome(PhyRxSaturationOutcome::Measured {
-            saturated_samples: 0,
-            samples: 100,
-        })
-        .unwrap();
+    state.apply_rx_saturation(PhyRxSaturation {
+        saturated_samples: 1,
+    });
+    state.apply_rx_saturation(PhyRxSaturation {
+        saturated_samples: 0,
+    });
     assert!(state.rx_gain_dc_parameters().rx_saturation_detected);
 }
 

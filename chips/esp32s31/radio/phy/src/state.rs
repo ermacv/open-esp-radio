@@ -30,7 +30,7 @@ use crate::{
     rx::gain::{PhyRxGainInitOutcome, PhyRxGainInitParameters},
     rx::gain_calibration::{PhyRxGainDcOutcome, PhyRxGainDcParameters},
     rx::iq::{PhyRxIqAdjustedTxParameters, PhyRxIqInitOutcome, PhyRxIqInitParameters},
-    rx::saturation::PhyRxSaturationOutcome,
+    rx::saturation::PhyRxSaturation,
     tracking::calibration::{PhyCalibrationTrackingOutcome, PhyCalibrationTrackingParameters},
     tracking::i2c::{
         PhyWifiI2cTrackingBand, PhyWifiI2cTrackingOutcome, PhyWifiI2cTrackingParameters,
@@ -1486,22 +1486,13 @@ impl PhyState {
         self.apply_temperature_outcome(outcome.temperature);
     }
 
-    pub fn apply_rx_saturation_outcome(
-        &mut self,
-        outcome: PhyRxSaturationOutcome,
-    ) -> Result<(), PhyRxSaturationOutcome> {
-        match outcome {
-            PhyRxSaturationOutcome::Measured {
-                saturated_samples, ..
-            } => {
-                if saturated_samples != 0 {
-                    self.wifi
-                        .calibration
-                        .set(WifiCalibrationStatus::RX_SATURATION, true);
-                }
-                Ok(())
-            }
-            failure @ PhyRxSaturationOutcome::PbusTimedOut(_) => Err(failure),
+    /// The saturation check's measurement: any saturated sample marks the
+    /// calibration's RX saturation.
+    pub fn apply_rx_saturation(&mut self, measured: PhyRxSaturation) {
+        if measured.saturated_samples != 0 {
+            self.wifi
+                .calibration
+                .set(WifiCalibrationStatus::RX_SATURATION, true);
         }
     }
 

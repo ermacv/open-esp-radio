@@ -526,6 +526,7 @@ pub enum WaitSite {
     TrackingTemperature,
     TxIqTemperature,
     CloseTemperature,
+    CrystalDuty,
 }
 
 /// The kind of the transaction whose wait ran out, as the PHY's
@@ -539,6 +540,8 @@ pub enum Transaction {
     SdmStable,
     ChargePumpLock,
     TemperatureDac,
+    EstimatorReady,
+    RestoreSlot,
 }
 
 /// An operation's waits by kind (the PHY's `executor::wait::Waited`), and

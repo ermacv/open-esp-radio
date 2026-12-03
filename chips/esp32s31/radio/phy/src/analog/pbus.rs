@@ -148,18 +148,35 @@ pub(crate) fn pbus_clear<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
             panic!("the backend completes the clear's two-microsecond settle");
         }
     }
-    use oer_chips_esp32s31_hal::radio::phy::{agc, pbus::port};
+    use oer_chips_esp32s31_hal::radio::phy::pbus::port;
     oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut port(registers));
     for command in CLEAR {
         force(counter, registers, command, record, site)?;
     }
+    work_mode::<D, K>(counter, registers);
+    Ok(())
+}
+
+/// PBUS back in its work mode, and when the Wi-Fi baseband is enabled the
+/// work mode's pulse between its one- and two-microsecond settles: the
+/// tail of rev0 ROM `phy_pbus_clear_reg` and of libphy
+/// `phy_xtal_duty_cal`'s pass.
+pub(crate) fn work_mode<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyContext,
+) {
+    const {
+        if D::MAX_MICROS < 2 {
+            panic!("the backend completes the work mode's two-microsecond settle");
+        }
+    }
+    use oer_chips_esp32s31_hal::radio::phy::{agc, pbus::port};
     if oer_chips_family_radio_phy::pbus::configure_work_mode(&mut port(registers)) {
         D::settle(counter, SETTLE_ONE_MICRO);
         agc::configure_pbus_work_mode_pulse(registers);
         D::settle(counter, SETTLE_TWO_MICROS);
         agc::clear_pbus_work_mode_pulse(registers);
     }
-    Ok(())
 }
 
 /// What a whole clear ended in, a parent's input: done, or a force test
@@ -179,7 +196,9 @@ impl PhyPbusClearOutcome {
                 PhyFault::Pbus
                 | PhyFault::AnalogBus
                 | PhyFault::FrequencyReady
-                | PhyFault::TemperatureDac,
+                | PhyFault::TemperatureDac
+                | PhyFault::EstimatorReady
+                | PhyFault::RestoreSlot,
             ) => Self::ForceTestTimedOut,
         }
     }

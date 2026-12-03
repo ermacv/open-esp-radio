@@ -22,9 +22,7 @@ use crate::{
         rfpll::{RfpllFrequencyOutcome, RfpllFrequencyRequest},
     },
     calibration::estimator::{PhyDcIqDelayPhase, PhyDcIqReadinessSnapshot},
-    rx::dc_offset::{
-        PhyRxDcoAction, PhyRxDcoCompletion, PhyRxDcoFailure, PhyRxDcoRequest, PhyRxDcoTransition,
-    },
+    rx::dc_offset::PhyRxDcoOutcome,
     tx::iq::{
         PhyTxIqCoefficientKind, PhyTxIqLoopbackAction, PhyTxIqLoopbackCompletion,
         PhyTxIqLoopbackTransition,
@@ -1193,7 +1191,8 @@ pub struct PhyRxIqGainOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxIqGainFailure {
     Pbus(ForceTest),
-    Dco(PhyRxDcoFailure),
+    /// The RX DC offset's calibration ended in this fault.
+    Dco(crate::fault::PhyFault),
     Estimator(PhyRxIqEstimatorFailure),
 }
 
@@ -1212,7 +1211,8 @@ pub enum PhyRxIqGainAction {
         kind: PhyTxIqCoefficientKind,
         value: i8,
     },
-    Dco(PhyRxDcoAction),
+    /// The RX DC offset's calibration, whole, from this configuration.
+    Dco([u32; 2]),
     ConfigureTone {
         enabled: bool,
         selector: u16,
@@ -1243,7 +1243,7 @@ pub enum PhyRxIqGainCompletion {
         kind: PhyTxIqCoefficientKind,
         value: i8,
     },
-    Dco(PhyRxDcoCompletion),
+    Dco(Result<PhyRxDcoOutcome, crate::fault::PhyFault>),
     ToneConfigured {
         enabled: bool,
         selector: u16,
@@ -1282,7 +1282,6 @@ enum GainStep {
     },
     Dco {
         pass: u8,
-        transition: PhyRxDcoTransition,
     },
     TonePbus {
         pass: u8,
@@ -1358,14 +1357,6 @@ impl PhyRxIqGainTransition {
         }
     }
 
-    const fn dco(self) -> PhyRxDcoTransition {
-        PhyRxDcoTransition::new(PhyRxDcoRequest {
-            control: 4000,
-            configuration: self.dco_configuration,
-            delay_micros: 10,
-        })
-    }
-
     const fn power_estimator(pass: u8) -> PhyRxIqEstimatorTransition {
         PhyRxIqEstimatorTransition::new(PhyRxIqEstimatorRequest {
             identity: pass,
@@ -1401,7 +1392,7 @@ impl PhyRxIqGainTransition {
                 kind: PhyTxIqCoefficientKind::Phase,
                 value: coefficient[1],
             },
-            GainStep::Dco { transition, .. } => PhyRxIqGainAction::Dco(transition.action()),
+            GainStep::Dco { .. } => PhyRxIqGainAction::Dco(self.dco_configuration),
             GainStep::TonePbus { pass, index } => PhyRxIqGainAction::ForcePbus {
                 pass,
                 transaction: tone_pbus_transaction(index),
@@ -1475,10 +1466,7 @@ impl PhyRxIqGainTransition {
                             self.parameters.adjusted_tx,
                         ))
                     } else {
-                        GainStep::Dco {
-                            pass,
-                            transition: self.dco(),
-                        }
+                        GainStep::Dco { pass }
                     }
                 } else {
                     GainStep::LoopbackGain {
@@ -1547,32 +1535,17 @@ impl PhyRxIqGainTransition {
                     value,
                 },
             ) if value == coefficient[1] => {
-                self.step = GainStep::Dco {
-                    pass: 0,
-                    transition: self.dco(),
-                };
+                self.step = GainStep::Dco { pass: 0 };
             }
-            (
-                GainStep::Dco {
-                    pass,
-                    mut transition,
-                },
-                PhyRxIqGainCompletion::Dco(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRxIqGainTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    PhyRxDcoAction::Complete(outcome) => {
-                        self.dco_configuration = outcome.configuration;
-                        self.step = GainStep::TonePbus { pass, index: 0 };
-                    }
-                    PhyRxDcoAction::Failed(failure) => {
-                        self.step = GainStep::Failed(PhyRxIqGainFailure::Dco(failure));
-                    }
-                    _ => self.step = GainStep::Dco { pass, transition },
+            (GainStep::Dco { pass }, PhyRxIqGainCompletion::Dco(result)) => match result {
+                Ok(outcome) => {
+                    self.dco_configuration = outcome.configuration;
+                    self.step = GainStep::TonePbus { pass, index: 0 };
                 }
-            }
+                Err(fault) => {
+                    self.step = GainStep::Failed(PhyRxIqGainFailure::Dco(fault));
+                }
+            },
             (
                 GainStep::TonePbus { pass, index },
                 PhyRxIqGainCompletion::PbusCompleted {
@@ -2824,7 +2797,9 @@ pub enum PhyRxIqGainExternalBinding {
     I2c(PhyRxIqGainI2cBinding),
     AdjustTx(PhyRxIqAdjustedTxI2cBinding),
     Mmio(PhyRxIqGainMmioBinding),
-    Dco(crate::rx::dc_offset::PhyRxDcoExternalBinding),
+    /// The RX DC offset's calibration, whole: its driver runs
+    /// [`crate::rx::dc_offset::rx_dco`] from this configuration.
+    Dco([u32; 2]),
     Estimator(PhyRxIqEstimatorExternalBinding),
     Data(PhyRxIqDataExternalBinding),
 }
@@ -2842,11 +2817,7 @@ impl PhyRxIqGainExternalBinding {
             PhyRxIqGainAction::AdjustTx(action) => {
                 PhyRxIqAdjustedTxI2cBinding::new(action).map(Self::AdjustTx)
             }
-            PhyRxIqGainAction::Dco(action) => {
-                crate::rx::dc_offset::PhyRxDcoExternalBinding::lower(action)
-                    .map(Self::Dco)
-                    .map_err(|_| PhyRxIqExternalBindingError::UnsupportedAction)
-            }
+            PhyRxIqGainAction::Dco(configuration) => Ok(Self::Dco(configuration)),
             PhyRxIqGainAction::Estimator(action) => PhyRxIqEstimatorExternalBinding::lower(action)
                 .map(Self::Estimator)
                 .map_err(|_| PhyRxIqExternalBindingError::UnsupportedAction),

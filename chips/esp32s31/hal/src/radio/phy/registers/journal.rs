@@ -966,3 +966,143 @@ impl<A: Answers> Answers for SensorCode<A> {
         }
     }
 }
+
+/// When the DC/IQ estimator reads ready: from which read of its ready
+/// status after the last write of its control word (the measurement's
+/// enable).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EstimatorReady {
+    /// From the read that follows this many reads since the control word's
+    /// last write.
+    After(u32),
+    /// Never: every read finds the estimator busy.
+    Never,
+}
+
+/// The DC/IQ estimator's words: its ready status as `ready` says, its
+/// activity indication active for its first `active` reads, its three DC
+/// accumulators and its four signal-power words reading their values, and
+/// every other word as `rest` answers it.
+#[derive(Clone, Copy, Debug)]
+pub struct EstimatorAnswers<A> {
+    /// When the ready status reads ready.
+    pub ready: EstimatorReady,
+    /// How many reads of the activity indication find it active, from the
+    /// journal's beginning.
+    pub active: u32,
+    /// The I, Q and power accumulators.
+    pub dc: [i32; 3],
+    /// The signal-power words.
+    pub signal: SignalWords,
+    /// The answers of every other word.
+    pub rest: A,
+}
+
+/// The four signal-power words a measurement reads: the sum of I, the
+/// difference of I, the difference of Q and the sum of Q. A measurement is
+/// a read of each word; the measurements are counted by the reads of each
+/// word from the journal's beginning.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SignalWords {
+    /// The same words at every measurement.
+    Constant([i32; 4]),
+    /// The first words at two measurements, the second at the next two,
+    /// and so on in turn.
+    InPairs([i32; 4], [i32; 4]),
+}
+
+impl SignalWords {
+    /// The words of the measurement that follows `earlier` ones.
+    const fn at(self, earlier: u32) -> [i32; 4] {
+        match self {
+            Self::Constant(words) => words,
+            Self::InPairs(first, second) => {
+                if (earlier / 2).is_multiple_of(2) {
+                    first
+                } else {
+                    second
+                }
+            }
+        }
+    }
+}
+
+/// What a run asked of the DC/IQ estimator, read from its journal: the
+/// reads of its ready status, and the signal-power measurements (the reads
+/// of the sum of I).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EstimatorReads {
+    /// The reads of the ready status.
+    pub ready: usize,
+    /// The signal-power measurements.
+    pub measurements: usize,
+}
+
+impl EstimatorReads {
+    /// What the run of `accesses` asked of the estimator.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::{estimator_ready_status, signal_power_sum_i};
+        let reads = |offset| {
+            accesses
+                .iter()
+                .filter(|access| {
+                    access.block == "fe"
+                        && access.offset == offset
+                        && access.direction == Direction::Read
+                })
+                .count()
+        };
+        Self {
+            ready: reads(estimator_ready_status::OFFSET),
+            measurements: reads(signal_power_sum_i::OFFSET),
+        }
+    }
+}
+
+impl<A: Answers> Answers for EstimatorAnswers<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::{
+            dc_i_accumulator, dc_q_accumulator, estimator_control, estimator_ready_status,
+            power_accumulator, signal_power_difference_i, signal_power_difference_q,
+            signal_power_sum_i, signal_power_sum_q, word_08d0_opaque,
+        };
+        if read.block != "fe" {
+            return self.rest.answer(read);
+        }
+        let [i, q, power] = self.dc;
+        let [sum_i, difference_i, difference_q, sum_q] = self.signal.at(read.earlier);
+        let value = match read.offset {
+            estimator_ready_status::OFFSET => {
+                let since = read
+                    .since_write_of(estimator_control::OFFSET)
+                    .unwrap_or(read.earlier);
+                let ready = match self.ready {
+                    EstimatorReady::After(reads) => since >= reads,
+                    EstimatorReady::Never => false,
+                };
+                return if ready {
+                    read.written() | estimator_ready_status::READY_MASK
+                } else {
+                    read.written() & !estimator_ready_status::READY_MASK
+                };
+            }
+            word_08d0_opaque::OFFSET => {
+                return if read.earlier < self.active {
+                    read.written() | word_08d0_opaque::BITS_20_21_OPAQUE_MASK
+                } else {
+                    read.written() & !word_08d0_opaque::BITS_20_21_OPAQUE_MASK
+                };
+            }
+            dc_i_accumulator::OFFSET => i,
+            dc_q_accumulator::OFFSET => q,
+            power_accumulator::OFFSET => power,
+            signal_power_sum_i::OFFSET => sum_i,
+            signal_power_difference_i::OFFSET => difference_i,
+            signal_power_difference_q::OFFSET => difference_q,
+            signal_power_sum_q::OFFSET => sum_q,
+            _ => return self.rest.answer(read),
+        };
+        value.cast_unsigned()
+    }
+}

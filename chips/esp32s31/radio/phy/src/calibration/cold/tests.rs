@@ -1,25 +1,15 @@
 use super::{
-    PhyColdExternalBinding, PhyColdI2cAction, PhyColdI2cBinding, PhyColdI2cError,
-    PhyColdI2cObservation, PhyColdI2cOutcome, PhyColdI2cRequest, PhyColdI2cTransaction,
-    PhyColdLoweringError, PhyColdMmioBinding, PhyColdObservationBinding, PhyColdObservationResult,
-    PhyColdPbusBinding, PhyColdTimerBinding,
+    PhyColdExternalBinding, PhyColdI2cAction, PhyColdI2cError, PhyColdI2cObservation,
+    PhyColdI2cOutcome, PhyColdI2cRequest, PhyColdI2cTransaction, PhyColdLoweringError,
+    PhyColdMmioBinding, PhyColdTimerBinding,
 };
-use crate::analog::crystal_duty::{
-    XtalDutyCalibrationAction, XtalDutyCalibrationCompletion, XtalDutyPassAction,
-    XtalDutyPassCompletion, XtalDutyPrepareAction, XtalDutyPrepareCompletion,
-    XtalDutyRestoreAction, XtalDutyRestoreCompletion, XtalDutySearchAction,
-    XtalDutySearchCompletion,
-};
+use crate::analog::crystal_duty::XtalDutyCalibrationParameters;
 use crate::analog::i2c::{
     FilterDcapParameters, PhyRfInitParameterSnapshot, PhyRfInitPrefixAction,
     PhyRfInitPrefixCompletion, PhyRfInitPrefixRead, analog_i2c,
 };
-use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-use crate::calibration::estimator::PhyDcIqEnable;
 use crate::serial::PhyI2cError;
 use oer_chips_esp32s31_hal::types::FrequencyRegisterMode;
-use oer_chips_esp32s31_hal::types::PhyClockPair;
-use oer_chips_esp32s31_hal::types::PhyEstimatorMeasurement;
 
 #[test]
 fn an_unrouted_address_is_reported_without_turning_into_a_pending_edge() {
@@ -37,16 +27,6 @@ fn an_unrouted_address_is_reported_without_turning_into_a_pending_edge() {
         Err(PhyColdI2cError::UnroutedAddress)
     );
 }
-use crate::analog::pbus::{ForceTest, ParentForceTest};
-use crate::calibration::estimator::{
-    PhyDcIqAccumulatorSnapshot, PhyDcIqAction, PhyDcIqCompletion, PhyDcIqDelayPhase,
-    PhyDcIqEstimateRequest, PhyDcIqReadinessSnapshot,
-};
-use crate::rx::dc_offset::{PhyRxDcoAction, PhyRxDcoCompletion};
-use crate::rx::signal_power::{
-    PhySignalPowerAccumulatorSnapshot, PhySignalPowerAction, PhySignalPowerClock,
-    PhySignalPowerCompletion, PhySignalPowerRequest,
-};
 #[test]
 fn busy_observation_preserves_await_state_without_self_progress() {
     let address = analog_i2c::rfpll::capacitor_low::ADDRESS;
@@ -112,53 +92,6 @@ fn masked_write_needs_two_distinct_external_edges() {
 }
 
 #[test]
-fn masked_outer_write_is_two_edges_but_one_identity_bound_completion() {
-    let field = crate::analog::i2c::analog_i2c::ulp_bod::xtal_duty_calibration_path_enable::XTAL_DUTY_CALIBRATION_PATH_ENABLE;
-    let address = field.address();
-    let outer_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::WriteMasked {
-            value: field.place(1).unwrap(),
-        },
-    ));
-    let mut binding = PhyColdI2cBinding::new(outer_action).unwrap();
-
-    binding.read_started().unwrap();
-    binding.observe_read_result(Ok(0x83)).unwrap();
-    assert_eq!(
-        binding.action(),
-        PhyColdI2cAction::StartWrite {
-            address,
-            value: field.place(1).unwrap().apply(0x83),
-        }
-    );
-    binding.write_started().unwrap();
-    assert_eq!(
-        binding.observe_write_result(Err(PhyI2cError::Busy)),
-        Ok(PhyColdI2cObservation::StillPending)
-    );
-    assert_eq!(
-        binding.action(),
-        PhyColdI2cAction::AwaitWriteCompletionEdge { address }
-    );
-
-    binding.observe_write_result(Ok(())).unwrap();
-    assert_eq!(
-        binding.into_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::MaskedWrite { field })
-        ))
-    );
-}
-
-#[test]
-fn non_i2c_outer_action_is_rejected_instead_of_becoming_a_fallback() {
-    assert_eq!(
-        PhyColdI2cBinding::new(PhyRfInitPrefixAction::ConfigureFeBbClock),
-        Err(PhyColdLoweringError::UnsupportedAction)
-    );
-}
-
-#[test]
 fn finite_mmio_binding_preserves_dynamic_frequency_identity() {
     // The channel frequency's initialization is one whole action: it lowers
     // to its procedure, never to a register binding.
@@ -187,103 +120,6 @@ fn finite_mmio_binding_preserves_dynamic_frequency_identity() {
 }
 
 #[test]
-fn nested_calibration_mmio_keeps_every_parent_identity_field() {
-    let tone_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::ConfigureCalibrationTone {
-            enabled: true,
-            selector: 0x80,
-            step: 0,
-        }),
-    ));
-    assert_eq!(
-        PhyColdMmioBinding::new(tone_action)
-            .unwrap()
-            .into_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::CalibrationToneConfigured {
-                    enabled: true,
-                    selector: 0x80,
-                    step: 0,
-                }
-            ))
-        ))
-    );
-
-    let dc_iq_request = PhyDcIqEstimateRequest {
-        iteration: 4,
-        chain: 1,
-        control: 0x1234,
-        mode: 2,
-    };
-    let dc_iq_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(PhyRxDcoAction::DcIq(
-            PhyDcIqAction::SetEnable {
-                request: dc_iq_request,
-                enable: PhyDcIqEnable::Measurement(PhyEstimatorMeasurement::Enabled),
-            },
-        ))),
-    ));
-    assert_eq!(
-        PhyColdMmioBinding::new(dc_iq_action)
-            .unwrap()
-            .into_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::RxDco(PhyRxDcoCompletion::DcIq(
-                    PhyDcIqCompletion::EnableSet {
-                        request: dc_iq_request,
-                        enable: PhyDcIqEnable::Measurement(PhyEstimatorMeasurement::Enabled),
-                    }
-                ))
-            ))
-        ))
-    );
-
-    let signal_request = PhySignalPowerRequest {
-        measurement: 0x3a7,
-        shift: 12,
-    };
-    let signal_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Search(XtalDutySearchAction::SignalPower(
-            PhySignalPowerAction::ConfigureClock {
-                request: signal_request,
-                clock: PhySignalPowerClock::Rx,
-                state: PhyClockPair::Disabled,
-            },
-        )),
-    ));
-    assert_eq!(
-        PhyColdMmioBinding::new(signal_action)
-            .unwrap()
-            .into_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Search(
-                XtalDutySearchCompletion::SignalPower(PhySignalPowerCompletion::ClockConfigured {
-                    request: signal_request,
-                    clock: PhySignalPowerClock::Rx,
-                    state: PhyClockPair::Disabled,
-                })
-            ))
-        ))
-    );
-
-    let restore_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Restore(XtalDutyRestoreAction::ConfigurePbusWorkModePulse),
-    ));
-    assert_eq!(
-        PhyColdMmioBinding::new(restore_action)
-            .unwrap()
-            .into_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Restore(
-                XtalDutyRestoreCompletion::PbusWorkModePulseConfigured
-            ))
-        ))
-    );
-}
-
-#[test]
 fn timer_binding_consumes_one_exact_delay_edge() {
     let outer_action = PhyRfInitPrefixAction::DelayMicros(10);
     let binding = PhyColdTimerBinding::new(outer_action).unwrap();
@@ -301,377 +137,10 @@ fn timer_binding_consumes_one_exact_delay_edge() {
 }
 
 #[test]
-fn nested_calibration_timers_preserve_every_parent_identity_field() {
-    // The crystal duty's direct frequency is one whole action, lowered to its
-    // procedure, whose result comes back into the same nested place.
-    let request = crate::analog::rfpll::RfpllFrequencyRequest {
-        crystal_selector: 0x31,
-        frequency_code: 0x983,
-        offset: 0,
-    };
-    let rfpll_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(request)),
-    ));
-    assert!(matches!(
-        PhyColdExternalBinding::lower(rfpll_action),
-        Ok(PhyColdExternalBinding::CrystalDutyFrequency(lowered)) if lowered == request
-    ));
-    assert_eq!(
-        PhyColdTimerBinding::new(rfpll_action).map(|_| ()),
-        Err(PhyColdLoweringError::UnsupportedAction)
-    );
-    let fault = Err(crate::fault::PhyFault::AnalogBus);
-    assert_eq!(
-        PhyColdExternalBinding::crystal_duty_frequency(fault),
-        PhyRfInitPrefixCompletion::XtalDuty(XtalDutyCalibrationCompletion::Pass(
-            XtalDutyPassCompletion::Prepare(XtalDutyPrepareCompletion::Rfpll(fault))
-        ))
-    );
-
-    let rx_dco_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(PhyRxDcoAction::DelayMicros {
-            iteration: 7,
-            micros: 10,
-        })),
-    ));
-    assert_eq!(
-        PhyColdTimerBinding::new(rx_dco_action)
-            .unwrap()
-            .into_elapsed_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::RxDco(PhyRxDcoCompletion::DelayElapsed {
-                    iteration: 7,
-                    micros: 10,
-                })
-            ))
-        ))
-    );
-
-    let dc_iq_request = PhyDcIqEstimateRequest {
-        iteration: 7,
-        chain: 1,
-        control: 0x1234,
-        mode: 2,
-    };
-    let dc_iq_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(PhyRxDcoAction::DcIq(
-            PhyDcIqAction::DelayMicros {
-                request: dc_iq_request,
-                phase: PhyDcIqDelayPhase::Stop,
-                micros: 1,
-            },
-        ))),
-    ));
-    assert_eq!(
-        PhyColdTimerBinding::new(dc_iq_action)
-            .unwrap()
-            .into_elapsed_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::RxDco(PhyRxDcoCompletion::DcIq(
-                    PhyDcIqCompletion::DelayElapsed {
-                        request: dc_iq_request,
-                        phase: PhyDcIqDelayPhase::Stop,
-                        micros: 1,
-                    }
-                ))
-            ))
-        ))
-    );
-
-    let search_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Search(XtalDutySearchAction::DelayMicros {
-            candidate: 0x3a,
-            micros: 20,
-        }),
-    ));
-    assert_eq!(
-        PhyColdTimerBinding::new(search_action)
-            .unwrap()
-            .into_elapsed_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Search(
-                XtalDutySearchCompletion::DelayElapsed { candidate: 0x3a }
-            ))
-        ))
-    );
-
-    let signal_request = PhySignalPowerRequest {
-        measurement: 0x3a7,
-        shift: 12,
-    };
-    let signal_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Search(XtalDutySearchAction::SignalPower(
-            PhySignalPowerAction::DelayMicros {
-                request: signal_request,
-                phase: PhyDcIqDelayPhase::Start,
-                micros: 1,
-            },
-        )),
-    ));
-    assert_eq!(
-        PhyColdTimerBinding::new(signal_action)
-            .unwrap()
-            .into_elapsed_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Search(
-                XtalDutySearchCompletion::SignalPower(PhySignalPowerCompletion::DelayElapsed {
-                    request: signal_request,
-                    phase: PhyDcIqDelayPhase::Start,
-                    micros: 1,
-                })
-            ))
-        ))
-    );
-
-    let restore_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Restore(XtalDutyRestoreAction::DelayMicros(2)),
-    ));
-    assert_eq!(
-        PhyColdTimerBinding::new(restore_action)
-            .unwrap()
-            .into_elapsed_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Restore(
-                XtalDutyRestoreCompletion::DelayElapsed { micros: 2 }
-            ))
-        ))
-    );
-}
-
-#[test]
 fn the_clear_is_lowered_whole_and_no_force_test_binding_takes_it() {
     assert_eq!(
         PhyColdExternalBinding::lower(PhyRfInitPrefixAction::PbusClear),
         Ok(PhyColdExternalBinding::PbusClear)
-    );
-    assert_eq!(
-        PhyColdPbusBinding::new(PhyRfInitPrefixAction::PbusClear),
-        Err(PhyColdLoweringError::UnsupportedAction)
-    );
-}
-
-#[test]
-fn nested_xtal_pbus_edges_return_to_the_exact_parent_transition() {
-    let prepare_transaction =
-        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0x42);
-    let prepare_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::ForcePbus(prepare_transaction)),
-    ));
-    let prepare = PhyColdPbusBinding::new(prepare_action).unwrap();
-    assert_eq!(prepare.command(), prepare_transaction);
-    assert_eq!(
-        prepare.completed(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::PbusForceCompleted(prepare_transaction)
-            ))
-        ))
-    );
-
-    let rx_dco_transaction = ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x1ff);
-    let rx_dco_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(PhyRxDcoAction::ForcePbus(
-            rx_dco_transaction,
-        ))),
-    ));
-    let rx_dco = PhyColdPbusBinding::new(rx_dco_action).unwrap();
-    assert_eq!(
-        rx_dco.timed_out(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::RxDco(PhyRxDcoCompletion::PbusForceTimedOut(
-                    rx_dco_transaction
-                ))
-            ))
-        ))
-    );
-
-    let restore_transaction = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0);
-    let restore_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Restore(XtalDutyRestoreAction::ForcePbus(restore_transaction)),
-    ));
-    let restore = PhyColdPbusBinding::new(restore_action).unwrap();
-    assert_eq!(
-        restore.completed(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Restore(
-                XtalDutyRestoreCompletion::PbusForceCompleted(restore_transaction)
-            ))
-        ))
-    );
-}
-
-#[test]
-fn sampled_pbus_work_mode_is_bound_to_the_crystal_duty_restore() {
-    let restore_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Restore(XtalDutyRestoreAction::ConfigurePbusWorkMode),
-    ));
-    let restore = PhyColdObservationBinding::new(restore_action).unwrap();
-    assert_eq!(
-        restore.into_completion(PhyColdObservationResult::PbusWorkMode {
-            settle_required: false,
-        }),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Restore(
-                XtalDutyRestoreCompletion::PbusWorkModeConfigured {
-                    settle_required: false
-                }
-            ))
-        ))
-    );
-}
-
-#[test]
-fn nested_external_edges_are_one_shot_semantic_bindings() {
-    let prepare_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::PrepareRxDcoControlRestore),
-    ));
-    assert_eq!(
-        PhyColdMmioBinding::new(prepare_action)
-            .unwrap()
-            .into_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::RxDcoControlRestorePrepared
-            ))
-        ))
-    );
-
-    let pbus_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(PhyRxDcoAction::ReadPbus(
-            crate::analog::pbus::BB_SECOND,
-        ))),
-    ));
-    assert_eq!(
-        PhyColdObservationBinding::new(pbus_action)
-            .unwrap()
-            .into_completion(PhyColdObservationResult::RxDcoPbusRead {
-                point: crate::analog::pbus::BB_SECOND,
-                value: 0x1a5,
-            }),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::RxDco(PhyRxDcoCompletion::PbusRead {
-                    point: crate::analog::pbus::BB_SECOND,
-                    value: 0x1a5,
-                })
-            ))
-        ))
-    );
-
-    let dc_iq_request = PhyDcIqEstimateRequest {
-        iteration: 6,
-        chain: 1,
-        control: 0x0fa0,
-        mode: 0,
-    };
-    let dc_iq_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(PhyRxDcoAction::DcIq(
-            PhyDcIqAction::AwaitReadinessEdge {
-                request: dc_iq_request,
-                readiness_activity_edges: 3,
-                readiness_samples: 5,
-            },
-        ))),
-    ));
-    assert_eq!(
-        PhyColdObservationBinding::new(dc_iq_action)
-            .unwrap()
-            .into_completion(PhyColdObservationResult::DcIqReadiness {
-                request: dc_iq_request,
-                snapshot: PhyDcIqReadinessSnapshot {
-                    ready: false,
-                    activity: true,
-                },
-            }),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::RxDco(PhyRxDcoCompletion::DcIq(
-                    PhyDcIqCompletion::ReadinessObserved {
-                        request: dc_iq_request,
-                        snapshot: PhyDcIqReadinessSnapshot {
-                            ready: false,
-                            activity: true,
-                        },
-                    }
-                ))
-            ))
-        ))
-    );
-    assert_eq!(
-        PhyColdObservationBinding::new(dc_iq_action)
-            .unwrap()
-            .into_timeout_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::RxDco(PhyRxDcoCompletion::DcIq(
-                    PhyDcIqCompletion::ReadinessTimedOut(dc_iq_request)
-                ))
-            ))
-        ))
-    );
-
-    let dc_iq_accumulators = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::RxDco(PhyRxDcoAction::DcIq(
-            PhyDcIqAction::ReadAccumulators(dc_iq_request),
-        ))),
-    ));
-    let dc_iq_snapshot = PhyDcIqAccumulatorSnapshot {
-        i: -3,
-        q: 7,
-        power: 0x1234,
-    };
-    assert_eq!(
-        PhyColdObservationBinding::new(dc_iq_accumulators)
-            .unwrap()
-            .into_completion(PhyColdObservationResult::DcIqAccumulators {
-                request: dc_iq_request,
-                snapshot: dc_iq_snapshot,
-            }),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::RxDco(PhyRxDcoCompletion::DcIq(
-                    PhyDcIqCompletion::AccumulatorsRead {
-                        request: dc_iq_request,
-                        snapshot: dc_iq_snapshot,
-                    }
-                ))
-            ))
-        ))
-    );
-
-    let signal_request = PhySignalPowerRequest {
-        measurement: 0x25,
-        shift: 12,
-    };
-    let signal_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Search(XtalDutySearchAction::SignalPower(
-            PhySignalPowerAction::ReadAccumulators(signal_request),
-        )),
-    ));
-    let signal_snapshot = PhySignalPowerAccumulatorSnapshot {
-        sum_i: 10,
-        difference_i: -20,
-        difference_q: 30,
-        sum_q: -40,
-    };
-    assert_eq!(
-        PhyColdObservationBinding::new(signal_action)
-            .unwrap()
-            .into_completion(PhyColdObservationResult::SignalPowerAccumulators {
-                request: signal_request,
-                snapshot: signal_snapshot,
-            }),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Search(
-                XtalDutySearchCompletion::SignalPower(PhySignalPowerCompletion::AccumulatorsRead {
-                    request: signal_request,
-                    snapshot: signal_snapshot,
-                })
-            ))
-        ))
     );
 }
 
@@ -736,61 +205,17 @@ fn external_lowering_has_no_vendor_or_synchronous_fallback_variant() {
         PhyColdExternalBinding::lower(PhyRfInitPrefixAction::ApplyRcCalibration(0x2d)),
         Err(PhyColdLoweringError::UnsupportedAction)
     );
-    let transaction = ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0x42);
-    assert!(matches!(
-        PhyColdExternalBinding::lower(PhyRfInitPrefixAction::XtalDuty(
-            XtalDutyCalibrationAction::Pass(XtalDutyPassAction::Prepare(
-                XtalDutyPrepareAction::ForcePbus(transaction)
-            ))
-        )),
-        Ok(PhyColdExternalBinding::Pbus(_))
-    ));
+    let parameters = XtalDutyCalibrationParameters {
+        restore_duty: 0x2c,
+        rf_frequency_offset_base: 0x31,
+        pbus_rx_path_value: 0x42,
+    };
+    assert_eq!(
+        PhyColdExternalBinding::lower(PhyRfInitPrefixAction::XtalDuty(parameters)),
+        Ok(PhyColdExternalBinding::CrystalDuty(parameters))
+    );
     assert_eq!(
         PhyColdExternalBinding::lower(PhyRfInitPrefixAction::CaptureFilterDcapParameters),
         Err(PhyColdLoweringError::UnsupportedAction)
-    );
-}
-
-#[test]
-fn xtal_and_rfpll_i2c_edges_keep_nested_identity() {
-    let initial_field =
-        crate::analog::i2c::analog_i2c::ulp_bod::xtal_duty_initial::XTAL_DUTY_INITIAL;
-    let initial_action =
-        PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::ReadInitialDuty {
-            field: initial_field,
-        });
-    let mut initial = PhyColdI2cBinding::new(initial_action).unwrap();
-    initial.read_started().unwrap();
-    initial.observe_read_result(Ok(0xeb)).unwrap();
-    assert_eq!(
-        initial.into_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::InitialDutyRead {
-                field: initial_field,
-                value: 0x2b,
-            }
-        ))
-    );
-
-    let candidate_address = analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS;
-    let candidate_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Search(XtalDutySearchAction::WriteCandidate {
-            address: candidate_address,
-            candidate: 0x3a,
-        }),
-    ));
-    let mut candidate = PhyColdI2cBinding::new(candidate_action).unwrap();
-    candidate.write_started().unwrap();
-    candidate.observe_write_result(Ok(())).unwrap();
-    assert_eq!(
-        candidate.into_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Search(
-                XtalDutySearchCompletion::CandidateWritten {
-                    address: candidate_address,
-                    candidate: 0x3a,
-                }
-            ))
-        ))
     );
 }

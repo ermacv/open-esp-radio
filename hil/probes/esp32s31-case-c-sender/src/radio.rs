@@ -175,6 +175,8 @@ pub(crate) fn phy_record_of(record: &PhyRecord) -> service::PhyRecord {
                 Transaction::SdmStable => service::Transaction::SdmStable,
                 Transaction::ChargePumpLock => service::Transaction::ChargePumpLock,
                 Transaction::TemperatureDac(_) => service::Transaction::TemperatureDac,
+                Transaction::EstimatorReady => service::Transaction::EstimatorReady,
+                Transaction::RestoreSlot => service::Transaction::RestoreSlot,
             },
         }),
     }
@@ -206,6 +208,7 @@ const fn site_of(site: WaitSite) -> service::WaitSite {
         WaitSite::TxIqField => S::TxIqField,
         WaitSite::ChannelFrequencyInit => S::ChannelFrequencyInit,
         WaitSite::CrystalDutyFrequency => S::CrystalDutyFrequency,
+        WaitSite::CrystalDuty => S::CrystalDuty,
         WaitSite::BluetoothTxGainFrequency => S::BluetoothTxGainFrequency,
         WaitSite::RxIqInitFrequency => S::RxIqInitFrequency,
         WaitSite::TxIqInitFrequency => S::TxIqInitFrequency,

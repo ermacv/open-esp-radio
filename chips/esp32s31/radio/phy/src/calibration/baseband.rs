@@ -604,7 +604,9 @@ pub enum PhyBbInitFailure {
     TxIq(crate::tx::iq::PhyTxIqInitFailure),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitFailure),
     RxIq(crate::rx::iq::PhyRxIqInitFailure),
-    RxSaturation(crate::rx::saturation::PhyRxSaturationOutcome),
+    /// The RX saturation check; the record keeps
+    /// [`crate::record::WaitSite::RxSaturation`].
+    RxSaturation(crate::fault::PhyFault),
     RxGain(crate::rx::gain::PhyRxGainInitFailure),
     Channel(crate::channel::PhyChipChannelFailure),
 }
@@ -640,7 +642,9 @@ pub enum PhyBbInitAction {
     /// [`crate::analog::pbus::memory::pbus_memory`].
     PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryParameters),
     RxIq(crate::rx::iq::PhyRxIqInitAction),
-    RxSaturation(crate::rx::saturation::PhyRxSaturationAction),
+    /// The RX saturation check, whole, with its PBUS parameter: its
+    /// driver runs [`crate::rx::saturation::rx_saturation`].
+    RxSaturation(u8),
     Channel(crate::channel::PhyChipChannelAction),
 }
 
@@ -660,7 +664,7 @@ pub enum PhyBbInitCompletion {
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitCompletion),
     PbusMemoryProgrammed,
     RxIq(crate::rx::iq::PhyRxIqInitCompletion),
-    RxSaturation(crate::rx::saturation::PhyRxSaturationCompletion),
+    RxSaturation(Result<crate::rx::saturation::PhyRxSaturation, crate::fault::PhyFault>),
     Channel(crate::channel::PhyChipChannelCompletion),
 }
 
@@ -690,7 +694,7 @@ pub enum PhyBbExternalBinding {
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitExternalBinding),
     PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryParameters),
     RxIq(crate::rx::iq::PhyRxIqInitExternalBinding),
-    RxSaturation(crate::rx::saturation::PhyRxSaturationExternalBinding),
+    RxSaturation(u8),
     Channel(crate::channel::PhyChipChannelExternalBinding),
 }
 
@@ -744,11 +748,7 @@ impl PhyBbExternalBinding {
                     .map(Self::RxIq)
                     .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
             }
-            PhyBbInitAction::RxSaturation(action) => {
-                crate::rx::saturation::PhyRxSaturationExternalBinding::lower(action)
-                    .map(Self::RxSaturation)
-                    .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
-            }
+            PhyBbInitAction::RxSaturation(parameter_002) => Ok(Self::RxSaturation(parameter_002)),
 
             PhyBbInitAction::Channel(action) => {
                 crate::channel::PhyChipChannelExternalBinding::lower(action)
@@ -786,7 +786,7 @@ enum PhyBbInitStep {
     RxIq(crate::rx::iq::PhyRxIqInitTransition),
     RxTable(PhyRxTableInitParameters),
     RxSaturationPrepare,
-    RxSaturation(crate::rx::saturation::PhyRxSaturationTransition),
+    RxSaturation(u8),
     RxGain(crate::rx::gain::RxProgram),
     RxSaturationFinalize,
     RegisterInit(PhyRegisterInitParameters),
@@ -1030,19 +1030,9 @@ impl PhyBbInitTransition {
                 }
                 action => PhyBbInitLocalStep::External(PhyBbInitAction::RxIq(action)),
             },
-            PhyBbInitStep::RxSaturation(transition) => match transition.action() {
-                crate::rx::saturation::PhyRxSaturationAction::Complete(outcome) => {
-                    if state.apply_rx_saturation_outcome(outcome).is_ok() {
-                        self.step = PhyBbInitStep::RxGain(crate::rx::gain::RxProgram::new(
-                            state.rx_gain_init_parameters(),
-                        ));
-                    } else {
-                        self.begin_failure(PhyBbInitFailure::RxSaturation(outcome));
-                    }
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                action => PhyBbInitLocalStep::External(PhyBbInitAction::RxSaturation(action)),
-            },
+            PhyBbInitStep::RxSaturation(parameter_002) => {
+                PhyBbInitLocalStep::External(PhyBbInitAction::RxSaturation(*parameter_002))
+            }
             PhyBbInitStep::RxGain(program) => match program.terminal() {
                 Some(Ok(outcome)) => {
                     state.apply_rx_gain_init_outcome(outcome);
@@ -1270,18 +1260,20 @@ impl PhyBbInitTransition {
                         phase: PhyRfRxSaturationPhase::PrepareCheck,
                     }) =>
             {
-                PhyBbInitStep::RxSaturation(crate::rx::saturation::PhyRxSaturationTransition::new(
-                    state.rx_saturation_parameter_002(),
-                ))
+                PhyBbInitStep::RxSaturation(state.rx_saturation_parameter_002())
             }
-            (
-                PhyBbInitStep::RxSaturation(transition),
-                PhyBbInitCompletion::RxSaturation(completed),
-            ) => {
-                transition
-                    .advance(completed)
-                    .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
-                PhyBbInitStep::RxSaturation(*transition)
+            (PhyBbInitStep::RxSaturation(_), PhyBbInitCompletion::RxSaturation(result)) => {
+                match result {
+                    Ok(measured) => {
+                        state.apply_rx_saturation(measured);
+                        PhyBbInitStep::RxGain(crate::rx::gain::RxProgram::new(
+                            state.rx_gain_init_parameters(),
+                        ))
+                    }
+                    Err(fault) => PhyBbInitStep::FailureDisableForcedDigitalGain(
+                        PhyBbInitFailure::RxSaturation(fault),
+                    ),
+                }
             }
             (PhyBbInitStep::RxSaturationFinalize, PhyBbInitCompletion::Mmio(completed))
                 if completed.action

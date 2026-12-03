@@ -1,12 +1,6 @@
-//! Event-driven replacement for `phy_check_rx_sat`.
-//!
-//! The pinned archive body performs eleven PBus commands, calls
-//! `ets_delay_us(5)`, then reads the PAC activity field exactly 100 times.
-//! No dedicated completion interrupt is evidenced in the available S31
-//! PAC/SVD or ROM symbols. Rust therefore retains the required polling as 100
-//! separately completed one-shot samples. The executor may yield or arm an
-//! async timer between samples; neither this transition nor its MMIO leaf
-//! contains a spin loop.
+//! The RX saturation check, `phy_check_rx_sat`, as one plain procedure:
+//! eleven PBUS force tests, the vendor's 5 µs, then 100 samples of the
+//! estimator's activity indication, PBUS in its debug mode throughout.
 
 use crate::analog::pbus::ForceTest;
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
@@ -35,339 +29,100 @@ const fn pbus_transaction(index: u8, parameter_002: u8) -> ForceTest {
     }
 }
 
+/// What the saturation check measured: how many of its
+/// [`PHY_RX_SATURATION_SAMPLE_COUNT`] samples found the activity
+/// indication set.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxSaturationOutcome {
-    Measured { saturated_samples: u8, samples: u8 },
-    PbusTimedOut(ForceTest),
+pub struct PhyRxSaturation {
+    pub saturated_samples: u8,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxSaturationAction {
-    ConfigureDebugMode,
-    ForcePbus(ForceTest),
-    DelayMicros { micros: u32 },
-    SampleStatus { sample_index: u8, samples: u8 },
-    ConfigureWorkMode,
-    Complete(PhyRxSaturationOutcome),
+const SATURATION_SETTLE: oer_portable_settle::SettleLimit =
+    match oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(
+        PHY_RX_SATURATION_DELAY_MICROS as u64,
+    )) {
+        Some(limit) => limit,
+        None => panic!("the saturation's settle lies within the longest a settle may wait"),
+    };
+
+/// The longest [`rx_saturation`] spins: its eleven force tests, each at
+/// its longest, and its settle; the samples are reads.
+#[cfg(test)]
+pub(crate) const RX_SATURATION_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        PHY_RX_SATURATION_PBUS_COUNT as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
+            + PHY_RX_SATURATION_DELAY_MICROS as u64,
+    );
+
+/// PBUS in its debug mode: made by the debug mode's write, its destructor
+/// writes the work mode back on every way out.
+struct DebugMode<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> {
+    registers: &'a mut R,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxSaturationCompletion {
-    DebugModeConfigured,
-    PbusCompleted(ForceTest),
-    PbusTimedOut(ForceTest),
-    DelayElapsed { micros: u32 },
-    StatusSampled { sample_index: u8, active: bool },
-    WorkModeConfigured,
+impl<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> DebugMode<'a, R> {
+    fn open(registers: &'a mut R) -> Self {
+        oer_chips_family_radio_phy::pbus::configure_debug_mode(
+            &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
+        );
+        Self { registers }
+    }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxSaturationTransitionError {
-    WrongCompletion,
-    InvalidCapture,
-    AlreadyComplete,
+impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Drop for DebugMode<'_, R> {
+    fn drop(&mut self) {
+        // The check writes the work mode alone: the pulse PBUS's clear
+        // gives an enabled Wi-Fi baseband is not the check's.
+        let _ = oer_chips_family_radio_phy::pbus::configure_work_mode(
+            &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
+        );
+    }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyRxSaturationStep {
-    DebugMode,
-    Pbus {
-        index: u8,
-    },
-    Delay,
-    Sample {
-        sample_index: u8,
-        saturated_samples: u8,
-    },
-    WorkMode(PhyRxSaturationOutcome),
-    Complete(PhyRxSaturationOutcome),
-}
-
-/// Caller-driven `phy_check_rx_sat` state machine.
+/// The RX saturation check, whole: pinned libphy `phy_check_rx_sat`. PBUS
+/// in its debug mode ([`DebugMode`]), the eleven force tests, the 5 µs
+/// settle, then [`PHY_RX_SATURATION_SAMPLE_COUNT`] samples of the activity
+/// indication; the work mode is written back on every way out.
 ///
-/// Each status read is a separate action/completion pair. This preserves the
-/// reference's bounded 100-sample policy while allowing the Rust executor to
-/// yield between samples.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxSaturationTransition {
+/// # Errors
+///
+/// [`crate::fault::PhyFault::Pbus`]: a force test ran out; the record
+/// keeps its command and `site`.
+pub(crate) fn rx_saturation<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
     parameter_002: u8,
-    step: PhyRxSaturationStep,
-}
-
-impl PhyRxSaturationTransition {
-    pub const fn new(parameter_002: u8) -> Self {
-        Self {
-            parameter_002,
-            step: PhyRxSaturationStep::DebugMode,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<PhyRxSaturation, crate::fault::PhyFault> {
+    const {
+        if (D::MAX_MICROS as u64) < PHY_RX_SATURATION_DELAY_MICROS as u64 {
+            panic!("the backend completes the saturation's settle");
         }
     }
-
-    pub const fn action(self) -> PhyRxSaturationAction {
-        match self.step {
-            PhyRxSaturationStep::DebugMode => PhyRxSaturationAction::ConfigureDebugMode,
-            PhyRxSaturationStep::Pbus { index } => {
-                PhyRxSaturationAction::ForcePbus(pbus_transaction(index, self.parameter_002))
-            }
-            PhyRxSaturationStep::Delay => PhyRxSaturationAction::DelayMicros {
-                micros: PHY_RX_SATURATION_DELAY_MICROS,
-            },
-            PhyRxSaturationStep::Sample { sample_index, .. } => {
-                PhyRxSaturationAction::SampleStatus {
-                    sample_index,
-                    samples: PHY_RX_SATURATION_SAMPLE_COUNT,
-                }
-            }
-            PhyRxSaturationStep::WorkMode(_) => PhyRxSaturationAction::ConfigureWorkMode,
-            PhyRxSaturationStep::Complete(outcome) => PhyRxSaturationAction::Complete(outcome),
+    let level = DebugMode::open(registers);
+    for index in 0..PHY_RX_SATURATION_PBUS_COUNT {
+        crate::analog::pbus::force(
+            counter,
+            level.registers,
+            pbus_transaction(index, parameter_002),
+            record,
+            site,
+        )?;
+    }
+    D::settle(counter, SATURATION_SETTLE);
+    let mut saturated_samples = 0_u8;
+    for _ in 0..PHY_RX_SATURATION_SAMPLE_COUNT {
+        if oer_chips_esp32s31_hal::radio::phy::iq_estimator::sample_activity(level.registers) {
+            saturated_samples = saturated_samples.wrapping_add(1);
         }
     }
-
-    pub fn advance(
-        &mut self,
-        completion: PhyRxSaturationCompletion,
-    ) -> Result<(), PhyRxSaturationTransitionError> {
-        self.step = match (self.step, completion) {
-            (PhyRxSaturationStep::DebugMode, PhyRxSaturationCompletion::DebugModeConfigured) => {
-                PhyRxSaturationStep::Pbus { index: 0 }
-            }
-            (
-                PhyRxSaturationStep::Pbus { index },
-                PhyRxSaturationCompletion::PbusCompleted(completed),
-            ) if completed == pbus_transaction(index, self.parameter_002) => {
-                let next = index + 1;
-                if next == PHY_RX_SATURATION_PBUS_COUNT {
-                    PhyRxSaturationStep::Delay
-                } else {
-                    PhyRxSaturationStep::Pbus { index: next }
-                }
-            }
-            (
-                PhyRxSaturationStep::Pbus { index },
-                PhyRxSaturationCompletion::PbusTimedOut(completed),
-            ) if completed == pbus_transaction(index, self.parameter_002) => {
-                PhyRxSaturationStep::WorkMode(PhyRxSaturationOutcome::PbusTimedOut(completed))
-            }
-            (
-                PhyRxSaturationStep::Delay,
-                PhyRxSaturationCompletion::DelayElapsed {
-                    micros: PHY_RX_SATURATION_DELAY_MICROS,
-                },
-            ) => PhyRxSaturationStep::Sample {
-                sample_index: 0,
-                saturated_samples: 0,
-            },
-            (
-                PhyRxSaturationStep::Sample {
-                    sample_index,
-                    saturated_samples,
-                },
-                PhyRxSaturationCompletion::StatusSampled {
-                    sample_index: completed_index,
-                    active,
-                },
-            ) if completed_index == sample_index => {
-                let saturated_samples = saturated_samples.wrapping_add(u8::from(active));
-                let next = sample_index + 1;
-                if next == PHY_RX_SATURATION_SAMPLE_COUNT {
-                    PhyRxSaturationStep::WorkMode(PhyRxSaturationOutcome::Measured {
-                        saturated_samples,
-                        samples: PHY_RX_SATURATION_SAMPLE_COUNT,
-                    })
-                } else {
-                    PhyRxSaturationStep::Sample {
-                        sample_index: next,
-                        saturated_samples,
-                    }
-                }
-            }
-            (
-                PhyRxSaturationStep::Sample { .. },
-                PhyRxSaturationCompletion::StatusSampled { .. },
-            ) => return Err(PhyRxSaturationTransitionError::InvalidCapture),
-            (
-                PhyRxSaturationStep::WorkMode(outcome),
-                PhyRxSaturationCompletion::WorkModeConfigured,
-            ) => PhyRxSaturationStep::Complete(outcome),
-            (PhyRxSaturationStep::Complete(_), _) => {
-                return Err(PhyRxSaturationTransitionError::AlreadyComplete);
-            }
-            _ => return Err(PhyRxSaturationTransitionError::WrongCompletion),
-        };
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxSaturationSampleBindingError {
-    NotStatusSample,
-}
-
-/// A non-cloneable token for exactly one polling sample.
-///
-/// Repeating the poll is a state-machine/executor decision. The target leaf
-/// itself performs one volatile read and cannot spin.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyRxSaturationSampleBinding {
-    sample_index: u8,
-}
-
-impl PhyRxSaturationSampleBinding {
-    pub fn new(action: PhyRxSaturationAction) -> Result<Self, PhyRxSaturationSampleBindingError> {
-        match action {
-            PhyRxSaturationAction::SampleStatus {
-                sample_index,
-                samples: PHY_RX_SATURATION_SAMPLE_COUNT,
-            } => Ok(Self { sample_index }),
-            _ => Err(PhyRxSaturationSampleBindingError::NotStatusSample),
-        }
-    }
-
-    /// Perform one volatile sample and consume the issued identity.
-    pub fn execute_target(
-        self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-    ) -> PhyRxSaturationCompletion {
-        PhyRxSaturationCompletion::StatusSampled {
-            sample_index: self.sample_index,
-            active: oer_chips_esp32s31_hal::radio::phy::iq_estimator::sample_activity(registers),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxSaturationBindingError {
-    UnsupportedAction,
-}
-
-/// The actions this binding admits.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyRxSaturationMmioAction {
-    ConfigureDebugMode,
-    ConfigureWorkMode,
-}
-
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyRxSaturationMmioBinding {
-    action: PhyRxSaturationMmioAction,
-}
-
-impl PhyRxSaturationMmioBinding {
-    pub fn new(action: PhyRxSaturationAction) -> Result<Self, PhyRxSaturationBindingError> {
-        let action = match action {
-            PhyRxSaturationAction::ConfigureDebugMode => {
-                PhyRxSaturationMmioAction::ConfigureDebugMode
-            }
-            PhyRxSaturationAction::ConfigureWorkMode => {
-                PhyRxSaturationMmioAction::ConfigureWorkMode
-            }
-            _ => return Err(PhyRxSaturationBindingError::UnsupportedAction),
-        };
-        Ok(Self { action })
-    }
-
-    pub fn execute_target(
-        self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-    ) -> PhyRxSaturationCompletion {
-        match self.action {
-            PhyRxSaturationMmioAction::ConfigureDebugMode => {
-                oer_chips_family_radio_phy::pbus::configure_debug_mode(
-                    &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-                );
-                PhyRxSaturationCompletion::DebugModeConfigured
-            }
-            PhyRxSaturationMmioAction::ConfigureWorkMode => {
-                let _ = oer_chips_family_radio_phy::pbus::configure_work_mode(
-                    &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-                );
-                PhyRxSaturationCompletion::WorkModeConfigured
-            }
-        }
-    }
-}
-
-/// The force test of one action: its command, and the parent's two
-/// inputs, done or its wait run out.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyRxSaturationPbusBinding {
-    transaction: ForceTest,
-}
-
-impl PhyRxSaturationPbusBinding {
-    pub fn new(action: PhyRxSaturationAction) -> Result<Self, PhyRxSaturationBindingError> {
-        let PhyRxSaturationAction::ForcePbus(transaction) = action else {
-            return Err(PhyRxSaturationBindingError::UnsupportedAction);
-        };
-        Ok(Self { transaction })
-    }
-}
-
-impl crate::analog::pbus::ParentForceTest for PhyRxSaturationPbusBinding {
-    type Completion = PhyRxSaturationCompletion;
-
-    fn command(&self) -> crate::analog::pbus::ForceTest {
-        self.transaction
-    }
-
-    fn completed(self) -> PhyRxSaturationCompletion {
-        PhyRxSaturationCompletion::PbusCompleted(self.transaction)
-    }
-
-    fn timed_out(self) -> PhyRxSaturationCompletion {
-        PhyRxSaturationCompletion::PbusTimedOut(self.transaction)
-    }
-}
-
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyRxSaturationTimerBinding {
-    micros: u32,
-}
-
-impl PhyRxSaturationTimerBinding {
-    pub fn new(action: PhyRxSaturationAction) -> Result<Self, PhyRxSaturationBindingError> {
-        match action {
-            PhyRxSaturationAction::DelayMicros { micros } => Ok(Self { micros }),
-            _ => Err(PhyRxSaturationBindingError::UnsupportedAction),
-        }
-    }
-
-    pub const fn micros(&self) -> u32 {
-        self.micros
-    }
-
-    pub const fn into_completion(self) -> PhyRxSaturationCompletion {
-        PhyRxSaturationCompletion::DelayElapsed {
-            micros: self.micros,
-        }
-    }
-}
-
-/// Exhaustive lowering for one bounded RX-saturation action.
-#[derive(Debug, Eq, PartialEq)]
-pub enum PhyRxSaturationExternalBinding {
-    Mmio(PhyRxSaturationMmioBinding),
-    Pbus(PhyRxSaturationPbusBinding),
-    Timer(PhyRxSaturationTimerBinding),
-    Sample(PhyRxSaturationSampleBinding),
-}
-
-impl PhyRxSaturationExternalBinding {
-    pub fn lower(action: PhyRxSaturationAction) -> Result<Self, PhyRxSaturationBindingError> {
-        if let Ok(binding) = PhyRxSaturationMmioBinding::new(action) {
-            return Ok(Self::Mmio(binding));
-        }
-        if let Ok(binding) = PhyRxSaturationPbusBinding::new(action) {
-            return Ok(Self::Pbus(binding));
-        }
-        if let Ok(binding) = PhyRxSaturationTimerBinding::new(action) {
-            return Ok(Self::Timer(binding));
-        }
-        if let Ok(binding) = PhyRxSaturationSampleBinding::new(action) {
-            return Ok(Self::Sample(binding));
-        }
-        Err(PhyRxSaturationBindingError::UnsupportedAction)
-    }
+    drop(level);
+    Ok(PhyRxSaturation { saturated_samples })
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod today;

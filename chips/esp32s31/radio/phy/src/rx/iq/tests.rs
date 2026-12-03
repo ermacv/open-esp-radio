@@ -121,64 +121,6 @@ fn loopback_completion(action: PhyTxIqLoopbackAction) -> PhyTxIqLoopbackCompleti
     }
 }
 
-fn dc_iq_completion(
-    action: crate::calibration::estimator::PhyDcIqAction,
-) -> crate::calibration::estimator::PhyDcIqCompletion {
-    use crate::calibration::estimator::{
-        PhyDcIqAccumulatorSnapshot, PhyDcIqAction, PhyDcIqCompletion,
-    };
-
-    match action {
-        PhyDcIqAction::Configure(request) => PhyDcIqCompletion::Configured(request),
-        PhyDcIqAction::SetEnable { request, enable } => {
-            PhyDcIqCompletion::EnableSet { request, enable }
-        }
-        PhyDcIqAction::DelayMicros {
-            request,
-            phase,
-            micros,
-        } => PhyDcIqCompletion::DelayElapsed {
-            request,
-            phase,
-            micros,
-        },
-        PhyDcIqAction::AwaitReadinessEdge { request, .. } => PhyDcIqCompletion::ReadinessObserved {
-            request,
-            snapshot: PhyDcIqReadinessSnapshot {
-                ready: true,
-                activity: false,
-            },
-        },
-        PhyDcIqAction::ReadAccumulators(request) => PhyDcIqCompletion::AccumulatorsRead {
-            request,
-            snapshot: PhyDcIqAccumulatorSnapshot {
-                i: 0,
-                q: 0,
-                power: 0,
-            },
-        },
-        action => panic!("unexpected DC/IQ terminal: {action:?}"),
-    }
-}
-
-fn dco_completion(action: PhyRxDcoAction) -> PhyRxDcoCompletion {
-    match action {
-        PhyRxDcoAction::PrepareRxDcoControlRestore => {
-            PhyRxDcoCompletion::RxDcoControlRestorePrepared
-        }
-        PhyRxDcoAction::ReadPbus(point) => PhyRxDcoCompletion::PbusRead { point, value: 0 },
-        PhyRxDcoAction::ForcePbus(transaction) => {
-            PhyRxDcoCompletion::PbusForceCompleted(transaction)
-        }
-        PhyRxDcoAction::DelayMicros { iteration, micros } => {
-            PhyRxDcoCompletion::DelayElapsed { iteration, micros }
-        }
-        PhyRxDcoAction::DcIq(action) => PhyRxDcoCompletion::DcIq(dc_iq_completion(action)),
-        PhyRxDcoAction::RestoreRxDcoControl => PhyRxDcoCompletion::RxDcoControlRestored,
-        action => panic!("unexpected RX-DCO terminal: {action:?}"),
-    }
-}
-
 fn gain_completion(
     action: PhyRxIqGainAction,
     configured_phase: &mut Option<i8>,
@@ -202,7 +144,19 @@ fn gain_completion(
             }
             PhyRxIqGainCompletion::TxIqConfigured { kind, value }
         }
-        PhyRxIqGainAction::Dco(action) => PhyRxIqGainCompletion::Dco(dco_completion(action)),
+        // The calibration converges at once and keeps its configuration.
+        PhyRxIqGainAction::Dco(configuration) => {
+            PhyRxIqGainCompletion::Dco(Ok(crate::rx::dc_offset::PhyRxDcoOutcome {
+                configuration,
+                iterations: 1,
+                converged: true,
+                last_estimate: crate::calibration::estimator::PhyDcIqEstimate {
+                    i: 0,
+                    q: 0,
+                    power: 0,
+                },
+            }))
+        }
         PhyRxIqGainAction::ConfigureTone {
             enabled,
             selector,
@@ -557,10 +511,8 @@ fn external_lowering_covers_every_rxiq_operation_layer() {
         Ok(PhyRxIqGainExternalBinding::AdjustTx(_))
     ));
     assert!(matches!(
-        PhyRxIqGainExternalBinding::lower(PhyRxIqGainAction::Dco(
-            PhyRxDcoAction::PrepareRxDcoControlRestore
-        )),
-        Ok(PhyRxIqGainExternalBinding::Dco(_))
+        PhyRxIqGainExternalBinding::lower(PhyRxIqGainAction::Dco([0x0100_0100, 0])),
+        Ok(PhyRxIqGainExternalBinding::Dco([0x0100_0100, 0]))
     ));
     assert!(matches!(
         PhyRxIqInitExternalBinding::lower(PhyRxIqInitAction::Rfpll(RfpllFrequencyRequest {

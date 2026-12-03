@@ -1,11 +1,14 @@
+use super::super::{
+    XtalDutyCalibrationOutcome, XtalDutyCalibrationParameters, XtalDutyPassOutcome,
+    XtalDutySearchOutcome,
+};
 use super::{
-    XtalDutyCalibrationAction, XtalDutyCalibrationCompletion, XtalDutyCalibrationOutcome,
-    XtalDutyCalibrationParameters, XtalDutyCalibrationTransition, XtalDutyHardwareFailure,
-    XtalDutyPassAction, XtalDutyPassCompletion, XtalDutyPassOutcome, XtalDutyPassTransition,
+    XtalDutyCalibrationAction, XtalDutyCalibrationCompletion, XtalDutyCalibrationTransition,
+    XtalDutyHardwareFailure, XtalDutyPassAction, XtalDutyPassCompletion, XtalDutyPassTransition,
     XtalDutyPassTransitionError, XtalDutyPrepareAction, XtalDutyPrepareCompletion,
     XtalDutyPrepareTransition, XtalDutyRestoreAction, XtalDutyRestoreCompletion,
     XtalDutyRestoreTransition, XtalDutySearchAction, XtalDutySearchCompletion,
-    XtalDutySearchOutcome, XtalDutySearchTransition, XtalDutySearchTransitionError,
+    XtalDutySearchTransition, XtalDutySearchTransitionError,
 };
 use crate::analog::i2c::analog_i2c;
 use crate::analog::pbus::ForceTest;
@@ -15,9 +18,10 @@ use crate::calibration::estimator::{
     PhyDcIqAccumulatorSnapshot, PhyDcIqAction, PhyDcIqCompletion, PhyDcIqReadinessSnapshot,
 };
 use crate::fault::PhyFault;
-use crate::rx::dc_offset::{PhyRxDcoAction, PhyRxDcoCompletion};
+use crate::rx::dc_offset::today::{PhyRxDcoAction, PhyRxDcoCompletion};
 use crate::rx::signal_power::{
-    PhySignalPowerAccumulatorSnapshot, PhySignalPowerAction, PhySignalPowerCompletion,
+    PhySignalPowerAccumulatorSnapshot,
+    today::{PhySignalPowerAction, PhySignalPowerCompletion},
 };
 use oer_chips_esp32s31_hal::types::PhyClockPair;
 
@@ -89,7 +93,7 @@ fn complete_signal_power_action(
 
 fn signal_power_request(
     action: PhySignalPowerAction,
-) -> crate::rx::signal_power::PhySignalPowerRequest {
+) -> crate::rx::signal_power::today::PhySignalPowerRequest {
     match action {
         PhySignalPowerAction::ConfigureClock { request, .. }
         | PhySignalPowerAction::SetEstimatorEnable { request, .. }

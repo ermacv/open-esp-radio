@@ -12,7 +12,21 @@
 //! register ordering and arithmetic as caller-driven actions. It can advance
 //! only from externally delivered readiness/timer completions.
 
-use oer_chips_esp32s31_hal::types::{PhyEstimatorMeasurement, PhyEstimatorStart};
+use oer_chips_esp32s31_hal::{
+    system::owner::SharedPhyAccess,
+    types::{PhyEstimatorMeasurement, PhyEstimatorStart},
+};
+use oer_portable_settle::{SettleCounter, SettleLimit};
+use oer_portable_time::Duration;
+
+use crate::{
+    executor::wait::{
+        PhyShortDelay, Polled, WaitTally,
+        poll::{poll_ended, poll_started},
+    },
+    fault::PhyFault,
+    record::{PhyRecord, Transaction, WaitSite},
+};
 
 const LINEAR_TO_DB_FRACTION: [u8; 16] =
     [0, 4, 8, 12, 16, 19, 22, 25, 28, 31, 34, 36, 39, 41, 44, 46];
@@ -129,6 +143,164 @@ pub(crate) fn read_accumulators_target(
     }
 }
 
+/// The readiness poll's samples, each a read of the ready status: the
+/// first at once after the measurement's enable, each later one after
+/// [`READINESS_HOLD_MICROS`]. A poll that never sees ready spins
+/// `READINESS_SAMPLES` × (the hold and a read), about 10 ms: the longest
+/// stretch of every procedure over the estimator.
+///
+/// The count is ours. SOURCE: rev0 ROM `phy_iq_est_enable` (0x2f82_89d4)
+/// spins on the ready bit with no bound and no delay between its reads.
+pub(crate) const READINESS_SAMPLES: u32 = 10_000;
+/// The hold after a sample that is not ready.
+pub(crate) const READINESS_HOLD_MICROS: u64 = 1;
+const READINESS_HOLD: SettleLimit = settle_of(READINESS_HOLD_MICROS);
+/// The vendor's delay after the start's enable and after the
+/// measurement's disable. SOURCE: rev0 ROM `phy_iq_est_enable` and
+/// `phy_iq_est_disable`, `ets_delay_us(1)` each.
+pub(crate) const ENABLE_SETTLE_MICROS: u64 = 1;
+const ENABLE_SETTLE: SettleLimit = settle_of(ENABLE_SETTLE_MICROS);
+
+/// The longest [`dc_iq`] spins: its two enable settles and a poll that
+/// never sees ready, every sample with its hold.
+#[cfg(test)]
+pub(crate) const DC_IQ_BOUND: Duration = Duration::from_micros(
+    2 * ENABLE_SETTLE_MICROS + READINESS_SAMPLES as u64 * READINESS_HOLD_MICROS,
+);
+
+const fn settle_of(micros: u64) -> SettleLimit {
+    match SettleLimit::new(Duration::from_micros(micros)) {
+        Some(limit) => limit,
+        None => panic!("the hold lies within the longest a settle may wait"),
+    }
+}
+
+/// What the readiness poll saw: ready or not, and how many samples that
+/// were not ready showed the activity indication, counted with the
+/// vendor's wrap.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Readiness {
+    pub(crate) ready: bool,
+    pub(crate) activity_edges: u16,
+}
+
+/// The estimator's readiness poll, the one every procedure over the
+/// estimator takes: [`READINESS_SAMPLES`] reads at most, a hold of
+/// [`READINESS_HOLD_MICROS`] after each that is not ready, tallied as one
+/// poll of [`Polled::DcIqReadiness`].
+pub(crate) fn await_ready<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+) -> Readiness {
+    const {
+        if (D::MAX_MICROS as u64) < READINESS_HOLD_MICROS {
+            panic!("the backend completes the estimator poll's hold");
+        }
+    }
+    let started = poll_started(counter);
+    let mut reads = 0_u32;
+    let mut readiness = Readiness {
+        ready: false,
+        activity_edges: 0,
+    };
+    for _ in 0..READINESS_SAMPLES {
+        reads = reads.saturating_add(1);
+        let sample = sample_readiness_target(registers);
+        if sample.ready {
+            readiness.ready = true;
+            break;
+        }
+        if sample.activity {
+            // SOURCE: rev0 ROM `phy_iq_est_enable` counts the indication
+            // in a halfword that wraps.
+            readiness.activity_edges = readiness.activity_edges.wrapping_add(1);
+        }
+        D::settle(counter, READINESS_HOLD);
+    }
+    poll_ended(
+        counter,
+        Polled::DcIqReadiness,
+        started,
+        reads,
+        readiness.ready,
+    );
+    readiness
+}
+
+/// The estimator's start, as the vendor's `phy_iq_est_enable` begins it:
+/// the control word, the start's enable, its 1 µs, the measurement's
+/// enable. The readiness poll ([`await_ready`]) follows.
+pub(crate) fn enable<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    control: u16,
+) {
+    const {
+        if (D::MAX_MICROS as u64) < ENABLE_SETTLE_MICROS {
+            panic!("the backend completes the estimator's enable settle");
+        }
+    }
+    configure_target(registers, control);
+    set_enable_target(registers, PhyDcIqEnable::Start(PhyEstimatorStart::Enabled));
+    D::settle(counter, ENABLE_SETTLE);
+    set_enable_target(
+        registers,
+        PhyDcIqEnable::Measurement(PhyEstimatorMeasurement::Enabled),
+    );
+}
+
+/// The vendor's `phy_iq_est_disable`, whole: the measurement's disable,
+/// its 1 µs, the start's disable.
+pub(crate) fn disable<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+) {
+    const {
+        if (D::MAX_MICROS as u64) < ENABLE_SETTLE_MICROS {
+            panic!("the backend completes the estimator's disable settle");
+        }
+    }
+    set_enable_target(
+        registers,
+        PhyDcIqEnable::Measurement(PhyEstimatorMeasurement::Disabled),
+    );
+    D::settle(counter, ENABLE_SETTLE);
+    set_enable_target(registers, PhyDcIqEnable::Start(PhyEstimatorStart::Disabled));
+}
+
+/// One DC/IQ estimate, whole: rev0 ROM `phy_dc_iq_est`. The estimator's
+/// start ([`enable`]), the readiness poll ([`await_ready`]), the three
+/// accumulators when it is ready, then the disable ([`disable`]), which
+/// runs after a poll that ran out too.
+///
+/// # Errors
+///
+/// [`PhyFault::EstimatorReady`]: the poll never saw ready; the estimator
+/// is disabled and the record keeps `site`.
+pub(crate) fn dc_iq<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    request: PhyDcIqEstimateRequest,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<PhyDcIqEstimateOutcome, PhyFault> {
+    enable::<D, K>(counter, registers, request.control);
+    let readiness = await_ready::<D, K>(counter, registers);
+    let accumulators = readiness.ready.then(|| read_accumulators_target(registers));
+    disable::<D, K>(counter, registers);
+    match accumulators {
+        Some(accumulators) => Ok(PhyDcIqEstimateOutcome {
+            request,
+            estimate: calculate_dc_iq_estimate(request, accumulators),
+            readiness_activity_edges: readiness.activity_edges,
+        }),
+        None => {
+            record.exhausted(site, Transaction::EstimatorReady);
+            Err(PhyFault::EstimatorReady)
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyDcIqDelayPhase {
     Start,
@@ -184,6 +356,9 @@ pub enum PhyDcIqCompletion {
         request: PhyDcIqEstimateRequest,
         snapshot: PhyDcIqReadinessSnapshot,
     },
+    /// Only today's comparisons on the journal still drive a readiness
+    /// poll through this machine.
+    #[cfg(test)]
     ReadinessTimedOut(PhyDcIqEstimateRequest),
     AccumulatorsRead {
         request: PhyDcIqEstimateRequest,
@@ -200,6 +375,7 @@ pub enum PhyDcIqTransitionError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyDcIqTerminal {
     Complete(PhyDcIqEstimateOutcome),
+    #[cfg(test)]
     Failed(PhyDcIqFailure),
 }
 
@@ -427,6 +603,7 @@ impl PhyDcIqEstimateTransition {
         }
         self.step = match completion.terminal {
             PhyDcIqTerminal::Complete(outcome) => PhyDcIqStep::Complete(outcome),
+            #[cfg(test)]
             PhyDcIqTerminal::Failed(failure) => PhyDcIqStep::Failed(failure),
         };
         Ok(())
@@ -555,6 +732,7 @@ impl PhyDcIqEstimateTransition {
                 }
                 PhyDcIqStep::AwaitReadiness
             }
+            #[cfg(test)]
             (PhyDcIqStep::AwaitReadiness, PhyDcIqCompletion::ReadinessTimedOut(request))
                 if request == self.request =>
             {
@@ -598,6 +776,7 @@ impl PhyDcIqEstimateTransition {
                 },
             ) if request == self.request => match terminal {
                 PhyDcIqTerminal::Complete(outcome) => PhyDcIqStep::Complete(outcome),
+                #[cfg(test)]
                 PhyDcIqTerminal::Failed(failure) => PhyDcIqStep::Failed(failure),
             },
             (PhyDcIqStep::Complete(_), _) | (PhyDcIqStep::Failed(_), _) => {
@@ -860,6 +1039,7 @@ impl PhyDcIqReadinessBinding {
     /// measurement (0x2f828a54 -> 0x2f828a5c). Its 1-us start settle precedes
     /// that enable. The retry loop also samples directly, without a delay.
     /// The finite sample bound is retained; it is not an elapsed-time budget.
+    #[cfg(test)]
     pub(crate) fn observe_with(
         self,
         maximum_samples: u16,
@@ -875,6 +1055,7 @@ impl PhyDcIqReadinessBinding {
         }
     }
 
+    #[cfg(test)]
     pub fn into_timeout_completion(self) -> PhyDcIqCompletion {
         let PhyDcIqReadinessAction::AwaitReadinessEdge { request, .. } = self.action;
         PhyDcIqCompletion::ReadinessTimedOut(request)
