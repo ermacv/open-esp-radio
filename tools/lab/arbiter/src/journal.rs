@@ -32,13 +32,24 @@ use std::{
 use oer_tools_lab_records::journal::{BoardEvent, BoardEventKind, ImageIdentity};
 use oer_tools_os_durable::jsonl::Durability;
 pub use oer_tools_os_durable::jsonl::{Kept, Repair};
-use oer_tools_os_process::lock::{FileLock, Mode};
+use oer_tools_os_process::lock::{FileLock, Mode, Moved, Released};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// A journal larger than this keeps only its newest records.
 const MAX_BYTES: u64 = 1 << 20;
 const RETAINED_RECORDS: usize = 2000;
+
+/// An event appended to the journal: the cut of a torn tail its write
+/// found, and what the release of the journal's lock answered after the
+/// append. The event stands either way; a caller that reports the cut
+/// reports a failed release beside it.
+#[must_use = "a cut and a failed release are reported where a person reads them"]
+#[derive(Debug)]
+pub struct Appended {
+    pub repair: Repair,
+    pub released: Released,
+}
 
 /// The board journal at one path.
 #[derive(Clone, Debug)]
@@ -126,7 +137,7 @@ impl Journal {
         owner: String,
         mac: &oer_tools_lab_model::device_id::DeviceId,
         image: &ImageIdentity,
-    ) -> Result<Repair> {
+    ) -> Result<Appended> {
         if image.sha256.len() != 64 || !image.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(format!("`{}` is not a SHA-256", image.sha256).into());
         }
@@ -151,7 +162,7 @@ impl Journal {
         owner: String,
         device: Option<String>,
         kind: BoardEventKind,
-    ) -> Result<Repair> {
+    ) -> Result<Appended> {
         if matches!(kind, BoardEventKind::Flashed { .. }) {
             return Err("a flash is journaled by the flash operation (record_flash) only".into());
         }
@@ -166,7 +177,7 @@ impl Journal {
         owner: String,
         device: Option<String>,
         kind: BoardEventKind,
-    ) -> Result<Repair> {
+    ) -> Result<Appended> {
         let event = BoardEvent {
             unix: oer_tools_os_durable::unix_seconds()?,
             owner,
@@ -179,14 +190,25 @@ impl Journal {
         if let Some(parent) = self.path.parent() {
             oer_tools_os_durable::create_directories(parent)?;
         }
-        let _lock = FileLock::acquire(&self.path.with_extension("lock"), Mode::Exclusive)?;
+        let lock = FileLock::acquire(
+            &self.path.with_extension("lock"),
+            Mode::Exclusive,
+            Moved::Variables(&oer_tools_lab_model::paths::ARBITER_VARIABLES),
+        )?;
         let appended = oer_tools_os_durable::jsonl::append(&self.path, &event, Durability::Synced)?;
-        if fs::metadata(&self.path)?.len() <= MAX_BYTES {
-            return Ok(appended);
-        }
-        let trimmed =
-            oer_tools_os_durable::jsonl::retain_newest::<BoardEvent>(&self.path, RETAINED_RECORDS)?;
-        Ok(first_cut(appended, trimmed))
+        let repair = if fs::metadata(&self.path)?.len() <= MAX_BYTES {
+            appended
+        } else {
+            let trimmed = oer_tools_os_durable::jsonl::retain_newest::<BoardEvent>(
+                &self.path,
+                RETAINED_RECORDS,
+            )?;
+            first_cut(appended, trimmed)
+        };
+        Ok(Appended {
+            repair,
+            released: lock.release_beside(),
+        })
     }
 }
 
@@ -309,6 +331,12 @@ mod tests {
         assert_eq!(device_label(None, Some(&stand)), "unidentified board");
     }
 
+    /// The cut an append found, its lock given back.
+    fn appended(appended: Appended) -> Repair {
+        assert!(matches!(appended.released, Released::Unlocked));
+        appended.repair
+    }
+
     fn sha(byte: char) -> String {
         std::iter::repeat_n(byte, 64).collect()
     }
@@ -326,7 +354,7 @@ mod tests {
             origin: "test".into(),
         };
         assert!(arbiter.latest_flash(&mac).unwrap().is_none());
-        arbiter.record_flash("peer".into(), &mac, &image).unwrap();
+        appended(arbiter.record_flash("peer".into(), &mac, &image).unwrap());
         // Every other writer is refused a flash.
         let flashed = BoardEventKind::Flashed {
             image: "x".into(),
@@ -370,12 +398,16 @@ mod tests {
             dirty: None,
             origin: "test".into(),
         };
-        journal
-            .record_flash("a".into(), &mac, &image("first", 'a'))
-            .unwrap();
-        journal
-            .record_flash("b".into(), &mac, &image("second", 'b'))
-            .unwrap();
+        appended(
+            journal
+                .record_flash("a".into(), &mac, &image("first", 'a'))
+                .unwrap(),
+        );
+        appended(
+            journal
+                .record_flash("b".into(), &mac, &image("second", 'b'))
+                .unwrap(),
+        );
         let committed = fs::read(journal.path()).unwrap();
         // A crash in the middle of the next append leaves a part of its line.
         let torn = b"{\"unix\":7,\"owner\":\"c\",\"dev";
@@ -390,10 +422,11 @@ mod tests {
         assert_eq!(latest.owner, "b");
         assert_eq!(journal.events().unwrap().len(), 2);
         // Its next write cuts the tail off, keeps it beside and loses nothing.
-        let Repair::Cut(kept) = journal
-            .record_flash("c".into(), &mac, &image("third", 'c'))
-            .unwrap()
-        else {
+        let Repair::Cut(kept) = appended(
+            journal
+                .record_flash("c".into(), &mac, &image("third", 'c'))
+                .unwrap(),
+        ) else {
             panic!("the torn tail was not cut");
         };
         assert_eq!(kept.bytes, torn.len());
@@ -411,9 +444,11 @@ mod tests {
         assert_eq!(journal.latest_flash(&mac).unwrap().unwrap().owner, "c");
         // The next write finds a clean journal.
         assert_eq!(
-            journal
-                .record_flash("d".into(), &mac, &image("fourth", 'd'))
-                .unwrap(),
+            appended(
+                journal
+                    .record_flash("d".into(), &mac, &image("fourth", 'd'))
+                    .unwrap()
+            ),
             Repair::Clean
         );
     }

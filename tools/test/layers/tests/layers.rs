@@ -11657,12 +11657,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/os/process/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/os/process/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11676,12 +11670,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/os/process/src/lib.rs",
         "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/os/process/src/lib.rs",
-        "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),

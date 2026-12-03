@@ -124,9 +124,16 @@ than an application API for globally mutating child authority.
 Two more jobs have their one owner here:
 
 - `lock`: `FileLock`, the one advisory file lock (`flock`), `Shared` or
-  `Exclusive`, taken at once (`try_acquire`), blocking (`acquire`), polling
-  cancellably (`wait`, `wait_any`) or converted in place (`convert`), and
-  released explicitly on drop. Every advisory file lock of the host tools
+  `Exclusive`, taken at once (`try_acquire`), blocking (`acquire`) or
+  polling cancellably (`wait`, `wait_any`), downgraded from exclusive to
+  shared in place (`downgrade`; nothing upgrades), and ended by `release`,
+  which answers the unlock's failure; the destructor is the last resort and
+  prints nothing. Every acquisition names what moves its directory
+  (`Moved`). A lock file on NFS or SMB is refused before the first request
+  (`fstatfs`), and a granted lock whose file no longer has its name
+  (`fstat`'s link count, `lstat` of the path) is taken again from the path,
+  three starts at most, or refused for a file the caller opened. The
+  refusals are `LockError`'s. Every advisory file lock of the host tools
   goes through it.
 - `proc`: a live process's start time (`start_ticks`) from Linux `/proc`,
   which tells a recycled PID from the process that held it; the crate also

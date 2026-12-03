@@ -25,7 +25,7 @@ use std::{
 use oer_tools_lab_arbiter::{
     HARD_LIMIT, Priority,
     balance::MIN_SLICE,
-    journal::{Kept, Repair},
+    journal::{Appended, Kept, Repair},
     process::ProcessIdentity,
     readiness::{Confirmation, Recovery},
     scheduler::{Due, Queued, Scheduler},
@@ -34,6 +34,8 @@ use oer_tools_lab_records::{
     claims::{Claim, covers, normalize},
     history::LeaseOutcome,
 };
+
+use oer_tools_os_process::lock::Released;
 
 use oer_tools_lab_client::protocol::{
     Frame, HolderStatus, LeaseRequest, Operation, PROTOCOL, Reply, Request, Status,
@@ -724,7 +726,7 @@ impl Service {
                     .map_err(|error| error.to_string())
                     .and_then(|mac| {
                         let journal = self.shared.arbiter.journal();
-                        report_cut(
+                        report_appended(
                             journal.path(),
                             journal
                                 .record_flash(owner, &mac, &image)
@@ -748,8 +750,8 @@ impl Service {
             } => {
                 let journal = self.shared.arbiter.journal();
                 match journal.record_by(owner, device, event) {
-                    Ok(repair) => {
-                        report_cut(journal.path(), repair);
+                    Ok(appended) => {
+                        report_appended(journal.path(), appended);
                         outbox.push(&Reply::Done { changed: true });
                     }
                     Err(error) => outbox.push(&Reply::Refused {
@@ -1505,6 +1507,20 @@ pub(crate) fn report_cut(log: &std::path::Path, repair: Repair) {
     match repair {
         Repair::Clean => {}
         Repair::Cut(kept) => eprintln!("{}", cut_report(log, &kept)),
+    }
+}
+
+/// Report on the service's standard error what an append to the board
+/// journal at `log` found beside the event it wrote: a torn tail it cut
+/// ([`report_cut`]) and a release of the journal's lock that failed after
+/// the event was written.
+pub(crate) fn report_appended(log: &std::path::Path, appended: Appended) {
+    report_cut(log, appended.repair);
+    if let Released::NotUnlocked(error) = appended.released {
+        eprintln!(
+            "lab-service: the event is appended to {}; its lock was not released: {error}",
+            log.display()
+        );
     }
 }
 

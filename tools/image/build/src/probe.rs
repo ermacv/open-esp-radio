@@ -132,7 +132,7 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
             .with_image_irq_stack_guard(analysis.irq_stack_guard);
     let target = profile.facts.rust_target.as_str();
     let cache = target_dir(root);
-    let _cache = crate::compiler::lock_compile_cache(&cache)?;
+    let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
     let output = root.join("target/fw/probes").join(package);
     std::fs::create_dir_all(&output)?;
     // The image compiler of the chip, as every image build of it applies it.
@@ -222,6 +222,7 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
             );
         }
     }
+    cache_lock.release()?;
     Ok(image(root, package, target))
 }
 

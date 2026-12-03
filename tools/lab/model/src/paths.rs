@@ -17,6 +17,9 @@ pub use crate::STAND_FILE_ENV;
 /// Overrides the arbiter's state directory, for tests and a nested arbiter.
 pub const ARBITER_ENV: &str = "OER_STAND_ARBITER_DIR";
 
+/// The variables that place [`arbiter`], in the order it reads them.
+pub const ARBITER_VARIABLES: [&str; 3] = [ARBITER_ENV, Base::State.variable(), "HOME"];
+
 fn environment(name: &str) -> Option<OsString> {
     std::env::var_os(name)
 }
@@ -59,6 +62,14 @@ mod tests {
             "XDG_STATE_HOME" => Some("/state".into()),
             "HOME" => Some("/home/u".into()),
             _ => None,
+        }
+    }
+
+    #[test]
+    fn each_variable_named_as_placing_the_arbiter_moves_it() {
+        for name in ARBITER_VARIABLES {
+            let moved = arbiter_in(|asked: &str| (asked == name).then(|| "/moved".into())).unwrap();
+            assert!(moved.starts_with("/moved"), "{name}");
         }
     }
 

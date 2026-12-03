@@ -319,10 +319,11 @@ mod linux {
             layout.expected_uid,
             layout.expected_gid,
         )?;
-        let _install_lock = oer_tools_os_process::lock::FileLock::try_lock(
+        let install_lock = oer_tools_os_process::lock::FileLock::try_lock(
             install_lock,
             &layout.install_lock,
             oer_tools_os_process::lock::Mode::Exclusive,
+            oer_tools_os_process::lock::Moved::Fixed,
         )?
         .ok_or_else(|| {
             format!(
@@ -336,10 +337,11 @@ mod linux {
             layout.expected_uid,
             layout.expected_gid,
         )?;
-        let _session_lock = oer_tools_os_process::lock::FileLock::try_lock(
+        let session_lock = oer_tools_os_process::lock::FileLock::try_lock(
             session_lock,
             &layout.session_lock(),
             oer_tools_os_process::lock::Mode::Exclusive,
+            oer_tools_os_process::lock::Moved::Fixed,
         )?
         .ok_or_else(|| format!("provider {provider} is in use by an active HIL session"))?;
         effects.require_provider_idle(provider)?;
@@ -391,7 +393,7 @@ mod linux {
                 base.state = InstallState::RecoveryRequired;
                 base.primary_error = Some(error.to_string());
             }
-            return Ok(base);
+            return Ok(released(base, session_lock, install_lock));
         }
 
         let transaction_directory = layout.transactions().join(&transaction);
@@ -479,7 +481,7 @@ mod linux {
             base.primary_error = Some(error.to_string());
             if journal.phase == Phase::Activated && base.state == InstallState::SoftwareVerified {
                 base.state = InstallState::RecoveryRequired;
-                return Ok(base);
+                return Ok(released(base, session_lock, install_lock));
             }
             match rollback(layout, &journal, effects) {
                 Ok(()) => {
@@ -493,7 +495,29 @@ mod linux {
                 }
             }
         }
-        Ok(base)
+        Ok(released(base, session_lock, install_lock))
+    }
+
+    /// `result`, once the installation decided it, with its two locks given
+    /// back, the session's first. The result stands whatever a release
+    /// answers: its failure is reported beside it, on the operator's
+    /// standard error, and not in the result, whose errors admission reads
+    /// as a failed installation.
+    fn released(
+        result: InstallResult,
+        session_lock: oer_tools_os_process::lock::FileLock,
+        install_lock: oer_tools_os_process::lock::FileLock,
+    ) -> InstallResult {
+        for lock in [session_lock, install_lock] {
+            if let Err(error) = lock.release() {
+                eprintln!(
+                    "fixture: the installation of provider {} is done; its lock was not \
+                     released: {error}",
+                    result.provider.as_str()
+                );
+            }
+        }
+        result
     }
 
     fn initialize_layout(layout: &Layout, provider: Provider) -> Result<()> {
