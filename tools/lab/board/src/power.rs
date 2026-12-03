@@ -38,6 +38,9 @@ pub enum PortUnknown {
     /// The hub, the stand file's hub policy or what hangs on the port
     /// refuses to switch it.
     Refused(String),
+    /// Whether the board is attached, or what hangs on its port, could not
+    /// be read.
+    Unreadable(crate::host::Unreadable),
 }
 
 impl PortUnknown {
@@ -50,6 +53,7 @@ impl PortUnknown {
                 "remove `power` from the board's `reset` in the stand file, or give the board \
                  a port its hub switches with nothing else on it and the hub's policy allows"
             }
+            Self::Unreadable(unreadable) => unreadable.fix(),
         }
     }
 }
@@ -59,6 +63,7 @@ impl std::fmt::Display for PortUnknown {
         match self {
             Self::NotAttached => formatter.write_str("the board is not attached"),
             Self::Report(why) | Self::Refused(why) => formatter.write_str(why),
+            Self::Unreadable(unreadable) => write!(formatter, "{}", unreadable.cause()),
         }
     }
 }
@@ -82,7 +87,8 @@ pub fn hub_port(
 
 /// [`hub_port`] in the sysfs USB device directory `devices`, with
 /// `uhubctl`'s report from `report`, which is read only for a board whose
-/// ladder lists `power` and which is attached.
+/// ladder lists `power` and which is attached. A sysfs that could not be
+/// read is the cause, never "not attached" or a port to switch.
 pub(crate) fn hub_port_in(
     devices: &std::path::Path,
     report: impl FnOnce() -> Result<String>,
@@ -92,8 +98,10 @@ pub(crate) fn hub_port_in(
     if !board.reset.contains(&oer_tools_lab_model::ResetStep::Power) {
         return BoardPower::NotInLadder;
     }
-    let Some(attached) = crate::boards::find_in(devices, &board.mac) else {
-        return BoardPower::Unknown(PortUnknown::NotAttached);
+    let attached = match crate::boards::find_in(devices, &board.mac) {
+        Ok(Some(attached)) => attached,
+        Ok(None) => return BoardPower::Unknown(PortUnknown::NotAttached),
+        Err(unreadable) => return BoardPower::Unknown(PortUnknown::Unreadable(unreadable)),
     };
     let report = match hubs_from(report) {
         Ok(report) => report,
@@ -104,7 +112,10 @@ pub(crate) fn hub_port_in(
             location: port.hub,
             port: port.port,
         })),
-        Err(why) => BoardPower::Unknown(PortUnknown::Refused(why)),
+        Err(crate::hub::Refusal::Refused(why)) => BoardPower::Unknown(PortUnknown::Refused(why)),
+        Err(crate::hub::Refusal::Unreadable(unreadable)) => {
+            BoardPower::Unknown(PortUnknown::Unreadable(unreadable))
+        }
     }
 }
 
@@ -124,27 +135,6 @@ pub struct HubPower {
 impl HubPower {
     pub fn new(port: HubPort) -> Self {
         Self { port }
-    }
-
-    /// Whether the port is powered.
-    pub fn is_on(&self, parent: oer_tools_os_process::Parent) -> crate::power::Result<bool> {
-        let mut command = oer_tools_os_process::Program::new("uhubctl");
-        command
-            .args(["--location", &self.port.location, "--ports"])
-            .arg(self.port.port.to_string());
-        let output = oer_tools_os_process::output(parent, &mut command, Duration::from_secs(30))?;
-        oer_tools_lab_model::hubs::powered(
-            &oer_tools_lab_model::hubs::parse(&String::from_utf8_lossy(&output.stdout))?,
-            &self.port.location,
-            self.port.port,
-        )
-        .ok_or_else(|| {
-            format!(
-                "uhubctl reports no port {} of hub {}",
-                self.port.port, self.port.location
-            )
-            .into()
-        })
     }
 
     /// Power the port on.
@@ -176,14 +166,10 @@ impl HubPower {
         parent: oer_tools_os_process::Parent,
         mac: &oer_tools_lab_model::device_id::DeviceId,
     ) -> crate::power::Result<PowerCycle> {
-        self.action(parent, "off", 2)?;
-        let left = wait_until(POWER_LEAVE, &|| !crate::discovery::is_attached(mac));
-        // From the moment the port is told to power on.
-        let started = Instant::now();
-        self.action(parent, "on", 2)?;
-        let returned = wait_until(POWER_RETURN, &|| crate::discovery::is_attached(mac))
-            .then(|| started.elapsed());
-        Ok(PowerCycle { left, returned })
+        observed_cycle(
+            |action| self.action(parent, action, 2),
+            || crate::discovery::is_attached(mac),
+        )
     }
 
     /// [`Self::cycle_observed`], then `reset_cause` once the board returned:
@@ -234,6 +220,32 @@ impl HubPower {
         }
         Ok(())
     }
+}
+
+/// A power cycle by `switch` (`off`, then `on`) watched through `attached`.
+/// The port, once switched off, is switched on again whatever the watch
+/// read; a watch that could not be read is then the fault, after the port
+/// is on, and it names the cycle as done.
+fn observed_cycle(
+    mut switch: impl FnMut(&str) -> crate::power::Result<()>,
+    attached: impl Fn() -> std::result::Result<bool, crate::host::Unreadable>,
+) -> crate::power::Result<PowerCycle> {
+    let unwatched = |unreadable: crate::host::Unreadable| {
+        format!(
+            "the port was switched off and on again, but whether the board left USB and \
+             returned could not be read: {unreadable}"
+        )
+    };
+    switch("off")?;
+    let left = wait_until(POWER_LEAVE, || attached().map(|attached| !attached));
+    // From the moment the port is told to power on.
+    let started = Instant::now();
+    switch("on")?;
+    let left = left.map_err(unwatched)?;
+    let returned = wait_until(POWER_RETURN, &attached)
+        .map_err(unwatched)?
+        .then(|| started.elapsed());
+    Ok(PowerCycle { left, returned })
 }
 
 /// What a watched power cycle of a board's port showed.
@@ -369,15 +381,19 @@ impl std::fmt::Display for ResetCause {
     }
 }
 
-/// Poll `condition` until it holds or `within` passes.
-pub fn wait_until(within: Duration, condition: &dyn Fn() -> bool) -> bool {
+/// Poll `condition` until it holds or `within` passes; a condition that
+/// could not be read ends the wait with its error.
+pub fn wait_until<E>(
+    within: Duration,
+    condition: impl Fn() -> std::result::Result<bool, E>,
+) -> std::result::Result<bool, E> {
     let deadline = Instant::now() + within;
     loop {
-        if condition() {
-            return true;
+        if condition()? {
+            return Ok(true);
         }
         if Instant::now() >= deadline {
-            return false;
+            return Ok(false);
         }
         std::thread::sleep(Duration::from_millis(100));
     }

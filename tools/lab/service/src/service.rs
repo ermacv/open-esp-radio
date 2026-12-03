@@ -64,10 +64,12 @@ pub trait Drivers: Send + Sync + 'static {
     /// grant reaches its client only after this; an error refuses the lease,
     /// which parks the resource again.
     fn prepare(&self, resource: &str, claims: &[Claim]) -> Result<(), String>;
-    /// The boards attached to the host now, each by its port and MAC.
-    fn attached(&self) -> Vec<(String, String)>;
-    /// The boards attached to the host, with their hub ports.
-    fn inventory(&self) -> Vec<oer_tools_lab_client::protocol::AttachedBoard>;
+    /// The boards attached to the host now, each by its port and MAC, or
+    /// why they could not be enumerated.
+    fn attached(&self) -> Result<Vec<(String, String)>, String>;
+    /// The boards attached to the host, with their hub ports, or why they
+    /// could not be read.
+    fn inventory(&self) -> Result<Vec<oer_tools_lab_client::protocol::AttachedBoard>, String>;
     /// `uhubctl`'s report of the stand's hubs.
     fn hubs(&self) -> Result<String, String>;
     /// The stand's stateful resources as its stand file names them now.
@@ -627,9 +629,10 @@ impl Service {
             Request::Status => outbox.push(&Reply::Status {
                 status: self.status(),
             }),
-            Request::Inventory => outbox.push(&Reply::Inventory {
-                boards: self.shared.drivers.inventory(),
-            }),
+            Request::Inventory => match self.shared.drivers.inventory() {
+                Ok(boards) => outbox.push(&Reply::Inventory { boards }),
+                Err(reason) => outbox.push(&Reply::Refused { reason }),
+            },
             Request::Hubs => match self.shared.drivers.hubs() {
                 Ok(report) => outbox.push(&Reply::Hubs { report }),
                 Err(reason) => outbox.push(&Reply::Refused { reason }),
@@ -666,7 +669,15 @@ impl Service {
             }
             Request::Report => {
                 let inner = lock(&self.shared.inner);
-                let attached = self.shared.drivers.attached();
+                // Boards that could not be enumerated are not reported as
+                // not attached: the report is refused.
+                let attached = match self.shared.drivers.attached() {
+                    Ok(attached) => attached,
+                    Err(reason) => {
+                        outbox.push(&Reply::Refused { reason });
+                        return;
+                    }
+                };
                 match self.shared.arbiter.status(&inner.scheduler, &attached) {
                     Ok(status) => outbox.push(&Reply::Report {
                         status: Box::new(status),

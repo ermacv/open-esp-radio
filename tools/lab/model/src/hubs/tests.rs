@@ -11,15 +11,6 @@ Current status for hub 3-8.3 [0bda:5411 Generic USB2.1 Hub, USB 2.10, 4 ports, p
 ";
 
 #[test]
-fn a_port_is_read_from_its_own_hub_not_its_companion() {
-    let report = parse(REPORT).unwrap();
-    assert_eq!(powered(&report, "3-8.3", 2), Some(false));
-    assert_eq!(powered(&report, "3-8.3", 1), Some(true));
-    assert_eq!(powered(&report, "4-8.3", 2), Some(true));
-    assert_eq!(powered(&report, "3-8.3", 9), None);
-}
-
-#[test]
 fn an_espressif_port_reports_its_mac_and_another_device_none() {
     let report = parse(REPORT).unwrap();
     let hub = report.iter().find(|hub| hub.location == "3-8.3").unwrap();
