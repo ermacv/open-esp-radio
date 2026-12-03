@@ -181,4 +181,47 @@ mod tests {
         assert!(complete(&table(closed)).is_err());
         assert!(complete(&RestoreTable::Refused(service::Refusal::NotBuilt)).is_err());
     }
+
+    #[test]
+    fn a_table_with_points_not_kept_is_not_complete() {
+        let whole = expected()
+            .into_iter()
+            .map(|(start, at)| (start, at, read()));
+        let RestoreTable::Table { points, .. } = table(whole) else {
+            unreachable!("table() builds a table")
+        };
+        assert!(
+            complete(&RestoreTable::Table {
+                points,
+                not_kept: 1
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_table_cut_at_its_end_is_not_complete() {
+        let cut = expected()
+            .into_iter()
+            .take(RESTORE_POINTS - 1)
+            .map(|(start, at)| (start, at, read()));
+        assert!(complete(&table(cut)).is_err());
+    }
+
+    #[test]
+    fn a_point_under_another_start_is_not_complete() {
+        let moved = expected()
+            .into_iter()
+            .enumerate()
+            .map(|(index, (start, at))| {
+                // The second start's take-down named as the first's.
+                let start = if index == RESTORE_POINTS - 1 {
+                    1
+                } else {
+                    start
+                };
+                (start, at, read())
+            });
+        assert!(complete(&table(moved)).is_err());
+    }
 }
