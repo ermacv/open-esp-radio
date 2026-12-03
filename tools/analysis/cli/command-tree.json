@@ -22,13 +22,18 @@
     "flags": [
       "--input",
       "--range",
+      "--call-results",
+      "--symbolic-stores",
       "--address",
       "--function",
+      "--analyze-named",
       "--group-by",
       "--abi",
       "--call-summaries",
       "--signatures",
       "--read-only",
+      "--pointer-chains",
+      "--analysis-profile",
       "--working-memory-mib",
       "--timeout-secs",
       "--max-work-units"
@@ -48,6 +53,8 @@
       "--call-summaries",
       "--signatures",
       "--read-only",
+      "--pointer-chains",
+      "--analysis-profile",
       "--working-memory-mib",
       "--timeout-secs",
       "--max-work-units"
@@ -68,6 +75,8 @@
       "--call-summaries",
       "--signatures",
       "--read-only",
+      "--pointer-chains",
+      "--analysis-profile",
       "--working-memory-mib",
       "--timeout-secs",
       "--max-work-units"
@@ -87,6 +96,8 @@
       "--call-summaries",
       "--signatures",
       "--read-only",
+      "--pointer-chains",
+      "--analysis-profile",
       "--working-memory-mib",
       "--timeout-secs",
       "--max-work-units"
@@ -107,6 +118,8 @@
       "--call-summaries",
       "--signatures",
       "--read-only",
+      "--pointer-chains",
+      "--analysis-profile",
       "--working-memory-mib",
       "--timeout-secs",
       "--max-work-units"
@@ -122,6 +135,7 @@
     "flags": [
       "--input",
       "--match",
+      "--analysis-profile",
       "--working-memory-mib",
       "--timeout-secs",
       "--max-work-units"
@@ -138,6 +152,7 @@
       "--input",
       "--object",
       "--min-length",
+      "--analysis-profile",
       "--working-memory-mib",
       "--timeout-secs",
       "--max-work-units"
@@ -157,6 +172,8 @@
       "--call-summaries",
       "--signatures",
       "--read-only",
+      "--pointer-chains",
+      "--analysis-profile",
       "--working-memory-mib",
       "--timeout-secs",
       "--max-work-units"

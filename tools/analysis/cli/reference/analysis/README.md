@@ -24,13 +24,25 @@ list selects every definition. With call summaries, analysis includes the
 transitive callee groups the selected functions need, including every definition
 of an ambiguous callee. Only selected outcomes are emitted, while the work and
 limit events of the analyzed dependencies remain accounted for. The named
-`function-records` query uses this selection.
+`function-records` query always uses this selection, and `register-accesses
+--function NAME --analyze-named` uses it for the names `--function` gives
+([library register accesses](../registers-data/README.md#library-register-accesses)).
+Without call summaries a selected function's calls are calls the analysis
+cannot follow, as in the whole analysis; no caller of a selected function is
+analyzed. The selection is an analysis of its own, not a filter of the whole
+one: a callee that only the unselected code reaches is not analyzed, so no
+answer is promised to equal the whole analysis'.
 
-The in-process `Assumptions.pointer_chains` option retains symbolic values from
-resolved relocated loads and permits field chains rooted in a pointer loaded
-from an absolute address. It is disabled by default and keeps the existing
-expression, depth and operation budgets. Scenario inspection enables it for
-`fields` and `show`; ordinary CLI analysis retains its default behavior.
+`Assumptions.pointer_chains`, `--pointer-chains` on every analysis command
+(`function-records`, `field-accesses`, `callers`, `call-arguments`,
+`register-accesses`, `mmio-diff`), retains symbolic values from resolved
+relocated loads and permits field chains rooted in a pointer loaded from an
+absolute address. It is disabled by default and keeps the existing
+expression, depth and operation budgets; more values stay symbolic, so an
+analysis takes more working memory and can exhaust its budget where it did
+not without the option. Every JSON document then contains
+`pointer_chains: true`; it is absent without the option. Scenario inspection
+enables it for `fields` and `show`.
 
 ### Function records
 
