@@ -1,18 +1,27 @@
-# The check of main, run after every merge. Pull requests run nothing:
-# the owner merges them and main may be red; the result tells whoever broke
-# it to fix it.
+# The host checks run on every pull request, whatever its base, and on the
+# result of every merge into `main` or `clean-architecture`. The chip
+# target, the image builds and their reports run on a push to `main` and
+# by hand. A red result tells whoever broke it to fix it.
 name: ci
 
 on:
+  pull_request:
   push:
-    branches: [main]
-  # A run of main or of a branch started by hand.
+    branches: [main, clean-architecture]
+  # A run of main or of a branch started by hand: both jobs.
   workflow_dispatch:
 
-# Runs of one ref queue behind each other; runs of different refs never touch.
+# A pull request's newer push cancels its older run (its ref is the pull
+# request's); runs of a branch queue behind each other; runs of different
+# refs never touch.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The runs read the repository and write nothing to it; a pull request from
+# a fork gets the same token, read-only, and no secret.
+permissions:
+  contents: read
 
 jobs:
   host:
@@ -23,12 +32,28 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - name: Format
         run: cargo fmt --all -- --check
+      # cargo-deny is built once a version and kept in the Actions cache,
+      # beside the repository, not in it; it is saved as soon as it is built,
+      # so a later red step does not lose it.
+      - name: The dependency check's program, from the cache
+        id: deny-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cargo-deny
+          key: cargo-deny-0.22.3-${{ runner.os }}
+      - name: The dependency check's program, built
+        if: steps.deny-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-deny --locked --version 0.22.3 --root ~/.cargo-deny
+      - name: The dependency check's program, into the cache
+        if: steps.deny-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cargo-deny
+          key: cargo-deny-0.22.3-${{ runner.os }}
       - name: Dependencies
         # Advisories, duplicate versions and sources by deny.toml; a stale
         # entry of its lists is a warning, which `-D warnings` refuses.
-        run: |
-          cargo install cargo-deny --locked --version 0.22.3
-          cargo deny check -D warnings advisories bans sources
+        run: ~/.cargo-deny/bin/cargo-deny check -D warnings advisories bans sources
       - name: Pinned ESP-IDF sources
         # The IEEE 802.15.4 host stand compiles the pinned ESP-IDF driver
         # sources in its build script; fetch exactly those pins.
@@ -73,6 +98,8 @@ jobs:
           done
 
   chip:
+    # Not on a pull request, nor on a push to clean-architecture.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
