@@ -64,7 +64,11 @@ fn root() -> artifacts::Result<PathBuf> {
     Ok(std::fs::canonicalize(manifest.join("../../.."))?)
 }
 
-fn main() -> ExitCode {
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(tool)
+}
+
+fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
     if oer_tools_repository_command_tree::requested() {
         let tree = oer_tools_repository_command_tree::command_tree(
             &Cli::command(),
@@ -87,7 +91,7 @@ fn main() -> ExitCode {
         match cli.command {
             Command::Fetch { chip, ids } => artifacts::run(&root, &chip, &ids),
             Command::Conformance => {
-                let inputs = artifacts::conformance::fetch(&root)?;
+                let inputs = artifacts::conformance::fetch(parent, &root)?;
                 println!("riscv-arch-test  {}", inputs.arch_test.display());
                 println!("sail             {}", inputs.sail.display());
                 Ok(())

@@ -32,6 +32,7 @@ toml = { workspace = true }
 
 [dev-dependencies]
 object = { workspace = true, features = ["elf", "std", "write"] }
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }
 
 [lints]

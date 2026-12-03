@@ -20,6 +20,7 @@ toml = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 serde_json = { workspace = true }
 
 [lints]

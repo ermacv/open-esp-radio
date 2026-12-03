@@ -101,6 +101,22 @@ impl EndFailed {
     pub fn left(&self) -> Left {
         self.left
     }
+
+    /// The operating system's error number, or `EIO` for an error it did
+    /// not name: what a stub tells its owner.
+    pub(crate) fn errno(&self) -> i32 {
+        self.error
+            .raw_os_error()
+            .unwrap_or_else(|| rustix::io::Errno::IO.raw_os_error())
+    }
+
+    /// The failure a stub told of.
+    pub(crate) fn told(errno: i32, left: Left) -> Self {
+        Self {
+            error: std::io::Error::from_raw_os_error(errno),
+            left,
+        }
+    }
 }
 
 impl std::fmt::Display for EndFailed {

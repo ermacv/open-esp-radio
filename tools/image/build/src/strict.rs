@@ -4,13 +4,11 @@ use crate::Result;
 use oer_tools_image_checks::linker::strict::{
     FRAGMENT, PLACEMENT, Placement, SPEC_ENV, SPEC_FILE, Spec,
 };
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use oer_tools_os_process::Program;
+use std::path::{Path, PathBuf};
 
 pub(crate) fn configure(
-    command: &mut Command,
+    command: &mut Program,
     spec: &Spec,
     output: &Path,
     interrupts: bool,
@@ -124,7 +122,7 @@ mod tests {
             task_stack_reserve_bytes: None,
             hot: None,
         };
-        let mut command = Command::new("not-executed");
+        let mut command = Program::new("not-executed");
         configure(&mut command, &spec, root, true).unwrap();
         assert!(!root.join(FRAGMENT).exists());
         assert!(!root.join(PLACEMENT).exists());

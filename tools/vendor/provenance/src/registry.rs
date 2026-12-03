@@ -360,7 +360,7 @@ struct Survey {
     documents: Vec<String>,
 }
 
-fn survey(root: &Path, chip: &str) -> Result<Survey> {
+fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Result<Survey> {
     let registry = match std::fs::read_to_string(root.join(registry_path(root, chip)?)) {
         Ok(text) => oer_tools_pins_artifacts::provenance::parse(&text)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => vec![],
@@ -380,7 +380,7 @@ fn survey(root: &Path, chip: &str) -> Result<Survey> {
     let scanned = Project::new(root, chip)?;
     let citable = citable_chips(root)?;
     let mut found = Found::default();
-    let repo = crate::files::Files::load(root)?;
+    let repo = crate::files::Files::load(parent, root)?;
     for directory in PRODUCTION {
         production_words(
             &Scan {
@@ -505,9 +505,14 @@ fn document_symbols(
     Ok(problems)
 }
 
-/// Every provenance violation of `chip`, one line each.
-pub fn violations(root: &Path, chip: &str) -> Result<Vec<String>> {
-    Ok(problems_of(&survey(root, chip)?))
+/// Every provenance violation of `chip`, one line each; Git starts under
+/// `parent`.
+pub fn violations(
+    parent: oer_tools_os_process::Parent,
+    root: &Path,
+    chip: &str,
+) -> Result<Vec<String>> {
+    Ok(problems_of(&survey(parent, root, chip)?))
 }
 
 /// The provenance problems of one survey.
@@ -626,8 +631,8 @@ fn ambiguous_citations(survey: &Survey) -> Vec<String> {
 }
 
 /// The check: fails with every violation.
-pub fn check(root: &Path, chip: &str) -> Result<()> {
-    let problems = violations(root, chip)?;
+pub fn check(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Result<()> {
+    let problems = violations(parent, root, chip)?;
     if problems.is_empty() {
         println!(
             "vendor provenance passed: {} cited functions",
@@ -651,13 +656,14 @@ fn survey_count(root: &Path, chip: &str) -> Result<usize> {
 /// the namesake files in `baseline` (the revision the facts were observed
 /// in) where present.
 pub fn update(
+    parent: oer_tools_os_process::Parent,
     root: &Path,
     chip: &str,
     accept: &[String],
     rebuild: bool,
     baseline: Option<PathBuf>,
 ) -> Result<()> {
-    let survey = survey(root, chip)?;
+    let survey = survey(parent, root, chip)?;
     let mut entries: BTreeSet<Entry> = if rebuild {
         BTreeSet::new()
     } else {

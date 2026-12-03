@@ -12,17 +12,25 @@ pub fn binary(root: &Path, name: &str) -> PathBuf {
 }
 
 /// Build `package`'s binary `name` with [`PROFILE`] and return its path.
-pub fn build(root: &Path, package: &str, name: &str) -> crate::Result<PathBuf> {
-    oer_tools_os_process::run(crate::cargo_in(root).args([
-        "build",
-        "--locked",
-        "--profile",
-        PROFILE,
-        "-p",
-        package,
-        "--bin",
-        name,
-    ]))?;
+pub fn build(
+    parent: oer_tools_os_process::Parent,
+    root: &Path,
+    package: &str,
+    name: &str,
+) -> crate::Result<PathBuf> {
+    oer_tools_os_process::run(
+        parent,
+        crate::cargo_in(parent, root).args([
+            "build",
+            "--locked",
+            "--profile",
+            PROFILE,
+            "-p",
+            package,
+            "--bin",
+            name,
+        ]),
+    )?;
     Ok(binary(root, name))
 }
 

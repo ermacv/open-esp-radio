@@ -34,15 +34,20 @@ fn forbidden_packages(tree: &str) -> Vec<String> {
 
 /// Refuse the image `package` for `target` at `root` when its dependencies
 /// enable [`TEST_SUPPORT`].
-pub fn refuse(root: &Path, package: &str, target: &str) -> Result<()> {
-    let output = crate::cargo::command()
-        .current_dir(root)
-        .args([
+pub fn refuse(
+    parent: oer_tools_os_process::Parent,
+    root: &Path,
+    package: &str,
+    target: &str,
+) -> Result<()> {
+    let output = crate::output(
+        parent,
+        crate::cargo::command(parent).current_dir(root).args([
             "tree", "--locked", "-p", package, "--target", target, "-e", "normal", "--prefix",
             "none", "--format", "{p}|{f}",
-        ])
-        .output()
-        .map_err(|error| format!("run cargo tree: {error}"))?;
+        ]),
+    )
+    .map_err(|error| format!("run cargo tree: {error}"))?;
     if !output.status.success() {
         return Err(format!(
             "cargo tree -p {package} failed: {}",

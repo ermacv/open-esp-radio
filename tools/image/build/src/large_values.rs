@@ -4,8 +4,9 @@ use std::{
     fs,
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
 };
+
+use oer_tools_os_process::{Parent, Program};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,27 +28,29 @@ struct Workspace {
     build_directory: PathBuf,
 }
 
-fn workspace(root: &Path, cache: &Path) -> Result<Workspace> {
+fn workspace(parent: Parent, root: &Path, cache: &Path) -> Result<Workspace> {
     #[derive(Deserialize)]
     struct Metadata {
         packages: Vec<Package>,
         workspace_members: BTreeSet<String>,
         build_directory: PathBuf,
     }
-    let output = crate::cargo::command()
-        .current_dir(root)
-        .args(["metadata", "--format-version=1", "--no-deps", "--locked"])
-        .arg("--config")
-        .arg(format!(
-            "build.target-dir={}",
-            toml::Value::String(
-                cache
-                    .to_str()
-                    .ok_or("non-UTF-8 Cargo target directory")?
-                    .into()
-            )
-        ))
-        .output()?;
+    let output = crate::output(
+        parent,
+        crate::cargo::command(parent)
+            .current_dir(root)
+            .args(["metadata", "--format-version=1", "--no-deps", "--locked"])
+            .arg("--config")
+            .arg(format!(
+                "build.target-dir={}",
+                toml::Value::String(
+                    cache
+                        .to_str()
+                        .ok_or("non-UTF-8 Cargo target directory")?
+                        .into()
+                )
+            )),
+    )?;
     if !output.status.success() {
         return Err(format!(
             "large-values workspace metadata: {}",
@@ -73,14 +76,15 @@ fn workspace(root: &Path, cache: &Path) -> Result<Workspace> {
 
 /// Install the reporter without changing Cargo's artifact namespace or rustc arguments.
 pub(crate) fn configure(
-    command: &mut Command,
+    parent: Parent,
+    command: &mut Program,
     root: &Path,
     target: &Path,
     rust_target: &str,
     limit: u64,
 ) -> Result<()> {
-    let binary = crate::compiler::build_host_tool(root, target, BINARY, BINARY)?;
-    let manifests: Vec<_> = workspace(root, target)?
+    let binary = crate::compiler::build_host_tool(parent, root, target, BINARY, BINARY)?;
+    let manifests: Vec<_> = workspace(parent, root, target)?
         .packages
         .into_iter()
         .map(|package| package.manifest_path)
@@ -238,13 +242,14 @@ struct Collector {
 
 impl Collector {
     fn new(
+        parent: Parent,
         &CargoBuild {
             root,
             cache,
             target,
             profile,
         }: &CargoBuild<'_>,
-        command: &Command,
+        command: &Program,
     ) -> Result<Self> {
         let environment = |name: &str| {
             command.get_envs().find_map(|(key, value)| {
@@ -254,7 +259,7 @@ impl Collector {
                     .map(|value| value.to_string_lossy().into_owned())
             })
         };
-        let workspace = workspace(root, cache)?;
+        let workspace = workspace(parent, root, cache)?;
         Ok(Self {
             packages: workspace
                 .packages
@@ -478,13 +483,14 @@ pub(crate) struct CargoBuild<'a> {
 /// Run Cargo, restoring only workspace package fingerprints whose exact
 /// artifacts lack current facts. Cargo messages include newly built and Fresh units.
 pub(crate) fn build(
-    command: &mut Command,
+    parent: Parent,
+    command: &mut Program,
     log: &BuildLog,
     cargo: &CargoBuild<'_>,
     stage: &str,
     output: &Path,
 ) -> Result<Report> {
-    let collector = Collector::new(cargo, command)?;
+    let collector = Collector::new(parent, cargo, command)?;
     let messages = output.join(format!("{stage}-compiler-artifacts.jsonl"));
     if !command
         .get_args()
@@ -493,7 +499,7 @@ pub(crate) fn build(
         command.arg("--message-format=json-render-diagnostics");
     }
     for attempt in 0..2 {
-        command.stdout(Stdio::from(fs::File::create(&messages)?));
+        command.stdout(fs::File::create(&messages)?);
         log.run(command, &format!("build {stage}"))?;
         let (report, missing) = collector.collect(&fs::read(&messages)?, stage)?;
         if missing.is_empty() {

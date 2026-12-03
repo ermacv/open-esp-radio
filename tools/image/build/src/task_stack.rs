@@ -34,8 +34,12 @@ pub struct TaskStackChoices {
 ///
 /// `cargo metadata` fails, the workspace has no `package`, or its
 /// declaration is malformed.
-pub fn declared(root: &Path, package: &str) -> Result<TaskStackChoices> {
-    of_metadata(&crate::manifest::workspace_metadata(root)?, package)
+pub fn declared(
+    parent: oer_tools_os_process::Parent,
+    root: &Path,
+    package: &str,
+) -> Result<TaskStackChoices> {
+    of_metadata(&crate::manifest::workspace_metadata(parent, root)?, package)
 }
 
 pub(crate) fn of_metadata(metadata: &Value, package: &str) -> Result<TaskStackChoices> {

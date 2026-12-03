@@ -83,8 +83,15 @@ pub(crate) struct Options {
 }
 
 impl Options {
-    pub(crate) fn owner(&self, ctx: &Checkout) -> Result<String> {
-        Ok(oer_tools_lab_client::owner::resolve(self.owner.as_deref(), &ctx.root)?.to_string())
+    pub(crate) fn owner(
+        &self,
+        parent: oer_tools_os_process::Parent,
+        ctx: &Checkout,
+    ) -> Result<String> {
+        Ok(
+            oer_tools_lab_client::owner::resolve(parent, self.owner.as_deref(), &ctx.root)?
+                .to_string(),
+        )
     }
 }
 
@@ -165,7 +172,7 @@ fn command_tree() -> Vec<oer_tools_repository_command_tree::CommandNode> {
     oer_tools_repository_command_tree::command_tree(&Cli::command(), &[String::from("stand")])
 }
 
-fn run() -> Result<ExitCode> {
+fn run(parent: oer_tools_os_process::Parent) -> Result<ExitCode> {
     use clap::{CommandFactory as _, Parser as _};
     let cli = Cli::try_parse_from(std::env::args_os().skip(1))?;
     if matches!(cli.command, Some(StandCommand::CommandTree)) {
@@ -186,23 +193,25 @@ fn run() -> Result<ExitCode> {
         }
         Some(StandCommand::Queue(cli)) => command::queue(cli),
         Some(StandCommand::Wait(cli)) => command::wait_for_service(cli),
-        Some(StandCommand::Lease(cli)) => command::lease(&ctx, options, cli),
-        Some(StandCommand::Board(cli)) => command::board(&ctx, &options, cli),
-        Some(StandCommand::Devices(cli)) => command::devices(&ctx, &options, cli),
+        Some(StandCommand::Lease(cli)) => command::lease(parent, &ctx, options, cli),
+        Some(StandCommand::Board(cli)) => command::board(parent, &ctx, &options, cli),
+        Some(StandCommand::Devices(cli)) => command::devices(parent, &ctx, &options, cli),
         Some(StandCommand::Owner(cli)) => command::owner(&ctx, cli),
-        Some(StandCommand::Preempt(cli)) => command::preempt(&options.owner(&ctx)?, cli),
-        Some(StandCommand::Router(cli)) => router::router(options.owner(&ctx)?, cli),
-        Some(StandCommand::Discovery(cli)) => discover::stand(&ctx, || options.owner(&ctx), cli),
+        Some(StandCommand::Preempt(cli)) => command::preempt(&options.owner(parent, &ctx)?, cli),
+        Some(StandCommand::Router(cli)) => router::router(options.owner(parent, &ctx)?, cli),
+        Some(StandCommand::Discovery(cli)) => {
+            discover::stand(parent, &ctx, || options.owner(parent, &ctx), cli)
+        }
         Some(StandCommand::Init(cli)) => init::init(&ctx.root, cli),
         Some(StandCommand::Install) => {
-            install::run(&ctx)?;
+            install::run(parent, &ctx)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(StandCommand::Fixtures) => {
             // The equipment reached over SSH is the service's: its probe
             // holds the router shared. The host's own radios are fixtures.
             let mut lease = service::lease(
-                options.owner(&ctx)?,
+                options.owner(parent, &ctx)?,
                 String::from("stand fixtures"),
                 vec![oer_tools_lab_records::claims::Claim::shared(
                     oer_tools_lab_records::readiness::ROUTER,
@@ -214,7 +223,8 @@ fn run() -> Result<ExitCode> {
                     oer_tools_lab_client::protocol::Operation::ProbeRouter,
                 )?)?;
             lease.release()?;
-            let local = local_fixtures::probe_local(&oer_tools_lab_model::paths::stand_file()?);
+            let local =
+                local_fixtures::probe_local(parent, &oer_tools_lab_model::paths::stand_file()?);
             println!("Equipment over SSH (the LAB service):");
             print!("{}", oer_tools_lab_model::equipment::describe(&remote));
             println!("Host fixtures:");
@@ -222,7 +232,7 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Some(StandCommand::Fixture(FixtureCli::Install { provider, dry_run })) => {
-            fixture_install::run(&ctx.root, provider, dry_run)?;
+            fixture_install::run(parent, &ctx.root, provider, dry_run)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(StandCommand::StandFile(StandFileCli::Convert { output, in_place })) => {
@@ -236,11 +246,11 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Some(StandCommand::Fixture(FixtureCli::BuildHostapd)) => {
-            oer_tools_lab_fixture::hostapd::build(&ctx.root)?;
+            oer_tools_lab_fixture::hostapd::build(parent, &ctx.root)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(StandCommand::Fixture(FixtureCli::BuildUdhcpc)) => {
-            oer_tools_lab_fixture::udhcpc::build(&ctx.root)?;
+            oer_tools_lab_fixture::udhcpc::build(parent, &ctx.root)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(StandCommand::CommandTree) => {
@@ -264,8 +274,12 @@ fn usage_status(error: &clap::Error, args: &[std::ffi::OsString]) -> u8 {
     }
 }
 
-fn main() -> ExitCode {
-    match run() {
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(stand)
+}
+
+fn stand(parent: oer_tools_os_process::Parent) -> ExitCode {
+    match run(parent) {
         Ok(status) => status,
         Err(error) => {
             // A command line clap refused, or help it was asked for, exits

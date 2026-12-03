@@ -68,6 +68,7 @@ pub(crate) struct Declared<'a> {
 }
 
 pub(crate) fn build(
+    parent: oer_tools_os_process::Parent,
     spec: &ImageSpec,
     profile: &oer_tools_chip_profile::Profile,
     declared: Declared<'_>,
@@ -100,7 +101,7 @@ pub(crate) fn build(
     let mut bundle = ImageBundle::new(&output, profile, flash, build);
     bundle.purpose = spec.purpose;
     bundle.layout_seed = spec.layout_seed;
-    let log = BuildLog::create(&output.join(files::BUILD_LOG))?;
+    let log = BuildLog::create(parent, &output.join(files::BUILD_LOG))?;
     // The image's declared harts resolve the policy's launch templates.
     // The image's own interrupt-stack margin, where it sets one, its choice
     // of the guard, and its task stacks' reserve under a proven bound.

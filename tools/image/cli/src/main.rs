@@ -209,7 +209,11 @@ fn parse_duration(text: &str) -> std::result::Result<Duration, String> {
         .ok_or_else(|| format!("`{text}` is no duration such as 30s or 2m"))
 }
 
-fn main() -> ExitCode {
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(tool)
+}
+
+fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
     if oer_tools_repository_command_tree::requested() {
         let tree =
             oer_tools_repository_command_tree::command_tree(&Cli::command(), &[String::from("fw")]);
@@ -236,6 +240,7 @@ fn main() -> ExitCode {
                 features,
                 no_default_features,
             } => command::build(
+                parent,
                 &root,
                 &image,
                 bin.as_deref(),
@@ -264,6 +269,7 @@ fn main() -> ExitCode {
                 source_root,
             } => {
                 let count = oer_tools_image_build::sizes::refresh(
+                    parent,
                     &input,
                     &output,
                     source_root.as_deref().unwrap_or(&root),
@@ -276,6 +282,7 @@ fn main() -> ExitCode {
                 no_default_features,
             } => {
                 let classes = oer_tools_image_build::instrumentation::Instrumentation::of_build(
+                    parent,
                     &root,
                     &package,
                     &features,
@@ -284,9 +291,9 @@ fn main() -> ExitCode {
                 println!("{}", classes.rustflags().collect::<Vec<_>>().join(" "));
             }
             Command::Probe { package, jobs } => {
-                println!("{}", probe::build(&root, &package, jobs)?.display());
+                println!("{}", probe::build(parent, &root, &package, jobs)?.display());
             }
-            Command::Flash { image, board } => command::flash_image(&root, &image, &board)?,
+            Command::Flash { image, board } => command::flash_image(parent, &root, &image, &board)?,
             Command::Run {
                 image,
                 board,
@@ -296,6 +303,7 @@ fn main() -> ExitCode {
             } => {
                 let timeout = timeout.unwrap_or(Duration::from_secs(30));
                 return command::run(
+                    parent,
                     &root,
                     &image,
                     &board,
@@ -314,7 +322,7 @@ fn main() -> ExitCode {
             } => idf::list(&root)?,
             Command::Idf {
                 command: IdfCommand::Build { image },
-            } => idf::build(&root, &image)?,
+            } => idf::build(parent, &root, &image)?,
         }
         Ok(ExitCode::SUCCESS)
     })();

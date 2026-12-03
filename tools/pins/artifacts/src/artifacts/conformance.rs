@@ -116,7 +116,11 @@ fn clear(staging: &Path) -> Result<()> {
 
 /// Check out the pinned revision with only the test environment and the
 /// pinned suites into `destination`, through a staging directory.
-fn fetch_arch_test(arch: &ArchTest, destination: &Path) -> Result<()> {
+fn fetch_arch_test(
+    parent: oer_tools_os_process::Parent,
+    arch: &ArchTest,
+    destination: &Path,
+) -> Result<()> {
     let staging = destination.with_extension("partial");
     clear(&staging)?;
     std::fs::create_dir_all(&staging)?;
@@ -154,7 +158,13 @@ fn fetch_arch_test(arch: &ArchTest, destination: &Path) -> Result<()> {
         git(&staging).args(["checkout", "--quiet", "FETCH_HEAD"]),
         "git checkout",
     )?;
-    let head = oer_tools_os_process::capture(git(&staging).args(["rev-parse", "HEAD"]))?;
+    let head = oer_tools_os_process::capture(
+        parent,
+        oer_tools_os_process::Program::new("git")
+            .arg("-C")
+            .arg(&staging)
+            .args(["rev-parse", "HEAD"]),
+    )?;
     let head = String::from_utf8_lossy(&head.stdout);
     if head.trim() != arch.revision {
         return Err(format!(
@@ -195,13 +205,13 @@ fn fetch_sail(sail: &Sail, directory: &Path) -> Result<()> {
 }
 
 /// Fetch whichever input the store lacks and return where both lie.
-pub fn fetch(root: &Path) -> Result<Inputs> {
+pub fn fetch(parent: oer_tools_os_process::Parent, root: &Path) -> Result<Inputs> {
     let pin = pin(root)?;
     let store = crate::artifacts::store()?;
     let inputs = located(&store, &pin);
     if !inputs.arch_test.join(".git").is_dir() {
         std::fs::create_dir_all(store.join("riscv-arch-test"))?;
-        fetch_arch_test(&pin.arch_test, &inputs.arch_test)?;
+        fetch_arch_test(parent, &pin.arch_test, &inputs.arch_test)?;
     }
     if !inputs.sail.is_file() {
         fetch_sail(&pin.sail, &store.join("sail-riscv").join(&pin.sail.sha256))?;

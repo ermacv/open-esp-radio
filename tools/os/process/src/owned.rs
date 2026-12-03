@@ -1,89 +1,122 @@
-//! A Unix process group owns the command and its ordinary descendants.
+//! A child that leads a process group of its own, whose parent is ours.
 //!
 //! This is lifecycle cleanup, not a resource limit or a sandbox for processes
 //! that deliberately move to another process group or session.
 //!
-//! The owner ends its child by one of two answering ends: [`Child::wait_or_end`]
-//! waits for the child's own exit up to a deadline, [`Child::stop`] ends it
-//! now. Both observe the leader's exit without reaping it (`waitid` with
-//! `WNOWAIT`), so the group's identifier stays the child's while what is left
-//! of the group is signalled, and reap the leader last. The destructor is the
-//! last resort: it runs the stop and drops its answer.
+//! A child is started by its [`Parent`]: a stub of this binary
+//! ([`crate::stub`]), or under the test owner the owner itself. It ends by
+//! exactly one of three ends:
+//!
+//! 1. the answering end, [`Child::wait_or_end`] or [`Child::stop`]: the
+//!    parent ends the group (SIGTERM, the grace named at the spawn, SIGKILL,
+//!    reap) and the owner is answered how;
+//! 2. the last resort, the destructor: one write to the stub, which kills
+//!    the group and reaps; no wait, no record;
+//! 3. the owner's death: the stub reads the end of its channel and ends the
+//!    group with the spawn's grace.
 
+#[cfg(any(test, feature = "test-support"))]
+use crate::group::Group;
 use crate::{
     Result,
-    deadline::{Bound, Deadline},
+    deadline::{Deadline, Remaining},
     ending::{EndFailed, Ending, Outcome},
     grace::{self, Grace},
+    group::Ended,
+    program::Program,
+    stub::{Answer, Kind, Link, Parent},
 };
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, WaitIdStatus};
 use std::{
-    process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output},
+    process::{ChildStderr, ChildStdin, ChildStdout, ExitStatus, Output},
     time::{Duration, Instant},
 };
 
-/// How often a wait or a grace looks at the group again.
-const POLL: Duration = Duration::from_millis(10);
+/// How often a wait reads the process-wide cancellation flag, which wakes
+/// nothing: the wait itself is woken by the child's parent. Task 8 of the
+/// host's stage (the process's signal owner) removes this tick with the
+/// flag.
+const CANCELLATION_TICK: Duration = Duration::from_millis(20);
 
-/// How long a killed group's processes are given to be gone before the
-/// stop answers. SIGKILL cannot be ignored; a process in an uninterruptible
-/// sleep ends when that sleep does.
-const KILLED_SETTLE: Duration = Duration::from_secs(1);
-
-/// Whether the child runs, or how it was ended.
+/// Whether the child runs, has exited by itself, or how it was ended.
 #[derive(Clone, Copy)]
 enum Life {
     Running,
+    /// The leader exited by itself with this status; its group is not yet
+    /// ended.
+    Exited(ExitStatus),
     Ended(Ending),
 }
 
+/// The child's parent, with what the owner holds of it.
+enum Parentage {
+    /// A stub, reached through its channel.
+    Stub(Link),
+    /// The owner itself (only under the test owner).
+    #[cfg(any(test, feature = "test-support"))]
+    Owner(Group),
+}
+
 pub struct Child {
-    child: std::process::Child,
     pub stdin: Option<ChildStdin>,
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
     interruptible: bool,
     deadline: Deadline,
-    /// The leader, whose identifier is its group's.
-    leader: Pid,
-    /// Whether the guardian holds a registration of the group for this child.
-    guarded: bool,
+    parent: Parentage,
     life: Life,
     grace: Grace,
 }
+
 impl Child {
     /// Spawn a program with nothing of its own to end
     /// ([`grace::NOTHING_TO_RELEASE`]).
-    pub fn spawn(command: &mut Command) -> Result<Self> {
-        Self::spawn_with_grace(command, grace::NOTHING_TO_RELEASE)
+    pub fn spawn(parent: Parent, program: &mut Program) -> Result<Self> {
+        Self::spawn_with_grace(parent, program, grace::NOTHING_TO_RELEASE)
     }
+
     /// Spawn a program that is given `grace` between SIGTERM and SIGKILL
-    /// by every end of this child.
-    pub fn spawn_with_grace(command: &mut Command, grace: Grace) -> Result<Self> {
-        use std::os::unix::process::CommandExt;
+    /// by every end of this child, its owner's death included. The
+    /// acceptance point is the parent's answer that the program started:
+    /// before it, a refusal with the operating system's error of the failed
+    /// step (a program that is not found is [`std::io::ErrorKind::NotFound`])
+    /// and no child left running.
+    pub fn spawn_with_grace(parent: Parent, program: &mut Program, grace: Grace) -> Result<Self> {
         super::check_cancelled()?;
-        super::context::prepare(command);
-        command.process_group(0);
-        let mut child = command.spawn()?;
-        let leader = Pid::from_child(&child);
-        let registered = super::guardian::register(leader.as_raw_nonzero().get());
-        let owned = Self {
-            stdin: child.stdin.take(),
-            stdout: child.stdout.take(),
-            stderr: child.stderr.take(),
-            child,
+        let (parent, stdin, stdout, stderr) = match parent.kind() {
+            Kind::Stub => {
+                let started = crate::stub::start(program, grace.duration())?;
+                (
+                    Parentage::Stub(started.link),
+                    started.stdin,
+                    started.stdout,
+                    started.stderr,
+                )
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            Kind::Owner => {
+                let mut group = Group::start(&mut program.std_command()?)?;
+                let leader = group.leader();
+                let pipes = (
+                    leader.stdin.take(),
+                    leader.stdout.take(),
+                    leader.stderr.take(),
+                );
+                (Parentage::Owner(group), pipes.0, pipes.1, pipes.2)
+            }
+        };
+        Ok(Self {
+            stdin,
+            stdout,
+            stderr,
             interruptible: !super::cancellation::in_cleanup(),
             deadline: super::cancellation::cleanup_deadline()
                 .map_or_else(Deadline::never, Deadline::from),
-            leader,
-            guarded: registered.is_ok(),
+            parent,
             life: Life::Running,
             grace,
-        };
-        // A group the guardian does not track would outlive a lost
-        // owner: dropping `owned` stops it before the error returns.
-        registered.map(|()| owned)
+        })
     }
+
     /// Bound the remaining lifetime, including work before the caller waits.
     /// A cleanup scope's earlier deadline always takes precedence.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
@@ -92,15 +125,19 @@ impl Child {
             .sooner(Deadline::after(Instant::now(), timeout));
         self
     }
+
     pub fn take_stdout(&mut self) -> Option<ChildStdout> {
         self.stdout.take()
     }
+
     pub fn take_stderr(&mut self) -> Option<ChildStderr> {
         self.stderr.take()
     }
+
     pub fn wait(&mut self) -> Result<ExitStatus> {
         self.wait_until(Deadline::never())
     }
+
     /// Wait for the child's exit until `deadline`, or the sooner one this
     /// child carries ([`Self::with_timeout`], a cleanup scope's bound). A
     /// passed deadline is [`DeadlineExceeded`], a cancellation
@@ -113,38 +150,49 @@ impl Child {
             Outcome::Cancelled(_) => Err(super::Cancelled.into()),
         }
     }
+
     /// The answering wait: wait for the leader's own exit until `deadline`
     /// (or the sooner one this child carries), then end what is left of its
     /// group. A passed deadline or a cancellation of the tool ends the group
-    /// with the stop and answers how that went.
+    /// with the stop and answers how that went. The wait is woken by the
+    /// child's parent.
     pub fn wait_or_end(&mut self, deadline: Deadline) -> std::result::Result<Outcome, EndFailed> {
-        if let Life::Ended(ending) = self.life {
-            return Ok(Outcome::EndedBefore(ending));
-        }
         let deadline = deadline.sooner(self.deadline);
         loop {
+            match self.life {
+                Life::Ended(ending) => return Ok(Outcome::EndedBefore(ending)),
+                Life::Exited(status) => {
+                    self.end()?;
+                    return Ok(Outcome::Exited(status));
+                }
+                Life::Running => {}
+            }
             if self.interruptible && super::cancellation_requested() {
                 return self.stop().map(Outcome::Cancelled);
             }
-            if deadline.has_passed(Instant::now()) {
-                return self.stop().map(Outcome::DeadlinePassed);
-            }
-            if let Some(status) = self.leader_exit().map_err(EndFailed::group)? {
-                self.end_group(Some(status))?;
-                return Ok(Outcome::Exited(status));
-            }
-            std::thread::sleep(POLL);
+            let tick = match deadline.remaining(Instant::now()) {
+                Remaining::Spent => return self.stop().map(Outcome::DeadlinePassed),
+                Remaining::For(left) => left.min(CANCELLATION_TICK),
+                Remaining::NoLimit => CANCELLATION_TICK,
+            };
+            self.observe(Some(tick)).map_err(EndFailed::group)?;
         }
     }
+
     /// Whether the leader has exited, without reaping it: after it answered
     /// `Some`, the owner still calls [`Self::stop`], which ends what is left
     /// of the group and returns the status.
     pub fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
-        match self.life {
-            Life::Ended(ending) => Ok(Some(ending.status())),
-            Life::Running => self.leader_exit(),
+        if let Life::Running = self.life {
+            self.observe(Some(Duration::ZERO))?;
         }
+        Ok(match self.life {
+            Life::Running => None,
+            Life::Exited(status) => Some(status),
+            Life::Ended(ending) => Some(ending.status()),
+        })
     }
+
     /// The answering stop: end the group now, SIGTERM, the grace named at
     /// the spawn, then SIGKILL, and reap the leader last. A second stop
     /// answers what the first did.
@@ -152,80 +200,80 @@ impl Child {
         if let Life::Ended(ending) = self.life {
             return Ok(ending);
         }
-        let exited = self.leader_exit().map_err(EndFailed::group)?;
-        self.end_group(exited)
+        self.end()
     }
+
     /// Close stdin, drain both output streams and wait until `deadline`.
     pub fn wait_with_output_until(self, deadline: Deadline) -> Result<Output> {
         super::collect_output(self, || deadline)
     }
-    /// The leader's exit, observed without reaping it.
-    fn leader_exit(&self) -> std::io::Result<Option<ExitStatus>> {
-        loop {
-            match rustix::process::waitid(
-                WaitId::Pid(self.leader),
-                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG,
-            ) {
-                Ok(status) => return Ok(status.as_ref().and_then(exit_status)),
-                Err(rustix::io::Errno::INTR) => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-    }
-    /// Signal the group. A group with no process left to signal is not a
-    /// failure: while the leader is unreaped the group's identifier is ours.
-    fn signal(&self, signal: Signal) -> std::result::Result<(), EndFailed> {
-        match rustix::process::kill_process_group(self.leader, signal) {
-            Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-            Err(error) => Err(EndFailed::group(error)),
-        }
-    }
-    /// Whether the leader has exited and no other process runs in its group.
-    fn group_gone(&self, exited: Option<ExitStatus>) -> std::result::Result<bool, EndFailed> {
-        let leader = match exited {
-            Some(_) => true,
-            None => self.leader_exit().map_err(EndFailed::group)?.is_some(),
+
+    /// Learn whether the leader has exited, waiting up to `timeout` to be
+    /// woken by its parent.
+    fn observe(&mut self, timeout: Option<Duration>) -> std::io::Result<()> {
+        let exited = match &self.parent {
+            Parentage::Stub(link) => match link.receive(timeout)? {
+                Some(Answer::Exited(status)) => Some(status),
+                Some(_) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "the process stub answered no question",
+                    ));
+                }
+                None => None,
+            },
+            #[cfg(any(test, feature = "test-support"))]
+            Parentage::Owner(group) => match crate::stub::readable(group.pidfd(), timeout)? {
+                true => group.leader_exit()?,
+                false => None,
+            },
         };
-        let leader_raw = self.leader.as_raw_nonzero().get().unsigned_abs();
-        Ok(leader && !super::proc::group_has_others(leader_raw).map_err(EndFailed::group)?)
+        if let Some(status) = exited {
+            self.life = Life::Exited(status);
+        }
+        Ok(())
     }
-    /// End what is left of the group, the leader unreaped: SIGTERM, the
-    /// grace, SIGKILL; then reap the leader. `exited` is the leader's status
-    /// where it had exited by itself before this end.
-    fn end_group(&mut self, exited: Option<ExitStatus>) -> std::result::Result<Ending, EndFailed> {
-        self.signal(Signal::TERM)?;
-        let grace = Bound::after(Instant::now(), self.grace.duration());
-        let within = loop {
-            if self.group_gone(exited)? {
-                break true;
+
+    /// The parent's end of the group: SIGTERM, the grace, SIGKILL, reap.
+    fn end(&mut self) -> std::result::Result<Ending, EndFailed> {
+        let ended = match &mut self.parent {
+            Parentage::Stub(link) => {
+                link.end().map_err(EndFailed::group)?;
+                let answer = loop {
+                    match link.receive(None).map_err(EndFailed::group)? {
+                        // The leader's exit crossed the request.
+                        Some(Answer::Exited(_)) | None => {}
+                        Some(answer) => break answer,
+                    }
+                };
+                // The stub exits once it answered an end.
+                link.reap().map_err(EndFailed::group)?;
+                match answer {
+                    Answer::Ended(ended) => ended,
+                    Answer::EndFailed(errno, left) => return Err(EndFailed::told(errno, left)),
+                    Answer::Started(_) | Answer::Refused(_) | Answer::Exited(_) => {
+                        return Err(EndFailed::group(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "the process stub answered an end with no end",
+                        )));
+                    }
+                }
             }
-            if grace.has_passed(Instant::now()) {
-                break false;
+            #[cfg(any(test, feature = "test-support"))]
+            Parentage::Owner(group) => {
+                let exited = match self.life {
+                    Life::Exited(status) => Some(status),
+                    Life::Running | Life::Ended(_) => {
+                        group.leader_exit().map_err(EndFailed::group)?
+                    }
+                };
+                group.end(exited, self.grace.duration())?
             }
-            std::thread::sleep(POLL);
         };
-        // SIGKILL on both paths, while the leader is unreaped and the group's
-        // identifier is still ours. After "gone" it reaches nobody, unless the
-        // listing of `/proc` missed a member: the listing is not one moment,
-        // and a member that forks and exits while it is read can leave a
-        // child it never sees. `within` decides only the answer and the
-        // settle.
-        self.signal(Signal::KILL)?;
-        if !within {
-            let settle = Bound::after(Instant::now(), KILLED_SETTLE);
-            while !self.group_gone(exited)? && !settle.has_passed(Instant::now()) {
-                std::thread::sleep(POLL);
-            }
-        }
-        if self.guarded {
-            super::guardian::unregister(self.leader.as_raw_nonzero().get());
-            self.guarded = false;
-        }
-        let status = self.child.wait().map_err(EndFailed::group)?;
-        let ending = match (exited, within) {
-            (Some(_), _) => Ending::ExitedBefore(status),
-            (None, true) => Ending::WithinGrace(status),
-            (None, false) => Ending::Killed {
+        let ending = match ended {
+            Ended::ExitedBefore(status) => Ending::ExitedBefore(status),
+            Ended::WithinGrace(status) => Ending::WithinGrace(status),
+            Ended::Killed(status) => Ending::Killed {
                 status,
                 grace: self.grace,
             },
@@ -234,26 +282,21 @@ impl Child {
         Ok(ending)
     }
 }
-impl Drop for Child {
-    fn drop(&mut self) {
-        let _ = self.stop();
-    }
-}
 
-/// The status of an exit `waitid` reported, in the form `waitpid` gives it.
-/// A report of no exit (a stop or a continue, which `EXITED` alone does not
-/// ask for) is none.
-fn exit_status(status: &WaitIdStatus) -> Option<ExitStatus> {
-    use std::os::unix::process::ExitStatusExt;
-    /// The bit `waitpid` sets beside the signal of a process that dumped core.
-    const CORE_DUMPED: i32 = 0x80;
-    let raw = match (status.exit_status(), status.terminating_signal()) {
-        (Some(code), _) => (code & 0xff).wrapping_shl(8),
-        (None, Some(signal)) if status.dumped() => signal | CORE_DUMPED,
-        (None, Some(signal)) => signal,
-        (None, None) => return None,
-    };
-    Some(ExitStatus::from_raw(raw))
+impl Drop for Child {
+    /// The last resort.
+    fn drop(&mut self) {
+        if let Life::Ended(_) = self.life {
+            return;
+        }
+        match &mut self.parent {
+            Parentage::Stub(link) => link.kill(),
+            #[cfg(any(test, feature = "test-support"))]
+            Parentage::Owner(group) => {
+                let _ = group.kill();
+            }
+        }
+    }
 }
 
 #[derive(Debug)]

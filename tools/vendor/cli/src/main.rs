@@ -144,14 +144,14 @@ fn verified_chips(ctx: &Checkout) -> Result<Vec<String>> {
     oer_tools_pins_artifacts::artifacts::project::projects(&ctx.root)
 }
 
-fn provenance(ctx: &Checkout, chip: &str) -> Result<()> {
+fn provenance(parent: oer_tools_os_process::Parent, ctx: &Checkout, chip: &str) -> Result<()> {
     if !oer_tools_pins_artifacts::artifacts::unfetched(&ctx.root, chip)?.is_empty() {
         oer_tools_pins_artifacts::artifacts::fetch_vendor_sources(&ctx.root, chip)?;
     }
-    oer_tools_vendor_provenance::registry::check(&ctx.root, chip)
+    oer_tools_vendor_provenance::registry::check(parent, &ctx.root, chip)
 }
 
-fn run() -> Result<ExitCode> {
+fn run(parent: oer_tools_os_process::Parent) -> Result<ExitCode> {
     let cli = Cli::parse();
     let ctx = match cli.root {
         Some(root) => Checkout::new(root)?,
@@ -159,13 +159,13 @@ fn run() -> Result<ExitCode> {
     };
     let _signals = oer_tools_os_process::install_signal_handlers()?;
     match cli.command {
-        Command::Lineage(arguments) => lineage::run(arguments)?,
+        Command::Lineage(arguments) => lineage::run(parent, arguments)?,
         Command::PhyArchive { archive, sources } => {
             let sources: Vec<_> = sources
                 .iter()
                 .map(|source| source.replace('-', "_"))
                 .collect();
-            phy_archive::audit_phy(&ctx, &archive, &sources)?
+            phy_archive::audit_phy(parent, &ctx, &archive, &sources)?
         }
         Command::Diff {
             chip,
@@ -181,13 +181,13 @@ fn run() -> Result<ExitCode> {
             rebuild,
             baseline,
         } => oer_tools_vendor_provenance::registry::update(
-            &ctx.root, &chip, &accept, rebuild, baseline,
+            parent, &ctx.root, &chip, &accept, rebuild, baseline,
         )?,
         Command::Check { check } => match check {
-            Check::Provenance { chip: Some(chip) } => provenance(&ctx, &chip)?,
+            Check::Provenance { chip: Some(chip) } => provenance(parent, &ctx, &chip)?,
             Check::Provenance { chip: None } => {
                 for chip in verified_chips(&ctx)? {
-                    provenance(&ctx, &chip)?;
+                    provenance(parent, &ctx, &chip)?;
                 }
             }
         },
@@ -195,7 +195,11 @@ fn run() -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn main() -> ExitCode {
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(vendor)
+}
+
+fn vendor(parent: oer_tools_os_process::Parent) -> ExitCode {
     if oer_tools_repository_command_tree::requested() {
         use clap::CommandFactory as _;
         let tree = oer_tools_repository_command_tree::command_tree(
@@ -213,7 +217,7 @@ fn main() -> ExitCode {
             }
         };
     }
-    match run() {
+    match run(parent) {
         Ok(status) => status,
         Err(error) => {
             eprintln!("vendor-check: {error}");

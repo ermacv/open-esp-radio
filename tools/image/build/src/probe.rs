@@ -9,8 +9,9 @@
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
-    process::Command,
 };
+
+use oer_tools_os_process::{Parent, Program};
 
 use crate::{Result, strict};
 
@@ -47,12 +48,12 @@ pub fn chip_of<'a>(package: &str, chips: &'a [String]) -> Result<&'a str> {
 /// after the image compiler's flags, in the probe target directory.
 /// Refuses a command without the checked image compiler flags.
 pub fn command(
-    mut command: Command,
+    mut command: Program,
     root: &Path,
     package: &str,
     rust_target: &str,
     jobs: Option<usize>,
-) -> Result<Command> {
+) -> Result<Program> {
     let existing = command
         .get_envs()
         .find(|(name, _)| *name == "CARGO_ENCODED_RUSTFLAGS")
@@ -110,7 +111,7 @@ pub fn image(root: &Path, package: &str, rust_target: &str) -> PathBuf {
 ///
 /// `package` is not a verification package of a supported chip, or the
 /// build failed.
-pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf> {
+pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf> {
     let chips: Vec<String> = oer_tools_chip_profile::Profile::all(root)?
         .into_iter()
         .map(|profile| profile.facts.id)
@@ -121,7 +122,7 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
         root,
         package,
         &profile,
-        &crate::manifest::workspace_metadata(root)?,
+        &crate::manifest::workspace_metadata(parent, root)?,
     )?;
     // The stacks of the harts the probe declares, as an image's: the build
     // script and the image linker size them alike.
@@ -136,8 +137,9 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
     let output = root.join("target/fw/probes").join(package);
     std::fs::create_dir_all(&output)?;
     // The image compiler of the chip, as every image build of it applies it.
-    let mut cargo = crate::cargo::command();
+    let mut cargo = crate::cargo::command(parent);
     crate::compiler::configure(
+        parent,
         &mut cargo,
         &crate::compiler::ImageCompiler {
             root,
@@ -154,24 +156,27 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
     let mut cargo = command(cargo, root, package, target, jobs)?;
     let images = RefCell::new(Vec::new());
     let values = RefCell::new(crate::large_values::Report::new(policy.max_move_bytes));
-    let log = crate::BuildLog::create(&output.join("build.log"))?;
+    let log = crate::BuildLog::create(parent, &output.join("build.log"))?;
     strict::build_with_retry(
         |invalidate| {
             if invalidate {
-                let status = crate::cargo::command()
-                    .current_dir(root)
-                    .args([
-                        "clean",
-                        "--locked",
-                        "--profile",
-                        PROFILE,
-                        "--target",
-                        target,
-                        "-p",
-                        package,
-                    ])
-                    .env("CARGO_TARGET_DIR", &cache)
-                    .status()?;
+                let status = oer_tools_os_process::owned::Child::spawn(
+                    parent,
+                    crate::cargo::command(parent)
+                        .current_dir(root)
+                        .args([
+                            "clean",
+                            "--locked",
+                            "--profile",
+                            PROFILE,
+                            "--target",
+                            target,
+                            "-p",
+                            package,
+                        ])
+                        .env("CARGO_TARGET_DIR", &cache),
+                )?
+                .wait()?;
                 if !status.success() {
                     return Err(
                         format!("invalidate probe link -p {package} failed ({status})").into(),
@@ -179,6 +184,7 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
                 }
             }
             *values.borrow_mut() = crate::large_values::build(
+                parent,
                 &mut cargo,
                 &log,
                 &crate::large_values::CargoBuild {
@@ -393,7 +399,7 @@ mod tests {
     #[test]
     fn a_probe_build_adds_the_cfg_in_its_own_target_directory() {
         let root = Path::new("/checkout");
-        let mut compiler = Command::new("cargo");
+        let mut compiler = Program::new("cargo");
         let pinned = "-Zmerge-functions=disabled\x1f-Cllvm-args=-enable-machine-outliner=never\x1f-C\x1flinker=image-linker";
         compiler.env("CARGO_ENCODED_RUSTFLAGS", pinned);
         let command = command(
@@ -417,7 +423,7 @@ mod tests {
         // The image compiler's flags stay; the probe cfg follows them.
         assert_eq!(flags, format!("{pinned}\x1f--cfg\x1f{PROBE_CFG}").as_str());
         assert!(env.contains(&(std::ffi::OsStr::new("RUSTFLAGS"), None)));
-        assert!(super::command(Command::new("cargo"), root, "probe", "rv", None).is_err());
+        assert!(super::command(Program::new("cargo"), root, "probe", "rv", None).is_err());
     }
 
     #[test]

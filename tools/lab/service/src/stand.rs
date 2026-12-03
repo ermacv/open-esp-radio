@@ -39,8 +39,10 @@ const REATTACH: Duration = Duration::from_secs(10);
 /// How often a running operation looks at its stop flag.
 const POLL: Duration = Duration::from_millis(50);
 
-/// The stand's drivers.
+/// The stand's drivers; the programs they run (`uhubctl`, OpenOCD, `ssh`)
+/// start under `parent`.
 pub struct StandDrivers {
+    parent: oer_tools_os_process::Parent,
     /// The repository the service was built from: the chip profiles.
     root: PathBuf,
     stand_file: PathBuf,
@@ -113,8 +115,14 @@ fn text(error: impl std::fmt::Display) -> String {
 }
 
 impl StandDrivers {
-    pub fn new(root: PathBuf, stand_file: PathBuf, journal: Journal) -> Self {
+    pub fn new(
+        parent: oer_tools_os_process::Parent,
+        root: PathBuf,
+        stand_file: PathBuf,
+        journal: Journal,
+    ) -> Self {
         Self {
+            parent,
             root,
             stand_file,
             journal,
@@ -166,7 +174,7 @@ impl StandDrivers {
             oer_tools_lab_board::discovery::wait_for(&entry.device_id().map_err(text)?, REATTACH)
                 .ok_or_else(|| format!("board `{}` is not attached", entry.id))?;
         Ok((
-            Board::new(&stand, entry, port).map_err(text)?,
+            Board::new(self.parent, &stand, entry, port).map_err(text)?,
             entry.mac.clone(),
         ))
     }
@@ -323,7 +331,7 @@ impl StandDrivers {
             location,
             port,
         })
-        .cycle_holding(off)
+        .cycle_holding(self.parent, off)
         .map_err(text)
     }
 }
@@ -364,7 +372,7 @@ impl Drivers for StandDrivers {
             // mac80211's defaults.
             return match self
                 .stand()
-                .and_then(|stand| crate::router::park(&stand, &self.journal))
+                .and_then(|stand| crate::router::park(self.parent, &stand, &self.journal))
             {
                 Ok(()) => Confirmation::Ready,
                 Err(error) => Confirmation::Unavailable {
@@ -383,7 +391,7 @@ impl Drivers for StandDrivers {
         let stand = self.stand().ok();
         // Read once: a report that could not be read or parsed is every
         // board's cause.
-        let report = oer_tools_lab_board::power::hubs().map_err(text);
+        let report = oer_tools_lab_board::power::hubs(self.parent).map_err(text);
         inventory(
             stand.as_ref(),
             report.as_deref().map_err(String::as_str),
@@ -393,7 +401,7 @@ impl Drivers for StandDrivers {
     }
 
     fn hubs(&self) -> std::result::Result<String, String> {
-        oer_tools_lab_board::power::report_text().map_err(text)
+        oer_tools_lab_board::power::report_text(self.parent).map_err(text)
     }
 
     fn resources(&self) -> std::result::Result<Vec<String>, String> {
@@ -534,13 +542,14 @@ impl Drivers for StandDrivers {
                             .to_owned(),
                     );
                 }
-                crate::router::run(request, &self.stand()?, &io, &self.journal)
+                crate::router::run(self.parent, request, &self.stand()?, &io, &self.journal)
             }
             Operation::ProbeRouter => {
                 if !covers(claims, &[Claim::shared(ROUTER)]) {
                     return Err("probing the router needs a lease that holds it".to_owned());
                 }
                 serde_json::to_value(oer_tools_lab_router::fixtures::probe_remote(
+                    self.parent,
                     &self.stand_file,
                 ))
                 .map_err(text)

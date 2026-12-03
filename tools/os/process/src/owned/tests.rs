@@ -1,10 +1,12 @@
-//! The answering ends through the public API, with real children. The test
-//! binary plays every process: `role` is a test that does nothing unless
-//! [`ROLE`] names a part. No assertion depends on how long anything took: a
-//! grace that must pass is spent at once, one that must not is long.
+//! The answering ends through the public API, with real children, under
+//! the test owner: the owner is its children's parent. The test binary
+//! plays every process: `role` is a test that does nothing unless [`ROLE`]
+//! names a part. No assertion depends on how long anything took: a grace
+//! that must pass is spent at once, one that must not is long.
 
 use super::Child;
 use crate::{
+    Parent, Program, Stream,
     deadline::Deadline,
     ending::{Ending, Outcome},
     grace::{self, Grace},
@@ -30,22 +32,37 @@ const FAILED: i32 = 101;
 /// A grace that must not pass in a test.
 const LONG: Grace = grace::ENDS_A_STAND_SESSION;
 
+/// The arguments that run only the `role` test.
+const ROLE_ONLY: [&str; 4] = [
+    "--exact",
+    "owned::tests::role",
+    "--nocapture",
+    "--test-threads=1",
+];
+
 /// This binary running only the `role` test as `role`.
 fn this_binary(role: &str, directory: &Path) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args([
-            "--exact",
-            "owned::tests::role",
-            "--nocapture",
-            "--test-threads=1",
-        ])
+        .args(ROLE_ONLY)
         .env(ROLE, role)
         .env(DIRECTORY, directory)
         // A role's own report, a failure among them, is not this test's.
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     command
+}
+
+/// [`this_binary`] as a program of this crate.
+fn this_program(role: &str, directory: &Path) -> Program {
+    let mut program = Program::new(std::env::current_exe().unwrap());
+    program
+        .args(ROLE_ONLY)
+        .env(ROLE, role)
+        .env(DIRECTORY, directory)
+        .stdout(Stream::null())
+        .stderr(Stream::null());
+    program
 }
 
 /// Write `text` to `name` in `directory` at once, so a reader sees all of it
@@ -112,8 +129,12 @@ fn role() {
         }
         "tool" => {
             let _signals = crate::install_signal_handlers().unwrap();
-            let mut child =
-                Child::spawn_with_grace(&mut this_binary("sleeps", &directory), LONG).unwrap();
+            let mut child = Child::spawn_with_grace(
+                Parent::test_owner(),
+                &mut this_program("sleeps", &directory),
+                LONG,
+            )
+            .unwrap();
             let answer = match child.wait_or_end(Deadline::never()) {
                 Ok(Outcome::Cancelled(Ending::WithinGrace(status))) => {
                     format!("cancelled within its grace by {:?}", status.signal())
@@ -130,7 +151,8 @@ fn role() {
 fn a_child_that_exits_by_itself_is_answered_and_its_descendant_ended() {
     let directory = tempfile::tempdir().unwrap();
     let mut child = Child::spawn_with_grace(
-        &mut this_binary("fails-leaving-a-descendant", directory.path()),
+        Parent::test_owner(),
+        &mut this_program("fails-leaving-a-descendant", directory.path()),
         LONG,
     )
     .unwrap();
@@ -146,8 +168,12 @@ fn a_child_that_exits_by_itself_is_answered_and_its_descendant_ended() {
 #[test]
 fn a_passed_deadline_ends_the_child_on_sigterm_within_its_grace() {
     let directory = tempfile::tempdir().unwrap();
-    let mut child =
-        Child::spawn_with_grace(&mut this_binary("sleeps", directory.path()), LONG).unwrap();
+    let mut child = Child::spawn_with_grace(
+        Parent::test_owner(),
+        &mut this_program("sleeps", directory.path()),
+        LONG,
+    )
+    .unwrap();
     let passed = Deadline::after(Instant::now(), Duration::ZERO);
     let outcome = child.wait_or_end(passed).unwrap();
     assert!(
@@ -164,7 +190,8 @@ fn a_passed_deadline_ends_the_child_on_sigterm_within_its_grace() {
 fn a_child_that_ignores_sigterm_is_killed_with_its_descendant_once_its_grace_is_spent() {
     let directory = tempfile::tempdir().unwrap();
     let mut child = Child::spawn_with_grace(
-        &mut this_binary("ignores-sigterm", directory.path()),
+        Parent::test_owner(),
+        &mut this_program("ignores-sigterm", directory.path()),
         grace::SPENT,
     )
     .unwrap();
@@ -186,8 +213,12 @@ fn a_child_that_ignores_sigterm_is_killed_with_its_descendant_once_its_grace_is_
 #[test]
 fn a_stop_ends_a_running_child_within_its_grace_and_a_second_answers_the_same() {
     let directory = tempfile::tempdir().unwrap();
-    let mut child =
-        Child::spawn_with_grace(&mut this_binary("sleeps", directory.path()), LONG).unwrap();
+    let mut child = Child::spawn_with_grace(
+        Parent::test_owner(),
+        &mut this_program("sleeps", directory.path()),
+        LONG,
+    )
+    .unwrap();
     let first = child.stop().unwrap();
     assert!(
         matches!(first, Ending::WithinGrace(status) if status.signal() == Some(libc::SIGTERM)),
@@ -204,8 +235,12 @@ fn a_stop_ends_a_running_child_within_its_grace_and_a_second_answers_the_same() 
 #[test]
 fn a_stop_after_the_child_exited_by_itself_answers_its_status() {
     let directory = tempfile::tempdir().unwrap();
-    let mut child =
-        Child::spawn_with_grace(&mut this_binary("fails", directory.path()), LONG).unwrap();
+    let mut child = Child::spawn_with_grace(
+        Parent::test_owner(),
+        &mut this_program("fails", directory.path()),
+        LONG,
+    )
+    .unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     let exited = loop {
         match child.try_wait().unwrap() {

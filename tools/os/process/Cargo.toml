@@ -9,8 +9,10 @@ publish = false
 [features]
 # The Linux socket address rustix does not model (`linux_socket`); the HIL
 # fixtures enable it, the root fixture installer does not.
-linux-socket = ["rustix/net"]
-# Child setup only tests use: the unprivileged user namespace.
+linux-socket = []
+# The test owner (`stub::Parent::test_owner`) for other packages' tests:
+# they turn it on under `[dev-dependencies]`, and no product build does.
+test-support = []
 
 [dependencies]
 serde_json = { workspace = true }
@@ -18,10 +20,16 @@ serde_json = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 signal-hook = { workspace = true }
 libc = { workspace = true }
-rustix = { workspace = true, features = ["fs", "process"] }
+rustix = { workspace = true, features = ["event", "fs", "net", "pipe", "process", "time"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+# The stub's own tests: their `main` routes the stub first, so this test
+# binary is the tool, the stub and the runner of the cases.
+[[test]]
+name = "stub"
+harness = false
 
 [lints]
 workspace = true

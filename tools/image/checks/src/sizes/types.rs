@@ -233,15 +233,19 @@ async fn future<const N: usize>() { let value = [1u8; N]; core::future::pending:
 }
 fn main() { keep(); }
 "#).unwrap();
-        let output =
-            oer_tools_repository_toolchain::command(oer_tools_repository_toolchain::Tool::Rustc)
-                .unwrap()
-                .args(["--edition=2024", "-Cdebuginfo=2", "-Copt-level=1"])
-                .arg(&source)
-                .arg("-o")
-                .arg(&object)
-                .output()
-                .unwrap();
+        let output = std::process::Command::new(
+            oer_tools_repository_toolchain::program(
+                oer_tools_os_process::Parent::test_owner(),
+                oer_tools_repository_toolchain::Tool::Rustc,
+            )
+            .unwrap(),
+        )
+        .args(["--edition=2024", "-Cdebuginfo=2", "-Copt-level=1"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
         assert!(
             output.status.success(),
             "{}",

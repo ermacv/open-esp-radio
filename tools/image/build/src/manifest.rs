@@ -3,17 +3,25 @@
 
 use std::path::Path;
 
+use oer_tools_os_process::Parent;
+
 use serde_json::Value;
 
 use crate::Result;
 
 /// The workspace's `cargo metadata --format-version 1`.
-pub(crate) fn workspace_metadata(root: &Path) -> Result<Value> {
-    let output = crate::cargo::command()
-        .current_dir(root)
-        .args(["metadata", "--format-version", "1", "--no-deps", "--locked"])
-        .output()
-        .map_err(|error| format!("run cargo metadata: {error}"))?;
+pub(crate) fn workspace_metadata(parent: Parent, root: &Path) -> Result<Value> {
+    let output = crate::output(
+        parent,
+        crate::cargo::command(parent).current_dir(root).args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--no-deps",
+            "--locked",
+        ]),
+    )
+    .map_err(|error| format!("run cargo metadata: {error}"))?;
     if !output.status.success() {
         return Err(format!(
             "cargo metadata failed: {}",

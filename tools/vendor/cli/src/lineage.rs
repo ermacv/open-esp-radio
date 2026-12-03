@@ -67,9 +67,10 @@ pub struct Arguments {
     neighbourhood_minimum_ppm: u32,
 }
 
-pub fn run(arguments: Arguments) -> Result<(), Error> {
+/// Trace the lineage `arguments` name; Git starts under `parent`.
+pub fn run(parent: oer_tools_os_process::Parent, arguments: Arguments) -> Result<(), Error> {
     let revisions = match (&arguments.repo, &arguments.library) {
-        (Some(repo), Some(library)) => from_git(repo, library, &arguments.revisions)?,
+        (Some(repo), Some(library)) => from_git(parent, repo, library, &arguments.revisions)?,
         _ if !arguments.archive.is_empty() => arguments
             .archive
             .iter()
@@ -103,9 +104,15 @@ pub fn run(arguments: Arguments) -> Result<(), Error> {
     Ok(())
 }
 
-fn from_git(repo: &Path, library: &str, selected: &[String]) -> Result<Vec<Revision>, Error> {
+fn from_git(
+    parent: oer_tools_os_process::Parent,
+    repo: &Path,
+    library: &str,
+    selected: &[String],
+) -> Result<Vec<Revision>, Error> {
     let revisions = if selected.is_empty() {
         let log = oer_tools_repository_checkout::git::output(
+            parent,
             repo,
             [
                 "log",
@@ -126,11 +133,13 @@ fn from_git(repo: &Path, library: &str, selected: &[String]) -> Result<Vec<Revis
     let mut archives: Vec<Revision> = Vec::new();
     for revision in revisions {
         let commit = oer_tools_repository_checkout::git::output(
+            parent,
             repo,
             ["rev-parse", "--verify", &format!("{revision}^{{commit}}")],
         )?;
         let revision = String::from_utf8(commit)?.trim().to_owned();
         let bytes = oer_tools_repository_checkout::git::output(
+            parent,
             repo,
             ["show", &format!("{revision}:{library}")],
         )?;

@@ -19,7 +19,7 @@
 )]
 #![expect(clippy::arithmetic_side_effects, reason = "the rows no step rewrites")]
 
-use std::{process::ExitCode, time::Duration};
+use std::time::Duration;
 
 use oer_hil_services_aes::{MAX_WRAPPED, UnwrapError, UnwrapKey, Unwrapped};
 use oer_protocols_hil_protocol::Service as _;
@@ -51,7 +51,7 @@ const CASES: [Case; 4] = [
 /// One unwrap: 2 to 4 blocks of six rounds, each a scheduled hardware block.
 const UNWRAP_TIMEOUT: Duration = Duration::from_secs(2);
 
-fn main() -> ExitCode {
+fn main() -> oer_tools_hil_harness::Main {
     oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
 }
 

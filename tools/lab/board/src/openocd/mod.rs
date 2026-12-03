@@ -19,9 +19,11 @@ const PROGRAM_TIMEOUT: Duration = Duration::from_secs(600);
 /// Longest a reset may take.
 pub const RESET_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The OpenOCD build that reaches a chip's builtin USB-JTAG.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// The OpenOCD build that reaches a chip's builtin USB-JTAG, started under
+/// `parent`.
+#[derive(Clone, Debug)]
 pub struct Openocd {
+    parent: oer_tools_os_process::Parent,
     pub program: PathBuf,
     pub scripts: PathBuf,
 }
@@ -29,11 +31,14 @@ pub struct Openocd {
 impl Openocd {
     /// The newest OpenOCD of the ESP-IDF tools in the shared cache, which any
     /// ESP-IDF catalog build installs.
-    pub fn locate() -> crate::Result<Self> {
-        Self::locate_in(&oer_tools_os_durable::xdg::esp_idf_cache()?.join("idf-tools"))
+    pub fn locate(parent: oer_tools_os_process::Parent) -> crate::Result<Self> {
+        Self::locate_in(
+            parent,
+            &oer_tools_os_durable::xdg::esp_idf_cache()?.join("idf-tools"),
+        )
     }
 
-    fn locate_in(idf_tools: &Path) -> crate::Result<Self> {
+    fn locate_in(parent: oer_tools_os_process::Parent, idf_tools: &Path) -> crate::Result<Self> {
         let tools = idf_tools.join("tools/openocd-esp32");
         let mut versions = std::fs::read_dir(&tools)
             .map_err(|_| {
@@ -52,6 +57,7 @@ impl Openocd {
             .pop()
             .ok_or("the ESP-IDF tools hold no OpenOCD build")?;
         Ok(Self {
+            parent,
             program: root.join("bin/openocd"),
             scripts: root.join("share/openocd/scripts"),
         })
@@ -116,9 +122,9 @@ impl Openocd {
         registers: &[&str],
         timeout: Duration,
     ) -> crate::Result<Vec<(String, u32)>> {
-        let mut command = oer_tools_os_process::command(&self.program);
+        let mut command = oer_tools_os_process::Program::new(&self.program);
         command.args(self.register_arguments(chip, mac, registers));
-        let output = oer_tools_os_process::output(&mut command, timeout)?;
+        let output = oer_tools_os_process::output(self.parent, &mut command, timeout)?;
         let log = String::from_utf8_lossy(&output.stderr).into_owned()
             + &String::from_utf8_lossy(&output.stdout);
         let values = parse_registers(&log, registers);
@@ -158,9 +164,9 @@ impl Openocd {
         address: u32,
         timeout: Duration,
     ) -> crate::Result<u32> {
-        let mut command = oer_tools_os_process::command(&self.program);
+        let mut command = oer_tools_os_process::Program::new(&self.program);
         command.args(self.word_arguments(chip, mac, address));
-        let output = oer_tools_os_process::output(&mut command, timeout)?;
+        let output = oer_tools_os_process::output(self.parent, &mut command, timeout)?;
         let log = String::from_utf8_lossy(&output.stderr).into_owned()
             + &String::from_utf8_lossy(&output.stdout);
         parse_word(&log, address).ok_or_else(|| {
@@ -207,19 +213,20 @@ impl Openocd {
     /// session on a wedged target can block forever, even against `SIGTERM`.
     /// Its log is shown only when it fails.
     fn run(&self, arguments: &[String], timeout: Duration) -> crate::Result<std::process::Output> {
-        let mut command = oer_tools_os_process::command(&self.program);
+        let mut command = oer_tools_os_process::Program::new(&self.program);
         command.args(arguments);
-        let output = oer_tools_os_process::output(&mut command, timeout).map_err(|error| {
-            if error.is::<oer_tools_os_process::owned::DeadlineExceeded>() {
-                format!(
-                    "OpenOCD did not finish within {}s and was stopped",
-                    timeout.as_secs()
-                )
-                .into()
-            } else {
-                error
-            }
-        })?;
+        let output =
+            oer_tools_os_process::output(self.parent, &mut command, timeout).map_err(|error| {
+                if error.is::<oer_tools_os_process::owned::DeadlineExceeded>() {
+                    format!(
+                        "OpenOCD did not finish within {}s and was stopped",
+                        timeout.as_secs()
+                    )
+                    .into()
+                } else {
+                    error
+                }
+            })?;
         if !output.status.success() {
             return Err(format!(
                 "OpenOCD failed with {}:\n{}",
@@ -275,6 +282,7 @@ mod tests {
 
     fn openocd() -> Openocd {
         Openocd {
+            parent: oer_tools_os_process::Parent::test_owner(),
             program: "openocd".into(),
             scripts: "/scripts".into(),
         }
@@ -376,7 +384,9 @@ mod tests {
     #[test]
     fn the_newest_openocd_of_the_idf_tools_is_located() {
         let tools = tempfile::tempdir().unwrap();
-        assert!(Openocd::locate_in(tools.path()).is_err());
+        assert!(
+            Openocd::locate_in(oer_tools_os_process::Parent::test_owner(), tools.path()).is_err()
+        );
         for version in ["v0.12.0-esp32-20240318", "v0.12.0-esp32-20250707"] {
             let root = tools
                 .path()
@@ -386,7 +396,8 @@ mod tests {
             std::fs::create_dir_all(root.join("bin")).unwrap();
             std::fs::write(root.join("bin/openocd"), "").unwrap();
         }
-        let located = Openocd::locate_in(tools.path()).unwrap();
+        let located =
+            Openocd::locate_in(oer_tools_os_process::Parent::test_owner(), tools.path()).unwrap();
         assert!(located.program.to_string_lossy().contains("20250707"));
         assert!(located.scripts.ends_with("share/openocd/scripts"));
     }

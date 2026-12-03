@@ -1,10 +1,6 @@
 //! Build only the pinned BusyBox udhcpc applet, without root or radio access.
-use oer_tools_os_process as process;
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Stdio},
-};
+use oer_tools_os_process::{self as process, Parent, Program, Stream};
+use std::{fs, path::Path};
 
 use crate::Result;
 
@@ -13,8 +9,8 @@ use crate::Result;
 const SHA256: &str = "34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2";
 const URL: &str = "https://sources.buildroot.net/busybox/busybox-1.38.0.tar.bz2";
 
-fn command(root: &Path, program: &str) -> Command {
-    let mut c = process::command(program);
+fn command(root: &Path, program: &str) -> Program {
+    let mut c = Program::new(program);
     c.current_dir(root);
     c
 }
@@ -26,7 +22,8 @@ pub fn verify(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub fn build(root: &Path) -> Result<()> {
+/// Build the applet; every program of the build starts under `parent`.
+pub fn build(parent: Parent, root: &Path) -> Result<()> {
     let out = root.join("target/hil/udhcpc");
     fs::create_dir_all(&out)?;
     let lock = process::lock::FileLock::acquire(
@@ -36,6 +33,7 @@ pub fn build(root: &Path) -> Result<()> {
     )?;
     let seed = fs::read(root.join("tools/lab/linux-net/udhcpc.config"))?;
     let compiler = process::output(
+        parent,
         command(root, "cc").arg("--version"),
         std::time::Duration::from_secs(10),
     )?;
@@ -58,6 +56,7 @@ pub fn build(root: &Path) -> Result<()> {
     if !archive.exists() {
         let tmp = tempfile::NamedTempFile::new_in(&out)?;
         process::run(
+            parent,
             command(root, "curl")
                 .args([
                     "--fail",
@@ -77,6 +76,7 @@ pub fn build(root: &Path) -> Result<()> {
     verify(&fs::read(&archive)?)?;
     let work = tempfile::tempdir_in(&out)?;
     process::run(
+        parent,
         command(root, "tar")
             .arg("-xjf")
             .arg(&archive)
@@ -94,15 +94,16 @@ pub fn build(root: &Path) -> Result<()> {
             .env_remove("CPPFLAGS")
             .env_remove("LDFLAGS")
             .env_remove("CROSS_COMPILE")
-            .stdin(Stdio::null());
+            .stdin(Stream::null());
         c
     };
-    process::run(make().arg("allnoconfig"))?;
+    process::run(parent, make().arg("allnoconfig"))?;
     let allno = fs::read_to_string(source.join(".config"))?;
     let configured = with_seed(&allno, std::str::from_utf8(&fs::read(&config)?)?);
     fs::write(source.join(".config"), configured)?;
-    process::run(make().arg("oldconfig"))?;
+    process::run(parent, make().arg("oldconfig"))?;
     process::run(
+        parent,
         make()
             .arg(format!("-j{}", std::thread::available_parallelism()?.get()))
             .args(["CC=cc", "busybox"]),

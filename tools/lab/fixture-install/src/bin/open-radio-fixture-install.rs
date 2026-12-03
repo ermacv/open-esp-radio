@@ -44,10 +44,14 @@ impl From<ProviderArg> for Provider {
     }
 }
 
-fn main() -> ExitCode {
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(install)
+}
+
+fn install(parent: oer_tools_os_process::Parent) -> ExitCode {
     let cli = Cli::parse();
     let operator = std::env::var("SUDO_USER").unwrap_or_default();
-    match apply_system(cli.provider.into(), &cli.bundle, &operator) {
+    match apply_system(parent, cli.provider.into(), &cli.bundle, &operator) {
         Ok(result) => {
             if let Err(error) = serde_json::to_writer_pretty(std::io::stdout().lock(), &result) {
                 eprintln!("cannot publish installation result: {error}");

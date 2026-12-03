@@ -61,8 +61,9 @@ pub(crate) enum Ended {
 /// this command is cancelled. On a terminal it is the terminal's foreground
 /// job with this command: it reads the terminal and Ctrl-C is its own
 /// (`oer_tools_os_process::foreground`). Otherwise it owns a process group, and
-/// stopping it stops what it started.
+/// stopping it stops what it started; the owned child starts under `parent`.
 pub(crate) fn command(
+    parent: oer_tools_os_process::Parent,
     client: &Client,
     ctx: &oer_tools_repository_checkout::Checkout,
     argv: &[std::ffi::OsString],
@@ -85,6 +86,7 @@ pub(crate) fn command(
         )?)
     } else {
         Child::Owned(oer_tools_os_process::owned::Child::spawn_with_grace(
+            parent,
             &mut command,
             GRACE,
         )?)

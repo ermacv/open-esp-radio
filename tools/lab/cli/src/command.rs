@@ -397,6 +397,7 @@ fn switches_hub_power(command: &[OsString]) -> Option<String> {
 /// The command is stopped when the service ends the lease, at the hard limit
 /// every lease has or on a preemption.
 pub(crate) fn lease(
+    parent: oer_tools_os_process::Parent,
     ctx: &Checkout,
     outer: crate::Options,
     cli: LeaseCli,
@@ -419,14 +420,14 @@ pub(crate) fn lease(
         .map(|argument| argument.to_string_lossy())
         .collect::<Vec<_>>()
         .join(" ");
-    let owner = options.owner(ctx)?;
+    let owner = options.owner(parent, ctx)?;
     let stand = oer_tools_lab_model::Stand::load(&oer_tools_lab_model::paths::stand_file()?)?;
     let mut client = crate::service::lease(
         owner.clone(),
         work.clone(),
         lease_claims(&cli.boards, cli.air, cli.stand, &stand)?,
     )?;
-    let ended = crate::service::command(&client, ctx, &cli.command, &owner)?;
+    let ended = crate::service::command(parent, &client, ctx, &cli.command, &owner)?;
     let (code, succeeded) = match ended {
         crate::service::Ended::Exited(code, succeeded) => (code, succeeded),
         crate::service::Ended::Revoked(reason) => {
@@ -456,12 +457,13 @@ pub(crate) fn lease(
 
 /// `cargo stand board reset|check|console|soak`.
 pub(crate) fn board(
+    parent: oer_tools_os_process::Parent,
     ctx: &Checkout,
     options: &crate::Options,
     cli: BoardCli,
 ) -> Result<std::process::ExitCode> {
     let BoardCli { command } = cli;
-    crate::board::board(ctx, options.owner(ctx)?, command)
+    crate::board::board(ctx, options.owner(parent, ctx)?, command)
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -475,6 +477,7 @@ enum ConfirmArg {
 
 /// `cargo stand devices [--json]` and its board commands.
 pub(crate) fn devices(
+    parent: oer_tools_os_process::Parent,
     ctx: &Checkout,
     options: &crate::Options,
     cli: DevicesCli,
@@ -500,7 +503,7 @@ pub(crate) fn devices(
                 }
                 (None, false) => return Err("name a board or pass --stand".into()),
             };
-            let owner = options.owner(ctx)?;
+            let owner = options.owner(parent, ctx)?;
             client.administer(Request::Maintain {
                 mac: mac.clone(),
                 owner: owner.clone(),
@@ -604,7 +607,7 @@ pub(crate) fn devices(
                     other => format!("{other:?}"),
                 };
                 client.administer(Request::Record {
-                    owner: options.owner(ctx)?,
+                    owner: options.owner(parent, ctx)?,
                     device: Some(mac.clone()),
                     event: oer_tools_lab_records::journal::BoardEventKind::QuarantineReleased {
                         confirmation,

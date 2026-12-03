@@ -957,7 +957,7 @@ fn values_are_validated_without_being_repeated() {
 fn nothing_secret_is_shown() {
     let profile = profile();
     let applied = apply(&mut first_run(), &profile).unwrap();
-    let ssh = crate::ssh::Ssh::new(TARGET).unwrap();
+    let ssh = crate::ssh::Ssh::new(oer_tools_os_process::Parent::test_owner(), TARGET).unwrap();
     let info = parse_iw_info(&iw(6, "20 MHz", SSID), SSID).unwrap();
     let wireless = Wireless::parse(&show_profiled(), SSID).unwrap();
     let shown = [

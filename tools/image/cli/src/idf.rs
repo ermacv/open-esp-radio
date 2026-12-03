@@ -33,10 +33,10 @@ pub fn list(root: &Path) -> Result<()> {
 
 /// `cargo fw idf build IMAGE`: build against the pinned ESP-IDF and print
 /// the image, its digest and its file.
-pub fn build(root: &Path, image: &str) -> Result<()> {
+pub fn build(parent: oer_tools_os_process::Parent, root: &Path, image: &str) -> Result<()> {
     let entries = entries(root)?;
     let entry = entry(&entries, image)?;
-    let build = catalog::build(root, image)?;
+    let build = catalog::build(parent, root, image)?;
     let (path, digest) = catalog::product(&build);
     println!("{:<24} {digest} {}", entry.image, path.display());
     Ok(())

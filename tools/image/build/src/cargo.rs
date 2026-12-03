@@ -1,12 +1,9 @@
 //! The Cargo commands of an image build: an environment that cannot change
 //! the image unseen, and dependency fetching.
 
-use std::{
-    env,
-    ffi::OsString,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{env, ffi::OsString, path::Path};
+
+use oer_tools_os_process::{Parent, Program, Stream};
 
 use crate::Result;
 
@@ -16,9 +13,8 @@ pub const LAYOUT_SEED_ENV: &str = "OER_LAYOUT_SEED";
 /// A Cargo command for an image: inherited variables that would change the
 /// image without appearing in the checkout are removed, and so is any
 /// layout seed (a seed reaches a build only as its recorded seed).
-pub fn command() -> Command {
-    let mut command =
-        oer_tools_os_process::command(oer_tools_repository_toolchain::cargo_program());
+pub fn command(parent: Parent) -> Program {
+    let mut command = Program::new(oer_tools_repository_toolchain::cargo_program(parent));
     for variable in inherited_build_overrides(env::vars_os().map(|(name, _)| name)) {
         command.env_remove(variable);
     }
@@ -50,10 +46,10 @@ fn inherited_build_overrides(names: impl Iterator<Item = OsString>) -> Vec<OsStr
 /// lacks, against its one `Cargo.lock`. Cargo runs
 /// offline in this repository; an offline `cargo fetch` of a complete cache
 /// takes a fraction of a second, and only a missing dependency goes online.
-pub fn ensure_fetched(root: &Path) -> Result<()> {
+pub fn ensure_fetched(parent: Parent, root: &Path) -> Result<()> {
     let manifest = root.join("Cargo.toml");
     let fetch = |online: bool| -> Result<bool> {
-        let mut command = command();
+        let mut command = command(parent);
         command
             .current_dir(root)
             .args(["fetch", "--locked", "--manifest-path"])
@@ -61,9 +57,13 @@ pub fn ensure_fetched(root: &Path) -> Result<()> {
         if online {
             command.args(["--config", "net.offline=false"]);
         } else {
-            command.stdout(Stdio::null()).stderr(Stdio::null());
+            command.stdout(Stream::null()).stderr(Stream::null());
         }
-        Ok(command.status()?.success())
+        Ok(
+            oer_tools_os_process::owned::Child::spawn(parent, &mut command)?
+                .wait()?
+                .success(),
+        )
     };
     if fetch(false)? || fetch(true)? {
         Ok(())
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn an_inherited_layout_seed_never_reaches_a_build() {
-        let command = command();
+        let command = command(Parent::test_owner());
         assert!(
             command
                 .get_envs()

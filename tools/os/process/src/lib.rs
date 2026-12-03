@@ -3,15 +3,7 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     let_underscore_drop,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::host_endian_bytes,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
@@ -24,10 +16,6 @@
 )]
 #![expect(
     clippy::let_underscore_must_use,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::multiple_unsafe_ops_per_block,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
@@ -49,11 +37,6 @@
 //! Direct subprocess arguments and owned command lifetimes, without a shell;
 //! live-process facts and the one advisory file lock ([`lock::FileLock`]).
 
-#[allow(
-    unsafe_code,
-    reason = "a forked helper's setup calls async-signal-safe libc"
-)]
-pub mod child_setup;
 pub mod context;
 pub mod deadline;
 pub mod ending;
@@ -67,14 +50,16 @@ pub mod launch_handoff;
 #[cfg(all(target_os = "linux", feature = "linux-socket"))]
 pub mod linux_socket;
 pub use context::{Context, command};
-#[cfg(unix)]
-#[allow(unsafe_code, reason = "forks the guardian process over a pipe")]
-mod guardian;
+mod group;
 #[cfg(unix)]
 pub mod lock;
 pub mod owned;
 #[cfg(unix)]
 pub mod proc;
+pub mod program;
+pub mod stub;
+pub use program::{Program, Stream};
+pub use stub::{Parent, route};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -86,7 +71,7 @@ pub use cancellation::{
 pub use notification::{CancellationNotification, notify_on_cancel};
 use std::{
     io::Read,
-    process::{Command, Output, Stdio},
+    process::Output,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -168,8 +153,8 @@ pub fn exit_code(status: std::process::ExitStatus) -> std::process::ExitCode {
 /// Run `command` to its end: an error unless it exits with success. Its
 /// runtime is the caller's to bound; its shutdown is the lowest rung of
 /// [`grace`].
-pub fn run(command: &mut Command) -> Result<()> {
-    let mut child = owned::Child::spawn(command)?;
+pub fn run(parent: Parent, command: &mut Program) -> Result<()> {
+    let mut child = owned::Child::spawn(parent, command)?;
     let status = child.wait()?;
     if !status.success() {
         return Err(format!(
@@ -195,13 +180,13 @@ fn collect(handle: std::thread::JoinHandle<std::io::Result<Vec<u8>>>) -> Result<
         .map_err(|_| "subprocess output reader panicked")??)
 }
 /// Capture noninteractive probes: close stdin and drain both output streams.
-pub fn capture(command: &mut Command) -> Result<Output> {
+pub fn capture(parent: Parent, command: &mut Program) -> Result<Output> {
     command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdin(Stream::null())
+        .stdout(Stream::piped())
+        .stderr(Stream::piped());
     let output =
-        owned::Child::spawn(command)?.wait_with_output_until(deadline::Deadline::never())?;
+        owned::Child::spawn(parent, command)?.wait_with_output_until(deadline::Deadline::never())?;
     if !output.status.success() {
         return Err(format!(
             "{} failed with {}:\n{}",
@@ -216,14 +201,14 @@ pub fn capture(command: &mut Command) -> Result<Output> {
 
 /// Capture a command without interpreting its exit status or printing
 /// arguments, waiting up to `wait` from its start.
-pub fn output(command: &mut Command, wait: std::time::Duration) -> Result<Output> {
+pub fn output(parent: Parent, command: &mut Program, wait: std::time::Duration) -> Result<Output> {
     command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdin(Stream::null())
+        .stdout(Stream::piped())
+        .stderr(Stream::piped());
     // The wait starts where the child's readers have started, as the
     // deadline is read in `collect_output`.
-    collect_output(owned::Child::spawn(command)?, || {
+    collect_output(owned::Child::spawn(parent, command)?, || {
         deadline::Deadline::after(std::time::Instant::now(), wait)
     })
 }
@@ -250,14 +235,11 @@ pub(crate) fn collect_output(
     })
 }
 
-/// The bounded, cancellable equivalent of Command's blocking output.
-/// Long builds and captures should use an explicit workload-derived timeout.
-pub trait CommandExt {
-    fn supervised_output(&mut self) -> Result<Output>;
-}
-
-impl CommandExt for Command {
-    fn supervised_output(&mut self) -> Result<Output> {
-        output(self, std::time::Duration::from_secs(120))
+impl Program {
+    /// The bounded, cancellable equivalent of `Command`'s blocking output.
+    /// Long builds and captures should use an explicit workload-derived
+    /// timeout.
+    pub fn supervised_output(&mut self, parent: Parent) -> Result<Output> {
+        output(parent, self, std::time::Duration::from_secs(120))
     }
 }

@@ -12,7 +12,13 @@ fn entry(chip: &str) -> oer_tools_lab_model::Board {
 }
 
 fn with(chip: &str, power: BoardPower) -> Board {
-    Board::with_power(&entry(chip), PathBuf::from("/dev/serial/by-id/none"), power).unwrap()
+    Board::with_power(
+        oer_tools_os_process::Parent::test_owner(),
+        &entry(chip),
+        PathBuf::from("/dev/serial/by-id/none"),
+        power,
+    )
+    .unwrap()
 }
 
 fn powered(chip: &str) -> Board {

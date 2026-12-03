@@ -9,7 +9,14 @@ use oer_tools_lab_fixture::{INSTALLER_BINARY, Provider, build_plan, inspect_syst
 
 use crate::Result;
 
-pub(crate) fn run(root: &Path, provider: Provider, dry_run: bool) -> Result<()> {
+/// Plan or prepare the bundle and hand it to the installer; the build's
+/// programs start under `parent`.
+pub(crate) fn run(
+    parent: oer_tools_os_process::Parent,
+    root: &Path,
+    provider: Provider,
+    dry_run: bool,
+) -> Result<()> {
     let plan = build_plan(root, provider)?;
     if dry_run {
         let mut preview = serde_json::to_value(&plan)?;
@@ -36,8 +43,8 @@ pub(crate) fn run(root: &Path, provider: Provider, dry_run: bool) -> Result<()> 
         // All downloads, patching and compilation happen without root, before
         // the installer takes terminal control for its narrow system writes.
         if provider == Provider::LinuxNet {
-            oer_tools_lab_fixture::hostapd::build(root)?;
-            oer_tools_lab_fixture::udhcpc::build(root)?;
+            oer_tools_lab_fixture::hostapd::build(parent, root)?;
+            oer_tools_lab_fixture::udhcpc::build(parent, root)?;
         }
 
         let provider_binaries: &[&str] = match provider {
@@ -48,8 +55,9 @@ pub(crate) fn run(root: &Path, provider: Provider, dry_run: bool) -> Result<()> 
                 "open-radio-net-client",
             ],
         };
-        let mut build =
-            oer_tools_os_process::command(oer_tools_repository_toolchain::cargo_program());
+        let mut build = oer_tools_os_process::Program::new(
+            oer_tools_repository_toolchain::cargo_program(parent),
+        );
         build.current_dir(root).args([
             "build",
             "--locked",
@@ -66,9 +74,9 @@ pub(crate) fn run(root: &Path, provider: Provider, dry_run: bool) -> Result<()> 
         build
             .args(["--bin", INSTALLER_BINARY])
             .env("CARGO_TARGET_DIR", root.join("target"));
-        oer_tools_os_process::run(&mut build)?;
+        oer_tools_os_process::run(parent, &mut build)?;
         let operator = current_operator()?;
-        let bundle = prepare(root, provider, &operator)?;
+        let bundle = prepare(parent, root, provider, &operator)?;
         eprintln!(
             "stand: queueing for {}",
             oer_tools_lab_fixture::resource(provider)
@@ -92,7 +100,7 @@ pub(crate) fn run(root: &Path, provider: Provider, dry_run: bool) -> Result<()> 
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (root, provider, plan);
+        let _ = (parent, root, provider, plan);
         Err("fixture installation requires Linux".into())
     }
 }

@@ -132,10 +132,10 @@ pub fn entry<'a>(entries: &'a [Entry], image: &str) -> Result<&'a Entry> {
 
 /// Build the catalog entry `image` of the tree at `root` against its pinned
 /// ESP-IDF.
-pub fn build(root: &Path, image: &str) -> Result<idf::Build> {
+pub fn build(parent: oer_tools_os_process::Parent, root: &Path, image: &str) -> Result<idf::Build> {
     let entries = entries(root)?;
     let entry = entry(&entries, image)?;
-    idf::build(root, &entry.pins, &[entry.project(root)])?
+    idf::build(parent, root, &entry.pins, &[entry.project(root)])?
         .pop()
         .ok_or_else(|| "the build produced no image".into())
 }

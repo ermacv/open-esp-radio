@@ -59,7 +59,12 @@ pub(super) struct Corpus {
     pub without_definition: BTreeSet<String>,
 }
 
-pub(super) fn capture(ctx: &Checkout, chip: &str, output: &Path) -> Result<Corpus> {
+pub(super) fn capture(
+    parent: oer_tools_os_process::Parent,
+    ctx: &Checkout,
+    chip: &str,
+    output: &Path,
+) -> Result<Corpus> {
     let mut inputs = Vec::new();
     let mut names = BTreeSet::new();
     let mut defined = BTreeSet::new();
@@ -108,6 +113,7 @@ pub(super) fn capture(ctx: &Checkout, chip: &str, output: &Path) -> Result<Corpu
     }
     let names: Vec<_> = names.into_iter().collect();
     let host = oer_tools_repository_toolchain::workspace::build(
+        parent,
         &ctx.root,
         "oer-tools-analysis-cli",
         "blobray",
@@ -144,9 +150,9 @@ pub(super) fn capture(ctx: &Checkout, chip: &str, output: &Path) -> Result<Corpu
         "signatures: every named call of {} pinned {chip} binaries",
         inputs.len()
     );
-    if !command
-        .stdout(fs::File::create(&partial)?)
-        .status()?
+    command.stdout(fs::File::create(&partial)?);
+    if !oer_tools_os_process::owned::Child::spawn(parent, &mut command)?
+        .wait()?
         .success()
     {
         return Err(format!("Blobray call capture failed; see {}", partial.display()).into());

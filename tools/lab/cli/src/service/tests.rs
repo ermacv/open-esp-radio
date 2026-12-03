@@ -14,19 +14,36 @@ const DIRECTORY: &str = "OER_TOOLS_LAB_CLI_TEST_DIRECTORY";
 /// The exit code of a test binary whose test failed.
 const FAILED: u8 = 101;
 
-/// This binary running only the `role` test as `role`.
-fn this_binary(role: &str, directory: &Path) -> Command {
-    let mut command = Command::new(std::env::current_exe().unwrap());
+/// The arguments that run only the `role` test.
+const ROLE_TEST: [&str; 4] = [
+    "--exact",
+    "service::tests::role",
+    "--nocapture",
+    "--test-threads=1",
+];
+
+/// This binary running only the `role` test as `role`, started by the
+/// crate.
+fn this_binary(role: &str, directory: &Path) -> oer_tools_os_process::Program {
+    use oer_tools_os_process::Stream;
+    let mut command = oer_tools_os_process::Program::new(std::env::current_exe().unwrap());
     command
-        .args([
-            "--exact",
-            "service::tests::role",
-            "--nocapture",
-            "--test-threads=1",
-        ])
+        .args(ROLE_TEST)
         .env(ROLE, role)
         .env(DIRECTORY, directory)
         // A role's own report, a failure among them, is not this test's.
+        .stdout(Stream::null())
+        .stderr(Stream::null());
+    command
+}
+
+/// [`this_binary`] started by `std`: a descendant the role leaves behind.
+fn this_binary_left(role: &str, directory: &Path) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(ROLE_TEST)
+        .env(ROLE, role)
+        .env(DIRECTORY, directory)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     command
@@ -68,7 +85,7 @@ fn role() {
             std::thread::sleep(Duration::from_secs(120));
         }
         "fails-leaving-a-descendant" => {
-            let mut descendant = this_binary("sleeps", &directory).spawn().unwrap();
+            let mut descendant = this_binary_left("sleeps", &directory).spawn().unwrap();
             published_pid(directory.join("descendant"));
             // It runs: this does not wait, and the descendant is left.
             let _ = descendant.try_wait();
@@ -83,6 +100,7 @@ fn a_command_that_exits_leaving_a_descendant_answers_its_code_and_leaves_nothing
     let directory = tempfile::tempdir().unwrap();
     let mut child = Child::Owned(
         oer_tools_os_process::owned::Child::spawn_with_grace(
+            oer_tools_os_process::Parent::test_owner(),
             &mut this_binary("fails-leaving-a-descendant", directory.path()),
             GRACE,
         )

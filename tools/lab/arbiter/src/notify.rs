@@ -6,12 +6,12 @@ use std::time::Duration;
 const NOTIFY_ENV: &str = "OER_STAND_NOTIFY";
 
 /// Send a desktop notification when `notify-send` is available. Failure never
-/// affects arbitration.
-pub fn send(summary: &str, body: &str) {
+/// affects arbitration; `notify-send` starts under `parent`.
+pub fn send(parent: oer_tools_os_process::Parent, summary: &str, body: &str) {
     if std::env::var(NOTIFY_ENV).is_ok_and(|value| value == "0") || cfg!(test) {
         return;
     }
-    let mut command = oer_tools_os_process::command("notify-send");
+    let mut command = oer_tools_os_process::Program::new("notify-send");
     command.args(["--app-name=HIL stand", summary, body]);
-    let _ = oer_tools_os_process::output(&mut command, Duration::from_secs(5));
+    let _ = oer_tools_os_process::output(parent, &mut command, Duration::from_secs(5));
 }

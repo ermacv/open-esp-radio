@@ -21,7 +21,6 @@
     )
 )]
 
-use std::process::ExitCode;
 use std::time::Duration;
 
 use oer_hil_services_timer_facts::{
@@ -82,7 +81,7 @@ const ATTEMPTS: u8 = 8;
 /// One command's answer: a run of the most trials takes about 0.1 s.
 const ANSWER: Duration = Duration::from_secs(5);
 
-fn main() -> ExitCode {
+fn main() -> oer_tools_hil_harness::Main {
     oer_tools_hil_harness::main(&SCENARIO, &[oer_tools_hil_harness::Group::any(&CASES)])
 }
 

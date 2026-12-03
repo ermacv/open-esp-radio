@@ -52,9 +52,11 @@ pub enum Via {
 }
 
 /// A board of the stand file: what it is, where it was last seen, its reset
-/// ladder and its hub power; the operations that need no chip profile.
+/// ladder and its hub power; the operations that need no chip profile, whose
+/// programs (`uhubctl`, OpenOCD) start under `parent`.
 #[derive(Clone, Debug)]
 pub struct Board {
+    parent: oer_tools_os_process::Parent,
     pub reference: BoardRef,
     /// Where the board was last seen; a reset or power cycle can move it.
     port: PathBuf,
@@ -87,19 +89,27 @@ impl Board {
     /// not known, which each operation that asks for its power answers. No
     /// chip profile is read; [`Self::profiled`] reads it.
     pub fn new(
+        parent: oer_tools_os_process::Parent,
         stand: &Stand,
         board: &oer_tools_lab_model::Board,
         port: PathBuf,
     ) -> crate::stand::Result<Self> {
-        Self::with_power(board, port, crate::power::hub_port(stand, board))
+        Self::with_power(
+            parent,
+            board,
+            port,
+            crate::power::hub_port(parent, stand, board),
+        )
     }
 
     fn with_power(
+        parent: oer_tools_os_process::Parent,
         board: &oer_tools_lab_model::Board,
         port: PathBuf,
         power: BoardPower,
     ) -> crate::stand::Result<Self> {
         Ok(Self {
+            parent,
             reference: board.reference()?,
             port,
             reset: board.reset.clone(),
@@ -109,10 +119,14 @@ impl Board {
 
     /// The attached board of `stand` that `query` names (an id, a chip with
     /// one board, or a MAC), at its `/dev/serial/by-id` port.
-    pub fn attached(stand: &Stand, query: &str) -> crate::stand::Result<Self> {
+    pub fn attached(
+        parent: oer_tools_os_process::Parent,
+        stand: &Stand,
+        query: &str,
+    ) -> crate::stand::Result<Self> {
         let board = stand.resolve(query)?;
         let port = crate::discovery::port_of(&board.device_id()?)?;
-        Self::new(stand, board, port)
+        Self::new(parent, stand, board, port)
     }
 
     /// The board with its chip's profile from the repository at `root`;
@@ -274,7 +288,8 @@ impl Board {
 
     /// Power the board off and on, watching it leave USB and return.
     pub fn power_cycle_observed(&self) -> crate::stand::Result<PowerCycle> {
-        self.require_power()?.cycle_observed(self.mac())
+        self.require_power()?
+            .cycle_observed(self.parent, self.mac())
     }
 
     /// Power the board off and on and wait until its port is back and open
@@ -329,6 +344,7 @@ impl ProfiledBoard {
             Via::Usb => {
                 let port = self.flashable_port()?;
                 crate::image::write(
+                    self.parent,
                     store,
                     self.mac(),
                     bundle,
@@ -342,6 +358,7 @@ impl ProfiledBoard {
                 )?
             }
             Via::Jtag => crate::image::write(
+                self.parent,
                 store,
                 self.mac(),
                 bundle,
@@ -375,6 +392,7 @@ impl ProfiledBoard {
         }
         let port = self.flashable_port()?;
         let written = crate::image::write(
+            self.parent,
             store,
             self.mac(),
             bundle,
@@ -519,24 +537,25 @@ impl ProfiledBoard {
                 self.chip()
             )
         })?;
-        self.require_power()?.prove_power_loss(self.mac(), || {
-            let openocd = Openocd::locate()?;
-            let mut last = None;
-            // The USB-JTAG answers a moment after the board's USB returns.
-            for _ in 0..RESET_CAUSE_ATTEMPTS {
-                match openocd.read_word(
-                    self.chip(),
-                    self.mac().as_ref(),
-                    field.address,
-                    RESET_CAUSE_READ,
-                ) {
-                    Ok(word) => return Ok(field.cause(word)),
-                    Err(error) => last = Some(error),
+        self.require_power()?
+            .prove_power_loss(self.parent, self.mac(), || {
+                let openocd = Openocd::locate(self.parent)?;
+                let mut last = None;
+                // The USB-JTAG answers a moment after the board's USB returns.
+                for _ in 0..RESET_CAUSE_ATTEMPTS {
+                    match openocd.read_word(
+                        self.chip(),
+                        self.mac().as_ref(),
+                        field.address,
+                        RESET_CAUSE_READ,
+                    ) {
+                        Ok(word) => return Ok(field.cause(word)),
+                        Err(error) => last = Some(error),
+                    }
+                    oer_tools_os_process::sleep(RESET_CAUSE_RETRY)?;
                 }
-                oer_tools_os_process::sleep(RESET_CAUSE_RETRY)?;
-            }
-            Err(last.unwrap_or_else(|| "no attempt was made".into()))
-        })
+                Err(last.unwrap_or_else(|| "no attempt was made".into()))
+            })
     }
 
     /// Power the board off and on and, as soon as its USB returns, reset it
@@ -581,7 +600,7 @@ impl Rung for Jtag<'_> {
     /// The console is opened first, without touching the reset lines, so
     /// the read starts before the reset's banner.
     fn reset(&self) -> crate::stand::Result<Option<String>> {
-        let openocd = Openocd::locate()?;
+        let openocd = Openocd::locate(self.0.parent)?;
         let serial = self
             .0
             .current_port(Duration::ZERO)
@@ -599,7 +618,7 @@ impl Rung for Power<'_> {
     }
 
     fn reset(&self) -> crate::stand::Result<Option<String>> {
-        self.0.require_power()?.cycle()?;
+        self.0.require_power()?.cycle(self.0.parent)?;
         Ok(None)
     }
 }

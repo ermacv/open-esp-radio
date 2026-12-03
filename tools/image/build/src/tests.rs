@@ -241,7 +241,9 @@ fn runtime_checks_refuse_requested_link_time_gates() {
         checks: Some(requested(false)),
     };
     for check in [RuntimeCheck::Types, RuntimeCheck::Clippy] {
-        let error = super::check(&spec, check).unwrap_err().to_string();
+        let error = super::check(oer_tools_os_process::Parent::test_owner(), &spec, check)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("runtime check"), "{error}");
     }
 }

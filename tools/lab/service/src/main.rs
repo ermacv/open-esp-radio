@@ -19,7 +19,11 @@
 
 use std::{path::PathBuf, process::ExitCode};
 
-fn main() -> ExitCode {
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(service)
+}
+
+fn service(parent: oer_tools_os_process::Parent) -> ExitCode {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     let root = match arguments.as_slice() {
         [flag, root] if flag == "--root" => PathBuf::from(root),
@@ -28,7 +32,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match oer_tools_lab_service::run::serve(root) {
+    match oer_tools_lab_service::run::serve(parent, root) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("lab-service: {error}");

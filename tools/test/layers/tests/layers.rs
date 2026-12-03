@@ -4142,45 +4142,69 @@ fn enables_feature_where(
         })
 }
 
-/// A right of the radio's life is made only by the port contract's key,
-/// which only an installation's mint hands out; the one door around it,
-/// `forge`, exists only with the contract's `test-support` feature. No
-/// normal or build dependency of any package turns that feature on, the
-/// contract's own defaults neither, so no image reaches `forge`; a
-/// dev-dependency does (the installation machine's tests), so the scan
-/// reads the manifests it names.
+/// A right is made only by its owner; each door around it exists only with
+/// its package's `test-support` feature:
+///
+/// - a right of the radio's life is made only by the port contract's key,
+///   which only an installation's mint hands out; the door is `forge`;
+/// - a parent of a child process is only what `oer-tools-os-process`'s
+///   `route` hands a tool's `main`; the door is `Parent::test_owner`, and
+///   `declared_dependencies.rs` finds no name of it outside test code.
+///
+/// No normal or build dependency of any package turns a door's feature on,
+/// directly or through a feature of its own that forwards to it, and no
+/// package turns such a feature on by default; a dev-dependency does (the
+/// tests), so the scan reads the manifests it names.
 #[test]
 fn a_right_is_forged_only_by_tests() {
-    const CONTRACT: &str = "oer-protocols-ieee80211-contracts-port";
-    const FEATURE: &str = "test-support";
+    const DOORS: [(&str, &str); 2] = [
+        ("oer-protocols-ieee80211-contracts-port", "test-support"),
+        ("oer-tools-os-process", "test-support"),
+    ];
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
     let workspace = &workspace["workspace"];
-    let mut found = Vec::new();
-    let mut tests = 0;
-    for (path, manifest) in packages(&root) {
-        for table in ["dependencies", "build-dependencies"] {
-            if enables_feature(&manifest, workspace, table, CONTRACT, FEATURE) {
-                found.push(format!("{path} [{table}]"));
+    let packages = packages(&root);
+    for door in DOORS {
+        let reaching = features_reaching(&packages, door);
+        let mut found = Vec::new();
+        let mut tests = 0;
+        for (path, manifest) in &packages {
+            for (package, feature) in &reaching {
+                for table in ["dependencies", "build-dependencies"] {
+                    if enables_feature(manifest, workspace, table, package, feature) {
+                        found.push(format!("{path} [{table}] {package}/{feature}"));
+                    }
+                }
+                if enables_feature(manifest, workspace, "dev-dependencies", package, feature) {
+                    tests += 1;
+                }
+                if manifest["package"]["name"].as_str() == Some(package.as_str()) {
+                    let defaults = manifest
+                        .get("features")
+                        .and_then(|features| features.get("default"))
+                        .and_then(toml::Value::as_array);
+                    assert!(
+                        !defaults.is_some_and(|defaults| defaults
+                            .iter()
+                            .any(|f| f.as_str() == Some(feature.as_str()))),
+                        "{package} turns {feature}, which reaches {}/{}, on by default",
+                        door.0,
+                        door.1
+                    );
+                }
             }
         }
-        if enables_feature(&manifest, workspace, "dev-dependencies", CONTRACT, FEATURE) {
-            tests += 1;
-        }
-        if manifest["package"]["name"].as_str() == Some(CONTRACT) {
-            let defaults = manifest
-                .get("features")
-                .and_then(|features| features.get("default"))
-                .and_then(toml::Value::as_array);
-            assert!(
-                !defaults
-                    .is_some_and(|defaults| defaults.iter().any(|f| f.as_str() == Some(FEATURE))),
-                "the contract turns its forging feature on by default"
-            );
-        }
+        found.sort();
+        found.dedup();
+        assert!(tests > 0, "no test turns {}/{} on", door.0, door.1);
+        assert!(
+            found.is_empty(),
+            "a product reaches {}/{}: {found:?}",
+            door.0,
+            door.1
+        );
     }
-    assert!(tests > 0, "no test turns the forging feature on");
-    assert!(found.is_empty(), "a product reaches `forge`: {found:?}");
 }
 
 /// The package a manifest's dependency `alias` names, in any of its tables.
@@ -11604,25 +11628,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/os/process/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/os/process/src/lib.rs",
-        "clippy::host_endian_bytes",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/os/process/src/lib.rs",
         "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/os/process/src/lib.rs",
-        "clippy::multiple_unsafe_ops_per_block",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
@@ -11635,8 +11641,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/os/process/src/lib.rs",
         "unsafe_code",
-        3,
-        "adopts the inherited lease descriptor and clears its variable / forks the guardian process over a pipe / pre-exec child setup calls async-signal-safe libc",
+        1,
+        "adopts the inherited lease descriptor and clears its variable",
     ),
     (
         "tools/os/process/src/lib.rs",
