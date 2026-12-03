@@ -236,8 +236,8 @@ impl Session {
     }
 }
 
-/// Whether udhcpc's end leaves no DHCP release unknown: one killed after
-/// its grace may not have sent it. One that exited by itself held no lease.
+/// The close's verdict on udhcpc's end: one killed after its grace may not
+/// have sent its DHCP release, and the close fails naming it.
 fn released(ending: Ending) -> Result<()> {
     match ending {
         Ending::Killed { grace, .. } => Err(format!(
