@@ -444,7 +444,17 @@ impl Link {
             &mut control,
             SendFlags::NOSIGNAL,
         )?;
-        match self.receive(None)? {
+        let answer = self.receive(None).map_err(|error| match error.kind() {
+            // Killed by another process, the stub may have started the
+            // program before it could answer; its group is then out of reach.
+            std::io::ErrorKind::BrokenPipe => std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "the process stub ended before it answered the start: \
+                 the program may have started, its group with no owner",
+            ),
+            _ => error,
+        })?;
+        match answer {
             Some(Answer::Started(_)) => Ok((owned(stdin), owned(stdout), owned(stderr))),
             Some(Answer::Refused(errno)) => Err(std::io::Error::from_raw_os_error(errno)),
             Some(_) | None => Err(std::io::Error::new(
@@ -862,4 +872,53 @@ fn launch(program: &OsStr, args: &[OsString], start: Start) -> std::io::Result<G
     // output ends with the group.
     drop(command);
     group
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_started_answer_names_a_positive_pid() {
+        for raw in [-1_i32, 0, i32::MIN] {
+            let mut bytes = vec![STARTED];
+            bytes.extend_from_slice(&raw.to_le_bytes());
+            assert_eq!(decode_answer(&bytes), None, "{raw}");
+        }
+        let mut bytes = vec![STARTED];
+        bytes.extend_from_slice(&7_i32.to_le_bytes());
+        assert_eq!(
+            decode_answer(&bytes),
+            Some(Answer::Started(Pid::from_raw(7).unwrap()))
+        );
+    }
+
+    #[test]
+    fn an_end_failed_answer_carries_the_status_it_read() {
+        let exited = ExitStatus::from_raw(3 << 8);
+        for answer in [
+            Answer::EndFailed(libc::ECHILD, Left::Group, None),
+            Answer::EndFailed(libc::EIO, Left::Process, Some(exited)),
+        ] {
+            let (bytes, length) = encode_answer(answer);
+            assert_eq!(decode_answer(&bytes[..length]), Some(answer));
+        }
+    }
+
+    #[test]
+    fn a_grace_is_decoded_only_in_the_form_a_duration_holds() {
+        let start = |seconds: u64, nanoseconds: u32| {
+            let mut bytes = vec![START];
+            bytes.extend_from_slice(&seconds.to_le_bytes());
+            bytes.extend_from_slice(&nanoseconds.to_le_bytes());
+            bytes.extend_from_slice(&[NULL, NULL, NULL]);
+            decode_start(&bytes, Vec::new().into_iter()).map(|start| start.grace)
+        };
+        assert_eq!(
+            start(u64::MAX, 999_999_999),
+            Some(Duration::new(u64::MAX, 999_999_999))
+        );
+        assert_eq!(start(u64::MAX, 1_000_000_000), None);
+        assert_eq!(start(0, u32::MAX), None);
+    }
 }

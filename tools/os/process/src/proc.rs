@@ -53,6 +53,38 @@ pub(crate) fn group_has_others(leader: u32) -> std::io::Result<bool> {
     Ok(false)
 }
 
+/// Whether this process ignores `signal`: the `SigIgn` mask of
+/// `/proc/self/status`. A signal ignored stays ignored across `exec`, so
+/// this is also what a program this process starts inherits.
+pub(crate) fn ignores(signal: rustix::process::Signal) -> std::io::Result<bool> {
+    ignored_in(
+        &std::fs::read_to_string("/proc/self/status")?,
+        signal.as_raw(),
+    )
+}
+
+/// Whether the `SigIgn` mask of a `status` text holds `signal` (bit
+/// `signal - 1`, as `proc(5)` gives it in hexadecimal).
+fn ignored_in(status: &str, signal: i32) -> std::io::Result<bool> {
+    let unreadable = || {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "/proc/self/status holds no SigIgn mask",
+        )
+    };
+    let mask = status
+        .lines()
+        .find_map(|line| line.strip_prefix("SigIgn:"))
+        .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
+        .ok_or_else(unreadable)?;
+    let bit = signal
+        .checked_sub(1)
+        .and_then(|bit| u32::try_from(bit).ok())
+        .and_then(|bit| 1_u64.checked_shl(bit))
+        .ok_or_else(unreadable)?;
+    Ok(mask & bit != 0)
+}
+
 /// Whether process `pid` runs: it exists and has not exited.
 #[cfg(test)]
 pub(crate) fn runs(pid: u32) -> bool {
@@ -77,6 +109,21 @@ mod tests {
             field(&fields_after_command("42 (x) S 1").unwrap(), 22),
             None
         );
+    }
+
+    #[test]
+    fn an_ignored_signal_is_read_from_its_bit_of_sigign() {
+        let status = |mask: &str| format!("Name:\tx\nSigBlk:\tffff\nSigIgn:\t{mask}\nSigCgt:\t0\n");
+        // SIGCHLD is 17: bit 16.
+        assert!(ignored_in(&status("0000000000010000"), libc::SIGCHLD).unwrap());
+        assert!(ignored_in(&status("0000000000011001"), libc::SIGCHLD).unwrap());
+        assert!(!ignored_in(&status("0000000000001000"), libc::SIGCHLD).unwrap());
+        assert!(!ignored_in(&status("0000000000000000"), libc::SIGCHLD).unwrap());
+        assert!(ignored_in(&status("8000000000000000"), 64).unwrap());
+        assert!(ignored_in(&status("0000000000010000"), 0).is_err());
+        assert!(ignored_in(&status("0000000000010000"), 65).is_err());
+        assert!(ignored_in("SigBlk:\t0\n", libc::SIGCHLD).is_err());
+        assert!(ignored_in(&status("not hex"), libc::SIGCHLD).is_err());
     }
 
     #[test]

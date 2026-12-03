@@ -10,6 +10,7 @@ use crate::{
     deadline::Deadline,
     ending::{Ending, Outcome},
     grace::{self, Grace},
+    group::Group,
     proc::runs,
 };
 use std::{
@@ -91,6 +92,17 @@ fn ignore_sigterm() {
     .unwrap();
 }
 
+/// Whether `pid` has exited and is not yet reaped.
+fn is_zombie(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| {
+            let (_, fields) = stat.rsplit_once(')')?;
+            fields.split_whitespace().next().map(|state| state == "Z")
+        })
+        .unwrap_or(false)
+}
+
 #[test]
 fn role() {
     let Some(role) = std::env::var_os(ROLE) else {
@@ -103,7 +115,10 @@ fn role() {
             publish(&directory, "sleeper", &me);
             std::thread::sleep(Duration::from_secs(120));
         }
-        "fails" => panic!("{FAILS}"),
+        "fails" => {
+            publish(&directory, "failing", &me);
+            panic!("{FAILS}")
+        }
         "fails-leaving-a-descendant" => {
             let mut descendant = this_binary("sleeps", &directory).spawn().unwrap();
             published_pid(directory.join("sleeper"));
@@ -114,6 +129,15 @@ fn role() {
         }
         "ignores-sigterm" => {
             ignore_sigterm();
+            let mut descendant = this_binary("ignores-sigterm-alone", &directory)
+                .spawn()
+                .unwrap();
+            published_pid(directory.join("descendant"));
+            publish(&directory, "leader", &me);
+            std::thread::sleep(Duration::from_secs(120));
+            let _ = descendant.wait();
+        }
+        "leaves-one-ignoring-sigterm" => {
             let mut descendant = this_binary("ignores-sigterm-alone", &directory)
                 .spawn()
                 .unwrap();
@@ -139,6 +163,30 @@ fn role() {
                 Ok(Outcome::Cancelled(Ending::WithinGrace(status))) => {
                     format!("cancelled within its grace by {:?}", status.signal())
                 }
+                other => format!("unexpected {other:?}"),
+            };
+            publish(&directory, "answer", &answer);
+        }
+        "tool-after-exit" => {
+            let _signals = crate::install_signal_handlers().unwrap();
+            let mut child = Child::spawn_with_grace(
+                Parent::test_owner(),
+                &mut this_program("fails", &directory),
+                LONG,
+            )
+            .unwrap();
+            // The child has exited by itself, unreaped, before its owner
+            // first looks; then the tool is cancelled.
+            let leader = published_pid(directory.join("failing"));
+            while !is_zombie(leader) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            publish(&directory, "exited", "");
+            while crate::check_cancelled().is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let answer = match child.wait_or_end(Deadline::never()) {
+                Ok(Outcome::Exited(status)) => format!("exited with {:?}", status.code()),
                 other => format!("unexpected {other:?}"),
             };
             publish(&directory, "answer", &answer);
@@ -267,5 +315,62 @@ fn a_cancelled_tool_ends_its_child_and_answers_cancelled() {
     assert_eq!(
         std::fs::read_to_string(directory.path().join("answer")).unwrap(),
         format!("cancelled within its grace by {:?}", Some(libc::SIGTERM))
+    );
+}
+
+#[test]
+fn a_listing_that_fails_during_the_grace_still_kills_the_group() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut group = Group::start(&mut this_binary(
+        "leaves-one-ignoring-sigterm",
+        directory.path(),
+    ))
+    .unwrap();
+    let leader = published_pid(directory.path().join("leader"));
+    let descendant = published_pid(directory.path().join("descendant"));
+    let listed = std::sync::atomic::AtomicBool::new(false);
+    let failed = group
+        .end_listing(None, LONG.duration(), |_| {
+            listed.store(true, std::sync::atomic::Ordering::SeqCst);
+            Err(std::io::Error::other("the members cannot be listed"))
+        })
+        .unwrap_err();
+    assert_eq!(failed.left(), crate::ending::Left::Group);
+    // The leader ends on SIGTERM, so the end lists the group; its descendant
+    // ignores SIGTERM: only the SIGKILL ends it, and the grace is long.
+    assert!(
+        listed.load(std::sync::atomic::Ordering::SeqCst),
+        "nothing was listed"
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while (runs(leader) || runs(descendant)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!runs(leader), "the leader outlived the failed end");
+    assert!(!runs(descendant), "the descendant outlived the failed end");
+    // The leader was left unreaped, as the failure says.
+    group.kill().unwrap();
+}
+
+#[test]
+fn a_tool_cancelled_after_its_child_exited_by_itself_is_answered_the_exit() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut tool = this_binary("tool-after-exit", directory.path())
+        .spawn()
+        .unwrap();
+    let exited = directory.path().join("exited");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !exited.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    rustix::process::kill_process(
+        rustix::process::Pid::from_child(&tool),
+        rustix::process::Signal::TERM,
+    )
+    .unwrap();
+    assert!(tool.wait().unwrap().success());
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("answer")).unwrap(),
+        format!("exited with {:?}", Some(FAILED))
     );
 }

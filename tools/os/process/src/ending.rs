@@ -33,9 +33,11 @@ pub enum Outcome {
     /// The leader exited by itself, with this status; what was left of its
     /// group was then ended.
     Exited(ExitStatus),
-    /// The deadline passed and we ended the group.
+    /// The deadline passed before the leader exited, and we ended the
+    /// group: within its grace, or killed.
     DeadlinePassed(Ending),
-    /// The tool was cancelled and we ended the group.
+    /// The tool was cancelled before the leader exited, and we ended the
+    /// group: within its grace, or killed.
     Cancelled(Ending),
     /// An earlier end of this owner had ended the child; this is its
     /// answer.

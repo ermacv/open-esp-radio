@@ -79,9 +79,14 @@ impl Child {
     /// acceptance point is the parent's answer that the program started:
     /// before it, a refusal with the operating system's error of the failed
     /// step (a program that is not found is [`std::io::ErrorKind::NotFound`])
-    /// and no child left running.
+    /// and no child left running. A process that ignores SIGCHLD starts
+    /// nothing: [`SigchldIgnored`].
     pub fn spawn_with_grace(parent: Parent, program: &mut Program, grace: Grace) -> Result<Self> {
         super::check_cancelled()?;
+        // The child's parent inherits this process's disposition of SIGCHLD.
+        if crate::proc::ignores(rustix::process::Signal::CHILD)? {
+            return Err(SigchldIgnored.into());
+        }
         let (parent, stdin, stdout, stderr) = match parent.kind() {
             Kind::Stub => {
                 let started = crate::stub::start(program, grace.duration())?;
@@ -140,8 +145,9 @@ impl Child {
 
     /// Wait for the child's exit until `deadline`, or the sooner one this
     /// child carries ([`Self::with_timeout`], a cleanup scope's bound). A
-    /// passed deadline is [`DeadlineExceeded`], a cancellation
-    /// [`crate::Cancelled`]; the group is ended in both.
+    /// deadline that passed before the leader exited is [`DeadlineExceeded`],
+    /// a cancellation before it [`crate::Cancelled`]; the group is ended in
+    /// both. A leader that had exited by itself answers its status.
     pub fn wait_until(&mut self, deadline: Deadline) -> Result<ExitStatus> {
         match self.wait_or_end(deadline)? {
             Outcome::Exited(status) => Ok(status),
@@ -154,8 +160,10 @@ impl Child {
     /// The answering wait: wait for the leader's own exit until `deadline`
     /// (or the sooner one this child carries), then end what is left of its
     /// group. A passed deadline or a cancellation of the tool ends the group
-    /// with the stop and answers how that went. The wait is woken by the
-    /// child's parent.
+    /// with the stop and answers how that went; where that end finds the
+    /// leader already exited by itself (it exited before its owner looked,
+    /// or while the end was asked), the answer is its exit,
+    /// [`Outcome::Exited`]. The wait is woken by the child's parent.
     pub fn wait_or_end(&mut self, deadline: Deadline) -> std::result::Result<Outcome, EndFailed> {
         let deadline = deadline.sooner(self.deadline);
         loop {
@@ -168,10 +176,16 @@ impl Child {
                 Life::Running => {}
             }
             if self.interruptible && super::cancellation_requested() {
-                return self.stop().map(Outcome::Cancelled);
+                return self
+                    .stop()
+                    .map(|ending| exit_first(ending, Outcome::Cancelled));
             }
             let tick = match deadline.remaining(Instant::now()) {
-                Remaining::Spent => return self.stop().map(Outcome::DeadlinePassed),
+                Remaining::Spent => {
+                    return self
+                        .stop()
+                        .map(|ending| exit_first(ending, Outcome::DeadlinePassed));
+                }
                 Remaining::For(left) => left.min(CANCELLATION_TICK),
                 Remaining::NoLimit => CANCELLATION_TICK,
             };
@@ -309,6 +323,32 @@ impl Drop for Child {
         }
     }
 }
+
+/// What a wait that ended the group answers: the leader's own exit where
+/// the end found it exited (an exit that happened is the outcome, however
+/// late its owner looked), otherwise `ended` with how the group was ended.
+fn exit_first(ending: Ending, ended: fn(Ending) -> Outcome) -> Outcome {
+    match ending {
+        Ending::ExitedBefore(status) => Outcome::Exited(status),
+        Ending::WithinGrace(_) | Ending::Killed { .. } => ended(ending),
+    }
+}
+
+/// A spawn refused because this process ignores SIGCHLD, a disposition the
+/// process that started it set and `exec` keeps: the kernel would reap the
+/// child's leader at its exit, and its parent could neither read the exit
+/// nor keep the group's identifier while it ends the group.
+#[derive(Debug)]
+pub struct SigchldIgnored;
+impl std::fmt::Display for SigchldIgnored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "SIGCHLD is ignored in this process (set by what started it, kept by exec): \
+             no child is started, since its exit would be reaped unreported",
+        )
+    }
+}
+impl std::error::Error for SigchldIgnored {}
 
 #[derive(Debug)]
 pub struct DeadlineExceeded;
