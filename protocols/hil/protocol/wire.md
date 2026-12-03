@@ -3,9 +3,9 @@
 Host and firmware must use the same framing version, defined by
 [`FRAMING_VERSION`](src/framing.rs), and must agree on the key of every
 message they exchange. A frame of another framing version is rejected before
-its header is interpreted. A device frame answers the host's request whose
-request ID it carries only with the endpoint's response key or
-`base::Rejected`'s; a frame of any other key answers no request.
+its header is interpreted. A device frame is the response to the host's
+request whose ID it carries only when its key is the endpoint's response's
+or `base::Rejected`'s; a frame of any other key answers no request.
 
 ## Framing
 
