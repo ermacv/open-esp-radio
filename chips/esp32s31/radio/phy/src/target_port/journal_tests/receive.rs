@@ -78,6 +78,11 @@ fn on<A: Answers, T>(
     (result, record)
 }
 
+/// A level's body: its fault when it `fails`, else nothing.
+fn body(fails: bool) -> Result<(), PhyFault> {
+    if fails { Err(PhyFault::Pbus) } else { Ok(()) }
+}
+
 /// The answers of the estimator over PBUS: ready as `ready` says, active
 /// for `active` reads, with these accumulators.
 fn estimator(ready: EstimatorReady, active: u32) -> EstimatorAnswers<PbusAnswers> {
@@ -441,6 +446,30 @@ mod control_cleared {
                 transaction: Transaction::RestoreSlot,
             })
         );
+    }
+
+    /// The restore runs once on either arm: by the end alone on the
+    /// success arm, by the destructor on a body that fails. It ran: the
+    /// slot takes a new capture; it ran once: a second restore would find
+    /// the slot empty and leave its refusal in the record.
+    #[test]
+    fn the_restore_runs_once_on_either_arm() {
+        for fails in [false, true] {
+            let mut log = JournalLog::new(estimator(EstimatorReady::After(0), 0));
+            let ((first, again), record) = on(&mut log, |_, registers, record| {
+                let first = (|| -> Result<(), PhyFault> {
+                    let level = ControlCleared::open(registers, record, WaitSite::RxDcOffset)?;
+                    body(fails)?;
+                    level.end()
+                })();
+                let again = ControlCleared::open(registers, record, WaitSite::RxDcOffset)
+                    .and_then(ControlCleared::end);
+                (first, again)
+            });
+            assert_eq!(first, body(fails), "fails: {fails}");
+            assert_eq!(again, Ok(()), "fails: {fails}");
+            assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
+        }
     }
 
     /// The level's end on the success arm restores the field: the slot
@@ -941,6 +970,29 @@ mod crystal_duty {
         assert_eq!(end.commands, commands + 1);
         assert_eq!(end.work_mode_after_last_command, Some(true));
     }
+    /// A pass's set-up is taken down once on either arm: its three force
+    /// tests, once each, by the end on the success arm and by the
+    /// destructor on a body that fails.
+    #[test]
+    fn a_pass_s_set_up_is_taken_down_once_on_either_arm() {
+        use crate::analog::crystal_duty::Prepared;
+        for fails in [false, true] {
+            let mut log = JournalLog::new(answers(0x1e, EstimatorReady::After(0), Signal::Flat));
+            let (result, record) = on(&mut log, |counter, registers, record| {
+                let prepared = Prepared::<RomShortDelay, _, _>::open(
+                    counter,
+                    registers,
+                    record,
+                    WaitSite::CrystalDuty,
+                );
+                body(fails)?;
+                prepared.end()
+            });
+            assert_eq!(result, body(fails), "fails: {fails}");
+            assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
+            assert_eq!(forces(&log.accesses()), restored(), "fails: {fails}");
+        }
+    }
 }
 
 /// The RX gain's calibration and publication, whole.
@@ -1068,6 +1120,83 @@ mod rx_gain {
             .expect("the host answers at once")
         });
         log.accesses().split_off(acquired)
+    }
+
+    /// Each level of the procedure takes itself down once on either arm:
+    /// by its end on the success arm, by its destructor on a body that
+    /// fails. The journal shows each take-down's writes once: the bank's
+    /// three RX-off after its set-up, the shared field set on, the codes forced at the
+    /// search's end (the found ones by the end, the initial ones by the
+    /// destructor).
+    #[test]
+    fn each_level_takes_itself_down_once_on_either_arm() {
+        use crate::rx::gain::{CalibrationBank, ForcedCodes, SharedCalibrationOff};
+        use crate::rx::gain_calibration::{rx_off, rx_on};
+        let on_field = AnalogCommand::of(&field_on());
+        for fails in [false, true] {
+            let mut log = JournalLog::new(answers(EstimatorReady::After(0), NEAR));
+            let (result, record) = on(&mut log, |counter, registers, record| {
+                let bank =
+                    CalibrationBank::<RomShortDelay, _, _>::open(counter, registers, record, 0x42)?;
+                body(fails)?;
+                bank.end()
+            });
+            assert_eq!(result, body(fails), "fails: {fails}");
+            assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
+            // The set-up's seven RX-on, then the take-down's three RX-off
+            // (the last of which forces what the last RX-on does).
+            let set_up = (0..7).map(|index| PbusCommand::from(rx_on(index, 0x42)));
+            let take_down = (0..3).map(|index| PbusCommand::from(rx_off(index)));
+            assert_eq!(
+                forces(&log.accesses()),
+                set_up.chain(take_down).collect::<std::vec::Vec<_>>(),
+                "fails: {fails}"
+            );
+
+            let mut log = JournalLog::new(answers(EstimatorReady::After(0), NEAR));
+            let (result, record) = on(&mut log, |counter, registers, record| {
+                let off = SharedCalibrationOff::open(counter, registers, record)?;
+                body(fails)?;
+                off.end()
+            });
+            assert_eq!(result, body(fails), "fails: {fails}");
+            assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
+            let analog = AnalogCommand::of(&log.accesses());
+            assert!(analog.ends_with(&on_field), "fails: {fails}");
+            let sets = analog
+                .windows(on_field.len())
+                .filter(|window| *window == on_field.as_slice())
+                .count();
+            assert_eq!(sets, 1, "fails: {fails}");
+
+            let (initial, found) = ([0x101, 0x102], [0x0a1, 0x0a2]);
+            let mut log = JournalLog::new(answers(EstimatorReady::After(0), NEAR));
+            let (result, record) = on(&mut log, |counter, registers, record| {
+                let codes =
+                    ForcedCodes::open(counter, registers, record, PbusPath::Second, initial);
+                body(fails)?;
+                codes.end(found)
+            });
+            assert_eq!(result, body(fails), "fails: {fails}");
+            assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
+            let ended = if fails { initial } else { found };
+            // Outside a debug mode of its own: compared by their fields.
+            let fields = |command: &PbusCommand| (command.selector, command.value, command.path);
+            assert_eq!(
+                forces(&log.accesses())
+                    .iter()
+                    .map(fields)
+                    .collect::<std::vec::Vec<_>>(),
+                [
+                    at(Selector::DcoA, PbusPath::Second, ended[0]),
+                    at(Selector::DcoB, PbusPath::Second, ended[1]),
+                ]
+                .iter()
+                .map(fields)
+                .collect::<std::vec::Vec<_>>(),
+                "fails: {fails}"
+            );
+        }
     }
 
     /// The parameters of the cases: the DC search and the publication,

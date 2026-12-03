@@ -698,7 +698,7 @@ struct Owed(());
 /// forced on and both clocks on. Its take-down is `phy_rxdc_cal_clear`'s:
 /// both clocks off, three paths forced off, the work mode, the registers
 /// back.
-struct CalibrationBank<
+pub(crate) struct CalibrationBank<
     'a,
     D: PhyShortDelay,
     K: SettleCounter + WaitTally + ?Sized,
@@ -719,7 +719,7 @@ impl<'a, D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyCo
 {
     /// The registers' write opens the level; the rest of the set-up runs
     /// inside it, so that a fault in it takes the whole level down.
-    fn open(
+    pub(crate) fn open(
         counter: &'a K,
         registers: &'a mut R,
         record: &'a mut PhyRecord,
@@ -760,7 +760,7 @@ impl<'a, D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyCo
         Ok(level)
     }
 
-    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
+    pub(crate) fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
         (self.registers, self.record)
     }
 
@@ -791,7 +791,7 @@ impl<'a, D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyCo
 
     /// The take-down on the success arm: what it observed is the bank's
     /// fault.
-    fn end(mut self) -> Result<(), PhyFault> {
+    pub(crate) fn end(mut self) -> Result<(), PhyFault> {
         self.take_down().map_or(Ok(()), Err)
     }
 }
@@ -809,7 +809,11 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
 
 /// The shared RX gain calibration's enable held off for the shared
 /// bank's searches, made by that write; its take-down writes it on.
-struct SharedCalibrationOff<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> {
+pub(crate) struct SharedCalibrationOff<
+    'a,
+    K: SettleCounter + WaitTally + ?Sized,
+    R: SharedPhyContext,
+> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut PhyRecord,
@@ -821,7 +825,7 @@ struct SharedCalibrationOff<'a, K: SettleCounter + WaitTally + ?Sized, R: Shared
 impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
     SharedCalibrationOff<'a, K, R>
 {
-    fn open(
+    pub(crate) fn open(
         counter: &'a K,
         registers: &'a mut R,
         record: &'a mut PhyRecord,
@@ -841,7 +845,7 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
         })
     }
 
-    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
+    pub(crate) fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
         (self.registers, self.record)
     }
 
@@ -859,7 +863,7 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
 
     /// The take-down on the success arm: what it observed is the bank's
     /// fault.
-    fn end(mut self) -> Result<(), PhyFault> {
+    pub(crate) fn end(mut self) -> Result<(), PhyFault> {
         self.take_down().map_or(Ok(()), Err)
     }
 }
@@ -878,7 +882,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Drop
 /// round's force tests; its take-down forces the codes the search ends
 /// with: the ones it found on the success arm, its initial ones on every
 /// other way out.
-struct ForcedCodes<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> {
+pub(crate) struct ForcedCodes<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut PhyRecord,
@@ -890,7 +894,7 @@ struct ForcedCodes<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
 }
 
 impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> ForcedCodes<'a, K, R> {
-    fn open(
+    pub(crate) fn open(
         counter: &'a K,
         registers: &'a mut R,
         record: &'a mut PhyRecord,
@@ -906,7 +910,7 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> ForcedCodes
         }
     }
 
-    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
+    pub(crate) fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
         (self.registers, self.record)
     }
 
@@ -929,7 +933,7 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> ForcedCodes
 
     /// The take-down on the success arm, with the codes the search found:
     /// what it observed is the search's fault.
-    fn end(mut self, found: [u16; 2]) -> Result<(), PhyFault> {
+    pub(crate) fn end(mut self, found: [u16; 2]) -> Result<(), PhyFault> {
         if let Some(codes) = self.owed.as_mut() {
             *codes = found;
         }

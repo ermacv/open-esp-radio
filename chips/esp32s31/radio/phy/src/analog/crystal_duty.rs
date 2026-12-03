@@ -363,7 +363,7 @@ fn candidate_power<
 /// in its debug mode, made by those writes. Its destructor is the pass's
 /// take-down on every way out; [`Prepared::end`] is the same take-down on
 /// the success arm, answering its fault.
-struct Prepared<
+pub(crate) struct Prepared<
     'a,
     D: crate::executor::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
@@ -390,7 +390,7 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > Prepared<'a, D, K, R>
 {
-    fn open(
+    pub(crate) fn open(
         counter: &'a K,
         registers: &'a mut R,
         record: &'a mut crate::record::PhyRecord,
@@ -412,7 +412,7 @@ impl<
     }
 
     /// The registers and the record, lent to the pass's body.
-    fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
+    pub(crate) fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
         (self.registers, self.record)
     }
 
@@ -444,7 +444,7 @@ impl<
 
     /// The take-down on the success arm: what it observed is the pass's
     /// fault.
-    fn end(mut self) -> Result<(), PhyFault> {
+    pub(crate) fn end(mut self) -> Result<(), PhyFault> {
         self.take_down().map_or(Ok(()), Err)
     }
 }
