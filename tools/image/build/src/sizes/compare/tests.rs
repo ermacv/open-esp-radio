@@ -542,7 +542,15 @@ fn embedded_copy_is_identified_by_bytes_not_section_name() {
 fn refresh_cannot_write_inside_its_input_tree() {
     let directory = tempfile::tempdir().unwrap();
     let nested = directory.path().join("output");
-    assert!(super::super::refresh(directory.path(), &nested, directory.path()).is_err());
+    assert!(
+        super::super::refresh(
+            oer_tools_os_process::Parent::test_owner(),
+            directory.path(),
+            &nested,
+            directory.path()
+        )
+        .is_err()
+    );
     assert!(!nested.exists());
 }
 
@@ -596,7 +604,13 @@ fn refresh_accepts_a_new_output_tree_without_creating_it_on_input_error() {
     std::fs::create_dir(&input).unwrap();
     std::fs::write(input.join(super::super::FILE), r#"{"schema":99}"#).unwrap();
     let output = directory.path().join("new/nested/output");
-    let error = super::super::refresh(&input, &output, directory.path()).unwrap_err();
+    let error = super::super::refresh(
+        oer_tools_os_process::Parent::test_owner(),
+        &input,
+        &output,
+        directory.path(),
+    )
+    .unwrap_err();
     assert!(
         error.to_string().contains("unsupported source schema"),
         "{error}"

@@ -266,6 +266,7 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
         let text_address = section_headers + 40 + 12;
         cached[text_address..text_address + 4].copy_from_slice(&address.to_le_bytes());
         let error = build(
+            oer_tools_os_process::Parent::test_owner(),
             &spec,
             &profile,
             Declared {
@@ -398,33 +399,35 @@ fn loader_fixture(
     let output = directory.join("loader.elf");
     let scripts =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chips/family/platform/layout/linker");
-    let result = std::process::Command::new(oer_tools_repository_toolchain::lld().unwrap())
-        .arg("-L")
-        .arg(scripts)
-        .arg("-T")
-        .arg(script)
-        .arg(format!("--defsym=MMU_PAGE_BYTES={}", staged.mmu_page_bytes))
-        .arg(format!(
-            "--defsym=IMAGE_SEGMENT_HEADER_BYTES={}",
-            staged.image_segment_header_bytes
-        ))
-        .arg(format!(
-            "--defsym=FLASH_TUNING_REFERENCE_BYTES={}",
-            staged.flash_tuning_reference_bytes
-        ))
-        .arg(format!(
-            "--defsym=RETAINED_ORIGIN={}",
-            memory.retained.unwrap().origin()
-        ))
-        .arg(format!(
-            "--defsym=SECOND_STAGE_LOADER_START={}",
-            chain.second_stage_loader_start
-        ))
-        .arg(input)
-        .arg("-o")
-        .arg(&output)
-        .output()
-        .unwrap();
+    let result = std::process::Command::new(
+        oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner()).unwrap(),
+    )
+    .arg("-L")
+    .arg(scripts)
+    .arg("-T")
+    .arg(script)
+    .arg(format!("--defsym=MMU_PAGE_BYTES={}", staged.mmu_page_bytes))
+    .arg(format!(
+        "--defsym=IMAGE_SEGMENT_HEADER_BYTES={}",
+        staged.image_segment_header_bytes
+    ))
+    .arg(format!(
+        "--defsym=FLASH_TUNING_REFERENCE_BYTES={}",
+        staged.flash_tuning_reference_bytes
+    ))
+    .arg(format!(
+        "--defsym=RETAINED_ORIGIN={}",
+        memory.retained.unwrap().origin()
+    ))
+    .arg(format!(
+        "--defsym=SECOND_STAGE_LOADER_START={}",
+        chain.second_stage_loader_start
+    ))
+    .arg(input)
+    .arg("-o")
+    .arg(&output)
+    .output()
+    .unwrap();
     assert!(
         result.status.success(),
         "{}",

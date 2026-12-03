@@ -311,10 +311,13 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
         ];
         let original = arguments.clone();
         let status = link(&mut arguments, &[], Some(&specification), |arguments| {
-            let result = std::process::Command::new(oer_tools_repository_toolchain::lld().unwrap())
-                .args(arguments)
-                .output()
-                .unwrap();
+            let result = std::process::Command::new(
+                oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner())
+                    .unwrap(),
+            )
+            .args(arguments)
+            .output()
+            .unwrap();
             assert!(
                 result.status.success(),
                 "{}",

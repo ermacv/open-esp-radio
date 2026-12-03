@@ -19,14 +19,17 @@ pub struct Choice {
 
 /// Build `image` into its bundle.
 pub fn build(
+    parent: oer_tools_os_process::Parent,
     root: &Path,
     image: &str,
     enforced: Enforced,
     binary: Option<&str>,
     choice: &Choice,
 ) -> Result<ImageBundle> {
-    let bundle =
-        oer_tools_image_build::build(&specification(root, image, enforced, binary, choice)?)?;
+    let bundle = oer_tools_image_build::build(
+        parent,
+        &specification(root, image, enforced, binary, choice)?,
+    )?;
     for warning in &bundle.warnings {
         eprintln!("warning: {warning}");
     }

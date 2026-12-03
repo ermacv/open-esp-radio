@@ -77,10 +77,17 @@ fn lease(board: &stand::Board) -> Result<Client> {
 
 /// Write `image`'s bundle into `board` through the service, which records
 /// the board's receipt, journals the write and starts the image.
-fn write_image(root: &Path, image: &str, board: &stand::Board, client: &mut Client) -> Result<()> {
+fn write_image(
+    parent: oer_tools_os_process::Parent,
+    root: &Path,
+    image: &str,
+    board: &stand::Board,
+    client: &mut Client,
+) -> Result<()> {
     let bundle = image::bundle(root, image)?;
     eprintln!("fw: writing {image} to {}", board.id);
-    let git = |arguments: &[&str]| oer_tools_repository_checkout::git::text(root, arguments).ok();
+    let git =
+        |arguments: &[&str]| oer_tools_repository_checkout::git::text(parent, root, arguments).ok();
     let written = client.run(
         Operation::Flash {
             board: board.mac.clone(),
@@ -209,6 +216,7 @@ fn timestamp(time: SystemTime) -> String {
 }
 
 pub fn run(
+    parent: oer_tools_os_process::Parent,
     root: &Path,
     image: &str,
     selector: &str,
@@ -216,10 +224,10 @@ pub fn run(
     choice: &image::Choice,
 ) -> Result<ExitCode> {
     let board = board(selector)?;
-    let bundle = image::build(root, image, Enforced::Reported, None, choice)?;
+    let bundle = image::build(parent, root, image, Enforced::Reported, None, choice)?;
     let mut client = lease(&board)?;
-    write_image(root, image, &board, &mut client)?;
-    if oer_tools_image_build::console::of_image(root, image)?
+    write_image(parent, root, image, &board, &mut client)?;
+    if oer_tools_image_build::console::of_image(parent, root, image)?
         == oer_tools_image_build::console::Console::Hil
     {
         return hil_run(image, &board, client, &bundle, timeout);
@@ -416,6 +424,7 @@ fn build_enforcement(package: &str, diagnostic: bool) -> Result<Enforced> {
 }
 
 pub fn build(
+    parent: oer_tools_os_process::Parent,
     root: &Path,
     image_name: &str,
     binary: Option<&str>,
@@ -423,6 +432,7 @@ pub fn build(
     choice: &image::Choice,
 ) -> Result<()> {
     let bundle = image::build(
+        parent,
         root,
         image_name,
         build_enforcement(&image::package(root, image_name)?, diagnostic)?,
@@ -445,10 +455,15 @@ pub fn build(
 ///
 /// The board runs the image until the lease ends; then the service parks it
 /// in its ROM's download mode. `cargo fw monitor --start` runs it again.
-pub fn flash_image(root: &Path, image_name: &str, selector: &str) -> Result<()> {
+pub fn flash_image(
+    parent: oer_tools_os_process::Parent,
+    root: &Path,
+    image_name: &str,
+    selector: &str,
+) -> Result<()> {
     let board = board(selector)?;
     let mut client = lease(&board)?;
-    write_image(root, image_name, &board, &mut client)?;
+    write_image(parent, root, image_name, &board, &mut client)?;
     Ok(client.release()?)
 }
 

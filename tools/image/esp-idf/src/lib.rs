@@ -38,6 +38,7 @@
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+use oer_tools_os_process::Parent;
 use oer_tools_pins_artifacts::GitPin;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -64,15 +65,20 @@ const ARCHIVE_EXTENSION: &str = ".a";
 /// Make `directory` a checkout of `repository` at `revision`, fetching only
 /// that commit. The checkout's `origin` is `repository`, so git resolves
 /// relative submodule URLs against the upstream rather than the directory.
-fn checkout(directory: &Path, repository: &str, revision: &str) -> Result<()> {
-    if oer_tools_repository_checkout::git::text(directory, ["rev-parse", "HEAD"])
+fn checkout(parent: Parent, directory: &Path, repository: &str, revision: &str) -> Result<()> {
+    if oer_tools_repository_checkout::git::text(parent, directory, ["rev-parse", "HEAD"])
         .is_ok_and(|head| head == revision)
         && directory.join(".git").exists()
     {
-        if oer_tools_repository_checkout::git::text(directory, ["remote", "get-url", "origin"])
-            .is_err()
+        if oer_tools_repository_checkout::git::text(
+            parent,
+            directory,
+            ["remote", "get-url", "origin"],
+        )
+        .is_err()
         {
             oer_tools_repository_checkout::git::text(
+                parent,
                 directory,
                 ["remote", "add", "origin", repository],
             )?;
@@ -80,6 +86,7 @@ fn checkout(directory: &Path, repository: &str, revision: &str) -> Result<()> {
             // directory; take their URLs from `.gitmodules` again.
             if directory.join(".gitmodules").is_file() {
                 oer_tools_repository_checkout::git::text(
+                    parent,
                     directory,
                     ["submodule", "sync", "--quiet"],
                 )?;
@@ -91,13 +98,22 @@ fn checkout(directory: &Path, repository: &str, revision: &str) -> Result<()> {
         std::fs::remove_dir_all(directory)?;
     }
     std::fs::create_dir_all(directory)?;
-    oer_tools_repository_checkout::git::text(directory, ["init", "--quiet"])?;
-    oer_tools_repository_checkout::git::text(directory, ["remote", "add", "origin", repository])?;
+    oer_tools_repository_checkout::git::text(parent, directory, ["init", "--quiet"])?;
     oer_tools_repository_checkout::git::text(
+        parent,
+        directory,
+        ["remote", "add", "origin", repository],
+    )?;
+    oer_tools_repository_checkout::git::text(
+        parent,
         directory,
         ["fetch", "--quiet", "--depth", "1", "origin", revision],
     )?;
-    oer_tools_repository_checkout::git::text(directory, ["checkout", "--quiet", "FETCH_HEAD"])?;
+    oer_tools_repository_checkout::git::text(
+        parent,
+        directory,
+        ["checkout", "--quiet", "FETCH_HEAD"],
+    )?;
     Ok(())
 }
 
@@ -134,8 +150,9 @@ fn normalize(repository: &str) -> String {
 }
 
 /// Submodule paths of `tree` by resolved upstream repository.
-fn submodules(tree: &Path, repository: &str) -> Result<BTreeMap<String, String>> {
+fn submodules(parent: Parent, tree: &Path, repository: &str) -> Result<BTreeMap<String, String>> {
     let listing = oer_tools_repository_checkout::git::text(
+        parent,
         tree,
         [
             "config",
@@ -169,14 +186,14 @@ struct Override {
 
 /// Check out the pinned ESP-IDF with its pinned submodules; returns the tree
 /// and the submodules replaced.
-fn prepare_tree(cache: &Path, pins: &[GitPin]) -> Result<(PathBuf, Vec<Override>)> {
+fn prepare_tree(parent: Parent, cache: &Path, pins: &[GitPin]) -> Result<(PathBuf, Vec<Override>)> {
     let idf = pins
         .iter()
         .find(|p| p.id == IDF_SOURCE)
         .ok_or_else(|| format!("no `{IDF_SOURCE}` source pinned"))?;
     let tree = cache.join(tree_name(pins, &idf.revision));
-    checkout(&tree, &idf.repository, &idf.revision)?;
-    let modules = submodules(&tree, &idf.repository)?;
+    checkout(parent, &tree, &idf.repository, &idf.revision)?;
+    let modules = submodules(parent, &tree, &idf.repository)?;
     let mut overrides = vec![];
     for pin in pins.iter().filter(|p| p.id != IDF_SOURCE) {
         let repository = normalize(&pin.repository);
@@ -184,8 +201,9 @@ fn prepare_tree(cache: &Path, pins: &[GitPin]) -> Result<(PathBuf, Vec<Override>
             continue;
         };
         let directory = tree.join(path);
-        checkout(&directory, &pin.repository, &pin.revision)?;
+        checkout(parent, &directory, &pin.repository, &pin.revision)?;
         oer_tools_repository_checkout::git::text(
+            parent,
             &tree,
             [
                 "update-index",
@@ -193,7 +211,11 @@ fn prepare_tree(cache: &Path, pins: &[GitPin]) -> Result<(PathBuf, Vec<Override>
                 &format!("160000,{},{path}", pin.revision),
             ],
         )?;
-        oer_tools_repository_checkout::git::text(&tree, ["submodule", "init", "--quiet", path])?;
+        oer_tools_repository_checkout::git::text(
+            parent,
+            &tree,
+            ["submodule", "init", "--quiet", path],
+        )?;
         for (artifact, sha256) in &pin.artifacts {
             let actual = oer_tools_os_durable::sha256_file(&directory.join(artifact))?;
             if &actual != sha256 {
@@ -485,7 +507,7 @@ fn remove_if_present(path: &Path) -> Result<()> {
     }
 }
 
-pub fn build(root: &Path, pins: &str, projects: &[Project]) -> Result<Vec<Build>> {
+pub fn build(parent: Parent, root: &Path, pins: &str, projects: &[Project]) -> Result<Vec<Build>> {
     let recipes = projects
         .iter()
         .map(|project| recipe(root, pins, project))
@@ -501,8 +523,8 @@ pub fn build(root: &Path, pins: &str, projects: &[Project]) -> Result<Vec<Build>
         Mode::Exclusive,
         Moved::Variables(&oer_tools_os_durable::xdg::ESP_IDF_CACHE_VARIABLES),
     )?;
-    let (tree, overrides) = prepare_tree(&cache, &pins)?;
-    let revision = oer_tools_repository_checkout::git::text(&tree, ["rev-parse", "HEAD"])?;
+    let (tree, overrides) = prepare_tree(parent, &cache, &pins)?;
+    let revision = oer_tools_repository_checkout::git::text(parent, &tree, ["rev-parse", "HEAD"])?;
     let mut tools = PathBuf::new();
     for project in projects {
         tools = install_tools(&cache, &tree, &project.chip, &revision)?;

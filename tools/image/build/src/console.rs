@@ -37,9 +37,16 @@ pub(crate) fn of_metadata(metadata: &Value, package: &str) -> Result<Console> {
 /// # Errors
 ///
 /// The image names no package, or its `console` names no protocol.
-pub fn of_image(root: &std::path::Path, image: &str) -> Result<Console> {
+pub fn of_image(
+    parent: oer_tools_os_process::Parent,
+    root: &std::path::Path,
+    image: &str,
+) -> Result<Console> {
     let package = crate::images::package(root, image)?;
-    of_metadata(&crate::manifest::workspace_metadata(root)?, &package)
+    of_metadata(
+        &crate::manifest::workspace_metadata(parent, root)?,
+        &package,
+    )
 }
 
 #[cfg(test)]

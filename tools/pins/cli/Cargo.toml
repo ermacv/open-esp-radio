@@ -9,6 +9,7 @@ publish = false
 description = "cargo pins: fetch and verify a chip's pinned vendor artifacts"
 
 [dependencies]
+oer-tools-os-process = { path = "../../os/process" }
 oer-tools-pins-artifacts = { path = "../artifacts" }
 oer-tools-repository-command-tree = { path = "../../repository/command-tree" }
 clap = { workspace = true, features = ["derive"] }

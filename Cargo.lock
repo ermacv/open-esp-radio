@@ -2753,6 +2753,7 @@ dependencies = [
  "oer-tools-lab-client",
  "oer-tools-lab-model",
  "oer-tools-lab-records",
+ "oer-tools-os-process",
  "oer-tools-repository-checkout",
  "oer-tools-repository-command-tree",
  "serde_json",
@@ -3030,6 +3031,7 @@ name = "oer-tools-pins-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "oer-tools-repository-command-tree",
 ]
@@ -3040,6 +3042,7 @@ version = "0.1.0"
 dependencies = [
  "object",
  "oer-tools-analysis-elf",
+ "oer-tools-os-process",
  "oer-tools-repository-toolchain",
  "proc-macro2",
  "quote",

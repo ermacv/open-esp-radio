@@ -6,7 +6,11 @@ use crate::encode::stage_two::pack_runtime;
 use crate::{Result, strict};
 use oer_tools_image_bundle::{ImageBundle, files};
 
-pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Result<Compiled> {
+pub(crate) fn cargo(
+    parent: oer_tools_os_process::Parent,
+    input: &CompileInput<'_>,
+    bundle: &mut ImageBundle,
+) -> Result<Compiled> {
     let CompileInput {
         spec,
         profile,
@@ -29,8 +33,8 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
     // in its own cache.
     let cache = crate::compile_cache(root, instrumentation);
     let mut values = crate::large_values::Report::new(policy.max_move_bytes);
-    let mut sizes = crate::sizes::Summary::new(spec, profile, instrumentation)?;
-    crate::test_support::refuse(root, &spec.application.package, target)?;
+    let mut sizes = crate::sizes::Summary::new(parent, spec, profile, instrumentation)?;
+    crate::test_support::refuse(parent, root, &spec.application.package, target)?;
 
     // Every image uplifts into the same `<target>/firmware` of the
     // checkout's cache: each build holds it until its ELF and dependency information
@@ -38,7 +42,8 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
     let release = cache.join(target).join(crate::FIRMWARE_PROFILE);
     let runtime_elf = {
         let runtime_cache = crate::compiler::lock_compile_cache(&cache)?;
-        let mut runtime = crate::runtime_command(spec, profile, "build", policy, instrumentation)?;
+        let mut runtime =
+            crate::runtime_command(parent, spec, profile, "build", policy, instrumentation)?;
         runtime.env("CARGO_TARGET_DIR", &cache);
         sizes.flags("runtime", &runtime, root)?;
         let strict = profile.facts.memory.is_some() && profile.facts.interrupts.is_some();
@@ -55,10 +60,10 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
             hot,
         };
         let specification = strict::configure(&mut runtime, &analysis, output, strict)?;
-        crate::cargo::ensure_fetched(root)?;
+        crate::cargo::ensure_fetched(parent, root)?;
         let mut build = |invalidate| -> Result<()> {
             if invalidate {
-                let mut clean = crate::cargo::command();
+                let mut clean = crate::cargo::command(parent);
                 clean
                     .current_dir(root)
                     .args([
@@ -79,6 +84,7 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
             }
             let slot = crate::exclusion::slot(&crate::host_build_root()?.join("tokens"))?;
             values = crate::large_values::build(
+                parent,
                 &mut runtime,
                 log,
                 &crate::large_values::CargoBuild {
@@ -124,8 +130,10 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
         elf
     };
     let runtime_bin = output.join(files::RUNTIME_BIN);
-    let mut objcopy =
-        oer_tools_repository_toolchain::command(oer_tools_repository_toolchain::Tool::LlvmObjcopy)?;
+    let mut objcopy = oer_tools_repository_toolchain::command(
+        parent,
+        oer_tools_repository_toolchain::Tool::LlvmObjcopy,
+    )?;
     objcopy
         .args(["-O", "binary"])
         .arg(&runtime_elf)
@@ -178,7 +186,7 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
     let bootstrap_cache = crate::compiler::lock_compile_cache(&cache)?;
     let embedded = std::path::absolute(cache.join("stage-two-runtime.bin"))?;
     crate::replace_if_changed(&runtime_bin, &embedded)?;
-    let mut bootstrap = crate::cargo::command();
+    let mut bootstrap = crate::cargo::command(parent);
     bootstrap
         .current_dir(root)
         .args(["build", "--locked", "-p", &bootstrap_package])
@@ -191,6 +199,7 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
     }
     crate::zeroed_inputs(&mut bootstrap, profile);
     crate::compiler::configure(
+        parent,
         &mut bootstrap,
         &crate::compiler::of_policy(
             policy,
@@ -202,6 +211,7 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
     )?;
     sizes.flags("bootstrap", &bootstrap, root)?;
     values.append(crate::large_values::build(
+        parent,
         &mut bootstrap,
         log,
         &crate::large_values::CargoBuild {

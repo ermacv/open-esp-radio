@@ -1,8 +1,9 @@
 //! Versioned image size summaries and comparisons under the owner's rule #375.
 use crate::{ImageSpec, Result};
 use oer_tools_image_checks::sizes::Measurements;
+use oer_tools_os_process::{Parent, Program};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path, process::Command};
+use std::{collections::BTreeMap, path::Path};
 
 pub mod compare;
 mod refresh;
@@ -66,23 +67,31 @@ pub struct Provenance {
 
 impl Summary {
     pub(crate) fn new(
+        parent: Parent,
         spec: &ImageSpec,
         profile: &oer_tools_chip_profile::Profile,
         instrumentation: &crate::instrumentation::Instrumentation,
     ) -> Result<Self> {
-        let mut git = Command::new("git");
+        let mut git = Program::new("git");
         git.current_dir(&spec.root).args(["rev-parse", "HEAD"]);
-        let commit = capture(&mut git)?;
-        let dirty = !capture(Command::new("git").current_dir(&spec.root).args([
-            "status",
-            "--porcelain",
-            "--untracked-files=normal",
-        ]))?
+        let commit = capture(parent, &mut git)?;
+        let dirty = !capture(
+            parent,
+            Program::new("git").current_dir(&spec.root).args([
+                "status",
+                "--porcelain",
+                "--untracked-files=normal",
+            ]),
+        )?
         .is_empty();
         let rustc = capture(
-            oer_tools_repository_toolchain::command(oer_tools_repository_toolchain::Tool::Rustc)?
-                .current_dir(&spec.root)
-                .arg("-vV"),
+            parent,
+            oer_tools_repository_toolchain::command(
+                parent,
+                oer_tools_repository_toolchain::Tool::Rustc,
+            )?
+            .current_dir(&spec.root)
+            .arg("-vV"),
         )?;
         let mut configuration_sha256: BTreeMap<String, Option<String>> = spec
             .runtime_environment
@@ -195,7 +204,7 @@ impl Summary {
         })
     }
 
-    pub(crate) fn flags(&mut self, elf: &str, command: &Command, root: &Path) -> Result<()> {
+    pub(crate) fn flags(&mut self, elf: &str, command: &Program, root: &Path) -> Result<()> {
         let mut flags = BTreeMap::new();
         for name in ["CARGO_ENCODED_RUSTFLAGS", "CFLAGS", "CXXFLAGS", "CC", "CXX"] {
             if let Some(value) = std::env::var_os(name) {
@@ -316,8 +325,8 @@ fn image_configuration(name: &str) -> bool {
     name.starts_with("ESP_HAL_CONFIG_") || name.starts_with("CARGO_PROFILE_")
 }
 
-fn capture(command: &mut Command) -> Result<String> {
-    let output = command.output()?;
+fn capture(parent: Parent, command: &mut Program) -> Result<String> {
+    let output = crate::output(parent, command)?;
     if !output.status.success() {
         return Err(format!(
             "size provenance command failed: {}",

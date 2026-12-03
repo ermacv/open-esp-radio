@@ -123,12 +123,13 @@ pub(crate) fn of_metadata(
 ///
 /// As [`of_metadata`], or `cargo metadata` fails.
 pub(crate) fn declared(
+    parent: oer_tools_os_process::Parent,
     root: &std::path::Path,
     package: &str,
     profile: &Profile,
 ) -> Result<IrqStackChoices> {
     of_metadata(
-        &crate::manifest::workspace_metadata(root)?,
+        &crate::manifest::workspace_metadata(parent, root)?,
         package,
         profile,
     )

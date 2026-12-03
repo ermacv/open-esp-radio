@@ -3,7 +3,7 @@ use oer_tools_analysis_elf::{
     Elf,
     dwarf::{Symbolizer, load},
 };
-use oer_tools_repository_toolchain::{Tool, command};
+use oer_tools_repository_toolchain::{Tool, program};
 use std::{path::Path, process::Command, rc::Rc};
 
 fn run(command: &mut Command) {
@@ -30,7 +30,10 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
             std::fs::copy(fixture.join(file), directory.join(file)).expect("copy fixture");
         }
         let compiler = || {
-            let mut compiler = command(Tool::Rustc).expect("pinned rustc");
+            let mut compiler = Command::new(
+                program(oer_tools_os_process::Parent::test_owner(), Tool::Rustc)
+                    .expect("pinned rustc"),
+            );
             compiler.current_dir(directory).args([
                 "--edition=2024",
                 "--target",
