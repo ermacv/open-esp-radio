@@ -42,6 +42,22 @@ as an ordinary requirement, because the layer test
 manifest; any other version is updated by `cargo update -p <name>` and that
 one line of the table, and the lock is committed with it.
 
+## Dependency check
+
+[`deny.toml`](../deny.toml) states what the whole workspace may depend on:
+every advisory and yanked version is an error unless ignored with what
+removes it, each duplicate version is listed with who asks it, and crates
+come from crates.io alone. CI runs it on the `host` job; locally:
+
+```sh
+cargo install cargo-deny --locked --version 0.22.3 --root <dir>
+<dir>/bin/cargo-deny check -D warnings advisories bans sources
+```
+
+`-D warnings` turns a stale entry of `deny.toml`'s lists into an error. The
+advisory database is fetched into `$CARGO_HOME/advisory-dbs`, the default
+`deny.toml` keeps. Licences are not checked.
+
 ## Choose a task
 
 | Task | Entry point |
