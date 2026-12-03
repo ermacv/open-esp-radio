@@ -6,7 +6,10 @@
 /// One hub section of `uhubctl`'s report.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HubStatus {
+    /// Its USB location, such as `3-8.3.4`.
     pub location: String,
+    /// Whether it switches power per port (`ppps`).
+    pub per_port_power: bool,
     pub ports: Vec<PortStatus>,
 }
 
@@ -20,15 +23,27 @@ pub struct PortStatus {
     pub device: Option<(String, Option<crate::device_id::DeviceId>)>,
 }
 
-/// `uhubctl`'s report: per hub its ports' power and connection state and
-/// the device each holds.
+/// `uhubctl`'s report: per hub whether it switches power per port, and its
+/// ports' power and connection state and the device each holds. The ports
+/// after a header are that header's hub's, never another's.
 pub fn parse(report: &str) -> Vec<HubStatus> {
     let mut hubs: Vec<HubStatus> = Vec::new();
+    // A line read as neither a header nor a port is skipped, and with it
+    // what it reported: a header with nothing after `hub ` (its ports are
+    // skipped too, having no hub), an indented header, a port line before
+    // any header, a port line without a `:` after its number, and a port
+    // number above 255 (a hub has at most 255 ports: `bNbrPorts` is a
+    // byte).
     for line in report.lines() {
         if let Some(rest) = line.strip_prefix("Current status for hub ") {
-            if let Some(location) = rest.split_whitespace().next() {
+            let mut words = rest.trim_start().splitn(2, char::is_whitespace);
+            if let Some(location) = words.next().filter(|location| !location.is_empty()) {
+                // `[<description>, ppps]`; a header without a description
+                // names a hub that does not switch per port.
+                let description = words.next().unwrap_or_default();
                 hubs.push(HubStatus {
                     location: location.to_owned(),
+                    per_port_power: description.trim_end_matches(']').ends_with(", ppps"),
                     ports: Vec::new(),
                 });
             }

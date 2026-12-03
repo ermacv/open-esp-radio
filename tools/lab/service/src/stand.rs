@@ -377,22 +377,24 @@ impl Drivers for StandDrivers {
 
     fn inventory(&self) -> Vec<oer_tools_lab_client::protocol::AttachedBoard> {
         let stand = self.stand().ok();
-        let report = oer_tools_lab_router::hub::status().unwrap_or_default();
-        let devices = Path::new(oer_tools_lab_router::hub::SYSFS_USB_DEVICES);
-        oer_tools_lab_router::boards::attached()
+        let report = oer_tools_lab_board::power::report_text()
+            .map(|text| oer_tools_lab_model::hubs::parse(&text))
+            .unwrap_or_default();
+        let devices = Path::new(oer_tools_lab_board::hub::SYSFS_USB_DEVICES);
+        oer_tools_lab_board::boards::attached()
             .into_iter()
             .map(|attached| {
                 let board = stand
                     .as_ref()
                     .and_then(|stand| stand.board_by_mac(&attached.mac));
-                let hub_port = oer_tools_lab_router::hub::parent(&attached.location)
+                let hub_port = oer_tools_lab_board::hub::parent(&attached.location)
                     .map(|(hub, port)| format!("{hub}:{port}"));
                 oer_tools_lab_client::protocol::AttachedBoard {
                     id: board.map(|board| board.id.clone()),
                     mac: attached.mac.to_string(),
                     location: attached.location.clone(),
                     tty: attached.tty.as_ref().map(|tty| tty.display().to_string()),
-                    power: oer_tools_lab_router::hub::power_port(
+                    power: oer_tools_lab_board::hub::power_port(
                         devices,
                         &report,
                         stand.as_ref(),

@@ -10,12 +10,9 @@
 //! one missing from a hub's `switchable` list when it has one, and one known
 //! to keep its power (`keeps-power`) are refused too.
 
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
 
-use oer_tools_lab_model::{Hub, Stand};
+use oer_tools_lab_model::{Hub, Stand, hubs::HubStatus};
 
 /// The sysfs USB device directory of this host.
 pub const SYSFS_USB_DEVICES: &str = "/sys/bus/usb/devices";
@@ -23,76 +20,12 @@ pub const SYSFS_USB_DEVICES: &str = "/sys/bus/usb/devices";
 /// The USB device class of a hub.
 const HUB_CLASS: &str = "09";
 
-/// One hub `uhubctl` reports.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HubStatus {
-    /// Its USB location, such as `3-8.3.4`.
-    pub location: String,
-    /// Whether it switches power per port (`ppps`).
-    pub per_port_power: bool,
-    pub ports: Vec<PortStatus>,
-}
-
-/// One port of a reported hub.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PortStatus {
-    pub port: u32,
-    pub powered: bool,
-    pub connected: bool,
-}
-
-/// The hubs of `uhubctl`'s status listing, in the order it gives them.
-pub fn parse_status(text: &str) -> Vec<HubStatus> {
-    let mut hubs: Vec<HubStatus> = Vec::new();
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("Current status for hub ") {
-            let Some((location, description)) = rest.split_once(' ') else {
-                continue;
-            };
-            hubs.push(HubStatus {
-                location: location.to_owned(),
-                per_port_power: description.trim_end_matches(']').ends_with(", ppps"),
-                ports: Vec::new(),
-            });
-        } else if let Some(rest) = line.trim_start().strip_prefix("Port ")
-            && let Some(hub) = hubs.last_mut()
-            && let Some((port, state)) = rest.split_once(':')
-            && let Ok(port) = port.trim().parse()
-        {
-            // The state words come before the attached device's `[…]`.
-            let words = state.split('[').next().unwrap_or_default();
-            let has = |word: &str| words.split_whitespace().any(|candidate| candidate == word);
-            hub.ports.push(PortStatus {
-                port,
-                powered: has("power"),
-                connected: has("connect"),
-            });
-        }
-    }
-    hubs
-}
-
-/// What `uhubctl` reports on this host.
-pub fn status() -> crate::Result<Vec<HubStatus>> {
-    let output = Command::new("uhubctl")
-        .output()
-        .map_err(|error| format!("run uhubctl: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "uhubctl failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )
-        .into());
-    }
-    Ok(parse_status(&String::from_utf8_lossy(&output.stdout)))
-}
-
 /// The hub port that powers a board and may be switched off.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PowerPort {
     /// The hub's USB location (`uhubctl -l`).
     pub hub: String,
-    pub port: u32,
+    pub port: u8,
     /// The stand file's id of the hub, when it describes it.
     pub hub_id: Option<String>,
 }
@@ -107,14 +40,15 @@ impl std::fmt::Display for PowerPort {
 }
 
 /// Where a board at USB `location` hangs: its hub location and port.
-pub fn parent(location: &str) -> Option<(&str, u32)> {
+pub fn parent(location: &str) -> Option<(&str, u8)> {
     let (hub, port) = location.rsplit_once('.')?;
     Some((hub, port.parse().ok()?))
 }
 
 /// The hub port that powers the board at USB `location` in the sysfs device
-/// directory `devices`, as `report` (`uhubctl`) and `stand` describe the
-/// hubs, or why it may not be switched off.
+/// directory `devices`, as `report` (`uhubctl`'s, read by
+/// `oer_tools_lab_model::hubs::parse`) and `stand` describe the hubs, or why
+/// it may not be switched off.
 pub fn power_port(
     devices: &Path,
     report: &[HubStatus],
@@ -146,20 +80,22 @@ pub fn power_port(
     })
 }
 
-fn refused_by_stand(hub: &Hub, port: u32) -> Result<(), String> {
-    if hub.protected.contains(&port) {
+fn refused_by_stand(hub: &Hub, port: u8) -> Result<(), String> {
+    // The stand file numbers a hub's ports as `u32`.
+    let number = u32::from(port);
+    if hub.protected.contains(&number) {
         return Err(format!(
             "port {port} of hub {} is protected in the stand file",
             hub.id
         ));
     }
-    if !hub.switchable.is_empty() && !hub.switchable.contains(&port) {
+    if !hub.switchable.is_empty() && !hub.switchable.contains(&number) {
         return Err(format!(
             "port {port} of hub {} is not in its switchable list in the stand file",
             hub.id
         ));
     }
-    if hub.keeps_power.contains(&port) {
+    if hub.keeps_power.contains(&number) {
         return Err(format!(
             "port {port} of hub {} keeps its power when switched off (stand file)",
             hub.id
@@ -170,12 +106,7 @@ fn refused_by_stand(hub: &Hub, port: u32) -> Result<(), String> {
 
 /// The one device below `hub`'s `port` is the board at `location`, which is
 /// no hub and carries nothing, and the port's USB 3 companion is empty.
-fn only_the_board_below(
-    devices: &Path,
-    hub: &str,
-    port: u32,
-    location: &str,
-) -> Result<(), String> {
+fn only_the_board_below(devices: &Path, hub: &str, port: u8, location: &str) -> Result<(), String> {
     let node = port_node(devices, hub, port)
         .ok_or_else(|| format!("sysfs has no port {port} of hub {hub}"))?;
     match linked_name(&node.join("device")) {
@@ -209,7 +140,7 @@ fn only_the_board_below(
 }
 
 /// The sysfs node of `hub`'s `port`: `<hub>/<hub>:<interface>/<hub>-port<port>`.
-fn port_node(devices: &Path, hub: &str, port: u32) -> Option<PathBuf> {
+fn port_node(devices: &Path, hub: &str, port: u8) -> Option<PathBuf> {
     let name = format!("{hub}-port{port}");
     let interface_prefix = format!("{hub}:");
     std::fs::read_dir(devices.join(hub))

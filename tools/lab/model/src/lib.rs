@@ -5,7 +5,7 @@
 //! access point and station, the Bluetooth adapter, the legacy BSS country)
 //! and the air observer.
 //! Which hub port powers a board is found on the host
-//! (`oer_tools_lab_router::hub`), not written here.
+//! (`oer_tools_lab_board::hub`), not written here.
 //!
 //! The file holds no credentials: every access point and station of the
 //! stand is managed, and a run generates the SSID and passphrase it sets on

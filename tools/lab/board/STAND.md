@@ -14,6 +14,8 @@ its one caller, puts them together for its clients.
 | `ProfiledBoard` | A `Board` whose chip has a profile (`Board::profiled`): `write(bundle, via)` (USB or JTAG), `start` as the chip profile's `[flash] start` says, its reset ladder's rungs, `reset(path)` through RTS, JTAG, download entry or power, a console opened by a reset and the proof of power loss; a board off USB is put into the ROM's download mode before a write |
 | `reset` | The USB Serial/JTAG openers and resets: the rungs of a board's reset ladder, which the LAB service takes after a lease and `cargo stand board reset` names |
 | `openocd` | The one OpenOCD: located in the ESP-IDF tools of the shared cache; reset, register reads without a reset, flash programming |
+| `boards` | The Espressif USB Serial/JTAG boards attached to the host, from sysfs: each one's USB location, MAC and tty |
+| `hub` | The hub port that powers a board, found from its USB location and `uhubctl`'s status, and whether the board's place and the stand file's hub policy let it be switched off |
 | `power` | Hub port power through `uhubctl`: on, cycles and the proof of power loss; its report's parser is `oer_tools_lab_model::hubs` |
 | `console` | The one serial line reader, bounded reads and the ROM's reset line |
 
@@ -26,3 +28,30 @@ out of download mode starts an esp32c5's image with its USB console silent).
 ```console
 cargo test -p oer-tools-lab-board
 ```
+
+## Hub port power without sudo
+
+Facts of the stand's Linux hosts, from stand use 2026-09 to 2026-10 (records
+outside this repository).
+
+The stand's hubs are a cascade of Realtek RTS5423/RTS5411 hubs (USB 2 and
+USB 3 halves). The rule `stand/udev/52-oer-uhubctl.rules` lets the `uucp`
+group run `uhubctl` on them and nothing else; install it as
+`/etc/udev/rules.d/52-oer-uhubctl.rules` with sudo and reload udev
+(`cargo stand doctor` compares the two):
+
+```udev
+SUBSYSTEM=="usb", DRIVER=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="5423|5411|0423|0411", MODE="0660", GROUP="uucp"
+SUBSYSTEM=="usb", DRIVER=="hub", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="5423|5411|0423|0411", RUN+="/bin/sh -c 'chgrp uucp $sys$devpath/*-port*/disable; chmod g+w $sys$devpath/*-port*/disable'"
+```
+
+- After a port returns, udev took up to 1 s to give it back to the group;
+  a board took up to 15 s to re-enumerate after a reset.
+- **Port 2 of the top hub** (USB 2 location `3-8`) reports `off` but keeps
+  its power (checked 2026-10-02): mark it `keeps-power`. A power cycle there
+  fails with "did not cut power". Not rechecked with a board in it.
+- A wedged ESP32-C5 USB console (EPIPE on writes and on RTS/DTR, the device
+  enumerated as `303a:1001` without string descriptors) recovered only by
+  cycling that board's port (2026-10-03).
+- There is no UART bridge to EN/BOOT: recovery is a port power cycle and a
+  quick entry into USB-JTAG download mode.

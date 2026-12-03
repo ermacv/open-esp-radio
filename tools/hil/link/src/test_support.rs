@@ -22,8 +22,6 @@ use crate::Link;
 pub const HELLO: Hello = Hello {
     keys: 0,
     keys_digest: 0,
-    maximum_payload_bytes: 64,
-    maximum_wire_frame_bytes: 128,
     image_crc32: 0,
 };
 

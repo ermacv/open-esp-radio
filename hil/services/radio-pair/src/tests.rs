@@ -358,7 +358,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
 }
 
 #[test]
-fn every_request_fits_the_images_payload_bound() {
+fn every_request_fits_one_frame() {
     for length in [
         encoded_length(&SnapshotCold { page: u8::MAX }),
         encoded_length(&SnapshotUp { page: u8::MAX }),
@@ -399,7 +399,7 @@ fn every_request_fits_the_images_payload_bound() {
             rate: Rate::Ofdm6M,
         }),
     ] {
-        assert!(length <= usize::from(MAXIMUM_PAYLOAD_BYTES));
+        assert!(length <= MAX_POSTCARD_BYTES, "{length} bytes");
     }
 }
 
