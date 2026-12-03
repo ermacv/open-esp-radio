@@ -509,9 +509,6 @@ where
             fields,
         );
     }
-    fn rx_dco(&mut self, field: oer_chips_esp32s31_hal::radio::phy::rx_dco::RxDcoControlField) {
-        oer_chips_esp32s31_hal::radio::phy::rx_dco::write_back_control(self.registers, field);
-    }
     fn read(
         &mut self,
         register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,

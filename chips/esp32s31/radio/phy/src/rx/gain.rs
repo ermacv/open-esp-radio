@@ -31,6 +31,7 @@ use crate::{
             rx_on, set_rx_gain_transaction, shared_mixer_dgain_transaction,
         },
     },
+    scope::{Level, within},
     tracking::observation::{Event, Operation},
 };
 use oer_chips_esp32s31_hal::{
@@ -70,8 +71,8 @@ pub struct PhyRxGainInitOutcome {
     pub shared_last_index: u8,
 }
 
-/// Every PBUS force test, DC/IQ estimate and restore-slot refusal of the
-/// RX gain's procedure is recorded at this site.
+/// Every PBUS force test and DC/IQ estimate of the RX gain's procedure is
+/// recorded at this site.
 const SITE: WaitSite = WaitSite::RxGain;
 
 /// The table frequency the calibration's DC searches run at: 2 484 MHz.
@@ -160,15 +161,16 @@ pub(crate) const RADIO_ROUNDS: u8 = 8;
 /// edges and, with `radio-health`, each estimate and each search's
 /// correction.
 ///
-/// Every level is a guard: the DC control's clearing, each bank's set-up,
-/// the shared bank's field, each search's control clearing and its forced
-/// codes, and each bank's publication. Every way out takes them down.
+/// Every level is run by its scope ([`within`]): the DC control's
+/// clearing, each bank's set-up, the shared bank's field, each search's
+/// control clearing and its forced codes, and each bank's publication.
+/// Every way out takes them down, a set-up that failed in its middle
+/// included.
 ///
 /// # Errors
 ///
 /// The first fault: a force test ([`PhyFault::Pbus`]) or an estimate
-/// ([`PhyFault::EstimatorReady`]) at [`WaitSite::RxGain`], the restore slot
-/// ([`PhyFault::RestoreSlot`]) at the same site, the table frequency at
+/// ([`PhyFault::EstimatorReady`]) at [`WaitSite::RxGain`], the table frequency at
 /// [`WaitSite::RxGainFrequency`], the shared field's write at
 /// [`WaitSite::RxGainField`].
 pub(crate) fn rx_gain<
@@ -248,13 +250,19 @@ fn rx_gain_phases<
     let initialized = parameters.tables_initialized;
     let dc = if !parameters.dc_calibrated && !initialized {
         phases.enter(Operation::RxGainControlPhase);
-        let mut root = ControlCleared::open(registers, record, SITE)?;
-        phases.enter(Operation::RxGainDcPhase);
-        let (registers, record) = root.parts();
-        let quality =
-            calibrate::<D, K, R, O>(counter, registers, parameters.dc, tables, record, phases)?;
-        phases.enter(Operation::RxGainControlPhase);
-        root.end()?;
+        let quality = within(ControlCleared::new(&mut *registers), |root| {
+            phases.enter(Operation::RxGainDcPhase);
+            let quality = calibrate::<D, K, R, O>(
+                counter,
+                root.registers(),
+                parameters.dc,
+                tables,
+                record,
+                phases,
+            )?;
+            phases.enter(Operation::RxGainControlPhase);
+            Ok(quality)
+        })?;
         Some(quality)
     } else {
         None
@@ -302,42 +310,48 @@ fn calibrate<
         quality: PhyRxGainDcQuality::EMPTY,
     };
     for bank in [PhyRxGainDcBank::Shared, PhyRxGainDcBank::Wifi] {
-        let mut level =
-            CalibrationBank::<D, K, R>::open(counter, registers, record, dc.pbus_rx_path_value)?;
-        let (registers, record) = level.parts();
-        match bank {
-            PhyRxGainDcBank::Shared => {
-                let value =
-                    oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_FIRST);
-                force(
-                    counter,
-                    registers,
-                    ForceTest::new(BB_FIRST, value | 2),
-                    record,
-                    SITE,
-                )?;
-                let mut field = SharedCalibrationOff::open(counter, registers, record)?;
-                let (registers, record) = field.parts();
-                search.bank::<D, R, { SHARED_CALIBRATION_GAIN.len() }>(
+        let level = CalibrationBank::<D, K, R>::new(
+            counter,
+            &mut *registers,
+            &mut *record,
+            dc.pbus_rx_path_value,
+        );
+        within(level, |level| {
+            let (registers, record) = level.parts();
+            match bank {
+                PhyRxGainDcBank::Shared => {
+                    let value =
+                        oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_FIRST);
+                    force(
+                        counter,
+                        registers,
+                        ForceTest::new(BB_FIRST, value | 2),
+                        record,
+                        SITE,
+                    )?;
+                    let field = SharedCalibrationOff::new(counter, registers, record);
+                    within(field, |field| {
+                        let (registers, record) = field.parts();
+                        search.bank::<D, R, { SHARED_CALIBRATION_GAIN.len() }>(
+                            registers,
+                            record,
+                            bank,
+                            &SHARED_CALIBRATION_GAIN,
+                            &mut tables.shared_index_dc,
+                            &mut tables.wifi_fine_dc,
+                        )
+                    })
+                }
+                PhyRxGainDcBank::Wifi => search.bank::<D, R, { WIFI_CALIBRATION_GAIN.len() }>(
                     registers,
                     record,
                     bank,
-                    &SHARED_CALIBRATION_GAIN,
-                    &mut tables.shared_index_dc,
+                    &WIFI_CALIBRATION_GAIN,
+                    &mut tables.wifi_index_dc,
                     &mut tables.wifi_fine_dc,
-                )?;
-                field.end()?;
+                ),
             }
-            PhyRxGainDcBank::Wifi => search.bank::<D, R, { WIFI_CALIBRATION_GAIN.len() }>(
-                registers,
-                record,
-                bank,
-                &WIFI_CALIBRATION_GAIN,
-                &mut tables.wifi_index_dc,
-                &mut tables.wifi_fine_dc,
-            )?,
-        }
-        level.end()?;
+        })?;
     }
     Ok(search.quality)
 }
@@ -491,114 +505,122 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
     ) -> Result<PhyRxDcCalibrationOutcome, PhyFault> {
         use crate::analog::pbus::{BB_SECOND, force};
         let counter = self.counter;
-        let mut cleared = ControlCleared::open(registers, record, SITE)?;
-        let (registers, record) = cleared.parts();
-        let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_SECOND);
-        let population = (value & 0x3f).count_ones() as u8;
-        let threshold = calibration_threshold(request, population);
-        let path = calibration_path(request.stage);
-        let mut policy = PhyRxDcCalibrationPolicyState::new(request.initial);
-        let mut forced = ForcedCodes::open(counter, registers, record, path, request.initial);
-        let (registers, record) = forced.parts();
-        let baseband = request.stage == PhyRxDcCalibrationStage::Baseband;
-        let levels: &[(bool, Option<u16>)] = if baseband {
-            &BASEBAND_LEVELS
-        } else {
-            &RADIO_LEVELS
-        };
-        let outcome = loop {
-            for (selector, code) in [
-                (Selector::DcoA, policy.current[0]),
-                (Selector::DcoB, policy.current[1]),
-            ] {
-                force(
-                    counter,
-                    registers,
-                    ForceTest::new(PbusPoint::new(selector, path), code),
-                    record,
-                    SITE,
-                )?;
-            }
-            let mut terminal = None;
-            for &(high, level) in levels {
-                if let Some(level) = level {
-                    force(
-                        counter,
-                        registers,
-                        ForceTest::new(BB_SECOND, level),
-                        record,
-                        SITE,
-                    )?;
-                }
-                D::settle(counter, SEARCH_SETTLE);
-                let minimum = PhyRxDcMinimumRequest {
-                    control: request.control,
-                    mode: u8::from(baseband),
-                    rx_saturation_detected: request.rx_saturation_detected,
-                    previous: if baseband && !high {
-                        policy.low
-                    } else {
-                        policy.measurement
-                    },
+        within(ControlCleared::new(registers), |cleared| {
+            let registers = cleared.registers();
+            let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_SECOND);
+            let population = (value & 0x3f).count_ones() as u8;
+            let threshold = calibration_threshold(request, population);
+            let path = calibration_path(request.stage);
+            let mut policy = PhyRxDcCalibrationPolicyState::new(request.initial);
+            let forced = ForcedCodes::new(counter, registers, &mut *record, path, request.initial);
+            within(forced, |forced| {
+                let (registers, record) = forced.parts();
+                let baseband = request.stage == PhyRxDcCalibrationStage::Baseband;
+                let levels: &[(bool, Option<u16>)] = if baseband {
+                    &BASEBAND_LEVELS
+                } else {
+                    &RADIO_LEVELS
                 };
-                #[cfg(feature = "radio-health")]
-                let context = crate::tracking::observation::health::Context {
-                    gain: request.gain_index,
-                    // The search's measurement: two a round, the high one
-                    // second.
-                    measurement: policy
-                        .iteration
-                        .wrapping_mul(2)
-                        .wrapping_add(u8::from(high)),
-                    shared_radio: request.shared_radio,
-                    radio_stage: !baseband,
-                    fine_code: fine.map(FinePosition::get),
-                    high_level: high,
-                    frequency_code: Some(CALIBRATION_FREQUENCY.mhz()),
-                };
-                let phases = &mut *self.phases;
-                let found = rx_dc_minimum::<D, K>(
-                    counter,
-                    registers,
-                    minimum,
-                    record,
-                    SITE,
-                    |estimate: &PhyDcIqEstimateOutcome| {
+                let outcome = loop {
+                    for (selector, code) in [
+                        (Selector::DcoA, policy.current[0]),
+                        (Selector::DcoB, policy.current[1]),
+                    ] {
+                        force(
+                            counter,
+                            registers,
+                            ForceTest::new(PbusPoint::new(selector, path), code),
+                            record,
+                            SITE,
+                        )?;
+                    }
+                    let mut terminal = None;
+                    for &(high, level) in levels {
+                        if let Some(level) = level {
+                            force(
+                                counter,
+                                registers,
+                                ForceTest::new(BB_SECOND, level),
+                                record,
+                                SITE,
+                            )?;
+                        }
+                        D::settle(counter, SEARCH_SETTLE);
+                        let minimum = PhyRxDcMinimumRequest {
+                            control: request.control,
+                            mode: u8::from(baseband),
+                            rx_saturation_detected: request.rx_saturation_detected,
+                            previous: if baseband && !high {
+                                policy.low
+                            } else {
+                                policy.measurement
+                            },
+                        };
                         #[cfg(feature = "radio-health")]
-                        phases.health(Event::DcIq(
-                            crate::tracking::observation::health::DcIq::observed(context, estimate),
-                        ));
-                        #[cfg(not(feature = "radio-health"))]
-                        let _: (&PhyDcIqEstimateOutcome, &mut Phases<O>) = (estimate, phases);
-                    },
-                )?;
-                terminal = policy.accept(
-                    request,
-                    population,
-                    threshold,
-                    high,
-                    found.estimate,
-                    found.readiness_activity_edges,
-                );
-                #[cfg(feature = "radio-health")]
-                if let Some(outcome) = terminal {
-                    self.phases.health(Event::RxDcCorrection(
-                        crate::tracking::observation::health::Correction {
-                            context,
-                            configuration: outcome.configuration,
-                            iterations: outcome.iterations,
-                            converged: outcome.converged,
-                        },
-                    ));
-                }
-            }
-            if let Some(outcome) = terminal {
-                break outcome;
-            }
-        };
-        forced.end(outcome.configuration)?;
-        cleared.end()?;
-        Ok(outcome)
+                        let context = crate::tracking::observation::health::Context {
+                            gain: request.gain_index,
+                            // The search's measurement: two a round, the high one
+                            // second.
+                            measurement: policy
+                                .iteration
+                                .wrapping_mul(2)
+                                .wrapping_add(u8::from(high)),
+                            shared_radio: request.shared_radio,
+                            radio_stage: !baseband,
+                            fine_code: fine.map(FinePosition::get),
+                            high_level: high,
+                            frequency_code: Some(CALIBRATION_FREQUENCY.mhz()),
+                        };
+                        let phases = &mut *self.phases;
+                        let found = rx_dc_minimum::<D, K>(
+                            counter,
+                            registers,
+                            minimum,
+                            record,
+                            SITE,
+                            |estimate: &PhyDcIqEstimateOutcome| {
+                                #[cfg(feature = "radio-health")]
+                                phases.health(Event::DcIq(
+                                    crate::tracking::observation::health::DcIq::observed(
+                                        context, estimate,
+                                    ),
+                                ));
+                                #[cfg(not(feature = "radio-health"))]
+                                let _: (
+                                    &PhyDcIqEstimateOutcome,
+                                    &mut Phases<O>,
+                                ) = (estimate, phases);
+                            },
+                        )?;
+                        terminal = policy.accept(
+                            request,
+                            population,
+                            threshold,
+                            high,
+                            found.estimate,
+                            found.readiness_activity_edges,
+                        );
+                        #[cfg(feature = "radio-health")]
+                        if let Some(outcome) = terminal {
+                            self.phases.health(Event::RxDcCorrection(
+                                crate::tracking::observation::health::Correction {
+                                    context,
+                                    configuration: outcome.configuration,
+                                    iterations: outcome.iterations,
+                                    converged: outcome.converged,
+                                },
+                            ));
+                        }
+                    }
+                    if let Some(outcome) = terminal {
+                        break outcome;
+                    }
+                };
+                // The found codes are what the take-down forces.
+                forced.leave(outcome.configuration);
+                Ok(outcome)
+            })
+        })
     }
 }
 
@@ -615,88 +637,90 @@ fn publish<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhy
     record: &mut PhyRecord,
 ) -> Result<(), PhyFault> {
     use oer_chips_esp32s31_hal::radio::phy::{memory as gain_memory, pbus};
-    let mut level = Debug::<D, K, R>::open(counter, registers);
-    let registers = level.registers();
-    for index in 0..RX_ON_COUNT {
-        crate::analog::pbus::force(
-            counter,
-            registers,
-            rx_on(index, memory.parameter_002),
-            record,
-            SITE,
-        )?;
-    }
-    pbus::configure_rx_clock(registers, PhyClockPair::Enabled);
-    pbus::configure_tx_clock(registers, PhyClockPair::Enabled);
-    let table = generated_table(bank);
-    let mut entry = PhyRxGainEntry::FIRST;
-    loop {
-        gain_memory::program_gain_memory_entry(
-            registers,
-            phy_generated_rx_gain_memory_entry(tables, memory, bank, table, entry),
-        );
-        match entry.next() {
-            Some(next) if entry.get() != table.last_index => entry = next,
-            _ => break,
+    let level = Debug::<D, K, R> {
+        counter,
+        registers,
+        delay: PhantomData,
+    };
+    within(level, |level| {
+        let registers = level.registers();
+        for index in 0..RX_ON_COUNT {
+            crate::analog::pbus::force(
+                counter,
+                registers,
+                rx_on(index, memory.parameter_002),
+                record,
+                SITE,
+            )?;
         }
-    }
-    pbus::configure_rx_clock(registers, PhyClockPair::Disabled);
-    pbus::configure_tx_clock(registers, PhyClockPair::Disabled);
-    for index in 0..RX_ON_COUNT {
-        crate::analog::pbus::force(
-            counter,
-            registers,
-            rx_on(index, memory.parameter_002),
-            record,
-            SITE,
-        )?;
-    }
-    Ok(())
+        pbus::configure_rx_clock(registers, PhyClockPair::Enabled);
+        pbus::configure_tx_clock(registers, PhyClockPair::Enabled);
+        let table = generated_table(bank);
+        let mut entry = PhyRxGainEntry::FIRST;
+        loop {
+            gain_memory::program_gain_memory_entry(
+                registers,
+                phy_generated_rx_gain_memory_entry(tables, memory, bank, table, entry),
+            );
+            match entry.next() {
+                Some(next) if entry.get() != table.last_index => entry = next,
+                _ => break,
+            }
+        }
+        pbus::configure_rx_clock(registers, PhyClockPair::Disabled);
+        pbus::configure_tx_clock(registers, PhyClockPair::Disabled);
+        for index in 0..RX_ON_COUNT {
+            crate::analog::pbus::force(
+                counter,
+                registers,
+                rx_on(index, memory.parameter_002),
+                record,
+                SITE,
+            )?;
+        }
+        Ok(())
+    })
 }
 
-/// PBUS in its debug mode, made by that write; the work mode is its
-/// take-down, a write and its two settles, which nothing can refuse.
+/// PBUS in its debug mode, a level run by [`within`]: the debug mode its
+/// set-up, the work mode with its two settles its take-down; neither can
+/// fail.
 struct Debug<'a, D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> {
     counter: &'a K,
     registers: &'a mut R,
     delay: PhantomData<fn() -> D>,
 }
 
-impl<'a, D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
-    Debug<'a, D, K, R>
+impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
+    Debug<'_, D, K, R>
 {
-    fn open(counter: &'a K, registers: &'a mut R) -> Self {
-        oer_chips_family_radio_phy::pbus::configure_debug_mode(
-            &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
-        );
-        Self {
-            counter,
-            registers,
-            delay: PhantomData,
-        }
-    }
-
     fn registers(&mut self) -> &mut R {
         self.registers
     }
 }
 
-impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Drop
+impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
     for Debug<'_, D, K, R>
 {
-    fn drop(&mut self) {
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        oer_chips_family_radio_phy::pbus::configure_debug_mode(
+            &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
+        );
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
         crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
+        None
     }
 }
 
-/// A take-down owed, held by one level alone.
-struct Owed(());
-
-/// One bank's calibration set-up as a level: the DC calibration's
-/// registers, the table frequency, PBUS's debug mode, the receive paths
-/// forced on and both clocks on. Its take-down is `phy_rxdc_cal_clear`'s:
-/// both clocks off, three paths forced off, the work mode, the registers
-/// back.
+/// One bank's calibration set-up as a level run by [`within`]: the DC
+/// calibration's registers (the first write, which cannot fail), the
+/// table frequency, PBUS's debug mode, the receive paths forced on and
+/// both clocks on. Its take-down is `phy_rxdc_cal_clear`'s: both clocks
+/// off, three paths forced off, the work mode, the registers back, of
+/// known values all.
 pub(crate) struct CalibrationBank<
     'a,
     D: PhyShortDelay,
@@ -706,66 +730,68 @@ pub(crate) struct CalibrationBank<
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut PhyRecord,
-    /// The take-down still owed. The one `Option` "A state is a sum"
-    /// admits: [`CalibrationBank::end`] gives it away through `&mut self`,
-    /// so that the destructor does not run it twice.
-    owed: Option<Owed>,
+    pbus_rx_path_value: u8,
     delay: PhantomData<fn() -> D>,
 }
 
 impl<'a, D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
     CalibrationBank<'a, D, K, R>
 {
-    /// The registers' write opens the level; the rest of the set-up runs
-    /// inside it, so that a fault in it takes the whole level down.
-    pub(crate) fn open(
+    pub(crate) fn new(
         counter: &'a K,
         registers: &'a mut R,
         record: &'a mut PhyRecord,
         pbus_rx_path_value: u8,
-    ) -> Result<Self, PhyFault> {
-        use oer_chips_esp32s31_hal::radio::phy::pbus;
-        crate::hardware::configure_phy_rx_gain_dc_registers(
-            registers,
-            PhyRxGainDcCalibration::Enabled,
-        );
-        let mut level = Self {
+    ) -> Self {
+        Self {
             counter,
             registers,
             record,
-            owed: Some(Owed(())),
+            pbus_rx_path_value,
             delay: PhantomData,
-        };
-        let (registers, record) = level.parts();
-        crate::analog::rfpll::set_table_frequency::<D, K>(
-            counter,
-            registers,
-            CALIBRATION_FREQUENCY,
-            record,
-            WaitSite::RxGainFrequency,
-        )?;
-        oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(registers));
-        for index in 0..RX_ON_COUNT {
-            crate::analog::pbus::force(
-                counter,
-                registers,
-                rx_on(index, pbus_rx_path_value),
-                record,
-                SITE,
-            )?;
         }
-        pbus::configure_rx_clock(registers, PhyClockPair::Enabled);
-        pbus::configure_tx_clock(registers, PhyClockPair::Enabled);
-        Ok(level)
     }
 
     pub(crate) fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
         (self.registers, self.record)
     }
+}
+
+impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
+    for CalibrationBank<'_, D, K, R>
+{
+    /// The registers' write, then the rest of the set-up: a fault in it
+    /// ends the set-up there, and the whole take-down follows.
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        use oer_chips_esp32s31_hal::radio::phy::pbus;
+        crate::hardware::configure_phy_rx_gain_dc_registers(
+            self.registers,
+            PhyRxGainDcCalibration::Enabled,
+        );
+        crate::analog::rfpll::set_table_frequency::<D, K>(
+            self.counter,
+            self.registers,
+            CALIBRATION_FREQUENCY,
+            self.record,
+            WaitSite::RxGainFrequency,
+        )?;
+        oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(self.registers));
+        for index in 0..RX_ON_COUNT {
+            crate::analog::pbus::force(
+                self.counter,
+                self.registers,
+                rx_on(index, self.pbus_rx_path_value),
+                self.record,
+                SITE,
+            )?;
+        }
+        pbus::configure_rx_clock(self.registers, PhyClockPair::Enabled);
+        pbus::configure_tx_clock(self.registers, PhyClockPair::Enabled);
+        Ok(())
+    }
 
     fn take_down(&mut self) -> Option<PhyFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
-        self.owed.take()?;
         pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
         let mut first = None;
@@ -787,27 +813,12 @@ impl<'a, D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyCo
         );
         first
     }
-
-    /// The take-down on the success arm: what it observed is the bank's
-    /// fault.
-    pub(crate) fn end(mut self) -> Result<(), PhyFault> {
-        self.take_down().map_or(Ok(()), Err)
-    }
-}
-
-impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Drop
-    for CalibrationBank<'_, D, K, R>
-{
-    fn drop(&mut self) {
-        // The last resort, on a way out that carries its own fault: a
-        // force test that ran out is in the record, and nobody is left
-        // to answer.
-        self.take_down();
-    }
 }
 
 /// The shared RX gain calibration's enable held off for the shared
-/// bank's searches, made by that write; its take-down writes it on.
+/// bank's searches, a level run by [`within`]: its set-up writes it off,
+/// its take-down writes it on, even after a set-up whose write was issued
+/// and whose completion ran out.
 pub(crate) struct SharedCalibrationOff<
     'a,
     K: SettleCounter + WaitTally + ?Sized,
@@ -816,40 +827,38 @@ pub(crate) struct SharedCalibrationOff<
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut PhyRecord,
-    /// The take-down still owed, given away by [`SharedCalibrationOff::end`]
-    /// through `&mut self`: the one `Option` "A state is a sum" admits.
-    owed: Option<Owed>,
 }
 
 impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
     SharedCalibrationOff<'a, K, R>
 {
-    pub(crate) fn open(
-        counter: &'a K,
-        registers: &'a mut R,
-        record: &'a mut PhyRecord,
-    ) -> Result<Self, PhyFault> {
-        i2c::write_field(
-            counter,
-            registers,
-            SHARED_CALIBRATION_OFF,
-            record,
-            WaitSite::RxGainField,
-        )?;
-        Ok(Self {
+    pub(crate) fn new(counter: &'a K, registers: &'a mut R, record: &'a mut PhyRecord) -> Self {
+        Self {
             counter,
             registers,
             record,
-            owed: Some(Owed(())),
-        })
+        }
     }
 
     pub(crate) fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
         (self.registers, self.record)
     }
+}
+
+impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
+    for SharedCalibrationOff<'_, K, R>
+{
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        i2c::write_field(
+            self.counter,
+            self.registers,
+            SHARED_CALIBRATION_OFF,
+            self.record,
+            WaitSite::RxGainField,
+        )
+    }
 
     fn take_down(&mut self) -> Option<PhyFault> {
-        self.owed.take()?;
         i2c::write_field(
             self.counter,
             self.registers,
@@ -859,41 +868,26 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
         )
         .err()
     }
-
-    /// The take-down on the success arm: what it observed is the bank's
-    /// fault.
-    pub(crate) fn end(mut self) -> Result<(), PhyFault> {
-        self.take_down().map_or(Ok(()), Err)
-    }
 }
 
-impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Drop
-    for SharedCalibrationOff<'_, K, R>
-{
-    fn drop(&mut self) {
-        // The last resort: a write that ran out is in the record, and
-        // nobody is left to answer.
-        self.take_down();
-    }
-}
-
-/// A search's DCO codes forced at its stage's path, made by the first
-/// round's force tests; its take-down forces the codes the search ends
-/// with: the ones it found on the success arm, its initial ones on every
-/// other way out.
+/// A search's DCO codes forced at its stage's path, a level run by
+/// [`within`] with no set-up of its own (the first round's force tests are
+/// its body's). Its take-down forces the codes it [`leave`](Self::leave)s:
+/// the search's initial ones from its making, the ones it found once the
+/// body has them.
 pub(crate) struct ForcedCodes<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut PhyRecord,
     path: PbusPath,
-    /// The codes the take-down forces, while it is owed; given away by
-    /// [`ForcedCodes::end`] through `&mut self`: the one `Option` "A state
-    /// is a sum" admits.
-    owed: Option<[u16; 2]>,
+    /// The codes the take-down forces.
+    leave: [u16; 2],
 }
 
 impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> ForcedCodes<'a, K, R> {
-    pub(crate) fn open(
+    /// The level, its take-down to force `initial` until the body says
+    /// otherwise.
+    pub(crate) fn new(
         counter: &'a K,
         registers: &'a mut R,
         record: &'a mut PhyRecord,
@@ -905,7 +899,7 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> ForcedCodes
             registers,
             record,
             path,
-            owed: Some(initial),
+            leave: initial,
         }
     }
 
@@ -913,10 +907,24 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> ForcedCodes
         (self.registers, self.record)
     }
 
+    /// The codes the take-down forces from now on: the ones the search
+    /// found.
+    pub(crate) fn leave(&mut self, codes: [u16; 2]) {
+        self.leave = codes;
+    }
+}
+
+impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for ForcedCodes<'_, K, R> {
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        Ok(())
+    }
+
     fn take_down(&mut self) -> Option<PhyFault> {
-        let codes = self.owed.take()?;
         let mut first = None;
-        for (selector, code) in [(Selector::DcoA, codes[0]), (Selector::DcoB, codes[1])] {
+        for (selector, code) in [
+            (Selector::DcoA, self.leave[0]),
+            (Selector::DcoB, self.leave[1]),
+        ] {
             if let Err(fault) = crate::analog::pbus::force(
                 self.counter,
                 self.registers,
@@ -928,22 +936,5 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> ForcedCodes
             }
         }
         first
-    }
-
-    /// The take-down on the success arm, with the codes the search found:
-    /// what it observed is the search's fault.
-    pub(crate) fn end(mut self, found: [u16; 2]) -> Result<(), PhyFault> {
-        if let Some(codes) = self.owed.as_mut() {
-            *codes = found;
-        }
-        self.take_down().map_or(Ok(()), Err)
-    }
-}
-
-impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Drop for ForcedCodes<'_, K, R> {
-    fn drop(&mut self) {
-        // The last resort, with the initial codes: a force test that ran
-        // out is in the record, and nobody is left to answer.
-        self.take_down();
     }
 }

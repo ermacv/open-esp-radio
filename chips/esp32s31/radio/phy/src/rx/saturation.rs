@@ -54,28 +54,30 @@ pub(crate) const RX_SATURATION_BOUND: oer_portable_time::Duration =
             + PHY_RX_SATURATION_DELAY_MICROS as u64,
     );
 
-/// PBUS in its debug mode: made by the debug mode's write, its destructor
-/// writes the work mode back on every way out.
+/// PBUS in its debug mode, a level run by [`crate::scope::within`]: the
+/// debug mode its set-up, the work mode its take-down; neither can fail.
 struct DebugMode<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> {
     registers: &'a mut R,
 }
 
-impl<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> DebugMode<'a, R> {
-    fn open(registers: &'a mut R) -> Self {
+impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> crate::scope::Level
+    for DebugMode<'_, R>
+{
+    fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
-            &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
+            &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
         );
-        Self { registers }
+        Ok(())
     }
-}
 
-impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Drop for DebugMode<'_, R> {
-    fn drop(&mut self) {
+    fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
         // The check writes the work mode alone: the pulse PBUS's clear
-        // gives an enabled Wi-Fi baseband is not the check's.
+        // gives an enabled Wi-Fi baseband is not the check's, so the
+        // answer that it must settle is not read.
         let _ = oer_chips_family_radio_phy::pbus::configure_work_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
         );
+        None
     }
 }
 
@@ -103,23 +105,23 @@ pub(crate) fn rx_saturation<
             panic!("the backend completes the saturation's settle");
         }
     }
-    let level = DebugMode::open(registers);
-    for index in 0..PHY_RX_SATURATION_PBUS_COUNT {
-        crate::analog::pbus::force(
-            counter,
-            level.registers,
-            pbus_transaction(index, parameter_002),
-            record,
-            site,
-        )?;
-    }
-    D::settle(counter, SATURATION_SETTLE);
-    let mut saturated_samples = 0_u8;
-    for _ in 0..PHY_RX_SATURATION_SAMPLE_COUNT {
-        if oer_chips_esp32s31_hal::radio::phy::iq_estimator::sample_activity(level.registers) {
-            saturated_samples = saturated_samples.wrapping_add(1);
+    crate::scope::within(DebugMode { registers }, |level| {
+        for index in 0..PHY_RX_SATURATION_PBUS_COUNT {
+            crate::analog::pbus::force(
+                counter,
+                level.registers,
+                pbus_transaction(index, parameter_002),
+                record,
+                site,
+            )?;
         }
-    }
-    drop(level);
-    Ok(PhyRxSaturation { saturated_samples })
+        D::settle(counter, SATURATION_SETTLE);
+        let mut saturated_samples = 0_u8;
+        for _ in 0..PHY_RX_SATURATION_SAMPLE_COUNT {
+            if oer_chips_esp32s31_hal::radio::phy::iq_estimator::sample_activity(level.registers) {
+                saturated_samples = saturated_samples.wrapping_add(1);
+            }
+        }
+        Ok(PhyRxSaturation { saturated_samples })
+    })
 }

@@ -289,7 +289,14 @@ settle counter, and it writes the coefficient tables into the place its caller
 lends. Tracking lends a copy and publishes it to the state by one assignment
 only after an outcome with its DC tables; a fault leaves the state's tables as
 they were. Its levels (the shared field, a bank's RX-on, the PBUS debug mode)
-are guards whose destructors take them down on every way out.
+are run by one scope, [`scope::within`](src/scope.rs), as are the other
+receive leaves' (the crystal duty's set-up, the RX DCO control's clearing,
+the saturation check's debug mode). A level is its set-up and its take-down;
+the scope makes the guard before the set-up's first write, its destructor
+runs the take-down once on every way out, a set-up that failed in its middle
+included, and the scope answers the set-up's fault, else the body's, else
+the take-down's, else the body's answer. No procedure holds a level's
+guard.
 Other required 1–20 us hardware settles are `oer_portable_settle` holds on
 the settle counter the caller gives beside its timer (`executor::wait::PhyTimer`):
 on the chip, the HAL's `CycleCounter` at the CPU rate the runtime handover adopted.

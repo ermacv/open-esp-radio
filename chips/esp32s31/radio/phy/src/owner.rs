@@ -147,7 +147,6 @@ pub(crate) trait WriteBackPort {
     type Error;
     fn txdc(&mut self, fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxDcPwdetFields);
     fn txiq(&mut self, fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxIqToneControlFields);
-    fn rx_dco(&mut self, field: oer_chips_esp32s31_hal::radio::phy::rx_dco::RxDcoControlField);
     fn read(
         &mut self,
         register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
@@ -160,8 +159,7 @@ pub(crate) trait WriteBackPort {
 }
 
 /// Write back what the restore slot owed (the take-down's step after it
-/// asked): register fields as they were saved, the newest RX-DCO capture
-/// first; the Bluetooth TX-power control's low byte to both low registers
+/// asked): register fields as they were saved; the Bluetooth TX-power control's low byte to both low registers
 /// and its high field into each high register as it reads, every register
 /// attempted (one whose read missed has no byte to merge and is not
 /// written). The answer is the analog writes' outcome.
@@ -180,13 +178,6 @@ pub(crate) fn write_back(
         }
         Owed::TxIqToneControl(fields) => {
             port.txiq(fields);
-            Written::NotNeeded
-        }
-        Owed::RxDcoControl(newest, older) => {
-            port.rx_dco(newest);
-            if let Some(older) = older {
-                port.rx_dco(older);
-            }
             Written::NotNeeded
         }
         Owed::BluetoothTxPowerControl { low, high } => {

@@ -333,8 +333,10 @@ gives `PhyLoan` (the same with the grant-protect request). The PHY's
 take-down ends what such loans left: `end_phy_obligations` withdraws the
 grant-protect request and answers what the restore slot owed (`Owed`, with
 the saved fields), holding none after it; the take-down writes it back
-through the HAL's atoms (`baseband::write_back_*`,
-`rx_dco::write_back_control`, the Bluetooth control's analog registers).
+through the HAL's atoms (`baseband::write_back_*`, the Bluetooth control's
+analog registers). The RX-DCO control field is not in the slot: a
+calibration clears it and leaves it at the value a stand run found it to
+hold (`rx_dco::clear_control`, `rx_dco::leave_control`).
 TSENS's release is total: held, released; not held, nothing. The right
 comes back for the reunion only through that take-down. A channel operation takes the client's
 `channel_hal`, a borrow of the domain and the MAC. Letting a loan go gives

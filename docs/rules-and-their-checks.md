@@ -58,6 +58,8 @@ fails it, and so does a stale entry.
 | | That a stop leaves the state its start begins from, and every split has its reunion | review |
 | A level is a guard | Lints: `mem_forget`, which holds the spelling, not the property (a guard can be leaked another way); `let_underscore_drop`, a guard dropped at once | build |
 | | That a level's set-up has its guard | review |
+| | A stop without a wait answers through its scope: the PHY's `scope::within` tests (the four outcomes in their order, a set-up failed in its middle taken down once, nested scopes taken down in reverse, a take-down's writes after its failed wait) and the receive leaves' journal tests of each level on either arm | build |
+| | That such a level is run by its scope and held by no procedure | review |
 | Runtime panics | The panic lints of the workspace's table, `get_unwrap`, `string_slice`, `arithmetic_side_effects` | build |
 | | The image's panic budgets (`runtime-panics.txt`, `bootstrap-panics.txt`) | report |
 | Sans-IO crates | `layers.rs`: `every_crate_above_the_unsafe_boundary_forbids_unsafe_code`, `root_policy_is_an_unconditional_inner_attribute`, `sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners`, `protocol_cores_never_wait_outside_their_tests`, `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |

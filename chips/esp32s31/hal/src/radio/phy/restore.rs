@@ -1,7 +1,6 @@
 //! One restore authority shared by mutually exclusive PHY calibrations.
 //!
-//! TX-DC PWDET, TX-IQ tone control, RX-DCO control and Bluetooth TX-power
-//! control each capture register fields, replace them for a calibration and
+//! TX-DC PWDET, TX-IQ tone control and Bluetooth TX-power control each capture register fields, replace them for a calibration and
 //! restore them afterwards. The restricted PAC performs only the capture,
 //! replacement and restore transactions. This slot decides which calibration
 //! owns the single restore obligation and rejects an interloper before any
@@ -9,11 +8,8 @@
 //! slot is occupied.
 
 use super::registration::{PhyRegistration, PhyRegistrationEpoch};
+use crate::radio::phy::baseband::{TxDcPwdetFields, TxIqToneControlFields};
 use crate::radio::phy::i2c::Placed;
-use crate::radio::phy::{
-    baseband::{TxDcPwdetFields, TxIqToneControlFields},
-    rx_dco::RxDcoControlField,
-};
 
 /// Preparing TX-DC PWDET was rejected before any register access.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,24 +49,6 @@ pub enum TxIqToneControlRestoreError {
     RestoreNotPending,
 }
 
-/// Preparing an RX-DCO control restore was rejected before register access.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RxDcoControlPrepareError {
-    /// The physical temperature/SAR-I2C owner is idle (`TemperatureIdle`).
-    TemperatureUnavailable,
-    /// A different calibration owns the shared restore slot.
-    RestorePending,
-    /// Both reviewed RX-DCO nesting levels already own saved fields.
-    RestoreStackFull,
-}
-
-/// Restoring RX-DCO control was rejected before register access.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RxDcoControlRestoreError {
-    /// No RX-DCO control field is awaiting restoration.
-    RestoreNotPending,
-}
-
 /// Preparing the Bluetooth TX-power analog-control restore was rejected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BluetoothTxPowerControlPrepareError {
@@ -96,8 +74,6 @@ pub(super) enum Restore {
     Empty,
     TxDcPwdet(TxDcPwdetFields),
     TxIqToneControl(TxIqToneControlFields),
-    RxDcoControlOne(RxDcoControlField),
-    RxDcoControlTwo(RxDcoControlField, RxDcoControlField),
     BluetoothTxPowerControl {
         low: u8,
         high: Placed,
@@ -114,8 +90,6 @@ pub enum Owed {
     TxDcPwdet(TxDcPwdetFields),
     /// TX-IQ's tone-control image.
     TxIqToneControl(TxIqToneControlFields),
-    /// RX-DCO's control field, newest first, and a nested capture under it.
-    RxDcoControl(RxDcoControlField, Option<RxDcoControlField>),
     /// The Bluetooth TX-power control's low byte and high field.
     BluetoothTxPowerControl { low: u8, high: Placed },
 }
@@ -189,8 +163,6 @@ impl PhyRouteState {
             Restore::TemperatureIdle | Restore::Empty => return Owed::Nothing,
             Restore::TxDcPwdet(fields) => Owed::TxDcPwdet(fields),
             Restore::TxIqToneControl(fields) => Owed::TxIqToneControl(fields),
-            Restore::RxDcoControlOne(field) => Owed::RxDcoControl(field, None),
-            Restore::RxDcoControlTwo(first, second) => Owed::RxDcoControl(second, Some(first)),
             Restore::BluetoothTxPowerControl { low, high } => {
                 Owed::BluetoothTxPowerControl { low, high }
             }
@@ -261,41 +233,6 @@ impl PhyRouteState {
         };
         restore(fields);
         self.restore = Restore::Empty;
-        Ok(())
-    }
-
-    /// Push one RX-DCO control capture onto the two-entry LIFO.
-    ///
-    /// The crystal-duty operation masks this field around a nested RX-DCO
-    /// calibration which independently performs the same sequence.
-    pub(crate) fn prepare_rx_dco_with(
-        &mut self,
-        capture: impl FnOnce() -> RxDcoControlField,
-    ) -> Result<(), RxDcoControlPrepareError> {
-        if self.temperature_unavailable() {
-            return Err(RxDcoControlPrepareError::TemperatureUnavailable);
-        }
-        self.restore = match self.restore {
-            Restore::Empty => Restore::RxDcoControlOne(capture()),
-            Restore::RxDcoControlOne(first) => Restore::RxDcoControlTwo(first, capture()),
-            Restore::RxDcoControlTwo(..) => return Err(RxDcoControlPrepareError::RestoreStackFull),
-            _ => return Err(RxDcoControlPrepareError::RestorePending),
-        };
-        Ok(())
-    }
-
-    /// Restore the most recent RX-DCO control capture.
-    pub(crate) fn restore_rx_dco_with(
-        &mut self,
-        restore: impl FnOnce(RxDcoControlField),
-    ) -> Result<(), RxDcoControlRestoreError> {
-        let (field, next) = match self.restore {
-            Restore::RxDcoControlOne(first) => (first, Restore::Empty),
-            Restore::RxDcoControlTwo(first, second) => (second, Restore::RxDcoControlOne(first)),
-            _ => return Err(RxDcoControlRestoreError::RestoreNotPending),
-        };
-        restore(field);
-        self.restore = next;
         Ok(())
     }
 

@@ -138,6 +138,7 @@ mod hardware;
 mod lifecycle;
 mod ordinal;
 mod rx;
+mod scope;
 pub mod state;
 pub mod tracking;
 mod tx;
