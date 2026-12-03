@@ -96,6 +96,7 @@ type Names = BTreeMap<String, BTreeSet<Code>>;
 
 /// What stops a scan: a file that cannot be read or parsed, or a module
 /// whose file is not among the sources.
+#[derive(Debug)]
 struct Unreadable(String);
 
 /// Where a module body lies: its file, the directory of its child modules,
@@ -556,7 +557,9 @@ fn sources(root: &Path, member: &str, files: &mut Files) -> Result<(), Unreadabl
                 if path.file_name().is_some_and(|name| name != "target") {
                     pending.push(path);
                 }
-            } else if path.extension().is_some_and(|extension| extension == "rs")
+                continue;
+            }
+            if path.extension().is_some_and(|extension| extension == "rs")
                 && let Ok(relative) = path.strip_prefix(root)
             {
                 let text = std::fs::read_to_string(&path).map_err(unreadable(&path))?;
@@ -656,51 +659,49 @@ fn package(manifest: &str, files: &[(&str, &str)]) -> Result<Vec<String>, Unread
     )
 }
 
-/// `package`'s findings, for a test.
-fn findings_of(manifest: &str, files: &[(&str, &str)]) -> Vec<String> {
-    package(manifest, files).unwrap_or_else(|Unreadable(reason)| panic!("{reason}"))
-}
-
 #[test]
 fn a_used_entry_is_not_found_and_an_unused_one_is() {
-    let found = findings_of(
+    let found = package(
         "[dependencies]\nserde_json = \"1\"\nhex = \"0.4\"\n",
         &[(
             "src/lib.rs",
             "pub fn f() -> serde_json::Value { serde_json::Value::Null }\n",
         )],
-    );
+    )
+    .expect("the package scans");
     assert_eq!(found, ["normal hex: named by no code"]);
 }
 
 #[test]
 fn comments_strings_fields_and_inner_path_segments_name_no_crate() {
-    let found = findings_of(
+    let found = package(
         "[dependencies]\ntoml = \"1\"\n",
         &[(
             "src/lib.rs",
             "//! toml::Value\n/// toml::from_str\n// toml::de\npub const P: &str = \"toml::x\";\n\
              pub fn f(s: S) { s.toml; crate::toml::g(); self::toml::h(); }\n",
         )],
-    );
+    )
+    .expect("the package scans");
     assert_eq!(found, ["normal toml: named by no code"]);
 }
 
 #[test]
 fn a_use_and_an_extern_crate_name_a_crate() {
-    let found = findings_of(
+    let found = package(
         "[dependencies]\nhex = \"0.4\"\nlinked = \"1\"\nsha2 = \"0.10\"\n",
         &[(
             "src/main.rs",
             "use hex;\nextern crate linked as _;\nuse sha2::Digest as _;\nfn main() {}\n",
         )],
-    );
+    )
+    .expect("the package scans");
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 #[test]
 fn a_dev_entry_used_only_by_tests_is_not_found() {
-    let found = findings_of(
+    let found = package(
         "[dependencies]\nserde = \"1\"\n[dev-dependencies]\ntempfile = \"3\"\nobject = \"0.39\"\nproptest = \"1\"\n",
         &[
             (
@@ -714,13 +715,14 @@ fn a_dev_entry_used_only_by_tests_is_not_found() {
             ("tests/run.rs", "#[test] fn t() { tempfile::tempdir(); }\n"),
             ("benches/b.rs", "fn b() { proptest::x(); }\n"),
         ],
-    );
+    )
+    .expect("the package scans");
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 #[test]
 fn a_normal_entry_named_only_by_tests_is_found_as_theirs() {
-    let found = findings_of(
+    let found = package(
         "[dependencies]\nhex = \"0.4\"\nsha2 = \"0.10\"\nzeroize = \"1\"\n",
         &[
             (
@@ -734,7 +736,8 @@ fn a_normal_entry_named_only_by_tests_is_found_as_theirs() {
             ),
             ("src/other.rs", "fn c() { zeroize::x(); }\n"),
         ],
-    );
+    )
+    .expect("the package scans");
     assert_eq!(
         found,
         [
@@ -747,10 +750,11 @@ fn a_normal_entry_named_only_by_tests_is_found_as_theirs() {
 
 #[test]
 fn a_dev_entry_named_only_by_production_code_is_found() {
-    let found = findings_of(
+    let found = package(
         "[dependencies]\nclap = \"4\"\n[dev-dependencies]\nclap = { version = \"4\", features = [\"env\"] }\ntoml = \"1\"\n",
         &[("src/main.rs", "fn main() { clap::x(); toml::y(); }\n")],
-    );
+    )
+    .expect("the package scans");
     assert_eq!(
         found,
         [
@@ -762,45 +766,49 @@ fn a_dev_entry_named_only_by_production_code_is_found() {
 
 #[test]
 fn a_renamed_entry_is_named_by_its_new_name() {
-    let found = findings_of(
+    let found = package(
         "[dependencies]\njson = { package = \"serde_json\", version = \"1\" }\nold = { package = \"other\", version = \"1\" }\nshared = { workspace = true }\nplain = { workspace = true }\n",
         &[(
             "src/lib.rs",
             "pub fn f() { json::x(); other::y(); shared_package::z(); shared::w(); plain::v(); }\n",
         )],
-    );
+    )
+    .expect("the package scans");
     assert_eq!(found, ["normal old: named by no code"]);
 }
 
 #[test]
 fn a_package_is_named_by_its_library_name() {
-    let found = findings_of(
+    let found = package(
         "[dependencies]\nmd-5 = \"0.10\"\nserde-json = \"1\"\n",
         &[("src/lib.rs", "pub fn f() { md5::x(); serde_json::y(); }\n")],
-    );
+    )
+    .expect("the package scans");
     assert!(found.is_empty(), "{}", found.join("\n"));
-    let found = findings_of(
+    let found = package(
         "[dependencies]\nmd-5 = \"0.10\"\n",
         &[("src/lib.rs", "pub fn f() { md_5::x(); }\n")],
-    );
+    )
+    .expect("the package scans");
     assert_eq!(found, ["normal md-5: named by no code"]);
 }
 
 #[test]
 fn a_build_entry_is_named_by_the_build_script_and_a_target_entry_counts() {
-    let found = findings_of(
+    let found = package(
         "[build-dependencies]\ncc = \"1\"\nunused = \"1\"\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n",
         &[
             ("build.rs", "fn main() { cc::Build::new(); }\n"),
             ("src/lib.rs", "pub fn f() { libc::x(); }\n"),
         ],
-    );
+    )
+    .expect("the package scans");
     assert_eq!(found, ["build unused: named by no code"]);
 }
 
 #[test]
 fn binaries_and_their_modules_are_production_code() {
-    let found = findings_of(
+    let found = package(
         "[package]\nname = \"p\"\n[dependencies]\na = \"1\"\nb = \"1\"\nc = \"1\"\nd = \"1\"\n[[bin]]\nname = \"x\"\npath = \"tool/x.rs\"\n",
         &[
             ("src/bin/one.rs", "mod helper;\nfn main() { a::x(); }\n"),
@@ -808,25 +816,27 @@ fn binaries_and_their_modules_are_production_code() {
             ("src/bin/two/main.rs", "fn main() { c::x(); }\n"),
             ("tool/x.rs", "fn main() { d::x(); }\n"),
         ],
-    );
+    )
+    .expect("the package scans");
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 #[test]
 fn an_inner_test_configuration_makes_its_file_test_code() {
-    let found = findings_of(
+    let found = package(
         "[dependencies]\nhex = \"0.4\"\n",
         &[
             ("src/lib.rs", "mod checks;\n"),
             ("src/checks.rs", "#![cfg(test)]\nfn t() { hex::x(); }\n"),
         ],
-    );
+    )
+    .expect("the package scans");
     assert_eq!(found, ["normal hex: named by tests"]);
 }
 
 #[test]
 fn a_path_module_may_leave_its_directory() {
-    let found = findings_of(
+    let found = package(
         "[dependencies]\nhex = \"0.4\"\n[dev-dependencies]\nsha2 = \"0.10\"\n",
         &[
             (
@@ -836,7 +846,8 @@ fn a_path_module_may_leave_its_directory() {
             ("tests/support/shared.rs", "pub fn s() { hex::x(); }\n"),
             ("tests/t.rs", "fn t() { sha2::y(); }\n"),
         ],
-    );
+    )
+    .expect("the package scans");
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
@@ -856,13 +867,14 @@ fn a_module_without_its_file_stops_the_scan() {
 
 #[test]
 fn an_attribute_names_a_crate_as_its_item_does() {
-    let found = findings_of(
+    let found = package(
         "[dependencies]\nthiserror = \"2\"\nclap = { version = \"4\", optional = true }\n[dev-dependencies]\npostcard-schema = \"0.2\"\n",
         &[(
             "src/lib.rs",
             "#[derive(Debug, thiserror::Error)]\npub enum E {}\n#[cfg(feature = \"clap\")]\n\
              #[derive(clap::Args)]\npub struct A;\n#[derive(postcard_schema::Schema)]\n#[cfg(test)]\nstruct T;\n",
         )],
-    );
+    )
+    .expect("the package scans");
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
