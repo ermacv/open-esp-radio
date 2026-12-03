@@ -246,3 +246,49 @@ fn a_console_that_does_not_come_back_is_refused_at_the_bound() {
     );
     assert!(dut.link().is_none());
 }
+
+/// A link on boot 100 whose device sent a message nobody asked for before
+/// its Hello, which the link has read.
+fn link_with_an_unasked_message() -> oer_tools_hil_link::Link {
+    use oer_protocols_hil_protocol::base::{RejectReason, Rejected};
+    let (mut device, link) = oer_tools_hil_link::test_support::Device::new(100);
+    device.send(0, Rejected(RejectReason::Busy));
+    device.send(0, crate::fakes::hello());
+    std::thread::spawn(move || crate::fakes::answer(device, crate::fakes::Behavior::Mute));
+    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
+    link
+}
+
+#[test]
+fn what_the_link_before_a_restart_counted_is_kept() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = link_with_an_unasked_message();
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults()).with_hello(HELLO);
+    board.boots.set(101);
+    assert_eq!(dut.follow_restart().map(|boot| boot.boot_id), Ok(101));
+    assert_eq!(
+        dut.counts().lines(),
+        ["boot 0000000000000064: 0 messages missing, 1 unawaited"]
+    );
+}
+
+#[test]
+fn what_the_link_before_a_reopened_console_counted_is_kept_once_for_its_boot() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = link_with_an_unasked_message();
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
+        .with_hello(HELLO)
+        .with_reopens(5, std::time::Duration::ZERO);
+    board.closing_links.set(1);
+    assert_eq!(
+        dut.reopen_console()
+            .map(|(boot, reopenings)| (boot.boot_id, reopenings)),
+        Ok((100, 1))
+    );
+    assert_eq!(
+        dut.counts().lines(),
+        ["boot 0000000000000064: 0 messages missing, 1 unawaited"]
+    );
+}

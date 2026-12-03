@@ -44,7 +44,7 @@ const SCENARIO: Scenario = Scenario::new("test", "test-image", &[SERVICE]);
 fn run_cases(link: oer_tools_hil_link::Link, cases: &[&Case]) -> Vec<Outcome> {
     let board = crate::fakes::FakeBoard::new(Vec::new());
     let mut dut = [crate::dut::Dut::new(Some(link), &board, IMAGE, defaults())];
-    run::cases(&mut dut, &SCENARIO, cases, &mut Vec::new()).outcomes
+    run::cases(&mut dut, &SCENARIO, cases, &mut Vec::new(), &mut Vec::new()).outcomes
 }
 
 /// The identity of the image the tests built.
@@ -63,10 +63,18 @@ fn hello() -> Hello {
     }
 }
 
-/// Serve the image's key pages, then answer `Ask(n)` with `Told(n + 1)`,
-/// refuse `Ask(0)`, leave `Ask(1)` unanswered and reboot on `Ask(2)`.
+/// Say Hello and [`answer`].
 fn serve(mut device: Device) {
     device.send(0, hello());
+    answer(device);
+}
+
+/// Serve the image's key pages, then answer `Ask(n)` with `Told(n + 1)`,
+/// refuse `Ask(0)`, leave `Ask(1)` unanswered and reboot on `Ask(2)`. Before
+/// its answer, `Ask(UNASKED)` sends a message nobody asked for, `Ask(GAP)`
+/// skips two numbers of its sequence, `Ask(TORN)` writes a torn frame and
+/// `Ask(NOTE)` a line of text.
+fn answer(mut device: Device) {
     while let Some(request) = device.request() {
         if let Some(GetImageKeys { first }) = request.decode() {
             let keys = SERVED
@@ -98,11 +106,26 @@ fn serve(mut device: Device) {
                 0 => device.send(request.request_id, Rejected(RejectReason::Busy)),
                 1 => {}
                 2 => device.reboot(device.boot_id + 1, hello()),
-                _ => device.send(request.request_id, Told(value + 1)),
+                _ => {
+                    match value {
+                        UNASKED => device.send(0, Told(0)),
+                        GAP => device.sequence += 2,
+                        TORN => device.write(&[0, 0x05, 1, 2, 0]),
+                        NOTE => device.write(b"\nwritten before the reset\n"),
+                        _ => {}
+                    }
+                    device.send(request.request_id, Told(value + 1));
+                }
             }
         }
     }
 }
+
+/// The requests whose answer follows a fault of the line ([`serve`]).
+const UNASKED: u8 = 100;
+const GAP: u8 = 101;
+const TORN: u8 = 102;
+const NOTE: u8 = 103;
 
 fn ask(value: u8) -> impl Fn(&mut Cx<'_>) -> Result<(), Failure> {
     move |cx| {
@@ -170,7 +193,7 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
     let board = crate::fakes::FakeBoard::new(Vec::new());
     let mut dut = [crate::dut::Dut::new(Some(link), &board, IMAGE, defaults())];
     let mut out = Vec::new();
-    run::cases(&mut dut, &SCENARIO, &selected, &mut out);
+    run::cases(&mut dut, &SCENARIO, &selected, &mut out, &mut Vec::new());
     let out = String::from_utf8(out).unwrap();
     assert!(
         out.contains("boot 000000000000000b: the previous boot ended with reset Software (raw 12), post-mortem None"),
@@ -483,40 +506,6 @@ fn the_results_of_a_run_name_no_case_left_out_by_its_build() {
 }
 
 #[test]
-fn a_case_runs_router_operations_and_an_unanswered_router_leaves_it_incomplete() {
-    use oer_tools_lab_client::protocol::RouterOperation;
-    fn probe(cx: &mut Cx<'_>) -> Result<(), Failure> {
-        let answer = cx.router(RouterOperation::VerifyRuntime)?;
-        check(answer == serde_json::json!(null), format!("{answer}"))?;
-        cx.router(RouterOperation::GroupRekeySeconds).map(drop)
-    }
-    let (device, link) = Device::new(7);
-    thread::spawn(move || serve(device));
-    let mut board = crate::fakes::FakeBoard::new(Vec::new());
-    board.router = |request| match request {
-        RouterOperation::VerifyRuntime => Ok(serde_json::Value::Null),
-        _ => Err("ssh refused".to_owned()),
-    };
-    let mut dut = [crate::dut::Dut::new(Some(link), &board, IMAGE, defaults())];
-    let case = Case {
-        name: "router",
-        run: probe,
-    };
-    let outcomes = run::cases(&mut dut, &SCENARIO, &[&case], &mut Vec::new()).outcomes;
-    assert!(
-        matches!(&outcomes[..], [Outcome { verdict: Verdict::Incomplete(why), .. }] if why.contains("ssh refused")),
-        "{outcomes:?}"
-    );
-    assert_eq!(
-        *board.routed.borrow(),
-        [
-            RouterOperation::VerifyRuntime,
-            RouterOperation::GroupRekeySeconds
-        ]
-    );
-}
-
-#[test]
 fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
     fn measured(cx: &mut Cx<'_>) -> Result<(), Failure> {
         cx.measure("throughput", serde_json::json!({ "mbps": 42.5 }));
@@ -540,7 +529,13 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
         name: "load",
         run: measured,
     };
-    let ran = run::cases(&mut dut, &SCENARIO, &[&case], &mut Vec::new());
+    let ran = run::cases(
+        &mut dut,
+        &SCENARIO,
+        &[&case],
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
     assert_eq!(
         ran.measurements,
         [run::Measurement {
@@ -652,7 +647,13 @@ fn a_case_reaches_each_device_by_its_role_and_an_unknown_or_unnamed_one_is_incom
         },
     ];
     let selected = cases.iter().collect::<Vec<_>>();
-    let ran = run::cases(&mut duts, &PAIR, &selected, &mut Vec::new());
+    let ran = run::cases(
+        &mut duts,
+        &PAIR,
+        &selected,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
     assert_eq!(
         verdicts(&ran.outcomes),
         [
@@ -680,6 +681,191 @@ fn a_stand_that_gives_another_count_of_devices_runs_no_case() {
         name: "never",
         run: |cx| ask(4)(cx),
     };
-    let ran = run::cases(&mut duts, &PAIR, &[&case], &mut Vec::new());
+    let ran = run::cases(&mut duts, &PAIR, &[&case], &mut Vec::new(), &mut Vec::new());
     assert_eq!(verdicts(&ran.outcomes), [(None, 2)]);
+}
+
+/// Run the one case `ask(value)` on a fresh device of boot `boot_id`: its
+/// verdict and what the run printed.
+fn run_one(boot_id: u64, value: u8) -> (Vec<(Option<&'static str>, u8)>, String) {
+    let (device, link) = Device::new(boot_id);
+    let server = thread::spawn(move || serve(device));
+    let case = Case {
+        name: "asks",
+        run: match value {
+            UNASKED => |cx| ask(UNASKED)(cx),
+            GAP => |cx| ask(GAP)(cx),
+            TORN => |cx| ask(TORN)(cx),
+            _ => |cx| ask(7)(cx),
+        },
+    };
+    let board = crate::fakes::FakeBoard::new(Vec::new());
+    let mut dut = [crate::dut::Dut::new(Some(link), &board, IMAGE, defaults())];
+    let mut out = Vec::new();
+    let outcomes = run::cases(&mut dut, &SCENARIO, &[&case], &mut out, &mut Vec::new()).outcomes;
+    drop(dut);
+    server.join().unwrap();
+    (verdicts(&outcomes), String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn a_clean_run_prints_no_link_counters() {
+    let (verdicts, out) = run_one(30, 7);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(out, "case asks: pass\n");
+}
+
+#[test]
+fn an_unasked_message_is_printed_at_the_end_and_decides_nothing() {
+    let (verdicts, out) = run_one(31, UNASKED);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(
+        out,
+        "case asks: pass\ndevice: boot 000000000000001f: 0 messages missing, 1 unawaited\n"
+    );
+}
+
+#[test]
+fn a_gap_in_the_sequence_is_printed_at_the_end_and_decides_nothing() {
+    let (verdicts, out) = run_one(32, GAP);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(
+        out,
+        "case asks: pass\ndevice: boot 0000000000000020: 2 messages missing, 0 unawaited\n"
+    );
+}
+
+#[test]
+fn a_torn_frame_is_printed_as_the_decoder_s_loss_and_decides_nothing() {
+    let (verdicts, out) = run_one(33, TORN);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(
+        out,
+        "case asks: pass\ndevice: frames the decoder discarded: cobs_errors 1\n"
+    );
+}
+
+#[test]
+fn the_counts_name_every_boot_with_a_loss_once_and_only_the_decoder_s_losses() {
+    use oer_tools_hil_link::{BootStats, Health};
+    let stats = |boot_id, missing, unawaited| BootStats {
+        boot_id,
+        missing,
+        unawaited,
+    };
+    let quiet = Health {
+        counters: oer_protocols_hil_protocol::DecodeCounters {
+            frames: 40,
+            framing_version_errors: 1,
+            ..Default::default()
+        },
+        boots: 3,
+        running: Some(stats(3, 0, 0)),
+        past: vec![stats(1, 0, 0)],
+        notes_lost: 9,
+    };
+    let mut counts = run::Counts::default();
+    counts.add(&quiet);
+    assert_eq!(counts.lines(), Vec::<String>::new());
+    counts.add(&Health {
+        counters: oer_protocols_hil_protocol::DecodeCounters {
+            checksum_errors: 2,
+            overflows: 1,
+            ..quiet.counters
+        },
+        running: Some(stats(3, 0, 4)),
+        past: vec![stats(1, 5, 0), stats(2, 0, 0)],
+        ..quiet.clone()
+    });
+    // A console reopened on boot 3 counts it again.
+    counts.add(&Health {
+        counters: oer_protocols_hil_protocol::DecodeCounters {
+            checksum_errors: 1,
+            ..Default::default()
+        },
+        running: Some(stats(3, 2, 1)),
+        past: Vec::new(),
+        ..quiet
+    });
+    assert_eq!(
+        counts.lines(),
+        [
+            "boot 0000000000000001: 5 messages missing, 0 unawaited",
+            "boot 0000000000000003: 2 messages missing, 5 unawaited",
+            "frames the decoder discarded: checksum_errors 3, overflows 1",
+        ]
+    );
+}
+
+/// Run `case` on the fake board's device, which runs the test image on
+/// boot 50 and whose reset restarts it into boot 101: the verdicts, what the
+/// run printed and the device's diagnostic lines it printed.
+fn run_resetting(case: Case) -> (Vec<(Option<&'static str>, u8)>, String, String) {
+    let (device, link) = Device::new(50);
+    let server = thread::spawn(move || serve(device));
+    let mut board = crate::fakes::FakeBoard::new(vec![crate::fakes::rts(true, true)]);
+    board.image_up.set(true);
+    board.hello = hello;
+    board.serve = answer;
+    let mut dut =
+        [crate::dut::Dut::new(Some(link), &board, IMAGE, defaults())
+            .with_hello(crate::fakes::HELLO)];
+    let (mut out, mut notes) = (Vec::new(), Vec::new());
+    let outcomes = run::cases(&mut dut, &SCENARIO, &[&case], &mut out, &mut notes).outcomes;
+    drop(dut);
+    server.join().unwrap();
+    (
+        verdicts(&outcomes),
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(notes).unwrap(),
+    )
+}
+
+#[test]
+fn what_a_link_counted_before_a_reset_is_printed_beside_the_last_link_s() {
+    let (verdicts, out, notes) = run_resetting(Case {
+        name: "resets",
+        run: |cx| {
+            ask(UNASKED)(cx)?;
+            check(cx.reset()?.boot_id == 101, "the reset's boot")?;
+            ask(UNASKED)(cx)
+        },
+    });
+    assert_eq!(verdicts, [(Some("resets"), 0)]);
+    assert_eq!(
+        out,
+        "case resets: pass\n\
+         device: boot 0000000000000032: 0 messages missing, 1 unawaited\n\
+         device: boot 0000000000000065: 0 messages missing, 1 unawaited\n"
+    );
+    assert_eq!(notes, "");
+}
+
+#[test]
+fn a_diagnostic_line_written_before_a_reset_is_printed() {
+    let (verdicts, out, notes) = run_resetting(Case {
+        name: "resets",
+        run: |cx| {
+            ask(NOTE)(cx)?;
+            cx.reset().map(drop)
+        },
+    });
+    assert_eq!(verdicts, [(Some("resets"), 0)]);
+    assert_eq!(out, "case resets: pass\n");
+    assert_eq!(notes, "device: text: written before the reset\n");
+}
+
+#[test]
+fn a_clean_run_with_a_reset_prints_no_counters_and_no_notes() {
+    let (verdicts, out, notes) = run_resetting(Case {
+        name: "resets",
+        run: |cx| {
+            ask(7)(cx)?;
+            cx.reset()?;
+            ask(7)(cx)
+        },
+    });
+    assert_eq!(verdicts, [(Some("resets"), 0)]);
+    assert_eq!(out, "case resets: pass\n");
+    assert_eq!(notes, "");
 }

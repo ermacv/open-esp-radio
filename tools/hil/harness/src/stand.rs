@@ -20,7 +20,6 @@ use oer_tools_image_bundle::ImageBundle;
 use oer_tools_lab_arbiter::{
     claims::{AIR, Claim},
     journal::ImageIdentity,
-    readiness::ROUTER,
 };
 use oer_tools_lab_client::{
     client::Client,
@@ -316,31 +315,17 @@ impl finish::Board for StandBoard {
     fn connect(&self) -> std::result::Result<Link, String> {
         self.link(false)
     }
-
-    fn router(
-        &self,
-        request: oer_tools_lab_client::protocol::RouterOperation,
-    ) -> std::result::Result<serde_json::Value, String> {
-        self.run(Operation::Router { request })
-    }
 }
 
 /// What a run of `scenario` on the boards with `macs` leases: the boards,
-/// the router exclusively
-/// when its cases use it (they change its network), and the air as the
-/// scenario uses it, at least shared with the router.
+/// and the air as the scenario uses it.
 fn claims(macs: &[String], scenario: &Scenario) -> Vec<Claim> {
     let mut claims = macs.iter().map(|mac| Claim::board(mac)).collect::<Vec<_>>();
-    if scenario.router {
-        claims.push(Claim::exclusive(ROUTER));
-    }
-    match scenario.air {
-        Some(mode) => claims.push(Claim {
+    if let Some(mode) = scenario.air {
+        claims.push(Claim {
             resource: AIR.to_owned(),
             mode,
-        }),
-        None if scenario.router => claims.push(Claim::shared(AIR)),
-        None => {}
+        });
     }
     claims
 }
@@ -554,20 +539,8 @@ mod tests {
             [Claim::board(mac), Claim::shared(AIR)]
         );
         assert_eq!(
-            claims(&macs, &quiet.using_router()),
-            [
-                Claim::board(mac),
-                Claim::exclusive(ROUTER),
-                Claim::shared(AIR)
-            ]
-        );
-        assert_eq!(
-            claims(&macs, &quiet.using_router().using_air_exclusively()),
-            [
-                Claim::board(mac),
-                Claim::exclusive(ROUTER),
-                Claim::exclusive(AIR)
-            ]
+            claims(&macs, &quiet.using_air_exclusively()),
+            [Claim::board(mac), Claim::exclusive(AIR)]
         );
     }
 
@@ -586,19 +559,5 @@ mod tests {
                 Claim::exclusive(AIR)
             ]
         );
-    }
-
-    #[test]
-    fn two_router_runs_on_different_boards_conflict_on_the_router() {
-        use oer_tools_lab_arbiter::claims::{conflict, normalize};
-        let station = Scenario::new("wifi-station", "image", &[]).using_router();
-        let one = normalize(&claims(&["02:00:00:00:00:01".to_owned()], &station));
-        let other = normalize(&claims(&["02:00:00:00:00:02".to_owned()], &station));
-        assert!(conflict(&one, &other), "both change the router's network");
-        let quiet = Scenario::new("aes", "hil-aes", &[]);
-        assert!(!conflict(
-            &one,
-            &normalize(&claims(&["02:00:00:00:00:02".to_owned()], &quiet))
-        ));
     }
 }

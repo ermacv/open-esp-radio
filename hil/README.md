@@ -40,15 +40,16 @@ and so do the scenarios and services that serve only them (`sdk-station`,
 A scenario of several devices names each by its role
 (`Scenario::with_roles`, `Role`); its program runs with `--board
 <role>=<board>` for each, and a case reaches each through `Cx::device`.
-`Cx`'s own requests, counters and resets serve a scenario of one device; in
+`Cx`'s own requests and resets serve a scenario of one device; in
 a scenario of several they leave the case incomplete. A case that works with one
 device while another runs a long request posts it (`DeviceCx::post`) and
 takes its answer later (`DeviceCx::wait`); until then that device takes no
 other request.
 
 Equipment a scenario needs besides its boards belongs to the stand
-(`tools/lab`): a scenario that uses the lab router declares it
-(`Scenario::using_router`) and runs its operations through `Cx::router`.
+(`tools/lab`). The harness leases a scenario's boards and, for one whose
+cases turn a radio on, the air (`Scenario::using_air`,
+`Scenario::using_air_exclusively`); it reaches no other equipment.
 
 A case records measurements through `Cx::measure`: each is printed. Every
 run that opened its session writes
