@@ -1,7 +1,6 @@
 //! `cargo vendor-check`: the vendor verification application. It compares vendor revisions, records and
 //! checks provenance, compares the ROM's and the libraries' copies of a
-//! function, carries symbol lineage and audits the PHY archive. The gate runs
-//! it as a process.
+//! function, carries symbol lineage and audits the PHY archive.
 #![expect(
     clippy::allow_attributes_without_reason,
     reason = "host tool: the rule covers the code an image reaches"
