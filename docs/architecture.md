@@ -379,6 +379,47 @@ image or HAL owner decides when to reset ([unsafe boundaries](unsafe.md)).
 Code whose value is recovered knowledge or a pure algorithm is kept when it
 moves; ownership, orchestration and wiring are rebuilt.
 
+### A sequence or a machine
+
+Every operation has a state, and the two forms differ in where it lives:
+in a sequence it is the place in the text and the frame's locals, in a
+machine it is a value somebody holds. The form is chosen by who decides
+the next step.
+
+- **Our code decides.** It commands, and the other side answers only
+  what it was asked, within a bound: a register, a bus command, a
+  bounded poll. The operation is a sequence, a plain function, or an
+  `async fn` where a wait leaves its level. Its order is the order of
+  its lines, and a `match` stands only where the operation really
+  chooses. The PHY's procedures, the clocks, the analog bus and the
+  bootstrap are of this kind.
+- **The other side decides.** An input comes that was not asked for, in
+  an order we do not choose, a wrong one included: the air, a peer, the
+  host, hardware that speaks when it chooses (a receive ring that
+  fills, a transmission's status, a fault's interrupt). The state is a
+  value: an enum that has an answer for every input in every variant.
+  Where a `match` names each pair, the build checks that none is
+  missing; a wildcard arm over the state or the input gives that check
+  away. The sans-IO cores are of this kind, and a state a standard
+  names keeps that name.
+
+A place in a sequence is a value all the same where it has to exist
+outside the stack that runs it: it outlives a reset or a sleep, another
+party reads it, another task continues it, or there is one for each of
+many peers (a station's entry). Hardware is on both sides of the line:
+programmed, it is the first kind; as a source of events, the second,
+where its handler latches and the level's task holds the state.
+
+The cut is IEC 61508-7's two techniques: structured programming
+(C.2.7 in the 2000 edition: sequences, iterations and selection, so
+that a program can be analysed without running it) for what the program
+orders itself, and a finite state machine (B.2.3.2: an action for every
+input in every state, checked for completeness) for what the outside
+orders. A machine that only replays a fixed order (a step enum or a
+counter with an interpreter that carries its actions out) is a sequence
+written twice: the PHY's machines that remain are of this kind and are
+debt to remove, never a precedent to repeat.
+
 ## Execution
 
 The critical section is hart-local; staged build/run checks confine linked section
