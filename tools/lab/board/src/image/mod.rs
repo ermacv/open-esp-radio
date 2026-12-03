@@ -48,7 +48,10 @@
 //! receipt of another schema carries nothing, and the next write replaces
 //! it.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 use crate::Result;
 
@@ -92,27 +95,25 @@ pub struct Receipt {
 }
 
 impl Receipt {
-    /// The receipt a write of `snapshot` as `image` by `by` publishes: the
-    /// digests of exactly the bytes the write puts into flash.
-    pub fn of(snapshot: &Snapshot, image: &str, by: &str) -> Self {
-        let segments = snapshot
-            .segments
-            .iter()
-            .map(|segment| SegmentDigest {
-                offset: segment.offset,
-                description: segment.description.to_owned(),
-                sha256: segment.sha256.clone(),
-                bytes: segment.data.len() as u64,
-            })
-            .collect::<Vec<_>>();
-        Self {
+    /// The receipt a write of `snapshot` as `image` by `by` at `now`
+    /// publishes: the digests of exactly the bytes the write puts into
+    /// flash. A wall clock that names no time gives no receipt.
+    pub fn of(
+        snapshot: &Snapshot,
+        image: &str,
+        by: &str,
+        now: SystemTime,
+    ) -> std::result::Result<Self, oer_tools_os_durable::ClockError> {
+        let unix_millis = oer_tools_os_durable::unix_millis_at(now)?;
+        let segments = segments_of(snapshot);
+        Ok(Self {
             chip: snapshot.chip.clone(),
             image: image.to_owned(),
             digest: digest_of(&snapshot.chip, &segments),
             segments,
             by: by.to_owned(),
-            unix_millis: oer_tools_os_durable::unix_millis(),
-        }
+            unix_millis,
+        })
     }
 
     /// The digest of the segment `description` (`application`, ...).
@@ -121,6 +122,20 @@ impl Receipt {
             .iter()
             .find(|segment| segment.description == description)
     }
+}
+
+/// The segments of `snapshot`, each by its digest.
+fn segments_of(snapshot: &Snapshot) -> Vec<SegmentDigest> {
+    snapshot
+        .segments
+        .iter()
+        .map(|segment| SegmentDigest {
+            offset: segment.offset,
+            description: segment.description.to_owned(),
+            sha256: segment.sha256.clone(),
+            bytes: segment.data.len() as u64,
+        })
+        .collect()
 }
 
 /// The digest of a bundle of `chip` with `segments`: what [`carries`]
@@ -250,9 +265,12 @@ impl Store {
         })
     }
 
-    /// Begin a write of the board `device`: publish [`State::Writing`]
-    /// with the board's next generation, which the write commits with.
-    fn begin(&self, device: &DeviceId, by: &str) -> Result<u64> {
+    /// Begin a write of the board `device` at `now`: publish
+    /// [`State::Writing`] with the board's next generation, which the write
+    /// commits with. A wall clock that names no time is refused before the
+    /// state is replaced.
+    fn begin(&self, device: &DeviceId, by: &str, now: SystemTime) -> Result<u64> {
+        let unix_millis = oer_tools_os_durable::unix_millis_at(now)?;
         let _commit = COMMIT
             .lock()
             .map_err(|_| "the receipt commit lock is poisoned")?;
@@ -274,7 +292,7 @@ impl Store {
             generation,
             State::Writing {
                 by: by.to_owned(),
-                unix_millis: oer_tools_os_durable::unix_millis(),
+                unix_millis,
             },
         )?;
         Ok(generation)
@@ -411,10 +429,13 @@ pub fn write<'a>(
 ) -> Result<Written<'a>> {
     // The bytes the receipt names are the bytes written: one read.
     let snapshot = bundle.snapshot()?;
-    let receipt = Receipt::of(&snapshot, image, by);
+    // The write's one read of the wall clock, for its receipt and its
+    // `Writing` state: a clock that names no time refuses before either.
+    let now = SystemTime::now();
+    let receipt = Receipt::of(&snapshot, image, by, now)?;
     // Before the flash changes: from here until the receipt, the board
     // carries nothing anyone may rely on.
-    let generation = store.begin(device, by)?;
+    let generation = store.begin(device, by, now)?;
     let pending = match transport {
         Transport::Usb {
             port,
@@ -455,7 +476,8 @@ pub fn write<'a>(
 /// `Started` with the digest of the whole bundle, read once. The only basis
 /// for skipping a flash.
 pub fn carries(store: &Store, device: &DeviceId, bundle: &ImageBundle) -> Result<Option<Receipt>> {
-    let wanted = Receipt::of(&bundle.snapshot()?, "", "");
+    let snapshot = bundle.snapshot()?;
+    let wanted_digest = digest_of(&snapshot.chip, &segments_of(&snapshot));
     // A receipt of another schema (an older tool's) claims nothing this
     // store can compare: the board carries no known image, and the next
     // write replaces it. A damaged receipt stays an error.
@@ -464,7 +486,7 @@ pub fn carries(store: &Store, device: &DeviceId, bundle: &ImageBundle) -> Result
     }
     Ok(match store.state(device)? {
         Some(State::Started { receipt })
-            if receipt.chip == wanted.chip && receipt.digest == wanted.digest =>
+            if receipt.chip == snapshot.chip && receipt.digest == wanted_digest =>
         {
             Some(receipt)
         }

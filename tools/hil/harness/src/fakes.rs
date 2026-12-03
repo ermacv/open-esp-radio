@@ -78,18 +78,18 @@ pub(crate) struct FakeBoard {
     pub closing_links: Cell<usize>,
     /// Connections the board refuses next: the device is away from USB.
     pub absent: Cell<usize>,
-    /// How a device behaves on a link the board opens while its image runs.
+    /// How a device behaves on a link the board opens while its image runs,
+    /// after its Hello.
     pub serve: fn(Device),
-    /// The router operations the cases ran, and how the router answers.
-    pub routed: std::cell::RefCell<Vec<oer_tools_lab_client::protocol::RouterOperation>>,
-    pub router:
-        fn(&oer_tools_lab_client::protocol::RouterOperation) -> Result<serde_json::Value, String>,
+    /// The Hello of the image the board runs.
+    pub hello: fn() -> Hello,
 }
 
 impl FakeBoard {
     pub(crate) fn new(steps: Vec<Step>) -> Self {
         Self {
             serve: |device| answer(device, Behavior::Answers),
+            hello,
             steps,
             image_up: Cell::new(false),
             resets: Cell::new(0),
@@ -97,8 +97,6 @@ impl FakeBoard {
             hellos_lost: Cell::new(0),
             closing_links: Cell::new(0),
             absent: Cell::new(0),
-            routed: std::cell::RefCell::new(Vec::new()),
-            router: |_| Err("no router".to_owned()),
         }
     }
 }
@@ -120,15 +118,6 @@ impl Rung for FakeRung<'_> {
 }
 
 impl Board for FakeBoard {
-    fn router(
-        &self,
-        request: oer_tools_lab_client::protocol::RouterOperation,
-    ) -> Result<serde_json::Value, String> {
-        let answer = (self.router)(&request);
-        self.routed.borrow_mut().push(request);
-        answer
-    }
-
     fn reset(&self) -> Result<(), String> {
         let step = self.steps.first().ok_or("no rung")?;
         FakeRung(self, step)
@@ -158,7 +147,7 @@ impl Board for FakeBoard {
             thread::spawn(move || answer(device, Behavior::Mute));
             return Ok(link);
         }
-        device.send(0, hello());
+        device.send(0, (self.hello)());
         let serve = self.serve;
         thread::spawn(move || serve(device));
         Ok(link)
