@@ -1861,7 +1861,7 @@ async fn worker(
     // The radio level's task's own level, made by its entry from its proof
     // of the hart: its port's start, stop and wait take it.
     loop {
-        let life = registered(
+        let life = crate::radio::apart!(registered(
             Session {
                 timer: &timer,
                 radio: &mut radio,
@@ -1876,8 +1876,7 @@ async fn worker(
                 own: &own,
             },
             resting,
-        )
-        .await;
+        ));
         match life {
             Err(Down) => return down(inbox, &book).await.map(|never| match never {}),
             Ok(Lived::Rested(Rested {
