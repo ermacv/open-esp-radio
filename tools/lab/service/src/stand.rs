@@ -377,37 +377,15 @@ impl Drivers for StandDrivers {
 
     fn inventory(&self) -> Vec<oer_tools_lab_client::protocol::AttachedBoard> {
         let stand = self.stand().ok();
-        let report = oer_tools_lab_board::power::report_text()
-            .map(|text| oer_tools_lab_model::hubs::parse(&text))
-            .unwrap_or_default();
-        let devices = Path::new(oer_tools_lab_board::hub::SYSFS_USB_DEVICES);
-        oer_tools_lab_board::boards::attached()
-            .into_iter()
-            .map(|attached| {
-                let board = stand
-                    .as_ref()
-                    .and_then(|stand| stand.board_by_mac(&attached.mac));
-                let hub_port = oer_tools_lab_board::hub::parent(&attached.location)
-                    .map(|(hub, port)| format!("{hub}:{port}"));
-                oer_tools_lab_client::protocol::AttachedBoard {
-                    id: board.map(|board| board.id.clone()),
-                    mac: attached.mac.to_string(),
-                    location: attached.location.clone(),
-                    tty: attached.tty.as_ref().map(|tty| tty.display().to_string()),
-                    power: oer_tools_lab_board::hub::power_port(
-                        devices,
-                        &report,
-                        stand.as_ref(),
-                        &attached.location,
-                    )
-                    .map(drop)
-                    .map_err(|why| why.to_string()),
-                    warning: board
-                        .and_then(|board| board.ignored_port(hub_port.as_deref().unwrap_or("-"))),
-                    hub_port,
-                }
-            })
-            .collect()
+        // Read once: a report that could not be read or parsed is every
+        // board's cause.
+        let report = oer_tools_lab_board::power::hubs().map_err(text);
+        inventory(
+            stand.as_ref(),
+            report.as_deref().map_err(String::as_str),
+            Path::new(oer_tools_lab_board::hub::SYSFS_USB_DEVICES),
+            &oer_tools_lab_board::boards::attached(),
+        )
     }
 
     fn hubs(&self) -> std::result::Result<String, String> {
@@ -720,6 +698,40 @@ impl<'a> IntoConsole for BoardIntoConsole<'a> {
 fn air_refusal(operation: &Operation, claims: &[Claim]) -> Option<String> {
     (matches!(operation, Operation::Router { .. }) && !covers(claims, &[Claim::shared(AIR)]))
         .then(|| "a router operation radiates: the lease must hold the air".to_owned())
+}
+
+/// The attached `boards` as the inventory names them: each one's stand-file
+/// id in `stand`, its hub port and whether the stand may power-cycle it, by
+/// `uhubctl`'s `report` (or why it could not be read or parsed, which every
+/// board's `power` then names) and the sysfs USB device directory
+/// `devices`.
+fn inventory(
+    stand: Option<&Stand>,
+    report: std::result::Result<&[oer_tools_lab_model::hubs::HubStatus], &str>,
+    devices: &Path,
+    boards: &[oer_tools_lab_board::boards::Attached],
+) -> Vec<oer_tools_lab_client::protocol::AttachedBoard> {
+    boards
+        .iter()
+        .map(|attached| {
+            let board = stand.and_then(|stand| stand.board_by_mac(&attached.mac));
+            let hub_port = oer_tools_lab_board::hub::parent(&attached.location)
+                .map(|(hub, port)| format!("{hub}:{port}"));
+            oer_tools_lab_client::protocol::AttachedBoard {
+                id: board.map(|board| board.id.clone()),
+                mac: attached.mac.clone(),
+                location: attached.location.clone(),
+                tty: attached.tty.as_ref().map(|tty| tty.display().to_string()),
+                power: report.map_err(str::to_owned).and_then(|report| {
+                    oer_tools_lab_board::hub::power_port(devices, report, stand, &attached.location)
+                        .map(drop)
+                }),
+                warning: board
+                    .and_then(|board| board.ignored_port(hub_port.as_deref().unwrap_or("-"))),
+                hub_port,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

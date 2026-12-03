@@ -26,7 +26,7 @@ use crate::port::{Port, retrying};
 use crate::reset;
 use oer_tools_lab_model::rom::{RecoveryStep, ResetPath, Rung};
 
-use crate::power::{HubPower, PowerCycle, PowerLoss, ResetCauseField};
+use crate::power::{BoardPower, HubPower, PowerCycle, PowerLoss, ResetCauseField};
 
 /// How often, how long and how far apart the reset cause is read after a
 /// power cycle.
@@ -59,7 +59,7 @@ pub struct Board {
     /// Where the board was last seen; a reset or power cycle can move it.
     port: PathBuf,
     reset: Vec<ResetStep>,
-    power: Option<HubPower>,
+    power: BoardPower,
 }
 
 /// A board whose chip has a profile: the operations of its [`Board`] and
@@ -82,25 +82,22 @@ impl std::ops::Deref for ProfiledBoard {
 }
 
 impl Board {
-    /// `board` of `stand`, last seen at `port`, with the hub port that
-    /// powers it when its reset ladder includes `power`. No chip profile is
-    /// read; [`Self::profiled`] reads it.
+    /// `board` of `stand`, last seen at `port`, with what powers it: the
+    /// hub port when its reset ladder includes `power`, or why that port is
+    /// not known, which each operation that asks for its power answers. No
+    /// chip profile is read; [`Self::profiled`] reads it.
     pub fn new(
         stand: &Stand,
         board: &oer_tools_lab_model::Board,
         port: PathBuf,
     ) -> crate::stand::Result<Self> {
-        Self::with_power(
-            board,
-            port,
-            crate::power::hub_port(stand, board).map(HubPower::new),
-        )
+        Self::with_power(board, port, crate::power::hub_port(stand, board))
     }
 
     fn with_power(
         board: &oer_tools_lab_model::Board,
         port: PathBuf,
-        power: Option<HubPower>,
+        power: BoardPower,
     ) -> crate::stand::Result<Self> {
         Ok(Self {
             reference: board.reference()?,
@@ -155,9 +152,10 @@ impl Board {
         &self.port
     }
 
-    /// Whether the board resets by its hub port's power.
+    /// Whether the board resets by its hub port's power and that port is
+    /// known.
     pub fn has_power(&self) -> bool {
-        self.power.is_some()
+        matches!(self.power, BoardPower::Port(_))
     }
 }
 
@@ -260,9 +258,18 @@ impl Board {
     }
 
     fn require_power(&self) -> crate::stand::Result<&HubPower> {
-        self.power.as_ref().ok_or_else(|| {
-            "the board does not reset by power; add `power` to its `reset` in the stand file".into()
-        })
+        match &self.power {
+            BoardPower::Port(power) => Ok(power),
+            BoardPower::NotInLadder => Err(
+                "the board does not reset by power; add `power` to its `reset` in the stand file"
+                    .into(),
+            ),
+            BoardPower::Unknown(why) => Err(format!(
+                "the board resets by power, but the hub port that powers it is unknown: {why}; {}",
+                why.fix()
+            )
+            .into()),
+        }
     }
 
     /// Power the board off and on, watching it leave USB and return.
@@ -384,18 +391,27 @@ impl ProfiledBoard {
 
     /// Start the image a write left as `start` needs: nothing after the
     /// writer's own reset, else a power-on reset where the board resets by
-    /// power and an RTS reset where it does not.
+    /// power and an RTS reset where its reset ladder has no `power`. A
+    /// board whose ladder lists `power` on a port that is not known is
+    /// refused: its image stays written and not started.
     fn start(&self, start: Start) -> crate::stand::Result<()> {
         match (start, &self.power) {
             (Start::Reset, _) => Ok(()),
-            (Start::PowerOn, Some(_)) => self.power_on(),
-            (Start::PowerOn, None) => {
+            (Start::PowerOn, BoardPower::Port(_)) => self.power_on(),
+            (Start::PowerOn, BoardPower::NotInLadder) => {
                 let port = self
                     .current_port(REATTACH)
                     .ok_or("the board's port is gone")?;
                 drop(reset::reset_into_application(&port)?);
                 Ok(())
             }
+            (Start::PowerOn, BoardPower::Unknown(why)) => Err(format!(
+                "board `{}`: the image is written and not started: it starts by power, but the \
+                 hub port that powers it is unknown: {why}; {}",
+                self.reference.id,
+                why.fix()
+            )
+            .into()),
         }
     }
 
@@ -405,7 +421,7 @@ impl ProfiledBoard {
         if let Some(port) = self.current_port(Duration::ZERO) {
             return Ok(port);
         }
-        if self.power.is_none() {
+        if matches!(self.power, BoardPower::NotInLadder) {
             return Err(format!(
                 "board `{}` is not on USB and does not reset by power; a person must reset it",
                 self.reference.id
@@ -424,15 +440,17 @@ impl ProfiledBoard {
             .ok_or_else(|| "the board's port did not return after its download entry".into())
     }
 
-    /// The rungs of the board's reset ladder, in the stand file's order.
+    /// The rungs of the board's reset ladder, in the stand file's order. A
+    /// `power` rung whose hub port is not known stays, and its reset fails
+    /// with the cause.
     pub fn rungs(&self) -> Vec<Box<dyn Rung + '_>> {
         self.reset
             .iter()
-            .filter_map(|step| -> Option<Box<dyn Rung + '_>> {
+            .map(|step| -> Box<dyn Rung + '_> {
                 match step {
-                    ResetStep::UsbJtagRts => Some(Box::new(Rts(self))),
-                    ResetStep::Jtag => Some(Box::new(Jtag(self))),
-                    ResetStep::Power => self.power.as_ref().map(|_| Box::new(Power(self)) as _),
+                    ResetStep::UsbJtagRts => Box::new(Rts(self)),
+                    ResetStep::Jtag => Box::new(Jtag(self)),
+                    ResetStep::Power => Box::new(Power(self)),
                 }
             })
             .collect()
@@ -533,13 +551,6 @@ impl ProfiledBoard {
         // it appears: retry the open briefly, then reset at once.
         let serial = retrying(PORT_ACCESS, || reset::reset_into_download(&port))?;
         Ok(console::read_for(serial, BANNER))
-    }
-
-    /// [`Self::download_entry`] when the board resets by power.
-    pub fn download_entry_if_powered(
-        &self,
-    ) -> Option<impl Fn() -> crate::stand::Result<String> + '_> {
-        self.power.as_ref().map(|_| move || self.download_entry())
     }
 }
 
