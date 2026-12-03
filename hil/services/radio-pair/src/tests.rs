@@ -342,6 +342,38 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             }),
         ),
         (
+            "restore-table",
+            encoded_length(&RestoreTable::Table {
+                points: core::iter::repeat_n(
+                    RestorePoint {
+                        at: RestoreAt::Tracked { common: true },
+                        start: u8::MAX,
+                        read: FieldsRead::Read {
+                            bus: BusForRead::Opened,
+                            fields: RestoreFieldValues {
+                                rx_dco_control: u8::MAX,
+                                pwdet_table_low: u8::MAX,
+                                pwdet_calibration: u8::MAX,
+                                tone: ToneControl {
+                                    selector_high: u8::MAX,
+                                    bits_8_9: u8::MAX,
+                                    negated_step_or_attenuation: u8::MAX,
+                                    tone: ToneArm::Armed,
+                                    bits_19_21: u8::MAX,
+                                    bits_22_23: u8::MAX,
+                                    txiq_polarity_image: u8::MAX,
+                                    bits_28_31: u8::MAX,
+                                },
+                            },
+                        },
+                    },
+                    RESTORE_POINTS,
+                )
+                .collect(),
+                not_kept: u8::MAX,
+            }),
+        ),
+        (
             "bursted",
             encoded_length(&Bursted::Sent {
                 ended: u16::MAX,
@@ -377,6 +409,7 @@ fn every_request_fits_one_frame() {
             kind: TurnKind::CloseAndWake,
         }),
         encoded_length(&HandOver),
+        encoded_length(&RestoreFields),
         encoded_length(&LevelWait {
             micros: u32::MAX,
             count: u8::MAX,
@@ -412,8 +445,9 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // answers: the two snapshots share their page.
     assert_eq!(shared.len(), 13);
     // Each side's own: the sender four endpoints and four answers, the
-    // receiver eight and seven (the hand-over's, the take-down's and the
-    // warm reset's among them; the power words answer with the page).
+    // receiver nine and eight (the hand-over's, the take-down's, the warm
+    // reset's and the restore fields' among them; the power words answer
+    // with the page).
     assert_eq!(sender.len(), 13 + 8);
-    assert_eq!(receiver.len(), 13 + 17);
+    assert_eq!(receiver.len(), 13 + 19);
 }

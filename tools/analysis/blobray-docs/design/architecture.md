@@ -57,14 +57,14 @@ requires a reviewed change to the contract, not an automatic transfer.
 
 Crate boundaries enforce independent dependency and authority rules. Modules
 inside each crate divide implementation without acquiring extra capabilities.
-The command line package is `oer-tools-analysis-cli` and its executable is `blobray`; the
-Linux linker adapters are the separate `oer-tools-analysis-blobray-linker`, so a consumer that
-links, such as the vendor scenarios, does not depend on the command line.
+The command line package is `oer-tools-analysis-cli` and its executable is `blobray`.
+Linking reaches the external linker through the application's `LinkerHost` port;
+the tree holds no adapter of it.
 
 Resource provenance is `oer-tools-analysis-riscv-model::AnalysisResources`, under
 `analysis_resources` in CLI JSON and the first line of image analysis reports.
 The named `blobray-cli`, `image-checks`, `register-inventory`,
-`signature-corpus`, `vendor-scenario` and `vendor-copies` profiles select defaults;
+`signature-corpus` and `vendor-copies` profiles select defaults;
 the report records effective work units (work policy 1), admitted working-memory
 bytes and timeout milliseconds, local function-budget formulas and the value
 alternative capacity. Admission is not process RSS. An event is each fresh
@@ -149,7 +149,6 @@ listing it does not claim that the operation exercised or exhausted it.
 | `oer-tools-analysis-blobray-riscv` | execution over lifted RV32 | Concrete machine state and RV32 execution | `oer-tools-analysis-blobray-domain`, `oer-tools-analysis-riscv-model`, `oer-tools-analysis-riscv-decode`, `oer-tools-analysis-riscv-lift` |
 | `oer-tools-analysis-blobray-verification` | scenarios, comparison, record validation | Comparison relations and verdict construction | `oer-tools-analysis-blobray-domain`, `oer-tools-analysis-riscv-model` |
 | `oer-tools-analysis-blobray-application` | captured, library, field, call_arguments, references, symbols, access_groups, linking, data, in_process | Operations, inventory queries, result types and register-access selection/grouping over given executables | `oer-tools-analysis-elf`, `oer-tools-analysis-blobray-domain`, `oer-tools-analysis-blobray-artifacts`, `oer-tools-analysis-blobray-analysis`, `oer-tools-analysis-blobray-verification`, `oer-tools-analysis-riscv-model`, `oer-tools-analysis-riscv-analysis`, `oer-tools-analysis-riscv-program` |
-| `oer-tools-analysis-blobray-linker` | LLD adapter, bounded subprocess transport | External linker processes behind `LinkerHost` | `oer-tools-analysis-blobray-domain`, `oer-tools-analysis-blobray-application`, `oer-tools-analysis-riscv-model` |
 | `oer-tools-analysis-cli` | CLI, JSON wire documents | Arguments, file reads, JSON envelopes, rendering and concrete dependency selection | `oer-tools-analysis-blobray-application`, `oer-tools-analysis-blobray-domain`, `oer-tools-analysis-blobray-riscv`, `oer-tools-analysis-riscv-model`, `oer-tools-analysis-riscv-lift` |
 
 The `oer-riscv-*` crates belong to the
@@ -180,7 +179,7 @@ in the caller the callee's full authority.
 | application / in_process | Request, executables, contracts and projections | Sessions, devices, call models and records of one comparison | Executables the caller did not give |
 | analysis | Byte/image views, ISA ports and run control | Observations, hypotheses and disposable operation-local indexes | Tool discovery or input selection |
 | verification / comparison | Execution observations, coverage and declared relation | Verdict, counterexample and unsatisfied obligations | Substituting an implementation or upgrading a claim ceiling |
-| linker adapters | A fixed semantic link invocation and workspace | Linker process, dialect flags and raw evidence parsing | Research selection or verdict policy |
+| a linker adapter (none in the tree) | A fixed semantic link invocation and workspace | Linker process, dialect flags and raw evidence parsing | Research selection or verdict policy |
 
 Computation modules receive only byte sources, selected records and output
 sinks. An artifact parser validates binary structure; application validates
@@ -218,18 +217,16 @@ reason in this section. The table records the current paths and their limits;
 | Instruction decoding and semantics | [`riscv-decode`](../../riscv-decode/README.md), [`riscv-lift`](../../riscv-lift/README.md) | — | Decoder extension profiles differ explicitly; consumers share lifted operations. |
 | Function CFG and values | [`riscv-analysis`](../../riscv-analysis/README.md) | — | Coverage and semantic gaps remain explicit in canonical function records. |
 | Transfers outside the function CFG | No single owner | [`blobray-analysis::closure`](../../blobray-analysis/src/closure.rs), [`image/stack::sweep`](../../../image/stack/src/sweep.rs) | Closure follows reachable code and supplied observations, sweep scans a function's entire extent. Their scopes and unresolved-target evidence differ. |
-| Register-access bits | [`blobray-analysis::registers`](../../blobray-analysis/src/registers.rs) | One domain-parameterized CFG engine supplies read uses and stored provenance in separate passes; [`vendor/scenario::report::inspect`](../../../vendor/scenario/src/report/inspect.rs) has a separate forward interpreter | Read selection comes from load dependencies and opt-in call-result sources in the same pass, including shift selection and stack transfers; CallArgument shift reports exact uninverted wiring only for the opt-in query; comparisons omit sink sites. The read domain retains dependency sets and its original work cost. Stored provenance projects fixed bit tags from the second domain, including stack transfers and returned call mappings; different tags at a join become unknown. Inspect forgets state at joins and has its own bit masks. |
+| Register-access bits | [`blobray-analysis::registers`](../../blobray-analysis/src/registers.rs) | One domain-parameterized CFG engine supplies read uses and stored provenance in separate passes | Read selection comes from load dependencies and opt-in call-result sources in the same pass, including shift selection and stack transfers; CallArgument shift reports exact uninverted wiring only for the opt-in query; comparisons omit sink sites. The read domain retains dependency sets and its original work cost. Stored provenance projects fixed bit tags from the second domain, including stack transfers and returned call mappings; different tags at a join become unknown. |
 | Definition-to-use dependencies | No single owner | `ReadUsesEvaluator` in [`registers`](../../blobray-analysis/src/registers.rs), [`image/stack::producers`](../../../image/stack/src/producers.rs), [`image/stack::recursion`](../../../image/stack/src/recursion.rs) | Read flow tracks load bits and stack bytes; producers proves reaching definitions of indirect targets; recursion follows bounded argument construction on acyclic local paths. |
 | Callee facts | [`riscv-model::calls`](../../riscv-model/src/calls.rs): `CallSummaries`, `CallBehavior` | [`riscv-analysis::writes`](../../riscv-analysis/src/writes.rs) exposes write-effect and word-postcondition summaries through separate typed ports | `CallSummaries` shares result constants, argument-bit consumption/return wiring and IDF signature contracts. Application alone parses signature TOML; contracts supply missing summaries and validate computed ones through this same port. Blobray's `library` produces it in two analyses, bottom-up by SCC; recursion or flow-incomplete callees supply no summary. `CallBehavior` and memory effects retain separate contracts. |
-| Call-site arguments, fields and references | [`application::library::queries`](../../blobray-application/src/library/queries.rs), [`call_arguments`](../../blobray-application/src/call_arguments.rs), [`field`](../../blobray-application/src/field.rs), [`references`](../../blobray-application/src/references.rs) | [`vendor/scenario::report::inspect`](../../../vendor/scenario/src/report/inspect.rs) | Application projects canonical facts and shares whole-library outcome accounting. Inspect still computes its own register state, pointer paths and format-argument selection. |
-| Object fields | [`application::field`](../../blobray-application/src/field.rs) for root/offset access paths | [`image/stack::cha`](../../../image/stack/src/cha.rs), `riscv-analysis::writes`, [`vendor/scenario::report::inspect`](../../../vendor/scenario/src/report/inspect.rs) fields | Root/offset paths, DWARF storage types, values captured at a load PC and inspect symbolic locations remain distinct representations. Inspect remains a separate path for object-field queries. |
+| Call-site arguments, fields and references | [`application::library::queries`](../../blobray-application/src/library/queries.rs), [`call_arguments`](../../blobray-application/src/call_arguments.rs), [`field`](../../blobray-application/src/field.rs), [`references`](../../blobray-application/src/references.rs) | — | Application projects canonical facts and shares whole-library outcome accounting. |
+| Object fields | [`application::field`](../../blobray-application/src/field.rs) for root/offset access paths | [`image/stack::cha`](../../../image/stack/src/cha.rs), `riscv-analysis::writes` | Root/offset paths, DWARF storage types and values captured at a load PC remain distinct representations. |
 | Function fingerprints | [`vendor/provenance::fingerprint`](../../../vendor/provenance/src/fingerprint.rs) | — | Code and named fingerprints differ by inclusion of external target names; both share relocation normalization. |
 
 ```mermaid
 flowchart TD
     Host[CLI / JSON] --> App[Application]
-    Linker[Linker adapters] --> App
-    Linker --> Domain
     Host --> RV[RV32 backend]
     Host --> Lift
     Host --> Domain
@@ -266,10 +263,11 @@ do not add a reverse crate dependency.
 
 ## Authority and extension boundaries
 
-The host injects the decoder/executor and the linker adapter into each
-operation. Library code does not install a process-global registry, inspect
-CLI flags or read environment variables to select an implementation; several
-callers with different injections can coexist in one process.
+The host injects the decoder/executor and a linker adapter into each
+operation; the tree has no linker adapter. Library code does not install a
+process-global registry, inspect CLI flags or read environment variables to
+select an implementation; several callers with different injections can
+coexist in one process.
 
 Linking owns link planning. Its host adapter owns each external linker
 process, CLI/script dialect and raw evidence parsers. `LinkerHost` accepts a
@@ -296,7 +294,7 @@ dependencies or claims that their behavior meets Blobray's proof requirements.
 | [angr/CLE loading](https://docs.angr.io/en/latest/core-concepts/loading.html) | Objects, symbols, relocations and mapped address spaces have loader ownership | Separate artifact inventory and linked image. CLE's extern-object representation of unresolved symbols does not establish resolved behavior for Blobray. |
 | [rev.ng model](https://docs.rev.ng/user-manual/key-concepts/model/) and [artifacts and analyses](https://docs.rev.ng/user-manual/key-concepts/artifacts-and-analyses/) | Editable model is separate from derived artifacts | Separate reviewed interpretation from computed results. rev.ng analyses can update its model; Blobray analysis never changes a reviewed contract or register model. |
 | [LLD archive semantics](https://lld.llvm.org/ELF/warn_backrefs.html) | LLD and the vendor's GNU ld can select different archive members | Identify the actual linker and recipe. A synthetic analysis link cannot prove original firmware selection. |
-| [Bazel remote caching](https://bazel.build/remote/caching) | Action-result metadata is separate from content-addressed output bytes | Identify inputs and outputs by content; the vendor scenarios key reused results by their request and producer identities. |
+| [Bazel remote caching](https://bazel.build/remote/caching) | Action-result metadata is separate from content-addressed output bytes | Identify inputs and outputs by content. |
 | [bumpalo allocation limits](https://docs.rs/bumpalo/latest/bumpalo/struct.Bump.html#bump-allocation-limits) | Limits apply when obtaining backing chunks, not to each allocation in an existing chunk | Phase allocation is useful; a generic bump allocator does not establish Blobray's accounting or cleanup contract. |
 | [Rust GlobalAlloc](https://doc.rust-lang.org/std/alloc/trait.GlobalAlloc.html) and [Linux mmap](https://man7.org/linux/man-pages/man2/mmap.2.html) | Global allocation has reentrancy/unwind constraints; mappings and prefaulting do not guarantee physical memory availability | Keep capacity authority explicit. A global allocator or a successful mapping is insufficient evidence of a bounded operation. |
 

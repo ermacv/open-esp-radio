@@ -60,9 +60,10 @@ pub fn prepare(root: &Path, provider: Provider, operator: &str) -> Result<PathBu
     validate_operator(operator)?;
     let output = root.join("target/lab/fixture-install");
     fs::create_dir_all(&output)?;
-    let _lock = oer_tools_os_process::lock::FileLock::acquire(
+    let lock = oer_tools_os_process::lock::FileLock::acquire(
         &output.join("prepare.lock"),
         oer_tools_os_process::lock::Mode::Exclusive,
+        oer_tools_os_process::lock::Moved::Checkout,
     )?;
 
     let source = source_identity(root)?;
@@ -116,11 +117,13 @@ pub fn prepare(root: &Path, provider: Provider, operator: &str) -> Result<PathBu
     let final_directory = output.join(provider.as_str()).join(&bundle.generation);
     if final_directory.exists() {
         validate_existing_bundle(&final_directory, &bundle)?;
+        lock.release()?;
         return Ok(final_directory);
     }
     fs::create_dir_all(final_directory.parent().expect("generation parent"))?;
     write_json(&temporary.path().join("bundle.json"), &bundle)?;
     fs::rename(temporary.keep(), &final_directory)?;
+    lock.release()?;
     Ok(final_directory)
 }
 

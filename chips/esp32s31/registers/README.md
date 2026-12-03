@@ -202,17 +202,9 @@ isolated register-publication cases are recorded in
 
 The ordinary BA restore leaf expects three software arrays indexed by
 hardware index. Its captured multicast caller passes three scalar pointers;
-the isolated active-index-one case reads unrelated stack data. The
-vendor-only characterization runs with:
-
-```console
-cargo vendor-check scenario --chip esp32s31 wifi-ba-contract --linker path/to/ld.lld --output target/mac-ba-contract
-```
-
-Success means the pinned conditional observations match, including one
-explicit unknown-data stop. It is not a production equivalence or an on-air
-fault claim. The scenario needs only the pinned libpp/libnet80211 and the
-selected linker; it requires no production or vendor firmware image.
+the isolated active-index-one case reads unrelated stack data
+([`blobray-mac-execution-boundaries.toml`](evidence/blobray-mac-execution-boundaries.toml),
+`BLOB_MAC_BA_SCALAR_ARRAY_CONTRACT_20261104`).
 
 ## Shared TSF snapshot words
 

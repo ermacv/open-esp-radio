@@ -1133,6 +1133,7 @@ fn an_active_session_or_another_installation_refuses_an_upgrade() {
         File::open(&lock_path).unwrap(),
         &lock_path,
         oer_tools_os_process::lock::Mode::Shared,
+        oer_tools_os_process::lock::Moved::Fixed,
     )
     .unwrap()
     .unwrap();
@@ -1160,6 +1161,7 @@ fn an_active_session_or_another_installation_refuses_an_upgrade() {
             .unwrap(),
         &install_lock_path,
         oer_tools_os_process::lock::Mode::Exclusive,
+        oer_tools_os_process::lock::Moved::Fixed,
     )
     .unwrap()
     .unwrap();

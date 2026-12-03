@@ -39,7 +39,8 @@ pub enum Base {
 }
 
 impl Base {
-    fn variable(self) -> &'static str {
+    /// The variable that names the base.
+    pub const fn variable(self) -> &'static str {
         match self {
             Self::Cache => "XDG_CACHE_HOME",
             Self::Data => "XDG_DATA_HOME",
@@ -63,9 +64,16 @@ impl Base {
 /// Overrides the host-wide ESP-IDF cache directory.
 pub const ESP_IDF_CACHE_ENV: &str = "OER_IDF_CACHE";
 
+/// The variables that place [`esp_idf_cache`], in the order it reads them.
+pub const ESP_IDF_CACHE_VARIABLES: [&str; 3] = [ESP_IDF_CACHE_ENV, Base::Cache.variable(), "HOME"];
+
 /// The host-wide cache of ESP-IDF trees and tools (OpenOCD included).
 pub fn esp_idf_cache() -> Result<PathBuf> {
-    overridable(ESP_IDF_CACHE_ENV, Base::Cache, "esp-idf")
+    esp_idf_cache_in(|name| std::env::var_os(name))
+}
+
+fn esp_idf_cache_in(variable: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf> {
+    overridable_in(ESP_IDF_CACHE_ENV, Base::Cache, "esp-idf", variable)
 }
 
 /// Why no directory was located.
@@ -305,5 +313,13 @@ mod tests {
             overridable_in("OER_X", Base::Cache, "x", &env).unwrap(),
             PathBuf::from("/home/u/.cache/open-esp-radio/x")
         );
+    }
+
+    #[test]
+    fn each_variable_named_as_placing_the_esp_idf_cache_moves_it() {
+        for name in ESP_IDF_CACHE_VARIABLES {
+            let moved = esp_idf_cache_in(environment(&[(name, "/moved")])).unwrap();
+            assert!(moved.starts_with("/moved"), "{name}");
+        }
     }
 }

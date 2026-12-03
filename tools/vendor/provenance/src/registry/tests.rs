@@ -163,49 +163,11 @@ fn an_untagged_neutral_block_fails_only_the_chips_it_cites() {
 }
 
 #[test]
-fn decisions_cite_names_from_observation_and_state() {
-    let directory = tempfile::tempdir().expect("temporary decision directory");
-    std::fs::write(
-        directory.path().join("observation.rs"),
-        r#"Decision { reason: "review", lines: &[("hal/src/a.rs", "self.registers,")] }"#,
-    )
-    .expect("decision source");
-    std::fs::write(
-        directory.path().join("state.rs"),
-        r#"Decision { vendor: "phy_i2c_readReg", production: "open_phy_trace_i2c_transfer" }"#,
-    )
-    .expect("decision source");
-    let words = decision_words(&[
-        directory.path().join("observation.rs"),
-        directory.path().join("state.rs"),
-    ])
-    .expect("decision source");
-    assert_eq!(
-        words.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["open_phy_trace_i2c_transfer", "phy_i2c_readReg"]
-    );
-    assert_eq!(
-        words["phy_i2c_readReg"],
-        BTreeSet::from(["state.rs".to_owned()])
-    );
-}
-
-#[test]
 fn notes_are_scanned_but_the_generated_facts_are_not() {
     assert!(PRODUCTION.contains(&"chips"));
     assert!(generated("chips/esp32s31/vendor/facts/provenance.toml"));
     assert!(!generated("chips/esp32s31/notes/wifi/rx-walker.md"));
     assert!(!generated("chips/esp32s31/vendor/artifacts.toml"));
-}
-
-#[test]
-fn a_changed_decision_function_names_the_decisions_to_review() {
-    let files: BTreeSet<String> = ["state.rs".to_owned()].into();
-    assert_eq!(
-        review_hint(Some(&files)),
-        "; re-review the exclusions in state.rs"
-    );
-    assert_eq!(review_hint(None), "");
 }
 
 #[test]
@@ -234,7 +196,6 @@ fn accepting_reports_how_the_fingerprint_moves() {
         member: "pp.o".into(),
         symbol: "ppTxPkt".into(),
         code: code.into(),
-        decisions: vec![],
     };
     assert_eq!(
         fingerprint_move(&entry("b"), &[]),
@@ -374,7 +335,6 @@ fn two_copies(references: &[&str], qualified: &[(&str, &str)]) -> Survey {
         member: member.into(),
         symbol: "pm_parse_beacon".into(),
         code: code(artifact),
-        decisions: vec![],
     };
     let mut copies: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
     let mut qualified_at = vec![];
@@ -411,7 +371,6 @@ fn two_copies(references: &[&str], qualified: &[(&str, &str)]) -> Survey {
             references.iter().map(|r| (*r).into()).collect(),
         )],
         words: BTreeSet::new(),
-        decisions: BTreeMap::new(),
         pinned: BTreeMap::new(),
         documents: vec![],
     }

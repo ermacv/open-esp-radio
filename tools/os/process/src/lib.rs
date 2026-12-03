@@ -3,10 +3,6 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::print_stderr,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     clippy::else_if_without_else,
     reason = "host tool: the rule covers the code an image reaches"
 )]
@@ -47,7 +43,6 @@
 )]
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::expect_used,
     reason = "host tool: the ban covers the code an image reaches"
 )]
 
@@ -56,7 +51,7 @@
 
 #[allow(
     unsafe_code,
-    reason = "pre-exec child setup calls async-signal-safe libc"
+    reason = "a forked helper's setup calls async-signal-safe libc"
 )]
 pub mod child_setup;
 pub mod context;

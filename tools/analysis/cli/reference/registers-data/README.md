@@ -90,7 +90,16 @@ index value is claimed to occur.
 an indexed observation whose progression may reach it, and
 `--function NAME` (repeatable) those of that function; blocked functions it
 names, every gap and the summary are never filtered, so a selection cannot
-hide an incomplete analysis. `--group-by address|function` groups the selected
+hide an incomplete analysis. `--analyze-named` (which requires `--function`)
+analyzes only the named functions, every definition of each name in every
+input, instead of filtering the whole analysis: with `--call-summaries` their
+transitive callees are analyzed too, for their summaries only; without it
+their calls are calls the analysis cannot follow, as in the whole analysis.
+No caller of a named function is analyzed. The summary then counts the named
+functions alone and gaps stay whole; the JSON request metadata contains
+`analyzed_functions` with the names. The answer is this analysis', not a
+filter of the whole one: a value that only the whole analysis supplies (a
+callee reached only from unselected code) is absent from it. `--group-by address|function` groups the selected
 observations: one group per word (unresolved addresses first) listing each
 function by memory access kind, width and write-replacement mask
 with a count, or one group per

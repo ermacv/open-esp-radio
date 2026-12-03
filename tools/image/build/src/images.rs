@@ -177,12 +177,12 @@ mod tests {
         let directory = repository(&[
             "hil/probes/esp32s31-boot-smoke",
             "hil/images/aes",
-            "hil/probes/esp32s31-radio",
+            "hil/probes/esp32s31-rx-ring",
         ]);
         for (image, package) in [
             ("esp32s31-boot-smoke", "oer-hil-probes-esp32s31-boot-smoke"),
             ("hil-aes", "oer-hil-images-aes"),
-            ("esp32s31-radio", "oer-hil-probes-esp32s31-radio"),
+            ("esp32s31-rx-ring", "oer-hil-probes-esp32s31-rx-ring"),
         ] {
             for enforced in [
                 Enforced::Only([Check::Interrupts].into()),

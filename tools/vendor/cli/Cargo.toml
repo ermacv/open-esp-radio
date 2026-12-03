@@ -6,11 +6,9 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish = false
-description = "`cargo vendor-check`: vendor pins fetched, vendor diffs, provenance, typed scenarios, comparison probes, host stands, symbol lineage and the PHY archive audit"
+description = "`cargo vendor-check`: vendor pins fetched, vendor diffs, provenance, the ROM and library copies, symbol lineage and the PHY archive audit"
 
 [dependencies]
-oer-tools-image-build = { path = "../../image/build" }
-oer-tools-probe-codegen = { path = "../../probe/codegen" }
 oer-tools-analysis-blobray-application = { path = "../../analysis/blobray-application" }
 oer-tools-analysis-blobray-domain = { path = "../../analysis/blobray-domain" }
 oer-tools-chip-profile = { path = "../../chip/profile" }

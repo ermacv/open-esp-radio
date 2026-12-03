@@ -464,7 +464,7 @@ mod tests {
         );
         assert!(build_enforcement("oer-examples-wifi-station", true).is_err());
         assert!(matches!(
-            build_enforcement("oer-hil-probes-esp32s31-radio", true).unwrap(),
+            build_enforcement("oer-hil-probes-esp32s31-rx-ring", true).unwrap(),
             Enforced::Reported
         ));
     }

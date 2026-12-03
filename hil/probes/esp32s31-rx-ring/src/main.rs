@@ -57,6 +57,8 @@ mod radio;
 #[cfg(target_arch = "riscv32")]
 mod receive;
 #[cfg(target_arch = "riscv32")]
+mod restore;
+#[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/usb.rs"]
 mod usb;
 #[cfg(target_arch = "riscv32")]

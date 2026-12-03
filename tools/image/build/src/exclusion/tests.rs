@@ -7,14 +7,14 @@ fn the_compile_cache_is_used_by_one_build_at_a_time() {
     let first = crate::compiler::lock_compile_cache(&cache).unwrap();
     let path = cache.join("build.lock");
     assert!(
-        FileLock::try_acquire(&path, Mode::Shared)
+        FileLock::try_acquire(&path, Mode::Shared, Moved::Checkout)
             .unwrap()
             .is_none()
     );
     drop(first);
     let _second = crate::compiler::lock_compile_cache(&cache).unwrap();
     assert!(
-        FileLock::try_acquire(&path, Mode::Exclusive)
+        FileLock::try_acquire(&path, Mode::Exclusive, Moved::Checkout)
             .unwrap()
             .is_none()
     );
@@ -31,7 +31,7 @@ fn a_build_slot_is_one_of_the_host_s_slots() {
     for index in 0..slots() {
         let path = directory.path().join(format!("{index}.lock"));
         assert!(
-            FileLock::try_acquire(&path, Mode::Exclusive)
+            FileLock::try_acquire(&path, Mode::Exclusive, Moved::Checkout)
                 .unwrap()
                 .is_none()
         );

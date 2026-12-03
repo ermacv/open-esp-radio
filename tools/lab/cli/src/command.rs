@@ -31,8 +31,11 @@ pub(crate) fn owner(ctx: &Checkout, cli: OwnerCli) -> Result<std::process::ExitC
         },
         Some(OwnerCommand::Set { name }) => {
             let owner = parse(&name)?;
-            owners.set(&ctx.root, owner.clone())?;
+            let released = owners.set(&ctx.root, owner.clone())?;
             println!("{} is owned by {owner}", ctx.root.display());
+            if let oer_tools_os_process::lock::Released::NotUnlocked(error) = released {
+                eprintln!("stand: the owner is registered; its lock was not released: {error}");
+            }
         }
         Some(OwnerCommand::Merge { old, new }) => {
             let new = parse(&new)?;

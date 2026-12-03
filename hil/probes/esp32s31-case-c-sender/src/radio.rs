@@ -525,16 +525,57 @@ pub(crate) fn place(parts: SessionParts, radio_memory: &mut MaybeUninit<Radio>) 
     }
 }
 
+/// What a bring-up shows its observer, in the bring-up's order: the PHY at
+/// rest just before its registration, with its right; RF open right after
+/// the registration; RF open after the channel, where the observer may run
+/// a pass of the PHY of its own before the bring-up goes on. A closed set:
+/// each probe passes its own type.
+pub(crate) trait BringUpObserver {
+    /// The PHY at rest, its registration next.
+    fn before_registration(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>);
+    /// RF open, the registration (its cold calibration included) just done.
+    fn registered(&mut self, open: &mut RfOpen<'_, '_>);
+    /// RF open, the channel just selected: RF's guard again, or the failure
+    /// of what the observer ran.
+    async fn tuned<'a, 't>(
+        &mut self,
+        open: RfOpen<'a, 't>,
+        timer: &CooperativeTimer<'_>,
+        platform: &mut (),
+    ) -> Result<RfOpen<'a, 't>, Failure>;
+}
+
+/// The observer that observes nothing and runs nothing.
+#[derive(Default)]
+pub(crate) struct Unobserved;
+
+impl BringUpObserver for Unobserved {
+    fn before_registration(&mut self, _radio: &mut Radio, _right: &mut PhyStateRight<ChipPhy>) {}
+
+    fn registered(&mut self, _open: &mut RfOpen<'_, '_>) {}
+
+    async fn tuned<'a, 't>(
+        &mut self,
+        open: RfOpen<'a, 't>,
+        _timer: &CooperativeTimer<'_>,
+        _platform: &mut (),
+    ) -> Result<RfOpen<'a, 't>, Failure> {
+        Ok(open)
+    }
+}
+
 /// Bring Wi-Fi up in the radio system's order: the PHY's registration over
 /// the session's parts, coexistence, power (and the first reset's proof),
-/// the tracking due, RX enable and the channel.
-pub(crate) async fn bring_up<'a, 't>(
+/// the tracking due, RX enable and the channel; `observer` shown each step
+/// its trait names.
+pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     timer: &'a CooperativeTimer<'t>,
     radio: &'a mut Radio,
     right: &'a mut PhyStateRight<ChipPhy>,
     memory: &'a mut MaybeUninit<PhyState>,
     rest: Rest,
     platform: &mut (),
+    observer: &mut O,
 ) -> Result<Brought<'a, 't>, Failure> {
     let Rest {
         wifi,
@@ -547,12 +588,14 @@ pub(crate) async fn bring_up<'a, 't>(
         ap,
     } = rest;
     let _before = timer.tally().take();
+    observer.before_registration(radio, right);
     let began = timer.now();
     let registered = register(timer, radio, right, memory, platform, identity).await;
     let register_micros = micros_between(began, timer.now());
     // The registration's waits are kept whether it completed or failed.
     timer.tally().registered();
     let (mut open, register_polls) = registered?;
+    observer.registered(&mut open);
     let coexisting = open.radio().enter_coex(coex);
     let (cold, walker) = WifiCold::from_partition(wifi);
     let powered = cold.power_up(open.radio());
@@ -568,8 +611,8 @@ pub(crate) async fn bring_up<'a, 't>(
     enable_wifi_rx(&mut open);
     let channel =
         Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20).map_err(|_| (phase::CHANNEL, 0))?;
-    let (mut open, channel_micros) =
-        apart!(tune(open, &mut clocked, platform, channel, timer, &dac))?;
+    let (open, channel_micros) = apart!(tune(open, &mut clocked, platform, channel, timer, &dac))?;
+    let mut open = apart!(observer.tuned(open, timer, platform))?;
     let ceiling = Country::new(*b"DE")
         .ok()
         .and_then(RegulatoryDomain::of)

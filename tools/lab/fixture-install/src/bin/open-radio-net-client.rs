@@ -183,16 +183,12 @@ struct Owner {
 
 struct Session {
     child: Child,
-    _lock: process::lock::FileLock,
     closed: bool,
 }
 impl Session {
+    /// Start the session; [`session`] holds its lock from before the start
+    /// until after the close.
     fn start() -> Result<Self> {
-        let _lock = process::lock::FileLock::try_acquire(
-            &Path::new(STATE).join("client-session.lock"),
-            process::lock::Mode::Exclusive,
-        )?
-        .ok_or("another station DHCP session is running")?;
         let config: Ipv4 =
             serde_json::from_slice(&fs::read(Path::new(STATE).join("client-network.json"))?)?;
         if !matches!(config, Ipv4::Dhcp {}) {
@@ -213,7 +209,6 @@ impl Session {
         let child = Child::spawn_with_grace(&mut cmd, grace::RELEASES_ON_SIGTERM)?;
         Ok(Self {
             child,
-            _lock,
             closed: false,
         })
     }
@@ -321,12 +316,21 @@ impl Drop for Session {
 /// in the cleanup scope so that a cancellation does not refuse it.
 fn session() -> Result<()> {
     let _signals = process::install_signal_handlers()?;
+    // Declared before the session, so that a panic's unwinding closes the
+    // session before the lock's destructor gives the lock back.
+    let lock = process::lock::FileLock::try_acquire(
+        &Path::new(STATE).join("client-session.lock"),
+        process::lock::Mode::Exclusive,
+        process::lock::Moved::Fixed,
+    )?
+    .ok_or("another station DHCP session is running")?;
     let mut session = Session::start()?;
     let body = serve(&mut session);
     let close = process::cleanup(|| session.close());
     if ended(body, close)? == Leave::Disconnected {
         emit(serde_json::json!({"event":"disconnected"}))?;
     }
+    lock.release()?;
     Ok(())
 }
 

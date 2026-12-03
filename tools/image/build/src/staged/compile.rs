@@ -37,7 +37,7 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
     // are copied out.
     let release = cache.join(target).join(crate::FIRMWARE_PROFILE);
     let runtime_elf = {
-        let _cache = crate::compiler::lock_compile_cache(&cache)?;
+        let runtime_cache = crate::compiler::lock_compile_cache(&cache)?;
         let mut runtime = crate::runtime_command(spec, profile, "build", policy, instrumentation)?;
         runtime.env("CARGO_TARGET_DIR", &cache);
         sizes.flags("runtime", &runtime, root)?;
@@ -77,7 +77,7 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
                     "invalidate the runtime link after a fingerprint mismatch",
                 )?;
             }
-            let _slot = crate::exclusion::slot(&crate::host_build_root()?.join("tokens"))?;
+            let slot = crate::exclusion::slot(&crate::host_build_root()?.join("tokens"))?;
             values = crate::large_values::build(
                 &mut runtime,
                 log,
@@ -90,6 +90,7 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
                 "runtime",
                 output,
             )?;
+            slot.release()?;
             Ok(())
         };
         if strict {
@@ -119,6 +120,7 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
                 bundle.reports.push(file.to_owned());
             }
         }
+        runtime_cache.release()?;
         elf
     };
     let runtime_bin = output.join(files::RUNTIME_BIN);
@@ -216,7 +218,7 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
         output,
         files::BOOTSTRAP_ELF,
     )?;
-    drop(bootstrap_cache);
+    bootstrap_cache.release()?;
     Ok(Compiled {
         runtime_elf,
         runtime_crc32: crc,

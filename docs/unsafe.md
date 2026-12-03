@@ -744,7 +744,7 @@ invalid header.
 ## The host's operating-system bindings
 
 `oer-tools-os-process` holds the host's raw system calls that rustix does not
-make safe: `child_setup` for what a child does between fork and exec,
+make safe: `child_setup` for what a freshly forked helper does first,
 `launch_handoff` for the descriptor a fixed launcher passes its
 helper across `exec` (the LAB service adopts the socket systemd hands it the
 same way), and, behind the `linux-socket` feature, `linux_socket` for the

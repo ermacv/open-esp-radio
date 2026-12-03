@@ -52,14 +52,26 @@ pub const ZEROED_INPUTS_ENV: &str = "OER_IMAGE_ZEROED_INPUTS";
 /// Names the host build root instead of the user's cache directory.
 pub const BUILD_ROOT_ENV: &str = "OER_BUILD_ROOT";
 
+/// The variables that place [`host_build_root`], in the order it reads them.
+pub const BUILD_ROOT_VARIABLES: [&str; 3] = [
+    BUILD_ROOT_ENV,
+    oer_tools_os_durable::xdg::Base::Cache.variable(),
+    "HOME",
+];
+
 /// The host's directory of the image build slots: the one place every
 /// checkout of this host shares, since the slots bound the host's load.
 /// Nothing compiled lives here.
 pub fn host_build_root() -> Result<PathBuf> {
-    oer_tools_os_durable::xdg::overridable(
+    host_build_root_in(|name| std::env::var_os(name))
+}
+
+fn host_build_root_in(variable: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<PathBuf> {
+    oer_tools_os_durable::xdg::overridable_in(
         BUILD_ROOT_ENV,
         oer_tools_os_durable::xdg::Base::Cache,
         "build",
+        variable,
     )
     .map_err(|error| error.to_string().into())
 }
@@ -111,12 +123,14 @@ pub fn seed_build_cache(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// The lock of the compile cache `cache`: one build at a time, the next
-/// waiting for it.
+/// waiting for it. The cache lies in the checkout's `target/`
+/// ([`compile_cache`]).
 pub fn lock_compile_cache(cache: &Path) -> Result<oer_tools_os_process::lock::FileLock> {
     oer_tools_os_process::lock::FileLock::wait(
         &cache.join("build.lock"),
         oer_tools_os_process::lock::Mode::Exclusive,
-        &format!("waiting for another build in {}", cache.display()),
+        oer_tools_os_process::lock::Moved::Checkout,
+        || eprintln!("waiting for another build in {}", cache.display()),
     )
     .map_err(|error| error.to_string().into())
 }
@@ -333,6 +347,15 @@ fn rustflags(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_variable_named_as_placing_the_build_root_moves_it() {
+        for name in BUILD_ROOT_VARIABLES {
+            let moved =
+                host_build_root_in(|asked: &str| (asked == name).then(|| "/moved".into())).unwrap();
+            assert!(moved.starts_with("/moved"), "{name}");
+        }
+    }
 
     #[test]
     fn c_builds_emit_frame_sizes_for_the_image_target() {

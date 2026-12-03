@@ -91,6 +91,12 @@ struct Assumptions {
     /// read from it. Take it from the chip's memory map; repeat for more.
     #[arg(long = "read-only", value_name = "START:LENGTH", value_parser = parse_window)]
     read_only: Vec<ReadOnlyWindow>,
+    /// Follow pointers loaded from named or constant words: a load through a
+    /// relocation keeps its symbolic value, and an access through a pointer
+    /// loaded from an absolute address gets a root and a path. More values
+    /// stay symbolic, so the analysis takes more working memory.
+    #[arg(long)]
+    pointer_chains: bool,
 }
 
 impl Assumptions {
@@ -98,7 +104,7 @@ impl Assumptions {
         app::library::Assumptions {
             functions: &[],
             symbolic_stores: false,
-            pointer_chains: false,
+            pointer_chains: self.pointer_chains,
             abi: self.abi.map(|AbiArg::RiscvInteger| CallAbi::RiscvInteger),
             call_summaries: self.call_summaries,
             signatures: self.signatures.as_ref(),
@@ -150,6 +156,16 @@ enum Command {
         /// Keep only observations of this function; repeat for several.
         #[arg(long = "function", value_name = "NAME")]
         functions: Vec<String>,
+        /// Analyze only the functions `--function` names, every definition of
+        /// each name in every input, instead of every function. With
+        /// `--call-summaries` their transitive callees are analyzed too, for
+        /// their summaries only; without it, every call is one the analysis
+        /// cannot follow, as in the whole analysis. No caller of a named
+        /// function is analyzed, and the summary counts the named functions
+        /// alone (gaps stay whole). The answer is this analysis', not a
+        /// filter of the whole one.
+        #[arg(long, requires = "functions")]
+        analyze_named: bool,
         /// Group the selected observations by word or by function. The human
         /// format groups by address when a filter is given without it.
         #[arg(long = "group-by", value_enum)]
@@ -159,9 +175,10 @@ enum Command {
         #[command(flatten)]
         limits: InProcessOptions,
     },
-    /// Analyze every function of captured libraries in this process and report
-    /// the complete records of the named functions: every fact, expression and
-    /// value the analysis derived, with coverage and semantics completeness.
+    /// Analyze the named functions of captured libraries in this process (with
+    /// `--call-summaries`, also their transitive callees, for their summaries)
+    /// and report their complete records: every fact, expression and value the
+    /// analysis derived, with coverage and semantics completeness.
     FunctionRecords {
         /// Repeat ROLE=PATH or ROLE=pin:CHIP/ID; a function names its input by position.
         #[arg(long = "input", required = true, value_name = "ROLE=PATH")]
@@ -412,10 +429,16 @@ fn run(command: Command, format: Format) -> Result<ExitCode> {
             symbolic_stores,
             addresses,
             functions,
+            analyze_named,
             group_by,
             assumptions,
             limits,
         } => {
+            let analyzed = if analyze_named {
+                functions.clone()
+            } else {
+                Vec::new()
+            };
             let words = addresses
                 .into_iter()
                 .map(|address| {
@@ -431,6 +454,7 @@ fn run(command: Command, format: Format) -> Result<ExitCode> {
                 filter,
                 group_by.map(GroupKey::by),
                 app::library::Assumptions {
+                    functions: &analyzed,
                     call_results: &call_results,
                     symbolic_stores,
                     ..assumptions.analysis()
@@ -562,6 +586,7 @@ fn field_accesses(
                     .collect(),
                 abi: assumptions.abi,
                 call_summaries: assumptions.call_summaries,
+                pointer_chains: assumptions.pointer_chains,
                 read_only: assumptions.read_only.to_vec(),
                 offset,
                 width,
@@ -751,6 +776,7 @@ fn function_records(
                     .collect(),
                 abi: assumptions.abi,
                 call_summaries: assumptions.call_summaries,
+                pointer_chains: assumptions.pointer_chains,
                 read_only: assumptions.read_only.to_vec(),
                 functions,
                 missing,
@@ -856,6 +882,7 @@ fn mmio_diff(
                 new: described(&new_inputs, &new),
                 abi: assumptions.abi,
                 call_summaries: assumptions.call_summaries,
+                pointer_chains: assumptions.pointer_chains,
                 read_only: assumptions.read_only.to_vec(),
                 diff,
             };
@@ -1192,6 +1219,18 @@ fn register_accesses(
             out.write_all(b",\"symbolic_stores\":true")
                 .map_err(io_error)?;
         }
+        if assumptions.pointer_chains {
+            out.write_all(b",\"pointer_chains\":true")
+                .map_err(io_error)?;
+        }
+        if !assumptions.functions.is_empty() {
+            write!(
+                out,
+                ",\"analyzed_functions\":{}",
+                serde_json::to_string(assumptions.functions).map_err(json_error)?
+            )
+            .map_err(io_error)?;
+        }
         if !assumptions.call_results.is_empty() {
             write!(
                 out,
@@ -1405,6 +1444,7 @@ fn call_arguments(
                     .collect(),
                 abi: assumptions.abi,
                 call_summaries: assumptions.call_summaries,
+                pointer_chains: assumptions.pointer_chains,
                 read_only: assumptions.read_only.to_vec(),
                 symbols,
                 callers,
@@ -1546,6 +1586,7 @@ fn callers(
                     .collect(),
                 abi: assumptions.abi,
                 call_summaries: assumptions.call_summaries,
+                pointer_chains: assumptions.pointer_chains,
                 read_only: assumptions.read_only.to_vec(),
                 symbols,
                 callers,
