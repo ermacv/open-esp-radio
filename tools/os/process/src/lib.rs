@@ -11,10 +11,6 @@
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
-    clippy::unwrap_in_result,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
 )]
@@ -65,7 +61,9 @@
 pub mod child_setup;
 pub mod context;
 pub mod deadline;
+pub mod ending;
 pub mod foreground;
+pub mod grace;
 #[allow(
     unsafe_code,
     reason = "adopts the inherited lease descriptor and clears its variable"
@@ -79,7 +77,6 @@ pub use context::{Context, command};
 mod guardian;
 #[cfg(unix)]
 pub mod lock;
-#[allow(unsafe_code, reason = "signals the owned process group")]
 pub mod owned;
 #[cfg(unix)]
 pub mod proc;
@@ -173,17 +170,11 @@ pub fn exit_code(status: std::process::ExitStatus) -> std::process::ExitCode {
     std::process::ExitCode::from(code as u8)
 }
 
+/// Run `command` to its end: an error unless it exits with success. Its
+/// runtime is the caller's to bound; its shutdown is the lowest rung of
+/// [`grace`].
 pub fn run(command: &mut Command) -> Result<()> {
-    run_with_shutdown_grace(command, std::time::Duration::from_secs(1))
-}
-
-/// Give a nested supervisor time to clean up the sessions or services it owns.
-/// This bounds shutdown only; it does not limit command runtime or resources.
-pub fn run_with_shutdown_grace(
-    command: &mut Command,
-    shutdown_grace: std::time::Duration,
-) -> Result<()> {
-    let mut child = owned::Child::spawn_with_shutdown_grace(command, shutdown_grace)?;
+    let mut child = owned::Child::spawn(command)?;
     let status = child.wait()?;
     if !status.success() {
         return Err(format!(

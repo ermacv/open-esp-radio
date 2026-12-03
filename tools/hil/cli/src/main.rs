@@ -4,8 +4,10 @@
 //! builds and runs that scenario's program with the arguments that follow.
 //! The tool knows no scenario, image or result: the program's own exit code
 //! is its verdict (0 pass, 1 fail, 2 incomplete). The program runs in a
-//! process group the tool owns: a signal to the tool stops the group after
-//! [`SCENARIO_SHUTDOWN`], and the group dies with the tool however it ends.
+//! process group the tool owns: a signal to the tool stops the group, with
+//! the grace of a tool that ends a stand session
+//! ([`oer_tools_os_process::grace::ENDS_A_STAND_SESSION`]), and the group
+//! dies with the tool however it ends.
 #![expect(
     clippy::print_stdout,
     reason = "host tool: the rule covers the code an image reaches"
@@ -47,20 +49,15 @@
     )
 )]
 
-use std::{
-    process::{Command as Process, ExitCode},
-    time::Duration,
-};
+use std::process::{Command as Process, ExitCode};
+
+use oer_tools_os_process::{deadline::Deadline, ending::Ending, grace::Grace};
 
 use clap::{Parser, Subcommand};
 
 mod scenarios;
 #[cfg(test)]
 mod tests;
-
-/// How long a stopped scenario may take to finish its session: end its
-/// operations, bring the board back and release its lease.
-const SCENARIO_SHUTDOWN: Duration = Duration::from_secs(60);
 
 #[derive(Parser)]
 #[command(name = "cargo hil", about = "List and run the HIL scenarios")]
@@ -122,17 +119,27 @@ fn run(cli: Cli) -> scenarios::Result<ExitCode> {
                     "--",
                 ])
                 .args(arguments);
-            owned(&mut command, SCENARIO_SHUTDOWN)
+            // A stopped scenario finishes its session: it ends its
+            // operations, brings the board back and releases its lease.
+            owned(
+                &mut command,
+                oer_tools_os_process::grace::ENDS_A_STAND_SESSION,
+            )
         }
     }
 }
 
-/// Run `command` in an owned process group; its exit code. A cancelled
-/// tool gives the group `shutdown` before it kills it.
-fn owned(command: &mut Process, shutdown: Duration) -> scenarios::Result<ExitCode> {
-    let mut child =
-        oer_tools_os_process::owned::Child::spawn_with_shutdown_grace(command, shutdown)?;
-    Ok(oer_tools_os_process::exit_code(
-        child.wait_forwarding_cancellation()?,
-    ))
+/// Run `command` in an owned process group to its end; its exit code, in
+/// every outcome. A cancelled tool gives the group `grace` before it kills
+/// it, and says so when it had to.
+fn owned(command: &mut Process, grace: Grace) -> scenarios::Result<ExitCode> {
+    let mut child = oer_tools_os_process::owned::Child::spawn_with_grace(command, grace)?;
+    let outcome = child.wait_or_end(Deadline::never())?;
+    if let Some(Ending::Killed { grace, .. }) = outcome.ending() {
+        eprintln!(
+            "cargo hil: the scenario did not end within its grace of {} s and was killed",
+            grace.duration().as_secs()
+        );
+    }
+    Ok(oer_tools_os_process::exit_code(outcome.status()))
 }

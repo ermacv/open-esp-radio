@@ -34,7 +34,15 @@ pub fn run(ctx: &Checkout, chip: &str, args: &[OsString]) -> Result<std::process
     command.arg(scenario).args(rest);
     let label = format!("scenario {}", scenario.to_string_lossy());
     super::phase::timed(&label, || {
+        // The scenario has nothing of its own to end: the lowest rung.
         let mut child = process::owned::Child::spawn(&mut command)?;
-        Ok(process::exit_code(child.wait_forwarding_cancellation()?))
+        let outcome = child.wait_or_end(process::deadline::Deadline::never())?;
+        if let Some(process::ending::Ending::Killed { grace, .. }) = outcome.ending() {
+            eprintln!(
+                "vendor-check: the scenario did not end within its grace of {} s and was killed",
+                grace.duration().as_secs()
+            );
+        }
+        Ok(process::exit_code(outcome.status()))
     })
 }

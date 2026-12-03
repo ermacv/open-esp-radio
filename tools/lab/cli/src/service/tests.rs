@@ -1,0 +1,100 @@
+//! A leased command's end, with real children. The test binary plays every
+//! process: `role` is a test that does nothing unless [`ROLE`] names a part.
+
+use super::{Child, Ended, GRACE, supervise};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, Instant},
+};
+
+const ROLE: &str = "OER_TOOLS_LAB_CLI_TEST_ROLE";
+const DIRECTORY: &str = "OER_TOOLS_LAB_CLI_TEST_DIRECTORY";
+/// The exit code of a test binary whose test failed.
+const FAILED: u8 = 101;
+
+/// This binary running only the `role` test as `role`.
+fn this_binary(role: &str, directory: &Path) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "service::tests::role",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(ROLE, role)
+        .env(DIRECTORY, directory)
+        // A role's own report, a failure among them, is not this test's.
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
+}
+
+/// The pid `path` holds, once it is there.
+fn published_pid(path: PathBuf) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !path.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::read_to_string(&path).unwrap().parse().unwrap()
+}
+
+/// Whether process `pid` runs: it exists and is neither a zombie nor dead.
+fn runs(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(')')
+            .and_then(|(_, fields)| fields.split_whitespace().next())
+            .is_some_and(|state| state != "Z" && state != "X")
+    })
+}
+
+#[test]
+fn role() {
+    let Some(role) = std::env::var_os(ROLE) else {
+        return;
+    };
+    let directory = PathBuf::from(std::env::var_os(DIRECTORY).unwrap());
+    match role.to_str().unwrap() {
+        "sleeps" => {
+            let me = std::process::id().to_string();
+            std::fs::write(directory.join("descendant.tmp"), me).unwrap();
+            std::fs::rename(
+                directory.join("descendant.tmp"),
+                directory.join("descendant"),
+            )
+            .unwrap();
+            std::thread::sleep(Duration::from_secs(120));
+        }
+        "fails-leaving-a-descendant" => {
+            let mut descendant = this_binary("sleeps", &directory).spawn().unwrap();
+            published_pid(directory.join("descendant"));
+            // It runs: this does not wait, and the descendant is left.
+            let _ = descendant.try_wait();
+            panic!("this role ends by itself, as a failed test");
+        }
+        other => panic!("unknown role {other}"),
+    }
+}
+
+#[test]
+fn a_command_that_exits_leaving_a_descendant_answers_its_code_and_leaves_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut child = Child::Owned(
+        oer_tools_os_process::owned::Child::spawn_with_grace(
+            &mut this_binary("fails-leaving-a-descendant", directory.path()),
+            GRACE,
+        )
+        .unwrap(),
+    );
+    let ended = supervise(&mut child, || None).unwrap();
+    assert!(
+        matches!(ended, Ended::Exited(code, false) if code == std::process::ExitCode::from(FAILED)),
+        "the command's own exit code"
+    );
+    let descendant = published_pid(directory.path().join("descendant"));
+    assert!(
+        !runs(descendant),
+        "the descendant outlived the command's end"
+    );
+}

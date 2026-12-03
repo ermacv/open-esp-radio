@@ -159,7 +159,7 @@ impl Ssh {
             .write_all(script.as_bytes())
             .map_err(|error| format!("cannot hand ssh the script: {error}"));
         if let Err(error) = written {
-            let _ = child.kill();
+            let _ = child.stop();
             let diagnostics = child
                 .take_stderr()
                 .map(|reader| read_stderr(reader, |_| {}));
