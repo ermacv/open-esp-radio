@@ -1,7 +1,8 @@
 //! A leased command's end, with real children. The test binary plays every
 //! process: `role` is a test that does nothing unless [`ROLE`] names a part.
 
-use super::{Child, Ended, GRACE, supervise};
+use super::{Child, Ended, GRACE, Why, answer, supervise};
+use oer_tools_os_process::ending::Ending;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -97,4 +98,45 @@ fn a_command_that_exits_leaving_a_descendant_answers_its_code_and_leaves_nothing
         !runs(descendant),
         "the descendant outlived the command's end"
     );
+}
+
+#[test]
+fn a_failed_stop_keeps_the_revocation_and_the_unknown_state_beside_it() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let unended = || Err::<Ending, _>(std::io::Error::other("no such process"));
+    let revoked = answer(Why::Revoked("preempted".to_owned()), unended()).unwrap_err();
+    assert_eq!(
+        revoked.to_string(),
+        "the lease ended: preempted; and the command could not be ended: no such process"
+    );
+    let unknown = answer(
+        Why::Unknown(std::io::Error::other("wait failed")),
+        unended(),
+    );
+    assert_eq!(
+        unknown.unwrap_err().to_string(),
+        "wait failed; and the command could not be ended: no such process"
+    );
+    for why in [Why::Exited, Why::Cancelled] {
+        assert_eq!(
+            answer(why, unended()).unwrap_err().to_string(),
+            "no such process"
+        );
+    }
+    let status = std::process::ExitStatus::from_raw(0);
+    let ended = || Ok::<_, std::io::Error>(Ending::WithinGrace(status));
+    assert!(matches!(
+        answer(Why::Revoked("preempted".to_owned()), ended()),
+        Ok(Ended::Revoked(reason)) if reason == "preempted"
+    ));
+    assert!(matches!(
+        answer(Why::Cancelled, ended()),
+        Ok(Ended::Cancelled)
+    ));
+    assert!(matches!(
+        answer(Why::Exited, ended()),
+        Ok(Ended::Exited(code, true)) if code == std::process::ExitCode::SUCCESS
+    ));
+    let unknown = answer(Why::Unknown(std::io::Error::other("wait failed")), ended());
+    assert_eq!(unknown.unwrap_err().to_string(), "wait failed");
 }

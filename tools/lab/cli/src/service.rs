@@ -128,12 +128,26 @@ fn supervise(child: &mut Child, mut revoked: impl FnMut() -> Option<String>) -> 
             grace.duration().as_secs()
         );
     }
+    answer(why, ending)
+}
+
+/// How a leased command ended, from why it was ended and its stop's
+/// answer. A revocation or an unreadable state whose stop failed too keeps
+/// both; an exited or cancelled command whose stop failed is that failure.
+fn answer<E>(why: Why, ending: std::result::Result<Ending, E>) -> Result<Ended>
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
     match (why, ending) {
         (Why::Unknown(error), Ok(_)) => Err(error.into()),
         (Why::Unknown(error), Err(end)) => {
             Err(format!("{error}; and the command could not be ended: {end}").into())
         }
-        (_, Err(end)) => Err(end.into()),
+        (Why::Revoked(reason), Err(end)) => Err(format!(
+            "the lease ended: {reason}; and the command could not be ended: {end}"
+        )
+        .into()),
+        (Why::Exited | Why::Cancelled, Err(end)) => Err(end.into()),
         (Why::Exited, Ok(ending)) => Ok(Ended::Exited(
             oer_tools_os_process::exit_code(ending.status()),
             ending.status().success(),

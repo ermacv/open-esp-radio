@@ -204,8 +204,14 @@ impl Child {
             }
             std::thread::sleep(POLL);
         };
+        // SIGKILL on both paths, while the leader is unreaped and the group's
+        // identifier is still ours. After "gone" it reaches nobody, unless the
+        // listing of `/proc` missed a member: the listing is not one moment,
+        // and a member that forks and exits while it is read can leave a
+        // child it never sees. `within` decides only the answer and the
+        // settle.
+        self.signal(Signal::KILL)?;
         if !within {
-            self.signal(Signal::KILL)?;
             let settle = Bound::after(Instant::now(), KILLED_SETTLE);
             while !self.group_gone(exited)? && !settle.has_passed(Instant::now()) {
                 std::thread::sleep(POLL);
