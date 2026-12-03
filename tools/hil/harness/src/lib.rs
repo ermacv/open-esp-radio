@@ -573,7 +573,13 @@ pub fn main(scenario: &Scenario, groups: &[Group]) -> ExitCode {
                         )
                     })
                     .collect::<Vec<_>>();
-                let run = run::cases(&mut duts, scenario, &selected, &mut out);
+                let run = run::cases(
+                    &mut duts,
+                    scenario,
+                    &selected,
+                    &mut out,
+                    &mut std::io::stderr(),
+                );
                 (
                     run,
                     duts.into_iter()

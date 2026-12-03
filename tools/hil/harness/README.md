@@ -62,12 +62,14 @@ A refusal, a payload of another type or a reboot fails the
 case; a request that was not sent, a request without a response, a broken
 link or a cancellation leaves it incomplete, and an unconfirmed request
 leaves the rest of its boot incomplete. The program prints the device's
-diagnostic lines and how many were lost; at the end of the cases, for each
-device, a line for each boot the link keeps with device messages missing
-from its sequence or unawaited, and one for the frames its decoder began
-and discarded (bytes between frames are not counted), none for a clean
-link and none deciding a verdict; then the cleanup and the summary,
-and exits 0 when every case passed, 1 when one failed and 2 when one could
+diagnostic lines and how many were lost after each case; at the end of the
+cases, for each device, a line for each boot its links counted with device
+messages missing from its sequence or unawaited, once however many links
+counted it, and one for the frames their decoders began and discarded
+(bytes between frames are not counted), none for clean links and none
+deciding a verdict. A link a reset, a restart or a reopened console lets go
+hands its lines and its counters on to these. Then it prints the cleanup
+and the summary, and exits 0 when every case passed, 1 when one failed and 2 when one could
 not finish and none failed. A passing scenario whose cleanup was not clean
 exits 2; a recovery never turns a failure into a pass. The one file it
 writes is the results file of step 6.

@@ -78,14 +78,18 @@ pub(crate) struct FakeBoard {
     pub closing_links: Cell<usize>,
     /// Connections the board refuses next: the device is away from USB.
     pub absent: Cell<usize>,
-    /// How a device behaves on a link the board opens while its image runs.
+    /// How a device behaves on a link the board opens while its image runs,
+    /// after its Hello.
     pub serve: fn(Device),
+    /// The Hello of the image the board runs.
+    pub hello: fn() -> Hello,
 }
 
 impl FakeBoard {
     pub(crate) fn new(steps: Vec<Step>) -> Self {
         Self {
             serve: |device| answer(device, Behavior::Answers),
+            hello,
             steps,
             image_up: Cell::new(false),
             resets: Cell::new(0),
@@ -143,7 +147,7 @@ impl Board for FakeBoard {
             thread::spawn(move || answer(device, Behavior::Mute));
             return Ok(link);
         }
-        device.send(0, hello());
+        device.send(0, (self.hello)());
         let serve = self.serve;
         thread::spawn(move || serve(device));
         Ok(link)
