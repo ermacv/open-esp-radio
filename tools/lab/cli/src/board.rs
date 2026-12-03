@@ -197,7 +197,7 @@ pub(crate) fn board(
             std::fs::create_dir_all(&log)?;
             let log = log.join(format!(
                 "console-{}.log",
-                oer_tools_os_durable::unix_seconds()
+                oer_tools_os_durable::unix_seconds()?
             ));
             let (lines, input) = console_lines(&mut lease, &target)?;
             let seen = capture(&lines, duration, until.as_deref(), &log)?;
@@ -285,7 +285,7 @@ fn soak(
                             .join(target.mac.compact())
                             .join(format!(
                                 "soak-failure-{}.log",
-                                oer_tools_os_durable::unix_seconds()
+                                oer_tools_os_durable::unix_seconds()?
                             ));
                         std::fs::create_dir_all(log.parent().ok_or("no parent")?)?;
                         if let Ok((lines, input)) = console_lines(&mut leased, &target) {
