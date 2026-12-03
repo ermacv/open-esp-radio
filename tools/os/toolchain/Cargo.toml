@@ -9,7 +9,6 @@ publish = false
 description = "The host tools repository builds run: their lookup and recorded versions"
 
 [dependencies]
-oer-tools-os-durable = { path = "../durable" }
 oer-tools-os-process = { path = "../process" }
 
 [dev-dependencies]

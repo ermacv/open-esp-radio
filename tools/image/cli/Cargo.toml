@@ -19,9 +19,7 @@ jiff = { version = "=0.2.37", default-features = false, features = ["std"] }
 oer-tools-image-build = { path = "../build" }
 oer-tools-image-bundle = { path = "../bundle" }
 oer-tools-image-checks = { path = "../checks" }
-oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-image-esp-idf = { path = "../esp-idf" }
-oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-lab-arbiter = { path = "../../lab/arbiter" }
 oer-tools-lab-client = { path = "../../lab/client" }
 oer-tools-hil-link = { path = "../../hil/link" }
@@ -34,6 +32,7 @@ clap = { version = "=4.5.48", features = ["derive"] }
 [dev-dependencies]
 tempfile = "=3.27.0"
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
+oer-tools-chip-profile = { path = "../../chip/profile" }
 
 [lints]
 workspace = true

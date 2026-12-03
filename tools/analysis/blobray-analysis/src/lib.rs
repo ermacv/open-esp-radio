@@ -1,5 +1,5 @@
-//! Blobray analyses over `oer-tools-analysis-riscv-analysis`: execution-coverage closures,
-//! register-access navigation. No filesystem,
+//! Blobray analyses over the function records of `oer-tools-analysis-riscv-model`:
+//! execution-coverage closures, register-access navigation. No filesystem,
 //! project or ISA implementation.
 #![cfg_attr(
     not(test),
