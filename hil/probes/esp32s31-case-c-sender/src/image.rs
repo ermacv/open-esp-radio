@@ -804,6 +804,7 @@ async fn worker(
         mut right,
         rest,
     } = place(parts, &mut radio_memory);
+    let mut unobserved = crate::radio::Unobserved;
     let up = async {
         let brought = apart!(bring_up(
             &timer,
@@ -811,7 +812,8 @@ async fn worker(
             &mut right,
             &mut phy_memory,
             rest,
-            &mut platform
+            &mut platform,
+            &mut unobserved,
         ))?;
         // The ring's parts: the table, the walker's registers, the arena
         // and its buffers.

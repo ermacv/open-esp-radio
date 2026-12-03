@@ -47,6 +47,15 @@ descriptor.
 | `whole-list-thirty` | as `whole-list`, thirty times in one life of the ring | as `whole-list`, every time |
 | `whole-list-through` | ten times in one life of the ring: the broadcast; then 60 Data frames of 100 octets to the receiver, without a pause, through a 400 ms window | each time the chain is given with no anomaly, and every frame the sender saw acknowledged is given whole |
 
+The case of the receiver built with `restore-fields`
+(`cargo hil run radio-pair --board receiver=s31-a --board sender=s31-b
+--features receiver=restore-fields`). The sender is flashed and asked
+nothing.
+
+| Case | Steps | Pass |
+|---|---|---|
+| `restore-fields` | in this boot, then in the next after a harness reset: the cold snapshot's reset cause; two starts, each a bring-up and a take-down from RF open; then the receiver's `restore-fields` table (the restore slot's fields at the boot's point and at each start's five), kept with the reset cause | each boot's table holds its eleven points in their order, none with the bus closed under RF open; the values, a domain off at rest and whether each tracking pass's common branch committed are records |
+
 `first-frame` is the regression case of a first frame that began outside
 the ring and ended in it (`tasks/358`); it runs last, since it boots both
 boards afresh. Each boot:

@@ -62,6 +62,16 @@ pub fn write_back_control(registers: &mut impl SharedPhyAccess, field: RxDcoCont
     );
 }
 
+/// Read the RX-DCO calibration-control field (fe `CONTROL`, bits 23:22)
+/// through the current owner, as the PAC types it: one read, no write. A
+/// probe's reading of what the hardware holds.
+pub fn observe_control(registers: &impl SharedPhyAccess) -> Bits<2> {
+    crate::phy_blocks(registers)
+        .phy_rx_dco_oracle
+        .read_control()
+        .bits_22_23_opaque()
+}
+
 /// Retain and clear the RX-DCO calibration-control field.
 ///
 /// Complete pinned `phy_xtal_duty_cal` saves bits 23:22 and clears them with
