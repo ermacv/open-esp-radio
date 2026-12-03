@@ -323,3 +323,53 @@ fn no_attached_board_lists_nothing_whatever_the_report() {
     let devices = tempfile::tempdir().unwrap();
     assert_eq!(inventory(None, Err("unread"), devices.path(), &[]), []);
 }
+
+#[test]
+fn a_sysfs_that_could_not_be_read_is_the_board_s_power_cause_with_its_next_step() {
+    let devices = tempfile::tempdir().unwrap();
+    let report = oer_tools_lab_model::hubs::parse(
+        "Current status for hub 3-9 [1a40:0101 Hub, USB 2.00, 4 ports, ppps]\n\
+         \x20 Port 1: 0103 power enable connect [303a:1001 x 02:00:00:00:03:00]\n",
+    )
+    .unwrap();
+    // The hub's node is a file: what hangs on its port is unknown.
+    let hub = devices.path().join("3-9");
+    std::fs::write(&hub, "").unwrap();
+    let listed = inventory(
+        None,
+        Ok(&report),
+        devices.path(),
+        &[attached("3-9.1", "02:00:00:00:03:00")],
+    );
+    let why = listed[0].power.clone().unwrap_err();
+    assert!(
+        why.contains(&format!("{} could not be read", hub.display())),
+        "{why}"
+    );
+    assert!(why.ends_with("then ask again"), "{why}");
+}
+
+#[test]
+fn a_lease_s_end_resets_over_rts_where_the_ladder_lists_it_wherever_it_stands() {
+    let stand = |reset: &str| {
+        Stand::parse(&format!(
+            "schema = 2\n[[board]]\nid = \"b\"\nusb-serial = \"02:00:00:00:01:D0\"\n\
+             chip = \"esp32s31\"\nreset = {reset}\n"
+        ))
+        .unwrap()
+    };
+    let mac = "02:00:00:00:01:D0";
+    for (reset, path) in [
+        (r#"["usb-jtag-rts", "jtag", "power"]"#, Some(ResetPath::Rts)),
+        // Not through the ladder's first rung: RTS itself.
+        (r#"["power", "usb-jtag-rts"]"#, Some(ResetPath::Rts)),
+        (r#"["jtag", "usb-jtag-rts"]"#, Some(ResetPath::Rts)),
+        (r#"["jtag", "power"]"#, None),
+        ("[]", None),
+    ] {
+        assert_eq!(settling(&stand(reset), mac), Ok(path), "{reset}");
+    }
+    // A board the stand file does not name is the error, never "no reset".
+    let error = settling(&stand("[]"), "02:00:00:00:09:09").unwrap_err();
+    assert!(!error.is_empty());
+}

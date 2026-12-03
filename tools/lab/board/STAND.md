@@ -18,6 +18,7 @@ its one caller, puts them together for its clients.
 | `hub` | The hub port that powers a board, found from its USB location and `uhubctl`'s status, and whether the board's place and the stand file's hub policy let it be switched off |
 | `power` | Hub port power through `uhubctl`: on, cycles and the proof of power loss; what powers a board (no `power` in its ladder, its port, or why the port is unknown); its report's parser is `oer_tools_lab_model::hubs`, which refuses a report at its first line that is neither a hub's header nor a port |
 | `console` | The one serial line reader, bounded reads and the ROM's reset line |
+| `host` | What this host could not be read (`Unreadable`: a path of sysfs, `/dev` or the ESP-IDF tools, or the serial ports' enumeration) with its next step; absence is an answer only where it is the fact asked |
 
 A board's start policy belongs to its chip profile: `reset` (the writer's
 hard reset starts the image, esp32s31) or `power-on` (the writer leaves the
@@ -25,8 +26,20 @@ ROM in its download mode; a power-on reset of the board's hub port starts
 the image, an RTS reset on a board whose reset ladder has no `power`; an RTS
 reset out of download mode starts an esp32c5's image with its USB console
 silent). A board whose ladder lists `power` on a hub port that is not found
-(not attached, `uhubctl`'s report unread, or the hub's policy refusing it)
-is refused there with the cause: its image stays written and not started.
+(not attached, `uhubctl`'s report unread, the hub's policy refusing it, or
+sysfs unreadable) is refused there with the cause: its image stays written
+and not started.
+
+A read of the host that fails is a refusal, never "nothing there": a sysfs
+that cannot be read lists no board as absent and switches no port, an
+enumeration of the serial ports that fails is no board off USB (so no
+download entry by power), and a console that cannot be opened is no empty
+console. The two second ways that stay are taken only on an absence: a
+board without a `/dev/serial/by-id` link is reached by its enumerated
+port, and a reset whose own read held no ROM line has its console read
+again once its port is back. A board's restart takes the first rung of its
+ladder and only it: a rung that cannot be taken is refused by its name
+(`RestartRefused`), and no other is tried.
 
 ```console
 cargo test -p oer-tools-lab-board

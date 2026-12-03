@@ -1,10 +1,10 @@
 use super::*;
 use crate::power::HubPort;
 
-fn entry(chip: &str) -> oer_tools_lab_model::Board {
+fn entry(chip: &str, reset: &str) -> oer_tools_lab_model::Board {
     oer_tools_lab_model::Stand::parse(&format!(
         "schema = 2\n[[board]]\nid = \"b\"\nusb-serial = \"02:00:00:00:00:01\"\n\
-         chip = \"{chip}\"\nreset = [\"jtag\", \"power\"]\n"
+         chip = \"{chip}\"\nreset = {reset}\n"
     ))
     .unwrap()
     .boards
@@ -12,9 +12,13 @@ fn entry(chip: &str) -> oer_tools_lab_model::Board {
 }
 
 fn with(chip: &str, power: BoardPower) -> Board {
+    with_ladder(chip, "[\"jtag\", \"power\"]", power)
+}
+
+fn with_ladder(chip: &str, reset: &str, power: BoardPower) -> Board {
     Board::with_power(
         oer_tools_os_process::Parent::test_owner(),
-        &entry(chip),
+        &entry(chip, reset),
         PathBuf::from("/dev/serial/by-id/none"),
         power,
     )
@@ -124,4 +128,121 @@ fn a_power_on_start_on_an_unknown_port_is_refused_with_the_image_written() {
     assert!(refusal.contains("hub's policy"), "{refusal}");
     // The writer's own reset needs no power.
     board.start(Start::Reset).unwrap();
+}
+
+/// A rung whose reset fails before it acts, or answers `console`, and
+/// counts its resets.
+struct Fake {
+    resets: std::cell::Cell<u32>,
+    console: Option<&'static str>,
+}
+
+impl Rung for Fake {
+    fn step(&self) -> RecoveryStep {
+        RecoveryStep::JtagReset
+    }
+
+    fn reset(&self) -> crate::stand::Result<Option<String>> {
+        self.resets.set(self.resets.get() + 1);
+        match self.console {
+            Some(console) => Ok(Some(console.to_owned())),
+            None => Err("OpenOCD is not installed".into()),
+        }
+    }
+}
+
+#[test]
+fn the_first_rung_that_cannot_be_taken_is_refused_by_its_name() {
+    let failing = Fake {
+        resets: std::cell::Cell::new(0),
+        console: None,
+    };
+    let refusal = first_rung(ResetStep::Jtag, &failing).unwrap_err();
+    assert_eq!(
+        refusal,
+        RestartRefused::FirstRung {
+            step: ResetStep::Jtag,
+            why: "OpenOCD is not installed".to_owned(),
+        }
+    );
+    let text = refusal.to_string();
+    assert!(
+        text.contains("first reset, `jtag`, could not be taken"),
+        "{text}"
+    );
+    assert!(text.contains("no other reset was tried"), "{text}");
+    assert!(text.ends_with(refusal.fix()), "{text}");
+    assert_eq!(failing.resets.get(), 1);
+    // A rung that ran answers what its reset read.
+    let running = Fake {
+        resets: std::cell::Cell::new(0),
+        console: Some("rst:0x1 boot:0x8"),
+    };
+    assert_eq!(
+        first_rung(ResetStep::Jtag, &running),
+        Ok(Some("rst:0x1 boot:0x8".to_owned()))
+    );
+}
+
+#[test]
+fn a_restart_takes_only_the_first_rung_and_refuses_with_it() {
+    // A first rung of `power` on a port the hub's policy refuses: nothing is
+    // switched (no port is known to switch) and the later `usb-jtag-rts` is
+    // not tried.
+    let board = with_ladder(
+        "esp32s31",
+        "[\"power\", \"usb-jtag-rts\"]",
+        BoardPower::Unknown(crate::power::PortUnknown::Refused(
+            "port 2 of hub bottom is protected in the stand file".to_owned(),
+        )),
+    )
+    .profiled(&root())
+    .unwrap();
+    let refusal = board.restart().unwrap_err();
+    let refusal = refusal.downcast_ref::<RestartRefused>().unwrap();
+    let RestartRefused::FirstRung { step, why } = refusal else {
+        panic!("{refusal:?}");
+    };
+    assert_eq!(*step, ResetStep::Power);
+    assert!(why.contains("is protected"), "{why}");
+    // A ladder without a reset.
+    let board = with_ladder("esp32s31", "[]", BoardPower::NotInLadder)
+        .profiled(&root())
+        .unwrap();
+    let refusal = board.restart().unwrap_err();
+    assert_eq!(
+        refusal.downcast_ref::<RestartRefused>(),
+        Some(&RestartRefused::NoReset)
+    );
+}
+
+#[test]
+fn a_port_that_cannot_be_read_refuses_before_any_power_or_reset() {
+    let directory = tempfile::tempdir().unwrap();
+    let port = directory
+        .path()
+        .join("usb-Espressif_02:00:00:00:00:01-if00");
+    std::os::unix::fs::symlink(&port, &port).unwrap();
+    let board = Board::with_power(
+        oer_tools_os_process::Parent::test_owner(),
+        &entry("esp32s31", "[\"usb-jtag-rts\", \"power\"]"),
+        port.clone(),
+        BoardPower::Port(HubPower::new(HubPort {
+            location: "1-1".to_owned(),
+            port: 2,
+        })),
+    )
+    .unwrap()
+    .profiled(&root())
+    .unwrap();
+    // Not "off USB": no download entry by power, no RTS pulse, no console.
+    for refusal in [
+        board.flashable_port().unwrap_err().to_string(),
+        board.console(Duration::ZERO).unwrap_err().to_string(),
+        board.rungs()[0].reset().unwrap_err().to_string(),
+        board.reset(ResetPath::Rts).unwrap_err().to_string(),
+    ] {
+        assert!(refusal.contains(&port.display().to_string()), "{refusal}");
+        assert!(refusal.contains("could not be read"), "{refusal}");
+    }
 }

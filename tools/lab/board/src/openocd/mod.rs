@@ -40,18 +40,25 @@ impl Openocd {
 
     fn locate_in(parent: oer_tools_os_process::Parent, idf_tools: &Path) -> crate::Result<Self> {
         let tools = idf_tools.join("tools/openocd-esp32");
-        let mut versions = std::fs::read_dir(&tools)
-            .map_err(|_| {
-                format!(
-                    "no OpenOCD in {}; build any ESP-IDF catalog image once (`cargo fw idf \
-                     build IMAGE`) to install the tools",
-                    tools.display()
-                )
-            })?
-            .flatten()
-            .map(|entry| entry.path().join("openocd-esp32"))
-            .filter(|root| root.join("bin/openocd").is_file())
-            .collect::<Vec<_>>();
+        let entries = crate::host::entries_if_present(&tools)?.ok_or_else(|| {
+            format!(
+                "no OpenOCD in {}; build any ESP-IDF catalog image once (`cargo fw idf \
+                 build IMAGE`) to install the tools",
+                tools.display()
+            )
+        })?;
+        let mut versions = Vec::new();
+        for entry in entries {
+            let root = entry.path().join("openocd-esp32");
+            // A version without the program is not a build; one that cannot
+            // be read refuses.
+            let program = root.join("bin/openocd");
+            if crate::host::present(&program, std::fs::metadata(&program))?
+                .is_some_and(|program| program.is_file())
+            {
+                versions.push(root);
+            }
+        }
         versions.sort();
         let root = versions
             .pop()
@@ -400,5 +407,33 @@ mod tests {
             Openocd::locate_in(oer_tools_os_process::Parent::test_owner(), tools.path()).unwrap();
         assert!(located.program.to_string_lossy().contains("20250707"));
         assert!(located.scripts.ends_with("share/openocd/scripts"));
+    }
+
+    #[test]
+    fn idf_tools_that_cannot_be_read_are_no_missing_openocd() {
+        let locate = |tools: &Path| {
+            Openocd::locate_in(oer_tools_os_process::Parent::test_owner(), tools)
+                .unwrap_err()
+                .to_string()
+        };
+        // Absent: the tools are not installed.
+        let tools = tempfile::tempdir().unwrap();
+        assert!(locate(tools.path()).contains("no OpenOCD in"));
+        // Not a directory, or a build whose program cannot be read: the
+        // refusal names the path, not the install.
+        let versions = tools.path().join("tools/openocd-esp32");
+        std::fs::create_dir_all(versions.parent().unwrap()).unwrap();
+        std::fs::write(&versions, "").unwrap();
+        let refusal = locate(tools.path());
+        assert!(refusal.contains("could not be read"), "{refusal}");
+        std::fs::remove_file(&versions).unwrap();
+        let bin = versions.join("v0.12.0-esp32-20250707/openocd-esp32/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(bin.join("openocd"), bin.join("openocd")).unwrap();
+        let refusal = locate(tools.path());
+        assert!(
+            refusal.contains("bin/openocd could not be read"),
+            "{refusal}"
+        );
     }
 }

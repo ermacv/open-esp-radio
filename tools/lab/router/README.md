@@ -49,7 +49,7 @@ usb-serial = "02:00:00:00:00:01"   # its MAC: how the board is found on USB
 chip = "esp32s31"
 radios = ["wifi-2g4", "ble"]       # HIL: a subset of the chip's radios
 roles = ["dut"]                    # HIL: dut (our image) or peer (ESP-IDF)
-reset = ["usb-jtag-rts", "jtag", "power"]   # HIL: the reset ladder, in order
+reset = ["usb-jtag-rts", "jtag", "power"]   # HIL: the reset ladder, its first the reset into the image
 
 [station]
 ipv4 = { mode = "dhcp" }     # HIL: how the stand's station takes its address
