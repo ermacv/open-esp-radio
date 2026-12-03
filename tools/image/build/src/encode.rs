@@ -264,8 +264,8 @@ pub fn rom_bootloader(bytes: &[u8]) -> Result<&[u8]> {
 /// Count mapped records in an encoded ESP image, after the packer has
 /// merged ELF sections. The shared D/I loader identifies them by load
 /// address, not executable flags; ELF cache-off placement is checked first.
-/// SOURCE: ESP-IDF e9da155a72624fce88b8ef2cf3cde9aee2e6067f,
-/// bootloader_support/src/bootloader_utility.c:816-841 and esp_app_format.h
+/// SOURCE: ESP-IDF 9a97f6c54ec638111ce55cd36581b3c192f15207,
+/// bootloader_support/src/bootloader_utility.c:814-839 and esp_app_format.h
 /// (24-byte image header, 8-byte segment header).
 pub(crate) fn mapped_segment_count(
     bytes: &[u8],
