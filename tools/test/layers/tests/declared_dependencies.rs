@@ -65,7 +65,7 @@ impl fmt::Display for Kind {
 }
 
 /// The kind of code a token belongs to.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Code {
     Production,
     Test,
@@ -211,6 +211,9 @@ fn word(token: Option<&TokenTree>, expected: &str) -> bool {
 #[derive(Default)]
 struct Walk {
     names: Names,
+    /// Every identifier, wherever it stands, and the kinds of code that
+    /// write it.
+    words: Names,
     walked: BTreeSet<(PathBuf, Code)>,
 }
 
@@ -331,6 +334,10 @@ impl Walk {
                 continue;
             }
             if let TokenTree::Ident(ident) = token {
+                self.words
+                    .entry(ident.to_string())
+                    .or_default()
+                    .insert(item);
                 let after_separator = punct(previous.0, ':') && punct(previous.1, ':');
                 let before_separator = matches!(
                     tokens.peek(),
@@ -424,6 +431,12 @@ fn build_script(manifest: &toml::Value, directory: &Path, files: &Files) -> Opti
 /// Every name the code of the package at `directory` starts a path with,
 /// by kind of code.
 fn names(manifest: &toml::Value, directory: &Path, files: &Files) -> Result<Names, Unreadable> {
+    walk(manifest, directory, files).map(|walk| walk.names)
+}
+
+/// The walk of every source of the package at `directory`: its production
+/// roots, its `tests/`, `benches/` and `examples/`, and its build script.
+fn walk(manifest: &toml::Value, directory: &Path, files: &Files) -> Result<Walk, Unreadable> {
     let mut walk = Walk::default();
     for root in production_roots(manifest, directory, files) {
         walk.file(files, &root, Reached::Root, Code::Production)?;
@@ -441,7 +454,7 @@ fn names(manifest: &toml::Value, directory: &Path, files: &Files) -> Result<Name
     if let Some(script) = build_script(manifest, directory, files) {
         walk.file(files, &script, Reached::Root, Code::Build)?;
     }
-    Ok(walk.names)
+    Ok(walk)
 }
 
 /// One entry of a manifest: its kind, its key, and the name code gives it.
@@ -579,32 +592,8 @@ fn read_toml(path: &Path) -> Result<toml::Value, Unreadable> {
 /// Every finding of the workspace's members below `prefix`, as
 /// `path kind key: named by …`.
 fn scan(root: &Path, prefix: &str) -> Result<BTreeSet<String>, Unreadable> {
-    let workspace = read_toml(&root.join("Cargo.toml"))?;
-    let members = workspace
-        .get("workspace")
-        .and_then(|workspace| workspace.get("members"))
-        .and_then(toml::Value::as_array)
-        .ok_or_else(|| Unreadable("Cargo.toml: no explicit workspace members".to_owned()))?
-        .iter()
-        .filter_map(toml::Value::as_str)
-        .map(|member| {
-            let manifest = read_toml(&root.join(member).join("Cargo.toml"))?;
-            Ok((member.to_owned(), manifest))
-        })
-        .collect::<Result<BTreeMap<_, _>, Unreadable>>()?;
-    let libraries = members
-        .values()
-        .filter_map(|manifest| {
-            let package = manifest.get("package")?.get("name")?.as_str()?;
-            let library = manifest.get("lib")?.get("name")?.as_str()?;
-            Some((package.to_owned(), library.to_owned()))
-        })
-        .chain(
-            LIBRARY_NAMES
-                .iter()
-                .map(|(package, library)| ((*package).to_owned(), (*library).to_owned())),
-        )
-        .collect::<BTreeMap<_, _>>();
+    let (workspace, members) = members(root)?;
+    let libraries = libraries(&members);
     let scanned = members
         .iter()
         .filter(|(member, _)| member.starts_with(prefix))
@@ -622,6 +611,71 @@ fn scan(root: &Path, prefix: &str) -> Result<BTreeSet<String>, Unreadable> {
     Ok(found)
 }
 
+/// The workspace's manifest and its members' manifests by their paths.
+fn members(root: &Path) -> Result<(toml::Value, BTreeMap<String, toml::Value>), Unreadable> {
+    let workspace = read_toml(&root.join("Cargo.toml"))?;
+    let members = workspace
+        .get("workspace")
+        .and_then(|workspace| workspace.get("members"))
+        .and_then(toml::Value::as_array)
+        .ok_or_else(|| Unreadable("Cargo.toml: no explicit workspace members".to_owned()))?
+        .iter()
+        .filter_map(toml::Value::as_str)
+        .map(|member| {
+            let manifest = read_toml(&root.join(member).join("Cargo.toml"))?;
+            Ok((member.to_owned(), manifest))
+        })
+        .collect::<Result<BTreeMap<_, _>, Unreadable>>()?;
+    Ok((workspace, members))
+}
+
+/// The library names of the members and of [`LIBRARY_NAMES`] that are not
+/// their package's name with `-` as `_`.
+fn libraries(members: &BTreeMap<String, toml::Value>) -> BTreeMap<String, String> {
+    members
+        .values()
+        .filter_map(|manifest| {
+            let package = manifest.get("package")?.get("name")?.as_str()?;
+            let library = manifest.get("lib")?.get("name")?.as_str()?;
+            Some((package.to_owned(), library.to_owned()))
+        })
+        .chain(
+            LIBRARY_NAMES
+                .iter()
+                .map(|(package, library)| ((*package).to_owned(), (*library).to_owned())),
+        )
+        .collect()
+}
+
+/// The members, of the whole workspace, that declare a dependency whose
+/// library is `library` and write `word` in their production code, as
+/// `path`.
+fn production_writers(root: &Path, library: &str, word: &str) -> Result<Vec<String>, Unreadable> {
+    let (workspace, members) = members(root)?;
+    let libraries = libraries(&members);
+    let mut found = Vec::new();
+    for (member, manifest) in &members {
+        if !entries(manifest, &workspace, &libraries)
+            .iter()
+            .any(|entry| entry.name == library)
+        {
+            continue;
+        }
+        let mut files = Files::new();
+        sources(root, member, &mut files)?;
+        let walk = walk(manifest, Path::new(member), &files)
+            .map_err(|Unreadable(reason)| Unreadable(format!("{member}: {reason}")))?;
+        if walk
+            .words
+            .get(word)
+            .is_some_and(|codes| codes.contains(&Code::Production))
+        {
+            found.push(member.clone());
+        }
+    }
+    Ok(found)
+}
+
 #[test]
 fn every_dependency_a_tool_declares_is_named_by_its_code() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -631,6 +685,54 @@ fn every_dependency_a_tool_declares_is_named_by_its_code() {
         "declared and not named by code of their kind (remove the entry, or move it to the \
          table its code needs):\n{}",
         found.iter().cloned().collect::<Vec<_>>().join("\n")
+    );
+}
+
+/// `oer-tools-os-process` hands a tool's `main` its parent through `route`;
+/// its one other maker, `Parent::test_owner`, exists only for tests
+/// (`layers.rs`' `a_right_is_forged_only_by_tests` holds its feature to
+/// the dev-dependencies). No package that depends on the crate writes its
+/// name in production code; the crate's own definition, behind that
+/// feature, is not a dependent's.
+#[test]
+fn only_tests_name_the_test_owner() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let found = production_writers(&root, "oer_tools_os_process", "test_owner")
+        .unwrap_or_else(|Unreadable(reason)| panic!("{reason}"));
+    assert!(
+        found.is_empty(),
+        "production code names `test_owner`: {found:?}"
+    );
+}
+
+/// A word is production code's where it stands outside test code, and
+/// tests' inside a `#[cfg(test)]` module or under `tests/`.
+#[test]
+fn a_word_belongs_to_the_code_it_stands_in() {
+    let files = [
+        (
+            "src/lib.rs",
+            "pub fn f() { g(); }\n#[cfg(test)]\nmod tests { fn t() { Parent::test_owner(); } }\n",
+        ),
+        (
+            "tests/run.rs",
+            "#[test] fn t() { x::Parent::test_owner(); }\n",
+        ),
+    ]
+    .iter()
+    .map(|(path, text)| (PathBuf::from(path), (*text).to_owned()))
+    .collect::<Files>();
+    let manifest = toml::from_str::<toml::Value>("[package]\nname = \"p\"\n")
+        .unwrap_or_else(|error| panic!("manifest: {error}"));
+    let walked = walk(&manifest, Path::new(""), &files)
+        .unwrap_or_else(|Unreadable(reason)| panic!("{reason}"));
+    assert_eq!(
+        walked.words.get("test_owner"),
+        Some(&BTreeSet::from([Code::Test]))
+    );
+    assert_eq!(
+        walked.words.get("g"),
+        Some(&BTreeSet::from([Code::Production]))
     );
 }
 
