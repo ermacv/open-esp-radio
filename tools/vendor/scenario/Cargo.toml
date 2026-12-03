@@ -10,7 +10,7 @@ description = "The typed vendor-comparison scenarios: the chip-neutral engine (B
 
 [dependencies]
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
-oer-tools-os-process = { path = "../../os/process" }
+oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-registers-model = { path = "../../registers/model" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }

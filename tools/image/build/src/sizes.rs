@@ -80,7 +80,7 @@ impl Summary {
         ]))?
         .is_empty();
         let rustc = capture(
-            oer_tools_os_toolchain::command(oer_tools_os_toolchain::Tool::Rustc)?
+            oer_tools_repository_toolchain::command(oer_tools_repository_toolchain::Tool::Rustc)?
                 .current_dir(&spec.root)
                 .arg("-vV"),
         )?;

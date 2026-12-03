@@ -181,7 +181,7 @@ fn a_task_poll_or_start_payload_reached_from_another_hart_is_refused() {
 
 #[test]
 fn an_inlined_section_shim_is_detected_in_its_containing_function() {
-    use oer_tools_os_toolchain::{Tool, command, lld};
+    use oer_tools_repository_toolchain::{Tool, command, lld};
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("section.rs");
     let object = directory.path().join("section.o");

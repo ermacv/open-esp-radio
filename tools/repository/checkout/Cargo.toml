@@ -1,0 +1,23 @@
+[package]
+name = "oer-tools-repository-checkout"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The checkout of this repository a tool acts on, and the one way the tools run Git"
+readme = "README.md"
+
+[features]
+clap = ["dep:clap"]
+
+[dependencies]
+clap = { workspace = true, features = ["derive"], optional = true }
+oer-tools-os-process = { path = "../../os/process" }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

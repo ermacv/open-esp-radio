@@ -5,7 +5,7 @@ use std::{ffi::OsString, path::Path};
 
 use crate::Result;
 use oer_tools_lab_client::protocol::Request;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 
 #[derive(clap::Args)]
 pub(crate) struct OwnerCli {

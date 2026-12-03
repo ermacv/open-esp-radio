@@ -132,7 +132,7 @@ fn link_stacks(
     object.append_section_bss(bss, 64, 4);
     fs::write(path.join("fixture.o"), object.write().unwrap()).unwrap();
 
-    let mut command = Command::new(oer_tools_os_toolchain::lld().unwrap());
+    let mut command = Command::new(oer_tools_repository_toolchain::lld().unwrap());
     command
         .current_dir(path)
         .args(["-T", "link.x", "fixture.o", "-o", "runtime.elf"]);

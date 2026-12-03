@@ -32,10 +32,11 @@ tools/image/{build, bundle, checks, cli, esp-idf, large-values, linker,
     stack}/
 tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers,
     fixture-install, model, router, service}/
-tools/os/{command-tree, durable, process, serial, toolchain}/
+tools/os/{durable, process, serial}/
 tools/pins/{artifacts, cli}/
 tools/probe/{codegen, macros}/
 tools/registers/{cli, contracts, generate, model}/
+tools/repository/{checkout, command-tree, toolchain}/
 tools/regulatory/generate/
 tools/test/{layers, ui-cases}/
 tools/vendor/{cli, lineage, provenance, scenario, scenario-cli}/

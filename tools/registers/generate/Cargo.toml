@@ -11,8 +11,9 @@ description = "The generated outputs of a chip's register model and the register
 [dependencies]
 oer-tools-registers-model = { path = "../model" }
 oer-tools-os-process = { path = "../../os/process" }
+oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-os-durable = { path = "../../os/durable" }
-oer-tools-os-toolchain = { path = "../../os/toolchain" }
+oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-analysis-blobray-domain = { path = "../../analysis/blobray-domain" }
 oer-tools-analysis-blobray-application = { path = "../../analysis/blobray-application" }

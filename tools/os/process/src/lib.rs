@@ -56,8 +56,7 @@
 )]
 
 //! Direct subprocess arguments and owned command lifetimes, without a shell;
-//! the repository checkout a tool acts on, Git, live-process facts and the
-//! one advisory file lock ([`lock::FileLock`]).
+//! live-process facts and the one advisory file lock ([`lock::FileLock`]).
 
 #[allow(
     unsafe_code,
@@ -66,7 +65,6 @@
 pub mod child_setup;
 pub mod context;
 pub mod foreground;
-pub mod git;
 #[allow(
     unsafe_code,
     reason = "adopts the inherited lease descriptor and clears its variable"
@@ -84,10 +82,6 @@ pub mod lock;
 pub mod owned;
 #[cfg(unix)]
 pub mod proc;
-mod repository;
-#[cfg(feature = "clap")]
-pub use repository::CheckoutArgs;
-pub use repository::{Checkout, built_root, checkout_of};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 

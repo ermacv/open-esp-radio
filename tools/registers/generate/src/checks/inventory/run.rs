@@ -15,7 +15,7 @@ use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::{
     AnalysisResources, AnalysisUsage, CallAbi, Error, ErrorCode, WorkingMemory,
 };
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 use std::{
     collections::BTreeSet,
     fs,

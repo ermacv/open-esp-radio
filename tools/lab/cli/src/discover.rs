@@ -9,7 +9,7 @@ mod doctor;
 use discovery as discover;
 
 use crate::Result;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 
 #[derive(clap::Parser)]
 #[command(name = "cargo stand", no_binary_name = true)]

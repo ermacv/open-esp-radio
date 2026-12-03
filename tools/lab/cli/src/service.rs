@@ -56,7 +56,7 @@ pub(crate) enum Ended {
 /// stopping it stops what it started.
 pub(crate) fn command(
     client: &Client,
-    ctx: &oer_tools_os_process::Checkout,
+    ctx: &oer_tools_repository_checkout::Checkout,
     argv: &[std::ffi::OsString],
     owner: &str,
 ) -> Result<Ended> {

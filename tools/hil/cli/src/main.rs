@@ -94,7 +94,7 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> scenarios::Result<ExitCode> {
     let _signals = oer_tools_os_process::install_signal_handlers()?;
-    let root = oer_tools_os_process::Checkout::discover("cargo hil")?.root;
+    let root = oer_tools_repository_checkout::Checkout::discover("cargo hil")?.root;
     let found = scenarios::discover(&scenarios::metadata(&root)?)?;
     match cli.command {
         Command::List => {

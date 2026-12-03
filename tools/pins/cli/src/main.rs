@@ -65,10 +65,12 @@ fn root() -> artifacts::Result<PathBuf> {
 }
 
 fn main() -> ExitCode {
-    if oer_tools_os_command_tree::requested() {
-        let tree =
-            oer_tools_os_command_tree::command_tree(&Cli::command(), &[String::from("pins")]);
-        return match oer_tools_os_command_tree::json(&tree) {
+    if oer_tools_repository_command_tree::requested() {
+        let tree = oer_tools_repository_command_tree::command_tree(
+            &Cli::command(),
+            &[String::from("pins")],
+        );
+        return match oer_tools_repository_command_tree::json(&tree) {
             Ok(json) => {
                 println!("{json}");
                 ExitCode::SUCCESS

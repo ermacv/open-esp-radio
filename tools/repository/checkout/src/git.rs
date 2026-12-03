@@ -3,12 +3,12 @@
 
 use std::{ffi::OsStr, path::Path, process::Command};
 
-use crate::Result;
+use oer_tools_os_process::Result;
 
 /// `git -C directory`, for a caller that adds its arguments, environment or
 /// standard input itself and runs it through this crate.
 pub fn command(directory: &Path) -> Command {
-    let mut command = crate::command("git");
+    let mut command = oer_tools_os_process::command("git");
     command.arg("-C").arg(directory);
     command
 }
@@ -22,7 +22,7 @@ where
 {
     let mut command = command(directory);
     command.args(arguments);
-    crate::capture(&mut command)
+    oer_tools_os_process::capture(&mut command)
         .map(|output| output.stdout)
         .map_err(|error| format!("in {}: {error}", directory.display()).into())
 }
@@ -60,7 +60,7 @@ where
 {
     let mut command = command(directory);
     command.args(arguments);
-    crate::run(&mut command)
+    oer_tools_os_process::run(&mut command)
 }
 
 /// The commit `revision` names in the repository at `directory`.
@@ -116,7 +116,7 @@ impl Worktree {
             add.args(["worktree", "add", "--detach", "--force"])
                 .arg(&self.path)
                 .arg(revision);
-            crate::run(&mut add)
+            oer_tools_os_process::run(&mut add)
         }
     }
 
@@ -130,6 +130,6 @@ impl Worktree {
         remove
             .args(["worktree", "remove", "--force"])
             .arg(&self.path);
-        crate::run(&mut remove)
+        oer_tools_os_process::run(&mut remove)
     }
 }

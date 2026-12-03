@@ -22,8 +22,9 @@ impl Source {
     /// Git cannot name the tree or the status: the run would not know what
     /// it ran, so it does not build.
     pub(crate) fn read(root: &Path) -> Result<Self> {
-        let tree = oer_tools_os_process::git::text(root, ["rev-parse", "HEAD^{tree}"])?;
-        let status = oer_tools_os_process::git::output(root, ["status", "--porcelain", "-z"])?;
+        let tree = oer_tools_repository_checkout::git::text(root, ["rev-parse", "HEAD^{tree}"])?;
+        let status =
+            oer_tools_repository_checkout::git::output(root, ["status", "--porcelain", "-z"])?;
         Ok(Self {
             tree,
             dirty: dirty_paths(&status),

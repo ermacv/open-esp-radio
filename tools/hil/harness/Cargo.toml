@@ -18,6 +18,7 @@ oer-tools-lab-arbiter = { path = "../../lab/arbiter" }
 oer-tools-lab-model = { path = "../../lab/model" }
 oer-tools-lab-client = { path = "../../lab/client" }
 oer-tools-os-process = { path = "../../os/process" }
+oer-tools-repository-checkout = { path = "../../repository/checkout" }
 clap = { workspace = true, features = ["derive"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

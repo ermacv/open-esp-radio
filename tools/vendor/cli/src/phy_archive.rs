@@ -5,7 +5,7 @@
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 use oer_tools_os_process as process;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -104,7 +104,10 @@ fn is_bitcode(bytes: &[u8]) -> bool {
 /// The `llvm-nm` of the active Rust toolchain: an LLVM on `PATH` need not
 /// read the compiler's bitcode.
 fn matched_llvm_nm() -> Result<PathBuf> {
-    Ok(oer_tools_os_toolchain::program(oer_tools_os_toolchain::Tool::LlvmNm)?.into())
+    Ok(
+        oer_tools_repository_toolchain::program(oer_tools_repository_toolchain::Tool::LlvmNm)?
+            .into(),
+    )
 }
 
 fn bitcode_symbols(ctx: &Checkout, tool: &Path, input: &Path, symbols: &mut Symbols) -> Result<()> {

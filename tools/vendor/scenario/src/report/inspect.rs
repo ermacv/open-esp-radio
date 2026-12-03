@@ -84,7 +84,7 @@ pub fn parse_offset(text: &str) -> std::result::Result<i32, String> {
 }
 
 pub fn load() -> Result<Corpus> {
-    let corpus = Corpus::load(&oer_tools_os_process::built_root())?;
+    let corpus = Corpus::load(&oer_tools_repository_checkout::built_root())?;
     for id in &corpus.missing {
         eprintln!("{id}: not in this checkout, skipped");
     }

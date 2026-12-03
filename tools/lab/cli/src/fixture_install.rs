@@ -48,7 +48,8 @@ pub(crate) fn run(root: &Path, provider: Provider, dry_run: bool) -> Result<()> 
                 "open-radio-net-client",
             ],
         };
-        let mut build = oer_tools_os_process::command(oer_tools_os_toolchain::cargo_program());
+        let mut build =
+            oer_tools_os_process::command(oer_tools_repository_toolchain::cargo_program());
         build.current_dir(root).args([
             "build",
             "--locked",

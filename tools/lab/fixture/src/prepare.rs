@@ -220,13 +220,13 @@ fn validate_existing_bundle(directory: &Path, expected: &Bundle) -> Result<()> {
 }
 
 fn source_identity(root: &Path) -> Result<SourceIdentity> {
-    let commit = oer_tools_os_process::git::text(root, ["rev-parse", "HEAD"])?;
-    let state = oer_tools_os_process::git::output(
+    let commit = oer_tools_repository_checkout::git::text(root, ["rev-parse", "HEAD"])?;
+    let state = oer_tools_repository_checkout::git::output(
         root,
         ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
     )
     .map_err(|error| format!("cannot capture repository state for fixture bundle: {error}"))?;
-    let diff = oer_tools_os_process::git::output(
+    let diff = oer_tools_repository_checkout::git::output(
         root,
         ["diff", "--binary", "--no-ext-diff", "HEAD", "--"],
     )

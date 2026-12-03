@@ -31,7 +31,7 @@ use std::{
 
 use crate::Result;
 use oer_tools_os_process as process;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 
 /// The package the tool installs, `cargo stand`, and the binary it builds.
 const PACKAGE: &str = "oer-tools-lab-cli";
@@ -199,7 +199,8 @@ pub fn run(ctx: &Checkout) -> Result<()> {
     let stage = tool.join("stage");
     let remote = String::from_utf8(
         process::capture(
-            oer_tools_os_process::git::command(&ctx.root).args(["remote", "get-url", "origin"]),
+            oer_tools_repository_checkout::git::command(&ctx.root)
+                .args(["remote", "get-url", "origin"]),
         )?
         .stdout,
     )?;
@@ -207,17 +208,18 @@ pub fn run(ctx: &Checkout) -> Result<()> {
     if !source.join(".git").exists() {
         fs::create_dir_all(&tool)?;
         process::run(
-            oer_tools_os_process::git::command(&ctx.root)
+            oer_tools_repository_checkout::git::command(&ctx.root)
                 .args(["clone", "--quiet", "--no-checkout", remote])
                 .arg(&source),
         )?;
     }
     process::run(
-        oer_tools_os_process::git::command(&source).args(["fetch", "--quiet", "origin", "main"]),
+        oer_tools_repository_checkout::git::command(&source)
+            .args(["fetch", "--quiet", "origin", "main"]),
     )?;
     let commit = String::from_utf8(
         process::capture(
-            oer_tools_os_process::git::command(&source).args(["rev-parse", "FETCH_HEAD"]),
+            oer_tools_repository_checkout::git::command(&source).args(["rev-parse", "FETCH_HEAD"]),
         )?
         .stdout,
     )?
@@ -225,12 +227,12 @@ pub fn run(ctx: &Checkout) -> Result<()> {
     .to_owned();
     if stage.join(".git").exists() {
         process::run(
-            oer_tools_os_process::git::command(&stage)
+            oer_tools_repository_checkout::git::command(&stage)
                 .args(["checkout", "--quiet", "--detach", &commit]),
         )?;
     } else {
         process::run(
-            oer_tools_os_process::git::command(&source)
+            oer_tools_repository_checkout::git::command(&source)
                 .args(["worktree", "add", "--quiet", "--detach"])
                 .arg(&stage)
                 .arg(&commit),
@@ -241,7 +243,7 @@ pub fn run(ctx: &Checkout) -> Result<()> {
     // rebuilds in seconds where the release profile took minutes.
     let target = tool.join("target");
     process::run(
-        oer_tools_os_toolchain::cargo_in(&ctx.root)
+        oer_tools_repository_toolchain::cargo_in(&ctx.root)
             .current_dir(&stage)
             .env("CARGO_TARGET_DIR", &target)
             .args(["build", "--locked", "-p", PACKAGE, "-p", SERVICE_PACKAGE]),
@@ -264,7 +266,7 @@ pub fn run(ctx: &Checkout) -> Result<()> {
     // the update here.
     drain()?;
     process::run(
-        oer_tools_os_process::git::command(&source)
+        oer_tools_repository_checkout::git::command(&source)
             .args(["checkout", "--quiet", "--detach", &commit]),
     )?;
     for (_, staged, live) in &staged {

@@ -22,7 +22,7 @@ use std::{
 };
 
 use crate::{Result, instrumentation::Instrumentation};
-use oer_tools_os_toolchain::Tool;
+use oer_tools_repository_toolchain::Tool;
 
 /// The image compiler setup of an image under `policy` with the classes of
 /// `instrumentation`, built from the tree at `root` with the image linker's
@@ -200,7 +200,7 @@ pub(crate) fn build_host_tool(
     package: &str,
     binary: &str,
 ) -> Result<PathBuf> {
-    let mut command = oer_tools_os_toolchain::command(Tool::Cargo)?;
+    let mut command = oer_tools_repository_toolchain::command(Tool::Cargo)?;
     command
         .current_dir(root)
         .args(["build", "--quiet", "-p", package, "--bin", binary])
@@ -387,7 +387,9 @@ mod tests {
     fn image_moves_above_the_policy_limit_warn_and_compile() {
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("move_limit.rs");
-        let rustc = oer_tools_os_toolchain::program(oer_tools_os_toolchain::Tool::Rustc).unwrap();
+        let rustc =
+            oer_tools_repository_toolchain::program(oer_tools_repository_toolchain::Tool::Rustc)
+                .unwrap();
         for limit in [64, 4096] {
             let flags = rustflags(
                 vec!["-A".into(), "large-assignments".into()],
@@ -540,7 +542,7 @@ mod tests {
         "#,
         )
         .unwrap();
-        let rustc = oer_tools_os_toolchain::program(Tool::Rustc).unwrap();
+        let rustc = oer_tools_repository_toolchain::program(Tool::Rustc).unwrap();
         for merge_disabled in [false, true] {
             let mut flags = rustflags(
                 Vec::new(),

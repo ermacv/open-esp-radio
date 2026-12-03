@@ -18,9 +18,10 @@ oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-registers-model = { path = "../../registers/model" }
 oer-tools-analysis-riscv-lift = { path = "../../analysis/riscv-lift" }
 oer-tools-analysis-riscv-model = { path = "../../analysis/riscv-model" }
-oer-tools-os-command-tree = { path = "../../os/command-tree", features = ["clap"] }
+oer-tools-repository-command-tree = { path = "../../repository/command-tree" }
 oer-tools-os-process = { path = "../../os/process" }
-oer-tools-os-toolchain = { path = "../../os/toolchain" }
+oer-tools-repository-checkout = { path = "../../repository/checkout" }
+oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
 oer-tools-vendor-lineage = { path = "../lineage" }
 oer-tools-vendor-provenance = { path = "../provenance" }

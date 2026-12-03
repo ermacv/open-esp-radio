@@ -234,7 +234,7 @@ fn run(
     board_id: &mut String,
     measurements: &mut Vec<(String, Value)>,
 ) -> Result<(), String> {
-    let root = oer_tools_os_process::Checkout::discover("HIL scenario")
+    let root = oer_tools_repository_checkout::Checkout::discover("HIL scenario")
         .map_err(|error| error.to_string())?
         .root;
     let image = plan.variant.image();
@@ -316,7 +316,7 @@ fn leased(
     measurements: &mut Vec<(String, Value)>,
 ) -> Result<(), String> {
     let image = plan.variant.image();
-    let git = |arguments: &[&str]| oer_tools_os_process::git::text(root, arguments).ok();
+    let git = |arguments: &[&str]| oer_tools_repository_checkout::git::text(root, arguments).ok();
     let written = client.run(
         Operation::Flash {
             board: mac.to_owned(),
@@ -593,7 +593,7 @@ fn write_results(
     ended: &Result<(), String>,
     verdict: &str,
 ) {
-    let Ok(checkout) = oer_tools_os_process::Checkout::discover("HIL scenario") else {
+    let Ok(checkout) = oer_tools_repository_checkout::Checkout::discover("HIL scenario") else {
         return;
     };
     let nanos = std::time::SystemTime::now()

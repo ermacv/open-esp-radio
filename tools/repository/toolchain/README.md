@@ -1,6 +1,6 @@
 # Host toolchain
 
-`oer-tools-os-toolchain` is the one place repository tools locate the host programs
+`oer-tools-repository-toolchain` is the one place repository tools locate the host programs
 builds run and record which ones ran.
 
 - `program(Tool)` / `command(Tool)`: a non-empty override variable names the
@@ -20,5 +20,5 @@ builds run and record which ones ran.
 It depends only on `oer-tools-os-process`.
 
 ```console
-cargo test -p oer-tools-os-toolchain
+cargo test -p oer-tools-repository-toolchain
 ```
