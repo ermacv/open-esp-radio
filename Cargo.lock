@@ -2833,7 +2833,6 @@ dependencies = [
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-lab-model",
- "oer-tools-lab-router",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-os-serial",
@@ -2948,7 +2947,6 @@ dependencies = [
  "serde",
  "serde_json",
  "shlex",
- "tempfile",
  "toml",
  "zeroize",
 ]
