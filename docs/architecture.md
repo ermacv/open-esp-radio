@@ -1617,8 +1617,7 @@ remaining cost while off is the observing image's alone.
   decoding, lifting, control-flow and value analysis, concrete execution)
   under `tools/analysis`, with Blobray as the entry point for vendor
   libraries; ELF is read only through `object`. Vendor register sequences
-  are compared by hand with `tools/vendor`; a scenario prints its verdict and
-  keeps nothing.
+  are compared by hand with `tools/vendor`.
 
 ## HIL
 

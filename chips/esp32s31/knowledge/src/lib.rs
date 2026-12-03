@@ -1,4 +1,3 @@
-#![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
 //! ESP32-S31 chip knowledge: the tables and pure functions the HAL, the
 //! drivers and the host tools share, without hardware access.
 //!
@@ -27,8 +26,6 @@ pub mod calibration_cache;
 pub mod modem_clock;
 
 pub mod ieee802154;
-
-pub mod phy_relation;
 
 pub mod reset_cause;
 

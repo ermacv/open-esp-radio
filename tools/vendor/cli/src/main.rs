@@ -1,7 +1,7 @@
 //! `cargo vendor-check`: the vendor verification application. It compares vendor revisions, records and
-//! checks provenance, runs the typed scenarios, builds the comparison probes
-//! and checks host stands, carries
-//! symbol lineage and audits the PHY archive. The gate runs it as a process.
+//! checks provenance, compares the ROM's and the libraries' copies of a
+//! function, carries symbol lineage and audits the PHY archive. The gate runs
+//! it as a process.
 #![expect(
     clippy::allow_attributes_without_reason,
     reason = "host tool: the rule covers the code an image reaches"
@@ -50,7 +50,6 @@
     clippy::indexing_slicing,
     reason = "host tool: the ban covers the code an image reaches"
 )]
-use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -59,14 +58,12 @@ use clap::{Parser, Subcommand};
 mod copies;
 mod lineage;
 mod phy_archive;
-mod run;
-mod workspace;
 use oer_tools_repository_checkout::Checkout;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Parser)]
-#[command(about = "Vendor verification: pins, provenance and scenarios")]
+#[command(about = "Vendor verification: pins, provenance and copies")]
 struct Cli {
     #[arg(long, global = true)]
     root: Option<PathBuf>,
@@ -115,26 +112,6 @@ enum Command {
         /// `--rebuild`.
         #[arg(long, requires = "rebuild")]
         baseline: Option<PathBuf>,
-        /// Print each accepted function's annotated pinned code before
-        /// recording it.
-        #[arg(long, requires = "accept")]
-        show: bool,
-    },
-    /// Build the typed vendor scenarios, then run one scenario with the
-    /// forwarded arguments (for example `gain --library ...`).
-    #[command(disable_help_flag = true)]
-    Scenario {
-        #[arg(long)]
-        chip: String,
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<OsString>,
-    },
-    /// Build the chip's Rust comparison probe images.
-    Probes {
-        #[arg(long)]
-        chip: String,
-        #[arg(long)]
-        list_roles: bool,
     },
     Check {
         #[command(subcommand)]
@@ -161,12 +138,6 @@ enum Check {
         #[arg(long)]
         chip: Option<String>,
     },
-    /// Build every verified chip's comparison probe images.
-    Probes,
-    /// Clippy and the tests of each verified chip's vendor host stands, at
-    /// the workspace's lint levels: an error fails, a warning (such as an
-    /// existing panic site) does not.
-    HostStands,
 }
 
 /// The chips with pinned vendor artifacts.
@@ -179,30 +150,6 @@ fn provenance(ctx: &Checkout, chip: &str) -> Result<()> {
         oer_tools_pins_artifacts::artifacts::fetch_vendor_sources(&ctx.root, chip)?;
     }
     oer_tools_vendor_provenance::registry::check(&ctx.root, chip)
-}
-
-/// Clippy of a host stand's manifest, at the workspace's lint levels.
-const STAND_CLIPPY: [&str; 4] = ["clippy", "--locked", "--all-targets", "--manifest-path"];
-
-fn host_stands(ctx: &Checkout) -> Result<()> {
-    for chip in verified_chips(ctx)? {
-        for stand in workspace::host_stands(&ctx.root, &chip)? {
-            for manifest in [stand.library, stand.program] {
-                let manifest = ctx.root.join(manifest);
-                oer_tools_os_process::run(
-                    oer_tools_repository_toolchain::cargo_in(&ctx.root)
-                        .args(STAND_CLIPPY)
-                        .arg(&manifest),
-                )?;
-                oer_tools_os_process::run(
-                    oer_tools_repository_toolchain::cargo_in(&ctx.root)
-                        .args(["test", "--locked", "--no-fail-fast", "--manifest-path"])
-                        .arg(&manifest),
-                )?;
-            }
-        }
-    }
-    Ok(())
 }
 
 fn run() -> Result<ExitCode> {
@@ -234,29 +181,9 @@ fn run() -> Result<ExitCode> {
             accept,
             rebuild,
             baseline,
-            show,
-        } => {
-            let show_code = |symbol: &str| -> oer_tools_vendor_provenance::Result<()> {
-                let code = run::scenario::run(&ctx, &chip, &["show".into(), symbol.into()])?;
-                if code == ExitCode::SUCCESS {
-                    Ok(())
-                } else {
-                    Err(format!("scenario show {symbol} failed").into())
-                }
-            };
-            oer_tools_vendor_provenance::registry::update(
-                &ctx.root,
-                &chip,
-                &accept,
-                rebuild,
-                baseline,
-                show.then_some(&show_code as &oer_tools_vendor_provenance::registry::Show<'_>),
-            )?
-        }
-        Command::Scenario { chip, args } => {
-            return run::scenario::run(&ctx, &chip, &args);
-        }
-        Command::Probes { chip, list_roles } => run::probes::run(&ctx, &chip, list_roles)?,
+        } => oer_tools_vendor_provenance::registry::update(
+            &ctx.root, &chip, &accept, rebuild, baseline,
+        )?,
         Command::Check { check } => match check {
             Check::Provenance { chip: Some(chip) } => provenance(&ctx, &chip)?,
             Check::Provenance { chip: None } => {
@@ -264,12 +191,6 @@ fn run() -> Result<ExitCode> {
                     provenance(&ctx, &chip)?;
                 }
             }
-            Check::Probes => {
-                for chip in verified_chips(&ctx)? {
-                    run::probes::run(&ctx, &chip, false)?;
-                }
-            }
-            Check::HostStands => host_stands(&ctx)?,
         },
     }
     Ok(ExitCode::SUCCESS)
@@ -307,33 +228,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn evidence_is_rejected_and_scenario_arguments_are_forwarded() {
+    fn evidence_is_rejected() {
         assert!(Cli::try_parse_from(["vendor-check", "evidence"]).is_err());
-        let cli = Cli::try_parse_from([
-            "vendor-check",
-            "scenario",
-            "--chip",
-            "esp32s31",
-            "all",
-            "--production",
-            "probe.elf",
-            "--output",
-            "runs",
-        ])
-        .expect("scenario arguments parse");
-        let Command::Scenario { chip, args } = cli.command else {
-            panic!("scenario command")
-        };
-        assert_eq!(chip, "esp32s31");
-        assert_eq!(
-            args,
-            ["all", "--production", "probe.elf", "--output", "runs"].map(OsString::from)
-        );
-    }
-
-    #[test]
-    fn a_host_stand_keeps_the_workspace_lint_levels() {
-        // A warning, such as an existing panic site, never fails the check.
-        assert!(!STAND_CLIPPY.iter().any(|arg| *arg == "-D" || *arg == "--"));
     }
 }

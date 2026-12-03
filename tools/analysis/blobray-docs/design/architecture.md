@@ -57,14 +57,14 @@ requires a reviewed change to the contract, not an automatic transfer.
 
 Crate boundaries enforce independent dependency and authority rules. Modules
 inside each crate divide implementation without acquiring extra capabilities.
-The command line package is `oer-tools-analysis-cli` and its executable is `blobray`; the
-Linux linker adapters are the separate `oer-tools-analysis-blobray-linker`, so a consumer that
-links, such as the vendor scenarios, does not depend on the command line.
+The command line package is `oer-tools-analysis-cli` and its executable is `blobray`.
+Linking reaches the external linker through the application's `LinkerHost` port;
+the tree holds no adapter of it.
 
 Resource provenance is `oer-tools-analysis-riscv-model::AnalysisResources`, under
 `analysis_resources` in CLI JSON and the first line of image analysis reports.
 The named `blobray-cli`, `image-checks`, `register-inventory`,
-`signature-corpus`, `vendor-scenario` and `vendor-copies` profiles select defaults;
+`signature-corpus` and `vendor-copies` profiles select defaults;
 the report records effective work units (work policy 1), admitted working-memory
 bytes and timeout milliseconds, local function-budget formulas and the value
 alternative capacity. Admission is not process RSS. An event is each fresh
@@ -149,7 +149,6 @@ listing it does not claim that the operation exercised or exhausted it.
 | `oer-tools-analysis-blobray-riscv` | execution over lifted RV32 | Concrete machine state and RV32 execution | `oer-tools-analysis-blobray-domain`, `oer-tools-analysis-riscv-model`, `oer-tools-analysis-riscv-decode`, `oer-tools-analysis-riscv-lift` |
 | `oer-tools-analysis-blobray-verification` | scenarios, comparison, record validation | Comparison relations and verdict construction | `oer-tools-analysis-blobray-domain`, `oer-tools-analysis-riscv-model` |
 | `oer-tools-analysis-blobray-application` | captured, library, field, call_arguments, references, symbols, access_groups, linking, data, in_process | Operations, inventory queries, result types and register-access selection/grouping over given executables | `oer-tools-analysis-elf`, `oer-tools-analysis-blobray-domain`, `oer-tools-analysis-blobray-artifacts`, `oer-tools-analysis-blobray-analysis`, `oer-tools-analysis-blobray-verification`, `oer-tools-analysis-riscv-model`, `oer-tools-analysis-riscv-analysis`, `oer-tools-analysis-riscv-program` |
-| `oer-tools-analysis-blobray-linker` | LLD adapter, bounded subprocess transport | External linker processes behind `LinkerHost` | `oer-tools-analysis-blobray-domain`, `oer-tools-analysis-blobray-application`, `oer-tools-analysis-riscv-model` |
 | `oer-tools-analysis-cli` | CLI, JSON wire documents | Arguments, file reads, JSON envelopes, rendering and concrete dependency selection | `oer-tools-analysis-blobray-application`, `oer-tools-analysis-blobray-domain`, `oer-tools-analysis-blobray-riscv`, `oer-tools-analysis-riscv-model`, `oer-tools-analysis-riscv-lift` |
 
 The `oer-riscv-*` crates belong to the
@@ -296,7 +295,7 @@ dependencies or claims that their behavior meets Blobray's proof requirements.
 | [angr/CLE loading](https://docs.angr.io/en/latest/core-concepts/loading.html) | Objects, symbols, relocations and mapped address spaces have loader ownership | Separate artifact inventory and linked image. CLE's extern-object representation of unresolved symbols does not establish resolved behavior for Blobray. |
 | [rev.ng model](https://docs.rev.ng/user-manual/key-concepts/model/) and [artifacts and analyses](https://docs.rev.ng/user-manual/key-concepts/artifacts-and-analyses/) | Editable model is separate from derived artifacts | Separate reviewed interpretation from computed results. rev.ng analyses can update its model; Blobray analysis never changes a reviewed contract or register model. |
 | [LLD archive semantics](https://lld.llvm.org/ELF/warn_backrefs.html) | LLD and the vendor's GNU ld can select different archive members | Identify the actual linker and recipe. A synthetic analysis link cannot prove original firmware selection. |
-| [Bazel remote caching](https://bazel.build/remote/caching) | Action-result metadata is separate from content-addressed output bytes | Identify inputs and outputs by content; the vendor scenarios key reused results by their request and producer identities. |
+| [Bazel remote caching](https://bazel.build/remote/caching) | Action-result metadata is separate from content-addressed output bytes | Identify inputs and outputs by content. |
 | [bumpalo allocation limits](https://docs.rs/bumpalo/latest/bumpalo/struct.Bump.html#bump-allocation-limits) | Limits apply when obtaining backing chunks, not to each allocation in an existing chunk | Phase allocation is useful; a generic bump allocator does not establish Blobray's accounting or cleanup contract. |
 | [Rust GlobalAlloc](https://doc.rust-lang.org/std/alloc/trait.GlobalAlloc.html) and [Linux mmap](https://man7.org/linux/man-pages/man2/mmap.2.html) | Global allocation has reentrancy/unwind constraints; mappings and prefaulting do not guarantee physical memory availability | Keep capacity authority explicit. A global allocator or a successful mapping is insufficient evidence of a bounded operation. |
 

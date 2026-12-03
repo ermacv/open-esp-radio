@@ -13,8 +13,7 @@ checkout's `target/vendor`), and fetches and verifies what is missing.
 
 It reads chip profiles and facts through `oer-tools-chip-profile` and
 `oer-chips-family-facts`, and uses `serde`, `toml` and the host process and
-durable-file libraries. The host IEEE 802.15.4 stand's build script and the
-typed vendor scenarios read the pins through it too.
+durable-file libraries.
 
 The `cargo pins fetch` program is in `tools/pins/cli`. Vendor checks and
 the [image pipeline](../../image/build/README.md) also read the pins through

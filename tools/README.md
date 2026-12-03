@@ -16,7 +16,6 @@ tools/
   pins/       the vendor pins: artifacts/ reads and fetches them, cli/ is `cargo pins`
   regulatory/ `cargo regdb`: generate the regulatory domain tables from wireless-regdb
   registers/  the register model and its generation; cli/ is `cargo registers`
-  probe/      probe code generation and macros
   image/      the image pipeline: bundle format, build, checks, stack analysis, ESP-IDF; cli/ is `cargo fw`,
               linker/ the image linker rustc runs
   lab/        the stand: board/ the boards (their USB place, hub port, power, consoles,
@@ -27,8 +26,8 @@ tools/
               programs, linux-net/ their provider
   hil/        link/ the host end of the HIL core, harness/ a scenario program's run,
               cli/ is `cargo hil` (scenarios: hil/scenarios/)
-  vendor/     the vendor comparison, lineage, provenance and the PHY archive audit; cli/ is
-              `cargo vendor-check`, scenario-cli/ the typed vendor scenarios and reviewer commands
+  vendor/     the ROM and library copies, lineage, provenance and the PHY archive audit; cli/ is
+              `cargo vendor-check`
 ```
 
 A program is one package: `main.rs` and its own modules. Code moves into a
@@ -78,9 +77,7 @@ advisory database is fetched into `$CARGO_HOME/advisory-dbs`, the default
 | Install Linux fixture software | [Fixture contract](lab/fixture/README.md) |
 | Report the missed mutants of a sans-IO pull request | [Mutation testing](#mutation-testing) |
 
-The typed vendor scenario library is `vendor/scenario/`; its CLI is
-`vendor/scenario-cli/` (`oer-tools-vendor-scenario-cli`). Host package paths
-are listed in the [workspace inventory](../docs/repository-layout.md#workspace-packages).
+Host package paths are listed in the [workspace inventory](../docs/repository-layout.md#workspace-packages).
 
 ## Mutation testing
 

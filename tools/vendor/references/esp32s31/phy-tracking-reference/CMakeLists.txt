@@ -1,4 +1,5 @@
-# Vendor link environment of the ESP32-S31 vendor scenarios.
+# An ESP32-S31 ESP-IDF image whose image, bootloader and component archives
+# Blobray reads.
 #
 # Built by `cargo fw idf build phy-tracking-reference` against the
 # pinned ESP-IDF tree whose PHY, coexistence and Wi-Fi library submodules are
