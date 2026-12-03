@@ -196,7 +196,7 @@ pub fn require(tool: Tool) -> Result<()> {
 pub fn require_program(program: &OsStr) -> Result<()> {
     let mut command = oer_tools_os_process::command(program);
     command.arg("--version");
-    match oer_tools_os_process::output(&mut command, Some(std::time::Duration::from_secs(60))) {
+    match oer_tools_os_process::output(&mut command, std::time::Duration::from_secs(60)) {
         Ok(output) if output.status.success() => Ok(()),
         _ => Err(format!(
             "required program `{}` is unavailable",
@@ -240,8 +240,7 @@ fn version_of(program: &OsStr, tool: Tool) -> Option<String> {
     let mut command = oer_tools_os_process::command(program);
     command.args(tool.version_arguments());
     let output =
-        oer_tools_os_process::output(&mut command, Some(std::time::Duration::from_secs(60)))
-            .ok()?;
+        oer_tools_os_process::output(&mut command, std::time::Duration::from_secs(60)).ok()?;
     output
         .status
         .success()

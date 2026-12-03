@@ -1,9 +1,5 @@
 //! Finite root-owned client profile, DHCP hook and bounded DHCP/ping session.
 #![expect(
-    clippy::use_debug,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     clippy::print_stdout,
     reason = "host tool: the rule covers the code an image reaches"
 )]
@@ -26,7 +22,11 @@
 use oer_tools_lab_fixture::network_client::{
     Hook, Ipv4, Lease, Ping, Profile, SessionCommand, SessionState,
 };
-use oer_tools_os_process::{self as process, owned::Child};
+use oer_tools_os_process::{
+    self as process,
+    deadline::{Bound, Deadline},
+    owned::Child,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -76,25 +76,6 @@ fn run() -> Result<()> {
         _ => Err("unknown station helper operation".into()),
     }
 }
-/// The host's clock cannot name the instant a wait would end at.
-#[derive(Debug, Eq, PartialEq)]
-struct DeadlineBeyondClock {
-    wait: Duration,
-}
-impl std::fmt::Display for DeadlineBeyondClock {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "the host's clock cannot name the end of a wait of {:?}",
-            self.wait
-        )
-    }
-}
-impl std::error::Error for DeadlineBeyondClock {}
-/// The instant `wait` after `start`.
-fn deadline(start: Instant, wait: Duration) -> std::result::Result<Instant, DeadlineBeyondClock> {
-    start.checked_add(wait).ok_or(DeadlineBeyondClock { wait })
-}
 fn now() -> Result<u64> {
     // DHCP hooks and the session share one suspend-aware monotonic epoch.
     Ok(u64::try_from(
@@ -117,7 +98,7 @@ fn remove(path: impl AsRef<Path>) -> Result<()> {
 fn ip(arguments: &[&str]) -> Result<()> {
     let output = process::output(
         process::command("/usr/bin/ip").args(arguments),
-        Some(Duration::from_secs(5)),
+        Duration::from_secs(5),
     )?;
     if !output.status.success() {
         return Err("station address operation failed".into());
@@ -267,7 +248,7 @@ fn disconnect() -> Result<()> {
             "wlan0",
             "disconnect",
         ]),
-        Some(Duration::from_secs(5)),
+        Duration::from_secs(5),
     )?;
     if !result.status.success() || String::from_utf8_lossy(&result.stdout).trim() != "OK" {
         return Err("station deauthentication failed".into());
@@ -285,7 +266,7 @@ impl Drop for Session {
 fn session() -> Result<()> {
     let _signals = process::install_signal_handlers()?;
     let mut session = Session::start()?;
-    let deadline = deadline(Instant::now(), Duration::from_secs(30))?;
+    let deadline = Deadline::after(Instant::now(), Duration::from_secs(30));
     loop {
         process::check_cancelled()?;
         if session.child.try_wait()?.is_some() {
@@ -295,7 +276,7 @@ fn session() -> Result<()> {
             emit(serde_json::json!({"event":"bound","lease":current}))?;
             break;
         }
-        if Instant::now() >= deadline {
+        if deadline.has_passed(Instant::now()) {
             return Err("station DHCP acquisition timed out".into());
         }
         process::sleep(Duration::from_millis(100))?;
@@ -338,7 +319,7 @@ fn session() -> Result<()> {
                     process::command("/usr/bin/ping")
                         .args(["-n", "-c", "100", "-i", "1", "-W", "1", "-I", "wlan0"])
                         .arg(before.router.to_string()),
-                    Some(Duration::from_micros(remaining.min(115_000_000))),
+                    Duration::from_micros(remaining.min(115_000_000)),
                 )?;
                 let text = std::str::from_utf8(&output.stdout)
                     .map_err(|_| "invalid station ping output")?;
@@ -397,9 +378,9 @@ fn stop() -> Result<()> {
                     Err(e) => return Err(e.into()),
                 }
             }
-            let end = deadline(Instant::now(), Duration::from_secs(20))?;
+            let end = Bound::after(Instant::now(), Duration::from_secs(20));
             while !exited(&fd)? {
-                if Instant::now() >= end {
+                if end.has_passed(Instant::now()) {
                     return Err("station session did not clean up".into());
                 }
                 process::sleep(Duration::from_millis(100))?;
@@ -420,22 +401,4 @@ fn exited(fd: &std::os::fd::OwnedFd) -> Result<bool> {
             tv_nsec: 0,
         }),
     )? > 0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_wait_the_clock_cannot_end_is_refused_and_one_it_can_is_its_end() {
-        let start = Instant::now();
-        let wait = Duration::from_secs(30);
-        assert_eq!(deadline(start, wait).unwrap().duration_since(start), wait);
-        assert_eq!(
-            deadline(start, Duration::MAX),
-            Err(DeadlineBeyondClock {
-                wait: Duration::MAX
-            })
-        );
-    }
 }

@@ -71,8 +71,8 @@ impl Child {
             let pid = rustix::process::Pid::from_child(&self.child);
             // A child that already exited is reaped below.
             let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-            let deadline = Instant::now() + grace;
-            while Instant::now() < deadline {
+            let grace = crate::deadline::Bound::after(Instant::now(), grace);
+            while !grace.has_passed(Instant::now()) {
                 if let Some(status) = self.try_wait()? {
                     return Ok(status);
                 }

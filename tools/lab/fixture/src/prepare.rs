@@ -183,7 +183,7 @@ fn require_capabilities_with_timeout(
 ) -> Result<()> {
     let output = oer_tools_os_process::output(
         oer_tools_os_process::command(helper).arg("capabilities"),
-        Some(timeout),
+        timeout,
     )?;
     if !output.status.success() || String::from_utf8(output.stdout)?.trim() != expected {
         return Err(format!(

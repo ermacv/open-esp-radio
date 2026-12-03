@@ -65,7 +65,7 @@ impl HubPower {
         command
             .args(["--location", &self.port.location, "--ports"])
             .arg(self.port.port.to_string());
-        let output = oer_tools_os_process::output(&mut command, Some(Duration::from_secs(30)))?;
+        let output = oer_tools_os_process::output(&mut command, Duration::from_secs(30))?;
         oer_tools_lab_model::hubs::powered(
             &oer_tools_lab_model::hubs::parse(&String::from_utf8_lossy(&output.stdout)),
             &self.port.location,
@@ -141,7 +141,7 @@ impl HubPower {
             .args(["--action", action, "--delay"])
             .arg(delay_secs.to_string());
         let output =
-            oer_tools_os_process::output(&mut command, Some(Duration::from_secs(30 + delay_secs)))?;
+            oer_tools_os_process::output(&mut command, Duration::from_secs(30 + delay_secs))?;
         if !output.status.success() {
             return Err(format!(
                 "uhubctl could not {action} {} port {}: {}",
@@ -311,7 +311,7 @@ pub fn report() -> crate::power::Result<Vec<oer_tools_lab_model::hubs::HubStatus
 pub fn report_text() -> crate::power::Result<String> {
     let output = oer_tools_os_process::output(
         &mut oer_tools_os_process::command("uhubctl"),
-        Some(Duration::from_secs(30)),
+        Duration::from_secs(30),
     )?;
     if !output.status.success() {
         return Err(format!(
