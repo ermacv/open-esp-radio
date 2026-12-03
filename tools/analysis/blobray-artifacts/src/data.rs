@@ -57,7 +57,7 @@ impl PreparedObject<'_, '_> {
                 let mut found = None;
                 for s in self.file.sections() {
                     control.checkpoint(1)?;
-                    if matches!(s.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_ALLOC) != 0)
+                    if matches!(s.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_ALLOC))
                         && *address >= s.address()
                         && s.address().checked_add(s.size()).is_some_and(|n| end <= n)
                     {
@@ -77,7 +77,7 @@ impl PreparedObject<'_, '_> {
             ));
         }
         let section = self.file.section_by_index(index).map_err(parse)?;
-        if matches!(section.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_COMPRESSED) != 0)
+        if matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_COMPRESSED))
         {
             return Err(Error::new(
                 ErrorCode::Incompatible,
@@ -101,7 +101,7 @@ impl PreparedObject<'_, '_> {
         } else {
             None
         };
-        let allocated = matches!(section.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_ALLOC) != 0);
+        let allocated = matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_ALLOC));
         Ok(DataLocation {
             selector: selector.clone(),
             section: index.0 as u32,
@@ -120,7 +120,7 @@ impl PreparedObject<'_, '_> {
             } else {
                 None
             },
-            section_writable: matches!(section.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_WRITE) != 0),
+            section_writable: matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_WRITE)),
         })
     }
     pub fn with_data<T>(
@@ -149,8 +149,8 @@ impl PreparedObject<'_, '_> {
             .ok_or_else(|| invalid("missing data bytes"))?;
         let file_start = file_range.start;
         let prepared = self.sections[index.0].as_ref().unwrap();
-        let allocated = matches!(section.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_ALLOC) != 0);
-        let mut writable = matches!(section.flags(), object::SectionFlags::Elf { sh_flags } if sh_flags & u64::from(object::elf::SHF_WRITE) != 0);
+        let allocated = matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_ALLOC));
+        let mut writable = matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_WRITE));
         if let Some(image) = &self.image
             && allocated
         {

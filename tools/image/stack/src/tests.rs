@@ -3349,7 +3349,7 @@ fn the_typed_storage_audit_takes_the_source_symbol_of_either_kind() {
     };
     for text_symbol in [true, false] {
         let mut bytes = original.clone();
-        let info = (symbol_index as u32) << 8 | object::elf::R_RISCV_32;
+        let info = (symbol_index as u32) << 8 | object::elf::R_RISCV_32.0;
         bytes[info_at..info_at + 4].copy_from_slice(&info.to_le_bytes());
         bytes[info_at + 4..info_at + 8].copy_from_slice(&4_i32.to_le_bytes());
         if !text_symbol {

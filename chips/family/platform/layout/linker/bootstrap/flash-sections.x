@@ -27,8 +27,8 @@ SECTIONS {
 
   } > RODATA
 
-  /* SOURCE: ESP-IDF e9da155a72624fce88b8ef2cf3cde9aee2e6067f,
-     bootloader_support/src/bootloader_utility.c:802-851. The S31 loader
+  /* SOURCE: ESP-IDF 9a97f6c54ec638111ce55cd36581b3c192f15207,
+     bootloader_support/src/bootloader_utility.c:800-849. The S31 loader
      requires two mapped ESP segments in the shared D/I window, without
      requiring executable flash. Keep the real tuning source disjoint from
      the stage-two payload; the packer merges adjacent ELF sections.

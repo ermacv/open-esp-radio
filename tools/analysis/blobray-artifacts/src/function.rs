@@ -329,9 +329,9 @@ impl<'data> PreparedObject<'data, '_> {
                         if zero.st_name(elf.endian()) != 0
                             || zero.st_value(elf.endian()) != 0
                             || zero.st_size(elf.endian()) != 0
-                            || zero.st_info() != 0
-                            || zero.st_other() != 0
-                            || zero.st_shndx(elf.endian()) != 0
+                            || zero.st_info().0 != 0
+                            || zero.st_other().0 != 0
+                            || zero.st_shndx(elf.endian()).0 != 0
                         {
                             return Err(invalid("invalid ELF null symbol"));
                         }
@@ -363,7 +363,7 @@ impl<'data> PreparedObject<'data, '_> {
                             section: symbol.section_index().map(|s| s.0 as u32),
                             offset: symbol.address(),
                             binding: match symbol.flags() {
-                                object::SymbolFlags::Elf { st_info, .. } => st_info >> 4,
+                                object::SymbolFlags::Elf { st_info, .. } => st_info.st_bind().0,
                                 _ => 0,
                             },
                             definition: match symbol.section() {
@@ -374,7 +374,7 @@ impl<'data> PreparedObject<'data, '_> {
                                 _ => SymbolDefinition::Other,
                             },
                             symbol_type: match symbol.flags() {
-                                object::SymbolFlags::Elf { st_info, .. } => st_info & 15,
+                                object::SymbolFlags::Elf { st_info, .. } => st_info.st_type().0,
                                 _ => 0,
                             },
                         }
@@ -393,7 +393,7 @@ impl<'data> PreparedObject<'data, '_> {
                     section: rel_section,
                     index: index as u64,
                     offset,
-                    relocation_type: r_type,
+                    relocation_type: r_type.0,
                     addend: if kind == object::elf::SHT_RELA {
                         Some(relocation.addend())
                     } else {
@@ -455,7 +455,7 @@ impl<'data> PreparedObject<'data, '_> {
             length: symbol.size(),
         };
         let section = file.section_by_index(section_index).map_err(parse)?;
-        if !matches!(section.flags(),object::SectionFlags::Elf{sh_flags} if sh_flags&u64::from(object::elf::SHF_EXECINSTR)!=0)
+        if !matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_EXECINSTR))
         {
             return Err(invalid("function selection is not in executable code"));
         }

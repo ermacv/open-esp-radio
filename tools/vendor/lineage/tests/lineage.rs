@@ -232,7 +232,7 @@ fn archive_reader_extracts_functions_and_their_calls() {
                 symbol: callee,
                 addend: 0,
                 flags: RelocationFlags::Elf {
-                    r_type: R_RISCV_CALL,
+                    r_type: object::elf::RelocationType(R_RISCV_CALL),
                 },
             },
         )

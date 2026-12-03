@@ -246,7 +246,7 @@ fn pair_bytes(elf: &[u8]) -> PairBytes {
             file.relocations(s.index)
                 .ok()?
                 .find(|r| {
-                    r.r_type == rv32::R_RISCV_PCREL_HI20
+                    r.r_type == rv32::R_RISCV_PCREL_HI20.0
                         && r.target == oer_tools_analysis_elf::Target::Symbol(function.index)
                 })
                 .map(|r| (s, r))
@@ -256,7 +256,7 @@ fn pair_bytes(elf: &[u8]) -> PairBytes {
         .relocations(section.index)
         .unwrap()
         .find(|r| {
-            r.r_type == rv32::R_RISCV_PCREL_LO12_I
+            r.r_type == rv32::R_RISCV_PCREL_LO12_I.0
                 && match r.target {
                     oer_tools_analysis_elf::Target::Symbol(index) => {
                         file.symbol_at(index).unwrap().address == high.at
@@ -369,7 +369,7 @@ fn label_identity_pairs_nonadjacent_uses_even_with_equal_symbol_names() {
         let file = oer_tools_analysis_elf::Elf::parse(&elf).unwrap();
         file.relocations(p.section)
             .unwrap()
-            .filter(|r| r.r_type == rv32::R_RISCV_PCREL_LO12_I)
+            .filter(|r| r.r_type == rv32::R_RISCV_PCREL_LO12_I.0)
             .find_map(|r| match r.target {
                 oer_tools_analysis_elf::Target::Symbol(index) if index != p.label => Some(index),
                 _ => None,
@@ -406,7 +406,7 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
     for variant in 0..5 {
         let mut elf = original.clone();
         match variant {
-            0 => elf[p.high + 4] = rv32::R_RISCV_NONE as u8,
+            0 => elf[p.high + 4] = rv32::R_RISCV_NONE.0 as u8,
             1 => {
                 let copy = elf[p.high..p.high + 12].to_vec();
                 elf[p.spare..p.spare + 12].copy_from_slice(&copy);
@@ -421,7 +421,7 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
                 set_u32(
                     &mut elf,
                     p.low + 4,
-                    (wrong as u32) << 8 | rv32::R_RISCV_PCREL_LO12_I,
+                    (wrong as u32) << 8 | rv32::R_RISCV_PCREL_LO12_I.0,
                 );
             }
             3 => {
@@ -513,7 +513,7 @@ fn addends_and_interior_symbols_keep_the_original_function_possible() {
     set_u32(
         &mut interior,
         p.high + 4,
-        (index as u32) << 8 | rv32::R_RISCV_PCREL_HI20,
+        (index as u32) << 8 | rv32::R_RISCV_PCREL_HI20.0,
     );
     set_materialized_target(&mut interior, &p, p.target + 2);
     assert_barrier(&interior, UnknownUse::NonExactAddress);

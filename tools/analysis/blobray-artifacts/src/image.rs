@@ -69,7 +69,7 @@ pub fn inspect_link_input(
                 "section name cannot be represented safely in linker map evidence",
             ));
         }
-        if matches!(section.flags(),object::SectionFlags::Elf{sh_flags} if sh_flags & u64::from(object::elf::SHF_TLS)!=0)
+        if matches!(section.flags(),object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_TLS))
         {
             return Err(bad("TLS is outside the synthetic static-image profile"));
         }
@@ -130,7 +130,7 @@ pub fn inspect_link_input(
                     .ok_or_else(|| bad("root has no code section"))?,
             )
             .map_err(|e| bad(e.to_string()))?;
-        if !matches!(section.flags(),object::SectionFlags::Elf{sh_flags} if sh_flags & u64::from(object::elf::SHF_EXECINSTR)!=0)
+        if !matches!(section.flags(),object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_EXECINSTR))
             || symbol.address() >= section.size()
             || symbol
                 .address()
@@ -187,11 +187,11 @@ pub fn validate_image(
             return Err(bad("image exceeds 1024 load segments"));
         }
         let (offset, size) = segment.file_range();
-        let object::SegmentFlags::Elf { p_flags } = segment.flags() else {
+        let object::SegmentFlags::Elf { p_flags, .. } = segment.flags() else {
             return Err(bad("non-ELF segment flags"));
         };
-        let region = if p_flags & object::elf::PF_W != 0 {
-            if p_flags & object::elf::PF_X != 0 {
+        let region = if p_flags.intersects(object::elf::PF_W) {
+            if p_flags.intersects(object::elf::PF_X) {
                 return Err(bad("writable executable segment"));
             }
             layout.data
@@ -221,12 +221,12 @@ pub fn validate_image(
             file_offset: offset,
             file_size: size,
             memory_size: segment.size(),
-            flags: p_flags,
+            flags: p_flags.0,
         });
     }
     for section in file.sections() {
         control.checkpoint(1)?;
-        let allocated = matches!(section.flags(),object::SectionFlags::Elf{sh_flags} if sh_flags & u64::from(object::elf::SHF_ALLOC)!=0);
+        let allocated = matches!(section.flags(),object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_ALLOC));
         if !allocated {
             continue;
         }
@@ -259,7 +259,7 @@ pub fn validate_image(
             return Err(bad("ELF entry differs from selected source occurrence"));
         }
         if !segments.iter().any(|s| {
-            s.flags & object::elf::PF_X != 0
+            s.flags & object::elf::PF_X.0 != 0
                 && root.address >= s.address
                 && root
                     .address

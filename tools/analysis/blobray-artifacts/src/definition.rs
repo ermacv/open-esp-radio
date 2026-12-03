@@ -77,12 +77,12 @@ pub fn inspect_link_definition(
         ))
         .map_err(|_| invalid("definition symbol absent"))?;
     if matches!(symbol.flags(), object::SymbolFlags::Elf { st_info, .. }
-        if st_info & 15 == object::elf::STT_OBJECT)
+        if st_info.st_type() == object::elf::STT_OBJECT)
     {
         return data_definition(elf, symbol.section_index(), symbol.address(), symbol.size());
     }
     if !matches!(symbol.flags(), object::SymbolFlags::Elf { st_info, .. }
-        if st_info & 15 == object::elf::STT_FUNC)
+        if st_info.st_type() == object::elf::STT_FUNC)
         || symbol.size() == 0
         || symbol.address() & 1 != 0
     {
@@ -97,10 +97,9 @@ pub fn inspect_link_definition(
                 .ok_or_else(|| invalid("definition has no physical code section"))?,
         )
         .map_err(|_| invalid("definition section absent"))?;
-    if !matches!(section.flags(), object::SectionFlags::Elf { sh_flags }
-        if sh_flags & u64::from(object::elf::SHF_ALLOC | object::elf::SHF_EXECINSTR)
-            == u64::from(object::elf::SHF_ALLOC | object::elf::SHF_EXECINSTR)
-            && sh_flags & u64::from(object::elf::SHF_TLS) == 0)
+    if !matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. }
+        if sh_flags.contains(object::elf::SHF_ALLOC | object::elf::SHF_EXECINSTR)
+            && !sh_flags.intersects(object::elf::SHF_TLS))
     {
         return Err(invalid("definition is outside allocated executable code"));
     }
@@ -149,14 +148,14 @@ pub fn inspect_link_definition(
         if start < end
             && address < segment_end
             && segment.size() != 0
-            && matches!(segment.flags(), object::SegmentFlags::Elf { p_flags }
-                if p_flags & object::elf::PF_X != 0)
+            && matches!(segment.flags(), object::SegmentFlags::Elf { p_flags, .. }
+                if p_flags.intersects(object::elf::PF_X))
         {
             if matched
                 || address < start
                 || end > start + file_size
-                || !matches!(segment.flags(), object::SegmentFlags::Elf { p_flags }
-                    if p_flags & object::elf::PF_X != 0 && p_flags & object::elf::PF_W == 0)
+                || !matches!(segment.flags(), object::SegmentFlags::Elf { p_flags, .. }
+                    if p_flags.intersects(object::elf::PF_X) && !p_flags.intersects(object::elf::PF_W))
                 || file_offset + (address - start) != section_file + offset
             {
                 return Err(invalid(
@@ -222,7 +221,7 @@ fn data_definition(
         .filter(|n| *n <= 1u64 << 32)
         .ok_or_else(|| invalid("data definition section exceeds RV32"))?;
     if !matches!(kind, object::elf::SHT_PROGBITS | object::elf::SHT_NOBITS)
-        || flags & (object::elf::SHF_EXECINSTR | object::elf::SHF_TLS) != 0
+        || flags.intersects(object::elf::SHF_EXECINSTR | object::elf::SHF_TLS)
         || start == 0
         || size == 0
         || address < start
@@ -503,7 +502,11 @@ mod tests {
             0x2004
         );
         // ROM interface storage declares only SHF_WRITE and has no load mapping.
-        put(&mut source.0, header + 8, object::elf::SHF_WRITE);
+        put(
+            &mut source.0,
+            header + 8,
+            u32::try_from(object::elf::SHF_WRITE.0).unwrap(),
+        );
         id.object.artifact = ArtifactId::of_bytes(&source.0);
         assert_eq!(
             inspect_link_definition(&source, &id, &memory, &mut || Ok(())).unwrap(),
@@ -521,9 +524,13 @@ mod tests {
                 2 => put(
                     &mut source.0,
                     header + 8,
-                    object::elf::SHF_WRITE | object::elf::SHF_TLS,
+                    u32::try_from((object::elf::SHF_WRITE | object::elf::SHF_TLS).0).unwrap(),
                 ),
-                3 => put(&mut source.0, header + 8, object::elf::SHF_EXECINSTR),
+                3 => put(
+                    &mut source.0,
+                    header + 8,
+                    u32::try_from(object::elf::SHF_EXECINSTR.0).unwrap(),
+                ),
                 _ => put(&mut source.0, header + 12, 0), // No physical address.
             }
             id.object.artifact = ArtifactId::of_bytes(&source.0);
