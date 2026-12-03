@@ -363,7 +363,7 @@ pub fn host_build_root() -> Result<PathBuf> {
     // never into the host's shared build root.
     #[cfg(test)]
     if std::env::var_os(crate::compiler::BUILD_ROOT_ENV).is_none_or(|root| root.is_empty()) {
-        return Ok(oer_tools_os_process::built_root().join("target/test-build-root"));
+        return Ok(oer_tools_repository_checkout::built_root().join("target/test-build-root"));
     }
     crate::compiler::host_build_root()
 }

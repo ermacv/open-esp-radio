@@ -71,7 +71,7 @@ mod stand_file;
 
 use std::process::ExitCode;
 
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -94,7 +94,7 @@ struct Cli {
     #[command(flatten)]
     options: Options,
     #[command(flatten)]
-    checkout: oer_tools_os_process::CheckoutArgs,
+    checkout: oer_tools_repository_checkout::CheckoutArgs,
     #[command(subcommand)]
     command: Option<StandCommand>,
 }
@@ -160,16 +160,19 @@ enum FixtureCli {
 
 /// `cargo stand __command-tree`: every `cargo stand` command path with its
 /// subcommands and long flags, as JSON, for the documentation check.
-fn command_tree() -> Vec<oer_tools_os_command_tree::CommandNode> {
+fn command_tree() -> Vec<oer_tools_repository_command_tree::CommandNode> {
     use clap::CommandFactory as _;
-    oer_tools_os_command_tree::command_tree(&Cli::command(), &[String::from("stand")])
+    oer_tools_repository_command_tree::command_tree(&Cli::command(), &[String::from("stand")])
 }
 
 fn run() -> Result<ExitCode> {
     use clap::{CommandFactory as _, Parser as _};
     let cli = Cli::try_parse_from(std::env::args_os().skip(1))?;
     if matches!(cli.command, Some(StandCommand::CommandTree)) {
-        println!("{}", oer_tools_os_command_tree::json(&command_tree())?);
+        println!(
+            "{}",
+            oer_tools_repository_command_tree::json(&command_tree())?
+        );
         return Ok(ExitCode::SUCCESS);
     }
     let ctx = cli.checkout.checkout("cargo stand")?;

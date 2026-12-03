@@ -61,7 +61,7 @@ mod lineage;
 mod phy_archive;
 mod run;
 mod workspace;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -190,12 +190,12 @@ fn host_stands(ctx: &Checkout) -> Result<()> {
             for manifest in [stand.library, stand.program] {
                 let manifest = ctx.root.join(manifest);
                 oer_tools_os_process::run(
-                    oer_tools_os_toolchain::cargo_in(&ctx.root)
+                    oer_tools_repository_toolchain::cargo_in(&ctx.root)
                         .args(STAND_CLIPPY)
                         .arg(&manifest),
                 )?;
                 oer_tools_os_process::run(
-                    oer_tools_os_toolchain::cargo_in(&ctx.root)
+                    oer_tools_repository_toolchain::cargo_in(&ctx.root)
                         .args(["test", "--locked", "--no-fail-fast", "--manifest-path"])
                         .arg(&manifest),
                 )?;
@@ -276,13 +276,13 @@ fn run() -> Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
-    if oer_tools_os_command_tree::requested() {
+    if oer_tools_repository_command_tree::requested() {
         use clap::CommandFactory as _;
-        let tree = oer_tools_os_command_tree::command_tree(
+        let tree = oer_tools_repository_command_tree::command_tree(
             &Cli::command(),
             &[String::from("vendor-check")],
         );
-        return match oer_tools_os_command_tree::json(&tree) {
+        return match oer_tools_repository_command_tree::json(&tree) {
             Ok(json) => {
                 println!("{json}");
                 ExitCode::SUCCESS

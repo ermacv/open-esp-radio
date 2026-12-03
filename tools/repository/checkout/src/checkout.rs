@@ -11,11 +11,11 @@ use std::{
     process::Command,
 };
 
-use crate::Result;
+use oer_tools_os_process::Result;
 
 /// This package's directory, relative to the repository root: the marker of
 /// a checkout of this repository.
-const PACKAGE: &str = "tools/os/process";
+const PACKAGE: &str = "tools/repository/checkout";
 
 /// The checkout selected by a host command line.
 #[cfg(feature = "clap")]
@@ -77,7 +77,7 @@ impl Checkout {
 
     /// `program` started in the checkout's top directory.
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
-        let mut command = crate::command(program);
+        let mut command = oer_tools_os_process::command(program);
         command.current_dir(&self.root);
         command
     }
@@ -113,7 +113,7 @@ mod tests {
         let checkout = Checkout::new(built_root()).unwrap();
         assert!(checkout.root.join(PACKAGE).join("Cargo.toml").is_file());
         assert_eq!(
-            checkout_of(&checkout.root.join("tools/os/process/src")),
+            checkout_of(&checkout.root.join("tools/repository/checkout/src")),
             Some(checkout.root)
         );
     }

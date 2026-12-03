@@ -213,7 +213,7 @@ pub fn resolve(explicit: Option<&str>, root: &Path) -> Result<Owner> {
 /// The main checkout of the worktree at `root`: the directory holding the
 /// repository's common `.git`.
 fn main_checkout(root: &Path) -> Option<PathBuf> {
-    let common = oer_tools_os_process::git::text(
+    let common = oer_tools_repository_checkout::git::text(
         root,
         ["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )

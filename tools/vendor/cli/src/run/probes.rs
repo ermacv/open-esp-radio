@@ -5,7 +5,7 @@
 //! image compiler, with `cfg(oer_probe)`, in the probe target directory.
 
 use crate::Result;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 use std::{ffi::OsStr, num::NonZeroUsize};
 
 const JOBS: &str = "OPEN_RADIO_ANALYSIS_BUILD_JOBS";

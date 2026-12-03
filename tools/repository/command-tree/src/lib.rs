@@ -1,6 +1,6 @@
 //! The machine-readable command tree of a command line, which every
 //! repository tool prints for `__command-tree`: the commands and flags that
-//! exist. With the `clap` feature, [`command_tree`] walks a clap parser.
+//! exist. [`command_tree`] walks a clap parser.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -50,14 +50,12 @@ pub fn json(nodes: &[CommandNode]) -> serde_json::Result<String> {
 
 /// Every command of `command` below `prefix`, depth first. Hidden commands
 /// and arguments are left out.
-#[cfg(feature = "clap")]
 pub fn command_tree(command: &clap::Command, prefix: &[String]) -> Vec<CommandNode> {
     let mut nodes = Vec::new();
     walk(command, prefix.to_vec(), &mut nodes);
     nodes
 }
 
-#[cfg(feature = "clap")]
 fn walk(command: &clap::Command, path: Vec<String>, nodes: &mut Vec<CommandNode>) {
     let visible = command
         .get_subcommands()
@@ -91,7 +89,7 @@ fn walk(command: &clap::Command, path: Vec<String>, nodes: &mut Vec<CommandNode>
     }
 }
 
-#[cfg(all(test, feature = "clap"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

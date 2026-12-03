@@ -10,7 +10,7 @@ description = "cargo pins: fetch and verify a chip's pinned vendor artifacts"
 
 [dependencies]
 oer-tools-pins-artifacts = { path = "../artifacts" }
-oer-tools-os-command-tree = { path = "../../os/command-tree", features = ["clap"] }
+oer-tools-repository-command-tree = { path = "../../repository/command-tree" }
 clap = { workspace = true, features = ["derive"] }
 
 [lints]

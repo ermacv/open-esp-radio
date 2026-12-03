@@ -786,7 +786,7 @@ impl Session {
             .iter()
             .flat_map(|a| a.observed.executed.iter().copied())
             .collect();
-        let root = oer_tools_os_process::built_root();
+        let root = oer_tools_repository_checkout::built_root();
         let mut lines = ClaimLines {
             map: crate::observation::LineMap::new(
                 self.inputs[PROBE_INPUT].bytes(),
@@ -908,7 +908,7 @@ impl Session {
             .map(Executable::bytes)
             .collect();
         let registers = crate::registers::Registers::load(
-            &oer_tools_os_process::built_root(),
+            &oer_tools_repository_checkout::built_root(),
             crate::chip().registers,
         )?;
         let symbols = crate::discovery::Symbols::of(&elfs, registers);

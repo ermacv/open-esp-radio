@@ -10,7 +10,7 @@ mod source;
 mod types;
 
 use crate::Result;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -78,7 +78,7 @@ pub fn run(ctx: &Checkout, options: Options) -> Result<()> {
         oer_tools_pins_artifacts::Source::Firmware(_) => None,
     }
     .ok_or("ESP-IDF has no revision pin")?;
-    let actual = oer_tools_os_process::git::text(&options.idf, ["rev-parse", "HEAD"])?;
+    let actual = oer_tools_repository_checkout::git::text(&options.idf, ["rev-parse", "HEAD"])?;
     if actual != revision {
         return Err(format!("ESP-IDF is {actual}, pinned revision is {revision}").into());
     }
@@ -157,7 +157,8 @@ pub fn run(ctx: &Checkout, options: Options) -> Result<()> {
         })?);
     }
     if oer_tools_os_durable::sha256_file(&options.sdkconfig)? != config_hash
-        || oer_tools_os_process::git::text(&options.idf, ["rev-parse", "HEAD"])? != revision
+        || oer_tools_repository_checkout::git::text(&options.idf, ["rev-parse", "HEAD"])?
+            != revision
     {
         return Err("source revision or sdkconfig changed during generation".into());
     }

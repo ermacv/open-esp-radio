@@ -65,16 +65,24 @@ const ARCHIVE_EXTENSION: &str = ".a";
 /// that commit. The checkout's `origin` is `repository`, so git resolves
 /// relative submodule URLs against the upstream rather than the directory.
 fn checkout(directory: &Path, repository: &str, revision: &str) -> Result<()> {
-    if oer_tools_os_process::git::text(directory, ["rev-parse", "HEAD"])
+    if oer_tools_repository_checkout::git::text(directory, ["rev-parse", "HEAD"])
         .is_ok_and(|head| head == revision)
         && directory.join(".git").exists()
     {
-        if oer_tools_os_process::git::text(directory, ["remote", "get-url", "origin"]).is_err() {
-            oer_tools_os_process::git::text(directory, ["remote", "add", "origin", repository])?;
+        if oer_tools_repository_checkout::git::text(directory, ["remote", "get-url", "origin"])
+            .is_err()
+        {
+            oer_tools_repository_checkout::git::text(
+                directory,
+                ["remote", "add", "origin", repository],
+            )?;
             // Submodules initialized without an origin resolved against the
             // directory; take their URLs from `.gitmodules` again.
             if directory.join(".gitmodules").is_file() {
-                oer_tools_os_process::git::text(directory, ["submodule", "sync", "--quiet"])?;
+                oer_tools_repository_checkout::git::text(
+                    directory,
+                    ["submodule", "sync", "--quiet"],
+                )?;
             }
         }
         return Ok(());
@@ -83,13 +91,13 @@ fn checkout(directory: &Path, repository: &str, revision: &str) -> Result<()> {
         std::fs::remove_dir_all(directory)?;
     }
     std::fs::create_dir_all(directory)?;
-    oer_tools_os_process::git::text(directory, ["init", "--quiet"])?;
-    oer_tools_os_process::git::text(directory, ["remote", "add", "origin", repository])?;
-    oer_tools_os_process::git::text(
+    oer_tools_repository_checkout::git::text(directory, ["init", "--quiet"])?;
+    oer_tools_repository_checkout::git::text(directory, ["remote", "add", "origin", repository])?;
+    oer_tools_repository_checkout::git::text(
         directory,
         ["fetch", "--quiet", "--depth", "1", "origin", revision],
     )?;
-    oer_tools_os_process::git::text(directory, ["checkout", "--quiet", "FETCH_HEAD"])?;
+    oer_tools_repository_checkout::git::text(directory, ["checkout", "--quiet", "FETCH_HEAD"])?;
     Ok(())
 }
 
@@ -127,7 +135,7 @@ fn normalize(repository: &str) -> String {
 
 /// Submodule paths of `tree` by resolved upstream repository.
 fn submodules(tree: &Path, repository: &str) -> Result<BTreeMap<String, String>> {
-    let listing = oer_tools_os_process::git::text(
+    let listing = oer_tools_repository_checkout::git::text(
         tree,
         [
             "config",
@@ -177,7 +185,7 @@ fn prepare_tree(cache: &Path, pins: &[GitPin]) -> Result<(PathBuf, Vec<Override>
         };
         let directory = tree.join(path);
         checkout(&directory, &pin.repository, &pin.revision)?;
-        oer_tools_os_process::git::text(
+        oer_tools_repository_checkout::git::text(
             &tree,
             [
                 "update-index",
@@ -185,7 +193,7 @@ fn prepare_tree(cache: &Path, pins: &[GitPin]) -> Result<(PathBuf, Vec<Override>
                 &format!("160000,{},{path}", pin.revision),
             ],
         )?;
-        oer_tools_os_process::git::text(&tree, ["submodule", "init", "--quiet", path])?;
+        oer_tools_repository_checkout::git::text(&tree, ["submodule", "init", "--quiet", path])?;
         for (artifact, sha256) in &pin.artifacts {
             let actual = oer_tools_os_durable::sha256_file(&directory.join(artifact))?;
             if &actual != sha256 {
@@ -490,7 +498,7 @@ pub fn build(root: &Path, pins: &str, projects: &[Project]) -> Result<Vec<Build>
     // builds; the lock converts in place.
     let mut lock = FileLock::acquire(&cache.join(".lock"), Mode::Exclusive)?;
     let (tree, overrides) = prepare_tree(&cache, &pins)?;
-    let revision = oer_tools_os_process::git::text(&tree, ["rev-parse", "HEAD"])?;
+    let revision = oer_tools_repository_checkout::git::text(&tree, ["rev-parse", "HEAD"])?;
     let mut tools = PathBuf::new();
     for project in projects {
         tools = install_tools(&cache, &tree, &project.chip, &revision)?;

@@ -43,17 +43,8 @@ which fields to forward. `Context::current` parses that process's context once
 and rejects malformed input. The environment is the exec transport, rather
 than an application API for globally mutating child authority.
 
-Four more jobs have their one owner here:
+Two more jobs have their one owner here:
 
-- `git`: every repository tool runs Git as `git -C <directory> …` through
-  `git::output`, `git::text`, `git::lines`, `git::run` or, for extra
-  arguments or environment, `git::command`; a failure carries Git's error
-  output.
-- `Checkout` and `built_root`: the checkout a tool acts on. A tool is built
-  from a checkout and this package is its path dependency, so
-  `built_root()` is the tree the binary came from, and
-  `Checkout::discover(tool)` refuses to run inside another checkout
-  (`--root` selects one explicitly).
 - `lock`: `FileLock`, the one advisory file lock (`flock`), `Shared` or
   `Exclusive`, taken at once (`try_acquire`), blocking (`acquire`), polling
   cancellably (`wait`, `wait_any`) or converted in place (`convert`), and

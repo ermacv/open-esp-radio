@@ -238,7 +238,7 @@ fn bootstrap_fixture(
     let output = directory.join("bootstrap.elf");
     let linker_scripts =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chips/family/platform/layout/linker");
-    let result = std::process::Command::new(oer_tools_os_toolchain::lld().unwrap())
+    let result = std::process::Command::new(oer_tools_repository_toolchain::lld().unwrap())
         .arg("-L")
         .arg(linker_scripts)
         .arg("-T")

@@ -80,7 +80,7 @@ fn lease(board: &stand::Board) -> Result<Client> {
 fn write_image(root: &Path, image: &str, board: &stand::Board, client: &mut Client) -> Result<()> {
     let bundle = image::bundle(root, image)?;
     eprintln!("fw: writing {image} to {}", board.id);
-    let git = |arguments: &[&str]| oer_tools_os_process::git::text(root, arguments).ok();
+    let git = |arguments: &[&str]| oer_tools_repository_checkout::git::text(root, arguments).ok();
     let written = client.run(
         Operation::Flash {
             board: board.mac.clone(),

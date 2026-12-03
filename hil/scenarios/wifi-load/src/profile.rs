@@ -336,7 +336,7 @@ fn histogram(
 
 /// The runtime ELF of the image the harness built and wrote for this run.
 pub(crate) fn elf(image: &str) -> Result<PathBuf, String> {
-    let root = oer_tools_os_process::Checkout::discover("wifi-load")
+    let root = oer_tools_repository_checkout::Checkout::discover("wifi-load")
         .map_err(|error| format!("the checkout: {error}"))?
         .root;
     Ok(oer_tools_image_build::images::output(&root, image).join("runtime.elf"))

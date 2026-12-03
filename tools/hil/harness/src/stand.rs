@@ -130,7 +130,7 @@ impl Session {
         selection: &Selection,
         choice: &Choice,
     ) -> Result<Self> {
-        let root = oer_tools_os_process::Checkout::discover("HIL scenario")?.root;
+        let root = oer_tools_repository_checkout::Checkout::discover("HIL scenario")?.root;
         // Read before the build: the images are built from this checkout.
         let source = crate::source::Source::read(&root)?;
         let stand = Stand::load(&oer_tools_lab_model::path()?)?;
@@ -269,7 +269,8 @@ impl StandBoard {
     /// Write `bundle` unless the board runs it; the service journals it.
     fn write(&self, root: &Path, image: &str, bundle: &ImageBundle) -> Result<()> {
         eprintln!("hil: writing {image} unless the board runs it");
-        let git = |arguments: &[&str]| oer_tools_os_process::git::text(root, arguments).ok();
+        let git =
+            |arguments: &[&str]| oer_tools_repository_checkout::git::text(root, arguments).ok();
         let written = self.run(Operation::Flash {
             board: self.board.clone(),
             bundle: bundle.directory().display().to_string(),

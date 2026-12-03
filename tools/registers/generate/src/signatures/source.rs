@@ -1,6 +1,6 @@
 //! Do not label dirty or unpinned header bytes as facts from a pinned tree.
 use crate::Result;
-use oer_tools_os_process::git;
+use oer_tools_repository_checkout::git;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,

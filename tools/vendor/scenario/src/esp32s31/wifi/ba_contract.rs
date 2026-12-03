@@ -424,7 +424,7 @@ pub fn run(options: Options) -> Result<ExitCode> {
             .map(|r| r.address)
             .ok_or_else(|| invalid(name))
     };
-    let model = Chip::load(&oer_tools_os_process::built_root(), "esp32s31")?;
+    let model = Chip::load(&oer_tools_repository_checkout::built_root(), "esp32s31")?;
     let cases = cases(
         &banks(&model)?,
         u32::try_from(entry(CALLER)?)?,

@@ -122,7 +122,8 @@ pub(crate) fn cargo(input: &CompileInput<'_>, bundle: &mut ImageBundle) -> Resul
         elf
     };
     let runtime_bin = output.join(files::RUNTIME_BIN);
-    let mut objcopy = oer_tools_os_toolchain::command(oer_tools_os_toolchain::Tool::LlvmObjcopy)?;
+    let mut objcopy =
+        oer_tools_repository_toolchain::command(oer_tools_repository_toolchain::Tool::LlvmObjcopy)?;
     objcopy
         .args(["-O", "binary"])
         .arg(&runtime_elf)

@@ -1,6 +1,7 @@
 //! Build the chip's typed vendor scenarios and forward their arguments.
 use crate::Result;
-use oer_tools_os_process::{self as process, Checkout};
+use oer_tools_os_process as process;
+use oer_tools_repository_checkout::Checkout;
 use std::ffi::OsString;
 
 pub fn run(ctx: &Checkout, chip: &str, args: &[OsString]) -> Result<std::process::ExitCode> {
@@ -15,11 +16,11 @@ pub fn run(ctx: &Checkout, chip: &str, args: &[OsString]) -> Result<std::process
     let package = scenarios.entry.as_str();
     let binary = scenarios.binary.as_str();
     super::phase::timed("build vendor scenarios", || -> Result<()> {
-        process::run(oer_tools_os_toolchain::cargo_in(&ctx.root).args([
+        process::run(oer_tools_repository_toolchain::cargo_in(&ctx.root).args([
             "build",
             "--locked",
             "--profile",
-            oer_tools_os_toolchain::workspace::PROFILE,
+            oer_tools_repository_toolchain::workspace::PROFILE,
             "-p",
             package,
             "--bin",
@@ -27,7 +28,9 @@ pub fn run(ctx: &Checkout, chip: &str, args: &[OsString]) -> Result<std::process
         ]))?;
         Ok(())
     })?;
-    let mut command = ctx.command(oer_tools_os_toolchain::workspace::binary(&ctx.root, binary));
+    let mut command = ctx.command(oer_tools_repository_toolchain::workspace::binary(
+        &ctx.root, binary,
+    ));
     command.arg(scenario).args(rest);
     let label = format!("scenario {}", scenario.to_string_lossy());
     super::phase::timed(&label, || {

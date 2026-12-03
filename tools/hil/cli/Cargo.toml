@@ -10,6 +10,7 @@ description = "`cargo hil`: list the HIL scenarios of the workspace and run one;
 
 [dependencies]
 oer-tools-os-process = { path = "../../os/process" }
+oer-tools-repository-checkout = { path = "../../repository/checkout" }
 clap = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 

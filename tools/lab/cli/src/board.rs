@@ -17,7 +17,7 @@ use oer_tools_lab_client::{
     protocol::{Operation, Request},
 };
 use oer_tools_lab_model::rom::ResetPath;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum Via {

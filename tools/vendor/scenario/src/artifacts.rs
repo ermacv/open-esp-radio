@@ -54,7 +54,7 @@ pub fn sha256(id: &str) -> Result<&'static str> {
 /// The digest of the firmware output `artifact` of the current build of
 /// its source's `image`.
 fn built_digest(artifact: &Artifact, image: &str) -> Result<String> {
-    let root = oer_tools_os_process::built_root();
+    let root = oer_tools_repository_checkout::built_root();
     oer_tools_image_build::esp_idf::catalog::current(&root, image)?;
     oer_tools_os_durable::sha256_file(&path(&root, &artifact.id))
 }
@@ -70,5 +70,5 @@ pub fn path(root: &Path, id: &str) -> PathBuf {
 /// Pinned location of `id` in this checkout: the default of every scenario
 /// input argument.
 pub fn default_path(id: &str) -> PathBuf {
-    path(&oer_tools_os_process::built_root(), id)
+    path(&oer_tools_repository_checkout::built_root(), id)
 }

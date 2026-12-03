@@ -6,7 +6,9 @@ its libraries and its program; the layout and its rules are
 
 ```text
 tools/
-  os/         operating-system bindings: processes, serial ports, durable files, toolchains
+  os/         operating-system bindings: processes, serial ports, durable files
+  repository/ what a tool knows of this repository: its checkout and Git, the pinned
+              toolchain's programs, the command tree every tool prints
   test/       the layer test (names, unsafe boundary) and the compile-fail test support
   analysis/   binary analysis: ELF, RV32 decoding, lifting, the program model;
               cli/ is `blobray`

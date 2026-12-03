@@ -17,7 +17,7 @@ serde_json = { workspace = true }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 
 [dev-dependencies]
-oer-tools-os-toolchain = { path = "../../os/toolchain" }
+oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
 object = { workspace = true, features = ["elf", "read_core", "std", "write"] }
 tempfile = { workspace = true }
 

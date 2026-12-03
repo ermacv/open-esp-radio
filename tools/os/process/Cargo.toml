@@ -7,14 +7,12 @@ license.workspace = true
 publish = false
 
 [features]
-clap = ["dep:clap"]
 # The Linux socket address rustix does not model (`linux_socket`); the HIL
 # fixtures enable it, the root fixture installer does not.
 linux-socket = ["rustix/net"]
 # Child setup only tests use: the unprivileged user namespace.
 
 [dependencies]
-clap = { workspace = true, features = ["derive"], optional = true }
 serde_json = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
