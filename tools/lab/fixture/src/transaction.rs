@@ -127,7 +127,7 @@ mod linux {
         fn verify_capabilities(&mut self, helper: &Path, expected: &str) -> Result<()> {
             let output = oer_tools_os_process::output(
                 oer_tools_os_process::command(helper).arg("capabilities"),
-                Some(std::time::Duration::from_secs(5)),
+                std::time::Duration::from_secs(5),
             )?;
             if !output.status.success() || String::from_utf8(output.stdout)?.trim() != expected {
                 return Err(format!(
@@ -180,8 +180,7 @@ mod linux {
         if let Some(file) = file {
             command.arg(file);
         }
-        let output =
-            oer_tools_os_process::output(&mut command, Some(std::time::Duration::from_secs(5)))?;
+        let output = oer_tools_os_process::output(&mut command, std::time::Duration::from_secs(5))?;
         if !output.status.success() {
             return Err(format!(
                 "visudo rejected fixture policy: {}",

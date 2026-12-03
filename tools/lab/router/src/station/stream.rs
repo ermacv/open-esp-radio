@@ -109,7 +109,12 @@ impl Capture {
         // Let tcpdump deliver its final buffered packet batch and statistics.
         // Killing SSH as soon as ping reports completion can truncate seq 100.
         // Incomplete/failed captures remain failures after this bounded drain.
-        let waited = self.child.wait_timeout(Some(Duration::from_secs(10)));
+        let waited = self
+            .child
+            .wait_until(oer_tools_os_process::deadline::Deadline::after(
+                std::time::Instant::now(),
+                Duration::from_secs(10),
+            ));
         let status = self.child.try_wait().ok().flatten();
         let (complete, diagnostics) = self
             .diagnostics

@@ -147,7 +147,7 @@ fn verify_policy(root: &Path, binary: &Path, directory: &Path) -> Result<()> {
 }
 
 fn tool_version(command: &mut std::process::Command) -> Result<String> {
-    let output = process::output(command, Some(std::time::Duration::from_secs(10)))?;
+    let output = process::output(command, std::time::Duration::from_secs(10))?;
     if !output.status.success() {
         return Err(format!(
             "hostapd build prerequisite failed: {}",

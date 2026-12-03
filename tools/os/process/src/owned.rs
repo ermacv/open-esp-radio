@@ -3,7 +3,10 @@
 //! This is lifecycle cleanup, not a resource limit or a sandbox for processes
 //! that deliberately move to another process group or session.
 
-use crate::Result;
+use crate::{
+    Result,
+    deadline::{Bound, Deadline},
+};
 use std::{
     process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output},
     time::{Duration, Instant},
@@ -15,7 +18,7 @@ pub struct Child {
     pub stdout: Option<ChildStdout>,
     pub stderr: Option<ChildStderr>,
     interruptible: bool,
-    deadline: Option<Instant>,
+    deadline: Deadline,
     group: i32,
     /// Whether the guardian holds a registration of `group` for this child.
     guarded: bool,
@@ -45,7 +48,8 @@ impl Child {
                 stderr: child.stderr.take(),
                 child,
                 interruptible: !super::cancellation::in_cleanup(),
-                deadline: super::cancellation::cleanup_deadline(),
+                deadline: super::cancellation::cleanup_deadline()
+                    .map_or_else(Deadline::never, Deadline::from),
                 group,
                 guarded: registered.is_ok(),
                 finished: false,
@@ -66,9 +70,7 @@ impl Child {
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.deadline = self
             .deadline
-            .into_iter()
-            .chain(Some(Instant::now() + timeout))
-            .min();
+            .sooner(Deadline::after(Instant::now(), timeout));
         self
     }
     pub fn take_stdout(&mut self) -> Option<ChildStdout> {
@@ -78,7 +80,7 @@ impl Child {
         self.stderr.take()
     }
     pub fn wait(&mut self) -> Result<ExitStatus> {
-        self.wait_timeout(None)
+        self.wait_until(Deadline::never())
     }
     /// Forward cancellation and retain the child's final status after its shutdown grace.
     pub fn wait_forwarding_cancellation(&mut self) -> Result<ExitStatus> {
@@ -87,18 +89,16 @@ impl Child {
             result => result,
         }
     }
-    pub fn wait_timeout(&mut self, timeout: Option<Duration>) -> Result<ExitStatus> {
-        let deadline = timeout
-            .map(|timeout| Instant::now() + timeout)
-            .into_iter()
-            .chain(self.deadline)
-            .min();
+    /// Wait for the child's exit until `deadline`, or the sooner one this
+    /// child carries ([`Self::with_timeout`], a cleanup scope's bound).
+    pub fn wait_until(&mut self, deadline: Deadline) -> Result<ExitStatus> {
+        let deadline = deadline.sooner(self.deadline);
         loop {
             if self.interruptible && super::cancellation_requested() {
                 self.cleanup();
                 return Err(super::Cancelled.into());
             }
-            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            if deadline.has_passed(Instant::now()) {
                 self.cleanup();
                 return Err(DeadlineExceeded.into());
             }
@@ -122,8 +122,9 @@ impl Child {
         self.cleanup();
         Ok(())
     }
-    pub fn wait_with_output_timeout(self, timeout: Option<Duration>) -> Result<Output> {
-        super::collect_output(self, timeout)
+    /// Close stdin, drain both output streams and wait until `deadline`.
+    pub fn wait_with_output_until(self, deadline: Deadline) -> Result<Output> {
+        super::collect_output(self, || deadline)
     }
     #[cfg(unix)]
     fn signal(&self, signal: i32) {
@@ -145,8 +146,8 @@ impl Child {
         #[cfg(unix)]
         {
             self.signal(libc::SIGTERM);
-            let deadline = Instant::now() + self.shutdown_grace;
-            while self.group_exists() && Instant::now() < deadline {
+            let grace = Bound::after(Instant::now(), self.shutdown_grace);
+            while self.group_exists() && !grace.has_passed(Instant::now()) {
                 let _ = self.child.try_wait();
                 std::thread::sleep(Duration::from_millis(10));
             }

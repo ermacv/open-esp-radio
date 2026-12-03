@@ -31,7 +31,10 @@ pub(crate) fn format(source: &str, edition: &str) -> Result<String> {
         .stdout(Stdio::from(output.try_clone()?))
         .stderr(Stdio::from(errors.try_clone()?));
     let mut child = oer_tools_os_process::owned::Child::spawn(&mut command)?;
-    let status = child.wait_timeout(Some(Duration::from_secs(60)))?;
+    let status = child.wait_until(oer_tools_os_process::deadline::Deadline::after(
+        std::time::Instant::now(),
+        Duration::from_secs(60),
+    ))?;
     if !status.success() {
         errors.seek(SeekFrom::Start(0))?;
         let mut message = String::new();

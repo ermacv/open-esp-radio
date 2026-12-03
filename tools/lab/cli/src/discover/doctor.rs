@@ -98,7 +98,7 @@ fn uhubctl_reaches(stand: &Stand) -> Result<()> {
 fn wlan0_unmanaged() -> Result<()> {
     let output = oer_tools_os_process::output(
         oer_tools_os_process::command("nmcli").args(["-t", "-f", "DEVICE,STATE", "device"]),
-        Some(Duration::from_secs(10)),
+        Duration::from_secs(10),
     )?;
     wlan0_state(&String::from_utf8_lossy(&output.stdout))
 }

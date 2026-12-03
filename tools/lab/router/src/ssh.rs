@@ -101,13 +101,18 @@ impl Ssh {
             let mut bytes = Vec::new();
             stdout.read_to_end(&mut bytes).map(|_| bytes)
         });
-        let waited = child.wait_timeout(Some(timeout)).map_err(|error| {
-            if error.to_string().contains("deadline") {
-                format!("no answer within {} s", timeout.as_secs())
-            } else {
-                format!("ssh failed: {error}")
-            }
-        });
+        let waited = child
+            .wait_until(oer_tools_os_process::deadline::Deadline::after(
+                std::time::Instant::now(),
+                timeout,
+            ))
+            .map_err(|error| {
+                if error.to_string().contains("deadline") {
+                    format!("no answer within {} s", timeout.as_secs())
+                } else {
+                    format!("ssh failed: {error}")
+                }
+            });
         // wait_timeout stops the owned process on error; both readers still
         // drain their pipes, retaining diagnostics from a timeout/cancellation.
         let status = child.try_wait().ok().flatten();

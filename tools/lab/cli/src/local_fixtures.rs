@@ -47,7 +47,7 @@ fn local_radios() -> Vec<Fixture> {
                 .join("; ");
             let probed = oer_tools_os_process::output(
                 oer_tools_os_process::command("sh").args(["-c", &script]),
-                Some(Duration::from_secs(5)),
+                Duration::from_secs(5),
             )
             .ok()
             .map(|output| interfaces_or_names(&String::from_utf8_lossy(&output.stdout), &interfaces))
