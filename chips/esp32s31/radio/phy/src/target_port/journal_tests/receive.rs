@@ -1194,6 +1194,37 @@ mod crystal_duty {
         assert_eq!(tone_path_0_steps(&accesses), [0, 0x28].repeat(2));
     }
 
+    /// Each pass holds the RX DCO control cleared twice, its own level
+    /// around its RX DC offset and the offset's own inside it: a clear and
+    /// a write-back each, four writes of the field a pass.
+    #[test]
+    fn each_pass_writes_the_rx_dco_control_four_times() {
+        use oer_chips_esp32s31_hal::radio::phy::registers::journal::rx_dco_controls;
+        let (result, _, accesses) = run(answers(0x1e, EstimatorReady::After(0), Signal::Flat));
+        result.expect("the calibration ends");
+        assert_eq!(rx_dco_controls(&accesses), [0; 4].repeat(2));
+    }
+
+    /// Each pass's set-up arms the tone before its ten force tests: the
+    /// first ten force tests after each arming write are the set-up's.
+    #[test]
+    fn each_pass_arms_its_tone_before_its_force_tests() {
+        use oer_chips_esp32s31_hal::radio::phy::registers::journal::tone_path_0_steps;
+        let (result, _, accesses) = run(answers(0x1e, EstimatorReady::After(0), Signal::Flat));
+        result.expect("the calibration ends");
+        let armed: std::vec::Vec<usize> = accesses
+            .iter()
+            .enumerate()
+            .filter(|(_, access)| tone_path_0_steps(core::slice::from_ref(*access)) == [0])
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(armed.len(), 2);
+        for at in armed {
+            let after = forces(&accesses[at..]);
+            assert_eq!(after.get(..10), Some(&prepared()[..]), "armed at {at}");
+        }
+    }
+
     /// Each pass sets the synthesizer's frequency five codes below its own:
     /// its analog commands hold, in their order, those of the direct
     /// frequency alone at that code.
@@ -1607,6 +1638,25 @@ mod rx_gain {
                 "fails: {fails}"
             );
         }
+    }
+
+    /// The procedure holds the RX DCO control cleared once at its root and
+    /// once a search: a clear and a write-back each, so two writes of the
+    /// field for the root and two for each of the 19 gains' searches and
+    /// the 5 fine codes' of the whole graph.
+    #[test]
+    fn the_rx_dco_control_is_written_by_the_root_and_by_each_search() {
+        use crate::rx::gain_calibration::{SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN};
+        use oer_chips_esp32s31_hal::radio::phy::registers::journal::rx_dco_controls;
+        let (result, _, _, accesses) = run(
+            answers(EstimatorReady::After(0), NEAR),
+            parameters(),
+            tables(),
+        );
+        result.expect("the procedure ends");
+        let searches = SHARED_CALIBRATION_GAIN.len() + WIFI_CALIBRATION_GAIN.len() + FINE_CODES;
+        assert_eq!(searches, 11 + 8 + 5);
+        assert_eq!(rx_dco_controls(&accesses), [0; 2].repeat(1 + searches));
     }
 
     /// The shared field's set-up that fails after its write is still
