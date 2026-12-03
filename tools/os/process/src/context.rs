@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, process::Command, sync::OnceLock};
 
 use crate::Result;
 
-const ENV: &str = "OER_OPERATION_CONTEXT";
+pub(crate) const ENV: &str = "OER_OPERATION_CONTEXT";
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Context {
@@ -51,6 +51,12 @@ impl Context {
     /// Attach this context to this command alone, including detached children.
     pub fn apply(&self, command: &mut Command) -> Result<()> {
         command.env(ENV, serde_json::to_string(&self.values)?);
+        Ok(())
+    }
+
+    /// Attach this context to this program alone.
+    pub fn attach(&self, program: &mut crate::Program) -> Result<()> {
+        program.env(ENV, serde_json::to_string(&self.values)?);
         Ok(())
     }
 }
