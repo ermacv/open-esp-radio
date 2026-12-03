@@ -16,6 +16,10 @@ small-ring = []
 # The decided geometry: thirty-two descriptors of 1 664 octets, one ordinary
 # MPDU a buffer, and twenty-four spares.
 buffers-1664 = []
+# The restore slot's fields read at each point of a boot and a tracking
+# pass at threshold zero after each bring-up's channel, answered by the
+# `restore-fields` request.
+restore-fields = []
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }

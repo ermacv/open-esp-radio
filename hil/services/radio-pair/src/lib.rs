@@ -76,6 +76,8 @@ oer_protocols_hil_protocol::messages! {
     topic LevelWaited = "radio-pair/level-waited";
     endpoint LevelRestart = "radio-pair/level-restart" => LevelRestarted;
     topic LevelRestarted = "radio-pair/level-restarted";
+    endpoint RestoreFields = "radio-pair/restore-fields" => RestoreTable;
+    topic RestoreTable = "radio-pair/restore-table";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -216,6 +218,9 @@ pub enum Refusal {
     NoSuchPage,
     /// A frame's length outside [`SINGLE_LENGTHS`].
     LengthOutOfRange,
+    /// The image was built without what the request reads (the receiver's
+    /// `restore-fields` feature for [`RestoreFields`]).
+    NotBuilt,
 }
 
 /// A failure inside a step: the probe's phase and its index there, the
@@ -1313,6 +1318,118 @@ pub enum Resetting {
     Refused(Refusal),
 }
 
+/// The most points a [`RestoreTable`] holds: the boot's, then the five of
+/// each of two starts, the take-down after it the fifth.
+pub const RESTORE_POINTS: usize = 1 + 2 * 5;
+
+/// Ask for the boot's table of the restore slot's fields: the fields the
+/// HAL's restore slot captures, read at each point the receiver passed
+/// since its boot. Answered by a receiver built with `restore-fields`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct RestoreFields;
+
+/// The answer to [`RestoreFields`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum RestoreTable {
+    /// The points in the order they were read, and how many points came
+    /// after the table was full and were not kept.
+    Table {
+        points: heapless::Vec<RestorePoint, RESTORE_POINTS>,
+        not_kept: u8,
+    },
+    Refused(Refusal),
+}
+
+/// One point of a [`RestoreTable`]: where it lies, the start it belongs to
+/// (0 for the boot's, 1 and 2 for the starts) and what was read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct RestorePoint {
+    pub at: RestoreAt,
+    pub start: u8,
+    pub read: FieldsRead,
+}
+
+/// Where a [`RestorePoint`] lies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum RestoreAt {
+    /// The boot's: the radio split, before any request; nothing of the PHY
+    /// written by this boot.
+    Boot,
+    /// In a bring-up, just before the registration.
+    BeforeRegistration,
+    /// Right after the registration, its cold calibration included.
+    Registered,
+    /// After the bring-up's channel selection.
+    Tuned,
+    /// After one tracking pass at threshold zero, after the channel:
+    /// whether its common branch (which recalibrates the RX gain)
+    /// committed.
+    Tracked { common: bool },
+    /// After a take-down: the PHY's guard ended.
+    TakenDown,
+}
+
+/// What a point read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum FieldsRead {
+    /// At rest, the modem's domain off (`HP_SYS_CLKRST.MODEM_CONF`: its APB
+    /// clock off or its reset held): nothing opened, nothing read.
+    DomainOff,
+    /// RF open with the modem's register bus closed: not read, since the
+    /// probe opens no clock under a live registration.
+    BusClosed,
+    /// Read, through the bus as it was or opened by the probe for the read
+    /// alone.
+    Read {
+        bus: BusForRead,
+        fields: RestoreFieldValues,
+    },
+}
+
+/// The modem's register bus at a read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum BusForRead {
+    /// Open as the point found it: nothing written.
+    Open,
+    /// Closed: its clock (`HP_SYS_CLKRST.MODEM_CTRL0.REG_MODEM_CLK_EN`)
+    /// opened for the read and closed right after, the only word written.
+    Opened,
+}
+
+/// The restore slot's fields, each as the PAC types it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct RestoreFieldValues {
+    /// fe `CONTROL` bits 23:22, the RX DCO control.
+    pub rx_dco_control: u8,
+    /// fe `POWER_DETECTOR_TABLE_1` bits 7:0, TX-DC PWDET's first.
+    pub pwdet_table_low: u8,
+    /// fe `POWER_DETECTOR_CONTROL` bits 11:4, TX-DC PWDET's second.
+    pub pwdet_calibration: u8,
+    /// The first tone path's control, field by field.
+    pub tone: ToneControl,
+}
+
+/// The first tone path's control (fe `TONE_PATH_0_CONTROL`), every field
+/// the restore slot's tone capture keeps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ToneControl {
+    pub selector_high: u8,
+    pub bits_8_9: u8,
+    pub negated_step_or_attenuation: u8,
+    pub tone: ToneArm,
+    pub bits_19_21: u8,
+    pub bits_22_23: u8,
+    pub txiq_polarity_image: u8,
+    pub bits_28_31: u8,
+}
+
+/// The tone's arm field (`TONE_ENABLE_OR_ARM`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ToneArm {
+    Disarmed,
+    Armed,
+}
+
 oer_protocols_hil_agent::service! {
     /// The sender's requests: the radio's and its own. The cold snapshot is
     /// the radio's owner's own reading, answered at once; the rest are the
@@ -1351,6 +1468,7 @@ oer_protocols_hil_agent::service! {
         WarmReset(WarmReset) => command warm_reset,
         LevelWait(LevelWait) => command level_wait,
         LevelRestart(LevelRestart) => command level_restart,
+        RestoreFields(RestoreFields) => command restore_fields,
     }
 }
 

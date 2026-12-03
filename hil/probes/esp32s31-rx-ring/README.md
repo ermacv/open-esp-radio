@@ -17,6 +17,26 @@ walker's list five of them, one held; the other 26 buffers are spares), for
 the scenario's cases of a chain over the whole list: the sender's broadcast
 of 1 150 octets spans the five.
 
+Built with the feature `restore-fields`, the receiver reads the HAL
+restore slot's fields (the RX DCO control, TX-DC PWDET's two fields and the
+first tone path's control) at each point of its boot, through the HAL's
+read-only observers (`radio::phy::rx_dco::observe_control`,
+`radio::phy::baseband::observe_tx_dc_pwdet`,
+`radio::phy::baseband::observe_tone_path_0_control`), and writes none of
+them (`src/restore.rs`). The points: the boot's, once the radio is split;
+in each bring-up, before the registration, after it, after the channel,
+and after one tracking pass at threshold zero run after the channel (its
+common and transmit branches due; whether the common branch committed is
+kept); after each take-down. At rest (the boot's point, before a
+registration, after a take-down) `MODEM_CONF` is read first through the
+probe's claim of the modem's clock word: with the modem's APB clock off or
+its reset held nothing is opened or read (`DomainOff`); otherwise a closed
+bus clock (`MODEM_CTRL0.REG_MODEM_CLK_EN`) is opened for the read alone and
+closed right after, the one word written. With RF open the bus is read as
+the HAL's power observation finds it, never opened. Built without the
+feature, the bring-up observes nothing and `restore-fields` is refused
+(`NotBuilt`).
+
 A frame is the sender's when it is to the station, from the sender the host
 named (`expect`), with Frame Control one of the cases'. It is then checked:
 - every byte the sender sets agrees (Duration, Sequence Control and Retry
@@ -45,6 +65,7 @@ The cases, their thresholds and the verdict are
 | `warm-reset` | with the radio up, answers, then resets the chip by the fatal path's software reset or, for the watchdog's kind, keeps the radio level's task on the CPU so that the feeding task below it never runs and the armed watchdog expires |
 | `stop` | the stop; afterwards every step but the cold snapshot is refused until the next boot |
 | `level-wait` | before the bring-up: the radio level's task waits on its timer as asked, each wait read on both clocks, with hart 0's idle account (`cpu-load`, which the probe's manifest declares) over the request |
+| `restore-fields` | the boot's table of the restore slot's fields (above): each point in its order, its start and what it read; with the feature only, in every state but after the stop |
 | `level-restart` | at rest (before a bring-up, or after a take-down): the radio level's task answers the end, reunites the radio and returns its start whole, the ring's parts with it (the composition claims them once; the descriptor table holds its descriptors exclusively, so the parts cross to the task by their type); the owner retires its line and starts it again, and answers the task's polls. With the radio up it is refused (`AlreadyUp`) |
 
 A step that fails answers its phase and index; the probe then refuses
