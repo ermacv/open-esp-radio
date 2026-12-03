@@ -175,6 +175,21 @@ protocol sources, including tests, for `bt_hci::controller` paths and grouped
 imports. Comments and strings do not count. This is a lexical check, not Rust
 name resolution.
 
+## Declared dependencies
+
+`tests/declared_dependencies.rs` reads each package under `tools/` and fails
+on a dependency its sources of that kind never name: a normal one by the
+production modules of the library and the binaries (items under `cfg(test)`
+and `cfg(all(test, ...))`, and the files they load, are test code), a
+development one by `tests/`, `benches/`, `examples/` or the test code of
+`src/`, a build one by the build script. A crate is named by its library
+name (`LIBRARY_NAMES` holds the registry packages whose library is not
+their name with `-` as `_`) or a renamed dependency by its new name, at the
+start of a path, after `use` or in `extern crate`, attributes included;
+comments and strings name nothing. No entry is excepted. The scan is
+lexical: a local module that shares a crate's name hides the crate, and
+`include!` is not followed.
+
 ## Terminal-site registry
 
 [`terminal-sites.toml`](terminal-sites.toml) records source sites with their

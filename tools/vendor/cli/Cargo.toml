@@ -23,7 +23,6 @@ oer-tools-os-process = { path = "../../os/process" }
 oer-tools-os-toolchain = { path = "../../os/toolchain" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
 oer-tools-vendor-lineage = { path = "../lineage" }
-oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-vendor-provenance = { path = "../provenance" }
 clap = { version = "=4.5.48", features = ["derive"] }
 serde = { version = "=1.0.229", features = ["derive"] }

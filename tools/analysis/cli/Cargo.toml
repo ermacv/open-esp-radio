@@ -16,7 +16,6 @@ path = "src/main.rs"
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
 oer-tools-analysis-riscv-lift = { path = "../riscv-lift" }
-oer-tools-analysis-blobray-riscv = { path = "../blobray-riscv" }
 oer-tools-analysis-blobray-application = { path = "../blobray-application" }
 oer-tools-analysis-blobray-domain = { path = "../blobray-domain" }
 oer-tools-analysis-riscv-model = { path = "../riscv-model" }
@@ -27,7 +26,7 @@ serde = { version = "=1.0.229", features = ["derive"] }
 [dev-dependencies]
 tempfile = "=3.27.0"
 object = { version = "=0.39.1", default-features = false, features = ["elf", "read", "std", "write"] }
-toml = "=1.1.4"
+oer-tools-analysis-blobray-riscv = { path = "../blobray-riscv" }
 
 [lints]
 workspace = true

@@ -1,7 +1,8 @@
 # Blobray analyses
 
-Blobray's analyses over the bounded CFG and value analysis of
-[`oer-tools-analysis-riscv-analysis`](../riscv-analysis/README.md): register-access
+Blobray's analyses over the function records of
+[`oer-tools-analysis-riscv-model`](../riscv-model/README.md), which hold the
+bounded CFG and value facts of the analysis: register-access
 recognition, code-coverage closures and record
 navigation. They have no filesystem authority.
 

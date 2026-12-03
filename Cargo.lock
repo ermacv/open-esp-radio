@@ -2461,7 +2461,6 @@ name = "oer-tools-analysis-blobray-analysis"
 version = "0.1.0"
 dependencies = [
  "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-riscv-analysis",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
 ]
@@ -2555,7 +2554,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml",
 ]
 
 [[package]]
@@ -2578,7 +2576,6 @@ dependencies = [
 name = "oer-tools-analysis-riscv-decode"
 version = "0.1.0"
 dependencies = [
- "oer-tools-os-toolchain",
  "rv-asm",
  "tempfile",
 ]
@@ -2654,7 +2651,6 @@ dependencies = [
  "postcard-schema",
  "serde",
  "serde_json",
- "toml",
 ]
 
 [[package]]
@@ -2745,7 +2741,6 @@ dependencies = [
  "oer-chips-family-facts",
  "oer-portable-diagnostics",
  "oer-portable-trace",
- "oer-tools-analysis-elf",
  "oer-tools-chip-profile",
  "oer-tools-hil-link",
  "oer-tools-image-build",
@@ -2829,7 +2824,6 @@ name = "oer-tools-lab-board"
 version = "0.1.0"
 dependencies = [
  "espflash",
- "hex",
  "oer-chips-family-facts",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
@@ -2900,12 +2894,10 @@ dependencies = [
 name = "oer-tools-lab-fixture-helpers"
 version = "0.1.0"
 dependencies = [
- "clap",
  "libc",
  "oer-tools-lab-fixture",
  "oer-tools-os-process",
  "rustix",
- "serde",
  "serde_json",
 ]
 
@@ -2944,7 +2936,6 @@ dependencies = [
  "hex",
  "oer-tools-lab-client",
  "oer-tools-lab-model",
- "oer-tools-os-durable",
  "oer-tools-os-process",
  "rustix",
  "serde",
@@ -3016,7 +3007,6 @@ dependencies = [
 name = "oer-tools-os-toolchain"
 version = "0.1.0"
 dependencies = [
- "oer-tools-os-durable",
  "oer-tools-os-process",
  "tempfile",
 ]
@@ -3162,7 +3152,6 @@ dependencies = [
  "oer-tools-chip-profile",
  "oer-tools-image-build",
  "oer-tools-os-command-tree",
- "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-os-toolchain",
  "oer-tools-pins-artifacts",
@@ -3217,7 +3206,6 @@ dependencies = [
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-image-build",
- "oer-tools-image-esp-idf",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
@@ -3226,7 +3214,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml",
 ]
 
 [[package]]
