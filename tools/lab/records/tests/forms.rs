@@ -14,8 +14,8 @@ use std::{collections::BTreeMap, fmt::Debug, net::Ipv4Addr};
 
 use serde::{Serialize, de::DeserializeOwned};
 
-use oer_tools_lab_arbiter::{
-    Status,
+use oer_tools_lab_model::rom::{RecoveryStep, ResetPath};
+use oer_tools_lab_records::{
     claims::{Claim, Mode},
     health::{Health, HealthState},
     history::{GrantReason, LeaseOutcome, LeaseRecord, OwnerBalance},
@@ -26,9 +26,7 @@ use oer_tools_lab_arbiter::{
     owner::Owner,
     preempt::Preemption,
     readiness::{Emission, Readiness},
-};
-use oer_tools_lab_client::protocol::{
-    RouterAccessCategory, RouterChannelWidth, RouterOperation,
+    router::{RouterAccessCategory, RouterChannelWidth, RouterOperation},
     station_link::{
         Bitrate, RateFormat, StationLink, Survey,
         queue::{
@@ -37,8 +35,8 @@ use oer_tools_lab_client::protocol::{
             Unit,
         },
     },
+    status::Status,
 };
-use oer_tools_lab_model::rom::{RecoveryStep, ResetPath};
 
 /// `value` is written as `json`, and `json` reads back as `value`.
 fn form<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, json: &str) {

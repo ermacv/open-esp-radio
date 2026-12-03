@@ -6,6 +6,7 @@ holds its queue, its leases and every access to its hardware. `cargo stand`,
 scenarios and their own commands, judge results, and ask the service for
 every lease and every operation on a board, a hub port or the router. They
 build against its protocol and client ([`oer-tools-lab-client`](../client/README.md))
+and the records they exchange ([`oer-tools-lab-records`](../records/README.md))
 only: the service, the board drivers and the router's SSH stay out of their
 builds (`oer-tools-test-layers` checks the lock). The tools are trusted: nothing
 keeps a process from opening a port or the router's SSH itself, and nothing

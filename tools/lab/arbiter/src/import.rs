@@ -10,12 +10,9 @@ use std::{collections::BTreeMap, path::Path};
 
 use serde::Deserialize;
 
-use crate::{
-    Arbiter,
-    balance::Balance,
-    readiness::{Emission, Readiness},
-    state::State,
-};
+use oer_tools_lab_records::readiness::{Emission, Readiness};
+
+use crate::{Arbiter, balance::Balance, state::State};
 
 /// The schema of the file-locked arbiter's queue state.
 const PREVIOUS_STATE: u64 = 3;
@@ -115,13 +112,15 @@ pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Impo
                 }
                 None | Some("maintenance") => {
                     imported.maintenance += 1;
-                    state.maintenance.push(crate::Maintenance {
-                        mac: entry.mac,
-                        owner: entry.owner,
-                        reason: entry.reason,
-                        since_unix: entry.since_unix,
-                        unknown: Default::default(),
-                    });
+                    state
+                        .maintenance
+                        .push(oer_tools_lab_records::maintenance::Maintenance {
+                            mac: entry.mac,
+                            owner: entry.owner,
+                            reason: entry.reason,
+                            since_unix: entry.since_unix,
+                            unknown: Default::default(),
+                        });
                 }
                 Some(other) => {
                     return Err(format!(

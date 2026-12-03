@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc},
 };
 
-use oer_tools_lab_arbiter::claims::Claim;
+use oer_tools_lab_records::claims::Claim;
 
 use crate::protocol::{
     Frame, INPUT_WINDOW, LeaseRequest, Operation, PROTOCOL, Reply, Request, Status,
@@ -493,7 +493,7 @@ impl Client {
     }
 
     /// The stand's full report.
-    pub fn report(&mut self) -> Result<oer_tools_lab_arbiter::Status> {
+    pub fn report(&mut self) -> Result<oer_tools_lab_records::status::Status> {
         self.send(&Request::Report)?;
         match self.reply()? {
             Reply::Report { status } => Ok(*status),

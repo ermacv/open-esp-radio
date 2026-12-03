@@ -11267,12 +11267,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/lab/arbiter/src/lib.rs",
-        "clippy::use_debug",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/arbiter/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",

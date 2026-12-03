@@ -17,15 +17,15 @@ use std::{
 use oer_tools_hil_link::Link;
 use oer_tools_image_build::images;
 use oer_tools_image_bundle::ImageBundle;
-use oer_tools_lab_arbiter::{
-    claims::{AIR, Claim},
-    journal::ImageIdentity,
-};
 use oer_tools_lab_client::{
     client::Client,
     protocol::{FlashVia, LeaseRequest, Operation},
 };
 use oer_tools_lab_model::{BoardRole, Stand};
+use oer_tools_lab_records::{
+    claims::{AIR, Claim},
+    journal::ImageIdentity,
+};
 
 use crate::Scenario;
 use crate::finish::{self, Cleanup, Ending, Waits};
@@ -134,7 +134,7 @@ impl Session {
         let source = crate::source::Source::read(&root)?;
         let stand = Stand::load(&oer_tools_lab_model::path()?)?;
         let (boards, owner) = resolve(&stand, scenario, selection, || {
-            Ok(oer_tools_lab_arbiter::owner::from_environment()?.to_string())
+            Ok(oer_tools_lab_client::owner::from_environment()?.to_string())
         })?;
         let mut bundles = Vec::with_capacity(boards.len());
         for (at, role) in scenario.roles().iter().enumerate() {

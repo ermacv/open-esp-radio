@@ -11,12 +11,16 @@
 
 use std::{path::Path, time::Duration};
 
-use crate::{
-    balance,
+use oer_tools_lab_records::{
     claims::{Claim, conflict, normalize},
     history::{GrantReason, LeaseOutcome, LeaseRecord, OwnerBalance},
+    readiness::Readiness,
+};
+
+use crate::{
+    balance,
     process::ProcessIdentity,
-    readiness::{self, Confirmation, Readiness, Recovery},
+    readiness::{self, Confirmation, Recovery},
     state::{Holder, Priority, STATE_SCHEMA, State, Ticket},
 };
 
@@ -191,13 +195,13 @@ impl Scheduler {
     }
 
     /// The boards, or the stand, owners took out of service.
-    pub fn maintenance(&self) -> &[crate::Maintenance] {
+    pub fn maintenance(&self) -> &[oer_tools_lab_records::maintenance::Maintenance] {
         &self.state.maintenance
     }
 
     /// Take `entry.mac` (a board's MAC, or the stand) out of service for
     /// every owner but `entry.owner`, replacing an earlier entry for it.
-    pub fn set_maintenance(&mut self, entry: crate::Maintenance) {
+    pub fn set_maintenance(&mut self, entry: oer_tools_lab_records::maintenance::Maintenance) {
         self.state
             .maintenance
             .retain(|known| known.mac != entry.mac);
@@ -518,11 +522,11 @@ impl Scheduler {
         };
         holder
             .preempted
-            .get_or_insert_with(|| crate::preempt::Preemption {
+            .get_or_insert_with(|| oer_tools_lab_records::preempt::Preemption {
                 by: by.to_owned(),
                 reason: reason.to_owned(),
                 unix_ms: now_ms,
-                unknown: crate::Unknown::default(),
+                unknown: oer_tools_lab_records::unknown::Unknown::default(),
             });
         Ok(())
     }

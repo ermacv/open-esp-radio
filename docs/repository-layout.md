@@ -31,7 +31,7 @@ tools/hil/{cli, harness, link}/
 tools/image/{build, bundle, checks, cli, esp-idf, large-values, linker,
     stack}/
 tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers,
-    fixture-install, model, router, service}/
+    fixture-install, model, records, router, service}/
 tools/os/{durable, process, serial}/
 tools/pins/{artifacts, cli}/
 tools/probe/{codegen, macros}/

@@ -11,8 +11,8 @@ description = "The stand's scheduling for the LAB service: the queue, balances, 
 [dependencies]
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
-oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-lab-model = { path = "../model" }
+oer-tools-lab-records = { path = "../records" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 

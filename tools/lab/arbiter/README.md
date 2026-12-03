@@ -9,15 +9,18 @@ recoveries the scheduler returns and reports each driver's confirmation.
 
 ## Requests and grants
 
-- Every lease is charged to one validated owner name (`Owner`). A checkout
-  registers its owner once with `cargo stand owner set NAME` (`owners.json`,
-  which commands read to name their owner); a request from an unregistered
+- Every lease is charged to one validated owner name (`Owner`, of
+  [`oer-tools-lab-records`](../records/README.md)). A checkout registers
+  its owner once with `cargo stand owner set NAME` (`owners.json`, which
+  commands read through `oer-tools-lab-client`'s `owner` to name their
+  owner); a request from an unregistered
   checkout without an explicit owner is refused. `cargo stand owner merge
   OLD NEW` moves an old owner name's balance and history to a registered
   one.
 - A request claims resources, each exclusively or shared: `board:<MAC>`,
   `router`, fixture keys, `hub-port:<LOCATION>:<PORT>`, `air`, frequency
-  ranges (`claims::spectrum`), or `stand`, which conflicts with everything.
+  ranges (the records' `claims::spectrum`), or `stand`, which conflicts
+  with everything.
   Holders whose claims do not conflict hold leases at once.
 - A request is granted once no holder and no waiting request served before
   it conflicts with it (`queue`): a maintenance request first, then the one
@@ -78,6 +81,9 @@ unknown emission; it moves the history, the journal and the registry, and
 renames the old directory to `arbiter.before-lab-service`. A record it
 cannot read, or a lease still held there, refuses the import.
 
+The records these files hold are `oer-tools-lab-records`' (`journal`,
+`history`, `maintenance`, `readiness`); this crate reads and writes them.
+
 | File | Content |
 | --- | --- |
 | `service.json` | Schema 4: holders, balances, readiness and maintenance. Another schema is refused, never converted |
@@ -88,7 +94,7 @@ cannot read, or a lease still held there, refuses the import.
 
 The board journal reports board changes but never restores board state. Its
 only writer of a flash is `journal::Journal::record_flash`, called by the
-service's flash and for `cargo stand lease --flashed`; `Journal::record`
+service's flash and for `cargo stand lease --flashed`; `Journal::record_by`
 records every other change and refuses a flash. The board image store's
 receipts decide what a board currently carries. The JSON-lines files keep
 their newest 2000 records once they exceed 1 MiB. A record is committed by

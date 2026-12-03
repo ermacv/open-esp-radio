@@ -20,13 +20,17 @@ use std::{
 };
 
 use oer_tools_lab_arbiter::{
-    claims::{AIR, Claim, covers},
-    journal::{ImageIdentity, Journal},
-    readiness::{Confirmation, Emission, ROUTER, Recovery},
+    journal::Journal,
+    readiness::{Confirmation, Recovery},
 };
 use oer_tools_lab_board::stand::{Board, BoardConsole, ProfiledBoard, Via};
 use oer_tools_lab_client::protocol::{FlashVia, Operation};
 use oer_tools_lab_model::{ResetStep, Stand, rom::ResetPath};
+use oer_tools_lab_records::{
+    claims::{AIR, Claim, covers},
+    journal::ImageIdentity,
+    readiness::{Emission, ROUTER},
+};
 
 use crate::service::{Drivers, OperationIo};
 
@@ -533,7 +537,7 @@ impl Drivers for StandDrivers {
                 }
                 if matches!(
                     request,
-                    oer_tools_lab_client::protocol::RouterOperation::SetAirtimeLimit { .. }
+                    oer_tools_lab_records::router::RouterOperation::SetAirtimeLimit { .. }
                 ) && !covers(claims, &[Claim::exclusive(ROUTER)])
                 {
                     return Err(
@@ -544,7 +548,7 @@ impl Drivers for StandDrivers {
                 }
                 if matches!(
                     request,
-                    oer_tools_lab_client::protocol::RouterOperation::MonitorCapture { .. }
+                    oer_tools_lab_records::router::RouterOperation::MonitorCapture { .. }
                 ) && !covers(claims, &[Claim::exclusive(ROUTER)])
                 {
                     return Err(

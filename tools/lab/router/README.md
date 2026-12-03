@@ -5,7 +5,7 @@ the SSH that reaches it; the stand file's description of the stand; the
 probe of the equipment reached over SSH. Only the LAB service
 (`oer-tools-lab-service`) builds against this crate: the service owns the
 router's SSH, and its clients reach the router through the service's
-operations (`oer_tools_lab_client::protocol::RouterOperation`). The boards
+operations (`oer_tools_lab_records::router::RouterOperation`). The boards
 attached to the host and the hub ports that power them are
 `oer-tools-lab-board`'s (its `boards` and `hub`).
 
@@ -432,8 +432,8 @@ are those of mac80211 in backports v6.18.26, the router's
 - the radio's values are every station's and never one station's.
 
 The record (`StationLink`, its rates, survey and queues) is the client
-protocol's answer type, `oer_tools_lab_client::protocol::station_link`:
-this crate runs the commands and parses their text into it. The client's
+protocol's answer type, `oer_tools_lab_records::station_link`: this crate
+runs the commands and parses their text into it. The records'
 `station_link::queue::window` takes two such reads: each value's change, or
 why there is none (a read lacks it, the router's boot clock went back
 between the reads, the station associated again, its association time is

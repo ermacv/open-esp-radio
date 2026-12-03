@@ -8,9 +8,12 @@
 
 use std::{sync::atomic::Ordering, time::Duration};
 
-use oer_tools_lab_arbiter::journal::{AirtimeChange, AirtimePhase, BoardEventKind, Journal};
-use oer_tools_lab_client::protocol::{RouterAccessCategory, RouterChannelWidth, RouterOperation};
+use oer_tools_lab_arbiter::journal::Journal;
 use oer_tools_lab_model::Stand;
+use oer_tools_lab_records::{
+    journal::{AirtimeChange, AirtimePhase, BoardEventKind},
+    router::{RouterAccessCategory, RouterChannelWidth, RouterOperation},
+};
 use oer_tools_lab_router::{
     mac::Mac,
     monitor,

@@ -23,13 +23,16 @@ use std::{
 };
 
 use oer_tools_lab_arbiter::{
-    HARD_LIMIT, LeaseOutcome, Priority,
+    HARD_LIMIT, Priority,
     balance::MIN_SLICE,
-    claims::{Claim, covers, normalize},
     journal::{Kept, Repair},
     process::ProcessIdentity,
     readiness::{Confirmation, Recovery},
     scheduler::{Due, Queued, Scheduler},
+};
+use oer_tools_lab_records::{
+    claims::{Claim, covers, normalize},
+    history::LeaseOutcome,
 };
 
 use oer_tools_lab_client::protocol::{
@@ -675,7 +678,7 @@ impl Service {
                 let mut inner = lock(&self.shared.inner);
                 inner
                     .scheduler
-                    .set_maintenance(oer_tools_lab_arbiter::Maintenance {
+                    .set_maintenance(oer_tools_lab_records::maintenance::Maintenance {
                         mac,
                         owner,
                         reason,
@@ -825,7 +828,7 @@ impl Service {
             && let Some(refusal) = oer_tools_lab_arbiter::maintenance::refusal(
                 inner.scheduler.maintenance(),
                 &request.owner,
-                &oer_tools_lab_arbiter::claims::normalize(&request.claims),
+                &oer_tools_lab_records::claims::normalize(&request.claims),
             )
         {
             outbox.push(&Reply::Refused { reason: refusal });
@@ -1186,9 +1189,11 @@ impl Service {
                 .unwrap_or_else(|_| Confirmation::Unavailable {
                     reason: format!(
                         "its recovery did not finish within {}",
-                        oer_tools_lab_arbiter::format_duration(service.shared.recovery_deadline)
+                        oer_tools_lab_records::status::format_duration(
+                            service.shared.recovery_deadline
+                        )
                     ),
-                    emission: oer_tools_lab_arbiter::readiness::Emission::Unknown,
+                    emission: oer_tools_lab_records::readiness::Emission::Unknown,
                 });
             let unavailable = match &confirmation {
                 Confirmation::Ready => None,
@@ -1387,7 +1392,7 @@ impl Service {
                     LeaseOutcome::HardLimit,
                     Some(format!(
                         "the lease reached the hard limit of {}",
-                        oer_tools_lab_arbiter::format_duration(HARD_LIMIT)
+                        oer_tools_lab_records::status::format_duration(HARD_LIMIT)
                     )),
                 ),
                 Due::Yield { waiter, balance_ms } => {

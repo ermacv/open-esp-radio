@@ -133,7 +133,7 @@ pub struct Scenario {
     /// command, so a scenario that never commands one leases the board
     /// alone), shared when they turn a radio on, exclusive when they
     /// measure it.
-    pub(crate) air: Option<oer_tools_lab_arbiter::claims::Mode>,
+    pub(crate) air: Option<oer_tools_lab_records::claims::Mode>,
 }
 
 impl Scenario {
@@ -173,7 +173,7 @@ impl Scenario {
     /// This scenario, whose cases turn a radio on.
     pub const fn using_air(self) -> Self {
         Self {
-            air: Some(oer_tools_lab_arbiter::claims::Mode::Shared),
+            air: Some(oer_tools_lab_records::claims::Mode::Shared),
             ..self
         }
     }
@@ -182,7 +182,7 @@ impl Scenario {
     /// runs beside it.
     pub const fn using_air_exclusively(self) -> Self {
         Self {
-            air: Some(oer_tools_lab_arbiter::claims::Mode::Exclusive),
+            air: Some(oer_tools_lab_records::claims::Mode::Exclusive),
             ..self
         }
     }

@@ -20,11 +20,11 @@ oer-tools-image-build = { path = "../build" }
 oer-tools-image-bundle = { path = "../bundle" }
 oer-tools-image-checks = { path = "../checks" }
 oer-tools-image-esp-idf = { path = "../esp-idf" }
-oer-tools-lab-arbiter = { path = "../../lab/arbiter" }
 oer-tools-lab-client = { path = "../../lab/client" }
 oer-tools-hil-link = { path = "../../hil/link" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-lab-model = { path = "../../lab/model" }
+oer-tools-lab-records = { path = "../../lab/records" }
 serde_json = { workspace = true }
 oer-tools-repository-command-tree = { path = "../../repository/command-tree" }
 clap = { workspace = true, features = ["derive"] }

@@ -17,8 +17,8 @@ use std::{collections::BTreeMap, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::claims::conflict;
 use crate::state::State;
+use oer_tools_lab_records::claims::conflict;
 
 /// Balances halve over this time.
 pub const HALF_LIFE: Duration = Duration::from_secs(2 * 3600);
@@ -38,7 +38,7 @@ pub struct Balance {
     pub balance_ms: i64,
     pub last_active_unix_ms: u64,
     #[serde(flatten)]
-    pub unknown: crate::Unknown,
+    pub unknown: oer_tools_lab_records::unknown::Unknown,
 }
 
 /// The owners with a request that waits because of another owner: a

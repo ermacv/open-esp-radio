@@ -9,9 +9,9 @@ use std::{
 
 use oer_tools_lab_model as stand;
 
-use oer_tools_lab_arbiter::claims::Claim;
 use oer_tools_lab_client::client::{Client, Running};
 use oer_tools_lab_client::protocol::{FlashVia, LeaseRequest, Operation};
+use oer_tools_lab_records::claims::Claim;
 
 use crate::image;
 use oer_tools_image_build::{Check, Enforced, Result};
@@ -61,7 +61,7 @@ fn lease(board: &stand::Board) -> Result<Client> {
     let mut client = Client::open(&command)?;
     client.acquire(
         LeaseRequest {
-            owner: oer_tools_lab_arbiter::owner::from_environment()?.to_string(),
+            owner: oer_tools_lab_client::owner::from_environment()?.to_string(),
             work: command,
             scenarios: Vec::new(),
             run: None,
@@ -85,14 +85,14 @@ fn write_image(root: &Path, image: &str, board: &stand::Board, client: &mut Clie
         Operation::Flash {
             board: board.mac.clone(),
             bundle: bundle.directory().display().to_string(),
-            image: oer_tools_lab_arbiter::journal::ImageIdentity {
+            image: oer_tools_lab_records::journal::ImageIdentity {
                 name: image.to_owned(),
                 sha256: String::new(),
                 commit: git(&["rev-parse", "HEAD"]),
                 dirty: git(&["status", "--porcelain"]).map(|status| !status.is_empty()),
                 origin: std::env::args().collect::<Vec<_>>().join(" "),
             },
-            owner: oer_tools_lab_arbiter::owner::from_environment()?.to_string(),
+            owner: oer_tools_lab_client::owner::from_environment()?.to_string(),
             via: FlashVia::Usb,
             skip_carried: false,
         },

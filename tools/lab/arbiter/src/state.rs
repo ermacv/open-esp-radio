@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use std::collections::BTreeMap;
 
-use crate::claims::Claim;
+use oer_tools_lab_records::claims::Claim;
 
 use crate::{balance::Balance, process::ProcessIdentity};
 
@@ -25,13 +25,13 @@ pub(crate) struct State {
     pub(crate) settled_unix_ms: u64,
     /// The readiness of every stateful resource the service has seen.
     #[serde(default)]
-    pub(crate) readiness: BTreeMap<String, crate::readiness::Readiness>,
+    pub(crate) readiness: BTreeMap<String, oer_tools_lab_records::readiness::Readiness>,
     /// Boards, or the stand, an owner took out of service.
     #[serde(default)]
-    pub(crate) maintenance: Vec<crate::Maintenance>,
+    pub(crate) maintenance: Vec<oer_tools_lab_records::maintenance::Maintenance>,
     /// Fields a newer build wrote, kept when this build rewrites the record.
     #[serde(flatten)]
-    pub(crate) unknown: crate::Unknown,
+    pub(crate) unknown: oer_tools_lab_records::unknown::Unknown,
 }
 
 impl Default for State {
@@ -45,7 +45,7 @@ impl Default for State {
             settled_unix_ms: 0,
             readiness: BTreeMap::new(),
             maintenance: Vec::new(),
-            unknown: crate::Unknown::default(),
+            unknown: oer_tools_lab_records::unknown::Unknown::default(),
         }
     }
 }
@@ -73,7 +73,7 @@ pub(crate) struct Ticket {
     pub(crate) scenarios: Vec<String>,
     /// Fields a newer build wrote, kept when this build rewrites the record.
     #[serde(flatten)]
-    pub(crate) unknown: crate::Unknown,
+    pub(crate) unknown: oer_tools_lab_records::unknown::Unknown,
 }
 
 /// How a request is ordered against the others.
@@ -103,14 +103,14 @@ pub(crate) struct Holder {
     pub(crate) granted_unix: u64,
     /// The balances the grant was decided by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) reason: Option<crate::history::GrantReason>,
+    pub(crate) reason: Option<oer_tools_lab_records::history::GrantReason>,
     /// Set once `cargo stand preempt` stopped the lease; it is charged no
     /// longer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) preempted: Option<crate::preempt::Preemption>,
+    pub(crate) preempted: Option<oer_tools_lab_records::preempt::Preemption>,
     /// Fields a newer build wrote, kept when this build rewrites the record.
     #[serde(flatten)]
-    pub(crate) unknown: crate::Unknown,
+    pub(crate) unknown: oer_tools_lab_records::unknown::Unknown,
 }
 
 /// Why a state file of another schema cannot be read. The arbiter reads one

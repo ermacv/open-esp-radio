@@ -1,5 +1,5 @@
 //! How the router reads the AP's view of one station's link
-//! (`oer_tools_lab_client::protocol::station_link::StationLink`), as its
+//! (`oer_tools_lab_records::station_link::StationLink`), as its
 //! Linux wireless stack reports it: the station's counters and the rates of its last frames each way
 //! (`iw dev <ap> station get`), the AP's channel and width (`iw dev <ap>
 //! info`), the survey of the channel in use (`iw dev <ap> survey dump`) and
@@ -19,7 +19,7 @@ pub mod queue;
 
 use std::collections::BTreeMap;
 
-use oer_tools_lab_client::protocol::station_link::{Bitrate, RateFormat, StationLink, Survey};
+use oer_tools_lab_records::station_link::{Bitrate, RateFormat, StationLink, Survey};
 
 use super::mac_text;
 use crate::{

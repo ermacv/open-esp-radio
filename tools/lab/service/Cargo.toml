@@ -15,6 +15,7 @@ oer-tools-lab-arbiter = { path = "../arbiter" }
 oer-tools-lab-client = { path = "../client" }
 oer-tools-lab-board = { path = "../board" }
 oer-tools-lab-model = { path = "../model" }
+oer-tools-lab-records = { path = "../records" }
 oer-tools-lab-router = { path = "../router" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }

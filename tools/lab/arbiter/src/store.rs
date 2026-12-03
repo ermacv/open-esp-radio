@@ -6,7 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::history::{self, LeaseRecord};
+use crate::history;
+use oer_tools_lab_records::history::LeaseRecord;
 
 use oer_tools_lab_model::paths::ARBITER_ENV;
 
