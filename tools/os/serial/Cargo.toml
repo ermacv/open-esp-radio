@@ -8,7 +8,7 @@ publish = false
 description = "Ownership of an open serial port's descriptor, apart from the root fixture installer's dependencies"
 
 [dependencies]
-serialport = { version = "4.8.1", default-features = false }
+serialport = { workspace = true }
 
 [lints]
 workspace = true

@@ -12,8 +12,8 @@ description = "The LAB service's IPC protocol and client"
 oer-tools-lab-arbiter = { path = "../arbiter" }
 oer-tools-lab-model = { path = "../model" }
 oer-tools-os-process = { path = "../../os/process" }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 
 [features]
 # What the service's own tests need of a client: a raw request, and a
