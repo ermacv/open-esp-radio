@@ -3073,6 +3073,7 @@ name = "oer-tools-regulatory-generate"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "oer-tools-os-process",
  "tempfile",
 ]
 

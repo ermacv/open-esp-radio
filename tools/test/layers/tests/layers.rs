@@ -11226,12 +11226,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/lab/arbiter/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/arbiter/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
@@ -11239,12 +11233,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/lab/arbiter/src/lib.rs",
         "clippy::trivially_copy_pass_by_ref",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/arbiter/src/lib.rs",
-        "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),

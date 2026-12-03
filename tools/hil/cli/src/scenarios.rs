@@ -17,13 +17,19 @@ pub struct Scenario {
     pub description: String,
 }
 
-/// The workspace's `cargo metadata --no-deps`.
-pub fn metadata(root: &Path) -> Result<Value> {
-    let output =
-        std::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-            .current_dir(root)
-            .args(["metadata", "--format-version", "1", "--no-deps", "--locked"])
-            .output()?;
+/// How long `cargo metadata --no-deps` of the workspace may take: it reads
+/// the manifests and nothing else.
+const METADATA_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The workspace's `cargo metadata --no-deps`; Cargo starts under `parent`.
+pub fn metadata(parent: oer_tools_os_process::Parent, root: &Path) -> Result<Value> {
+    let mut command = oer_tools_os_process::Program::new(
+        std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
+    );
+    command
+        .current_dir(root)
+        .args(["metadata", "--format-version", "1", "--no-deps", "--locked"]);
+    let output = oer_tools_os_process::output(parent, &mut command, METADATA_WAIT)?;
     if !output.status.success() {
         return Err(format!(
             "cargo metadata failed: {}",

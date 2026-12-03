@@ -75,7 +75,7 @@ pub(crate) fn run(
             .args(["--bin", INSTALLER_BINARY])
             .env("CARGO_TARGET_DIR", root.join("target"));
         oer_tools_os_process::run(parent, &mut build)?;
-        let operator = current_operator()?;
+        let operator = current_operator(parent)?;
         let bundle = prepare(parent, root, provider, &operator)?;
         eprintln!(
             "stand: queueing for {}",
@@ -132,11 +132,14 @@ fn install_lease(provider: Provider) -> Result<oer_tools_lab_client::client::Cli
     Ok(client)
 }
 
+/// The name of the user running this command; `/usr/bin/id` starts under
+/// `parent`.
 #[cfg(target_os = "linux")]
-fn current_operator() -> Result<String> {
-    let output = std::process::Command::new("/usr/bin/id")
-        .arg("-un")
-        .output()?;
+fn current_operator(parent: oer_tools_os_process::Parent) -> Result<String> {
+    let mut command = oer_tools_os_process::Program::new("/usr/bin/id");
+    command.arg("-un");
+    let output =
+        oer_tools_os_process::output(parent, &mut command, std::time::Duration::from_secs(5))?;
     if !output.status.success() {
         return Err("cannot resolve the non-root fixture operator".into());
     }

@@ -1598,7 +1598,9 @@ mod linux {
         Ok(rustix::fs::openat(parent, name, flags, Mode::empty())?.into())
     }
 
-    fn verify_operator(operator: &str) -> Result<u32> {
+    /// The operator's user identifier, once `/usr/bin/id` (started under
+    /// `parent`) and `sudo`'s variables name the same non-root user.
+    fn verify_operator(parent: oer_tools_os_process::Parent, operator: &str) -> Result<u32> {
         validate_operator(operator)?;
         if !rustix::process::geteuid().is_root() {
             return Err("privileged fixture apply must run as root through sudo".into());
@@ -1610,9 +1612,10 @@ mod linux {
         if sudo_uid == 0 {
             return Err("SUDO_UID must identify a non-root operator".into());
         }
-        let output = std::process::Command::new("/usr/bin/id")
-            .args(["-u", operator])
-            .output()?;
+        let mut command = oer_tools_os_process::Program::new("/usr/bin/id");
+        command.args(["-u", operator]);
+        let output =
+            oer_tools_os_process::output(parent, &mut command, std::time::Duration::from_secs(5))?;
         if !output.status.success()
             || String::from_utf8(output.stdout)?.trim() != sudo_uid.to_string()
         {
@@ -1627,7 +1630,7 @@ mod linux {
         bundle: &Path,
         operator: &str,
     ) -> Result<InstallResult> {
-        let operator_uid = verify_operator(operator)?;
+        let operator_uid = verify_operator(parent, operator)?;
         let layout = Layout::system(provider)?;
         apply(
             &layout,

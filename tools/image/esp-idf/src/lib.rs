@@ -231,14 +231,16 @@ fn prepare_tree(parent: Parent, cache: &Path, pins: &[GitPin]) -> Result<(PathBu
     Ok((tree, overrides))
 }
 
-fn bash(script: &str, env: &[(&str, &Path)], log: &Path) -> Result<()> {
+/// Run `script` with `env` under `parent`, its output into `log`.
+fn bash(parent: Parent, script: &str, env: &[(&str, &Path)], log: &Path) -> Result<()> {
     let file = std::fs::File::create(log)?;
-    let status = std::process::Command::new("bash")
+    let mut command = oer_tools_os_process::Program::new("bash");
+    command
         .args(["-ec", script])
         .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
         .stdout(file.try_clone()?)
-        .stderr(file)
-        .status()?;
+        .stderr(file);
+    let status = oer_tools_os_process::owned::Child::spawn(parent, &mut command)?.wait()?;
     if !status.success() {
         return Err(format!("command failed; see {}", log.display()).into());
     }
@@ -306,12 +308,19 @@ fn tools_marker(tools: &Path, tree: &Path, chip: &str) -> Result<PathBuf> {
 }
 
 /// Install the IDF tools of `tree` for `chip` once per tree.
-fn install_tools(cache: &Path, tree: &Path, chip: &str, revision: &str) -> Result<PathBuf> {
+fn install_tools(
+    parent: Parent,
+    cache: &Path,
+    tree: &Path,
+    chip: &str,
+    revision: &str,
+) -> Result<PathBuf> {
     let tools = cache.join(TOOLS);
     let marker = tools_marker(&tools, tree, chip)?;
     if !marker.is_file() {
         std::fs::create_dir_all(&tools)?;
         bash(
+            parent,
             r#""$IDF_PATH/install.sh" "$OER_CHIP""#,
             &[
                 ("IDF_PATH", tree),
@@ -527,7 +536,7 @@ pub fn build(parent: Parent, root: &Path, pins: &str, projects: &[Project]) -> R
     let revision = oer_tools_repository_checkout::git::text(parent, &tree, ["rev-parse", "HEAD"])?;
     let mut tools = PathBuf::new();
     for project in projects {
-        tools = install_tools(&cache, &tree, &project.chip, &revision)?;
+        tools = install_tools(parent, &cache, &tree, &project.chip, &revision)?;
     }
     lock.downgrade()?;
     remove_checkout_copies(root);
@@ -548,6 +557,7 @@ pub fn build(parent: Parent, root: &Path, pins: &str, projects: &[Project]) -> R
         )?;
         // `--preview`: the pinned IDF lists the chip as a preview target.
         bash(
+            parent,
             r#". "$IDF_PATH/export.sh" >/dev/null
 idf.py --preview -C "$OER_PROJECT" -B "$OER_BUILD" -DIDF_TARGET="$OER_CHIP" -DSDKCONFIG="$OER_SDKCONFIG" build"#,
             &[
