@@ -94,11 +94,22 @@ standing, the turns (`r4-turns`, `r5-turns`, `r6-turns`: each with its stop's an
 microseconds, R5's and R6's with their close's and wake's, R6's with its
 pass's microseconds and its conversions: how many were read ready and unready,
 the earliest and the latest a ready one was read after its 2 µs settle, and
-the most observations one made), the rounds' ends, the stops' microseconds and each board's
-registration's microseconds (`register-micros`) and waits (`register-waits`:
+the most observations one made; every turn with its cold start's channel
+selection's microseconds, the DAC its first temperature read found on the
+analog bus, after the wake where the turn has one, and the PHY's record), the
+rounds' ends, the stops' microseconds and each board's
+registration's microseconds (`register-micros`) and waits (`register-waits`,
+asked after the bring-up by a request of their own:
 by kind, the spun and the timed settles, the completion, bus-busy and engine
 waits and the yields, each with its count and the microseconds asked and
-taken). The
+taken; and the polls of readiness by kind, each with its count, reads, how
+many ended ready, the microseconds taken, and the most reads and the longest
+microseconds of one poll), the bring-up's first channel selection's
+microseconds (`channel-micros`), the DAC the first temperature read after the
+registration found (`temperature-dac`) and the PHY's record after the
+bring-up (`phy-record`: how many of its hardware's waits ran out, and the
+last one's site and transaction). A bring-up or a turn whose PHY record is
+not clean fails its case, naming the last site. The
 receiver's steps are kept with their times since the rounds were posted
 (`receiver/steps`); a failed series keeps `sender/rounds-failure` (the
 moment and the receiver's step then), and after any failed case

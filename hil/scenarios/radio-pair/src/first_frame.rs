@@ -162,7 +162,13 @@ pub(crate) fn fresh_receiver(cx: &mut Cx<'_>, sender: [u8; 6]) -> Result<[u8; 6]
     let receiver = cx.device(RECEIVER)?;
     receiver.reset()?;
     let station = match receiver.call(BringUp, BRING_UP)? {
-        BroughtUp::Up { station, .. } => station,
+        BroughtUp::Up {
+            station, record, ..
+        } => {
+            crate::phy_clean(record)
+                .map_err(|record| Failure::Fail(format!("receiver: bring-up: {record}")))?;
+            station
+        }
         other => return Err(Failure::Fail(format!("receiver: bring-up: {other:?}"))),
     };
     match receiver.call(Expect { sender }, STEP)? {
@@ -177,7 +183,13 @@ pub(crate) fn fresh_sender(cx: &mut Cx<'_>, receiver: Option<[u8; 6]>) -> Result
     let device = cx.device(SENDER)?;
     device.reset()?;
     let station = match device.call(BringUp, BRING_UP)? {
-        BroughtUp::Up { station, .. } => station,
+        BroughtUp::Up {
+            station, record, ..
+        } => {
+            crate::phy_clean(record)
+                .map_err(|record| Failure::Fail(format!("sender: bring-up: {record}")))?;
+            station
+        }
         other => return Err(Failure::Fail(format!("sender: bring-up: {other:?}"))),
     };
     if let Some(receiver) = receiver {

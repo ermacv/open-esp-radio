@@ -139,14 +139,17 @@ fn brought(cx: &mut Cx<'_>) -> Result<Result<([u8; 6], Registration), String>, F
             station,
             register_polls,
             register_micros,
+            record,
             ..
-        } => Ok((
-            station,
-            Registration {
-                polls: register_polls,
-                micros: register_micros,
-            },
-        )),
+        } => crate::phy_clean(record).map(|()| {
+            (
+                station,
+                Registration {
+                    polls: register_polls,
+                    micros: register_micros,
+                },
+            )
+        }),
         other => Err(format!("bring-up: {other:?}")),
     })
 }
