@@ -145,7 +145,7 @@ impl Capture {
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        let _ = self.child.stop();
         if let Some(command) = self.command.take() {
             let diagnostics = self
                 .diagnostics
@@ -321,7 +321,7 @@ impl Departure {
             .try_wait()
             .map(|status| status.is_some())
             .map_err(|_| "cannot read departure observer status".to_owned());
-        let _ = self.child.kill();
+        let _ = self.child.stop();
         let status = self.child.try_wait().ok().flatten();
         let diagnostics = self
             .diagnostics

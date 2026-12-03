@@ -5,7 +5,11 @@
 //! does); SIGTERM and SIGHUP still cancel. The parent stops only the child:
 //! what the child started is its own to end.
 
-use crate::Result;
+use crate::{
+    Result,
+    ending::{EndFailed, Ending},
+    grace::Grace,
+};
 use std::{
     process::{Command, ExitStatus},
     sync::atomic::{AtomicUsize, Ordering},
@@ -31,20 +35,31 @@ fn cancels(signal: i32, foreground: usize) -> bool {
     true
 }
 
+/// Whether the child runs, or how it was ended.
+#[derive(Clone, Copy)]
+enum Life {
+    Running,
+    Ended(Ending),
+}
+
 pub struct Child {
     child: std::process::Child,
-    finished: bool,
+    life: Life,
+    grace: Grace,
 }
 
 impl Child {
-    pub fn spawn(command: &mut Command) -> Result<Self> {
+    /// Spawn a child that `terminate` gives `grace` between SIGTERM and
+    /// SIGKILL.
+    pub fn spawn(command: &mut Command, grace: Grace) -> Result<Self> {
         super::check_cancelled()?;
         super::context::prepare(command);
         RUNNING.fetch_add(1, Ordering::Relaxed);
         match command.spawn() {
             Ok(child) => Ok(Self {
                 child,
-                finished: false,
+                life: Life::Running,
+                grace,
             }),
             Err(error) => {
                 RUNNING.fetch_sub(1, Ordering::Relaxed);
@@ -53,53 +68,75 @@ impl Child {
         }
     }
 
+    /// Whether the child has exited; one that has is reaped, and
+    /// [`Self::terminate`] then answers [`Ending::ExitedBefore`].
     pub fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
-        let status = self.child.try_wait()?;
-        if status.is_some() {
-            self.finish();
-        }
-        Ok(status)
-    }
-
-    /// Stop the child: SIGTERM, then SIGKILL once `grace` passed.
-    pub fn terminate(&mut self, grace: Duration) -> Result<ExitStatus> {
-        if let Some(status) = self.try_wait()? {
-            return Ok(status);
-        }
-        #[cfg(unix)]
-        {
-            let pid = rustix::process::Pid::from_child(&self.child);
-            // A child that already exited is reaped below.
-            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-            let grace = crate::deadline::Bound::after(Instant::now(), grace);
-            while !grace.has_passed(Instant::now()) {
-                if let Some(status) = self.try_wait()? {
-                    return Ok(status);
+        match self.life {
+            Life::Ended(ending) => Ok(Some(ending.status())),
+            Life::Running => {
+                let status = self.child.try_wait()?;
+                if let Some(status) = status {
+                    self.ended(Ending::ExitedBefore(status));
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                Ok(status)
             }
         }
-        #[cfg(not(unix))]
-        let _ = (grace, Instant::now());
-        // Kill fails only for a child that already exited.
-        let _ = self.child.kill();
-        let status = self.child.wait()?;
-        self.finish();
-        Ok(status)
     }
 
-    fn finish(&mut self) {
-        if !self.finished {
-            self.finished = true;
+    /// Stop the child: SIGTERM, then SIGKILL once the grace named at its
+    /// spawn passed. A second call answers what the first did.
+    pub fn terminate(&mut self) -> std::result::Result<Ending, EndFailed> {
+        self.end_within(self.grace)
+    }
+
+    fn end_within(&mut self, grace: Grace) -> std::result::Result<Ending, EndFailed> {
+        if let Some(status) = self.try_wait().map_err(EndFailed::process)? {
+            return Ok(match self.life {
+                Life::Ended(ending) => ending,
+                Life::Running => Ending::ExitedBefore(status),
+            });
+        }
+        // The child is unreaped until this function reaps it: its
+        // identifier is still its own.
+        let pid = rustix::process::Pid::from_child(&self.child);
+        signal(pid, rustix::process::Signal::TERM)?;
+        let bound = crate::deadline::Bound::after(Instant::now(), grace.duration());
+        while !bound.has_passed(Instant::now()) {
+            if let Some(status) = self.child.try_wait().map_err(EndFailed::process)? {
+                return Ok(self.ended(Ending::WithinGrace(status)));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        signal(pid, rustix::process::Signal::KILL)?;
+        let status = self.child.wait().map_err(EndFailed::process)?;
+        Ok(self.ended(Ending::Killed { status, grace }))
+    }
+
+    fn ended(&mut self, ending: Ending) -> Ending {
+        if let Life::Running = self.life {
             RUNNING.fetch_sub(1, Ordering::Relaxed);
         }
+        self.life = Life::Ended(ending);
+        ending
+    }
+}
+
+/// Signal the unreaped child `pid`; one that has already exited is not a
+/// failure.
+fn signal(
+    pid: rustix::process::Pid,
+    signal: rustix::process::Signal,
+) -> std::result::Result<(), EndFailed> {
+    match rustix::process::kill_process(pid, signal) {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Err(error) => Err(EndFailed::process(error)),
     }
 }
 
 impl Drop for Child {
     fn drop(&mut self) {
-        if !self.finished {
-            let _ = self.terminate(Duration::from_secs(1));
+        if let Life::Running = self.life {
+            let _ = self.end_within(crate::grace::NOTHING_TO_RELEASE);
         }
     }
 }

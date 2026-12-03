@@ -8,11 +8,40 @@ Install signal handlers once at the application boundary. SIGINT, SIGTERM and
 SIGHUP set cancellation; new work is rejected and existing waits terminate their
 owned process group. `check_cancelled` and `sleep` integrate non-process loops.
 
+An owned child (`owned::Child`) leads a process group of its own. Its owner
+ends it by an explicit call that answers what happened:
+
+- `wait_or_end(deadline)` waits for the child's own exit and answers an
+  `ending::Outcome`: it exited by itself, with its status; the deadline
+  passed and the group was ended; the tool was cancelled and the group was
+  ended.
+- `stop()` ends the group now and answers an `ending::Ending`: the leader
+  had already exited by itself; the group was gone within the grace; or the
+  grace passed and the group was killed. Each carries the leader's status,
+  and a second stop answers what the first did.
+
+Both observe the leader's exit without reaping it (`waitid` with
+`WNOWAIT`), so the group's identifier stays the child's while what is left
+of the group gets SIGTERM, the grace and SIGKILL; the leader is reaped
+last. `try_wait` observes the same way; after it answers, the owner still
+calls `stop`. An end that cannot be done answers `ending::EndFailed`, with
+the operating system's error and what is known to be left. The destructor
+is the last resort: it runs the stop and drops its answer. `wait`,
+`wait_until`, `wait_with_output_until`, `run`, `capture` and `output` are
+built on `wait_or_end` and answer a status or an error.
+
+A child's grace is a fact of the program it runs: its spawn names a rung of
+`grace`, and its ends take none. The rungs are const items, each made from
+the one beneath it with a margin, so a tool's grace is at least that of the
+tool it runs: `NOTHING_TO_RELEASE` (1 s, `spawn`'s), `RELEASES_ON_SIGTERM`
+(5 s), `ENDS_A_STAND_SESSION` (60 s) and `RUNS_A_SESSION_ENDER` (65 s).
+
 A child that needs the terminal (`foreground::Child`) stays in its parent's
 process group, the terminal's foreground job: it reads the terminal, and
 while it runs Ctrl-C is its own, so SIGINT cancels nothing in the parent;
 SIGTERM and SIGHUP still do. `terminate` stops the child alone (SIGTERM,
-then SIGKILL after a grace); what it started is its own to end.
+then SIGKILL after the grace its spawn named) and answers the same
+`Ending`; what it started is its own to end.
 
 An owner that dies without that cleanup (SIGKILL, an abort) does not leave its
 children running: the first owned spawn forks a small guardian process that
@@ -26,7 +55,7 @@ already tracks 256 live groups.
 Captured stdout and stderr are drained concurrently. Background captures should
 set `Child::with_timeout` from the workload duration; waiting later does not
 restart that lifetime. `run` preserves the caller's unlimited runtime, with
-bounded shutdown. A nested supervisor can request a longer shutdown grace.
+bounded shutdown.
 `exit_code` maps a child's status to the code a wrapper exits with: the
 child's own code, or `128 + signal` for one a signal ended.
 
@@ -51,7 +80,9 @@ Two more jobs have their one owner here:
   released explicitly on drop. Every advisory file lock of the host tools
   goes through it.
 - `proc`: a live process's start time (`start_ticks`) from Linux `/proc`,
-  which tells a recycled PID from the process that held it.
+  which tells a recycled PID from the process that held it; the crate also
+  reads there whether a process other than a leader still runs in its
+  group.
 
 The implementation supports Unix process groups. Processes that create
 another group or session, and processes on a remote SSH host, need their own
