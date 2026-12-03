@@ -15,7 +15,7 @@
 //! The lock is the kernel's `flock`: released when its owner exits, however
 //! it exits, so a crashed build never leaves a stale lock behind.
 use crate::Result;
-use oer_tools_os_process::lock::{FileLock, Mode};
+use oer_tools_os_process::lock::{FileLock, Mode, Moved};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -33,7 +33,8 @@ pub fn slot(directory: &Path) -> Result<FileLock> {
     FileLock::wait_any(
         &paths,
         Mode::Exclusive,
-        &format!("waiting for one of the host's {count} image build slots"),
+        Moved::Variables(&crate::compiler::BUILD_ROOT_VARIABLES),
+        || eprintln!("waiting for one of the host's {count} image build slots"),
     )
 }
 
@@ -66,7 +67,7 @@ fn slots() -> usize {
 pub struct Staging {
     output: PathBuf,
     directory: PathBuf,
-    _lease: FileLock,
+    lease: FileLock,
 }
 
 impl Staging {
@@ -82,9 +83,12 @@ impl Staging {
             .file_name()
             .ok_or("an output names a directory")?
             .to_string_lossy();
+        // Every output a build stages is in a checkout's `target/`
+        // (`images::output`, `probe::target_dir`).
         let lease = FileLock::try_acquire(
             &parent.join(format!(".{name}.build.lease")),
             Mode::Exclusive,
+            Moved::Checkout,
         )?
         .ok_or_else(|| format!("another build owns {}", output.display()))?;
         oer_tools_image_bundle::remove_directory(&directory)?;
@@ -92,7 +96,7 @@ impl Staging {
         Ok(Self {
             output: output.to_owned(),
             directory,
-            _lease: lease,
+            lease,
         })
     }
 
@@ -102,12 +106,22 @@ impl Staging {
     }
 
     /// Publish `bundle`, built in [`Staging::directory`], as the bundle in
-    /// the output.
+    /// the output, then release the build's lease. The published bundle
+    /// stands whatever the release answers: its failure is reported beside
+    /// it.
     pub fn publish(
         self,
         bundle: oer_tools_image_bundle::ImageBundle,
     ) -> Result<oer_tools_image_bundle::ImageBundle> {
-        bundle.publish(&self.output)
+        let Self { output, lease, .. } = self;
+        let published = bundle.publish(&output)?;
+        if let Err(error) = lease.release() {
+            eprintln!(
+                "the bundle {} is published; its lock was not released: {error}",
+                output.display()
+            );
+        }
+        Ok(published)
     }
 }
 

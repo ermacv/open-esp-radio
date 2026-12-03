@@ -11,7 +11,7 @@ use std::{os::unix::net::UnixListener, path::PathBuf, sync::Arc};
 use oer_tools_lab_arbiter::Arbiter;
 use oer_tools_os_process::{
     launch_handoff::LaunchHandoff,
-    lock::{FileLock, Mode},
+    lock::{FileLock, Mode, Moved},
 };
 
 use crate::{service::Service, stand::StandDrivers};
@@ -79,9 +79,12 @@ pub fn serve(root: PathBuf) -> Result<()> {
     let handed = activated()?;
     let _signals = oer_tools_os_process::install_signal_handlers()?;
     let arbiter = Arbiter::open()?;
-    let _instance =
-        FileLock::try_acquire(&arbiter.directory().join("service.lock"), Mode::Exclusive)?
-            .ok_or("another LAB service runs for this stand")?;
+    let instance = FileLock::try_acquire(
+        &arbiter.directory().join("service.lock"),
+        Mode::Exclusive,
+        Moved::Variables(&oer_tools_lab_model::paths::ARBITER_VARIABLES),
+    )?
+    .ok_or("another LAB service runs for this stand")?;
     let socket = oer_tools_lab_model::paths::socket()?;
     let listener = match handed {
         Some(listener) => listener,
@@ -123,6 +126,7 @@ pub fn serve(root: PathBuf) -> Result<()> {
         std::process::exit(0);
     });
     service.serve(listener)?;
+    instance.release()?;
     Ok(())
 }
 

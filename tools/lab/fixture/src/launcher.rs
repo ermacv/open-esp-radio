@@ -91,38 +91,45 @@ pub fn enter(target: LaunchTarget) -> crate::Result<std::fs::File> {
 
 #[cfg(target_os = "linux")]
 fn adopt_lease(target: LaunchTarget) -> crate::Result<std::fs::File> {
-    use std::{
-        fs::OpenOptions,
-        os::unix::{fs::MetadataExt as _, fs::OpenOptionsExt as _},
-        path::Path,
-    };
-
     let file = handoff::LEASE.adopt(target.marker())?;
+    let provider = target.provider().as_str();
+    held_lease(
+        file,
+        std::path::Path::new(&format!(
+            "/var/lib/open-radio/fixture/{provider}/session.lock"
+        )),
+        0,
+        0,
+    )
+}
+
+/// The inherited `file`, held to the provider's persistent lease at
+/// `path` (owned by `uid` and `gid`, mode 0644) under its shared lock. The
+/// lock's own check holds the descriptor to `path`: the file `path` itself
+/// names, by device and inode, not through a symbolic link.
+#[cfg(target_os = "linux")]
+fn held_lease(
+    file: std::fs::File,
+    path: &std::path::Path,
+    uid: u32,
+    gid: u32,
+) -> crate::Result<std::fs::File> {
+    use std::os::unix::fs::MetadataExt as _;
+
     let metadata = file.metadata()?;
     if !metadata.file_type().is_file()
-        || metadata.uid() != 0
-        || metadata.gid() != 0
+        || metadata.uid() != uid
+        || metadata.gid() != gid
         || metadata.mode() & 0o777 != 0o644
     {
         return Err("inherited provider lease has unsafe ownership or mode".into());
     }
-    let provider = target.provider().as_str();
-    let expected = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
-        .open(format!(
-            "/var/lib/open-radio/fixture/{provider}/session.lock"
-        ))?;
-    let expected_metadata = expected.metadata()?;
-    if metadata.dev() != expected_metadata.dev() || metadata.ino() != expected_metadata.ino() {
-        return Err("inherited descriptor is not the persistent provider lease".into());
-    }
     // The shared lock stays with the inherited descriptor.
-    let path = format!("/var/lib/open-radio/fixture/{provider}/session.lock");
     Ok(oer_tools_os_process::lock::FileLock::try_lock(
         file,
-        Path::new(&path),
+        path,
         oer_tools_os_process::lock::Mode::Shared,
+        oer_tools_os_process::lock::Moved::Fixed,
     )?
     .ok_or("the provider lease is being updated")?
     .into_file())
@@ -163,6 +170,39 @@ fn launch(_target: LaunchTarget) -> crate::Result<std::convert::Infallible> {
 mod tests {
     use super::LaunchTarget;
     use crate::ArtifactRole;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_inherited_descriptor_that_is_not_the_file_at_the_lease_s_path_is_refused() {
+        use std::{fs, os::unix::fs::PermissionsExt as _};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("session.lock");
+        let lease = |path: &std::path::Path| {
+            fs::write(path, b"").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+            fs::File::open(path).unwrap()
+        };
+        let uid = rustix::process::geteuid().as_raw();
+        let gid = rustix::process::getegid().as_raw();
+        assert!(super::held_lease(lease(&path), &path, uid, gid).is_ok());
+
+        // Another file now has the lease's name.
+        let inherited = lease(&path);
+        let other = directory.path().join("other");
+        lease(&other);
+        fs::rename(&other, &path).unwrap();
+        let error = super::held_lease(inherited, &path, uid, gid).unwrap_err();
+        assert!(error.to_string().contains("removed or replaced"), "{error}");
+
+        // The lease's name is a symbolic link to the inherited file.
+        let target = directory.path().join("target");
+        let inherited = lease(&target);
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        let error = super::held_lease(inherited, &path, uid, gid).unwrap_err();
+        assert!(error.to_string().contains("symbolic link"), "{error}");
+    }
 
     #[test]
     fn every_target_enters_through_its_installed_launcher() {

@@ -291,7 +291,7 @@ fn record(journal: &Journal, owner: String, entry: &airtime::Record<'_>) -> Resu
                 reason: entry.reason.map(str::to_owned),
             },
         )
-        .map(|repair| crate::service::report_cut(journal.path(), repair))
+        .map(|appended| crate::service::report_appended(journal.path(), appended))
         .map_err(|error| error.to_string())
 }
 

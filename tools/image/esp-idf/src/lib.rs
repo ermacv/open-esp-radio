@@ -493,17 +493,21 @@ pub fn build(root: &Path, pins: &str, projects: &[Project]) -> Result<Vec<Build>
     let pins = oer_tools_pins_artifacts::git_pins(root, pins)?;
     let cache = cache_directory()?;
     std::fs::create_dir_all(&cache)?;
-    use oer_tools_os_process::lock::{FileLock, Mode};
+    use oer_tools_os_process::lock::{FileLock, Mode, Moved};
     // Exclusive while the tree and tools may change, then shared for the
-    // builds; the lock converts in place.
-    let mut lock = FileLock::acquire(&cache.join(".lock"), Mode::Exclusive)?;
+    // builds; the lock is downgraded in place.
+    let mut lock = FileLock::acquire(
+        &cache.join(".lock"),
+        Mode::Exclusive,
+        Moved::Variables(&oer_tools_os_durable::xdg::ESP_IDF_CACHE_VARIABLES),
+    )?;
     let (tree, overrides) = prepare_tree(&cache, &pins)?;
     let revision = oer_tools_repository_checkout::git::text(&tree, ["rev-parse", "HEAD"])?;
     let mut tools = PathBuf::new();
     for project in projects {
         tools = install_tools(&cache, &tree, &project.chip, &revision)?;
     }
-    lock.convert(Mode::Shared)?;
+    lock.downgrade()?;
     remove_checkout_copies(root);
     let mut builds = Vec::with_capacity(projects.len());
     for (project, recipe) in projects.iter().zip(recipes) {
@@ -558,6 +562,11 @@ idf.py --preview -C "$OER_PROJECT" -B "$OER_BUILD" -DIDF_TARGET="$OER_CHIP" -DSD
         bytes.push(b'\n');
         std::fs::write(output.join(BUILD_RECORD), bytes)?;
         builds.push(record);
+    }
+    // The builds and their records stand whatever the release answers: its
+    // failure is reported beside them.
+    if let Err(error) = lock.release() {
+        eprintln!("the ESP-IDF builds are done; their cache's lock was not released: {error}");
     }
     Ok(builds)
 }
