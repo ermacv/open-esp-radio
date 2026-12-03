@@ -100,13 +100,21 @@ fn a_command_that_exits_leaving_a_descendant_answers_its_code_and_leaves_nothing
     );
 }
 
+/// The failure `answer` gave; `Ended` has no `Debug` for `unwrap_err`.
+fn failure(answered: crate::Result<Ended>) -> String {
+    match answered {
+        Err(error) => error.to_string(),
+        Ok(_) => panic!("answered an end, not a failure"),
+    }
+}
+
 #[test]
 fn a_failed_stop_keeps_the_revocation_and_the_unknown_state_beside_it() {
     use std::os::unix::process::ExitStatusExt as _;
     let unended = || Err::<Ending, _>(std::io::Error::other("no such process"));
-    let revoked = answer(Why::Revoked("preempted".to_owned()), unended()).unwrap_err();
+    let revoked = failure(answer(Why::Revoked("preempted".to_owned()), unended()));
     assert_eq!(
-        revoked.to_string(),
+        revoked,
         "the lease ended: preempted; and the command could not be ended: no such process"
     );
     let unknown = answer(
@@ -114,14 +122,11 @@ fn a_failed_stop_keeps_the_revocation_and_the_unknown_state_beside_it() {
         unended(),
     );
     assert_eq!(
-        unknown.unwrap_err().to_string(),
+        failure(unknown),
         "wait failed; and the command could not be ended: no such process"
     );
     for why in [Why::Exited, Why::Cancelled] {
-        assert_eq!(
-            answer(why, unended()).unwrap_err().to_string(),
-            "no such process"
-        );
+        assert_eq!(failure(answer(why, unended())), "no such process");
     }
     let status = std::process::ExitStatus::from_raw(0);
     let ended = || Ok::<_, std::io::Error>(Ending::WithinGrace(status));
@@ -138,5 +143,5 @@ fn a_failed_stop_keeps_the_revocation_and_the_unknown_state_beside_it() {
         Ok(Ended::Exited(code, true)) if code == std::process::ExitCode::SUCCESS
     ));
     let unknown = answer(Why::Unknown(std::io::Error::other("wait failed")), ended());
-    assert_eq!(unknown.unwrap_err().to_string(), "wait failed");
+    assert_eq!(failure(unknown), "wait failed");
 }
