@@ -394,6 +394,8 @@ pub enum BroughtUp {
         /// run's length, over which [`TakeDownKind::LetGoRegistration`]
         /// sweeps its moments.
         register_polls: u32,
+        /// The bring-up's channel selection, in microseconds.
+        channel_micros: u32,
     },
     Failed(Failure),
     Refused(Refusal),
@@ -417,6 +419,8 @@ pub struct ReadinessPoll {
     pub reads: u32,
     pub ready: u32,
     pub taken_micros: u32,
+    pub most_reads: u32,
+    pub longest_micros: u32,
 }
 
 /// An operation's polls of readiness by kind (the PHY's
@@ -1106,6 +1110,8 @@ pub enum Turned {
         keeper: KeeperRecord,
         rf: TurnedRf,
         start_micros: u32,
+        /// The cold start's channel selection, in microseconds.
+        channel_micros: u32,
     },
     Failed(Failure),
     Refused(Refusal),

@@ -1836,7 +1836,7 @@ async fn worker(
     // The radio level's task's own level, made by its entry from its proof
     // of the hart: its port's start, stop and wait take it.
     loop {
-        let life = registered(
+        let life = crate::radio::apart!(registered(
             Session {
                 timer: &timer,
                 radio: &mut radio,
@@ -1851,8 +1851,7 @@ async fn worker(
                 own: &own,
             },
             resting,
-        )
-        .await;
+        ));
         match life {
             Err(Down) => return down(inbox).await.map(|never| match never {}),
             Ok(Lived::Rested(Rested {
@@ -2161,6 +2160,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             register_polls,
             register_micros,
             waits,
+            channel_micros,
             mut clocked,
             first,
             mut walker,
@@ -2176,7 +2176,9 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         let reset =
             open.radio()
                 .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
-        let (prepared, open) = apart!(prepare(
+        // The preparation's channel is the bring-up's second; its time is
+        // not reported.
+        let (prepared, open, _channel_micros) = apart!(prepare(
             &mut clocked,
             open,
             &mut walker,
@@ -2202,7 +2204,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             parts,
         );
         Ok((
-            (open, register_micros, register_polls, waits),
+            (open, register_micros, register_polls, waits, channel_micros),
             access,
             clocks_on,
             ring,
@@ -2217,7 +2219,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         ))
     };
     let (
-        (mut open, register_micros, register_polls, waits),
+        (mut open, register_micros, register_polls, waits, channel_micros),
         access,
         clocks_on,
         ring,
@@ -2247,6 +2249,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             register_micros,
             waits,
             register_polls,
+            channel_micros,
         },
     );
     let up = pair::up(reset, &mut open, identity);
@@ -2689,7 +2692,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     timer,
                     platform,
                 ));
-                let (prepared, open) = match prepared {
+                let (prepared, open, channel_micros) = match prepared {
                     Ok(prepared) => prepared,
                     Err((phase, index)) => {
                         turns.access = Some(clocked.into_running());
@@ -2755,6 +2758,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                         keeper: crate::receive::record_of(&keeper_record, keeper_outcome),
                         rf,
                         start_micros: started,
+                        channel_micros,
                     },
                 );
             }

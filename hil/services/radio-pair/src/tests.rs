@@ -182,6 +182,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             wake_micros: u32::MAX,
         },
         start_micros: u32::MAX,
+        channel_micros: u32::MAX,
     };
     let tracked = Turned::Turned {
         before: counts,
@@ -202,6 +203,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             },
         },
         start_micros: u32::MAX,
+        channel_micros: u32::MAX,
     };
     let wait = Wait {
         count: u32::MAX,
@@ -213,6 +215,8 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         reads: u32::MAX,
         ready: u32::MAX,
         taken_micros: u32::MAX,
+        most_reads: u32::MAX,
+        longest_micros: u32::MAX,
     };
     let up = BroughtUp::Up {
         station: [u8::MAX; 6],
@@ -232,6 +236,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
                 pwdet_ready: poll,
             },
         },
+        channel_micros: u32::MAX,
     };
     let hang = HangCounters {
         rx: u8::MAX,

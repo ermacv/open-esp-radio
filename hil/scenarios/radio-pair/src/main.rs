@@ -421,11 +421,13 @@ fn bring_up(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 station: up,
                 register_micros,
                 waits,
+                channel_micros,
                 ..
             } => {
                 *station = up;
                 keep(cx, role, "register-micros", &register_micros);
                 keep(cx, role, "register-waits", &waits);
+                keep(cx, role, "channel-micros", &channel_micros);
             }
             other => return Err(Failure::Fail(format!("{role}: bring-up: {other:?}"))),
         }

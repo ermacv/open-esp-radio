@@ -811,6 +811,7 @@ async fn worker(
             register_polls,
             register_micros,
             waits,
+            channel_micros,
             mut clocked,
             first,
             mut walker,
@@ -827,7 +828,9 @@ async fn worker(
         let reset =
             open.radio()
                 .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
-        let (prepared, open) = apart!(prepare(
+        // The preparation's channel is the bring-up's second; its time is
+        // not reported.
+        let (prepared, open, _channel_micros) = apart!(prepare(
             &mut clocked,
             open,
             &mut walker,
@@ -855,7 +858,7 @@ async fn worker(
         );
         let (frames, ordinary) = transmit::prepare(&sources)?;
         Ok((
-            (open, register_micros, register_polls, waits),
+            (open, register_micros, register_polls, waits, channel_micros),
             access,
             clocks_on,
             ring,
@@ -870,7 +873,7 @@ async fn worker(
     };
     let (
         // RF open stays held for the run.
-        (mut open, register_micros, register_polls, waits),
+        (mut open, register_micros, register_polls, waits, channel_micros),
         mut access,
         clocks_on,
         mut ring,
@@ -903,6 +906,7 @@ async fn worker(
             register_micros,
             waits,
             register_polls,
+            channel_micros,
         },
     );
     let up = pair::up(reset, &mut open, identity);

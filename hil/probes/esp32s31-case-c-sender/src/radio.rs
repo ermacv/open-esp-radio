@@ -99,10 +99,13 @@ impl WaitTally for WaitBook {
             Polled::ToneSarReady => &mut waits.polls.tone_sar_ready,
             Polled::PwdetReady => &mut waits.polls.pwdet_ready,
         };
+        let taken = saturated(taken_micros);
         poll.count = poll.count.saturating_add(1);
         poll.reads = poll.reads.saturating_add(reads);
         poll.ready = poll.ready.saturating_add(u32::from(ready));
-        poll.taken_micros = poll.taken_micros.saturating_add(saturated(taken_micros));
+        poll.taken_micros = poll.taken_micros.saturating_add(taken);
+        poll.most_reads = poll.most_reads.max(reads);
+        poll.longest_micros = poll.longest_micros.max(taken);
         self.0.set(waits);
     }
 }
@@ -274,15 +277,18 @@ pub(crate) async fn track<'a, 't>(
 }
 
 /// The channel's selection, by its primary number (20 MHz), over the
-/// registers the guard's domain and Wi-Fi's client lend.
+/// registers the guard's domain and Wi-Fi's client lend: RF's proof and
+/// the selection's time in microseconds.
 async fn tune<'a, 't>(
     open: RfOpen<'a, 't>,
     clocked: &mut WifiClocked,
     platform: &mut (),
     channel: Ghz2_4Channel,
-) -> Result<RfOpen<'a, 't>, Failure> {
+    timer: &CooperativeTimer<'_>,
+) -> Result<(RfOpen<'a, 't>, u32), Failure> {
     let mut observer = NoopPhyTargetObserver;
-    apart!(oer_chips_esp32s31_radio_phy::select_channel(
+    let began = timer.now();
+    let open = apart!(oer_chips_esp32s31_radio_phy::select_channel(
         open,
         clocked,
         platform,
@@ -290,7 +296,8 @@ async fn tune<'a, 't>(
         CBW,
         &mut observer,
     ))
-    .map_err(|_| (phase::CHANNEL, 1))
+    .map_err(|_| (phase::CHANNEL, 1))?;
+    Ok((open, micros_between(began, timer.now())))
 }
 
 /// What stays held for the run beside the radio: coexistence, and the
@@ -316,6 +323,8 @@ pub(crate) struct Brought<'a, 't> {
     pub(crate) register_micros: u32,
     /// The registration's waits, by kind.
     pub(crate) waits: service::Waits,
+    /// The bring-up's channel selection, in microseconds.
+    pub(crate) channel_micros: u32,
     pub(crate) clocked: WifiClocked,
     pub(crate) first: MacFirstReset,
     pub(crate) walker: WifiRxDmaRegisters,
@@ -428,7 +437,7 @@ pub(crate) async fn bring_up<'a, 't>(
     enable_wifi_rx(&mut open);
     let channel =
         Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20).map_err(|_| (phase::CHANNEL, 0))?;
-    let mut open = apart!(tune(open, &mut clocked, platform, channel))?;
+    let (mut open, channel_micros) = apart!(tune(open, &mut clocked, platform, channel, timer))?;
     let ceiling = Country::new(*b"DE")
         .ok()
         .and_then(RegulatoryDomain::of)
@@ -469,6 +478,7 @@ pub(crate) async fn bring_up<'a, 't>(
         register_polls,
         register_micros,
         waits,
+        channel_micros,
         clocked,
         first,
         walker,
@@ -502,15 +512,15 @@ pub(crate) async fn prepare<'a, 't>(
     channel: Ghz2_4Channel,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
-) -> Result<(MacPrepared, RfOpen<'a, 't>), Failure> {
+) -> Result<(MacPrepared, RfOpen<'a, 't>, u32), Failure> {
     let (_outcome, prepared) = {
         let mut hal = clocked.cold_mac_hal(walker);
         initialize_wifi_mac(reset, sources, &mut hal, timer, mac)
             .await
             .map_err(|_| (phase::MAC_COLD, 0))?
     };
-    let open = apart!(tune(open, clocked, platform, channel))?;
-    Ok((prepared, open))
+    let (open, channel_micros) = apart!(tune(open, clocked, platform, channel, timer))?;
+    Ok((prepared, open, channel_micros))
 }
 
 /// The microseconds from `began` to `ended`, saturated.

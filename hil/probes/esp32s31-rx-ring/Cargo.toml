@@ -70,6 +70,10 @@ console = "hil"
 critical-section-hart = "boot"
 # The PHY engine's poll (`#[hot(1)]`) runs from SRAM.
 hot = 1
+# The PHY's close and wake machines leave three indirect jumps in their
+# polls that the stack analysis does not resolve (25 360 + ? bytes): this
+# image declares its interrupt stack's size.
+irq-stack = { boot = 65536 }
 # Hart 0's idle account (`cpu-load`): `level-wait` reads its wakes and
 # microseconds over each series.
 instrumentation = ["cpu-load"]
