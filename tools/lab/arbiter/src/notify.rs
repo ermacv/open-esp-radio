@@ -13,5 +13,5 @@ pub fn send(summary: &str, body: &str) {
     }
     let mut command = oer_tools_os_process::command("notify-send");
     command.args(["--app-name=HIL stand", summary, body]);
-    let _ = oer_tools_os_process::output(&mut command, Some(Duration::from_secs(5)));
+    let _ = oer_tools_os_process::output(&mut command, Duration::from_secs(5));
 }

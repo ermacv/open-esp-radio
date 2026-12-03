@@ -69,7 +69,8 @@ leaves the rest of its boot incomplete. The program prints the device's
 diagnostic lines and how many were lost, then the cleanup and the summary,
 and exits 0 when every case passed, 1 when one failed and 2 when one could
 not finish and none failed. A passing scenario whose cleanup was not clean
-exits 2; a recovery never turns a failure into a pass. It stores nothing.
+exits 2; a recovery never turns a failure into a pass. The one file it
+writes is the results file of step 6.
 
 A program killed outright leaves no child running (the `oer-tools-os-process`
 guardian), the arbiter powers the board's hub port back for the next holder,

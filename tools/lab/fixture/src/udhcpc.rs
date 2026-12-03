@@ -34,7 +34,7 @@ pub fn build(root: &Path) -> Result<()> {
     let seed = fs::read(root.join("tools/lab/linux-net/udhcpc.config"))?;
     let compiler = process::output(
         command(root, "cc").arg("--version"),
-        Some(std::time::Duration::from_secs(10)),
+        std::time::Duration::from_secs(10),
     )?;
     if !compiler.status.success() {
         return Err("cannot inspect udhcpc compiler".into());

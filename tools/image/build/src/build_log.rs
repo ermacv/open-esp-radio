@@ -81,7 +81,10 @@ impl BuildLog {
             }
             lines
         });
-        let status = child.wait_timeout(Some(std::time::Duration::from_secs(30 * 60)))?;
+        let status = child.wait_until(oer_tools_os_process::deadline::Deadline::after(
+            std::time::Instant::now(),
+            std::time::Duration::from_secs(30 * 60),
+        ))?;
         let lines = copier.join().unwrap_or_default();
         if !status.success() {
             return Err(BuildStepFailed {

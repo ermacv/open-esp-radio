@@ -64,6 +64,7 @@
 )]
 pub mod child_setup;
 pub mod context;
+pub mod deadline;
 pub mod foreground;
 #[allow(
     unsafe_code,
@@ -213,7 +214,8 @@ pub fn capture(command: &mut Command) -> Result<Output> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let output = output(command, None)?;
+    let output =
+        owned::Child::spawn(command)?.wait_with_output_until(deadline::Deadline::never())?;
     if !output.status.success() {
         return Err(format!(
             "{} failed with {}:\n{}",
@@ -226,23 +228,30 @@ pub fn capture(command: &mut Command) -> Result<Output> {
     Ok(output)
 }
 
-/// Capture a command without interpreting its exit status or printing arguments.
-pub fn output(command: &mut Command, timeout: Option<std::time::Duration>) -> Result<Output> {
+/// Capture a command without interpreting its exit status or printing
+/// arguments, waiting up to `wait` from its start.
+pub fn output(command: &mut Command, wait: std::time::Duration) -> Result<Output> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    owned::Child::spawn(command)?.wait_with_output_timeout(timeout)
+    // The wait starts where the child's readers have started, as the
+    // deadline is read in `collect_output`.
+    collect_output(owned::Child::spawn(command)?, || {
+        deadline::Deadline::after(std::time::Instant::now(), wait)
+    })
 }
 
+/// Close `child`'s stdin, drain both its output streams and wait until the
+/// deadline `until` answers once the readers run.
 pub(crate) fn collect_output(
     mut child: owned::Child,
-    timeout: Option<std::time::Duration>,
+    until: impl FnOnce() -> deadline::Deadline,
 ) -> Result<Output> {
     drop(child.stdin.take());
     let stdout = child.take_stdout().map(drain);
     let stderr = child.take_stderr().map(drain);
-    let status = child.wait_timeout(timeout);
+    let status = child.wait_until(until());
     let stdout = stdout.map(collect).transpose();
     let stderr = stderr.map(collect).transpose();
     let status = status?;
@@ -263,6 +272,6 @@ pub trait CommandExt {
 
 impl CommandExt for Command {
     fn supervised_output(&mut self) -> Result<Output> {
-        output(self, Some(std::time::Duration::from_secs(120)))
+        output(self, std::time::Duration::from_secs(120))
     }
 }

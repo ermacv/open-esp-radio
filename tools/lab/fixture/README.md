@@ -12,7 +12,8 @@ definition: `tools/lab/fixture-install` (the privileged
 (the finite helpers). The privileged programs' repository dependencies are this library and
 `oer-tools-os-process`, without its `linux-socket` feature; nothing else of the
 stand (SSH, the router, the boards) reaches root through them. The library's
-dependencies are foundation crates and `oer-protocols-hil-protocol`.
+repository dependencies are `oer-tools-os-durable`, `oer-tools-os-process`
+and `oer-tools-repository-checkout`.
 
 Updates classify the installed artifact set from the receipt of the selected
 generation. Roles added by the new bundle must have absent stable paths; an

@@ -18,7 +18,7 @@ const MONITOR: &str = "oerprobe0";
 fn iw(args: &[&str]) -> Result<String> {
     let output = oer_tools_os_process::output(
         oer_tools_os_process::command("/usr/bin/iw").args(args),
-        Some(std::time::Duration::from_secs(5)),
+        std::time::Duration::from_secs(5),
     )?;
     if !output.status.success() {
         return Err(format!("iw failed: {}", String::from_utf8_lossy(&output.stderr)).into());
@@ -178,7 +178,7 @@ pub fn run() -> Result<()> {
     ])?;
     let status = oer_tools_os_process::output(
         oer_tools_os_process::command("/usr/bin/ip").args(["link", "set", MONITOR, "up"]),
-        Some(std::time::Duration::from_secs(5)),
+        std::time::Duration::from_secs(5),
     )?
     .status;
     if !status.success() {

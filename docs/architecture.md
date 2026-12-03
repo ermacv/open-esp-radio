@@ -1608,8 +1608,8 @@ remaining cost while off is the observing image's alone.
   The router is granted again only with its AP down, a resource whose
   emission is unknown closes the air, and a client's release answers with
   what was left unavailable. The board's hardware end is the service's alone. The HIL
-  core takes a leased board and carries data and commands over the console
-  the service streams.
+  harness leases a board and opens its console, which the service streams;
+  the HIL core carries data and commands over it.
 - **Analysis.** Binary analysis is a set of building blocks (ELF view, RV32
   decoding, lifting, control-flow and value analysis, concrete execution)
   under `tools/analysis`, with Blobray as the entry point for vendor
@@ -1619,8 +1619,12 @@ remaining cost while off is the observing image's alone.
 
 ## HIL
 
-The HIL core carries data and commands between the host and the device
-under test; it stores nothing and knows no scenario, service or equipment.
+The HIL core is `protocols/hil` (the protocol and the agent) and
+`tools/hil/link`: it carries data and commands between the host and the
+device under test; it stores nothing and knows no scenario, service or
+equipment. The harness (`tools/hil/harness`) holds the run, not the core:
+it leases the board, runs the cases over the link and writes the run's
+results file.
 
 | Part | Where | Knows |
 | --- | --- | --- |
@@ -1630,12 +1634,11 @@ under test; it stores nothing and knows no scenario, service or equipment.
 | Harness | `tools/hil/harness` | A scenario program's life cycle: build its image through the image pipeline, lease and write the board, connect, check the image's services, run the cases, release |
 | CLI | `tools/hil/cli` | `cargo hil list` and `run`: scenarios are packages marked `hil-scenario` in their metadata |
 | SDK agent | `hil/agent` | The agent on the application entry: the HIL console over the SDK's console, the base module from the SDK's boot identity and evidence, and the image's handlers it calls |
-| Scenarios | `hil/` | `images/` the RPC images several scenarios share, `services/` test-only service vocabularies, `hil-agent/` the agent on the application entry, one host program per scenario with its cases and verdict |
+| Scenarios | `hil/` | `images/` the RPC images several scenarios share, `services/` test-only service vocabularies, `agent/` the agent on the application entry, one host program per scenario with its cases and verdict |
 
-A boot is named by the `boot_id` every frame carries. Its first frame is its
-Hello, which also names the image (`image_crc32`, the stage-two payload
-CRC-32 the bundle records); `base::GetHello` asks a running boot for the same
-boot's Hello again.
+A boot is named by the `boot_id` every frame carries. Its Hello also names
+the image (`image_crc32`, the stage-two payload CRC-32 the bundle records);
+`base::GetHello` asks a running boot for the same boot's Hello again.
 A frame of another boot means the device restarted: every request of the
 earlier boot ended with it. A request without a response is unconfirmed:
 its boot takes no further request in the scenario. A case's verdict is pass,
@@ -1649,7 +1652,15 @@ answered later: an `async` method of what commands, which the console's task
 awaits beside its read of the endpoint. The image gives the console the two
 as separate values, so an observation is answered while a command works;
 one command is in work at a time, and a second is refused `Rejected(Busy)`.
-No handler replies by itself and no message is unsolicited.
+
+Only the host decides what a device may send: a device sends a reply to a
+request (the endpoint's response or `base::Rejected`) and one greeting, its
+Hello, as the first frame of each boot; it sends no other frame. The
+channel is an ordered byte stream to one peer: a lost frame is detected (a
+device frame by the gap in its boot's `message_sequence`, a host frame by
+its missing reply) and not repaired, a repeat or a reordering of a boot's
+sequence ends the link, bytes between frames (the ROM's text, the device's
+`OER-DIAG` lines) are allowed, and datagrams are outside it.
 
 Domain message codecs live beside their owners; a message's key hashes its
 path and schema, and the host checks the keys the image announces before

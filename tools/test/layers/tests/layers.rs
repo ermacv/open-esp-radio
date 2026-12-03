@@ -11527,12 +11527,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-install/src/bin/open-radio-net-client.rs",
-        "clippy::use_debug",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "tools/lab/fixture/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
