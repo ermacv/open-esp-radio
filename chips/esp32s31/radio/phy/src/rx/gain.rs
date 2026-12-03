@@ -154,7 +154,8 @@ pub(crate) const RADIO_ROUNDS: u8 = 8;
 /// (`phy_wr_rx_gain_mem_new`).
 ///
 /// The tables are written into `tables`, the caller's place: the
-/// calibration clears them and fills them; the publication reads them.
+/// calibration writes every pair before it reads one, so it reads nothing
+/// the caller lent; the publication reads them.
 /// The caller publishes them after `Ok`. `observe` is given each phase's
 /// edges and, with `radio-health`, each estimate and each search's
 /// correction.
@@ -247,9 +248,6 @@ fn rx_gain_phases<
     let initialized = parameters.tables_initialized;
     let dc = if !parameters.dc_calibrated && !initialized {
         phases.enter(Operation::RxGainControlPhase);
-        // A calibration starts from cleared tables; the publication reads
-        // what it fills.
-        *tables = PhyRxGainTables::CLEARED;
         let mut root = ControlCleared::open(registers, record, SITE)?;
         phases.enter(Operation::RxGainDcPhase);
         let (registers, record) = root.parts();
@@ -534,10 +532,6 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
                 }
                 D::settle(counter, SEARCH_SETTLE);
                 let minimum = PhyRxDcMinimumRequest {
-                    measurement: policy
-                        .iteration
-                        .wrapping_mul(2)
-                        .wrapping_add(u8::from(high)),
                     control: request.control,
                     mode: u8::from(baseband),
                     rx_saturation_detected: request.rx_saturation_detected,
@@ -550,7 +544,12 @@ impl<K: SettleCounter + WaitTally + ?Sized, O: FnMut(Operation, Event)> Search<'
                 #[cfg(feature = "radio-health")]
                 let context = crate::tracking::observation::health::Context {
                     gain: request.gain_index,
-                    measurement: minimum.measurement,
+                    // The search's measurement: two a round, the high one
+                    // second.
+                    measurement: policy
+                        .iteration
+                        .wrapping_mul(2)
+                        .wrapping_add(u8::from(high)),
                     shared_radio: request.shared_radio,
                     radio_stage: !baseband,
                     fine_code: fine.map(FinePosition::get),

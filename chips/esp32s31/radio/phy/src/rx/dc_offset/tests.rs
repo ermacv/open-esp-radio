@@ -11,7 +11,6 @@ fn compensation_matches_reachable_rom_branches() {
 }
 
 const MINIMUM_REQUEST: PhyRxDcMinimumRequest = PhyRxDcMinimumRequest {
-    measurement: 4,
     control: 0x0fa0,
     mode: 0,
     rx_saturation_detected: false,

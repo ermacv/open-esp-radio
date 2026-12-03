@@ -36,8 +36,6 @@ pub struct PhyRxDcoOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcMinimumRequest {
-    /// Parent-owned identity. The ROM function has no corresponding field.
-    pub measurement: u8,
     pub control: u16,
     pub mode: u8,
     /// Rust-owned replacement for `phy_param[0x1ae] == 1`.
@@ -188,7 +186,7 @@ const fn output_configuration(configuration: [u32; 2], i: i16, q: i16) -> [u32; 
 /// `phy_pbus_rx_dco_cal(4000, …, 10, 0, 0)`.
 const RX_DCO_CONTROL: u16 = 0x0fa0;
 /// The settle before each estimate, the same calls' third argument.
-const RX_DCO_SETTLE_MICROS: u64 = 10;
+pub(crate) const RX_DCO_SETTLE_MICROS: u64 = 10;
 const RX_DCO_SETTLE: oer_portable_settle::SettleLimit = match oer_portable_settle::SettleLimit::new(
     oer_portable_time::Duration::from_micros(RX_DCO_SETTLE_MICROS),
 ) {

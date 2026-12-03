@@ -820,3 +820,83 @@ fn an_active_transition_refuses_both_ends_and_comes_back_whole() {
     assert!(transition.config.is_some());
     assert!(transition.step_local(&mut phy).is_ok());
 }
+
+/// A port whose RX gain writes `written` into the tables it is lent and
+/// answers `outcome`; every edge after it is refused, ending the run.
+struct RxGainAnswers {
+    written: crate::rx::gain_calibration::PhyRxGainTables,
+    outcome: Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault>,
+}
+
+impl crate::executor::PhyRegisterPort for RxGainAnswers {
+    type Error = ();
+
+    fn rx_gain(
+        &mut self,
+        _parameters: &crate::rx::gain::PhyRxGainInitParameters,
+        tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
+        _record: &mut crate::record::PhyRecord,
+    ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault> {
+        *tables = self.written;
+        self.outcome
+    }
+
+    fn complete<'a>(
+        &'a mut self,
+        _binding: super::PhyRegisterExternalBinding,
+        _record: &'a mut crate::record::PhyRecord,
+    ) -> impl core::future::Future<Output = Result<PhyRegisterCompletion, Self::Error>> + 'a {
+        core::future::ready(Err(()))
+    }
+}
+
+/// The registration publishes the tables the RX gain wrote only when it
+/// ends with its DC calibration's: a fault, or an outcome without the
+/// calibration, leaves the state's tables as they were.
+#[test]
+fn the_registration_publishes_the_rx_gain_s_tables_only_with_its_calibration() {
+    use crate::rx::gain::PhyRxGainInitOutcome;
+    use crate::rx::gain_calibration::{PhyRxGainDcQuality, PhyRxGainTables};
+    let written = PhyRxGainTables {
+        wifi_index_dc: [[0x111; 2]; 8],
+        wifi_fine_dc: [[0x122; 2]; 5],
+        shared_index_dc: [[0x133; 2]; 11],
+    };
+    let outcome = |dc| PhyRxGainInitOutcome {
+        dc,
+        generated_tables: true,
+        wifi_last_index: 0x47,
+        shared_last_index: 0x4b,
+    };
+    for (answer, published) in [
+        (Err(crate::fault::PhyFault::Pbus), false),
+        (Ok(outcome(None)), false),
+        (Ok(outcome(Some(PhyRxGainDcQuality::EMPTY))), true),
+    ] {
+        let mut transition = PhyRegisterTransition::with_production_config();
+        transition.phase = Some(super::Phase::Baseband(
+            crate::calibration::baseband::PhyBbInitTransition::at_rx_gain(),
+        ));
+        let mut state = crate::state::PhyState::new(crate::state::PhyConfig::esp32s31_default());
+        let before = state.rx_gain_tables();
+        assert_ne!(before, written);
+        let mut port = RxGainAnswers {
+            written,
+            outcome: answer,
+        };
+        let mut context = core::task::Context::from_waker(core::task::Waker::noop());
+        {
+            let mut run = core::pin::pin!(crate::executor::run_phy_register(
+                &mut transition,
+                &mut state,
+                &mut port
+            ));
+            assert!(matches!(
+                run.as_mut().poll(&mut context),
+                core::task::Poll::Ready(Err(crate::executor::PhyRegisterRunError::Port(())))
+            ));
+        }
+        let expected = if published { written } else { before };
+        assert_eq!(state.rx_gain_tables(), expected, "{answer:?}");
+    }
+}

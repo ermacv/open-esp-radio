@@ -838,6 +838,16 @@ impl PhyBbInitTransition {
         Self::new_on_channel(11)
     }
 
+    /// A transition at its RX gain, for the registration's tests.
+    #[cfg(test)]
+    pub(crate) const fn at_rx_gain() -> Self {
+        Self {
+            channel_or_frequency: 11,
+            step: PhyBbInitStep::RxGain,
+            calibration_performed: false,
+        }
+    }
+
     // Return-place construction avoids an 812-byte child temporary in the
     // enclosing registration step.
     #[inline(never)]
