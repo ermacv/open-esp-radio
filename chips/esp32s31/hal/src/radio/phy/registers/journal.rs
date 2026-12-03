@@ -416,6 +416,104 @@ impl PbusEnd {
     }
 }
 
+/// One force test a run published to PBUS, read from its journal: the
+/// fields of a write of the command word that sets its transaction bit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PbusCommand {
+    /// Whether the write left the debug mode enabled.
+    pub debug: bool,
+    /// The selector field.
+    pub selector: u8,
+    /// The test value field: its nine bits.
+    pub value: u16,
+    /// The path field: its two bits.
+    pub path: u8,
+}
+
+impl PbusCommand {
+    /// The force tests of `accesses`, in their order.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::pbus_command as command;
+        let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
+        accesses
+            .iter()
+            .filter(|access| {
+                access.block == "fe"
+                    && access.offset == command::OFFSET
+                    && access.direction == Direction::Write
+                    && access.value & command::TRANSACTION_START_MASK != 0
+            })
+            .filter_map(|access| {
+                Some(Self {
+                    debug: access.value & command::DEBUG_MODE_ENABLE_MASK != 0,
+                    selector: u8::try_from(field(access.value, command::SELECTOR_MASK)).ok()?,
+                    value: u16::try_from(field(access.value, command::TEST_VALUE_MASK)).ok()?,
+                    path: u8::try_from(field(access.value, command::PATH_MASK)).ok()?,
+                })
+            })
+            .collect()
+    }
+}
+
+impl From<crate::radio::phy::pbus::ForceTest> for PbusCommand {
+    /// The fields the publication of `test` writes in the debug mode, as
+    /// every force test is published: the value's bits above the test
+    /// value's nine land on the path.
+    fn from(test: crate::radio::phy::pbus::ForceTest) -> Self {
+        use pac::fe::pbus_command as command;
+        let value = u32::from(test.value);
+        let low = |bits: u32, width: u32| bits & ((1 << width) - 1);
+        let selector = pac::Bits::<4>::from(test.point.selector).get();
+        let path =
+            pac::Bits::<2>::from(test.point.path).get() | (value >> command::TEST_VALUE_WIDTH);
+        Self {
+            debug: true,
+            selector: u8::try_from(low(selector, command::SELECTOR_WIDTH)).unwrap_or(u8::MAX),
+            value: low(value, command::TEST_VALUE_WIDTH)
+                .try_into()
+                .unwrap_or(u16::MAX),
+            path: u8::try_from(low(path, command::PATH_WIDTH)).unwrap_or(u8::MAX),
+        }
+    }
+}
+
+/// One write of the DC/IQ estimator's control word, read from its journal:
+/// the control value, the start's enable and the measurement's enable it
+/// leaves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EstimatorControl {
+    /// The control value: the word's bits 2 to 16.
+    pub control: u16,
+    /// The start's enable.
+    pub start: bool,
+    /// The measurement's enable.
+    pub measurement: bool,
+}
+
+impl EstimatorControl {
+    /// The control word's writes of `accesses`, in their order.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::estimator_control as control;
+        let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
+        accesses
+            .iter()
+            .filter(|access| {
+                access.block == "fe"
+                    && access.offset == control::OFFSET
+                    && access.direction == Direction::Write
+            })
+            .map(|access| Self {
+                control: u16::try_from(field(access.value, control::BITS_2_16_OPAQUE_MASK))
+                    .unwrap_or(u16::MAX),
+                start: access.value & control::START_ENABLE_MASK != 0,
+                measurement: access.value & control::MEASUREMENT_ENABLE_MASK != 0,
+            })
+            .collect()
+    }
+}
+
 /// One entry the PBUS table's programming published, read from its
 /// journal: the index its command named, the command's bits 8 and 9, the
 /// data word written since the command before it, and the group boundaries
@@ -1042,6 +1140,18 @@ pub enum SignalWords {
     /// The first words at two measurements, the second at the next two,
     /// and so on in turn.
     InPairs([i32; 4], [i32; 4]),
+    /// The `low` words at `count` measurements from the measurement `from`
+    /// on, counted from 0, and `words` at every other.
+    Dip {
+        /// The words outside the dip.
+        words: [i32; 4],
+        /// The words inside it.
+        low: [i32; 4],
+        /// The first measurement inside it.
+        from: u32,
+        /// How many measurements it holds.
+        count: u32,
+    },
 }
 
 impl SignalWords {
@@ -1056,17 +1166,32 @@ impl SignalWords {
                     second
                 }
             }
+            Self::Dip {
+                words,
+                low,
+                from,
+                count,
+            } => {
+                if earlier >= from && earlier - from < count {
+                    low
+                } else {
+                    words
+                }
+            }
         }
     }
 }
 
 /// What a run asked of the DC/IQ estimator, read from its journal: the
-/// reads of its ready status, and the signal-power measurements (the reads
-/// of the sum of I).
+/// reads of its ready status, the DC/IQ captures (the reads of the I
+/// accumulator) and the signal-power measurements (the reads of the sum of
+/// I).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EstimatorReads {
     /// The reads of the ready status.
     pub ready: usize,
+    /// The DC/IQ captures.
+    pub accumulators: usize,
     /// The signal-power measurements.
     pub measurements: usize,
 }
@@ -1075,7 +1200,7 @@ impl EstimatorReads {
     /// What the run of `accesses` asked of the estimator.
     pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
         use oer_portable_mmio::journal::Direction;
-        use pac::fe::{estimator_ready_status, signal_power_sum_i};
+        use pac::fe::{dc_i_accumulator, estimator_ready_status, signal_power_sum_i};
         let reads = |offset| {
             accesses
                 .iter()
@@ -1088,6 +1213,7 @@ impl EstimatorReads {
         };
         Self {
             ready: reads(estimator_ready_status::OFFSET),
+            accumulators: reads(dc_i_accumulator::OFFSET),
             measurements: reads(signal_power_sum_i::OFFSET),
         }
     }

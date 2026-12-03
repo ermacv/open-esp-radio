@@ -23,7 +23,7 @@ pub enum WaitSite {
     ColdPbusClear,
     /// A force test of the cold calibration (the crystal duty, RX DCO).
     ColdForceTest,
-    /// A force test of the RX gain's programs.
+    /// A force test of the RX gain.
     RxGain,
     /// A force test of the RX saturation detector.
     RxSaturation,
@@ -47,8 +47,8 @@ pub enum WaitSite {
     TxPowerDetector,
     /// A force test of the Bluetooth TX power.
     BluetoothTxPower,
-    /// A field write of the RX gain's programs.
-    RxProgramField,
+    /// A field write of the RX gain.
+    RxGainField,
     /// A field write of tracking.
     TrackingField,
     /// A field write of the TX calibration.
@@ -67,8 +67,8 @@ pub enum WaitSite {
     RxIqInitFrequency,
     /// The TX IQ initialization's frequency.
     TxIqInitFrequency,
-    /// The RX gain programs' frequency.
-    RxProgramFrequency,
+    /// The RX gain's frequency.
+    RxGainFrequency,
     /// The TX capacitor calibration's frequencies.
     TxCapFrequency,
     /// The TX power calibration's frequency.

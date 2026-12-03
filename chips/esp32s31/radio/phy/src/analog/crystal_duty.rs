@@ -12,7 +12,6 @@ use crate::{
     analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
     analog::rfpll::RfpllFrequencyRequest,
     fault::PhyFault,
-    rx::dc_offset::PhyRxDcoRequest,
 };
 
 /// The candidates a pass searches.
@@ -241,7 +240,7 @@ fn pass<
     crate::rx::dc_offset::rx_dco::<D, K>(
         counter,
         inner,
-        PhyRxDcoRequest::XTAL_DUTY.configuration,
+        crate::rx::dc_offset::XTAL_DUTY_CONFIGURATION,
         inner_record,
         site,
     )?;
@@ -463,6 +462,3 @@ impl<
         self.take_down();
     }
 }
-
-#[cfg(test)]
-pub(crate) mod today;

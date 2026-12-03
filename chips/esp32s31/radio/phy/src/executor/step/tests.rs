@@ -2,7 +2,6 @@ use super::*;
 use crate::serial::PhyI2cError;
 use oer_portable_clock::Timer;
 mod channel_gain;
-mod dc_iq;
 mod power;
 mod wifi_i2c;
 pub(crate) struct TestDelay;
@@ -47,8 +46,6 @@ pub(crate) struct Io {
     i2c_busy_after_write: bool,
     i2c_observation_clock: Option<Rc<VirtualClock<1>>>,
     i2c_observations: std::collections::VecDeque<(u64, bool)>,
-    dc_iq_pending: usize,
-    dc_iq_events: Vec<&'static str>,
     rfpll_clock: Option<Rc<VirtualClock<1>>>,
     rfpll_times: Vec<Instant>,
     rfpll_write_micros: u64,
@@ -69,53 +66,6 @@ pub(crate) struct Io {
     pub(crate) atoms: Rc<Cell<usize>>,
 }
 impl Io {
-    pub(super) fn dc_iq<D: crate::executor::wait::PhyShortDelay>(
-        &mut self,
-        binding: crate::calibration::estimator::PhyDcIqReadinessBinding,
-    ) -> Result<crate::calibration::estimator::PhyDcIqCompletion, Failure> {
-        use crate::calibration::estimator::{
-            PhyDcIqAccumulatorSnapshot, PhyDcIqEnable, PhyDcIqReadinessSnapshot,
-        };
-        self.atom();
-        binding.capture_with(
-            crate::HARDWARE_EDGE_LIMIT,
-            self,
-            |io| {
-                io.dc_iq_events.push("ready");
-                let ready = io.dc_iq_pending == 0;
-                io.dc_iq_pending = io.dc_iq_pending.saturating_sub(1);
-                PhyDcIqReadinessSnapshot {
-                    ready,
-                    activity: !ready,
-                }
-            },
-            |io| {
-                io.dc_iq_events.push("accumulators");
-                PhyDcIqAccumulatorSnapshot {
-                    i: 0,
-                    q: 0,
-                    power: 1,
-                }
-            },
-            |io, enable| {
-                io.dc_iq_events.push(match enable {
-                    PhyDcIqEnable::Measurement(
-                        oer_chips_esp32s31_hal::types::PhyEstimatorMeasurement::Disabled,
-                    ) => "measurement-off",
-                    PhyDcIqEnable::Start(
-                        oer_chips_esp32s31_hal::types::PhyEstimatorStart::Disabled,
-                    ) => "start-off",
-                    other => panic!("an enable in a disabling path: {other:?}"),
-                });
-            },
-            |io, micros| {
-                io.dc_iq_events.push("settle");
-                crate::executor::wait::short_limit::<D>(u64::from(micros))
-                    .map(|_| ())
-                    .ok_or(Failure::Binding)
-            },
-        )
-    }
     pub(super) fn prepare_rfpll_command(
         &mut self,
         kind: crate::tracking::observation::RfpllCommand,

@@ -93,6 +93,3 @@ pub(crate) fn signal_power<
         },
     ))
 }
-
-#[cfg(test)]
-pub(crate) mod today;

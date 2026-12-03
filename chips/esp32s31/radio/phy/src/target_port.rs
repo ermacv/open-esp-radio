@@ -245,10 +245,6 @@ pub trait PhyTargetObserver {
     ) {
     }
 
-    /// Emitted once after a terminally successful RX-gain child. The child
-    /// performs no diagnostic clock reads while accumulating these counts.
-    fn rx_gain_execution(&mut self, _execution: crate::tracking::observation::RxGainExecution) {}
-
     fn tracking_operation(
         &mut self,
         _operation: crate::tracking::observation::Operation,

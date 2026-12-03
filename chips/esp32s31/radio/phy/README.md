@@ -282,11 +282,14 @@ protocol selects them as independent maintenance transactions. Active-traffic
 publication of individual compensation classes is not a qualified execution
 mode.
 
-The RX-gain path retains one [`RxProgram`](src/rx/program.rs) in both cold
-registration and common tracking. Borrowed typed step tokens carry each
-hardware command directly to one poll loop; consuming a completion updates
-that same cursor and coefficient bank. Short ready leaves share a bounded
-poll, while an incomplete DC/IQ observation waits on the caller's timer.
+The RX gain is one plain procedure, [`rx::gain::rx_gain`](src/rx/gain.rs),
+called whole by cold registration and by common tracking. It runs in the
+caller's poll without yielding: every wait is a bounded settle or poll on the
+settle counter, and it writes the coefficient tables into the place its caller
+lends. Tracking lends a copy and publishes it to the state by one assignment
+only after an outcome with its DC tables; a fault leaves the state's tables as
+they were. Its levels (the shared field, a bank's RX-on, the PBUS debug mode)
+are guards whose destructors take them down on every way out.
 Other required 1–20 us hardware settles are `oer_portable_settle` holds on
 the settle counter the caller gives beside its timer (`executor::wait::PhyTimer`):
 on the chip, the HAL's `CycleCounter` at the CPU rate the runtime handover adopted.
@@ -345,7 +348,7 @@ command two waits (an idle host before its start, then its completion), each
 wait a 20 µs observation settle counted from its own start, the settle's one
 measured wait; only both writes done allow the retained band to commit. A field
 write's value is a const item, placed in its field at compile time
-(`routed!`). The same procedure serves the RX gain's programs, the TX
+(`routed!`). The same procedure serves the RX gain, the TX
 calibration and the TX IQ loopback. A write that runs out is written to the
 PHY's diagnostic record.
 
@@ -381,11 +384,11 @@ after the root returns. Overflow or incomplete event pairing invalidates the
 report; observer time and interrupts remain included.
 
 CPU admission is checked only in the [shared transport](src/executor/step.rs)
-and [RX-gain](src/executor/rx.rs) drivers, between complete atoms. The
+driver, between complete atoms. The
 [executor's `should_yield`](../../../family/platform/executor/src/executor.rs) accounts
 for ready tasks, the executor's pending software interrupt, the radio doorbell,
-unserviced typed signals and the current task poll's elapsed time. The drivers also stop admitting atoms
-when their local batch reaches 900 µs. Per-command RFPLL tracing yields at each
+unserviced typed signals and the current task poll's elapsed time. The driver also stops admitting atoms
+when its local batch reaches 900 µs. Per-command RFPLL tracing yields at each
 checkpoint. The 50 µs atom and 1 ms poll limits are cooperative contracts:
 there is no timer that interrupts an overlong atom or enforces them throughout
 every parent future. Direct TXDC/PWDET and the cold registration parent have

@@ -123,6 +123,3 @@ pub(crate) fn rx_saturation<
     drop(level);
     Ok(PhyRxSaturation { saturated_samples })
 }
-
-#[cfg(test)]
-pub(crate) mod today;

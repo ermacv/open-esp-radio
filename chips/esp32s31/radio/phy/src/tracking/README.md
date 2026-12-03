@@ -204,14 +204,12 @@ temperature-tracking debug policy
 (`PhyState::set_temperature_tracking_debug`), used by the forced
 tracking-hold diagnostics.
 
-Production RX gain retains one `RxProgram` cursor in cold registration and
-common tracking, under the exclusive PHY owner. Typed step tokens carry its
-commands to `executor::rx`; completed atoms can share a poll while CPU admission
-allows. An incomplete DC/IQ observation waits 1 µs on the caller's timer and
-returns `Pending`, even if that timer is immediately ready. Required short
-minimum settles remain synchronous. Diagnostics record disjoint DC, publication
-and control phases, plus clock-free search and settle counts. Host oracles and
-vendor comparisons exercise that same program; there is no per-leaf future.
+The RX gain's recalibration calls the one procedure `rx::gain::rx_gain`
+whole, under the exclusive PHY owner, as cold registration does. Its waits are
+bounded settles and polls; it does not yield. It fills a copy of the state's
+tables, and the state takes the copy by one assignment only after an outcome
+with its DC tables. Diagnostics record disjoint DC, publication and control
+phases. Journal tests hold the procedure's order and every way out.
 
 A PHY delay (`executor::wait::delay`) distinguishes minimum hardware settles
 from bus-admission and readiness retry backoff. Named nonzero settles up to

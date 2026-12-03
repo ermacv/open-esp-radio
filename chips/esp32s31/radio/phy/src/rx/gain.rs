@@ -50,15 +50,6 @@ pub(super) const fn generated_table(bank: PhyRxGainBank) -> &'static PhyGenerate
     }
 }
 
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxGainPublishFailure {
-    PbusTimedOut {
-        bank: PhyRxGainBank,
-        transaction: ForceTest,
-    },
-}
-
 /// Explicit vendor `phy_param` inputs of complete
 /// `libphy.a[phy_rx_gain.o]::phy_set_rx_gain_table`, size 650.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,13 +68,6 @@ pub struct PhyRxGainInitOutcome {
     pub generated_tables: bool,
     pub wifi_last_index: u8,
     pub shared_last_index: u8,
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxGainInitFailure {
-    Dc(crate::rx::gain_calibration::PhyRxGainDcFailure),
-    Publish(PhyRxGainPublishFailure),
 }
 
 /// Every PBUS force test, DC/IQ estimate and restore-slot refusal of the
@@ -184,8 +168,8 @@ pub(crate) const RADIO_ROUNDS: u8 = 8;
 /// The first fault: a force test ([`PhyFault::Pbus`]) or an estimate
 /// ([`PhyFault::EstimatorReady`]) at [`WaitSite::RxGain`], the restore slot
 /// ([`PhyFault::RestoreSlot`]) at the same site, the table frequency at
-/// [`WaitSite::RxProgramFrequency`], the shared field's write at
-/// [`WaitSite::RxProgramField`].
+/// [`WaitSite::RxGainFrequency`], the shared field's write at
+/// [`WaitSite::RxGainField`].
 pub(crate) fn rx_gain<
     D: PhyShortDelay,
     K: SettleCounter + WaitTally + ?Sized,
@@ -759,7 +743,7 @@ impl<'a, D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyCo
             registers,
             CALIBRATION_FREQUENCY,
             record,
-            WaitSite::RxProgramFrequency,
+            WaitSite::RxGainFrequency,
         )?;
         oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(registers));
         for index in 0..RX_ON_COUNT {
@@ -847,7 +831,7 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
             registers,
             SHARED_CALIBRATION_OFF,
             record,
-            WaitSite::RxProgramField,
+            WaitSite::RxGainField,
         )?;
         Ok(Self {
             counter,
@@ -868,7 +852,7 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
             self.registers,
             SHARED_CALIBRATION_ON,
             self.record,
-            WaitSite::RxProgramField,
+            WaitSite::RxGainField,
         )
         .err()
     }

@@ -177,8 +177,8 @@ of each, and two sites of its own: the level waker's
 `Waker::from_raw` and its wake's read of the slot. The binding's one waker
 vtable tells the level kind by the word's tag bit: a task's word is odd (its
 encoding checked at build), a slot's address even (its alignment checked at
-build). The waker's only callers in the pair are the PHY interpreter's four
-self-wakes (`radio/phy/src/executor/step.rs`, `executor/rx.rs`), which
+build). The waker's only callers in the pair are the PHY interpreter's two
+self-wakes (`radio/phy/src/executor/step.rs`), which
 leave with the interpreter; when the last leaves, whether a level's task
 needs a waker is asked again.
 

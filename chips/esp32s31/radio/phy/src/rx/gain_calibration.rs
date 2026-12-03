@@ -3,8 +3,9 @@
 //! The one-step control flow is recovered from archive
 //! `phy_pbus_rx_dco_cal_1step_new`; its measurement children are rev0 ROM
 //! `phy_rxdc_est_min` and `phy_dc_iq_est`.
-//! Pure search arithmetic and result vocabulary. The retained RX program
-//! owns hardware command ordering, settles, readiness and coefficient handoff.
+//! Pure search arithmetic and result vocabulary. The RX gain's procedure
+//! (`super::gain`) owns hardware command ordering, settles, readiness and
+//! coefficient handoff.
 
 mod quality;
 pub use quality::PhyRxGainDcQuality;
@@ -36,13 +37,6 @@ pub struct PhyRxDcCalibrationOutcome {
     pub iterations: u8,
     pub converged: bool,
     pub readiness_activity_edges: u16,
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxDcCalibrationFailure {
-    PbusForceTimedOut(ForceTest),
-    Minimum(crate::rx::dc_offset::PhyRxDcMinimumFailure),
 }
 
 const fn saturate_9bit(value: i32) -> u16 {
@@ -274,19 +268,6 @@ impl PhyRxGainTables {
     };
 }
 
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxGainDcFailure {
-    /// The calibration's table frequency; the record keeps
-    /// [`crate::record::WaitSite::RxProgramFrequency`].
-    Rfpll(crate::fault::PhyFault),
-    Pbus {
-        bank: PhyRxGainDcBank,
-        transaction: ForceTest,
-    },
-    Calibration(PhyRxDcCalibrationFailure),
-}
-
 pub(crate) const fn rx_on(index: u8, pbus_rx_path_value: u8) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
@@ -319,24 +300,6 @@ pub(crate) type FinePosition = crate::ordinal::Ordinal<FINE_CODES>;
 
 pub(crate) const fn fine_code(index: FinePosition) -> u16 {
     index.at(&FINE_CODE_TABLE)
-}
-
-#[cfg(test)]
-pub(super) const fn bank_count(bank: PhyRxGainDcBank) -> u8 {
-    match bank {
-        PhyRxGainDcBank::Wifi => WIFI_CALIBRATION_GAIN.len() as u8,
-        PhyRxGainDcBank::Shared => SHARED_CALIBRATION_GAIN.len() as u8,
-    }
-}
-
-#[cfg(test)]
-/// The bank's calibration gain at `index`, when it has one.
-pub(super) fn gain(bank: PhyRxGainDcBank, index: u8) -> Option<u16> {
-    let gains = match bank {
-        PhyRxGainDcBank::Wifi => WIFI_CALIBRATION_GAIN.get(usize::from(index)),
-        PhyRxGainDcBank::Shared => SHARED_CALIBRATION_GAIN.get(usize::from(index)),
-    };
-    gains.copied()
 }
 
 /// Expand complete ROM `phy_pbus_set_rxgain`, size 92, into its three
@@ -383,3 +346,6 @@ pub(crate) const fn shared_mixer_dgain_transaction(index: u8, pbus_rx_path_value
         ((pbus_rx_path_value & 0xf8) | shared_mixer_dgain(index)) as u16,
     )
 }
+
+#[cfg(test)]
+mod tests;

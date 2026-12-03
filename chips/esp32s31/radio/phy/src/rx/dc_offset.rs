@@ -15,27 +15,13 @@ pub use crate::calibration::estimator::{PhyDcIqEstimate, PhyDcIqEstimateRequest}
 const MAX_ITERATIONS: u8 = 12;
 pub(crate) const RX_DC_MINIMUM_MAX_ATTEMPTS: u8 = 8;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxDcoRequest {
-    /// Measurement control passed as the second argument to
-    /// `phy_dc_iq_est(1, control, ...)`.
-    pub control: u16,
-    /// Two words initialized by the caller. ROM treats the low and high
-    /// halfwords of word zero as signed I/Q compensation values. Word one is
-    /// retained byte-for-byte even though the reachable ROM body does not
-    /// access it.
-    pub configuration: [u32; 2],
-    /// Timer interval before each IQ measurement.
-    pub delay_micros: u32,
-}
-
-impl PhyRxDcoRequest {
-    pub const XTAL_DUTY: Self = Self {
-        control: 0x0fa0,
-        configuration: [0x0100_0100; 2],
-        delay_micros: 10,
-    };
-}
+/// The two configuration words the crystal-duty pass gives the RX DC
+/// offset. ROM treats the low and high halfwords of word zero as signed
+/// I/Q compensation values, both unset here; word one is kept byte for
+/// byte though the reachable ROM body does not read it.
+/// SOURCE: pinned libphy `phy_xtal_duty_cal`, the two words it
+/// initializes before its call of ROM `phy_pbus_rx_dco_cal`.
+pub(crate) const XTAL_DUTY_CONFIGURATION: [u32; 2] = [0x0100_0100; 2];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcoOutcome {
@@ -71,12 +57,6 @@ pub struct PhyRxDcMinimumOutcome {
     /// Rust-owned replacement for the cumulative diagnostic halfword at
     /// `phy_param[0x1ac]`.
     pub readiness_activity_edges: u16,
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxDcMinimumFailure {
-    DcIq(crate::calibration::estimator::PhyDcIqFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -505,6 +485,3 @@ pub(crate) fn rx_dc_minimum<
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-pub(crate) mod today;
