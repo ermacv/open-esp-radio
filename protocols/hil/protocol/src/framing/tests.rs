@@ -327,3 +327,25 @@ fn an_overflowing_frame_then_a_good_one_decodes_exactly_the_good_one() {
     assert_eq!(decoder.counters().overflows, 1);
     assert_eq!(decoder.counters().frames, 1);
 }
+
+#[test]
+fn a_body_of_the_largest_length_without_a_zero_is_framed_and_decoded() {
+    let header = Header {
+        kind: WireKind::Event,
+        key: <Answered as crate::Message>::KEY,
+        boot_id: u64::MAX,
+        message_sequence: u32::MAX,
+        session_id: u64::MAX,
+        request_id: u32::MAX,
+    };
+    let mut encoder = FrameEncoder::new();
+    encoder.raw[WIRE_HEADER_BYTES..WIRE_HEADER_BYTES + MAX_POSTCARD_BYTES].fill(0xff);
+    // Runs of non-zero bytes this long take COBS's every extra code byte.
+    let frame = encoder.frame(&header, MAX_POSTCARD_BYTES).unwrap();
+    let mut decoder = FrameDecoder::new();
+    let mut whole = None;
+    decoder.feed(WireKind::Event, frame, |frame| {
+        whole = Some(frame.map(|frame| frame.payload == [0xff; MAX_POSTCARD_BYTES]));
+    });
+    assert_eq!(whole, Some(Ok(true)));
+}
