@@ -11,7 +11,7 @@ description = "The stand: its file, its OpenWrt lab router and the SSH that reac
 [dependencies]
 shlex = { workspace = true }
 hex = { workspace = true }
-oer-tools-lab-client = { path = "../client" }
+oer-tools-lab-records = { path = "../records" }
 oer-tools-lab-model = { path = "../model" }
 oer-tools-os-process = { path = "../../os/process" }
 rustix = { workspace = true, features = ["event"] }

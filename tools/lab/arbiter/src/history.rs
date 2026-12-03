@@ -2,77 +2,12 @@
 
 use std::{fs, path::Path};
 
+use oer_tools_lab_records::history::LeaseRecord;
 use oer_tools_os_durable::jsonl::{Durability, Repair};
-use serde::{Deserialize, Serialize};
 
 /// A history larger than this keeps only its newest records.
 const MAX_BYTES: u64 = 1 << 20;
 const RETAINED_RECORDS: usize = 2000;
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum LeaseOutcome {
-    Released,
-    /// The holder exited without releasing; another process reaped it.
-    Abandoned,
-    /// Released at a boundary to a waiter with a higher balance, to queue
-    /// its remaining work.
-    YieldedToBalance,
-    /// Terminated at the hard limit every lease has.
-    HardLimit,
-    /// Stopped by `cargo stand preempt`; the record names who and why.
-    PreemptedOnRequest,
-}
-
-/// Why a lease was granted: its owner's balance against the other owners
-/// whose conflicting requests waited.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct GrantReason {
-    pub balance_ms: i64,
-    pub over: Vec<OwnerBalance>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct OwnerBalance {
-    pub owner: String,
-    pub balance_ms: i64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct LeaseRecord {
-    pub id: u64,
-    pub owner: String,
-    pub work: String,
-    pub granted_unix: u64,
-    pub released_unix: u64,
-    pub outcome: LeaseOutcome,
-    /// The held time charged to the owner.
-    #[serde(default)]
-    pub charged_ms: u64,
-    /// The owner's balance at release.
-    #[serde(default)]
-    pub balance_after_ms: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<GrantReason>,
-    /// Who stopped the lease with `cargo stand preempt`, and why.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preempted: Option<crate::preempt::Preemption>,
-    /// HIL scenarios the lease executed, when its holder named them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub scenarios: Vec<String>,
-    /// The HIL run the lease executed, when a runner requested it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run: Option<String>,
-    /// Fields a newer build wrote, kept when this build rewrites the record.
-    #[serde(flatten)]
-    pub unknown: crate::Unknown,
-}
-
-impl LeaseRecord {
-    pub fn duration_secs(&self) -> u64 {
-        self.released_unix.saturating_sub(self.granted_unix)
-    }
-}
 
 /// Append `record` to the history at `path`, keeping it bounded, and
 /// answer what a torn tail's cut kept. The history is telemetry: the
@@ -112,6 +47,7 @@ pub fn read(path: &Path) -> crate::Result<Vec<LeaseRecord>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_tools_lab_records::history::LeaseOutcome;
     use std::io::Write;
 
     #[test]

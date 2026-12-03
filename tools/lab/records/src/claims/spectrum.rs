@@ -62,8 +62,15 @@ impl Spectrum {
 
     /// An IEEE 802.15.4 channel (11-26) in the 2.4 GHz band: 2 MHz wide.
     pub fn ieee802154(channel: u8, need: Need, emits: Emits) -> Self {
-        let center = 2_405_000 + 5_000 * (u64::from(channel).saturating_sub(11));
-        Self::new((center - 1_000, center + 1_000), need, emits)
+        // At most 2_405_000 + 5_000 * 244 for a `u8` channel: no bound is met.
+        let center = 5_000_u64
+            .saturating_mul(u64::from(channel).saturating_sub(11))
+            .saturating_add(2_405_000);
+        Self::new(
+            (center.saturating_sub(1_000), center.saturating_add(1_000)),
+            need,
+            emits,
+        )
     }
 
     /// The claims of this range: the range and the coarse air claim.
@@ -150,22 +157,49 @@ impl Spectrum {
 
 impl std::fmt::Display for Spectrum {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mhz = |khz: u64| {
-            if khz.is_multiple_of(1000) {
-                format!("{}", khz / 1000)
-            } else {
-                format!("{:.1}", khz as f64 / 1000.0)
-            }
-        };
         write!(
             f,
-            "air {}-{} MHz ({:?} need, {:?} emission)",
+            "air {}-{} MHz ({} need, {} emission)",
             mhz(self.low_khz),
             mhz(self.high_khz),
-            self.need,
-            self.emits
+            self.need.name(),
+            self.emits.name()
         )
     }
+}
+
+impl Need {
+    /// The need's name in a claim's text.
+    fn name(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Tolerant => "Tolerant",
+            Self::Strict => "Strict",
+        }
+    }
+}
+
+impl Emits {
+    /// The emission's name in a claim's text.
+    fn name(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Normal => "Normal",
+            Self::Noisy => "Noisy",
+        }
+    }
+}
+
+/// `khz` in MHz, exact: the whole megahertz and, where a remainder is
+/// left, a point and its three digits without their trailing zeros.
+fn mhz(khz: u64) -> String {
+    let whole = khz / 1000;
+    let rest = khz % 1000;
+    if rest == 0 {
+        return whole.to_string();
+    }
+    let digits = format!("{rest:03}");
+    format!("{whole}.{}", digits.trim_end_matches('0'))
 }
 
 /// The ranges among `claims`.
@@ -229,6 +263,32 @@ mod tests {
             !Spectrum::ieee802154(11, N::Strict, E::Normal).conflicts(&peer_exchange),
             "disjoint channels"
         );
+    }
+
+    #[test]
+    fn a_range_s_text_is_its_exact_value() {
+        for (khz, text) in [
+            (2_412_000, "2412"),
+            (2_483_500, "2483.5"),
+            (2_412_050, "2412.05"),
+            (2_400_001, "2400.001"),
+            (0, "0"),
+        ] {
+            assert_eq!(mhz(khz), text, "{khz}");
+        }
+        let range = Spectrum::new((2_412_050, 2_483_500), Need::Strict, Emits::None);
+        assert_eq!(
+            range.to_string(),
+            "air 2412.05-2483.5 MHz (Strict need, None emission)"
+        );
+        for (need, emits) in [
+            (Need::None, Emits::None),
+            (Need::Tolerant, Emits::Normal),
+            (Need::Strict, Emits::Noisy),
+        ] {
+            assert_eq!(need.name(), format!("{need:?}"));
+            assert_eq!(emits.name(), format!("{emits:?}"));
+        }
     }
 
     #[test]

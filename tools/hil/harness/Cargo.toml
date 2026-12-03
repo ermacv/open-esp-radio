@@ -14,8 +14,8 @@ oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-tools-image-build = { path = "../../image/build" }
 oer-tools-image-bundle = { path = "../../image/bundle" }
 oer-tools-image-checks = { path = "../../image/checks" }
-oer-tools-lab-arbiter = { path = "../../lab/arbiter" }
 oer-tools-lab-model = { path = "../../lab/model" }
+oer-tools-lab-records = { path = "../../lab/records" }
 oer-tools-lab-client = { path = "../../lab/client" }
 oer-tools-os-process = { path = "../../os/process" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }

@@ -3,11 +3,12 @@
 //! their own. A set is journaled by the service, and the router's end state
 //! after the lease restores mac80211's defaults.
 
-use oer_tools_lab_arbiter::{
+use oer_tools_lab_client::protocol::Operation;
+use oer_tools_lab_records::{
     claims::{AIR, Claim},
     readiness::ROUTER,
+    router::{RouterAccessCategory, RouterOperation},
 };
-use oer_tools_lab_client::protocol::{Operation, RouterAccessCategory, RouterOperation};
 
 use crate::Result;
 

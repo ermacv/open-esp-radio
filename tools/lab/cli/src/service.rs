@@ -3,11 +3,11 @@
 
 use std::sync::mpsc;
 
-use oer_tools_lab_arbiter::claims::Claim;
 use oer_tools_lab_client::{
     client::{Client, Running},
     protocol::{LeaseRequest, Operation},
 };
+use oer_tools_lab_records::claims::Claim;
 
 use oer_tools_os_process::{
     ending::{EndFailed, Ending},
@@ -73,7 +73,7 @@ pub(crate) fn command(
     let mut command = ctx.command(program);
     command
         .args(arguments)
-        .env(oer_tools_lab_arbiter::owner::OWNER_ENV, owner)
+        .env(oer_tools_lab_client::owner::OWNER_ENV, owner)
         .env(
             oer_tools_lab_client::protocol::LEASE_ENV,
             client.token().ok_or("the lease has no token")?,

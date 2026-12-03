@@ -102,7 +102,7 @@ pub(crate) fn run(root: &Path, provider: Provider, dry_run: bool) -> Result<()> 
 /// preempted, its client told why, and the lease is granted once they ended.
 #[cfg(target_os = "linux")]
 fn install_lease(provider: Provider) -> Result<oer_tools_lab_client::client::Client> {
-    let owner = oer_tools_lab_arbiter::owner::from_environment()?.to_string();
+    let owner = oer_tools_lab_client::owner::from_environment()?.to_string();
     let mut client = crate::service::client()?;
     client.acquire(
         oer_tools_lab_client::protocol::LeaseRequest {
@@ -110,7 +110,7 @@ fn install_lease(provider: Provider) -> Result<oer_tools_lab_client::client::Cli
             work: format!("fixture install --provider {}", provider.as_str()),
             scenarios: Vec::new(),
             run: None,
-            claims: vec![oer_tools_lab_arbiter::claims::Claim::exclusive(
+            claims: vec![oer_tools_lab_records::claims::Claim::exclusive(
                 oer_tools_lab_fixture::resource(provider),
             )],
             maintenance: Some(format!(

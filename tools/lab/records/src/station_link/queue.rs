@@ -435,7 +435,8 @@ fn change(start: Option<&Observed>, end: Option<&Observed>, reads: Reads) -> Cha
     if end.kind == Kind::Counter && end.value < start.value {
         return Change::Invalid(Invalid::WentBack);
     }
-    match i64::try_from(i128::from(end.value) - i128::from(start.value)) {
+    // Two `u64` values differ by less than 2^64: no `i128` wraps.
+    match i64::try_from(i128::from(end.value).wrapping_sub(i128::from(start.value))) {
         Ok(change) => Change::Valid(Delta {
             change,
             unit: end.unit,

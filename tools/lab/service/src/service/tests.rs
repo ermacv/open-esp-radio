@@ -151,7 +151,7 @@ impl Drivers for Fake {
         if lock(&self.unavailable).contains(&recovery.resource) {
             return Confirmation::Unavailable {
                 reason: "unreachable".to_owned(),
-                emission: oer_tools_lab_arbiter::readiness::Emission::Unknown,
+                emission: oer_tools_lab_records::readiness::Emission::Unknown,
             };
         }
         lock(&self.confirmation).clone()
@@ -272,12 +272,12 @@ fn ready(status: &Status) -> bool {
     status.resources.iter().all(|(_, readiness)| {
         matches!(
             readiness,
-            oer_tools_lab_arbiter::readiness::Readiness::Ready { .. }
+            oer_tools_lab_records::readiness::Readiness::Ready { .. }
         )
     })
 }
 
-fn readiness(service: &Service) -> oer_tools_lab_arbiter::readiness::Readiness {
+fn readiness(service: &Service) -> oer_tools_lab_records::readiness::Readiness {
     service
         .status()
         .resources
@@ -399,7 +399,7 @@ fn a_lost_client_releases_nothing_while_its_hardware_work_runs() {
     assert!(status.holders[0].ending);
     assert!(matches!(
         readiness(&service),
-        oer_tools_lab_arbiter::readiness::Readiness::InUse { .. }
+        oer_tools_lab_records::readiness::Readiness::InUse { .. }
     ));
     assert_eq!(
         fake.recoveries.load(Ordering::SeqCst),
@@ -422,7 +422,7 @@ fn a_failed_recovery_holds_the_board_until_a_person_returns_it() {
     service.wait_until(ready);
     *lock(&fake.confirmation) = Confirmation::Unavailable {
         reason: "neither its image nor its ROM answered".to_owned(),
-        emission: oer_tools_lab_arbiter::readiness::Emission::Unknown,
+        emission: oer_tools_lab_records::readiness::Emission::Unknown,
     };
     let mut first = client(&service);
     first.acquire(request("ann"), &mut |_| {}).unwrap();
@@ -437,7 +437,7 @@ fn a_failed_recovery_holds_the_board_until_a_person_returns_it() {
         status.resources.iter().any(|(_, readiness)| {
             matches!(
                 readiness,
-                oer_tools_lab_arbiter::readiness::Readiness::Unavailable { .. }
+                oer_tools_lab_records::readiness::Readiness::Unavailable { .. }
             )
         })
     });
@@ -477,7 +477,7 @@ fn a_restart_with_a_lease_held_recovers_its_board_before_the_next_grant() {
     assert!(after.status().holders.is_empty());
     assert!(matches!(
         readiness(&after),
-        oer_tools_lab_arbiter::readiness::Readiness::Recovering { .. }
+        oer_tools_lab_records::readiness::Readiness::Recovering { .. }
     ));
     fake.recovery.open();
     let _next = next.join().unwrap().unwrap();
@@ -644,7 +644,7 @@ fn a_released_lease_waits_for_its_operations() {
     );
     assert!(matches!(
         readiness(&service),
-        oer_tools_lab_arbiter::readiness::Readiness::InUse { .. }
+        oer_tools_lab_records::readiness::Readiness::InUse { .. }
     ));
     fake.hardware.open();
     holder.ended().unwrap();
@@ -773,7 +773,7 @@ fn a_recovery_past_its_deadline_leaves_the_board_unavailable_and_untouched() {
         status.resources.iter().any(|(_, readiness)| {
             matches!(
                 readiness,
-                oer_tools_lab_arbiter::readiness::Readiness::Unavailable { reason, .. }
+                oer_tools_lab_records::readiness::Readiness::Unavailable { reason, .. }
                     if reason.contains("did not finish")
             )
         })
@@ -838,7 +838,7 @@ fn a_joined_command_works_only_with_the_claims_it_joined_for() {
     let mut lease = request("ann");
     lease
         .claims
-        .push(Claim::shared(oer_tools_lab_arbiter::claims::AIR));
+        .push(Claim::shared(oer_tools_lab_records::claims::AIR));
     let granted = holder.acquire(lease, &mut |_| {}).unwrap();
     let mut joined = client(&service);
     let narrowed = joined.join(&granted.token, vec![Claim::board(A)]).unwrap();
@@ -851,7 +851,7 @@ fn a_joined_command_works_only_with_the_claims_it_joined_for() {
         Some(vec![Claim::board(A)])
     );
     // What the joined client hands on allows no more than it holds.
-    let air = Claim::shared(oer_tools_lab_arbiter::claims::AIR);
+    let air = Claim::shared(oer_tools_lab_records::claims::AIR);
     let refused = client(&service)
         .join(&narrowed.token, vec![air.clone()])
         .unwrap_err();
@@ -1034,7 +1034,7 @@ impl Drop for OpenOnDrop<'_> {
 
 #[test]
 fn a_recovery_releases_its_board_before_the_board_is_offered_again() {
-    use oer_tools_lab_arbiter::readiness::Readiness;
+    use oer_tools_lab_records::readiness::Readiness;
     let directory = tempfile::tempdir().unwrap();
     let fake = Fake::new();
     let service = open(directory.path(), &fake);
@@ -1120,7 +1120,7 @@ fn a_drain_answers_only_once_every_recovery_returned() {
 
 #[test]
 fn a_board_alone_is_granted_and_used_while_the_router_is_unreachable() {
-    use oer_tools_lab_arbiter::readiness::{ROUTER, Readiness};
+    use oer_tools_lab_records::readiness::{ROUTER, Readiness};
     let directory = tempfile::tempdir().unwrap();
     let fake = Fake::new();
     lock(&fake.unavailable).push(ROUTER.to_owned());

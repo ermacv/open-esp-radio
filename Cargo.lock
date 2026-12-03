@@ -2645,9 +2645,9 @@ dependencies = [
  "oer-tools-image-build",
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
- "oer-tools-lab-arbiter",
  "oer-tools-lab-client",
  "oer-tools-lab-model",
+ "oer-tools-lab-records",
  "oer-tools-os-process",
  "oer-tools-repository-checkout",
  "postcard-schema",
@@ -2750,9 +2750,9 @@ dependencies = [
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
  "oer-tools-image-esp-idf",
- "oer-tools-lab-arbiter",
  "oer-tools-lab-client",
  "oer-tools-lab-model",
+ "oer-tools-lab-records",
  "oer-tools-repository-checkout",
  "oer-tools-repository-command-tree",
  "serde_json",
@@ -2816,9 +2816,9 @@ name = "oer-tools-lab-arbiter"
 version = "0.1.0"
 dependencies = [
  "oer-tools-lab-model",
+ "oer-tools-lab-records",
  "oer-tools-os-durable",
  "oer-tools-os-process",
- "oer-tools-repository-checkout",
  "serde",
  "serde_json",
  "tempfile",
@@ -2854,6 +2854,7 @@ dependencies = [
  "oer-tools-lab-client",
  "oer-tools-lab-fixture",
  "oer-tools-lab-model",
+ "oer-tools-lab-records",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-repository-checkout",
@@ -2868,11 +2869,14 @@ dependencies = [
 name = "oer-tools-lab-client"
 version = "0.1.0"
 dependencies = [
- "oer-tools-lab-arbiter",
  "oer-tools-lab-model",
+ "oer-tools-lab-records",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
+ "oer-tools-repository-checkout",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2936,12 +2940,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-lab-records"
+version = "0.1.0"
+dependencies = [
+ "oer-tools-lab-model",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-tools-lab-router"
 version = "0.1.0"
 dependencies = [
  "hex",
- "oer-tools-lab-client",
  "oer-tools-lab-model",
+ "oer-tools-lab-records",
  "oer-tools-os-process",
  "rustix",
  "serde",
@@ -2961,6 +2974,7 @@ dependencies = [
  "oer-tools-lab-board",
  "oer-tools-lab-client",
  "oer-tools-lab-model",
+ "oer-tools-lab-records",
  "oer-tools-lab-router",
  "oer-tools-os-durable",
  "oer-tools-os-process",

@@ -1,0 +1,607 @@
+//! The JSON form of every record the stand's programs exchange or store:
+//! one value of each variant, as its bytes. A change of a form fails here.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unwrap_used,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+
+use std::{collections::BTreeMap, fmt::Debug, net::Ipv4Addr};
+
+use serde::{Serialize, de::DeserializeOwned};
+
+use oer_tools_lab_model::rom::{RecoveryStep, ResetPath};
+use oer_tools_lab_records::{
+    claims::{Claim, Mode},
+    health::{Health, HealthState},
+    history::{GrantReason, LeaseOutcome, LeaseRecord, OwnerBalance},
+    journal::{
+        AirtimeChange, AirtimePhase, BoardEvent, BoardEventKind, Confirmation, ImageIdentity,
+    },
+    maintenance::Maintenance,
+    owner::Owner,
+    preempt::Preemption,
+    readiness::{Emission, Readiness},
+    router::{RouterAccessCategory, RouterChannelWidth, RouterOperation},
+    station_link::{
+        Bitrate, RateFormat, StationLink, Survey,
+        queue::{
+            Association, Balance, Change, Counts, Delta, Invalid, Kind, Observed, QueueWindow,
+            RadioEntry, RadioQueues, Raw, Remainder, Scope, StationQueues, TidChange, TidQueue,
+            Unit,
+        },
+    },
+    status::Status,
+};
+
+/// `value` is written as `json`, and `json` reads back as `value`.
+fn form<T: Serialize + DeserializeOwned + PartialEq + Debug>(value: &T, json: &str) {
+    assert_eq!(serde_json::to_string(value).unwrap(), json);
+    assert_eq!(&serde_json::from_str::<T>(json).unwrap(), value);
+}
+
+/// `json` reads and is written back as itself: for a record without
+/// equality or with private fields.
+fn same<T: Serialize + DeserializeOwned>(json: &str) {
+    let value: T = serde_json::from_str(json).unwrap();
+    assert_eq!(serde_json::to_string(&value).unwrap(), json);
+}
+
+#[test]
+fn a_claim_names_its_resource_and_mode() {
+    form(&Mode::Exclusive, r#""exclusive""#);
+    form(&Mode::Shared, r#""shared""#);
+    form(
+        &Claim::board("02:00:00:00:00:01"),
+        r#"{"resource":"board:02:00:00:00:00:01","mode":"exclusive"}"#,
+    );
+}
+
+#[test]
+fn a_resource_s_readiness_is_tagged_by_its_state() {
+    form(&Emission::Quiet, r#""quiet""#);
+    form(&Emission::Unknown, r#""unknown""#);
+    form(
+        &Readiness::Ready { generation: 1 },
+        r#"{"state":"ready","generation":1}"#,
+    );
+    form(
+        &Readiness::InUse {
+            lease: 2,
+            generation: 3,
+        },
+        r#"{"state":"in-use","lease":2,"generation":3}"#,
+    );
+    form(
+        &Readiness::Recovering {
+            lease: Some(4),
+            generation: 5,
+        },
+        r#"{"state":"recovering","lease":4,"generation":5}"#,
+    );
+    form(
+        &Readiness::Unavailable {
+            reason: "no answer".to_owned(),
+            emission: Emission::Unknown,
+            generation: 6,
+        },
+        r#"{"state":"unavailable","reason":"no answer","emission":"unknown","generation":6}"#,
+    );
+}
+
+fn event(kind: BoardEventKind) -> BoardEvent {
+    BoardEvent {
+        unix: 7,
+        owner: "wifi".to_owned(),
+        checkout: Some("/c".to_owned()),
+        device: Some("02:00:00:00:00:01".to_owned()),
+        kind,
+    }
+}
+
+#[test]
+fn a_board_event_is_tagged_by_its_kind() {
+    form(
+        &event(BoardEventKind::Flashed {
+            image: "smoke".to_owned(),
+            application_sha256: "ab".to_owned(),
+            commit: Some("c0".to_owned()),
+            dirty: Some(false),
+            origin: "run".to_owned(),
+        }),
+        r#"{"unix":7,"owner":"wifi","checkout":"/c","device":"02:00:00:00:00:01","kind":"flashed","image":"smoke","application_sha256":"ab","commit":"c0","dirty":false,"origin":"run"}"#,
+    );
+    form(
+        &event(BoardEventKind::StartupArtifactUploaded {
+            path: "/p".to_owned(),
+            sha256: "cd".to_owned(),
+        }),
+        r#"{"unix":7,"owner":"wifi","checkout":"/c","device":"02:00:00:00:00:01","kind":"startup-artifact-uploaded","path":"/p","sha256":"cd"}"#,
+    );
+    form(
+        &event(BoardEventKind::StartupArtifactWritten {
+            path: "/p".to_owned(),
+            sha256: "cd".to_owned(),
+            disposition: "kept".to_owned(),
+        }),
+        r#"{"unix":7,"owner":"wifi","checkout":"/c","device":"02:00:00:00:00:01","kind":"startup-artifact-written","path":"/p","sha256":"cd","disposition":"kept"}"#,
+    );
+    form(
+        &event(BoardEventKind::Recovered {
+            step: RecoveryStep::PowerCycle,
+            hardware: true,
+            reset_line: None,
+            origin: "run".to_owned(),
+        }),
+        r#"{"unix":7,"owner":"wifi","checkout":"/c","device":"02:00:00:00:00:01","kind":"recovered","step":"power-cycle","hardware":true,"reset_line":null,"origin":"run"}"#,
+    );
+    form(
+        &event(BoardEventKind::QuarantineReleased {
+            confirmation: Confirmation::RomAnswers,
+            check: "rom".to_owned(),
+        }),
+        r#"{"unix":7,"owner":"wifi","checkout":"/c","device":"02:00:00:00:00:01","kind":"quarantine-released","confirmation":"rom-answers","check":"rom"}"#,
+    );
+    form(
+        &event(BoardEventKind::Soaked {
+            paths: vec![ResetPath::Rts, ResetPath::Jtag],
+            cycles: 2,
+            resets: 4,
+            failure: Some("silent".to_owned()),
+        }),
+        r#"{"unix":7,"owner":"wifi","checkout":"/c","device":"02:00:00:00:00:01","kind":"soaked","paths":["rts","jtag"],"cycles":2,"resets":4,"failure":"silent"}"#,
+    );
+    form(
+        &event(BoardEventKind::RouterAirtimeLimit {
+            phase: AirtimePhase::Unconfirmed,
+            changes: vec![AirtimeChange {
+                ac: "be".to_owned(),
+                before: [5000, 12000],
+                after: [2000, 8000],
+            }],
+            station: true,
+            restored: false,
+            reason: Some("read back failed".to_owned()),
+        }),
+        r#"{"unix":7,"owner":"wifi","checkout":"/c","device":"02:00:00:00:00:01","kind":"router-airtime-limit","phase":"unconfirmed","changes":[{"ac":"be","before":[5000,12000],"after":[2000,8000]}],"station":true,"restored":false,"reason":"read back failed"}"#,
+    );
+    for (confirmation, json) in [
+        (Confirmation::Reset, r#""reset""#),
+        (Confirmation::PowerCycle, r#""power-cycle""#),
+        (Confirmation::RomAnswers, r#""rom-answers""#),
+    ] {
+        form(&confirmation, json);
+    }
+    for (phase, json) in [
+        (AirtimePhase::Intended, r#""intended""#),
+        (AirtimePhase::Confirmed, r#""confirmed""#),
+        (AirtimePhase::Unconfirmed, r#""unconfirmed""#),
+    ] {
+        form(&phase, json);
+    }
+}
+
+#[test]
+fn an_image_is_named_by_its_identity() {
+    form(
+        &ImageIdentity {
+            name: "smoke".to_owned(),
+            sha256: "ab".to_owned(),
+            commit: None,
+            dirty: Some(true),
+            origin: "cargo fw".to_owned(),
+        },
+        r#"{"name":"smoke","sha256":"ab","commit":null,"dirty":true,"origin":"cargo fw"}"#,
+    );
+}
+
+#[test]
+fn a_board_s_health_names_its_state_and_recoveries() {
+    for (state, json) in [
+        (HealthState::Ok, r#""ok""#),
+        (HealthState::RecoveredRecently, r#""recovered-recently""#),
+        (HealthState::Maintenance, r#""maintenance""#),
+        (HealthState::Quarantined, r#""quarantined""#),
+        (HealthState::NotAttached, r#""not-attached""#),
+    ] {
+        form(&state, json);
+    }
+    form(
+        &Health {
+            state: HealthState::RecoveredRecently,
+            recoveries: 2,
+            hardware_recoveries: 1,
+            last_recovery_unix: Some(9),
+        },
+        r#"{"state":"recovered-recently","recoveries":2,"hardware_recoveries":1,"last_recovery_unix":9}"#,
+    );
+}
+
+#[test]
+fn a_lease_record_keeps_its_outcome_reason_and_unknown_fields() {
+    for (outcome, json) in [
+        (LeaseOutcome::Released, r#""released""#),
+        (LeaseOutcome::Abandoned, r#""abandoned""#),
+        (LeaseOutcome::YieldedToBalance, r#""yielded-to-balance""#),
+        (LeaseOutcome::HardLimit, r#""hard-limit""#),
+        (
+            LeaseOutcome::PreemptedOnRequest,
+            r#""preempted-on-request""#,
+        ),
+    ] {
+        form(&outcome, json);
+    }
+    form(
+        &GrantReason {
+            balance_ms: 5,
+            over: vec![OwnerBalance {
+                owner: "phy".to_owned(),
+                balance_ms: -3,
+            }],
+        },
+        r#"{"balance_ms":5,"over":[{"owner":"phy","balance_ms":-3}]}"#,
+    );
+    same::<Preemption>(r#"{"by":"amy","reason":"urgent","unix_ms":11,"future":1}"#);
+    same::<LeaseRecord>(
+        r#"{"id":1,"owner":"wifi","work":"hil","granted_unix":10,"released_unix":70,"outcome":"preempted-on-request","charged_ms":60000,"balance_after_ms":-60000,"reason":{"balance_ms":5,"over":[{"owner":"phy","balance_ms":-3}]},"preempted":{"by":"amy","reason":"urgent","unix_ms":11},"scenarios":["radio-pair"],"run":"r1","future":true}"#,
+    );
+    same::<LeaseRecord>(
+        r#"{"id":2,"owner":"wifi","work":"hil","granted_unix":10,"released_unix":70,"outcome":"released","charged_ms":0,"balance_after_ms":0}"#,
+    );
+}
+
+#[test]
+fn a_maintenance_entry_keeps_its_unknown_fields() {
+    same::<Maintenance>(
+        r#"{"mac":"stand","owner":"wifi","reason":"rewiring","since_unix":3,"future":"kept"}"#,
+    );
+}
+
+#[test]
+fn an_owner_is_its_name() {
+    form(&Owner::new("wifi").unwrap(), r#""wifi""#);
+}
+
+#[test]
+fn the_stand_s_report_names_every_part() {
+    same::<Status>(
+        r#"{"holders":[{"id":1,"owner":"wifi","work":"hil","pid":42,"elapsed_secs":5,"estimate_secs":60,"balance_ms":-5,"claims":"board:x","run":"r1"}],"queue":[{"id":2,"owner":"phy","work":"cal","pid":43,"waiting_secs":3,"estimate_secs":120,"balance_ms":7,"ahead":0,"expected_start_secs":55,"claims":"air (shared)","blocked_by":["router (down)"]}],"balances":[{"owner":"phy","balance_ms":7,"holding":false,"waiting":true,"last_active_unix_ms":1000}],"devices":[{"mac":"02:00:00:00:00:01","label":"dut","port":"/dev/ttyACM0","firmware":{"unix":7,"owner":"wifi","checkout":null,"device":"02:00:00:00:00:01","kind":"flashed","image":"smoke","application_sha256":"ab","commit":null,"dirty":null,"origin":"run"},"health":{"state":"ok","recoveries":0,"hardware_recoveries":0,"last_recovery_unix":null}}],"startup_artifacts":[],"recent":[{"id":0,"owner":"wifi","work":"hil","granted_unix":1,"released_unix":2,"outcome":"abandoned","charged_ms":1000,"balance_after_ms":0}],"maintenance":[{"mac":"stand","owner":"wifi","reason":"r","since_unix":3}],"resources":[["router",{"state":"ready","generation":1}]]}"#,
+    );
+}
+
+#[test]
+fn a_router_operation_is_tagged_by_its_name() {
+    let mac = || "02:00:00:00:00:01".to_owned();
+    let address = Ipv4Addr::new(10, 0, 0, 1);
+    for (operation, json) in [
+        (
+            RouterOperation::ApplyStationProfile {
+                ssid: "s".to_owned(),
+                passphrase: "p".to_owned(),
+                channel: 6,
+                width: RouterChannelWidth::Ht40,
+                forward_host: Some(address),
+            },
+            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","channel":6,"width":"ht40","forward_host":"10.0.0.1"}"#,
+        ),
+        (
+            RouterOperation::VerifyObservationTools,
+            r#"{"router":"verify-observation-tools"}"#,
+        ),
+        (
+            RouterOperation::VerifyRuntime,
+            r#"{"router":"verify-runtime"}"#,
+        ),
+        (
+            RouterOperation::GroupRekeySeconds,
+            r#"{"router":"group-rekey-seconds"}"#,
+        ),
+        (
+            RouterOperation::Station { mac: mac() },
+            r#"{"router":"station","mac":"02:00:00:00:00:01"}"#,
+        ),
+        (
+            RouterOperation::StationLink { mac: mac() },
+            r#"{"router":"station-link","mac":"02:00:00:00:00:01"}"#,
+        ),
+        (
+            RouterOperation::Lease { mac: mac() },
+            r#"{"router":"lease","mac":"02:00:00:00:00:01"}"#,
+        ),
+        (
+            RouterOperation::Ping { address, count: 3 },
+            r#"{"router":"ping","address":"10.0.0.1","count":3}"#,
+        ),
+        (
+            RouterOperation::Deauthenticate { mac: mac() },
+            r#"{"router":"deauthenticate","mac":"02:00:00:00:00:01"}"#,
+        ),
+        (
+            RouterOperation::StationDhcp { serve: false },
+            r#"{"router":"station-dhcp","serve":false}"#,
+        ),
+        (
+            RouterOperation::PrepareNetwork,
+            r#"{"router":"prepare-network"}"#,
+        ),
+        (
+            RouterOperation::VerifyNetwork {
+                before: "b".to_owned(),
+            },
+            r#"{"router":"verify-network","before":"b"}"#,
+        ),
+        (
+            RouterOperation::CaptureEchoes { address, count: 2 },
+            r#"{"router":"capture-echoes","address":"10.0.0.1","count":2}"#,
+        ),
+        (
+            RouterOperation::Departure { mac: mac() },
+            r#"{"router":"departure","mac":"02:00:00:00:00:01"}"#,
+        ),
+        (
+            RouterOperation::SetAirtimeLimit {
+                ac: RouterAccessCategory::Vi,
+                low_us: 1,
+                high_us: 2,
+                station: Some(mac()),
+            },
+            r#"{"router":"set-airtime-limit","ac":"vi","low_us":1,"high_us":2,"station":"02:00:00:00:00:01"}"#,
+        ),
+        (
+            RouterOperation::AirtimeLimits { mac: Some(mac()) },
+            r#"{"router":"airtime-limits","mac":"02:00:00:00:00:01"}"#,
+        ),
+        (
+            RouterOperation::MonitorCapture { channel: 11 },
+            r#"{"router":"monitor-capture","channel":11}"#,
+        ),
+    ] {
+        form(&operation, json);
+    }
+    for (width, json) in [
+        (RouterChannelWidth::Ht20, r#""ht20""#),
+        (RouterChannelWidth::Ht40, r#""ht40""#),
+        (RouterChannelWidth::He20, r#""he20""#),
+    ] {
+        form(&width, json);
+    }
+    for (ac, json) in [
+        (RouterAccessCategory::Vo, r#""vo""#),
+        (RouterAccessCategory::Vi, r#""vi""#),
+        (RouterAccessCategory::Be, r#""be""#),
+        (RouterAccessCategory::Bk, r#""bk""#),
+    ] {
+        form(&ac, json);
+    }
+}
+
+fn observed(counts: Counts, scope: Scope) -> Observed {
+    Observed::new(12, counts, scope, 1000)
+}
+
+#[test]
+fn a_station_link_names_every_read() {
+    let tid = TidQueue {
+        tid: 0,
+        ac: Some(2),
+        backlog_bytes: Some(observed(Counts::QueuedBytes, Scope::StationTid { tid: 0 })),
+        backlog_packets: None,
+        new_flows: None,
+        drops: Some(observed(Counts::CodelDrops, Scope::StationTid { tid: 0 })),
+        marks: None,
+        overlimit: None,
+        collisions: None,
+        tx_bytes: None,
+        tx_packets: None,
+        flags: Some("0x6(RUN AMPDU NO-AMSDU)".to_owned()),
+        unknown: BTreeMap::from([("new".to_owned(), "1".to_owned())]),
+    };
+    let raw = Raw {
+        observed_at_ms: 1000,
+        header: "tid ac".to_owned(),
+        lines: vec!["0 2".to_owned()],
+    };
+    let link = StationLink {
+        observed_at_ms: 1000,
+        associated_at_boottime_ms: Some(500),
+        rx_bytes: 1,
+        rx_packets: 2,
+        tx_bytes: 3,
+        tx_packets: 4,
+        tx_retries: 5,
+        tx_failed: 6,
+        rx_drop_misc: Some(7),
+        rx_duration_us: None,
+        tx_duration_us: Some(8),
+        signal_avg_dbm: Some(-40),
+        rx_bitrate: Some(Bitrate {
+            text: "144.4 MBit/s MCS 15 short GI".to_owned(),
+            kbit_per_s: Some(144_400),
+            format: RateFormat::Ht,
+            mcs: Some(15),
+            streams: None,
+            width_mhz: 20,
+            short_gi: true,
+        }),
+        tx_bitrate: None,
+        channel: Some(6),
+        frequency_mhz: Some(2437),
+        width_mhz: Some(20),
+        survey: Some(Survey {
+            frequency_mhz: 2437,
+            noise_dbm: Some(-90),
+            active_ms: Some(1),
+            busy_ms: Some(2),
+            receive_ms: None,
+            bss_receive_ms: None,
+            transmit_ms: Some(3),
+        }),
+        tid0_aqm_drops: Some(12),
+        station_queues: Some(StationQueues {
+            raw: raw.clone(),
+            unknown_columns: vec!["new".to_owned()],
+            missing_columns: vec!["marks".to_owned()],
+            cut_row: Some("1 0".to_owned()),
+            tids: vec![tid],
+        }),
+        radio_queues: Some(RadioQueues {
+            raw,
+            unknown_columns: Vec::new(),
+            unknown_names: vec!["fq_new".to_owned()],
+            missing_names: Vec::new(),
+            cut_names: Vec::new(),
+            values: BTreeMap::from([(
+                "fq_backlog".to_owned(),
+                RadioEntry {
+                    access: Some("R".to_owned()),
+                    value: Some(observed(Counts::RadioQueuedPackets, Scope::Radio)),
+                },
+            )]),
+        }),
+        radio: BTreeMap::from([("fcs".to_owned(), 9)]),
+    };
+    form(
+        &link,
+        r#"{"observed_at_ms":1000,"associated_at_boottime_ms":500,"rx_bytes":1,"rx_packets":2,"tx_bytes":3,"tx_packets":4,"tx_retries":5,"tx_failed":6,"rx_drop_misc":7,"rx_duration_us":null,"tx_duration_us":8,"signal_avg_dbm":-40,"rx_bitrate":{"text":"144.4 MBit/s MCS 15 short GI","kbit_per_s":144400,"format":"ht","mcs":15,"streams":null,"width_mhz":20,"short_gi":true},"tx_bitrate":null,"channel":6,"frequency_mhz":2437,"width_mhz":20,"survey":{"frequency_mhz":2437,"noise_dbm":-90,"active_ms":1,"busy_ms":2,"receive_ms":null,"bss_receive_ms":null,"transmit_ms":3},"tid0_aqm_drops":12,"station_queues":{"raw":{"observed_at_ms":1000,"header":"tid ac","lines":["0 2"]},"unknown_columns":["new"],"missing_columns":["marks"],"cut_row":"1 0","tids":[{"tid":0,"ac":2,"backlog_bytes":{"value":12,"unit":"byte","kind":"level","counts":"queued-bytes","scope":{"station-tid":{"tid":0}},"observed_at_ms":1000},"backlog_packets":null,"new_flows":null,"drops":{"value":12,"unit":"packet","kind":"counter","counts":"codel-drops","scope":{"station-tid":{"tid":0}},"observed_at_ms":1000},"marks":null,"overlimit":null,"collisions":null,"tx_bytes":null,"tx_packets":null,"flags":"0x6(RUN AMPDU NO-AMSDU)","unknown":{"new":"1"}}]},"radio_queues":{"raw":{"observed_at_ms":1000,"header":"tid ac","lines":["0 2"]},"unknown_columns":[],"unknown_names":["fq_new"],"missing_names":[],"cut_names":[],"values":{"fq_backlog":{"access":"R","value":{"value":12,"unit":"packet","kind":"level","counts":"radio-queued-packets","scope":"radio","observed_at_ms":1000}}}},"radio":{"fcs":9}}"#,
+    );
+    for (format, json) in [
+        (RateFormat::Legacy, r#""legacy""#),
+        (RateFormat::Ht, r#""ht""#),
+        (RateFormat::Vht, r#""vht""#),
+        (RateFormat::He, r#""he""#),
+        (RateFormat::Eht, r#""eht""#),
+    ] {
+        form(&format, json);
+    }
+}
+
+#[test]
+fn a_queue_value_names_what_it_counts() {
+    for (unit, json) in [
+        (Unit::Packet, r#""packet""#),
+        (Unit::Byte, r#""byte""#),
+        (Unit::Operation, r#""operation""#),
+        (Unit::Flow, r#""flow""#),
+    ] {
+        form(&unit, json);
+    }
+    for (kind, json) in [
+        (Kind::Counter, r#""counter""#),
+        (Kind::Level, r#""level""#),
+        (Kind::Setting, r#""setting""#),
+    ] {
+        form(&kind, json);
+    }
+    for (scope, json) in [
+        (Scope::Station, r#""station""#),
+        (Scope::StationTid { tid: 3 }, r#"{"station-tid":{"tid":3}}"#),
+        (Scope::Radio, r#""radio""#),
+    ] {
+        form(&scope, json);
+    }
+    for (counts, json) in [
+        (Counts::StationTxPackets, r#""station-tx-packets""#),
+        (Counts::QueuedBytes, r#""queued-bytes""#),
+        (Counts::QueuedPackets, r#""queued-packets""#),
+        (Counts::FlowActivations, r#""flow-activations""#),
+        (Counts::CodelDrops, r#""codel-drops""#),
+        (Counts::EcnMarks, r#""ecn-marks""#),
+        (
+            Counts::OverlimitDropOperations,
+            r#""overlimit-drop-operations""#,
+        ),
+        (Counts::CollidedEnqueues, r#""collided-enqueues""#),
+        (Counts::DequeuedBytes, r#""dequeued-bytes""#),
+        (Counts::DequeuedPackets, r#""dequeued-packets""#),
+        (Counts::RadioFlowSlots, r#""radio-flow-slots""#),
+        (Counts::RadioQueuedPackets, r#""radio-queued-packets""#),
+        (
+            Counts::RadioOvermemoryDropOperations,
+            r#""radio-overmemory-drop-operations""#,
+        ),
+        (Counts::RadioDropOperations, r#""radio-drop-operations""#),
+        (
+            Counts::RadioCollidedEnqueues,
+            r#""radio-collided-enqueues""#,
+        ),
+        (Counts::RadioMemoryUsage, r#""radio-memory-usage""#),
+        (Counts::RadioMemoryLimit, r#""radio-memory-limit""#),
+        (Counts::RadioPacketLimit, r#""radio-packet-limit""#),
+        (Counts::RadioQuantum, r#""radio-quantum""#),
+    ] {
+        form(&counts, json);
+    }
+    form(
+        &observed(Counts::DequeuedPackets, Scope::Station),
+        r#"{"value":12,"unit":"packet","kind":"counter","counts":"dequeued-packets","scope":"station","observed_at_ms":1000}"#,
+    );
+}
+
+#[test]
+fn a_queue_window_names_every_change() {
+    for (association, json) in [
+        (Association::Same, r#""same""#),
+        (Association::Changed, r#""changed""#),
+        (Association::Unconfirmed, r#""unconfirmed""#),
+    ] {
+        form(&association, json);
+    }
+    for (invalid, json) in [
+        (Invalid::ClockWentBack, r#""clock-went-back""#),
+        (Invalid::Reassociated, r#""reassociated""#),
+        (
+            Invalid::AssociationUnconfirmed,
+            r#""association-unconfirmed""#,
+        ),
+        (Invalid::WentBack, r#""went-back""#),
+        (Invalid::Mismatched, r#""mismatched""#),
+        (Invalid::OutOfRange, r#""out-of-range""#),
+    ] {
+        form(&invalid, json);
+    }
+    let valid = Change::Valid(Delta {
+        change: -2,
+        unit: Unit::Packet,
+        kind: Kind::Level,
+        counts: Counts::QueuedPackets,
+        scope: Scope::StationTid { tid: 0 },
+        from_ms: 10,
+        to_ms: 20,
+    });
+    let invalid = Change::Invalid(Invalid::WentBack);
+    let window = QueueWindow {
+        association: Association::Same,
+        tids: BTreeMap::from([(
+            0,
+            TidChange {
+                backlog_bytes: Change::Unavailable,
+                backlog_packets: valid,
+                new_flows: invalid,
+                drops: Change::Unavailable,
+                marks: Change::Unavailable,
+                overlimit: Change::Unavailable,
+                collisions: Change::Unavailable,
+                tx_bytes: Change::Unavailable,
+                tx_packets: Change::Unavailable,
+            },
+        )]),
+        radio: BTreeMap::from([("fq_backlog".to_owned(), invalid)]),
+        balance: Balance {
+            entry: valid,
+            remainder: Remainder::Packets(3),
+            skew_ms: Some(4),
+        },
+    };
+    form(
+        &window,
+        r#"{"association":"same","tids":{"0":{"backlog_bytes":"unavailable","backlog_packets":{"valid":{"change":-2,"unit":"packet","kind":"level","counts":"queued-packets","scope":{"station-tid":{"tid":0}},"from_ms":10,"to_ms":20}},"new_flows":{"invalid":"went-back"},"drops":"unavailable","marks":"unavailable","overlimit":"unavailable","collisions":"unavailable","tx_bytes":"unavailable","tx_packets":"unavailable"}},"radio":{"fq_backlog":{"invalid":"went-back"}},"balance":{"entry":{"valid":{"change":-2,"unit":"packet","kind":"level","counts":"queued-packets","scope":{"station-tid":{"tid":0}},"from_ms":10,"to_ms":20}},"remainder":{"packets":3},"skew_ms":4}}"#,
+    );
+    form(
+        &Remainder::Open("a term is not the window's".to_owned()),
+        r#"{"open":"a term is not the window's"}"#,
+    );
+}

@@ -34,7 +34,7 @@ pub(crate) fn init(root: &Path, cli: InitCli) -> Result<std::process::ExitCode> 
     let chips = Profile::all(root)?;
     // The LAB service asks each board's ROM, under stand maintenance: it
     // owns every board, also before the stand file names one.
-    let owner = oer_tools_lab_arbiter::owner::from_environment()?.to_string();
+    let owner = oer_tools_lab_client::owner::from_environment()?.to_string();
     let mut client = crate::service::client()?;
     client.acquire(
         oer_tools_lab_client::protocol::LeaseRequest {
@@ -42,7 +42,7 @@ pub(crate) fn init(root: &Path, cli: InitCli) -> Result<std::process::ExitCode> 
             work: String::from("stand init"),
             scenarios: Vec::new(),
             run: None,
-            claims: vec![oer_tools_lab_arbiter::claims::Claim::stand()],
+            claims: vec![oer_tools_lab_records::claims::Claim::stand()],
             maintenance: Some(format!("stand init by {owner}")),
             divisible: false,
         },

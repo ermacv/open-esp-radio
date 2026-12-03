@@ -22,6 +22,7 @@ oer-tools-os-process = { path = "../../os/process"  }
 oer-tools-repository-checkout = { path = "../../repository/checkout", features = ["clap"] }
 oer-tools-lab-arbiter = { path = "../arbiter" }
 oer-tools-lab-model = { path = "../model" }
+oer-tools-lab-records = { path = "../records" }
 oer-tools-lab-fixture = { path = "../fixture" }
 oer-tools-lab-client = { path = "../client" }
 oer-tools-repository-toolchain = { path = "../../repository/toolchain" }

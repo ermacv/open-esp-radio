@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use crate::claims::conflict;
+use oer_tools_lab_records::claims::conflict;
 
 use crate::{
     balance,
@@ -143,8 +143,8 @@ pub(crate) fn expected_starts(state: &State, now: u64, grace: Duration) -> Vec<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::claims::{AIR, Claim};
     use crate::{balance::Balance, process::ProcessIdentity, state::Holder};
+    use oer_tools_lab_records::claims::{AIR, Claim};
 
     pub(crate) fn ticket(id: u64, estimate_secs: u64, claims: Vec<Claim>) -> Ticket {
         Ticket {

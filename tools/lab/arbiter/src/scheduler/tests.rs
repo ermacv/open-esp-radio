@@ -1,12 +1,13 @@
 use super::*;
-use crate::claims::{AIR, Claim};
+use oer_tools_lab_records::claims::{AIR, Claim};
+use oer_tools_lab_records::readiness::{Emission, ROUTER};
 
 const A: &str = "board:02:00:00:00:00:0a";
 const B: &str = "board:02:00:00:00:00:0b";
 const NOW: u64 = 1_000_000;
 
 fn stand() -> Vec<String> {
-    vec![A.to_owned(), B.to_owned(), readiness::ROUTER.to_owned()]
+    vec![A.to_owned(), B.to_owned(), ROUTER.to_owned()]
 }
 
 fn queued(owner: &str, claims: Vec<Claim>) -> Queued {
@@ -156,7 +157,7 @@ fn a_board_left_unconfirmed_closes_the_air_to_another_board() {
         &a,
         Confirmation::Unavailable {
             reason: "neither its image nor its ROM answered".to_owned(),
-            emission: crate::readiness::Emission::Unknown,
+            emission: Emission::Unknown,
         }
     ));
     assert!(
@@ -168,7 +169,7 @@ fn a_board_left_unconfirmed_closes_the_air_to_another_board() {
         &again,
         Confirmation::Unavailable {
             reason: "its hub port is off".to_owned(),
-            emission: crate::readiness::Emission::Quiet,
+            emission: Emission::Quiet,
         }
     ));
     assert_eq!(grant(&mut scheduler), vec![radio]);
@@ -199,7 +200,7 @@ fn a_failed_recovery_holds_the_resource_until_a_person_returns_it() {
         &a,
         Confirmation::Unavailable {
             reason: reason.clone(),
-            emission: crate::readiness::Emission::Unknown,
+            emission: Emission::Unknown,
         },
     );
     let waiting = scheduler.enqueue(queued("bob", vec![Claim::board(&A[6..])]), 2);
@@ -306,7 +307,7 @@ fn a_state_of_another_schema_is_refused() {
 #[test]
 fn a_board_under_maintenance_waits_for_every_other_owner() {
     let mut scheduler = ready();
-    scheduler.set_maintenance(crate::Maintenance {
+    scheduler.set_maintenance(oer_tools_lab_records::maintenance::Maintenance {
         mac: A[6..].to_owned(),
         owner: "ann".to_owned(),
         reason: "rework".to_owned(),
@@ -356,7 +357,7 @@ fn a_restart_confirms_ready_resources_again_and_leaves_unavailable_ones() {
         &b,
         Confirmation::Unavailable {
             reason: "silent".to_owned(),
-            emission: crate::readiness::Emission::Unknown,
+            emission: Emission::Unknown,
         },
     );
     scheduler.save(&path).unwrap();
@@ -380,7 +381,7 @@ fn a_restart_confirms_ready_resources_again_and_leaves_unavailable_ones() {
 #[test]
 fn a_router_of_unknown_emission_closes_the_air_but_not_work_without_it() {
     let mut scheduler = ready();
-    let first = scheduler.enqueue(queued("ann", vec![Claim::exclusive(readiness::ROUTER)]), 1);
+    let first = scheduler.enqueue(queued("ann", vec![Claim::exclusive(ROUTER)]), 1);
     grant(&mut scheduler);
     let router = scheduler
         .end(first, LeaseOutcome::Released, NOW)
@@ -391,7 +392,7 @@ fn a_router_of_unknown_emission_closes_the_air_but_not_work_without_it() {
         &router,
         Confirmation::Unavailable {
             reason: "it does not answer over SSH".to_owned(),
-            emission: crate::readiness::Emission::Unknown,
+            emission: Emission::Unknown,
         }
     ));
     let radio = scheduler.enqueue(
@@ -400,7 +401,7 @@ fn a_router_of_unknown_emission_closes_the_air_but_not_work_without_it() {
     );
     let wired = scheduler.enqueue(queued("cat", vec![Claim::board(&B[6..])]), 3);
     assert_eq!(grant(&mut scheduler), vec![wired]);
-    let again = scheduler.release(readiness::ROUTER).unwrap();
+    let again = scheduler.release(ROUTER).unwrap();
     assert!(scheduler.confirm(&again, Confirmation::Ready));
     assert_eq!(grant(&mut scheduler), vec![radio]);
 }
@@ -408,7 +409,7 @@ fn a_router_of_unknown_emission_closes_the_air_but_not_work_without_it() {
 #[test]
 fn a_waiting_request_names_the_unavailable_resource_it_waits_for() {
     let mut scheduler = ready();
-    let first = scheduler.enqueue(queued("amy", vec![Claim::exclusive(readiness::ROUTER)]), 1);
+    let first = scheduler.enqueue(queued("amy", vec![Claim::exclusive(ROUTER)]), 1);
     assert_eq!(grant(&mut scheduler), vec![first]);
     let router = scheduler
         .end(first, LeaseOutcome::Released, NOW)
@@ -419,10 +420,10 @@ fn a_waiting_request_names_the_unavailable_resource_it_waits_for() {
         &router,
         Confirmation::Unavailable {
             reason: "its radio keeps mon0".to_owned(),
-            emission: crate::readiness::Emission::Unknown,
+            emission: Emission::Unknown,
         }
     ));
-    let claims_it = scheduler.enqueue(queued("bob", vec![Claim::exclusive(readiness::ROUTER)]), 2);
+    let claims_it = scheduler.enqueue(queued("bob", vec![Claim::exclusive(ROUTER)]), 2);
     let on_air = scheduler.enqueue(queued("cat", vec![Claim::shared(AIR)]), 3);
     let wired = scheduler.enqueue(queued("dan", vec![Claim::board(&B[6..])]), 4);
     let named = vec!["router (its radio keeps mon0)".to_owned()];

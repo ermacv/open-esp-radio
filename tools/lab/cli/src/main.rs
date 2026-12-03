@@ -84,7 +84,7 @@ pub(crate) struct Options {
 
 impl Options {
     pub(crate) fn owner(&self, ctx: &Checkout) -> Result<String> {
-        Ok(oer_tools_lab_arbiter::owner::resolve(self.owner.as_deref(), &ctx.root)?.to_string())
+        Ok(oer_tools_lab_client::owner::resolve(self.owner.as_deref(), &ctx.root)?.to_string())
     }
 }
 
@@ -204,8 +204,8 @@ fn run() -> Result<ExitCode> {
             let mut lease = service::lease(
                 options.owner(&ctx)?,
                 String::from("stand fixtures"),
-                vec![oer_tools_lab_arbiter::claims::Claim::shared(
-                    oer_tools_lab_arbiter::readiness::ROUTER,
+                vec![oer_tools_lab_records::claims::Claim::shared(
+                    oer_tools_lab_records::readiness::ROUTER,
                 )],
             )?;
             let remote: Vec<oer_tools_lab_model::equipment::Fixture> =

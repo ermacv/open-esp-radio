@@ -133,7 +133,7 @@ fn lease(target: &Target, owner: String, work: String) -> Result<Client> {
     crate::service::lease(
         owner,
         work,
-        vec![oer_tools_lab_arbiter::claims::Claim::board(
+        vec![oer_tools_lab_records::claims::Claim::board(
             &target.board.mac,
         )],
     )
@@ -303,7 +303,7 @@ fn soak(
     crate::service::client()?.administer(Request::Record {
         owner,
         device: Some(target.mac.to_string()),
-        event: oer_tools_lab_arbiter::journal::BoardEventKind::Soaked {
+        event: oer_tools_lab_records::journal::BoardEventKind::Soaked {
             paths: via.iter().map(|via| via.path()).collect(),
             cycles: cycle,
             resets,

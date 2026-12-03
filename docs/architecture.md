@@ -1601,7 +1601,10 @@ remaining cost while off is the observing image's alone.
   not boards; the stand file holds no credentials. One LAB service per host
   (`tools/lab/service`) owns the stand's leases and every access to its
   hardware: `cargo hil`, `cargo fw` and `cargo stand` build against its
-  client (`tools/lab/client`) only, lease from it and ask it for every
+  client and the records it carries (`tools/lab/client`,
+  `tools/lab/records`), `cargo stand` also against the scheduling library
+  whose directory it reads and imports (`tools/lab/arbiter`), never against
+  the service; they lease from it and ask it for every
   operation; the tools are trusted, and their own commands stay their
   processes. A board's radio works only on its image's command: after a
   lease a board is reset into its image and is ready again, nothing proven.
