@@ -7,9 +7,10 @@
 //! The journal is history: it never decides what a board carries. That is
 //! the devices layer's receipt (`oer_tools_lab_board::image`), which every write of a
 //! board's flash publishes, `cargo fw` included. [`Journal::record_flash`]
-//! is the only writer of a flash event: the HIL flash operation
-//! (`oer-hil-flash`) calls it after the write and start it receipted, and
-//! `cargo stand lease --flashed` for a flash a leased command made. Every
+//! is the only writer of a flash event: the LAB service's flash operations
+//! (`Flash`, `FlashConsole`) call it after the write they receipted,
+//! `FlashConsole` after the image's start too, and `cargo stand lease
+//! --flashed` for a flash a leased command made. Every
 //! other change is recorded by [`Journal::record`], which refuses a flash.
 //! [`Journal::latest_flash`] reads the newest flash back strictly, as a
 //! hint (a source commit beside a receipt's digest).

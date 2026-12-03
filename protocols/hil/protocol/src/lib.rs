@@ -12,9 +12,11 @@
 )]
 //! Target-neutral control and evidence protocol for hardware-in-the-loop tests.
 //!
-//! The wire types deliberately contain no board paths, expected image hashes,
-//! vendor ABI versions, or target-specific register layouts. Those belong to
-//! the firmware adapter.
+//! The wire types contain no board paths, expected image hashes or vendor ABI
+//! versions. The boot evidence of [`base`] is one target's: RISC-V trap
+//! registers (`mcause`, `mepc`, `mtval`, `mstatus`, `mtvec`, `mtvt`), two
+//! harts, a CLIC line word, 192 interrupt sources and reset reasons named
+//! after one vendor's reset sources.
 
 // The framework: message identity, framing and the envelope.
 mod envelope;
