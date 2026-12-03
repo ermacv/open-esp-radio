@@ -125,8 +125,8 @@ fn github(repository: &str) -> Result<&str> {
 /// Download `url` into `destination` through a `.partial` file; `curl`
 /// starts under `parent`.
 pub(crate) fn download(parent: Parent, url: &str, destination: &Path) -> Result<()> {
-    if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent)?;
+    if let Some(directory) = destination.parent() {
+        std::fs::create_dir_all(directory)?;
     }
     let partial = destination.with_extension("partial");
     let mut curl = Program::new("curl");
