@@ -898,12 +898,14 @@ mod signal_power {
             .wrapping_add(difference.wrapping_mul(difference))
     }
 
-    /// Both PHY clocks on, the estimator disabled and enabled again with
-    /// the shift's control, the poll; ready, one measurement and the
-    /// estimator left enabled; not, the estimator disabled and the
+    /// Both PHY clocks on, TX first, the estimator disabled and enabled
+    /// again with the shift's control, the poll; ready, one measurement and
+    /// the estimator left enabled; not, the estimator disabled and the
     /// measurement's fault at its site.
     #[test]
     fn the_signal_power_enables_polls_and_measures() {
+        use oer_chips_esp32s31_hal::radio::phy::registers::journal::ClockPairs;
+        use oer_chips_esp32s31_hal::types::PhyClockPair::{Disabled, Enabled};
         let samples = crate::calibration::estimator::READINESS_SAMPLES;
         for (ready, reads) in readiness() {
             for (shift, control) in [(2, 0x4), (12, 0x1000), (33, 0x2)] {
@@ -918,6 +920,21 @@ mod signal_power {
                     )
                 });
                 let accesses = log.accesses();
+                // The TX clock's write, then the RX clock's, over clocks off.
+                assert_eq!(
+                    ClockPairs::of(&accesses),
+                    [
+                        ClockPairs {
+                            rx: Some(Disabled),
+                            tx: Some(Enabled),
+                        },
+                        ClockPairs {
+                            rx: Some(Enabled),
+                            tx: Some(Enabled),
+                        },
+                    ],
+                    "{shift}"
+                );
                 let mut expected = std::vec![
                     (false, false),
                     (false, false),
