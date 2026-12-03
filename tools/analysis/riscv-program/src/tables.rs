@@ -289,7 +289,9 @@ mod tests {
                         offset: 4 * entry as u64,
                         symbol: label,
                         addend: 0,
-                        flags: object::RelocationFlags::Elf { r_type },
+                        flags: object::RelocationFlags::Elf {
+                            r_type: object::elf::RelocationType(r_type),
+                        },
                     },
                 )
                 .unwrap();
@@ -301,7 +303,9 @@ mod tests {
                     offset: 0,
                     symbol: labels[0],
                     addend: 0,
-                    flags: object::RelocationFlags::Elf { r_type: 1 },
+                    flags: object::RelocationFlags::Elf {
+                        r_type: object::elf::RelocationType(1),
+                    },
                 },
             )
             .unwrap();

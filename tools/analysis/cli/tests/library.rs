@@ -693,7 +693,9 @@ fn functions_object(
                 offset,
                 symbol: id,
                 addend: 0,
-                flags: object::RelocationFlags::Elf { r_type },
+                flags: object::RelocationFlags::Elf {
+                    r_type: object::elf::RelocationType(r_type),
+                },
             },
         )
         .unwrap();
@@ -753,8 +755,8 @@ fn an_object_call_takes_its_global_callees_returned_constants() {
         ],
         &[("by_jal", 0, 12), ("by_call", 12, 16)],
         &[
-            (0, "helper", object::elf::R_RISCV_JAL),
-            (12, "helper", object::elf::R_RISCV_CALL_PLT),
+            (0, "helper", object::elf::R_RISCV_JAL.0),
+            (12, "helper", object::elf::R_RISCV_CALL_PLT.0),
         ],
     );
     let library = Executable::new(support::archive(
@@ -784,7 +786,7 @@ fn an_object_call_bypassing_its_upper_does_not_take_the_relocated_callees_result
                     0x0000_8067, // ret
                 ],
                 &[("caller", 0, 24)],
-                &[(8, "helper", relocation)],
+                &[(8, "helper", relocation.0)],
             );
             let library = Executable::new(support::archive(
                 &[(b"helper.o", &helper), (b"caller.o", &caller)],
@@ -808,13 +810,13 @@ fn a_symbol_defined_with_other_results_answers_nothing() {
     let branching = functions_object(
         &[0x0005_8063, 0x2010_1537, 0x0000_8067],
         &[("helper", 0, 12)],
-        &[(0, "elsewhere", object::elf::R_RISCV_BRANCH)],
+        &[(0, "elsewhere", object::elf::R_RISCV_BRANCH.0)],
     );
     // by_jal: jal ra, helper; lw a0, 0(a0); ret.
     let caller = functions_object(
         &[0x0000_00ef, 0x0005_2503, 0x0000_8067],
         &[("by_jal", 0, 12)],
-        &[(0, "helper", object::elf::R_RISCV_JAL)],
+        &[(0, "helper", object::elf::R_RISCV_JAL.0)],
     );
     let library = Executable::new(support::archive(
         &[

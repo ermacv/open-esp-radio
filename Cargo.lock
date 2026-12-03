@@ -774,7 +774,7 @@ dependencies = [
  "md-5 0.11.0",
  "miette",
  "nix 0.31.3",
- "object 0.40.0",
+ "object",
  "reed-solomon",
  "regex",
  "serde",
@@ -1261,22 +1261,13 @@ dependencies = [
 
 [[package]]
 name = "object"
-version = "0.39.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
-dependencies = [
- "crc32fast",
- "hashbrown",
- "indexmap",
- "memchr",
-]
-
-[[package]]
-name = "object"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
 dependencies = [
+ "crc32fast",
+ "hashbrown",
+ "indexmap",
  "memchr",
 ]
 
@@ -2469,7 +2460,7 @@ dependencies = [
 name = "oer-tools-analysis-blobray-application"
 version = "0.1.0"
 dependencies = [
- "object 0.39.1",
+ "object",
  "oer-tools-analysis-blobray-analysis",
  "oer-tools-analysis-blobray-artifacts",
  "oer-tools-analysis-blobray-domain",
@@ -2490,7 +2481,7 @@ dependencies = [
 name = "oer-tools-analysis-blobray-artifacts"
 version = "0.1.0"
 dependencies = [
- "object 0.39.1",
+ "object",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-model",
@@ -2529,7 +2520,7 @@ name = "oer-tools-analysis-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
- "object 0.39.1",
+ "object",
  "oer-chips-family-facts",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
@@ -2548,7 +2539,7 @@ version = "0.1.0"
 dependencies = [
  "addr2line",
  "gimli",
- "object 0.39.1",
+ "object",
 ]
 
 [[package]]
@@ -2590,7 +2581,7 @@ dependencies = [
 name = "oer-tools-analysis-riscv-program"
 version = "0.1.0"
 dependencies = [
- "object 0.39.1",
+ "object",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-model",
 ]
@@ -2662,7 +2653,7 @@ version = "0.1.0"
 dependencies = [
  "espflash",
  "md-5 0.11.0",
- "object 0.39.1",
+ "object",
  "oer-chips-esp32s31-platform-layout",
  "oer-chips-family-facts",
  "oer-portable-wire",
@@ -2698,7 +2689,7 @@ dependencies = [
 name = "oer-tools-image-checks"
 version = "0.1.0"
 dependencies = [
- "object 0.39.1",
+ "object",
  "oer-chips-family-facts",
  "oer-portable-hot",
  "oer-portable-riscv",
@@ -2782,7 +2773,7 @@ name = "oer-tools-image-stack"
 version = "0.1.0"
 dependencies = [
  "clap",
- "object 0.39.1",
+ "object",
  "oer-chips-family-facts",
  "oer-portable-riscv",
  "oer-tools-analysis-elf",
@@ -3135,7 +3126,7 @@ name = "oer-tools-vendor-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
- "object 0.39.1",
+ "object",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",
@@ -3160,7 +3151,7 @@ name = "oer-tools-vendor-lineage"
 version = "0.1.0"
 dependencies = [
  "hex",
- "object 0.39.1",
+ "object",
  "oer-tools-analysis-elf",
  "oer-tools-vendor-provenance",
  "serde",

@@ -139,8 +139,8 @@ pub(super) fn inspect_elf_stream<Elf: FileHeader>(
     let result = ElfInventory {
         bits: if header.is_type_64() { 64 } else { 32 },
         little_endian: endian.is_little_endian(),
-        machine: header.e_machine(endian),
-        object_type: header.e_type(endian),
+        machine: header.e_machine(endian).0,
+        object_type: header.e_type(endian).0,
         entry: header.e_entry(endian).into(),
         sections: Vec::new(),
         symbols: Vec::new(),
@@ -178,8 +178,8 @@ pub(super) fn inspect_elf_stream<Elf: FileHeader>(
             &SectionRecord {
                 index: index.0 as u32,
                 name,
-                section_type: section.sh_type(endian),
-                flags: section.sh_flags(endian).into(),
+                section_type: section.sh_type(endian).0,
+                flags: section.sh_flags(endian).0,
                 address: section.sh_addr(endian).into(),
                 file_offset: section.sh_offset(endian).into(),
                 size: section.sh_size(endian).into(),
@@ -279,9 +279,9 @@ pub(super) fn inspect_elf_stream<Elf: FileHeader>(
                     } else {
                         None
                     };
-                    let raw_section = symbol.st_shndx(endian);
+                    let raw_section = symbol.st_shndx(endian).0;
                     let resolved_section = extended_section.or_else(|| {
-                        (raw_section != elf::SHN_UNDEF && raw_section < elf::SHN_LORESERVE)
+                        (raw_section != elf::SHN_UNDEF.0 && raw_section < elf::SHN_LORESERVE)
                             .then_some(u32::from(raw_section))
                     });
                     if resolved_section.is_some_and(|section| section as usize >= sections.len()) {
@@ -309,9 +309,9 @@ pub(super) fn inspect_elf_stream<Elf: FileHeader>(
                             name_offset: symbol.st_name(endian),
                             value: symbol.st_value(endian).into(),
                             size: symbol.st_size(endian).into(),
-                            binding: symbol.st_bind(),
-                            symbol_type: symbol.st_type(),
-                            other: symbol.st_other(),
+                            binding: symbol.st_bind().0,
+                            symbol_type: symbol.st_type().0,
+                            other: symbol.st_other().0,
                             raw_section,
                             extended_section,
                         },
@@ -343,7 +343,7 @@ pub(super) fn inspect_elf_stream<Elf: FileHeader>(
                                     section: index.0 as u32,
                                     index: ordinal as u64,
                                     offset: entry.r_offset(endian).into(),
-                                    relocation_type: entry.r_type(endian),
+                                    relocation_type: entry.r_type(endian).0,
                                     symbol_table_section: table.0 as u32,
                                     symbol_index: entry.r_sym(endian),
                                     addend: None,
@@ -387,7 +387,7 @@ pub(super) fn inspect_elf_stream<Elf: FileHeader>(
                                     section: index.0 as u32,
                                     index: ordinal as u64,
                                     offset: entry.r_offset(endian).into(),
-                                    relocation_type: entry.r_type(endian, mips64el),
+                                    relocation_type: entry.r_type(endian, mips64el).0,
                                     symbol_table_section: table.0 as u32,
                                     symbol_index: entry.r_sym(endian, mips64el),
                                     addend: Some(entry.r_addend(endian).into()),
