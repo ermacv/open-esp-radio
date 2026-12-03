@@ -114,15 +114,17 @@ pub fn install_signal_handlers() -> Result<SignalGuard> {
             signal_hook::consts::SIGHUP,
         ])?;
         let handle = signals.handle();
-        let worker = std::thread::spawn(move || {
-            for signal in signals.forever() {
-                if !foreground::cancels_now(signal) {
-                    continue;
+        let worker = std::thread::Builder::new()
+            .name("cancellation".to_owned())
+            .spawn(move || {
+                for signal in signals.forever() {
+                    if !foreground::cancels_now(signal) {
+                        continue;
+                    }
+                    cancellation().store(true, Ordering::Relaxed);
+                    notification::notify();
                 }
-                cancellation().store(true, Ordering::Relaxed);
-                notification::notify();
-            }
-        });
+            })?;
         Ok(SignalGuard {
             handle,
             worker: Some(worker),
@@ -165,16 +167,58 @@ pub fn run(parent: Parent, command: &mut Program) -> Result<()> {
     }
     Ok(())
 }
+/// What a reader of a child's output answers.
+type Reader = std::thread::JoinHandle<std::io::Result<Vec<u8>>>;
+
+/// Read `input` to its end on a thread of its own, unless the capture is
+/// abandoned first: `abandoned` is readable once the capture's owner let
+/// its other end go.
 fn drain(
-    mut input: impl Read + Send + 'static,
-) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        input.read_to_end(&mut bytes)?;
-        Ok(bytes)
-    })
+    input: impl Read + std::os::fd::AsFd + Send + 'static,
+    abandoned: &std::os::fd::OwnedFd,
+) -> std::io::Result<Reader> {
+    let abandoned = abandoned.try_clone()?;
+    std::thread::Builder::new()
+        .name("output".to_owned())
+        .spawn(move || read_unless_abandoned(input, &abandoned))
 }
-fn collect(handle: std::thread::JoinHandle<std::io::Result<Vec<u8>>>) -> Result<Vec<u8>> {
+
+/// The bytes of `input` to its end; an error once `abandoned` is readable.
+fn read_unless_abandoned(
+    mut input: impl Read + std::os::fd::AsFd,
+    abandoned: &std::os::fd::OwnedFd,
+) -> std::io::Result<Vec<u8>> {
+    use rustix::event::{PollFd, PollFlags};
+    let mut bytes = Vec::new();
+    let mut chunk = vec![0_u8; 1 << 16];
+    loop {
+        let mut fds = [
+            PollFd::new(&input, PollFlags::IN),
+            PollFd::new(abandoned, PollFlags::IN),
+        ];
+        match rustix::event::poll(&mut fds, None) {
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+        let [data, abandon] = fds.map(|fd| !fd.revents().is_empty());
+        if abandon {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "the capture was abandoned",
+            ));
+        }
+        if data {
+            match input.read(&mut chunk) {
+                Ok(0) => return Ok(bytes),
+                Ok(length) => bytes.extend(chunk.iter().take(length)),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+fn collect(handle: Reader) -> Result<Vec<u8>> {
     Ok(handle
         .join()
         .map_err(|_| "subprocess output reader panicked")??)
@@ -214,24 +258,59 @@ pub fn output(parent: Parent, command: &mut Program, wait: std::time::Duration) 
 }
 
 /// Close `child`'s stdin, drain both its output streams and wait until the
-/// deadline `until` answers once the readers run.
+/// deadline `until` answers once the readers run. A wait that fails
+/// abandons the readers, which answer at once: the group's members may
+/// still hold the pipes.
 pub(crate) fn collect_output(
     mut child: owned::Child,
     until: impl FnOnce() -> deadline::Deadline,
 ) -> Result<Output> {
     drop(child.stdin.take());
-    let stdout = child.take_stdout().map(drain);
-    let stderr = child.take_stderr().map(drain);
-    let status = child.wait_until(until());
+    // The readers' copies of the read end become readable when `abandon`
+    // goes.
+    let (abandoned, abandon) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?;
+    let stdout = child
+        .take_stdout()
+        .map(|stdout| drain(stdout, &abandoned))
+        .transpose();
+    let stderr = match &stdout {
+        Ok(_) => child
+            .take_stderr()
+            .map(|stderr| drain(stderr, &abandoned))
+            .transpose(),
+        Err(_) => Ok(None),
+    };
+    drop(abandoned);
+    let (stdout, stderr) = match (stdout, stderr) {
+        (Ok(stdout), Ok(stderr)) => (stdout, stderr),
+        // A reader that could not start: the child is left to its last
+        // resort and the reader that started is abandoned.
+        (Err(error), _) => return Err(error.into()),
+        (Ok(stdout), Err(error)) => {
+            drop(abandon);
+            if let Some(reader) = stdout {
+                let _ = reader.join();
+            }
+            return Err(error.into());
+        }
+    };
+    let status = match child.wait_until(until()) {
+        Ok(status) => status,
+        Err(error) => {
+            drop(abandon);
+            for reader in [stdout, stderr].into_iter().flatten() {
+                let _ = reader.join();
+            }
+            return Err(error);
+        }
+    };
     let stdout = stdout.map(collect).transpose();
     let stderr = stderr.map(collect).transpose();
-    let status = status?;
-    let stdout = stdout?.unwrap_or_default();
-    let stderr = stderr?.unwrap_or_default();
+    drop(abandon);
     Ok(Output {
         status,
-        stdout,
-        stderr,
+        stdout: stdout?.unwrap_or_default(),
+        stderr: stderr?.unwrap_or_default(),
     })
 }
 

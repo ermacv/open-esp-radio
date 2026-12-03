@@ -235,40 +235,45 @@ impl Child {
     }
 
     /// The parent's end of the group: SIGTERM, the grace, SIGKILL, reap.
+    /// The leader's status, where its exit by itself was read before, stays
+    /// with a failure of the end; an answered end is the outcome whatever
+    /// follows it.
     fn end(&mut self) -> std::result::Result<Ending, EndFailed> {
+        let mut exited = match self.life {
+            Life::Exited(status) => Some(status),
+            Life::Running | Life::Ended(_) => None,
+        };
         let ended = match &mut self.parent {
             Parentage::Stub(link) => {
-                link.end().map_err(EndFailed::group)?;
+                link.end()
+                    .map_err(|error| EndFailed::group(error).after_exit(exited))?;
                 let answer = loop {
-                    match link.receive(None).map_err(EndFailed::group)? {
+                    match link.receive(None) {
                         // The leader's exit crossed the request.
-                        Some(Answer::Exited(_)) | None => {}
-                        Some(answer) => break answer,
+                        Ok(Some(Answer::Exited(status))) => exited = Some(status),
+                        Ok(None) => {}
+                        Ok(Some(answer)) => break answer,
+                        Err(error) => return Err(EndFailed::group(error).after_exit(exited)),
                     }
                 };
-                // The stub exits once it answered an end.
-                link.reap().map_err(EndFailed::group)?;
                 match answer {
                     Answer::Ended(ended) => ended,
-                    Answer::EndFailed(errno, left) => return Err(EndFailed::told(errno, left)),
+                    Answer::EndFailed(errno, left, told) => {
+                        // The stub exits once it answered an end.
+                        link.reap();
+                        return Err(EndFailed::told(errno, left, told).after_exit(exited));
+                    }
                     Answer::Started(_) | Answer::Refused(_) | Answer::Exited(_) => {
                         return Err(EndFailed::group(std::io::Error::new(
                             std::io::ErrorKind::InvalidData,
                             "the process stub answered an end with no end",
-                        )));
+                        ))
+                        .after_exit(exited));
                     }
                 }
             }
             #[cfg(any(test, feature = "test-support"))]
-            Parentage::Owner(group) => {
-                let exited = match self.life {
-                    Life::Exited(status) => Some(status),
-                    Life::Running | Life::Ended(_) => {
-                        group.leader_exit().map_err(EndFailed::group)?
-                    }
-                };
-                group.end(exited, self.grace.duration())?
-            }
+            Parentage::Owner(group) => group.end(exited, self.grace.duration())?,
         };
         let ending = match ended {
             Ended::ExitedBefore(status) => Ending::ExitedBefore(status),
@@ -279,6 +284,12 @@ impl Child {
             },
         };
         self.life = Life::Ended(ending);
+        match &mut self.parent {
+            // The stub exits once it answered an end.
+            Parentage::Stub(link) => link.reap(),
+            #[cfg(any(test, feature = "test-support"))]
+            Parentage::Owner(_) => {}
+        }
         Ok(ending)
     }
 }

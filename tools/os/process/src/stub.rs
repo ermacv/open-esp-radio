@@ -19,7 +19,7 @@
 //! | stub | `R` refused | the operating system's error of the failed step |
 //! | stub | `X` exited | the leader's status, once it exited by itself |
 //! | stub | `D` ended | how the group was ended, and the leader's status |
-//! | stub | `F` end failed | the operating system's error and what is left |
+//! | stub | `F` end failed | the operating system's error, what is left, and the leader's status where its exit was read |
 //!
 //! The stub serves only a channel its parent made as the stub's own
 //! effective user (the pair's peer credentials); on any other it starts
@@ -40,8 +40,8 @@ use rustix::{
     event::{PollFd, PollFlags},
     fd::{AsFd, BorrowedFd, OwnedFd},
     net::{
-        AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
-        SendAncillaryMessage, SendFlags, SocketFlags, SocketType,
+        AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags,
+        SendAncillaryBuffer, SendAncillaryMessage, SendFlags, SocketFlags, SocketType,
     },
     process::Pid,
 };
@@ -146,7 +146,7 @@ pub(crate) enum Answer {
     Refused(i32),
     Exited(ExitStatus),
     Ended(Ended),
-    EndFailed(i32, Left),
+    EndFailed(i32, Left, Option<ExitStatus>),
 }
 
 fn encode_answer(answer: Answer) -> ([u8; ANSWER_SPACE], usize) {
@@ -175,13 +175,20 @@ fn encode_answer(answer: Answer) -> ([u8; ANSWER_SPACE], usize) {
             put.u8(kind);
             put.i32(status.into_raw());
         }
-        Answer::EndFailed(errno, left) => {
+        Answer::EndFailed(errno, left, exited) => {
             put.u8(END_FAILED);
             put.i32(errno);
             put.u8(match left {
                 Left::Group => 0,
                 Left::Process => 1,
             });
+            match exited {
+                Some(status) => {
+                    put.u8(1);
+                    put.i32(status.into_raw());
+                }
+                None => put.u8(0),
+            }
         }
     }
     let length = put.length;
@@ -191,7 +198,7 @@ fn encode_answer(answer: Answer) -> ([u8; ANSWER_SPACE], usize) {
 fn decode_answer(bytes: &[u8]) -> Option<Answer> {
     let mut take = Take(bytes);
     let answer = match take.u8()? {
-        STARTED => Answer::Started(Pid::from_raw(take.i32()?)?),
+        STARTED => Answer::Started(Pid::from_raw(take.i32().filter(|raw| *raw > 0)?)?),
         REFUSED => Answer::Refused(take.i32()?),
         EXITED => Answer::Exited(ExitStatus::from_raw(take.i32()?)),
         ENDED => {
@@ -211,7 +218,12 @@ fn decode_answer(bytes: &[u8]) -> Option<Answer> {
                 1 => Left::Process,
                 _ => return None,
             };
-            Answer::EndFailed(errno, left)
+            let exited = match take.u8()? {
+                0 => None,
+                1 => Some(ExitStatus::from_raw(take.i32()?)),
+                _ => return None,
+            };
+            Answer::EndFailed(errno, left, exited)
         }
         _ => return None,
     };
@@ -444,14 +456,15 @@ impl Link {
 
     /// The stub's next answer, waiting up to `timeout` (`None`: no
     /// timeout); `None` when none came. The channel's end is the stub's
-    /// death: an error.
+    /// death: an error. A packet longer than any answer is of no known
+    /// form: `length` is its whole length (`MSG_TRUNC`).
     pub(crate) fn receive(&self, timeout: Option<Duration>) -> std::io::Result<Option<Answer>> {
         if !readable(self.channel.as_fd(), timeout)? {
             return Ok(None);
         }
         let mut bytes = [0_u8; ANSWER_SPACE];
         let length = loop {
-            match rustix::net::recv(&self.channel, &mut bytes, RecvFlags::empty()) {
+            match rustix::net::recv(&self.channel, &mut bytes, RecvFlags::TRUNC) {
                 Ok((_, length)) => break length,
                 Err(rustix::io::Errno::INTR) => {}
                 Err(error) => return Err(error.into()),
@@ -479,8 +492,8 @@ impl Link {
         Ok(())
     }
 
-    /// The last resort: one write. A failed write means the stub is gone,
-    /// and its child with it.
+    /// The last resort: one write. A failed write means the stub is gone;
+    /// its child is not gone with it, and nothing here signals it.
     pub(crate) fn kill(&self) {
         let _ = rustix::net::send(
             &self.channel,
@@ -489,9 +502,12 @@ impl Link {
         );
     }
 
-    /// Reap the stub, which exits once it answered an end.
-    pub(crate) fn reap(&mut self) -> std::io::Result<()> {
-        self.stub.wait().map(drop)
+    /// Reap the stub, which exits once it answered an end. A wait for a
+    /// child of this process fails only where the child has been reaped
+    /// already (`ECHILD`: another wait took it, or this process ignores
+    /// SIGCHLD), which leaves no stub to reap; the end it answered stands.
+    pub(crate) fn reap(&mut self) {
+        let _ = self.stub.wait();
     }
 }
 
@@ -517,12 +533,22 @@ struct Start {
     stderr: Option<OwnedFd>,
 }
 
+/// The nanoseconds of a second.
+const NANOS_PER_SECOND: u32 = 1_000_000_000;
+
 fn decode_start(bytes: &[u8], mut descriptors: std::vec::IntoIter<OwnedFd>) -> Option<Start> {
     let mut take = Take(bytes);
     if take.u8()? != START {
         return None;
     }
-    let grace = Duration::new(take.u64()?, take.u32()?);
+    // A grace as `Duration` holds it: whole seconds, and nanoseconds below
+    // one second; nanoseconds of a second or more are of no known form.
+    let seconds = take.u64()?;
+    let nanoseconds = take
+        .u32()
+        .filter(|nanoseconds| *nanoseconds < NANOS_PER_SECOND)?;
+    let grace =
+        Duration::from_secs(seconds).checked_add(Duration::from_nanos(u64::from(nanoseconds)))?;
     let mut stream = |take: &mut Take<'_>| match take.u8() {
         Some(NULL) => Some(None),
         Some(DESCRIPTOR) => descriptors.next().map(Some),
@@ -557,7 +583,7 @@ fn decode_start(bytes: &[u8], mut descriptors: std::vec::IntoIter<OwnedFd>) -> O
 /// is the tool itself, which made the pair and then started the stub. Nor
 /// does it hold for a privilege that leaves the user identifier as it is
 /// (file capabilities).
-fn made_by_parent(channel: &OwnedFd) -> bool {
+fn made_by_parent(channel: BorrowedFd<'_>) -> bool {
     let Ok(peer) = rustix::net::sockopt::socket_peercred(channel) else {
         return false;
     };
@@ -568,39 +594,56 @@ fn made_by_parent(channel: &OwnedFd) -> bool {
 /// owner's end or its death. `arguments` are the program and its
 /// arguments.
 fn serve(arguments: Vec<OsString>) -> ExitCode {
-    let Ok(channel) = rustix::io::fcntl_dupfd_cloexec(std::io::stdin().as_fd(), 3) else {
-        return ExitCode::FAILURE;
-    };
-    if !made_by_parent(&channel) {
+    let stdin = std::io::stdin();
+    if !made_by_parent(stdin.as_fd()) {
         // Not our owner's channel: start nothing, answer nothing.
         return ExitCode::FAILURE;
     }
-    let Some((program, args)) = arguments.split_first() else {
-        return ExitCode::FAILURE;
+    let channel = match rustix::io::fcntl_dupfd_cloexec(stdin.as_fd(), 3) {
+        Ok(channel) => channel,
+        Err(error) => {
+            let _ = send_answer(stdin.as_fd(), Answer::Refused(error.raw_os_error()));
+            return ExitCode::FAILURE;
+        }
     };
-    let Some(start) = receive_start(&channel) else {
-        // The owner died before the start, or sent none: no child.
+    let start = match receive_start(&channel) {
+        Ok(start) => start,
+        // The owner died before the start: no child, and no one to answer.
+        Err(Unstarted::OwnerGone) => return ExitCode::FAILURE,
+        Err(Unstarted::Refused(errno)) => {
+            let _ = send_answer(channel.as_fd(), Answer::Refused(errno));
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some((program, args)) = arguments.split_first() else {
+        let _ = send_answer(
+            channel.as_fd(),
+            Answer::Refused(rustix::io::Errno::PROTO.raw_os_error()),
+        );
         return ExitCode::FAILURE;
     };
     let grace = start.grace;
     let mut group = match launch(program, args, start) {
         Ok(group) => group,
         Err(error) => {
-            let _ = send_answer(&channel, Answer::Refused(errno(&error)));
+            let _ = send_answer(channel.as_fd(), Answer::Refused(errno(&error)));
             return ExitCode::FAILURE;
         }
     };
-    let _ = send_answer(&channel, Answer::Started(group.pid()));
+    let _ = send_answer(channel.as_fd(), Answer::Started(group.pid()));
     let mut leader = Leader::Running;
     let request = loop {
         match next_event(&channel, &group, leader) {
             Event::LeaderExited => {
                 leader = match group.leader_exit() {
                     Ok(Some(status)) => {
-                        let _ = send_answer(&channel, Answer::Exited(status));
+                        let _ = send_answer(channel.as_fd(), Answer::Exited(status));
                         Leader::Exited(status)
                     }
-                    Ok(None) => Leader::Running,
+                    // The pidfd answers once the leader is a zombie, but its
+                    // parent cannot read the exit while a tracer holds it
+                    // (`ptrace`): read it again after a while.
+                    Ok(None) => Leader::Held,
                     // The pidfd answered without an exit to read: the end
                     // reads it again.
                     Err(_) => Leader::Unread,
@@ -611,15 +654,15 @@ fn serve(arguments: Vec<OsString>) -> ExitCode {
     };
     let exited = match leader {
         Leader::Exited(status) => Some(status),
-        Leader::Running | Leader::Unread => None,
+        Leader::Running | Leader::Held | Leader::Unread => None,
     };
     match request {
         Request::End => {
             let answer = match group.end(exited, grace) {
                 Ok(ended) => Answer::Ended(ended),
-                Err(failed) => Answer::EndFailed(failed.errno(), failed.left()),
+                Err(failed) => Answer::EndFailed(failed.errno(), failed.left(), failed.exited()),
             };
-            let _ = send_answer(&channel, answer);
+            let _ = send_answer(channel.as_fd(), answer);
         }
         Request::Kill => {
             let _ = group.kill();
@@ -636,11 +679,22 @@ fn serve(arguments: Vec<OsString>) -> ExitCode {
 enum Leader {
     /// Watched: its pidfd wakes the stub.
     Running,
+    /// Its pidfd answered, but a tracer holds its exit: read again after
+    /// [`HELD`].
+    Held,
     /// It exited by itself, and the owner was told.
     Exited(ExitStatus),
     /// Its pidfd answered without an exit to read; the end reads it again.
     Unread,
 }
+
+/// How long the stub waits before it reads again the exit of a leader a
+/// tracer holds: nothing wakes the stub when the tracer lets it go but a
+/// SIGCHLD, for which the stub sets no disposition.
+const HELD: rustix::time::Timespec = rustix::time::Timespec {
+    tv_sec: 0,
+    tv_nsec: 100_000_000,
+};
 
 /// What the stub's loop waits for.
 enum Event {
@@ -651,50 +705,80 @@ enum Event {
 enum Request {
     End,
     Kill,
-    /// The channel ended without a request.
+    /// The channel ended without a request, or carried what no owner sends.
     OwnerGone,
 }
 
+/// Wait until one of `fds` is ready or `timeout` passed; how many are.
+fn wait_for(
+    fds: &mut [PollFd<'_>],
+    timeout: Option<&rustix::time::Timespec>,
+) -> rustix::io::Result<usize> {
+    loop {
+        match rustix::event::poll(fds, timeout) {
+            Err(rustix::io::Errno::INTR) => {}
+            ready => return ready,
+        }
+    }
+}
+
 /// The next event: the leader's exit (watched until it was seen) or the
-/// owner's message, woken by either descriptor.
+/// owner's message, woken by either descriptor; for a leader a tracer
+/// holds, the end of [`HELD`]. The owner's message is read first: an end
+/// reads the leader's exit before it signals.
 fn next_event(channel: &OwnedFd, group: &Group, leader: Leader) -> Event {
     loop {
-        let mut fds = [
-            PollFd::new(channel, PollFlags::IN),
-            PollFd::from_borrowed_fd(group.pidfd(), PollFlags::IN),
-        ];
-        let watched = match leader {
-            Leader::Running => fds.get_mut(..),
-            Leader::Exited(_) | Leader::Unread => fds.get_mut(..1),
+        let (channel_ready, leader_ready) = match leader {
+            Leader::Running => {
+                let mut fds = [
+                    PollFd::new(channel, PollFlags::IN),
+                    PollFd::from_borrowed_fd(group.pidfd(), PollFlags::IN),
+                ];
+                if wait_for(&mut fds, None).is_err() {
+                    return Event::Request(Request::OwnerGone);
+                }
+                let [channel_ready, leader_ready] = fds.map(|fd| !fd.revents().is_empty());
+                (channel_ready, leader_ready)
+            }
+            Leader::Held | Leader::Exited(_) | Leader::Unread => {
+                let timeout = match leader {
+                    Leader::Held => Some(&HELD),
+                    Leader::Running | Leader::Exited(_) | Leader::Unread => None,
+                };
+                let mut fds = [PollFd::new(channel, PollFlags::IN)];
+                if wait_for(&mut fds, timeout).is_err() {
+                    return Event::Request(Request::OwnerGone);
+                }
+                let [channel_ready] = fds.map(|fd| !fd.revents().is_empty());
+                // A held leader is read again once the wait has passed.
+                (channel_ready, matches!(leader, Leader::Held))
+            }
         };
-        let Some(watched) = watched else {
-            return Event::Request(Request::OwnerGone);
-        };
-        match rustix::event::poll(watched, None) {
-            Ok(_) => {}
-            Err(rustix::io::Errno::INTR) => continue,
-            Err(_) => return Event::Request(Request::OwnerGone),
-        }
-        let [channel_ready, leader_ready] = fds.map(|fd| !fd.revents().is_empty());
         if channel_ready {
-            let mut byte = [0_u8; 1];
-            return Event::Request(
-                match rustix::net::recv(channel, &mut byte, RecvFlags::empty()) {
-                    Ok((_, 1)) if byte == [END] => Request::End,
-                    Ok((_, 1)) if byte == [KILL] => Request::Kill,
-                    Err(rustix::io::Errno::INTR) => continue,
-                    // The end of the channel, or what no owner sends.
-                    Ok(_) | Err(_) => Request::OwnerGone,
-                },
-            );
+            return Event::Request(request(channel));
         }
-        if leader_ready && matches!(leader, Leader::Running) {
+        if leader_ready {
             return Event::LeaderExited;
         }
     }
 }
 
-fn send_answer(channel: &OwnedFd, answer: Answer) -> std::io::Result<()> {
+/// The owner's request: one packet of one byte (`MSG_TRUNC` gives the
+/// packet's whole length).
+fn request(channel: &OwnedFd) -> Request {
+    let mut byte = [0_u8; 1];
+    loop {
+        return match rustix::net::recv(channel, &mut byte, RecvFlags::TRUNC) {
+            Ok((_, 1)) if byte == [END] => Request::End,
+            Ok((_, 1)) if byte == [KILL] => Request::Kill,
+            Err(rustix::io::Errno::INTR) => continue,
+            // The end of the channel, or what no owner sends.
+            Ok(_) | Err(_) => Request::OwnerGone,
+        };
+    }
+}
+
+fn send_answer(channel: BorrowedFd<'_>, answer: Answer) -> std::io::Result<()> {
     let (bytes, length) = encode_answer(answer);
     rustix::net::send(
         channel,
@@ -704,8 +788,22 @@ fn send_answer(channel: &OwnedFd, answer: Answer) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The start message, with its descriptors close-on-exec in the stub.
-fn receive_start(channel: &OwnedFd) -> Option<Start> {
+/// Why the stub starts nothing.
+enum Unstarted {
+    /// The channel ended before a start: the owner is gone.
+    OwnerGone,
+    /// A start the stub cannot serve, with the error it answers.
+    Refused(i32),
+}
+
+/// The start message, with its descriptors close-on-exec in the stub. A
+/// message longer than a start is `EMSGSIZE`; one of no known form
+/// `EPROTO`. A start whose descriptors the kernel did not all install
+/// (`MSG_CTRUNC`: the space holds every descriptor a start carries, so the
+/// stub had no room for one, and the kernel does not say why) is the error
+/// of allocating one more descriptor while those it did install are held,
+/// `EMFILE` or `ENFILE`; where that allocation succeeds, `EPROTO`.
+fn receive_start(channel: &OwnedFd) -> Result<Start, Unstarted> {
     let mut bytes = [0_u8; START_SPACE];
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST_DESCRIPTORS))];
     let mut control = RecvAncillaryBuffer::new(&mut space);
@@ -714,11 +812,11 @@ fn receive_start(channel: &OwnedFd) -> Option<Start> {
             channel,
             &mut [IoSliceMut::new(&mut bytes)],
             &mut control,
-            RecvFlags::CMSG_CLOEXEC,
+            RecvFlags::CMSG_CLOEXEC | RecvFlags::TRUNC,
         ) {
             Ok(received) => break received,
             Err(rustix::io::Errno::INTR) => {}
-            Err(_) => return None,
+            Err(error) => return Err(Unstarted::Refused(error.raw_os_error())),
         }
     };
     let mut descriptors = Vec::new();
@@ -727,7 +825,25 @@ fn receive_start(channel: &OwnedFd) -> Option<Start> {
             descriptors.extend(fds);
         }
     }
-    decode_start(bytes.get(..received.bytes)?, descriptors.into_iter())
+    if received.flags.contains(ReturnFlags::CTRUNC) {
+        let errno = match rustix::io::fcntl_dupfd_cloexec(channel, 0) {
+            Ok(_) => rustix::io::Errno::PROTO,
+            Err(error) => error,
+        };
+        return Err(Unstarted::Refused(errno.raw_os_error()));
+    }
+    if received.bytes == 0 && descriptors.is_empty() {
+        return Err(Unstarted::OwnerGone);
+    }
+    if received.flags.contains(ReturnFlags::TRUNC) || received.bytes > START_SPACE {
+        return Err(Unstarted::Refused(
+            rustix::io::Errno::MSGSIZE.raw_os_error(),
+        ));
+    }
+    bytes
+        .get(..received.bytes)
+        .and_then(|bytes| decode_start(bytes, descriptors.into_iter()))
+        .ok_or(Unstarted::Refused(rustix::io::Errno::PROTO.raw_os_error()))
 }
 
 /// Start the child as the leader of its group, with the streams the start

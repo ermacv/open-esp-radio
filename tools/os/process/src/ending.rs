@@ -74,12 +74,15 @@ pub enum Left {
     Process,
 }
 
-/// An end that could not be done: the operating system's error and what
-/// is known to be left.
+/// An end that could not be done: the operating system's error, what is
+/// known to be left and, where it was read before the end failed, the
+/// leader's status: its exit by itself is a confirmed result, and the
+/// failure of the end beside it does not take it away.
 #[derive(Debug)]
 pub struct EndFailed {
     error: std::io::Error,
     left: Left,
+    exited: Option<ExitStatus>,
 }
 
 impl EndFailed {
@@ -87,6 +90,7 @@ impl EndFailed {
         Self {
             error: error.into(),
             left: Left::Group,
+            exited: None,
         }
     }
 
@@ -94,12 +98,28 @@ impl EndFailed {
         Self {
             error: error.into(),
             left: Left::Process,
+            exited: None,
         }
+    }
+
+    /// This failure, of an end of a leader that had exited by itself with
+    /// `status` where it is known.
+    pub(crate) fn after_exit(mut self, status: Option<ExitStatus>) -> Self {
+        if let Some(status) = status {
+            self.exited = Some(status);
+        }
+        self
     }
 
     /// What is known to be left.
     pub fn left(&self) -> Left {
         self.left
+    }
+
+    /// The leader's status, where it had exited by itself and its exit was
+    /// read before the end failed.
+    pub fn exited(&self) -> Option<ExitStatus> {
+        self.exited
     }
 
     /// The operating system's error number, or `EIO` for an error it did
@@ -111,10 +131,11 @@ impl EndFailed {
     }
 
     /// The failure a stub told of.
-    pub(crate) fn told(errno: i32, left: Left) -> Self {
+    pub(crate) fn told(errno: i32, left: Left, exited: Option<ExitStatus>) -> Self {
         Self {
             error: std::io::Error::from_raw_os_error(errno),
             left,
+            exited,
         }
     }
 }
@@ -125,7 +146,11 @@ impl std::fmt::Display for EndFailed {
             Left::Group => "its leader is unreaped and its process group may still be alive",
             Left::Process => "the process is unreaped and may still be alive",
         };
-        write!(f, "the child could not be ended ({}): {left}", self.error)
+        write!(f, "the child could not be ended ({}): {left}", self.error)?;
+        match self.exited {
+            Some(status) => write!(f, "; its leader had exited by itself with {status}"),
+            None => Ok(()),
+        }
     }
 }
 
