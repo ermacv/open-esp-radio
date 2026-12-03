@@ -143,7 +143,15 @@ pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Impo
             imported.records.push(record.to_owned());
         }
     }
-    oer_tools_os_durable::atomic_write(&arbiter.state_path(), &serde_json::to_vec_pretty(&state)?)?;
+    oer_tools_os_durable::atomic_write(&arbiter.state_path(), &serde_json::to_vec_pretty(&state)?)
+        .map_err(|error| match error {
+            // Not replaced, or replaced and not known to be durable: either
+            // fails this call.
+            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+                Box::<dyn std::error::Error + Send + Sync>::from(error)
+            }
+        })?;
     let parent = previous
         .parent()
         .ok_or("the previous arbiter directory has no parent")?;

@@ -2,6 +2,7 @@
 
 use std::{fs, path::Path};
 
+use oer_tools_os_durable::jsonl::{Durability, Repair};
 use serde::{Deserialize, Serialize};
 
 /// A history larger than this keeps only its newest records.
@@ -73,15 +74,19 @@ impl LeaseRecord {
     }
 }
 
-/// Append a record. Callers hold the state lock, which also serializes the
-/// rewrite that bounds the file.
-/// Append `record` to the history at `path`, keeping it bounded.
-pub fn append(path: &Path, record: &LeaseRecord) -> crate::Result<()> {
-    oer_tools_os_durable::jsonl::append(path, record)?;
-    if fs::metadata(path)?.len() > MAX_BYTES {
-        oer_tools_os_durable::jsonl::retain_newest::<LeaseRecord>(path, RETAINED_RECORDS)?;
+/// Append `record` to the history at `path`, keeping it bounded, and
+/// answer what a torn tail's cut kept. The history is telemetry: the
+/// append is not synced. Its one writer is the LAB service (its instance
+/// lock, `service.lock`), which appends under its state's mutex; that also
+/// serializes the rewrite that bounds the file.
+pub fn append(path: &Path, record: &LeaseRecord) -> crate::Result<Repair> {
+    let appended = oer_tools_os_durable::jsonl::append(path, record, Durability::Cached)?;
+    if fs::metadata(path)?.len() <= MAX_BYTES {
+        return Ok(appended);
     }
-    Ok(())
+    let trimmed =
+        oer_tools_os_durable::jsonl::retain_newest::<LeaseRecord>(path, RETAINED_RECORDS)?;
+    Ok(crate::journal::first_cut(appended, trimmed))
 }
 
 /// Records in append order; lines another version cannot parse are skipped.
@@ -105,7 +110,14 @@ pub fn rename_owner(path: &Path, old: &str, new: &str) -> crate::Result<()> {
         }
         renamed.push('\n');
     }
-    oer_tools_os_durable::atomic_write(path, renamed.as_bytes())
+    oer_tools_os_durable::atomic_write(path, renamed.as_bytes()).map_err(|error| match error {
+        // Not replaced, or replaced and not known to be durable: either
+        // fails this call.
+        error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+        | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+            Box::<dyn std::error::Error + Send + Sync>::from(error)
+        }
+    })
 }
 
 /// The lease history, a telemetry view (estimates, status): lines another
@@ -150,9 +162,43 @@ mod tests {
         append(&path, &record).unwrap();
         assert_eq!(read(&path).unwrap(), [record.clone(), record.clone()]);
         for _ in 0..RETAINED_RECORDS + 10 {
-            oer_tools_os_durable::jsonl::append(&path, &record).unwrap();
+            oer_tools_os_durable::jsonl::append(&path, &record, Durability::Cached).unwrap();
         }
         oer_tools_os_durable::jsonl::retain_newest::<LeaseRecord>(&path, RETAINED_RECORDS).unwrap();
         assert_eq!(read(&path).unwrap().len(), RETAINED_RECORDS);
+    }
+
+    #[test]
+    fn the_service_appends_to_a_history_with_a_torn_tail_without_loss() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = crate::Arbiter::at(directory.path()).unwrap().history_path();
+        let record = LeaseRecord {
+            id: 1,
+            owner: "phy".into(),
+            work: "run x".into(),
+            granted_unix: 10,
+            released_unix: 70,
+            outcome: LeaseOutcome::Abandoned,
+            charged_ms: 60_000,
+            balance_after_ms: -60_000,
+            reason: None,
+            preempted: None,
+            scenarios: Vec::new(),
+            run: None,
+            unknown: Default::default(),
+        };
+        assert_eq!(append(&path, &record).unwrap(), Repair::Clean);
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"{\"id\":2,\"own")
+            .unwrap();
+        assert_eq!(read(&path).unwrap(), std::slice::from_ref(&record));
+        let Repair::Cut(kept) = append(&path, &record).unwrap() else {
+            panic!("the torn tail was not cut");
+        };
+        assert_eq!(fs::read(&kept.path).unwrap(), b"{\"id\":2,\"own");
+        assert_eq!(read(&path).unwrap(), [record.clone(), record]);
     }
 }

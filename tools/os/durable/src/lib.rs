@@ -34,40 +34,155 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 /// Distinguishes concurrent temporary files written by one process.
 static UNIQUE_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// What the crate's writes ask of the disk: the seam its tests replace to
+/// make a write or a sync fail. [`System`] is the operating system's.
+pub(crate) trait Disk {
+    /// Write all of `bytes` to `file`.
+    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        file.write_all(bytes)
+    }
+
+    /// Make `file`'s data and size durable.
+    fn sync_data(&self, file: &File) -> std::io::Result<()> {
+        file.sync_data()
+    }
+
+    /// Make `file`'s data and metadata durable.
+    fn sync_all(&self, file: &File) -> std::io::Result<()> {
+        file.sync_all()
+    }
+
+    /// Make the names in `directory` durable.
+    fn sync_directory(&self, directory: &Path) -> std::io::Result<()> {
+        File::open(directory)?.sync_all()
+    }
+}
+
+/// The operating system's disk.
+pub(crate) struct System;
+
+impl Disk for System {}
+
+/// Create `directory` and every missing ancestor, and make each link the
+/// call created durable: the directory that holds it is synced. A link
+/// another process creates meanwhile is taken as it is.
+pub fn create_directories(directory: &Path) -> Result<()> {
+    create_directories_with(&System, directory)
+}
+
+pub(crate) fn create_directories_with(disk: &impl Disk, directory: &Path) -> Result<()> {
+    // The missing ancestors, innermost first; the root and a relative
+    // path's empty start always exist.
+    let missing: Vec<&Path> = directory
+        .ancestors()
+        .take_while(|ancestor| !ancestor.as_os_str().is_empty() && !ancestor.is_dir())
+        .collect();
+    for created in missing.iter().rev() {
+        match fs::create_dir(created) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && created.is_dir() => {
+            }
+            Err(error) => return Err(format!("create {}: {error}", created.display()).into()),
+        }
+    }
+    for created in missing.iter().rev() {
+        let holder = match created.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        disk.sync_directory(holder)
+            .map_err(|error| format!("sync {}: {error}", holder.display()))?;
+    }
+    Ok(())
+}
+
+/// Why a replacement did not end in a durable new file. The acceptance
+/// point is the rename: before it nothing changed, after it the new content
+/// is in place.
+#[derive(Debug)]
+pub enum ReplaceError {
+    /// The file at the path is as it was; no temporary of this call is
+    /// left, or the error names the one that is.
+    NotReplaced(Box<dyn std::error::Error + Send + Sync>),
+    /// The new content is in place and visible; that it survives a crash is
+    /// not known.
+    NotKnownDurable(Box<dyn std::error::Error + Send + Sync>),
+}
+
+impl std::fmt::Display for ReplaceError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotReplaced(error) => write!(formatter, "{error}"),
+            Self::NotKnownDurable(error) => write!(
+                formatter,
+                "replaced, but not known to survive a crash: {error}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ReplaceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::NotReplaced(error) | Self::NotKnownDurable(error) => Some(error.as_ref()),
+        }
+    }
+}
+
 /// Replace `path` atomically with `value` as pretty JSON and a final newline.
-pub fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
-    let mut bytes = serde_json::to_vec_pretty(value)?;
+pub fn atomic_json(path: &Path, value: &impl Serialize) -> std::result::Result<(), ReplaceError> {
+    let mut bytes = serde_json::to_vec_pretty(value)
+        .map_err(|error| ReplaceError::NotReplaced(error.into()))?;
     bytes.push(b'\n');
     atomic_write(path, &bytes)
 }
 
 /// Replace `path` atomically with `bytes`: a reader sees the old or the new
 /// content, never a part, and the new content survives a crash once this
-/// returns. Creates the parent directory.
-pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| format!("path has no parent: {}", path.display()))?;
-    fs::create_dir_all(parent)?;
+/// returns `Ok`. Creates the parent directory and every missing ancestor,
+/// each made durable. An error is [`ReplaceError::NotReplaced`] before the
+/// rename and [`ReplaceError::NotKnownDurable`] after it.
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::result::Result<(), ReplaceError> {
+    atomic_write_with(&System, path, bytes)
+}
+
+pub(crate) fn atomic_write_with(
+    disk: &impl Disk,
+    path: &Path,
+    bytes: &[u8],
+) -> std::result::Result<(), ReplaceError> {
+    let parent = path.parent().ok_or_else(|| {
+        ReplaceError::NotReplaced(format!("path has no parent: {}", path.display()).into())
+    })?;
+    create_directories_with(disk, parent).map_err(ReplaceError::NotReplaced)?;
     let counter = UNIQUE_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let file_name = path
         .file_name()
-        .ok_or_else(|| format!("path has no file name: {}", path.display()))?
+        .ok_or_else(|| {
+            ReplaceError::NotReplaced(format!("path has no file name: {}", path.display()).into())
+        })?
         .to_string_lossy();
     let temporary = parent.join(format!(".{file_name}.tmp-{}-{counter}", std::process::id()));
-    let result = (|| -> Result<()> {
+    let staged = (|| -> Result<()> {
         let mut file = OpenOptions::new()
             .create_new(true)
             .write(true)
             .open(&temporary)?;
-        file.write_all(bytes)?;
-        file.flush()?;
-        file.sync_all()?;
+        disk.write(&mut file, bytes)?;
+        disk.sync_all(&file)?;
         fs::rename(&temporary, path)?;
-        File::open(parent)?.sync_all()?;
         Ok(())
     })();
-    result.map_err(|error| after_cleanup(error, &temporary, fs::remove_file(&temporary)))
+    staged.map_err(|error| {
+        ReplaceError::NotReplaced(after_cleanup(
+            error,
+            &temporary,
+            fs::remove_file(&temporary),
+        ))
+    })?;
+    disk.sync_directory(parent).map_err(|error| {
+        ReplaceError::NotKnownDurable(format!("sync {}: {error}", parent.display()).into())
+    })
 }
 
 /// The refusal of a replacement whose temporary was then removed: `error`
@@ -198,8 +313,76 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let blocked = directory.path().join("blocked");
         fs::create_dir(&blocked).unwrap();
-        let error = atomic_write(&blocked, b"bytes").unwrap_err();
+        let ReplaceError::NotReplaced(error) = atomic_write(&blocked, b"bytes").unwrap_err() else {
+            panic!("a refused rename is not \"not replaced\"");
+        };
         assert!(error.downcast_ref::<std::io::Error>().is_some(), "{error}");
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    /// A disk whose file writes or whose directory syncs fail, recording
+    /// every directory it is asked to sync.
+    #[derive(Default)]
+    struct Failing {
+        write_fails: bool,
+        directory_sync_fails: bool,
+        directories: std::cell::RefCell<Vec<std::path::PathBuf>>,
+    }
+
+    impl Disk for Failing {
+        fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+            if self.write_fails {
+                return Err(std::io::Error::other("no space left"));
+            }
+            file.write_all(bytes)
+        }
+
+        fn sync_directory(&self, directory: &Path) -> std::io::Result<()> {
+            self.directories.borrow_mut().push(directory.to_owned());
+            if self.directory_sync_fails {
+                return Err(std::io::Error::other("input/output error"));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_failure_before_the_rename_leaves_the_old_file_and_one_after_it_the_new() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.json");
+        atomic_write(&path, b"old").unwrap();
+        let before = Failing {
+            write_fails: true,
+            ..Failing::default()
+        };
+        assert!(matches!(
+            atomic_write_with(&before, &path, b"new"),
+            Err(ReplaceError::NotReplaced(_))
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        let after = Failing {
+            directory_sync_fails: true,
+            ..Failing::default()
+        };
+        let error = atomic_write_with(&after, &path, b"new").unwrap_err();
+        assert!(matches!(error, ReplaceError::NotKnownDurable(_)), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_replacement_syncs_each_directory_it_created_and_its_own() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("a/b/state.json");
+        let disk = Failing::default();
+        atomic_write_with(&disk, &path, b"new").unwrap();
+        assert_eq!(
+            *disk.directories.borrow(),
+            [
+                directory.path().to_owned(),
+                directory.path().join("a"),
+                directory.path().join("a/b"),
+            ]
+        );
     }
 }

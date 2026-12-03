@@ -152,7 +152,16 @@ fn one(input: &Path, output: &Path, root: &Path) -> Result<()> {
     };
     summary.contents(input)?;
     std::fs::create_dir_all(output)?;
-    oer_tools_os_durable::atomic_json(&output.join(FILE), &summary)?;
+    oer_tools_os_durable::atomic_json(&output.join(FILE), &summary).map_err(
+        |error| match error {
+            // Not replaced, or replaced and not known to be durable: either
+            // fails this call.
+            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+                Box::<dyn std::error::Error + Send + Sync>::from(error)
+            }
+        },
+    )?;
     eprintln!("sizes-refresh: {} → {}", input.display(), output.display());
     Ok(())
 }
