@@ -70,8 +70,8 @@
 
 use std::{process::ExitCode, time::Duration};
 
-use oer_protocols_hil_protocol::{Endpoint, Key, Message};
-use oer_tools_hil_link::{Boot, CallError, Completeness, Cursor, Health, Link, Posted, Received};
+use oer_protocols_hil_protocol::{Endpoint, Key};
+use oer_tools_hil_link::{Boot, CallError, Health, Link, Posted};
 
 mod build;
 mod dut;
@@ -231,7 +231,7 @@ pub fn check(condition: bool, what: impl Into<String>) -> Result<(), Failure> {
 }
 
 /// A case's access to the devices under test and the stand's equipment.
-/// Its own requests, resets and events go to a scenario's one device; in a
+/// Its own requests, resets and counters go to a scenario's one device; in a
 /// scenario of several roles they leave the case incomplete, and
 /// [`Cx::device`] reaches each device by its role.
 pub struct Cx<'a> {
@@ -322,31 +322,6 @@ impl<'a> Cx<'a> {
         timeout: Duration,
     ) -> Result<E::Response, Failure> {
         self.only_mut()?.call(request, timeout)
-    }
-
-    /// [`DeviceCx::events`] on the device.
-    pub fn events(&self) -> Result<Cursor, Failure> {
-        self.only()?.events()
-    }
-
-    /// [`DeviceCx::take_message`] on the device.
-    pub fn take_message(
-        &self,
-        cursor: &mut Cursor,
-        matches: impl Fn(&Received) -> bool,
-        timeout: Duration,
-    ) -> Result<Option<Received>, Failure> {
-        self.only()?.take_message(cursor, matches, timeout)
-    }
-
-    /// [`DeviceCx::event`] on the device.
-    pub fn event<M: Message>(&self, cursor: &mut Cursor, timeout: Duration) -> Result<M, Failure> {
-        self.only()?.event(cursor, timeout)
-    }
-
-    /// [`DeviceCx::completeness`] on the device.
-    pub fn completeness(&self, cursor: &Cursor) -> Result<Completeness, Failure> {
-        self.only()?.completeness(cursor)
     }
 
     /// [`DeviceCx::health`] on the device.
@@ -478,56 +453,6 @@ impl<'a> DeviceCx<'a> {
             self.unconfirmed = None;
         }
         result.map_err(failure)
-    }
-
-    /// A cursor over the running boot's messages from now on: made before
-    /// a request, it sees the request's events, also those that come
-    /// before its response.
-    pub fn events(&self) -> Result<Cursor, Failure> {
-        Ok(self.link()?.cursor(&self.boot))
-    }
-
-    /// The first message `cursor` has not read that `matches` accepts,
-    /// waiting up to `timeout`; `None` when none came. The cursor moves past
-    /// the messages it refused; another cursor reads them on its own.
-    pub fn take_message(
-        &self,
-        cursor: &mut Cursor,
-        matches: impl Fn(&Received) -> bool,
-        timeout: Duration,
-    ) -> Result<Option<Received>, Failure> {
-        self.link()?.take(cursor, matches, timeout).map_err(failure)
-    }
-
-    /// The first `M` `cursor` has not read, waiting up to `timeout`. None came:
-    /// the case fails when the cursor's interval is complete and is
-    /// incomplete when a message of it was lost, which may have been the
-    /// `M`.
-    pub fn event<M: Message>(&self, cursor: &mut Cursor, timeout: Duration) -> Result<M, Failure> {
-        if let Some(message) = self.take_message(cursor, Received::is::<M>, timeout)? {
-            return message
-                .decode::<M>()
-                .unwrap_or(Err(CallError::Payload { path: M::PATH }))
-                .map_err(failure);
-        }
-        match self.completeness(cursor)? {
-            Completeness::Complete => {
-                Err(Failure::Fail(format!("no {} within {timeout:?}", M::PATH)))
-            }
-            Completeness::Lossy => Err(Failure::Incomplete(format!(
-                "no {} within {timeout:?}, and a message of the interval was lost",
-                M::PATH
-            ))),
-            Completeness::Ended { boot_id } => Err(Failure::Fail(format!(
-                "the device rebooted into boot {boot_id:016x} before {}",
-                M::PATH
-            ))),
-        }
-    }
-
-    /// Whether every message of `cursor`'s interval arrived and was kept.
-    pub fn completeness(&self, cursor: &Cursor) -> Result<Completeness, Failure> {
-        Ok(self.link()?.completeness(cursor))
     }
 
     /// What the link observed of the wire.

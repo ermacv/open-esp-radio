@@ -106,7 +106,7 @@ fn a_frame_of_another_type_is_not_decoded_as_this_one() {
 
 #[test]
 fn rejects_an_event_on_the_command_endpoint() {
-    let expected = Envelope::new(7, 1, 0, 1, crate::base::Accepted);
+    let expected = Envelope::new(7, 1, 0, 1, Answered);
     let mut encoder = FrameEncoder::new();
     let frame = encoder.encode(&expected).unwrap();
     let mut decoder = FrameDecoder::new();

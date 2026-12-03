@@ -95,75 +95,48 @@ fn the_largest_post_mortem_fits_a_frame() {
     extern crate std;
     use std::string::String;
     let text = |bytes: usize| String::from("x").repeat(bytes);
-    let hart = HartState {
-        responded: true,
-        mepc: u32::MAX,
-        ra: u32::MAX,
-        sp: u32::MAX,
-        mcause: u32::MAX,
-        mstatus: u32::MAX,
-    };
-    let faults = [
-        Fault::Hang(HangFault {
-            detected_uptime_ms: u32::MAX,
-            stalled_executors: u8::MAX,
-            harts: [hart; 2],
-            samples: [u32::MAX; 16],
-            stalled_task: Some(TaskStall {
-                slot: TaskSlot::SessionEvidence,
-                pending_ms: u32::MAX,
+    let fault = Fault::Exception(ExceptionFault {
+        trap: TrapState {
+            hart: u8::MAX,
+            mcause: u32::MAX,
+            mepc: u32::MAX,
+            mtval: u32::MAX,
+            ra: u32::MAX,
+            sp: u32::MAX,
+            mscratch: u32::MAX,
+        },
+        observed: Some(TrapObservation {
+            stopped: true,
+            mtvec: u32::MAX,
+            mtvt: u32::MAX,
+            pending: [u32::MAX; TRAP_SOURCE_WORDS],
+            line: Some(TrapLine {
+                vector: u16::MAX,
+                slot: u32::MAX,
+                state: u32::MAX,
+                routed: [u32::MAX; TRAP_SOURCE_WORDS],
             }),
         }),
-        Fault::Panic(PanicFault {
+    });
+    let boot = BootEvidence {
+        reset_reason: ResetReason::CpuLockup,
+        raw_reset_reason: u8::MAX,
+        post_mortem: Some(PostMortemSummary {
+            boot_count: u32::MAX,
+            checkpoints: u8::MAX,
+            fault: Some(fault),
+        }),
+        platform_panic: Some(PlatformPanic {
+            hart: u8::MAX,
+            in_interrupt: true,
+            interrupted_pc: Some(u32::MAX),
             file: text(48).as_str().try_into().unwrap(),
             line: u32::MAX,
-            message: text(96).as_str().try_into().unwrap(),
+            column: u32::MAX,
         }),
-        Fault::Exception(ExceptionFault {
-            trap: TrapState {
-                hart: u8::MAX,
-                mcause: u32::MAX,
-                mepc: u32::MAX,
-                mtval: u32::MAX,
-                ra: u32::MAX,
-                sp: u32::MAX,
-                mscratch: u32::MAX,
-            },
-            observed: Some(TrapObservation {
-                stopped: true,
-                mtvec: u32::MAX,
-                mtvt: u32::MAX,
-                pending: [u32::MAX; TRAP_SOURCE_WORDS],
-                line: Some(TrapLine {
-                    vector: u16::MAX,
-                    slot: u32::MAX,
-                    state: u32::MAX,
-                    routed: [u32::MAX; TRAP_SOURCE_WORDS],
-                }),
-            }),
-        }),
-    ];
-    for fault in faults {
-        let boot = BootEvidence {
-            reset_reason: ResetReason::CpuLockup,
-            raw_reset_reason: u8::MAX,
-            post_mortem: Some(PostMortemSummary {
-                boot_count: u32::MAX,
-                checkpoints: u8::MAX,
-                fault: Some(fault),
-            }),
-            platform_panic: Some(PlatformPanic {
-                hart: u8::MAX,
-                in_interrupt: true,
-                interrupted_pc: Some(u32::MAX),
-                file: text(48).as_str().try_into().unwrap(),
-                line: u32::MAX,
-                column: u32::MAX,
-            }),
-        };
-        let expected = Envelope::new(u64::MAX, u32::MAX, u64::MAX, u32::MAX, boot);
-        assert_eq!(transmit(&expected), expected);
-    }
+    };
+    let expected = Envelope::new(u64::MAX, u32::MAX, u64::MAX, u32::MAX, boot);
+    assert_eq!(transmit(&expected), expected);
     let mut checkpoints = heapless::Vec::new();
     for _ in 0..POST_MORTEM_CHECKPOINT_PAGE {
         checkpoints

@@ -27,7 +27,6 @@ crate::messages! {
     topic PostMortemCheckpoints = "base/post-mortem";
     endpoint GetLinkHealth = "base/link-health/get" => LinkHealth;
     topic LinkHealth = "base/link-health";
-    topic Accepted = "base/accepted";
 }
 
 /// This boot's Hello again: for a host that attaches to a running device or
@@ -109,10 +108,6 @@ pub fn reply<M: Message>(
         body,
     )
 }
-
-/// `base/accepted`.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Accepted;
 
 #[cfg(test)]
 mod tests;

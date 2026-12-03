@@ -23,8 +23,8 @@ tools/
               fixture/ the Linux fixture contract (a library), fixture-install/ the
               privileged installer and launchers, fixture-helpers/ the Linux helper
               programs, linux-net/ their provider
-  hil/        the host end of the HIL core: link/ the board's serial link, harness/ a
-              scenario program's life cycle, cli/ is `cargo hil` (scenarios: hil/scenarios/)
+  hil/        link/ the host end of the HIL core, harness/ a scenario program's run,
+              cli/ is `cargo hil` (scenarios: hil/scenarios/)
   vendor/     the vendor comparison, lineage, provenance and the PHY archive audit; cli/ is
               `cargo vendor-check`, scenario-cli/ the typed vendor scenarios and reviewer commands
 ```

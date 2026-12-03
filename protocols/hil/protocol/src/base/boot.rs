@@ -2,39 +2,6 @@
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
-/// A task whose progress the hang watchdog checks while work waits for it.
-///
-/// Append new slots only; the post-mortem record stores a slot's position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
-#[serde(rename_all = "kebab-case")]
-pub enum TaskSlot {
-    /// The protocol console's command consumer, while a command waits.
-    Console,
-    /// A session's evidence publication after its traffic ends.
-    SessionEvidence,
-}
-
-impl TaskSlot {
-    pub const ALL: [Self; 2] = [Self::Console, Self::SessionEvidence];
-
-    /// The slot's identifier in post-mortems and failure messages.
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Console => "console",
-            Self::SessionEvidence => "session-evidence",
-        }
-    }
-}
-
-/// A task that made no progress on pending work while the executors ran.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
-pub struct TaskStall {
-    pub slot: TaskSlot,
-    /// How long the work had waited when the watchdog recorded the hang,
-    /// its deadline plus the sampling time.
-    pub pending_ms: u32,
-}
-
 /// Platform reset classification, independent of radio protocol resets.
 /// [`BootEvidence::raw_reset_reason`] keeps the chip's own code, so a reason
 /// this classification merges or does not name is never lost.
@@ -109,47 +76,7 @@ pub const CHECKPOINT_NAME_BYTES: usize = 16;
 /// How the previous boot ended, when it did not end by an ordinary reset.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
 pub enum Fault {
-    Hang(HangFault),
-    Panic(PanicFault),
     Exception(ExceptionFault),
-}
-
-/// A watchdog found an executor making no progress and reset the chip.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
-pub struct HangFault {
-    pub detected_uptime_ms: u32,
-    /// One bit per executor that stopped advancing its heartbeat.
-    pub stalled_executors: u8,
-    /// The context each hart was interrupted in, by hart index.
-    pub harts: [HartState; 2],
-    /// The stalled hart's preempted instruction at successive checks.
-    pub samples: [u32; 16],
-    /// The task that stalled while both executors ran, when that was the
-    /// hang; `stalled_executors` is then zero.
-    pub stalled_task: Option<TaskStall>,
-}
-
-/// Where a hart was interrupted.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Schema)]
-pub struct HartState {
-    /// Whether the hart took the sampling interrupt; a hart that did not
-    /// has its interrupts masked, and its other fields are zero.
-    pub responded: bool,
-    pub mepc: u32,
-    pub ra: u32,
-    pub sp: u32,
-    pub mcause: u32,
-    pub mstatus: u32,
-}
-
-/// The previous boot panicked.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
-pub struct PanicFault {
-    pub file: heapless::String<48>,
-    pub line: u32,
-    /// The panic's message when it is a static string; empty for a message
-    /// with arguments, which the panic path does not format.
-    pub message: heapless::String<96>,
 }
 
 /// The previous boot took a CPU exception.

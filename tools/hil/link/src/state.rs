@@ -1,23 +1,17 @@
-//! What the worker shares with the callers: the running boot with its kept
-//! messages, the requests waiting for their responses and the counters.
+//! What the worker shares with the callers: the running boot, the requests
+//! waiting for their responses and the counters.
 //!
-//! A message of the running boot has a position: its `message_sequence`
-//! extended past wrap-around. A response goes to its request's slot; every
-//! other message is kept in a bounded ring, where a newer one displaces the
-//! oldest. Reading leaves the ring as it is: each cursor keeps its own
-//! position. A position the device skipped or the ring displaced is lost;
-//! lost positions only grow, so the highest one tells a cursor whether the
-//! part it has not read lost one.
+//! A device message goes to the slot of the request that waits for it. The
+//! boot's Hello is the boot's, which the link holds. Every other message
+//! (a late answer to a forgotten request, an answer of another key or
+//! another session, anything the device sent unasked) is counted as
+//! unawaited and dropped: the link keeps no message nobody waits for.
 
 use std::collections::VecDeque;
 
 use oer_protocols_hil_protocol::{Key, Message, base::Hello};
 
 use crate::{Boot, BootStats, Health, LinkError, Received};
-
-/// Device messages of the running boot the link keeps for a cursor; the
-/// oldest one makes room for a newer and is lost.
-pub const EVENT_CAPACITY: usize = 4096;
 
 /// Requests that may wait for their responses at once.
 pub const MAX_PENDING: usize = 16;
@@ -41,12 +35,8 @@ struct Slot {
 struct Running {
     stats: BootStats,
     hello: Option<Hello>,
-    /// The device sequence number and position the next message carries.
+    /// The device sequence number the next message carries.
     sequence: u32,
-    position: u64,
-    /// The highest position the device skipped or the ring displaced.
-    lost_through: Option<u64>,
-    kept: VecDeque<(u64, Received)>,
 }
 
 impl Running {
@@ -58,15 +48,7 @@ impl Running {
             },
             hello: None,
             sequence: message.message_sequence,
-            position: u64::from(message.message_sequence),
-            lost_through: None,
-            kept: VecDeque::new(),
         }
-    }
-
-    /// Lose `position`.
-    fn lose(&mut self, position: u64) {
-        self.lost_through = self.lost_through.max(Some(position));
     }
 }
 
@@ -82,19 +64,6 @@ pub(crate) struct State {
     /// Lines lost since the last [`Self::take_notes`].
     notes_unreported: u64,
     failure: Option<LinkError>,
-}
-
-/// Whether a cursor's interval of its boot holds every message.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Completeness {
-    /// Every message since the cursor started is kept or was taken.
-    Complete,
-    /// A message since the cursor started is lost: the device skipped it or
-    /// the link displaced it before anyone took it.
-    Lossy,
-    /// The device runs boot `boot_id` now: the cursor's boot ended, and no
-    /// later message of it can come.
-    Ended { boot_id: u64 },
 }
 
 impl State {
@@ -131,7 +100,7 @@ impl State {
     }
 
     /// Takes `message` into the boot accounting, then into its request's
-    /// slot or the kept messages.
+    /// slot; a message no slot waits for is counted and dropped.
     pub(crate) fn receive(&mut self, message: Received) {
         if message.boot_id == 0 {
             self.fail(LinkError::Protocol(
@@ -139,7 +108,7 @@ impl State {
             ));
             return;
         }
-        let position = match self.running.as_mut() {
+        match self.running.as_mut() {
             Some(running) if running.stats.boot_id == message.boot_id => {
                 let missing = message.message_sequence.wrapping_sub(running.sequence);
                 if missing > u32::MAX / 2 {
@@ -150,31 +119,22 @@ impl State {
                     self.fail(error);
                     return;
                 }
-                let position = running.position.saturating_add(u64::from(missing));
-                if missing > 0 {
-                    running.stats.missing = running.stats.missing.saturating_add(missing.into());
-                    running.lose(position.saturating_sub(1));
-                }
-                position
+                running.stats.missing = running.stats.missing.saturating_add(missing.into());
             }
             _ => {
                 self.boots = self.boots.saturating_add(1);
-                let running = Running::new(&message);
-                let position = running.position;
-                if let Some(ended) = self.running.replace(running) {
+                if let Some(ended) = self.running.replace(Running::new(&message)) {
                     if self.past.len() == PAST_BOOTS {
                         self.past.pop_front();
                     }
                     self.past.push_back(ended.stats);
                 }
-                position
             }
-        };
+        }
         let Some(running) = self.running.as_mut() else {
             return;
         };
         running.sequence = message.message_sequence.wrapping_add(1);
-        running.position = position.saturating_add(1);
         let hello = message.decode::<Hello>().and_then(Result::ok);
         if hello.is_some() {
             running.hello = hello;
@@ -191,16 +151,9 @@ impl State {
             return;
         }
         // A Hello outside a request is the boot's, which the link holds.
-        if hello.is_some() {
-            return;
+        if hello.is_none() {
+            running.stats.unawaited = running.stats.unawaited.saturating_add(1);
         }
-        if running.kept.len() == EVENT_CAPACITY
-            && let Some((displaced, _)) = running.kept.pop_front()
-        {
-            running.stats.displaced = running.stats.displaced.saturating_add(1);
-            running.lose(displaced);
-        }
-        running.kept.push_back((position, message));
     }
 
     /// Reserve a slot for the response to `request_id` of `boot_id`;
@@ -228,69 +181,9 @@ impl State {
             .take()
     }
 
-    /// Release `request_id`'s slot: a later response is kept as any other
-    /// message.
+    /// Release `request_id`'s slot: a later response is unawaited.
     pub(crate) fn forget(&mut self, request_id: u32) {
         self.pending.retain(|slot| slot.request_id != request_id);
-    }
-
-    /// A cursor over the messages of `boot_id` from now on.
-    pub(crate) fn cursor(&self, boot_id: u64) -> crate::Cursor {
-        crate::Cursor {
-            boot_id,
-            next: self
-                .running
-                .as_ref()
-                .filter(|running| running.stats.boot_id == boot_id)
-                .map_or(u64::MAX, |running| running.position),
-            lossy: false,
-        }
-    }
-
-    pub(crate) fn completeness(&self, cursor: &crate::Cursor) -> Completeness {
-        match &self.running {
-            Some(running) if running.stats.boot_id == cursor.boot_id => {
-                if cursor.lossy || running.lost_through >= Some(cursor.next) {
-                    Completeness::Lossy
-                } else {
-                    Completeness::Complete
-                }
-            }
-            Some(running) => Completeness::Ended {
-                boot_id: running.stats.boot_id,
-            },
-            // No frame yet: the cursor's boot never showed.
-            None => Completeness::Lossy,
-        }
-    }
-
-    /// The first kept message `cursor` has not read that `matches` accepts.
-    /// The cursor moves past it and past every message it passed over; the
-    /// ring keeps them all for other cursors.
-    pub(crate) fn take(
-        &self,
-        cursor: &mut crate::Cursor,
-        matches: impl Fn(&Received) -> bool,
-    ) -> Option<Received> {
-        let running = self
-            .running
-            .as_ref()
-            .filter(|running| running.stats.boot_id == cursor.boot_id)?;
-        let unread = running
-            .kept
-            .partition_point(|(position, _)| *position < cursor.next);
-        let found = running
-            .kept
-            .range(unread..)
-            .find(|(_, message)| matches(message));
-        let next = found.map_or(running.position, |(position, _)| position.saturating_add(1));
-        // Lost positions only grow: one at or past `cursor.next` now is
-        // either among those the cursor passes over or still ahead of it.
-        if running.lost_through >= Some(cursor.next) {
-            cursor.lossy = true;
-        }
-        cursor.next = cursor.next.max(next);
-        found.map(|(_, message)| message.clone())
     }
 
     /// Keep diagnostic `lines`, displacing the oldest beyond
@@ -314,3 +207,6 @@ impl State {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

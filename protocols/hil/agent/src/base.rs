@@ -1,6 +1,6 @@
 //! The base module every image serves, and the console's request intake.
 //!
-//! A console feeds the bytes it reads to [`Intake::receive`]. Each complete
+//! A console feeds the bytes it reads to [`Intake::receive_byte`]. Each complete
 //! request comes back either answered — by the base module, or refused
 //! because it names another boot, carries a session, or has a key the image
 //! does not serve — or as one of the image's own requests to serve.
@@ -39,9 +39,8 @@ pub trait Requests: Sized {
 }
 
 /// What a mounted service puts on the wire: the keys of the endpoints it
-/// serves, of their responses, of the topics it publishes and of its
-/// properties. An image's key set is the union of its services' keys
-/// ([`image_keys!`](crate::image_keys)).
+/// serves and of their responses. An image's key set is the union of its
+/// services' keys ([`image_keys!`](crate::image_keys)).
 pub trait Service {
     const KEYS: &'static [Key];
     /// The keys of the endpoints it serves: no two services of an image
@@ -262,8 +261,7 @@ fn serve(frame: &Frame<'_>, boot_id: u64, hello: Hello) -> Option<Served> {
 
 /// Declares a service's requests: an enum with one variant per endpoint it
 /// serves, decoded by key, and the service's [`Service::KEYS`]: each
-/// endpoint's key, its response's key and the key of every message in its
-/// optional `publishes` list (unsolicited topics and properties).
+/// endpoint's key and its response's key.
 ///
 /// ```ignore
 /// oer_protocols_hil_agent::__requests! {
@@ -271,12 +269,11 @@ fn serve(frame: &Frame<'_>, boot_id: u64, hello: Hello) -> Option<Served> {
 ///     pub enum Request (sessions = false) {
 ///         Unwrap(oer_hil_services_aes::UnwrapKey),
 ///     }
-///     publishes [oer_protocols_hil_protocol::base::Hello]
 /// }
 /// ```
 ///
 /// `sessions` says whether a request may belong to a session; a variant
-/// and a published message take `#[cfg(...)]` attributes only. A set
+/// takes `#[cfg(...)]` attributes only. A set
 /// whose answers may end in a trap says `traps = true` after it: only such a set
 /// can build [`After::Trap`](crate::serve::After::Trap).
 #[doc(hidden)]
@@ -287,7 +284,6 @@ macro_rules! __requests {
         $vis:vis enum $name:ident (sessions = $sessions:literal $(, traps = $traps:tt)?) {
             $($(#[cfg($cfg:meta)])* $variant:ident($ty:ty)),* $(,)?
         }
-        $(publishes [$($(#[cfg($published_cfg:meta)])* $published:ty),* $(,)?])?
     ) => {
         $(#[$meta])*
         $vis enum $name {
@@ -319,10 +315,6 @@ macro_rules! __requests {
                     $(#[cfg($cfg)])*
                     <<$ty as $crate::oer_protocols_hil_protocol::Endpoint>::Response as $crate::oer_protocols_hil_protocol::Message>::KEY,
                 )*
-                $($(
-                    $(#[cfg($published_cfg)])*
-                    <$published as $crate::oer_protocols_hil_protocol::Message>::KEY,
-                )*)?
             ];
             const REQUESTS: &'static [$crate::oer_protocols_hil_protocol::Key] = &[
                 $(
@@ -407,12 +399,11 @@ macro_rules! service {
         ) {
             $($body:tt)*
         }
-        $(publishes [$($published:ty),* $(,)?])?
     ) => {
         $crate::__service! {
             @split
             [$(#[$meta])*] [$vis] [$name] [$sessions] [$observer] [$commands]
-            [$($commander)?] [$($traps)?] [$($($published),*)?]
+            [$($commander)?] [$($traps)?]
             [] [] [] ; $($body)*
         }
     };
@@ -423,29 +414,29 @@ macro_rules! service {
 macro_rules! __service {
     (
         @split $meta:tt $vis:tt $name:tt $sessions:tt $observer:tt $commands:tt $commander:tt
-        $traps:tt $published:tt [$($all:tt)*] [$($observe:tt)*] [$($command:tt)*] ;
+        $traps:tt [$($all:tt)*] [$($observe:tt)*] [$($command:tt)*] ;
         $variant:ident($ty:ty) => observe $method:ident $(, $($rest:tt)*)?
     ) => {
         $crate::__service! {
-            @split $meta $vis $name $sessions $observer $commands $commander $traps $published
+            @split $meta $vis $name $sessions $observer $commands $commander $traps
             [$($all)* ($variant $ty)] [$($observe)* ($variant $method $ty)] [$($command)*] ;
             $($($rest)*)?
         }
     };
     (
         @split $meta:tt $vis:tt $name:tt $sessions:tt $observer:tt $commands:tt $commander:tt
-        $traps:tt $published:tt [$($all:tt)*] [$($observe:tt)*] [$($command:tt)*] ;
+        $traps:tt [$($all:tt)*] [$($observe:tt)*] [$($command:tt)*] ;
         $variant:ident($ty:ty) => command $method:ident $(, $($rest:tt)*)?
     ) => {
         $crate::__service! {
-            @split $meta $vis $name $sessions $observer $commands $commander $traps $published
+            @split $meta $vis $name $sessions $observer $commands $commander $traps
             [$($all)* ($variant $ty)] [$($observe)*] [$($command)* ($variant $method $ty)] ;
             $($($rest)*)?
         }
     };
     (
         @split [$(#[$meta:meta])*] [$vis:vis] [$name:ident] [$sessions:literal] [$observer:ident]
-        [$commands:ident] [$($commander:ident)?] $traps:tt [$($published:ty),*]
+        [$commands:ident] [$($commander:ident)?] $traps:tt
         [$(($variant:ident $ty:ty))*]
         [$(($ov:ident $om:ident $oty:ty))*]
         [$(($cv:ident $cm:ident $cty:ty))*] ;
@@ -455,7 +446,6 @@ macro_rules! __service {
             $vis enum $name (sessions = $sessions, traps = $traps) {
                 $($variant($ty)),*
             }
-            publishes [$($published),*]
         }
 
         /// What answers the service's observations, at once.

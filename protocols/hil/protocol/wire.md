@@ -45,7 +45,7 @@ image bundle records). The host refuses a board that runs another image than
 the one it built. The host pages the sorted keys with
 `base::GetImageKeys` and checks them against the digest. The set is the union
 of the keys of the services the image mounts, base module included: each
-endpoint, its response and every topic and property the service publishes.
+endpoint and its response.
 The image computes it at compile time
 ([`oer_protocols_hil_agent::image_keys!`](../agent/README.md#image-keys)); a request
 with any other key is refused as unsupported. The host accepts an image for a
