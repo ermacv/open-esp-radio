@@ -1,8 +1,7 @@
 //! Explicit context for one child operation. Ordinary children inherit none.
 //!
-//! Applications own the keys and decide which child needs them. The environment
-//! is only the transport to that child; the next foundation spawn clears it
-//! unless its caller explicitly attaches another context.
+//! Applications own the keys. The environment is only the transport: a
+//! spawn of this crate ([`crate::Program::new`]) and [`command`] remove it.
 
 use std::{collections::BTreeMap, process::Command, sync::OnceLock};
 
@@ -46,25 +45,6 @@ impl Context {
 
     pub fn remove(&mut self, key: &str) {
         self.values.remove(key);
-    }
-
-    /// Attach this context to this command alone, including detached children.
-    pub fn apply(&self, command: &mut Command) -> Result<()> {
-        command.env(ENV, serde_json::to_string(&self.values)?);
-        Ok(())
-    }
-
-    /// Attach this context to this program alone.
-    pub fn attach(&self, program: &mut crate::Program) -> Result<()> {
-        program.env(ENV, serde_json::to_string(&self.values)?);
-        Ok(())
-    }
-}
-
-/// Clear implicitly inherited context, preserving an explicitly attached one.
-pub(crate) fn prepare(command: &mut Command) {
-    if !command.get_envs().any(|(key, _)| key == ENV) {
-        command.env_remove(ENV);
     }
 }
 

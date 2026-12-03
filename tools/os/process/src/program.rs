@@ -37,6 +37,17 @@ impl Stream {
     pub fn piped() -> Self {
         Self::Piped
     }
+
+    /// This stream for a child of this process.
+    fn stdio(&self) -> std::io::Result<std::process::Stdio> {
+        use std::process::Stdio;
+        Ok(match self {
+            Self::Inherit => Stdio::inherit(),
+            Self::Null => Stdio::null(),
+            Self::Piped => Stdio::piped(),
+            Self::Descriptor(descriptor) => Stdio::from(descriptor.try_clone()?),
+        })
+    }
 }
 
 impl From<OwnedFd> for Stream {
@@ -71,8 +82,8 @@ pub(crate) enum CoreDumps {
 
 /// A program with its arguments, environment, directory, standard streams
 /// and the descriptors it is handed. Every program starts as the leader of
-/// a process group of its own; its operation context is cleared unless the
-/// caller attaches one ([`crate::Context::attach`]).
+/// a process group of its own, with the operation context
+/// ([`crate::Context`]) removed from its environment.
 #[derive(Debug)]
 pub struct Program {
     pub(crate) program: OsString,
@@ -197,8 +208,12 @@ impl Program {
         self.args.iter().map(OsString::as_os_str)
     }
 
-    pub fn get_current_dir(&self) -> Option<&Path> {
-        self.current_dir.as_deref()
+    /// The variables set (`Some`) or removed (`None`) on the environment
+    /// the child starts from, as `std`'s `Command::get_envs` answers them.
+    pub fn get_envs(&self) -> impl Iterator<Item = (&OsStr, Option<&OsStr>)> {
+        self.vars
+            .iter()
+            .map(|(key, value)| (key.as_os_str(), value.as_deref()))
     }
 
     /// A `std` command of `program` and `args` with this program's
@@ -223,5 +238,24 @@ impl Program {
             command.current_dir(directory);
         }
         command
+    }
+
+    /// The `std` command that starts this program as a child of this
+    /// process, with its streams. Such a child cannot be handed descriptors
+    /// or a core limit: only a stub sets them up without code between
+    /// `fork` and `exec`.
+    pub(crate) fn std_command(&self) -> std::io::Result<std::process::Command> {
+        if !self.handed_over.is_empty() || self.core_dumps == CoreDumps::None {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "a child of this process cannot be handed descriptors or a core limit",
+            ));
+        }
+        let mut command = self.command(&self.program, &self.args);
+        command
+            .stdin(self.stdin.stdio()?)
+            .stdout(self.stdout.stdio()?)
+            .stderr(self.stderr.stdio()?);
+        Ok(command)
     }
 }

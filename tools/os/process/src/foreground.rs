@@ -6,12 +6,12 @@
 //! what the child started is its own to end.
 
 use crate::{
-    Result,
+    Program, Result,
     ending::{EndFailed, Ending},
     grace::Grace,
 };
 use std::{
-    process::{Command, ExitStatus},
+    process::ExitStatus,
     sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
@@ -49,18 +49,24 @@ pub struct Child {
 }
 
 impl Child {
-    /// Spawn a child that `terminate` gives `grace` between SIGTERM and
-    /// SIGKILL.
-    pub fn spawn(command: &mut Command, grace: Grace) -> Result<Self> {
+    /// Spawn `program` as a child that `terminate` gives `grace` between
+    /// SIGTERM and SIGKILL. Its parent is this process, so it cannot be
+    /// handed descriptors or a core limit; a piped stream's end is closed
+    /// at the spawn, since nothing here reads it.
+    pub fn spawn(program: &mut Program, grace: Grace) -> Result<Self> {
         super::check_cancelled()?;
-        super::context::prepare(command);
+        let mut command = program.std_command()?;
         RUNNING.fetch_add(1, Ordering::Relaxed);
         match command.spawn() {
-            Ok(child) => Ok(Self {
-                child,
-                life: Life::Running,
-                grace,
-            }),
+            Ok(mut child) => {
+                // Nothing reads or writes a foreground child's pipes.
+                drop((child.stdin.take(), child.stdout.take(), child.stderr.take()));
+                Ok(Self {
+                    child,
+                    life: Life::Running,
+                    grace,
+                })
+            }
             Err(error) => {
                 RUNNING.fetch_sub(1, Ordering::Relaxed);
                 Err(error.into())

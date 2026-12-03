@@ -94,7 +94,7 @@ impl Child {
             }
             #[cfg(any(test, feature = "test-support"))]
             Kind::Owner => {
-                let mut group = Group::start(&mut in_process::command(program)?)?;
+                let mut group = Group::start(&mut program.std_command()?)?;
                 let leader = group.leader();
                 let pipes = (
                     leader.stdin.take(),
@@ -296,40 +296,6 @@ impl Drop for Child {
                 let _ = group.kill();
             }
         }
-    }
-}
-
-/// The test owner's start: the `std` command of a program in this process.
-#[cfg(any(test, feature = "test-support"))]
-mod in_process {
-    use crate::program::{CoreDumps, Program, Stream};
-    use std::process::Stdio;
-
-    /// The `std` command that starts `program` in this process. A child of
-    /// the test owner cannot be handed descriptors or a core limit: only a
-    /// stub can set them up without code between `fork` and `exec`.
-    pub(super) fn command(program: &Program) -> std::io::Result<std::process::Command> {
-        if !program.handed_over.is_empty() || program.core_dumps == CoreDumps::None {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "a child of the test owner cannot be handed descriptors or a core limit",
-            ));
-        }
-        let mut command = program.command(program.get_program(), program.get_args());
-        command
-            .stdin(stdio(&program.stdin)?)
-            .stdout(stdio(&program.stdout)?)
-            .stderr(stdio(&program.stderr)?);
-        Ok(command)
-    }
-
-    fn stdio(stream: &Stream) -> std::io::Result<Stdio> {
-        Ok(match stream {
-            Stream::Inherit => Stdio::inherit(),
-            Stream::Null => Stdio::null(),
-            Stream::Piped => Stdio::piped(),
-            Stream::Descriptor(descriptor) => Stdio::from(descriptor.try_clone()?),
-        })
     }
 }
 

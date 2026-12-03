@@ -95,7 +95,9 @@ tool it runs: `NOTHING_TO_RELEASE` (1 s, `spawn`'s), `RELEASES_ON_SIGTERM`
 A child that needs the terminal (`foreground::Child`) keeps the tool for
 its parent: it stays in the tool's process group, the terminal's foreground
 job, reads the terminal, and while it runs Ctrl-C is its own, so SIGINT
-cancels nothing in the parent; SIGTERM and SIGHUP still do. `terminate`
+cancels nothing in the parent; SIGTERM and SIGHUP still do. Its spawn takes
+a `Program`; as its parent is the tool, it cannot be handed descriptors or
+a core limit, and a piped stream is closed at the spawn. `terminate`
 stops the child alone (SIGTERM, then SIGKILL after the grace its spawn
 named) and answers the same `Ending`; what it started is its own to end. No
 stub covers the tool's death for it.
@@ -115,11 +117,9 @@ blocking code inside a closure is not forcibly interrupted.
 
 `command(program)` creates a `std` command with inherited operation context
 cleared, for detached std spawns; `Program::new` clears it too.
-Applications attach `Context` explicitly to the child that joins an
-operation, using `Context::attach` (`Context::apply` for a `std` command);
-they own the keys and choose which fields to forward. `Context::current` parses that process's context once
-and rejects malformed input. The environment is the exec transport, rather
-than an application API for globally mutating child authority.
+`Context::current` parses this process's context once and rejects
+malformed input. The environment is the exec transport, rather than an
+application API for globally mutating child authority.
 
 Two more jobs have their one owner here:
 
