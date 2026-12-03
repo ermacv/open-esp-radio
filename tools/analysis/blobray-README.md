@@ -151,6 +151,15 @@ command cooperatively inside its process. CLI/JSON share the
 [application](blobray-application/README.md) operations. Register accesses are
 observations, separate from reviewed physical declarations.
 
+The analysis commands take their assumptions as flags, each off by default
+and recorded in the JSON document when given: `--abi`, `--call-summaries`,
+`--read-only`, `--pointer-chains` (follow pointers loaded from named or
+constant words, at a cost in working memory;
+[pointer chains](cli/reference/analysis/README.md#function-analysis-contract))
+and, on `register-accesses`, `--symbolic-stores` and `--analyze-named`
+(analyze the `--function` names alone instead of filtering the whole
+analysis; [library register accesses](cli/reference/registers-data/README.md#library-register-accesses)).
+
 Register source publication belongs to the independent
 [register tool](../registers/generate/README.md). It consumes reviewed hardware models and
 policies, without loading an investigation or executing vendor code.

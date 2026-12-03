@@ -20,6 +20,7 @@ use crate::radio::{
     Brought, CooperativeTimer, Failure, FirstDac, Placed, Radio, RfOpen, SessionParts, TaskTimer,
     apart, begin, bring_up, phase, phy_record_of, place, prepare, stop_after_edge, track_if_due,
 };
+use crate::restore::Restore as _;
 use crate::usb;
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::{
@@ -1157,6 +1158,13 @@ pub(crate) enum Answer {
     Resetting(service::Resetting),
     LevelWaited(service::LevelWaited),
     LevelRestarted(service::LevelRestarted),
+    RestoreTable(service::RestoreTable),
+}
+
+impl From<service::RestoreTable> for Answer {
+    fn from(answer: service::RestoreTable) -> Self {
+        Self::RestoreTable(answer)
+    }
 }
 
 impl From<service::LevelRestarted> for Answer {
@@ -1285,6 +1293,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Resetting(answer) => frame.write(answer),
             Self::LevelWaited(answer) => frame.write(answer),
             Self::LevelRestarted(answer) => frame.write(answer),
+            Self::RestoreTable(answer) => frame.write(answer),
         }
     }
 }
@@ -1581,9 +1590,11 @@ fn taken_down_words(radio: &Radio) -> pair::PowerReadings {
 }
 
 /// The modem's register bus clock word, `HP_SYS_CLKRST.MODEM_CTRL0`, taken
-/// by the probe to read the modem's words after a take-down: a probe's
-/// means, outside every owner's contract.
-fn modem_bus_clock() -> oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio {
+/// by the probe to read the modem's words after a take-down, and the
+/// restore slot's fields at rest (`crate::restore`, which reads
+/// `MODEM_CONF` through it first): a probe's means, outside every owner's
+/// contract.
+pub(crate) fn modem_bus_clock() -> oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio {
     #[expect(
         unsafe_code,
         reason = "the probe opens the modem's bus clock behind the HAL to read the modem's words at rest"
@@ -1594,8 +1605,10 @@ fn modem_bus_clock() -> oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio 
     )]
     // SAFETY: the word is the radio domain's (the modem clock accounting's
     // power state). The probe writes the bus clock's field on this one task
-    // while no registration is alive, so no other code runs on the word;
-    // it closes the clock again at once and lets the block go. The block is
+    // while no registration is alive (after a take-down; at the boot's
+    // point, before a registration and after a take-down for the restore
+    // slot's fields), so no other code runs on the word; it closes the
+    // clock again at once and lets the block go. The block is
     // a volatile access at a fixed address with no reference to memory.
     unsafe {
         oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio::new(
@@ -1807,6 +1820,9 @@ fn refuse(
         ReceiverCommand::PowerWords(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
+        ReceiverCommand::RestoreFields(_) => {
+            answer(identity, service::RestoreTable::Refused(refusal));
+        }
     }
 }
 
@@ -1853,6 +1869,8 @@ async fn worker(
         mut right,
         rest,
     } = place(parts, &mut radio_memory);
+    let mut fields = crate::restore::Observer::default();
+    fields.boot(&mut radio, &mut right);
     let mut resting = Resting::of(rest, ring);
     let mut taken_down = None;
     // The radio level's task's own level, made by its entry from its proof
@@ -1871,6 +1889,7 @@ async fn worker(
                 identity,
                 reset,
                 own: &own,
+                fields: &mut fields,
             },
             resting,
         ));
@@ -1917,6 +1936,9 @@ struct Session<'a, 't, 'i> {
     /// The radio task's own level, made in its future from its entry's
     /// proof of the hart.
     own: &'a oer_chips_family_platform_executor::OwnLevel,
+    /// The observer of the bring-ups and take-downs: the restore slot's
+    /// fields at their points.
+    fields: &'i mut crate::restore::Observer,
 }
 
 /// The radio reunited from what `place` split, its place emptied: the
@@ -2141,6 +2163,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         identity,
         reset,
         own,
+        fields,
     } = session;
     let hart = own.hart();
     let bring = loop {
@@ -2161,6 +2184,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                 }
                 _ => answer(id, service::SnapshotPage::Refused(Refusal::NoSuchPage)),
             },
+            ReceiverCommand::RestoreFields(_) => answer(id, fields.table()),
             other => refuse(id, other, Refusal::NotUp, timer.tally()),
         }
     };
@@ -2176,7 +2200,9 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
     } = resting;
     let (ap, seed) = (rest.ap, rest.seed);
     let up = async {
-        let brought = apart!(bring_up(timer, radio, right, memory, rest, platform))?;
+        let brought = apart!(bring_up(
+            timer, radio, right, memory, rest, platform, fields
+        ))?;
         let Brought {
             open,
             register_polls,
@@ -2328,6 +2354,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             }
             ReceiverCommand::SnapshotUp(request) => answer(id, pair::page(&up, request.page)),
             ReceiverCommand::RegistrationWaits(_) => answer(id, timer.tally().registration()),
+            ReceiverCommand::RestoreFields(_) => answer(id, fields.table()),
             ReceiverCommand::PowerWords(request) => match record.at(&held, request.which) {
                 Some(words) => answer(id, pair::page(words, request.page)),
                 None => answer(id, service::SnapshotPage::Refused(Refusal::NoSuchPage)),
@@ -2506,6 +2533,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     Taken::Registration { polls } => (0, polls, false),
                 };
                 let words = taken_down_words(radio);
+                fields.taken_down(radio, right);
                 answer(
                     id,
                     service::TakenDown::Down {
@@ -2920,7 +2948,8 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     | ReceiverCommand::TakeDown(_)
                     | ReceiverCommand::WarmReset(_)
                     | ReceiverCommand::LevelWait(_)
-                    | ReceiverCommand::LevelRestart(_) => {}
+                    | ReceiverCommand::LevelRestart(_)
+                    | ReceiverCommand::RestoreFields(_) => {}
                 }
             }
         }

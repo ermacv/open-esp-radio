@@ -33,6 +33,30 @@ pub fn write_back_txiq_tone_control(
     fields.restore(&mut phy_blocks_mut(registers).phy_baseband_config_oracle);
 }
 
+/// Read the two TX-DC PWDET fields (fe `POWER_DETECTOR_TABLE_1` bits 7:0,
+/// then `POWER_DETECTOR_CONTROL` bits 11:4) through the current owner, as
+/// the PAC types them: two reads, no write. A probe's reading of what the
+/// hardware holds.
+pub fn observe_tx_dc_pwdet(registers: &impl SharedPhyAccess) -> (u8, u8) {
+    let fe = &crate::phy_blocks(registers).phy_baseband_config_oracle.fe;
+    (
+        fe.read_power_detector_table_1().bits_0_7_opaque(),
+        fe.read_power_detector_control().bits_4_11_opaque(),
+    )
+}
+
+/// Read the first tone path's control word through the current owner, as
+/// the PAC types it: one read, no write. A probe's reading of what the
+/// hardware holds.
+pub fn observe_tone_path_0_control(
+    registers: &impl SharedPhyAccess,
+) -> oer_chips_esp32s31_pac::fe::tone_path_0_control::R {
+    crate::phy_blocks(registers)
+        .phy_baseband_config_oracle
+        .fe
+        .read_tone_path_0_control()
+}
+
 /// Enable the two IQ-correction modes selected by PHY initialization.
 ///
 /// Complete rev0 ROM `phy_iq_corr_enable` at `0x2f82_7d8c`, size `0x24`,

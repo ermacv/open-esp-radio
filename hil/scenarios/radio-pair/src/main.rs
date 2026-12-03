@@ -274,15 +274,24 @@ mod figures;
 mod first_frame;
 mod level_restart;
 mod level_wait;
+mod restore_fields;
 mod ring_full;
 mod take_down;
 mod whole_list;
 
+/// The case of the receiver built with `restore-fields`: the restore
+/// slot's fields at each point of two boots.
+const RESTORE: [Case; 1] = [Case {
+    name: "restore-fields",
+    run: restore_fields::restore_fields,
+}];
+
 /// The scenario's cases by the receiver's build.
-const GROUPS: [oer_tools_hil_harness::Group; 3] = [
+const GROUPS: [oer_tools_hil_harness::Group; 4] = [
     oer_tools_hil_harness::Group::for_role(RECEIVER, &[], &CASES),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
+    oer_tools_hil_harness::Group::for_role(RECEIVER, &["restore-fields"], &RESTORE),
 ];
 
 fn main() -> oer_tools_hil_harness::Main {
