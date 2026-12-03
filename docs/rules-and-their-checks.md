@@ -6,10 +6,13 @@ A rule may have several rows, one for each part that is held differently.
 The kind of a row:
 
 - **build**: a type, a const check, a denied lint or a test fails. The host
-  checks run on every pull request (`cargo test`, `cargo clippy --workspace
-  --all-targets`). Image checks (`cargo fw build`, the HIL image builds) and
-  the chip target's Clippy run in CI on `main`. The workspace's lint table
-  denies every warning, so a lint at its default level is denied too.
+  checks (`cargo fmt --check`, the dependency check, `cargo clippy
+  --workspace --all-targets`, `cargo test`) run in CI's `host` job on every
+  pull request and on every push to `main` and `clean-architecture`. Image
+  checks (`cargo fw build`, the HIL image builds) and the chip target's
+  Clippy run in CI's `chip` job on a push to `main` and by hand. The
+  workspace's lint table denies every warning, so a lint at its default
+  level is denied too.
 - **stand**: a HIL scenario fails on a stand run. Nothing runs it on its own.
 - **report**: a tool prints it and nothing fails.
 - **review**: a person reads it.
