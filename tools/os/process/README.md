@@ -29,8 +29,8 @@ set-user-ID file), not where it leaves it (file capabilities).
 A program is a `Program`, which holds what `std`'s `Command` holds as values
 the crate can read: arguments, environment (`env_clear` included),
 directory and the three `Stream`s. The child gets its three standard
-streams and no other descriptor of the crate's. It has no `pre_exec`: code
-between `fork` and `exec` cannot be given to a spawn of this crate, and what
+streams and no other descriptor of the crate's. No code between `fork`
+and `exec` can be given to a spawn of this crate, and what
 a child is set up with is what the stub is told. The spawn's acceptance point
 is the stub's answer "started": before it a refusal with the operating
 system's error of the failed step (a program that is not found is
