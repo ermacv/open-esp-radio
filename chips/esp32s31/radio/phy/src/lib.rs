@@ -100,6 +100,32 @@ macro_rules! routed {
     };
 }
 
+/// The byte `$address` as the analog bus routes it, built at compile time:
+/// a byte of a block no host serves fails the build.
+macro_rules! routed_byte {
+    ($address:expr) => {
+        const {
+            match oer_chips_esp32s31_hal::peripherals::analog_bus::routed($address) {
+                Some(byte) => byte,
+                None => panic!("a host serves the byte's block"),
+            }
+        }
+    };
+}
+
+/// `$field` on its routed byte, built at compile time: a field of a block
+/// no host serves fails the build.
+macro_rules! routed_field {
+    ($field:expr) => {
+        const {
+            match oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field($field) {
+                Some(field) => field,
+                None => panic!("a host serves the field's block"),
+            }
+        }
+    };
+}
+
 pub mod executor;
 pub mod serial;
 mod target_executor;

@@ -598,7 +598,8 @@ pub enum PhyBbInitFailure {
     },
     TxPower(crate::tx::power::PhyTxPowerFailure),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetFailure),
-    Dcode(crate::analog::dcode::PhyDcodeFailure),
+    /// The D-code; the record keeps [`crate::record::WaitSite::BasebandDcode`].
+    Dcode(crate::fault::PhyFault),
     TxIq(crate::tx::iq::PhyTxIqInitFailure),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitFailure),
     RxIq(crate::rx::iq::PhyRxIqInitFailure),
@@ -618,7 +619,8 @@ pub enum PhyBbInitAction {
     Temperature(crate::analog::temperature::PhyTemperatureAction),
     TxPower(crate::tx::power::PhyTxPowerAction),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetAction),
-    Dcode(crate::analog::dcode::PhyDcodeAction),
+    /// The D-code, whole: its driver runs [`crate::analog::dcode::dcode`].
+    Dcode,
     TxIq(crate::tx::iq::PhyTxIqInitAction),
     TxCfr(PhyTxCfrAction),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitAction),
@@ -640,7 +642,7 @@ pub enum PhyBbInitCompletion {
     Temperature(crate::analog::temperature::PhyTemperatureCompletion),
     TxPower(crate::tx::power::PhyTxPowerCompletion),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetCompletion),
-    Dcode(crate::analog::dcode::PhyDcodeCompletion),
+    Dcode(Result<crate::analog::dcode::PhyDcodeOutcome, crate::fault::PhyFault>),
     TxIq(crate::tx::iq::PhyTxIqInitCompletion),
     TxCfr(PhyTxCfrCompletion),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitCompletion),
@@ -670,7 +672,7 @@ pub enum PhyBbExternalBinding {
     Temperature(crate::analog::temperature::PhyTemperatureExternalBinding),
     TxPower(crate::tx::power::PhyTxPowerExternalBinding),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetExternalBinding),
-    Dcode(crate::analog::dcode::PhyDcodeExternalBinding),
+    Dcode,
     TxIq(crate::tx::iq::PhyTxIqInitExternalBinding),
     TxCfr(PhyTxCfrMmioBinding),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitExternalBinding),
@@ -714,11 +716,7 @@ impl PhyBbExternalBinding {
                     .map(Self::TxDcPwdet)
                     .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
             }
-            PhyBbInitAction::Dcode(action) => {
-                crate::analog::dcode::PhyDcodeExternalBinding::lower(action)
-                    .map(Self::Dcode)
-                    .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
-            }
+            PhyBbInitAction::Dcode => Ok(Self::Dcode),
             PhyBbInitAction::TxIq(action) => {
                 crate::tx::iq::PhyTxIqInitExternalBinding::lower(action)
                     .map(Self::TxIq)
@@ -771,7 +769,7 @@ enum PhyBbInitStep {
     TemperatureFirst(crate::analog::temperature::PhyTemperatureTransition),
     TxPower(crate::tx::power::PhyTxPowerTransition),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetTransition),
-    Dcode(crate::analog::dcode::PhyDcodeTransition),
+    Dcode,
     TxIq(crate::tx::iq::PhyTxIqInitTransition),
     TxCfr(PhyTxCfrTransition),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitTransition),
@@ -953,9 +951,7 @@ impl PhyBbInitTransition {
             PhyBbInitStep::TxDcPwdet(transition) => match transition.action() {
                 crate::tx::dc_power_detector::PhyTxDcPwdetAction::Complete(outcome) => {
                     state.apply_tx_dc_pwdet_outcome(outcome);
-                    self.step = PhyBbInitStep::Dcode(
-                        crate::analog::dcode::PhyDcodeTransition::new(state.dcode_parameters()),
-                    );
+                    self.step = PhyBbInitStep::Dcode;
                     PhyBbInitLocalStep::StateAdvanced
                 }
                 crate::tx::dc_power_detector::PhyTxDcPwdetAction::Failed(failure) => {
@@ -964,20 +960,7 @@ impl PhyBbInitTransition {
                 }
                 action => PhyBbInitLocalStep::External(PhyBbInitAction::TxDcPwdet(action)),
             },
-            PhyBbInitStep::Dcode(transition) => match transition.action() {
-                crate::analog::dcode::PhyDcodeAction::Complete(outcome) => {
-                    state.apply_dcode_outcome(outcome);
-                    self.step = PhyBbInitStep::TxIq(crate::tx::iq::PhyTxIqInitTransition::new(
-                        state.tx_iq_parameters(),
-                    ));
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                crate::analog::dcode::PhyDcodeAction::Failed(failure) => {
-                    self.begin_failure(PhyBbInitFailure::Dcode(failure));
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                action => PhyBbInitLocalStep::External(PhyBbInitAction::Dcode(action)),
-            },
+            PhyBbInitStep::Dcode => PhyBbInitLocalStep::External(PhyBbInitAction::Dcode),
             PhyBbInitStep::TxIq(transition) => match transition.action() {
                 crate::tx::iq::PhyTxIqInitAction::Complete(outcome) => {
                     state.apply_tx_iq_outcome(outcome);
@@ -1225,12 +1208,17 @@ impl PhyBbInitTransition {
                     .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
                 PhyBbInitStep::TxDcPwdet(*transition)
             }
-            (PhyBbInitStep::Dcode(transition), PhyBbInitCompletion::Dcode(completed)) => {
-                transition
-                    .advance(completed)
-                    .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
-                PhyBbInitStep::Dcode(*transition)
-            }
+            (PhyBbInitStep::Dcode, PhyBbInitCompletion::Dcode(result)) => match result {
+                Ok(outcome) => {
+                    state.apply_dcode_outcome(outcome);
+                    PhyBbInitStep::TxIq(crate::tx::iq::PhyTxIqInitTransition::new(
+                        state.tx_iq_parameters(),
+                    ))
+                }
+                Err(fault) => {
+                    PhyBbInitStep::FailureDisableForcedDigitalGain(PhyBbInitFailure::Dcode(fault))
+                }
+            },
             (PhyBbInitStep::TxIq(transition), PhyBbInitCompletion::TxIq(completed)) => {
                 transition
                     .advance(completed)

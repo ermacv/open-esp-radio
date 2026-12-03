@@ -10,10 +10,7 @@ mod quality;
 pub use quality::PhyRxGainDcQuality;
 
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-use crate::{
-    analog::{pbus::ForceTest, rfpll::RfpllFrequencyFailure},
-    rx::dc_offset::PhyRxDcMinimumFailure,
-};
+use crate::{analog::pbus::ForceTest, fault::PhyFault, rx::dc_offset::PhyRxDcMinimumFailure};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxDcCalibrationStage {
@@ -269,7 +266,9 @@ pub struct PhyRxGainDcOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxGainDcFailure {
-    Rfpll(RfpllFrequencyFailure),
+    /// The calibration's table frequency; the record keeps
+    /// [`crate::record::WaitSite::RxProgramFrequency`].
+    Rfpll(PhyFault),
     Pbus {
         bank: PhyRxGainDcBank,
         transaction: ForceTest,

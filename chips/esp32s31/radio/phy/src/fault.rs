@@ -10,4 +10,7 @@ pub enum PhyFault {
     AnalogBus,
     /// A PBUS force test stayed busy past its wait.
     Pbus,
+    /// The frequency control did not report its selected frequency ready
+    /// within its poll.
+    FrequencyReady,
 }

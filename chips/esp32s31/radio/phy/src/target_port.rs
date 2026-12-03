@@ -19,9 +19,7 @@ mod step;
 use crate::{
     HARDWARE_EDGE_LIMIT, PhyParamTrackingRunError, PhyRegisterRunError,
     analog::{
-        dcode::{PhyDcodeCompletion, PhyDcodeExternalBinding},
         i2c::{PhyRfInitPrefixAction, PhyRfInitPrefixCompletion},
-        rfpll::{RfpllFrequencyCompletion, RfpllFrequencyExternalBinding},
         temperature::{
             PhyTemperatureAction, PhyTemperatureCompletion, PhyTemperatureExternalBinding,
             PhyTemperatureTransition,
@@ -66,10 +64,10 @@ use crate::{
     },
     state::{PhyCalibrationCache, PhyState},
     target_executor::{
-        PhyTargetPortError, complete_bluetooth_i2c, complete_channel_i2c, complete_dcode_i2c,
-        complete_final_i2c, complete_i2c_configuration, complete_rxiq_adjusted_tx_i2c,
-        complete_rxiq_gain_i2c, complete_rxiq_init_i2c, complete_temperature_i2c,
-        complete_tx_power_i2c, complete_txiq_init_i2c, read_i2c_direct, write_i2c_direct,
+        PhyTargetPortError, complete_bluetooth_i2c, complete_channel_i2c, complete_final_i2c,
+        complete_i2c_configuration, complete_rxiq_adjusted_tx_i2c, complete_rxiq_gain_i2c,
+        complete_rxiq_init_i2c, complete_temperature_i2c, complete_tx_power_i2c,
+        complete_txiq_init_i2c, read_i2c_direct, write_i2c_direct,
     },
     tracking::parameters::PhyParamTrackingTransition,
     tracking::{
@@ -265,8 +263,6 @@ pub trait PhyTargetObserver {
     ) {
     }
 
-    fn dcode_pll_lock(&mut self, _locked: bool) {}
-
     /// Emitted once after a terminally successful RX-gain child. The child
     /// performs no diagnostic clock reads while accumulating these counts.
     fn rx_gain_execution(&mut self, _execution: crate::tracking::observation::RxGainExecution) {}
@@ -438,31 +434,6 @@ impl<
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
 > TargetCompleter<'_, D, T>
 {
-    async fn complete_rfpll<'a>(
-        &'a self,
-        binding: RfpllFrequencyExternalBinding,
-        registers: &'a mut (impl SharedPhyAccess + crate::executor::step::Registers),
-    ) -> Result<RfpllFrequencyCompletion, PhyTargetPortError> {
-        match binding {
-            RfpllFrequencyExternalBinding::I2c(mut binding) => {
-                use crate::executor::step::{Job, drive};
-                {
-                    let mut job = Job::counted_i2c(binding.transaction_mut(), self.timer.now())
-                        .map_err(step::port_error)?;
-                    drive::<D, _, _>(&mut job, registers, self.timer, None, None, None)
-                        .await
-                        .map_err(step::port_error)?;
-                }
-                binding
-                    .into_completion()
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)
-            }
-            binding => registers
-                .rfpll_atom::<D, _>(self.timer, binding)
-                .map_err(step::port_error),
-        }
-    }
-
     async fn complete_tx_calibration_environment(
         &self,
         binding: PhyTxCalibrationEnvironmentExternalBinding,
@@ -573,8 +544,14 @@ impl<
                         .await?,
                 ))
             }
-            PhyTxPowerExternalBinding::Rfpll(binding) => Ok(PhyTxPowerCompletion::Rfpll(
-                self.complete_rfpll(binding, registers).await?,
+            PhyTxPowerExternalBinding::Rfpll(frequency) => Ok(PhyTxPowerCompletion::Rfpll(
+                crate::analog::rfpll::set_table_frequency::<D, _>(
+                    self.timer,
+                    registers,
+                    frequency,
+                    record,
+                    WaitSite::TxPowerFrequency,
+                ),
             )),
             PhyTxPowerExternalBinding::I2c(binding) => {
                 complete_tx_power_i2c(binding, registers, |kind, micros| {
@@ -644,9 +621,15 @@ impl<
         record: &mut PhyRecord,
     ) -> Result<PhyBluetoothTxGainInitCompletion, PhyTargetPortError> {
         match binding {
-            PhyBluetoothTxGainInitExternalBinding::Rfpll(binding) => {
+            PhyBluetoothTxGainInitExternalBinding::Rfpll(request) => {
                 Ok(PhyBluetoothTxGainInitCompletion::Rfpll(
-                    self.complete_rfpll(binding, registers).await?,
+                    crate::analog::rfpll::set_frequency::<D, _>(
+                        self.timer,
+                        registers,
+                        request,
+                        record,
+                        WaitSite::BluetoothTxGainFrequency,
+                    ),
                 ))
             }
             PhyBluetoothTxGainInitExternalBinding::TxCap(binding) => {
@@ -737,8 +720,14 @@ impl<
                 self.complete_tx_calibration_environment(binding, registers, record)
                     .await?,
             )),
-            PhyTxCapExternalBinding::Rfpll(binding) => Ok(PhyTxCapCompletion::Rfpll(
-                self.complete_rfpll(binding, registers).await?,
+            PhyTxCapExternalBinding::Rfpll(frequency) => Ok(PhyTxCapCompletion::Rfpll(
+                crate::analog::rfpll::set_table_frequency::<D, _>(
+                    self.timer,
+                    registers,
+                    frequency,
+                    record,
+                    WaitSite::TxCapFrequency,
+                ),
             )),
             PhyTxCapExternalBinding::Field(value) => {
                 crate::analog::i2c::write_field(
@@ -858,36 +847,6 @@ impl<
                 self.complete_tx_dc_pwdet_search(binding, registers, observer, record)
                     .await?,
             )),
-        }
-    }
-
-    async fn complete_dcode<
-        F: core::future::Future<Output = Result<(), crate::executor::wait::PhyWaitRefused>>,
-    >(
-        &self,
-        binding: PhyDcodeExternalBinding,
-        registers: &mut (impl SharedPhyAccess + crate::executor::step::Registers),
-        mut delay: impl FnMut(crate::executor::wait::Scope, crate::executor::wait::Kind, u64) -> F,
-        mut observe: impl FnMut(bool),
-    ) -> Result<PhyDcodeCompletion, PhyTargetPortError> {
-        match binding {
-            PhyDcodeExternalBinding::Rfpll(binding) => {
-                let completion = self.complete_rfpll(binding, registers).await?;
-                if let RfpllFrequencyCompletion::MaskedRead {
-                    field: crate::analog::i2c::analog_i2c::rfpll::lock_status::LOCK_STATUS,
-                    value,
-                } = completion
-                {
-                    observe(value != 0);
-                }
-                Ok(PhyDcodeCompletion::Rfpll(completion))
-            }
-            PhyDcodeExternalBinding::I2c(binding) => {
-                complete_dcode_i2c(binding, registers, |kind, micros| {
-                    delay(crate::executor::wait::Scope::Dcode, kind, micros)
-                })
-                .await
-            }
         }
     }
 
@@ -1013,8 +972,14 @@ impl<
         record: &mut PhyRecord,
     ) -> Result<PhyTxIqInitCompletion, PhyTargetPortError> {
         match binding {
-            PhyTxIqInitExternalBinding::Rfpll(binding) => Ok(PhyTxIqInitCompletion::Rfpll(
-                self.complete_rfpll(binding, registers).await?,
+            PhyTxIqInitExternalBinding::Rfpll(request) => Ok(PhyTxIqInitCompletion::Rfpll(
+                crate::analog::rfpll::set_frequency::<D, _>(
+                    self.timer,
+                    registers,
+                    request,
+                    record,
+                    WaitSite::TxIqInitFrequency,
+                ),
             )),
             PhyTxIqInitExternalBinding::I2c(binding) => {
                 complete_txiq_init_i2c(binding, registers, |kind, micros| {
@@ -1210,8 +1175,14 @@ impl<
         record: &mut PhyRecord,
     ) -> Result<PhyRxIqInitCompletion, PhyTargetPortError> {
         match binding {
-            PhyRxIqInitExternalBinding::Rfpll(binding) => Ok(PhyRxIqInitCompletion::Rfpll(
-                self.complete_rfpll(binding, registers).await?,
+            PhyRxIqInitExternalBinding::Rfpll(request) => Ok(PhyRxIqInitCompletion::Rfpll(
+                crate::analog::rfpll::set_frequency::<D, _>(
+                    self.timer,
+                    registers,
+                    request,
+                    record,
+                    WaitSite::RxIqInitFrequency,
+                ),
             )),
             PhyRxIqInitExternalBinding::I2c(binding) => {
                 complete_rxiq_init_i2c(binding, registers, |kind, micros| {
@@ -1571,15 +1542,17 @@ impl<
                 self.complete_tx_dc_pwdet(binding, registers, record)
                     .await?,
             )),
-            PhyBbExternalBinding::Dcode(binding) => Ok(PhyBbInitCompletion::Dcode(
-                self.complete_dcode(
-                    binding,
+            PhyBbExternalBinding::Dcode => {
+                Ok(PhyBbInitCompletion::Dcode(crate::analog::dcode::dcode::<
+                    D,
+                    _,
+                >(
+                    self.timer,
                     registers,
-                    |_, kind, micros| delay::<D, _>(self.timer, kind, micros),
-                    |_| {},
-                )
-                .await?,
-            )),
+                    record,
+                    WaitSite::BasebandDcode,
+                )))
+            }
             PhyBbExternalBinding::TxIq(binding) => Ok(PhyBbInitCompletion::TxIq(
                 self.complete_txiq(binding, platform, registers, record)
                     .await?,
@@ -1677,11 +1650,6 @@ impl<
                     PhyRfInitPrefixAction::ConfigureTxPowerControlBackground => {
                         Some(PhyRfBoundary::BeforeTxPowerControlBackgroundInit)
                     }
-                    PhyRfInitPrefixAction::ChannelFrequency(
-                        crate::analog::frequency::PhyChannelFrequencyInitAction::ConfigureFrequencyRegisters {
-                            ..
-                        },
-                    ) => Some(PhyRfBoundary::BeforeChannelFrequencyInit),
                     _ => None,
                 };
                 if let Some(boundary) = boundary {
@@ -1745,6 +1713,25 @@ impl<
                     ),
                 ),
             )),
+            PhyColdExternalBinding::CrystalDutyFrequency(request) => {
+                Ok(PhyColdExternalBinding::crystal_duty_frequency(
+                    crate::analog::rfpll::set_frequency::<D, _>(
+                        self.timer,
+                        registers,
+                        request,
+                        record,
+                        WaitSite::CrystalDutyFrequency,
+                    ),
+                ))
+            }
+            PhyColdExternalBinding::ChannelFrequencyInit(request) => {
+                observer.rf_boundary(PhyRfBoundary::BeforeChannelFrequencyInit);
+                Ok(PhyRfInitPrefixCompletion::ChannelFrequency(
+                    crate::analog::frequency::channel_frequency_init::<D, _>(
+                        self.timer, registers, request, record,
+                    ),
+                ))
+            }
             PhyColdExternalBinding::Timer(binding) => {
                 delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
                 binding
@@ -1948,28 +1935,17 @@ impl<
                 use crate::tracking::observation::{Event, Operation};
                 self.observer
                     .tracking_operation(Operation::Dcode, Event::PollStarted);
-                let mut timing = crate::tracking::observation::EngineTiming::default();
-                let mut child = transition
+                let completion = transition
                     .begin_dcode()
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-                let result = calibration::dcode::<D, _, _>(
-                    self.timer,
-                    &mut child,
-                    self.platform,
-                    self.physical.hardware_mut(),
-                    |locked| self.observer.dcode_pll_lock(locked),
-                    O::OBSERVE_ENGINE_POLLS.then_some(&mut timing),
-                )
-                .await;
-                if O::OBSERVE_ENGINE_POLLS {
-                    self.observer.engine_completed(Operation::Dcode, timing);
-                }
+                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)?
+                    .run::<D, _>(
+                        self.timer,
+                        self.physical.hardware_mut(),
+                        transition.record_mut(),
+                    );
                 self.observer
                     .tracking_operation(Operation::Dcode, Event::PollReady);
-                result?;
-                child
-                    .commit()
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)?
+                completion
             }
             PhyCalibrationTrackingAction::RecalibrateRxGain => {
                 use crate::tracking::observation::{Event, Operation};

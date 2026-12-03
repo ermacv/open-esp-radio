@@ -97,45 +97,14 @@ fn rf_completion(action: PhyRxIqRfCalibrationAction) -> PhyRxIqRfCalibrationComp
     }
 }
 
-const CAP_STATUSES: [u8; 6] = [0, 1, 1, 0, 2, 2];
-
-fn rfpll_completion(
-    action: RfpllFrequencyAction,
-    cap_status_reads: &mut u8,
-) -> RfpllFrequencyCompletion {
-    match action {
-        RfpllFrequencyAction::WriteMasked { value, .. } => RfpllFrequencyCompletion::MaskedWrite {
-            field: value.field(),
-        },
-        RfpllFrequencyAction::WriteByte { address, .. } => {
-            RfpllFrequencyCompletion::ByteWrite { address }
-        }
-        RfpllFrequencyAction::ReadMasked { field } => {
-            let value = if field == analog_i2c::rfpll::lock_status::LOCK_STATUS {
-                1
-            } else if field == analog_i2c::rfpll::capacitor_search_status::CAPACITOR_SEARCH_STATUS {
-                // Accept the first candidate of each direction, then end the
-                // direction with its two boundary statuses.
-                let status = CAP_STATUSES[usize::from(*cap_status_reads)];
-                *cap_status_reads += 1;
-                status
-            } else {
-                0
-            };
-            RfpllFrequencyCompletion::MaskedRead { field, value }
-        }
-        RfpllFrequencyAction::ReadByte { address } => {
-            let value = if address == analog_i2c::rfpll::calibrated_capacitor_low::ADDRESS {
-                0xc8
-            } else {
-                4
-            };
-            RfpllFrequencyCompletion::ByteRead { address, value }
-        }
-        RfpllFrequencyAction::DelayMicros(micros) => RfpllFrequencyCompletion::DelayElapsed(micros),
-        action => panic!("unexpected RFPLL action: {action:?}"),
-    }
-}
+/// The direct frequency, whole, as its driver completes it.
+const RFPLL_DONE: Result<RfpllFrequencyOutcome, crate::fault::PhyFault> =
+    Ok(RfpllFrequencyOutcome {
+        lock_observed: true,
+        initial_cap: 0xc8,
+        final_cap: 0xc8,
+        accepted_cap_samples: 2,
+    });
 
 fn loopback_completion(action: PhyTxIqLoopbackAction) -> PhyTxIqLoopbackCompletion {
     match action {
@@ -408,13 +377,15 @@ fn root_pbus_failure_runs_tx_off_and_work_mode_cleanup() {
         coefficients: [0; 4],
     });
     let mut tx_off = 0;
-    let mut cap_status_reads = 0;
+    let mut rfpll_runs = 0;
     let mut steps = 0;
     loop {
         let action = transition.action();
         let completion = match action {
-            PhyRxIqInitAction::Rfpll(action) => {
-                PhyRxIqInitCompletion::Rfpll(rfpll_completion(action, &mut cap_status_reads))
+            PhyRxIqInitAction::Rfpll(request) => {
+                assert_eq!(request.frequency_code, 0x985);
+                rfpll_runs += 1;
+                PhyRxIqInitCompletion::Rfpll(RFPLL_DONE)
             }
             PhyRxIqInitAction::WriteTxCap { address, value } => {
                 PhyRxIqInitCompletion::TxCapWritten { address, value }
@@ -445,6 +416,7 @@ fn root_pbus_failure_runs_tx_off_and_work_mode_cleanup() {
     }
     // One failed RX-on publication followed by all five TX-off commands.
     assert_eq!(tx_off, 6);
+    assert_eq!(rfpll_runs, 1);
 }
 
 #[test]
@@ -466,14 +438,16 @@ fn root_success_traverses_every_child_and_commits_channel_six() {
         },
         coefficients: initial_coefficients,
     });
-    let mut cap_status_reads = 0;
+    let mut rfpll_runs = 0;
     let mut configured_phase = None;
     let mut steps = 0;
     loop {
         let action = transition.action();
         let completion = match action {
-            PhyRxIqInitAction::Rfpll(action) => {
-                PhyRxIqInitCompletion::Rfpll(rfpll_completion(action, &mut cap_status_reads))
+            PhyRxIqInitAction::Rfpll(request) => {
+                assert_eq!(request.frequency_code, 0x985);
+                rfpll_runs += 1;
+                PhyRxIqInitCompletion::Rfpll(RFPLL_DONE)
             }
             PhyRxIqInitAction::WriteTxCap { address, value } => {
                 PhyRxIqInitCompletion::TxCapWritten { address, value }
@@ -516,7 +490,7 @@ fn root_success_traverses_every_child_and_commits_channel_six() {
         assert!(steps < 240);
     }
     assert_eq!(configured_phase, Some(0));
-    assert_eq!(usize::from(cap_status_reads), CAP_STATUSES.len());
+    assert_eq!(rfpll_runs, 1);
 }
 
 #[test]
@@ -589,10 +563,15 @@ fn external_lowering_covers_every_rxiq_operation_layer() {
         Ok(PhyRxIqGainExternalBinding::Dco(_))
     ));
     assert!(matches!(
-        PhyRxIqInitExternalBinding::lower(PhyRxIqInitAction::Rfpll(
-            RfpllFrequencyAction::DelayMicros(5)
-        )),
-        Ok(PhyRxIqInitExternalBinding::Rfpll(_))
+        PhyRxIqInitExternalBinding::lower(PhyRxIqInitAction::Rfpll(RfpllFrequencyRequest {
+            crystal_selector: 1,
+            frequency_code: 0x985,
+            offset: 0,
+        })),
+        Ok(PhyRxIqInitExternalBinding::Rfpll(RfpllFrequencyRequest {
+            frequency_code: 0x985,
+            ..
+        }))
     ));
     assert!(matches!(
         PhyRxIqInitExternalBinding::lower(PhyRxIqInitAction::WriteTxCap {

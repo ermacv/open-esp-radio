@@ -175,7 +175,9 @@ impl PhyPbusClearOutcome {
     pub(crate) const fn of(cleared: Result<(), PhyFault>) -> Self {
         match cleared {
             Ok(()) => Self::Cleared,
-            Err(PhyFault::Pbus | PhyFault::AnalogBus) => Self::ForceTestTimedOut,
+            Err(PhyFault::Pbus | PhyFault::AnalogBus | PhyFault::FrequencyReady) => {
+                Self::ForceTestTimedOut
+            }
         }
     }
 }

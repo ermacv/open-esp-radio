@@ -55,6 +55,30 @@ pub enum WaitSite {
     TxCalibrationField,
     /// A field write of the TX IQ.
     TxIqField,
+    /// The channel frequency's initialization of the cold RF-init prefix.
+    ChannelFrequencyInit,
+    /// The crystal duty's frequency of the cold RF-init prefix.
+    CrystalDutyFrequency,
+    /// The Bluetooth TX gain initialization's frequency.
+    BluetoothTxGainFrequency,
+    /// The RX IQ initialization's frequency.
+    RxIqInitFrequency,
+    /// The TX IQ initialization's frequency.
+    TxIqInitFrequency,
+    /// The RX gain programs' frequency.
+    RxProgramFrequency,
+    /// The TX capacitor calibration's frequencies.
+    TxCapFrequency,
+    /// The TX power calibration's frequency.
+    TxPowerFrequency,
+    /// The D-code calibration of the baseband initialization.
+    BasebandDcode,
+    /// The D-code calibration of a tracking pass.
+    TrackingDcode,
+    /// The retained wake's clock-generator reset.
+    WakeClockGenerator,
+    /// The retained wake's frequency I2C publication.
+    WakeFrequencyI2c,
 }
 
 /// The transaction whose wait ran out.
@@ -64,6 +88,12 @@ pub enum Transaction {
     Pbus(ForceTest),
     /// An analog-bus transaction: the byte it stopped at.
     AnalogBus(Address),
+    /// The RFPLL's calibration did not report its lock within its poll;
+    /// the procedure went on, as the vendor's does.
+    RfpllLock,
+    /// The frequency control did not report the selected frequency ready
+    /// within its poll.
+    FrequencyReady,
 }
 
 /// A wait that ran out: its site and its transaction.

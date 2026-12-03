@@ -357,9 +357,10 @@ fn external_lowering_covers_every_tx_power_operation_class() {
     ));
     assert!(matches!(
         PhyTxPowerExternalBinding::lower(PhyTxPowerAction::Rfpll(
-            RfpllFrequencyAction::DelayMicros(5)
+            crate::analog::rfpll::table_frequency!(2_437)
         )),
-        Ok(PhyTxPowerExternalBinding::Rfpll(_))
+        Ok(PhyTxPowerExternalBinding::Rfpll(frequency))
+            if frequency == crate::analog::rfpll::table_frequency!(2_437)
     ));
     assert!(matches!(
         PhyTxPowerExternalBinding::lower(PhyTxPowerAction::WriteI2c {

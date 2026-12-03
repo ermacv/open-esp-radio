@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// The observation settle's attempts on a counter a microsecond a sample.
-const WINDOW: u32 = 20;
+const ATTEMPTS: u32 = 20;
 
 /// What a run of the clear ended in: its result, its record, where it left
 /// PBUS, the microseconds its counter moved, and its accesses.
@@ -68,7 +68,7 @@ fn clear_over<A: Answers>(answers: A) -> Run {
 #[test]
 fn the_clear_ends_done_with_or_without_its_pulse_or_at_the_test_that_ran_out() {
     for baseband in [false, true] {
-        for idle in HostIdle::every_for(WINDOW) {
+        for idle in HostIdle::every_for(ATTEMPTS) {
             let run = clear(PbusAnswers::Idle(idle), baseband);
             match run.cleared {
                 Ok(()) => {
@@ -123,7 +123,7 @@ fn the_clear_waits_at_most_its_bound() {
     // The longest done clear: every force test idle at its wait's last
     // attempt, and the pulse's settles.
     let longest = clear(
-        PbusAnswers::Idle(HostIdle::AfterEachCommand(WINDOW - 1)),
+        PbusAnswers::Idle(HostIdle::AfterEachCommand(ATTEMPTS - 1)),
         true,
     );
     assert_eq!(longest.cleared, Ok(()));
@@ -134,7 +134,10 @@ fn the_clear_waits_at_most_its_bound() {
         longest.micros
     );
     // One attempt more in each force test runs the first out.
-    let out = clear(PbusAnswers::Idle(HostIdle::AfterEachCommand(WINDOW)), true);
+    let out = clear(
+        PbusAnswers::Idle(HostIdle::AfterEachCommand(ATTEMPTS)),
+        true,
+    );
     assert_eq!(out.cleared, Err(PhyFault::Pbus));
 }
 
@@ -152,7 +155,7 @@ fn a_force_test_waits_at_most_its_bound_and_records_its_command() {
         .expect("each memory holds its block's window");
         (forced, record, counter.now())
     };
-    let (forced, record, micros) = run(HostIdle::AfterEachCommand(WINDOW - 1));
+    let (forced, record, micros) = run(HostIdle::AfterEachCommand(ATTEMPTS - 1));
     assert_eq!((forced, record), (Ok(()), PhyRecord::Clean));
     assert!(
         u64::from(micros) <= FORCE_TEST_BOUND.as_micros() + SAMPLE_PAST,
@@ -392,7 +395,7 @@ fn a_parent_s_force_test_runs_on_the_bus_and_gives_the_parent_its_ending() {
         (completion, record, PbusEnd::of(&log.accesses()))
     };
     // Idle: the command published and closed, the parent's completed input.
-    let (completion, record, end) = run(HostIdle::AfterEachCommand(WINDOW - 1));
+    let (completion, record, end) = run(HostIdle::AfterEachCommand(ATTEMPTS - 1));
     assert_eq!(completion, Ok(command));
     assert_eq!(record, PhyRecord::Clean);
     assert_eq!((end.commands, end.open), (1, false));

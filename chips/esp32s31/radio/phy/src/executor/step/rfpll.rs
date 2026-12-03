@@ -85,15 +85,9 @@ impl<'a> Run<'a> {
     }
 }
 
-/// Completion boundary of a direct I2C call.
-#[derive(Clone, Copy)]
-pub(super) enum I2cBoundary {
-    Command,
-    Transaction,
-}
-
-/// One shared direct observation policy. Command callers stop at one byte's
-/// completion edge; transaction callers finish the complete retained RMW.
+/// One direct observation policy: a call stops at one byte's completion
+/// edge; a masked write's retained transaction publishes its write on the
+/// next call.
 #[inline(never)]
 pub(super) fn direct_i2c<C: Clock + ?Sized + oer_portable_settle::SettleCounter>(
     io: &mut Io<'_>,
@@ -101,7 +95,6 @@ pub(super) fn direct_i2c<C: Clock + ?Sized + oer_portable_settle::SettleCounter>
     transaction: &mut PhyColdI2cTransaction,
     command: Option<crate::tracking::observation::RfpllCommand>,
     observed: bool,
-    boundary: I2cBoundary,
 ) -> Result<crate::tracking::observation::RfpllCommandSample, Failure> {
     let clock = &OutlinedClock(clock);
     use crate::tracking::observation::{RfpllCommand, RfpllCommandSample};
@@ -133,11 +126,7 @@ pub(super) fn direct_i2c<C: Clock + ?Sized + oer_portable_settle::SettleCounter>
         } else {
             consumed
         };
-        Ok(if matches!(boundary, I2cBoundary::Command) {
-            completed
-        } else {
-            matches!(transaction.action(), PhyColdI2cAction::Complete(_))
-        })
+        Ok(completed)
     })?;
     if !complete {
         return Err(Failure::TimedOut);

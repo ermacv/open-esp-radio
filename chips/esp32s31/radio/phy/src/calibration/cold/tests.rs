@@ -11,7 +11,6 @@ use crate::analog::crystal_duty::{
     XtalDutyRestoreAction, XtalDutyRestoreCompletion, XtalDutySearchAction,
     XtalDutySearchCompletion,
 };
-use crate::analog::frequency::{PhyChannelFrequencyInitAction, PhyChannelFrequencyInitCompletion};
 use crate::analog::i2c::{
     FilterDcapAction, FilterDcapParameters, I2cInit1Action, OpenI2cXpdAction, OpenI2cXpdCompletion,
     PhyRfInitParameterSnapshot, PhyRfInitPrefixAction, PhyRfInitPrefixCompletion,
@@ -41,7 +40,6 @@ fn an_unrouted_address_is_reported_without_turning_into_a_pending_edge() {
     );
 }
 use crate::analog::pbus::{ForceTest, ParentForceTest};
-use crate::analog::rfpll::{RfpllFrequencyAction, RfpllFrequencyCompletion};
 use crate::calibration::estimator::{
     PhyDcIqAccumulatorSnapshot, PhyDcIqAction, PhyDcIqCompletion, PhyDcIqDelayPhase,
     PhyDcIqEstimateRequest, PhyDcIqReadinessSnapshot,
@@ -162,20 +160,24 @@ fn non_i2c_outer_action_is_rejected_instead_of_becoming_a_fallback() {
 
 #[test]
 fn finite_mmio_binding_preserves_dynamic_frequency_identity() {
-    let outer_action = PhyRfInitPrefixAction::ChannelFrequency(
-        PhyChannelFrequencyInitAction::ConfigureFrequencyRegisters {
-            mode: FrequencyRegisterMode::ParameterOverride,
-        },
-    );
-    let binding = PhyColdMmioBinding::new(outer_action).unwrap();
-    assert_eq!(binding.outer_action(), outer_action);
+    // The channel frequency's initialization is one whole action: it lowers
+    // to its procedure, never to a register binding.
+    let request = crate::analog::frequency::PhyChannelFrequencyInitRequest {
+        frequency_register_mode: FrequencyRegisterMode::ParameterOverride,
+        frequency_table_initialized: false,
+        crystal_selector: 1,
+        middle_xtal_duty: 0x1b,
+        outer_xtal_duty: 0x24,
+        front_end_parameter_bit: true,
+    };
+    let outer_action = PhyRfInitPrefixAction::ChannelFrequency(request);
+    assert!(matches!(
+        PhyColdExternalBinding::lower(outer_action),
+        Ok(PhyColdExternalBinding::ChannelFrequencyInit(lowered)) if lowered == request
+    ));
     assert_eq!(
-        binding.into_completion(),
-        Ok(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::FrequencyRegistersConfigured {
-                mode: FrequencyRegisterMode::ParameterOverride,
-            }
-        ))
+        PhyColdMmioBinding::new(outer_action).map(|_| ()),
+        Err(PhyColdLoweringError::UnsupportedAction)
     );
 
     assert_eq!(
@@ -302,19 +304,29 @@ fn timer_binding_consumes_one_exact_delay_edge() {
 
 #[test]
 fn nested_calibration_timers_preserve_every_parent_identity_field() {
+    // The crystal duty's direct frequency is one whole action, lowered to its
+    // procedure, whose result comes back into the same nested place.
+    let request = crate::analog::rfpll::RfpllFrequencyRequest {
+        crystal_selector: 0x31,
+        frequency_code: 0x983,
+        offset: 0,
+    };
     let rfpll_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-            RfpllFrequencyAction::DelayMicros(20),
-        )),
+        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(request)),
     ));
-    let rfpll = PhyColdTimerBinding::new(rfpll_action).unwrap();
-    assert_eq!(rfpll.micros(), 20);
+    assert!(matches!(
+        PhyColdExternalBinding::lower(rfpll_action),
+        Ok(PhyColdExternalBinding::CrystalDutyFrequency(lowered)) if lowered == request
+    ));
     assert_eq!(
-        rfpll.into_elapsed_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::Rfpll(RfpllFrequencyCompletion::DelayElapsed(20))
-            ))
+        PhyColdTimerBinding::new(rfpll_action).map(|_| ()),
+        Err(PhyColdLoweringError::UnsupportedAction)
+    );
+    let fault = Err(crate::fault::PhyFault::AnalogBus);
+    assert_eq!(
+        PhyColdExternalBinding::crystal_duty_frequency(fault),
+        PhyRfInitPrefixCompletion::XtalDuty(XtalDutyCalibrationCompletion::Pass(
+            XtalDutyPassCompletion::Prepare(XtalDutyPrepareCompletion::Rfpll(fault))
         ))
     );
 
@@ -784,26 +796,6 @@ fn i2c_configuration_binding_requires_the_complete_pac_transaction() {
 }
 
 #[test]
-fn channel_frequency_i2c_completion_keeps_its_field_identity() {
-    let field = crate::analog::i2c::analog_i2c::sdm::low::LOW;
-    let outer_action =
-        PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::WriteMasked {
-            value: field.place(0x2).unwrap(),
-        });
-    let mut binding = PhyColdI2cBinding::new(outer_action).unwrap();
-    binding.read_started().unwrap();
-    binding.observe_read_result(Ok(0x05)).unwrap();
-    binding.write_started().unwrap();
-    binding.observe_write_result(Ok(())).unwrap();
-    assert_eq!(
-        binding.into_completion(),
-        Ok(PhyRfInitPrefixCompletion::ChannelFrequency(
-            PhyChannelFrequencyInitCompletion::MaskedWrite { field }
-        ))
-    );
-}
-
-#[test]
 fn xtal_and_rfpll_i2c_edges_keep_nested_identity() {
     let initial_field =
         crate::analog::i2c::analog_i2c::ulp_bod::xtal_duty_initial::XTAL_DUTY_INITIAL;
@@ -821,30 +813,6 @@ fn xtal_and_rfpll_i2c_edges_keep_nested_identity() {
                 field: initial_field,
                 value: 0x2b,
             }
-        ))
-    );
-
-    let rfpll_field = crate::analog::i2c::analog_i2c::sdm::low::LOW;
-    let rfpll_action = PhyRfInitPrefixAction::XtalDuty(XtalDutyCalibrationAction::Pass(
-        XtalDutyPassAction::Prepare(XtalDutyPrepareAction::Rfpll(
-            RfpllFrequencyAction::WriteMasked {
-                value: rfpll_field.place(0x2).unwrap(),
-            },
-        )),
-    ));
-    let mut rfpll = PhyColdI2cBinding::new(rfpll_action).unwrap();
-    rfpll.read_started().unwrap();
-    rfpll.observe_read_result(Ok(0x05)).unwrap();
-    rfpll.write_started().unwrap();
-    rfpll.observe_write_result(Ok(())).unwrap();
-    assert_eq!(
-        rfpll.into_completion(),
-        Ok(PhyRfInitPrefixCompletion::XtalDuty(
-            XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                XtalDutyPrepareCompletion::Rfpll(RfpllFrequencyCompletion::MaskedWrite {
-                    field: rfpll_field,
-                })
-            ))
         ))
     );
 

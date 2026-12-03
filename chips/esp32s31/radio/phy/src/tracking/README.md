@@ -261,13 +261,11 @@ completions cannot publish this progress. `wifi_i2c_changed` reports a
 Wi-Fi PHY-I2C band change whose two field writes completed. These flags do
 not measure RF quality.
 
-Runtime Dcode passes an explicit delay factory through both its direct PHY-I2C
-bindings and its nested RFPLL frequency transitions. The report keeps three
-nonoverlapping groups: direct I2C, RFPLL I2C and explicit RFPLL settling/lock
-delays. Each group retains completed wait counts, requested microseconds,
-elapsed microseconds and maximum deadline lateness. I2C groups also count the
-subset of waits caused by a busy bus at command start; remaining waits precede
-transaction-completion reads. These counts are not hardware-ready timestamps.
+The D-code is one plain function
+([`analog::dcode::dcode`](../analog/dcode/procedure.rs)), run whole by the
+tracking's proof (`PhyCalibrationDcodeTransition::run`): its waits are spun
+settles and analog-bus windows, and none is reported to the wait recorder. A
+wait that runs out is written to the PHY's record at `TrackingDcode`.
 
 The timer adapter supplies the same start/deadline used for its own wait.
 Events run after polling the timer; the completion timestamp is sampled before
@@ -278,10 +276,10 @@ source is used. Overflow, unsupported timing or unmatched events invalidate the
 report. The diagnostic count bound does not change hardware retry limits.
 
 D-code visits Wi-Fi channels 1, 5, 10 and 14 through the frequency-table
-switch path. Each switch waits for channel readiness and updates NRX once
-before CKGEN reset and two D-code reads. It does not perform a full capacitor
-search. Its RFPLL settle timing therefore describes channel-switch waits;
-analog PLL locked/unlocked and RFPLL-I2C counters remain zero on this path.
+switch path. Each switch waits for channel readiness (at most 10 000 samples
+a microsecond apart; a frequency never ready ends the D-code with
+`PhyFault::FrequencyReady`) and updates NRX once before CKGEN reset and two
+D-code reads. It does not perform a full capacitor search.
 Channel readiness is not an analog lock measurement. The standalone tracking
 RFPLL operation remains distinct from these channel switches.
 

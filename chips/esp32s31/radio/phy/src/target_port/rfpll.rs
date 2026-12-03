@@ -14,21 +14,10 @@
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use crate::{
-    analog::frequency::PhyFrequencyCapMemoryExternalBinding,
     executor::wait::PhyShortDelay,
     target_executor::PhyTargetPortError,
     tracking::rfpll::{self},
 };
-
-#[inline(always)]
-pub(crate) fn complete_memory(
-    registers: &mut impl SharedPhyAccess,
-    action: crate::analog::frequency::PhyFrequencyCapMemoryAction,
-) -> Result<crate::analog::frequency::PhyFrequencyCapMemoryCompletion, PhyTargetPortError> {
-    let binding = PhyFrequencyCapMemoryExternalBinding::lower(action)
-        .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-    Ok(binding.execute_target(registers))
-}
 
 /// Synchronous entry/restoration around the sole correction await. It never
 /// executes a correction action or constructs an always-ready child future.

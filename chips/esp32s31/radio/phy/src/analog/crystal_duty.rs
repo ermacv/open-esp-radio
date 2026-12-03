@@ -12,10 +12,8 @@ use oer_chips_esp32s31_hal::types::PhyClockPair;
 use crate::{
     analog::i2c::Address,
     analog::pbus::ForceTest,
-    analog::rfpll::{
-        RfpllFrequencyAction, RfpllFrequencyCompletion, RfpllFrequencyFailure,
-        RfpllFrequencyRequest, RfpllFrequencyTransition,
-    },
+    analog::rfpll::{RfpllFrequencyOutcome, RfpllFrequencyRequest},
+    fault::PhyFault,
     rx::dc_offset::{
         PhyRxDcoAction, PhyRxDcoCompletion, PhyRxDcoFailure, PhyRxDcoOutcome, PhyRxDcoRequest,
         PhyRxDcoTransition,
@@ -380,15 +378,18 @@ const fn restore_pbus_transaction(index: u8) -> ForceTest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum XtalDutyHardwareFailure {
-    Rfpll(RfpllFrequencyFailure),
+    /// The direct frequency; the record keeps
+    /// [`crate::record::WaitSite::CrystalDutyFrequency`].
+    Rfpll(PhyFault),
     PbusForceTestTimedOut(ForceTest),
     RxDco(PhyRxDcoFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum XtalDutyPrepareAction {
-    /// Complete Rust-owned RFPLL I2C/timer transition.
-    Rfpll(RfpllFrequencyAction),
+    /// The direct frequency, whole: its driver runs
+    /// [`crate::analog::rfpll::set_frequency`].
+    Rfpll(RfpllFrequencyRequest),
     /// Complete Rust MMIO replacement for
     /// `phy_start_tx_tone_step_new(1, 0x80, 0, 0, 0, 0)`, including both
     /// the vendor's `g_phyFuns + 0x30` callback invocations.
@@ -417,7 +418,7 @@ pub enum XtalDutyPrepareAction {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum XtalDutyPrepareCompletion {
-    Rfpll(RfpllFrequencyCompletion),
+    Rfpll(Result<RfpllFrequencyOutcome, PhyFault>),
     CalibrationToneConfigured {
         enabled: bool,
         selector: u8,
@@ -445,7 +446,7 @@ pub enum XtalDutyPrepareTransitionError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum XtalDutyPrepareStep {
-    Rfpll(RfpllFrequencyTransition),
+    Rfpll(RfpllFrequencyRequest),
     StartTone,
     EnableRxClock,
     EnableTxClock,
@@ -463,7 +464,7 @@ enum XtalDutyPrepareStep {
 ///
 /// PBus commands are individual externally completed operations. Nothing in
 /// this transition retries a busy register, polls, delays, allocates, or
-/// invokes a callback. RFPLL is a complete nested I2C/timer transition, tone
+/// invokes a callback. The RFPLL's direct frequency is one whole action, tone
 /// is a complete Rust MMIO leaf, and RX-DCO with its IQ estimator is a
 /// complete nested register/timer transition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -476,21 +477,17 @@ impl XtalDutyPrepareTransition {
     pub const fn new(frequency_code: u16, parameter: XtalDutyCalibrationParameters) -> Self {
         Self {
             parameter,
-            step: XtalDutyPrepareStep::Rfpll(RfpllFrequencyTransition::new(
-                RfpllFrequencyRequest {
-                    crystal_selector: parameter.rf_frequency_offset_base,
-                    frequency_code: frequency_code.wrapping_sub(5),
-                    offset: 0,
-                },
-            )),
+            step: XtalDutyPrepareStep::Rfpll(RfpllFrequencyRequest {
+                crystal_selector: parameter.rf_frequency_offset_base,
+                frequency_code: frequency_code.wrapping_sub(5),
+                offset: 0,
+            }),
         }
     }
 
     pub const fn action(self) -> XtalDutyPrepareAction {
         match self.step {
-            XtalDutyPrepareStep::Rfpll(transition) => {
-                XtalDutyPrepareAction::Rfpll(transition.action())
-            }
+            XtalDutyPrepareStep::Rfpll(request) => XtalDutyPrepareAction::Rfpll(request),
             XtalDutyPrepareStep::StartTone => XtalDutyPrepareAction::ConfigureCalibrationTone {
                 enabled: true,
                 selector: 0x80,
@@ -526,19 +523,12 @@ impl XtalDutyPrepareTransition {
         completion: XtalDutyPrepareCompletion,
     ) -> Result<(), XtalDutyPrepareTransitionError> {
         self.step = match (self.step, completion) {
-            (
-                XtalDutyPrepareStep::Rfpll(mut transition),
-                XtalDutyPrepareCompletion::Rfpll(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| XtalDutyPrepareTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    RfpllFrequencyAction::Complete(_) => XtalDutyPrepareStep::StartTone,
-                    RfpllFrequencyAction::Failed(failure) => {
-                        XtalDutyPrepareStep::Failed(XtalDutyHardwareFailure::Rfpll(failure))
+            (XtalDutyPrepareStep::Rfpll(_), XtalDutyPrepareCompletion::Rfpll(result)) => {
+                match result {
+                    Ok(_) => XtalDutyPrepareStep::StartTone,
+                    Err(fault) => {
+                        XtalDutyPrepareStep::Failed(XtalDutyHardwareFailure::Rfpll(fault))
                     }
-                    _ => XtalDutyPrepareStep::Rfpll(transition),
                 }
             }
             (

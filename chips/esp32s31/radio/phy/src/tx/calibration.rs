@@ -11,12 +11,10 @@ use crate::{
     analog::{
         i2c::analog_i2c,
         pbus::ForceTest,
-        rfpll::{
-            RfpllFrequencyAction, RfpllFrequencyCompletion, RfpllFrequencyFailure,
-            RfpllFrequencyRequest, RfpllFrequencyTransition,
-        },
+        rfpll::{TableFrequency, table_frequency},
     },
     calibration::estimator::phy_linear_to_db,
+    fault::PhyFault,
     tx::power_detector::sar_signal_reference,
 };
 use oer_chips_esp32s31_hal::types::PhyClockPair;
@@ -824,7 +822,12 @@ impl PhyPowerAttenuationTransition {
     }
 }
 
-const TX_CAP_CHANNELS: [u16; 3] = [1, 6, 11];
+/// The channels `phy_tx_cap_init` visits, each a table frequency.
+const TX_CAP_CHANNELS: [TableFrequency; 3] = [
+    table_frequency!(1),
+    table_frequency!(6),
+    table_frequency!(11),
+];
 
 /// The capacitances of all channels, in channel order.
 const fn flat_capacitance(capacitance: [[u8; 2]; TX_CAP_CHANNELS.len()]) -> [u8; 6] {
@@ -1108,14 +1111,18 @@ pub struct PhyTxCapOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxCapFailure {
     Environment(PhyTxCalibrationEnvironmentFailure),
-    Rfpll(RfpllFrequencyFailure),
+    /// A channel's table frequency; the record keeps
+    /// [`crate::record::WaitSite::TxCapFrequency`].
+    Rfpll(PhyFault),
     ToneSar(PhyToneSarFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxCapAction {
     Environment(PhyTxCalibrationEnvironmentAction),
-    Rfpll(RfpllFrequencyAction),
+    /// A channel's table frequency, whole: its driver runs
+    /// [`crate::analog::rfpll::set_table_frequency`].
+    Rfpll(TableFrequency),
     /// A capacitance field, one write, whole.
     WriteField(crate::analog::i2c::FieldValue),
     Attenuation(PhyPowerAttenuationAction),
@@ -1127,7 +1134,7 @@ pub enum PhyTxCapAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTxCapCompletion {
     Environment(PhyTxCalibrationEnvironmentCompletion),
-    Rfpll(RfpllFrequencyCompletion),
+    Rfpll(Result<(), PhyFault>),
     FieldWritten,
     Attenuation(PhyPowerAttenuationCompletion),
     Search(PhyTxCapSearchCompletion),
@@ -1148,7 +1155,7 @@ enum TxCapTerminal {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TxCapStep {
     Enter(PhyTxCalibrationEnvironmentTransition),
-    Rfpll(RfpllFrequencyTransition),
+    Rfpll,
     SetLow,
     SetHigh,
     Attenuation(PhyPowerAttenuationTransition),
@@ -1200,7 +1207,7 @@ impl PhyTxCapTransition {
             TxCapStep::Enter(transition) | TxCapStep::Exit { transition, .. } => {
                 PhyTxCapAction::Environment(transition.action())
             }
-            TxCapStep::Rfpll(transition) => PhyTxCapAction::Rfpll(transition.action()),
+            TxCapStep::Rfpll => PhyTxCapAction::Rfpll(self.channel.at(&TX_CAP_CHANNELS)),
             TxCapStep::SetLow => PhyTxCapAction::WriteField(routed!(
                 analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_LOW,
                 7
@@ -1232,13 +1239,7 @@ impl PhyTxCapTransition {
                     PhyTxCalibrationEnvironmentAction::Complete(
                         PhyTxCalibrationEnvironment::Debug,
                     ) => {
-                        self.step = TxCapStep::Rfpll(RfpllFrequencyTransition::channel(
-                            RfpllFrequencyRequest {
-                                crystal_selector: self.parameters.crystal_selector,
-                                frequency_code: self.channel.at(&TX_CAP_CHANNELS),
-                                offset: 0,
-                            },
-                        ));
+                        self.step = TxCapStep::Rfpll;
                     }
                     PhyTxCalibrationEnvironmentAction::Failed(failure) => {
                         self.fail(PhyTxCapFailure::Environment(failure));
@@ -1246,20 +1247,10 @@ impl PhyTxCapTransition {
                     _ => self.step = TxCapStep::Enter(transition),
                 }
             }
-            (TxCapStep::Rfpll(mut transition), PhyTxCapCompletion::Rfpll(completion)) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyTxCapTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    RfpllFrequencyAction::Complete(_) => {
-                        self.step = TxCapStep::SetLow;
-                    }
-                    RfpllFrequencyAction::Failed(failure) => {
-                        self.fail(PhyTxCapFailure::Rfpll(failure));
-                    }
-                    _ => self.step = TxCapStep::Rfpll(transition),
-                }
-            }
+            (TxCapStep::Rfpll, PhyTxCapCompletion::Rfpll(result)) => match result {
+                Ok(()) => self.step = TxCapStep::SetLow,
+                Err(fault) => self.fail(PhyTxCapFailure::Rfpll(fault)),
+            },
             (TxCapStep::SetLow, PhyTxCapCompletion::FieldWritten) => {
                 self.step = TxCapStep::SetHigh;
             }
@@ -1317,13 +1308,7 @@ impl PhyTxCapTransition {
                             None => self.exit(TxCapTerminal::Complete),
                             Some(channel) => {
                                 self.channel = channel;
-                                self.step = TxCapStep::Rfpll(RfpllFrequencyTransition::channel(
-                                    RfpllFrequencyRequest {
-                                        crystal_selector: self.parameters.crystal_selector,
-                                        frequency_code: channel.at(&TX_CAP_CHANNELS),
-                                        offset: 0,
-                                    },
-                                ));
+                                self.step = TxCapStep::Rfpll;
                             }
                         }
                     }
@@ -1925,7 +1910,7 @@ impl PhyTxCapSearchExternalBinding {
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyTxCapExternalBinding {
     Environment(PhyTxCalibrationEnvironmentExternalBinding),
-    Rfpll(crate::analog::rfpll::RfpllFrequencyExternalBinding),
+    Rfpll(TableFrequency),
     Field(crate::analog::i2c::FieldValue),
     Attenuation(PhyPowerAttenuationExternalBinding),
     Search(PhyTxCapSearchExternalBinding),
@@ -1937,11 +1922,7 @@ impl PhyTxCapExternalBinding {
             PhyTxCapAction::Environment(action) => {
                 PhyTxCalibrationEnvironmentExternalBinding::lower(action).map(Self::Environment)
             }
-            PhyTxCapAction::Rfpll(action) => {
-                crate::analog::rfpll::RfpllFrequencyExternalBinding::lower(action)
-                    .map(Self::Rfpll)
-                    .map_err(|_| PhyTxCapExternalBindingError::UnsupportedAction)
-            }
+            PhyTxCapAction::Rfpll(frequency) => Ok(Self::Rfpll(frequency)),
             PhyTxCapAction::WriteField(value) => Ok(Self::Field(value)),
             PhyTxCapAction::Attenuation(action) => {
                 PhyPowerAttenuationExternalBinding::lower(action).map(Self::Attenuation)

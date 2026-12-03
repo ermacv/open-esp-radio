@@ -14,8 +14,7 @@ use super::{
     RfpllChargePumpTransition,
 };
 use crate::analog::frequency::{
-    PhyChannelFrequencyInitAction, PhyChannelFrequencyInitCompletion,
-    PhyChannelFrequencyInitControl, PhyFrequencyI2cAction, PhyFrequencyI2cCompletion,
+    PhyChannelFrequencyInitControl, PhyChannelFrequencyInitOutcome, PhyFrequencyI2cOutcome,
 };
 use crate::calibration::cold::PhyColdExternalBinding;
 use crate::calibration::estimator::{
@@ -29,7 +28,8 @@ use crate::analog::crystal_duty::{
     XtalDutyRestoreCompletion, XtalDutySearchAction, XtalDutySearchCompletion,
 };
 use crate::analog::pbus::PhyPbusClearOutcome;
-use crate::analog::rfpll::{RfpllFrequencyAction, RfpllFrequencyCompletion};
+use crate::analog::rfpll::RfpllFrequencyOutcome;
+use crate::fault::PhyFault;
 use crate::rx::dc_offset::{PhyRxDcoAction, PhyRxDcoCompletion};
 use crate::rx::signal_power::{
     PhySignalPowerAccumulatorSnapshot, PhySignalPowerAction, PhySignalPowerCompletion,
@@ -139,56 +139,17 @@ fn complete_rx_dco(action: PhyRxDcoAction) -> PhyRxDcoCompletion {
     }
 }
 
-fn complete_rfpll(
-    action: RfpllFrequencyAction,
-    cap_status_reads: &mut u8,
-) -> RfpllFrequencyCompletion {
-    match action {
-        RfpllFrequencyAction::WriteMasked { value, .. } => RfpllFrequencyCompletion::MaskedWrite {
-            field: value.field(),
-        },
-        RfpllFrequencyAction::WriteByte { address, .. } => {
-            RfpllFrequencyCompletion::ByteWrite { address }
-        }
-        RfpllFrequencyAction::ReadMasked { field } => {
-            let value = if field == analog_i2c::rfpll::lock_status::LOCK_STATUS {
-                1
-            } else if field == analog_i2c::rfpll::capacitor_search_status::CAPACITOR_SEARCH_STATUS {
-                let value = if (*cap_status_reads).is_multiple_of(3) {
-                    0
-                } else {
-                    1
-                };
-                *cap_status_reads = (*cap_status_reads).wrapping_add(1);
-                value
-            } else {
-                0
-            };
-            RfpllFrequencyCompletion::MaskedRead { field, value }
-        }
-        RfpllFrequencyAction::ReadByte { address } => {
-            let value = if address
-                == crate::analog::i2c::analog_i2c::rfpll::calibrated_capacitor_low::ADDRESS
-            {
-                100
-            } else {
-                0
-            };
-            RfpllFrequencyCompletion::ByteRead { address, value }
-        }
-        RfpllFrequencyAction::DelayMicros(micros) => RfpllFrequencyCompletion::DelayElapsed(micros),
-        action => panic!("unexpected terminal RFPLL action: {action:?}"),
-    }
-}
+/// The direct frequency, whole, as its driver completes it.
+const RFPLL_DONE: Result<RfpllFrequencyOutcome, PhyFault> = Ok(RfpllFrequencyOutcome {
+    lock_observed: true,
+    initial_cap: 100,
+    final_cap: 100,
+    accepted_cap_samples: 20,
+});
 
-fn complete_xtal_prepare(
-    action: XtalDutyPrepareAction,
-    rfpll_cap_status_reads: &mut u8,
-) -> XtalDutyPrepareCompletion {
+fn complete_xtal_prepare(action: XtalDutyPrepareAction) -> XtalDutyPrepareCompletion {
     match action {
-        XtalDutyPrepareAction::Rfpll(action) => {
-            XtalDutyPrepareCompletion::Rfpll(complete_rfpll(action, rfpll_cap_status_reads))
-        }
+        XtalDutyPrepareAction::Rfpll(_) => XtalDutyPrepareCompletion::Rfpll(RFPLL_DONE),
         XtalDutyPrepareAction::ConfigureCalibrationTone {
             enabled,
             selector,
@@ -259,7 +220,6 @@ fn drive_rf_init_xtal_duty(
 ) -> Result<XtalDutyCalibrationOutcome, crate::analog::crystal_duty::XtalDutyFailure> {
     let mut current_candidate = None;
     let mut duty_writes = 0;
-    let mut rfpll_cap_status_reads = 0;
     loop {
         let outer_action = transition.action();
         if !matches!(
@@ -330,7 +290,7 @@ fn drive_rf_init_xtal_duty(
                 transition
                     .advance(PhyRfInitPrefixCompletion::XtalDuty(
                         XtalDutyCalibrationCompletion::Pass(XtalDutyPassCompletion::Prepare(
-                            complete_xtal_prepare(action, &mut rfpll_cap_status_reads),
+                            complete_xtal_prepare(action),
                         )),
                     ))
                     .unwrap();
@@ -411,58 +371,34 @@ fn drive_rf_init_xtal_duty(
 }
 
 fn drive_warm_channel_frequency(transition: &mut PhyRfInitPrefixTransition) {
-    loop {
-        let completion = match transition.action() {
-            PhyRfInitPrefixAction::ChannelFrequency(
-                PhyChannelFrequencyInitAction::ConfigureFrequencyRegisters { mode },
-            ) => PhyChannelFrequencyInitCompletion::FrequencyRegistersConfigured { mode },
-            PhyRfInitPrefixAction::ChannelFrequency(PhyChannelFrequencyInitAction::I2c(action)) => {
-                let completion = match action {
-                    PhyFrequencyI2cAction::WriteMasked { value, .. } => {
-                        PhyFrequencyI2cCompletion::MaskedWrite {
-                            field: value.field(),
-                        }
-                    }
-                    PhyFrequencyI2cAction::ReadByte { address } => {
-                        let value = if address
-                            == analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE
-                                .address()
-                        {
-                            0x5a
-                        } else if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address()
-                        {
-                            0x8f
-                        } else {
-                            0x10
-                        };
-                        PhyFrequencyI2cCompletion::ByteRead { address, value }
-                    }
-                    PhyFrequencyI2cAction::WriteMemory {
-                        descriptor_index,
-                        copy_index,
-                        address,
-                        ..
-                    } => PhyFrequencyI2cCompletion::MemoryWrite {
-                        descriptor_index,
-                        copy_index,
-                        address,
-                    },
-                    PhyFrequencyI2cAction::ConfigureNumberAddresses(addresses) => {
-                        PhyFrequencyI2cCompletion::NumberAddressesConfigured(addresses)
-                    }
-                    action @ PhyFrequencyI2cAction::Complete(_) => {
-                        panic!("unexpected terminal frequency-I2C action: {action:?}")
-                    }
-                };
-                PhyChannelFrequencyInitCompletion::I2c(completion)
-            }
-            PhyRfInitPrefixAction::Complete(_) => return,
-            action => panic!("unexpected warm channel-frequency action: {action:?}"),
-        };
-        transition
-            .advance(PhyRfInitPrefixCompletion::ChannelFrequency(completion))
-            .unwrap();
-    }
+    // A built table: the initialization publishes alone, as one action.
+    let PhyRfInitPrefixAction::ChannelFrequency(request) = transition.action() else {
+        panic!("expected the channel frequency's initialization");
+    };
+    assert!(request.frequency_table_initialized);
+    transition
+        .advance(PhyRfInitPrefixCompletion::ChannelFrequency(Ok(
+            PhyChannelFrequencyInitOutcome {
+                table_was_initialized: true,
+                table_is_initialized: true,
+                calibration: None,
+                i2c: PhyFrequencyI2cOutcome {
+                    rfpll_register_0b: 0x5a,
+                    sdm_register_0: 0x8f,
+                    front_end_register_3: 0x10,
+                    number_addresses:
+                        oer_chips_esp32s31_hal::radio::phy::frequency::PhyFrequencyI2cNumberAddresses::new(
+                            [0; 11],
+                        )
+                        .expect("five-bit addresses"),
+                },
+            },
+        )))
+        .unwrap();
+    assert!(matches!(
+        transition.action(),
+        PhyRfInitPrefixAction::Complete(_)
+    ));
 }
 
 #[test]

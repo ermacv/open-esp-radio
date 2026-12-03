@@ -752,7 +752,9 @@ pub struct PhyBluetoothTxGainInitOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxGainInitFailure {
-    Rfpll(crate::analog::rfpll::RfpllFrequencyFailure),
+    /// The direct frequency; the record keeps
+    /// [`crate::record::WaitSite::BluetoothTxGainFrequency`].
+    Rfpll(crate::fault::PhyFault),
     TxDc(crate::tx::dc_offset::PhyTxDcFailure),
     TxPower(PhyBluetoothTxPowerFailure),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetFailure),
@@ -760,7 +762,9 @@ pub enum PhyBluetoothTxGainInitFailure {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxGainInitAction {
-    Rfpll(crate::analog::rfpll::RfpllFrequencyAction),
+    /// The direct frequency, whole: its driver runs
+    /// [`crate::analog::rfpll::set_frequency`].
+    Rfpll(crate::analog::rfpll::RfpllFrequencyRequest),
     TxCap(crate::tx::power::PhyTxPowerAction),
     TxDc(crate::tx::dc_offset::PhyTxDcAction),
     TxPower(PhyBluetoothTxPowerAction),
@@ -773,7 +777,7 @@ pub enum PhyBluetoothTxGainInitAction {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxGainInitCompletion {
-    Rfpll(crate::analog::rfpll::RfpllFrequencyCompletion),
+    Rfpll(Result<crate::analog::rfpll::RfpllFrequencyOutcome, crate::fault::PhyFault>),
     TxCap(crate::tx::power::PhyTxPowerCompletion),
     TxDc(crate::tx::dc_offset::PhyTxDcCompletion),
     TxPower(PhyBluetoothTxPowerCompletion),
@@ -798,7 +802,7 @@ pub enum PhyBluetoothTxGainInitTransitionError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyBluetoothTxGainInitStep {
-    Rfpll(crate::analog::rfpll::RfpllFrequencyTransition),
+    Rfpll,
     TxCap,
     TxDc(PhyBluetoothTxDcTransition),
     TxPower(PhyBluetoothTxPowerTransition),
@@ -834,15 +838,7 @@ impl PhyBluetoothTxGainInitTransition {
     ) -> Self {
         Self {
             depth,
-            step: PhyBluetoothTxGainInitStep::Rfpll(
-                crate::analog::rfpll::RfpllFrequencyTransition::new(
-                    crate::analog::rfpll::RfpllFrequencyRequest {
-                        crystal_selector: parameters.crystal_selector,
-                        frequency_code: 0x985,
-                        offset: 0,
-                    },
-                ),
-            ),
+            step: PhyBluetoothTxGainInitStep::Rfpll,
             dco: parameters.tx_dc_pwdet.dco,
             power: None,
             gain: parameters.gain,
@@ -878,21 +874,13 @@ impl PhyBluetoothTxGainInitTransition {
         &mut self,
     ) -> Result<PhyBluetoothTxGainInitLocalStep, PhyBluetoothTxGainInitTransitionError> {
         let local = match self.step {
-            PhyBluetoothTxGainInitStep::Rfpll(transition) => match transition.action() {
-                crate::analog::rfpll::RfpllFrequencyAction::Complete(_) => {
-                    self.step = PhyBluetoothTxGainInitStep::TxCap;
-                    PhyBluetoothTxGainInitLocalStep::StateAdvanced
-                }
-                crate::analog::rfpll::RfpllFrequencyAction::Failed(failure) => {
-                    self.step = PhyBluetoothTxGainInitStep::Failed(
-                        PhyBluetoothTxGainInitFailure::Rfpll(failure),
-                    );
-                    PhyBluetoothTxGainInitLocalStep::StateAdvanced
-                }
-                action => PhyBluetoothTxGainInitLocalStep::External(
-                    PhyBluetoothTxGainInitAction::Rfpll(action),
-                ),
-            },
+            PhyBluetoothTxGainInitStep::Rfpll => PhyBluetoothTxGainInitLocalStep::External(
+                PhyBluetoothTxGainInitAction::Rfpll(crate::analog::rfpll::RfpllFrequencyRequest {
+                    crystal_selector: self.parameters.crystal_selector,
+                    frequency_code: 0x985,
+                    offset: 0,
+                }),
+            ),
             PhyBluetoothTxGainInitStep::TxCap => {
                 PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::TxCap(
                     crate::tx::power::bluetooth_tx_cap_action(self.parameters.capacitance),
@@ -1006,14 +994,14 @@ impl PhyBluetoothTxGainInitTransition {
     ) -> Result<(), PhyBluetoothTxGainInitTransitionError> {
         self.step = match (self.step, completion) {
             (
-                PhyBluetoothTxGainInitStep::Rfpll(mut transition),
-                PhyBluetoothTxGainInitCompletion::Rfpll(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyBluetoothTxGainInitTransitionError::WrongCompletion)?;
-                PhyBluetoothTxGainInitStep::Rfpll(transition)
-            }
+                PhyBluetoothTxGainInitStep::Rfpll,
+                PhyBluetoothTxGainInitCompletion::Rfpll(result),
+            ) => match result {
+                Ok(_) => PhyBluetoothTxGainInitStep::TxCap,
+                Err(fault) => {
+                    PhyBluetoothTxGainInitStep::Failed(PhyBluetoothTxGainInitFailure::Rfpll(fault))
+                }
+            },
             (
                 PhyBluetoothTxGainInitStep::TxCap,
                 PhyBluetoothTxGainInitCompletion::TxCap(
@@ -1295,7 +1283,7 @@ impl PhyBluetoothTxGainPublicationBinding {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxGainInitExternalBinding {
-    Rfpll(crate::analog::rfpll::RfpllFrequencyExternalBinding),
+    Rfpll(crate::analog::rfpll::RfpllFrequencyRequest),
     TxCap(crate::tx::power::PhyTxPowerExternalBinding),
     TxDc(crate::tx::dc_offset::PhyTxDcExternalBinding),
     TxPower(PhyBluetoothTxPowerExternalBinding),
@@ -1311,11 +1299,7 @@ impl PhyBluetoothTxGainInitExternalBinding {
         action: PhyBluetoothTxGainInitAction,
     ) -> Result<Self, PhyBluetoothExternalBindingError> {
         match action {
-            PhyBluetoothTxGainInitAction::Rfpll(action) => {
-                crate::analog::rfpll::RfpllFrequencyExternalBinding::lower(action)
-                    .map(Self::Rfpll)
-                    .map_err(|_| PhyBluetoothExternalBindingError::UnsupportedAction)
-            }
+            PhyBluetoothTxGainInitAction::Rfpll(request) => Ok(Self::Rfpll(request)),
             PhyBluetoothTxGainInitAction::TxCap(action) => {
                 crate::tx::power::PhyTxPowerExternalBinding::lower(action)
                     .map(Self::TxCap)

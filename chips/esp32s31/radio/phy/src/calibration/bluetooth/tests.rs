@@ -246,7 +246,11 @@ fn bluetooth_gain_parent_starts_with_the_recovered_full_frequency_rfpll() {
     assert!(matches!(
         transition.step_local().unwrap(),
         PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::Rfpll(
-            crate::analog::rfpll::RfpllFrequencyAction::WriteMasked { .. }
+            crate::analog::rfpll::RfpllFrequencyRequest {
+                frequency_code: 0x985,
+                offset: 0,
+                ..
+            }
         ))
     ));
     assert_eq!(
