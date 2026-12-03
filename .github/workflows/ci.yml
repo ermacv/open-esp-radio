@@ -54,12 +54,6 @@ jobs:
         # Advisories, duplicate versions and sources by deny.toml; a stale
         # entry of its lists is a warning, which `-D warnings` refuses.
         run: ~/.cargo-deny/bin/cargo-deny check -D warnings advisories bans sources
-      - name: Pinned ESP-IDF sources
-        # The IEEE 802.15.4 host stand compiles the pinned ESP-IDF driver
-        # sources in its build script; fetch exactly those pins.
-        run: |
-          cargo pins fetch --chip esp32s31 $(sed -n 's/^id = "\(esp-idf\/[^"]*\)"/\1/p' \
-            chips/esp32s31/vendor/artifacts.toml)
       - name: Clippy
         # The workspace's lint table denies every warning of the compiler and
         # of Clippy, in every package: the command's exit is the gate.
