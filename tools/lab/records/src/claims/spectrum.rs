@@ -157,13 +157,6 @@ impl Spectrum {
 
 impl std::fmt::Display for Spectrum {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mhz = |khz: u64| {
-            if khz.is_multiple_of(1000) {
-                format!("{}", khz / 1000)
-            } else {
-                tenths_of_mhz(khz)
-            }
-        };
         write!(
             f,
             "air {}-{} MHz ({} need, {} emission)",
@@ -197,52 +190,16 @@ impl Emits {
     }
 }
 
-/// `khz` in MHz to one decimal as `{:.1}` writes `khz as f64 / 1000.0`,
-/// in integers: `khz` to the nearest of 53 bits, its quotient by 1000 to
-/// the nearest of 53 bits, then to the nearest tenth, each tie to even.
-/// No operation below leaves a `u128`: `khz` has at most 65 bits once
-/// rounded and is shifted to 65, and ten times a mantissa of 53 bits
-/// shifted by 3 has 60.
-fn tenths_of_mhz(khz: u64) -> String {
-    /// 2^53, the first value with more bits than an `f64`'s mantissa.
-    const MANTISSA_END: u128 = 9_007_199_254_740_992;
-    let khz = to_bits(u128::from(khz), 53);
-    // The quotient's scale: `khz / 1000` is `numerator / 4000 * 2^2 /
-    // 2^up`, with 53 or 54 bits before the division by 4000 is rounded.
-    let up = 65_u32.saturating_sub(u128::BITS.saturating_sub(khz.leading_zeros()));
-    let numerator = khz.wrapping_shl(up);
-    let (mantissa, left) = if numerator / 4000 < MANTISSA_END {
-        (round_half_even(numerator / 4000, numerator % 4000, 4000), 2)
-    } else {
-        (round_half_even(numerator / 8000, numerator % 8000, 8000), 3)
-    };
-    let scaled = mantissa.saturating_mul(10).wrapping_shl(left);
-    let quotient = scaled.wrapping_shr(up);
-    let remainder = scaled.wrapping_sub(quotient.wrapping_shl(up));
-    let tenths = round_half_even(quotient, remainder, 1_u128.wrapping_shl(up));
-    format!("{}.{}", tenths / 10, tenths % 10)
-}
-
-/// `value` rounded to its `bits` highest bits, a tie to even.
-fn to_bits(value: u128, bits: u32) -> u128 {
-    let width = u128::BITS.saturating_sub(value.leading_zeros());
-    if width <= bits {
-        return value;
+/// `khz` in MHz, exact: the whole megahertz and, where a remainder is
+/// left, a point and its three digits without their trailing zeros.
+fn mhz(khz: u64) -> String {
+    let whole = khz / 1000;
+    let rest = khz % 1000;
+    if rest == 0 {
+        return whole.to_string();
     }
-    let right = width.saturating_sub(bits);
-    let quotient = value.wrapping_shr(right);
-    let remainder = value.wrapping_sub(quotient.wrapping_shl(right));
-    round_half_even(quotient, remainder, 1_u128.wrapping_shl(right)).wrapping_shl(right)
-}
-
-/// `quotient + remainder / divisor` rounded to an integer, a tie to even.
-fn round_half_even(quotient: u128, remainder: u128, divisor: u128) -> u128 {
-    let twice = remainder.saturating_mul(2);
-    if twice > divisor || (twice == divisor && quotient % 2 == 1) {
-        quotient.saturating_add(1)
-    } else {
-        quotient
-    }
+    let digits = format!("{rest:03}");
+    format!("{whole}.{}", digits.trim_end_matches('0'))
 }
 
 /// The ranges among `claims`.
@@ -309,33 +266,20 @@ mod tests {
     }
 
     #[test]
-    fn a_range_s_text_is_what_floating_point_wrote() {
-        let float = |khz: u64| format!("{:.1}", khz as f64 / 1000.0);
-        // Every value to 3 GHz, ties of every kind among them.
-        for khz in (0..3_000_000).filter(|khz: &u64| !khz.is_multiple_of(1000)) {
-            assert_eq!(tenths_of_mhz(khz), float(khz), "{khz}");
-        }
-        // Around every power of two, where the mantissa runs out.
-        for power in 0..64 {
-            let at = 1_u64 << power;
-            for khz in at.saturating_sub(2048)..=at.saturating_add(2048) {
-                if !khz.is_multiple_of(1000) {
-                    assert_eq!(tenths_of_mhz(khz), float(khz), "{khz}");
-                }
-            }
-        }
-        for khz in (u64::MAX - 4096..=u64::MAX).filter(|khz| !khz.is_multiple_of(1000)) {
-            assert_eq!(tenths_of_mhz(khz), float(khz), "{khz}");
+    fn a_range_s_text_is_its_exact_value() {
+        for (khz, text) in [
+            (2_412_000, "2412"),
+            (2_483_500, "2483.5"),
+            (2_412_050, "2412.05"),
+            (2_400_001, "2400.001"),
+            (0, "0"),
+        ] {
+            assert_eq!(mhz(khz), text, "{khz}");
         }
         let range = Spectrum::new((2_412_050, 2_483_500), Need::Strict, Emits::None);
         assert_eq!(
             range.to_string(),
-            format!(
-                "air {}-2483.5 MHz ({:?} need, {:?} emission)",
-                float(2_412_050),
-                Need::Strict,
-                Emits::None
-            )
+            "air 2412.05-2483.5 MHz (Strict need, None emission)"
         );
         for (need, emits) in [
             (Need::None, Emits::None),

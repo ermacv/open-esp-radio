@@ -19,8 +19,6 @@
         clippy::use_debug,
         clippy::get_unwrap,
         clippy::large_types_passed_by_value,
-        clippy::float_arithmetic,
-        clippy::cast_precision_loss,
         reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
