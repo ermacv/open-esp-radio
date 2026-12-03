@@ -473,7 +473,9 @@ waiting, held from the Cargo run until the ELF is copied out), one
 build per output (`exclusion::Staging`, refusing), the host's image build
 slots (`exclusion::slot` under `host_build_root()/tokens`: half the cores, at
 2 GB each), and the ESP-IDF cache (exclusive while its tree and tools change,
-then converted to shared for the builds).
+then downgraded to shared for the builds). Each site releases its lock
+where its work ends; a release that fails after a bundle or an ESP-IDF
+build is done is reported beside the result.
 
 Run host regressions with `cargo test -p oer-tools-image-build`.
 

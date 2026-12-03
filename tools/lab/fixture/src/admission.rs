@@ -124,6 +124,7 @@ mod linux {
             file,
             &lease_path,
             oer_tools_os_process::lock::Mode::Shared,
+            oer_tools_os_process::lock::Moved::Fixed,
         )?
         .ok_or_else(|| format!("fixture provider {provider} is being updated"))?;
 

@@ -123,10 +123,11 @@ pub fn run() -> Result<()> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open("/run/open-radio-probe.lock")?;
-    let _lock = oer_tools_os_process::lock::FileLock::try_lock(
+    let lock = oer_tools_os_process::lock::FileLock::try_lock(
         lock,
         std::path::Path::new("/run/open-radio-probe.lock"),
         oer_tools_os_process::lock::Mode::Exclusive,
+        oer_tools_os_process::lock::Moved::Fixed,
     )?
     .ok_or("another probe holds /run/open-radio-probe.lock")?;
     let config: Config =
@@ -232,5 +233,6 @@ pub fn run() -> Result<()> {
     serde_json::to_writer(std::io::stdout().lock(), &report)?;
     println!();
     report.validate()?;
+    lock.release()?;
     Ok(())
 }

@@ -29,8 +29,11 @@ pub fn verify(bytes: &[u8]) -> Result<()> {
 pub fn build(root: &Path) -> Result<()> {
     let out = root.join("target/hil/udhcpc");
     fs::create_dir_all(&out)?;
-    let _lock =
-        process::lock::FileLock::acquire(&out.join("build.lock"), process::lock::Mode::Exclusive)?;
+    let lock = process::lock::FileLock::acquire(
+        &out.join("build.lock"),
+        process::lock::Mode::Exclusive,
+        process::lock::Moved::Checkout,
+    )?;
     let seed = fs::read(root.join("tools/lab/linux-net/udhcpc.config"))?;
     let compiler = process::output(
         command(root, "cc").arg("--version"),
@@ -48,6 +51,7 @@ pub fn build(root: &Path) -> Result<()> {
         && old.get("binary_sha256").and_then(serde_json::Value::as_str)
             == Some(oer_tools_os_durable::sha256_bytes(&bytes).as_str())
     {
+        lock.release()?;
         return Ok(());
     }
     let archive = out.join("busybox-1.38.0.tar.bz2");
@@ -119,6 +123,7 @@ pub fn build(root: &Path) -> Result<()> {
     staged.persist(binary)?;
     fs::write(record, serde_json::to_vec_pretty(&provenance)?)?;
     eprintln!("udhcpc built and applet set verified");
+    lock.release()?;
     Ok(())
 }
 

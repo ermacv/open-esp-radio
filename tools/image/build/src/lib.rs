@@ -216,7 +216,7 @@ pub fn check(spec: &ImageSpec, check: RuntimeCheck) -> Result<()> {
         instrumentation::Instrumentation::declared(&spec.root, &spec.application)?;
     let cache = compile_cache(&spec.root, &instrumentation);
     // The image linker the flags name is this checkout's.
-    let _cache = crate::compiler::lock_compile_cache(&cache)?;
+    let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
     let mut command = runtime_command(
         spec,
         &profile,
@@ -235,6 +235,7 @@ pub fn check(spec: &ImageSpec, check: RuntimeCheck) -> Result<()> {
             check.subcommand()
         )
     })?;
+    cache_lock.release()?;
     Ok(())
 }
 

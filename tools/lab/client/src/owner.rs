@@ -14,7 +14,7 @@ use std::{
 };
 
 use oer_tools_lab_records::owner::Owner;
-use oer_tools_os_process::lock::{FileLock, Mode};
+use oer_tools_os_process::lock::{FileLock, Mode, Moved, Released};
 use serde::{Deserialize, Serialize};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -75,13 +75,19 @@ impl Owners {
         }
     }
 
-    /// Register `owner` as the owner of the checkout at `checkout`.
-    pub fn set(&self, checkout: &Path, owner: Owner) -> Result<()> {
+    /// Register `owner` as the owner of the checkout at `checkout`. The
+    /// registration stands once written; the release of the registry's lock
+    /// answers beside it, for the caller to report.
+    pub fn set(&self, checkout: &Path, owner: Owner) -> Result<Released> {
         let checkout = checkout.canonicalize()?;
         if let Some(parent) = self.path.parent() {
             oer_tools_os_durable::create_directories(parent)?;
         }
-        let _lock = FileLock::acquire(&self.path.with_extension("lock"), Mode::Exclusive)?;
+        let lock = FileLock::acquire(
+            &self.path.with_extension("lock"),
+            Mode::Exclusive,
+            Moved::Variables(&oer_tools_lab_model::paths::ARBITER_VARIABLES),
+        )?;
         let mut registry = self.registry()?;
         registry.schema = 1;
         registry.checkouts.insert(checkout, owner);
@@ -93,7 +99,8 @@ impl Owners {
                 | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
                     Box::<dyn std::error::Error + Send + Sync>::from(error)
                 }
-            })
+            })?;
+        Ok(lock.release_beside())
     }
 
     /// The registered checkouts that still exist.
@@ -199,7 +206,8 @@ mod tests {
         let checkout = directory.path().join("checkout");
         fs::create_dir_all(checkout.join("hil/host")).unwrap();
         assert_eq!(owners.of(&checkout).unwrap(), None);
-        owners.set(&checkout, Owner::new("wifi").unwrap()).unwrap();
+        let released = owners.set(&checkout, Owner::new("wifi").unwrap()).unwrap();
+        assert!(matches!(released, Released::Unlocked));
         assert_eq!(
             owners.of(&checkout.join("hil/host")).unwrap(),
             Some(Owner::new("wifi").unwrap())
