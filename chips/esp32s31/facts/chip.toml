@@ -34,10 +34,20 @@ partition-table = 0x8000
 application = 0x10000
 otadata = 0xd000
 partitions = "chips/esp32s31/facts/partitions/applications.csv"
-# The application image's header: ESP-IDF's bootloader switches the module's
-# flash (its size is the module's) to QIO at 80 MHz before it loads the
-# bootstrap (the bootstrap then tunes 120 MHz itself). The ROM reads the
-# bootloader in DIO.
+# The application image's header: QIO at 80 MHz, with the module's flash
+# size. The header's mode configures nothing: the bootstrap reads flash in
+# the read mode it finds the controller in and tunes 120 MHz itself
+# (`chips/family/boot/src/flash.rs`), and the bootloader the image pipeline
+# writes does not put the flash in quad mode. The ROM reads the bootloader
+# in DIO.
+#
+# SOURCE: ESP-IDF 9a97f6c54ec638111ce55cd36581b3c192f15207,
+# components/bootloader_support/bootloader_flash/src/bootloader_flash_config_esp32s31.c:246-248
+# (`bootloader_init_spi_flash` calls `bootloader_enable_qio_mode()` only
+# under `CONFIG_ESPTOOLPY_FLASHMODE_QIO || CONFIG_ESPTOOLPY_FLASHMODE_QOUT`).
+# The image pipeline writes espflash 4.7.0's dio S31 loader, built from that
+# revision without the QIO option (resources/bootloaders/manifest.yaml); it
+# holds none of `bootloader_enable_qio_mode`'s messages.
 application-encoding = { mode = "qio", frequency-mhz = 80 }
 bootloader-mode = "dio"
 # How a written image starts: the writer's hard reset.
