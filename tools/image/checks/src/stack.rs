@@ -36,6 +36,7 @@ use oer_tools_image_stack::{
     Analysis, Bound, Dwarf, Function, Reason, Resolutions, Summary, analyze, image_resolutions,
     location_queries, parse_summaries, read_debug, read_locations, stack_sizes,
 };
+use oer_tools_os_process::Parent;
 
 use crate::stack::budget::{Budget, LIMITS};
 
@@ -159,12 +160,15 @@ pub struct Image {
 impl Image {
     /// The analysis of `elf` with the chip's pinned ROM ELF and its
     /// reviewed summaries (`[rom]` of the chip profile).
+    /// A missing ROM ELF is fetched by programs started under `parent`.
     pub fn read(
+        parent: Parent,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
     ) -> Result<Self> {
         Self::read_with_inputs(
+            parent,
             root,
             profile,
             elf,
@@ -175,6 +179,7 @@ impl Image {
     /// Record the analysis sources; the output ELF is fingerprinted separately
     /// after the final link, since placement can change its first-pass bytes.
     pub fn read_with_inputs(
+        parent: Parent,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
@@ -182,7 +187,7 @@ impl Image {
     ) -> Result<Self> {
         let elf = std::fs::read(elf)
             .map_err(|error| format!("cannot read {}: {error}", elf.display()))?;
-        Self::of_bytes_with_inputs(root, profile, elf, inputs)
+        Self::of_bytes_with_inputs(parent, root, profile, elf, inputs)
     }
 
     /// Hold the interrupt stacks to `policy`'s margin: the image's own, where
@@ -201,11 +206,13 @@ impl Image {
 
     /// [`Self::read`] of the ELF bytes `elf`.
     pub fn of_bytes(
+        parent: Parent,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
     ) -> Result<Self> {
         Self::of_bytes_with_inputs(
+            parent,
             root,
             profile,
             elf,
@@ -214,6 +221,7 @@ impl Image {
     }
 
     fn of_bytes_with_inputs(
+        parent: Parent,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
@@ -226,6 +234,7 @@ impl Image {
             )
         })?;
         let rom_path = oer_tools_pins_artifacts::artifacts::ensure_with_inputs(
+            parent,
             root,
             &profile.facts.id,
             &rom.elf,

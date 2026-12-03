@@ -133,6 +133,7 @@ impl Measurements {
     /// Reobserve an existing ELF with the normal, unchanged analysis budget.
     /// No compilation, linking or check reports are produced.
     pub fn remeasure(
+        parent: oer_tools_os_process::Parent,
         root: &std::path::Path,
         profile: &Profile,
         policy: &oer_tools_chip_profile::policy::StackPolicy,
@@ -146,7 +147,7 @@ impl Measurements {
             runtime = policy.runtime_profile(profile)?;
             &runtime
         };
-        let image = Image::read(root, profile, elf)?;
+        let image = Image::read(parent, root, profile, elf)?;
         let mut measured = Self::of(&image, profile)?;
         let tasks = if bootstrap {
             policy

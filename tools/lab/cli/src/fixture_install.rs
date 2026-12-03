@@ -82,15 +82,19 @@ pub(crate) fn run(
             oer_tools_lab_fixture::resource(provider)
         );
         let mut lease = install_lease(provider)?;
-        // sudo runs in this foreground process group with the terminal's
-        // standard streams, so it owns password echo, input and job control,
-        // and its exit status is the command's. Nothing stops it: a partial
-        // installation is worse than a late one.
-        let status = std::process::Command::new("sudo")
+        // FOREGROUND: sudo needs the terminal (password echo, input and job
+        // control), which a stub's child, the leader of a group of its own,
+        // cannot read; so it runs in this foreground process group with
+        // the terminal's standard streams, a child of this process, and no
+        // stub covers this process's death for it. Its exit status is the
+        // command's. Nothing stops it: a partial installation is worse than
+        // a late one, so the wait reads no cancellation.
+        let mut installer = oer_tools_os_process::Program::new("sudo");
+        installer
             .arg(root.join("target/debug").join(INSTALLER_BINARY))
             .args(["--provider", provider.as_str(), "--bundle"])
-            .arg(bundle)
-            .status()
+            .arg(bundle);
+        let status = installed(&mut installer)
             .map_err(|error| format!("cannot start the Linux fixture installer: {error}"))?;
         lease.release()?;
         if !status.success() {
@@ -104,6 +108,26 @@ pub(crate) fn run(
         Err("fixture installation requires Linux".into())
     }
 }
+
+/// Run the installer `program` to its end as a foreground child and answer
+/// its status; the poll reads no cancellation.
+#[cfg(target_os = "linux")]
+fn installed(program: &mut oer_tools_os_process::Program) -> Result<std::process::ExitStatus> {
+    let mut child = oer_tools_os_process::foreground::Child::spawn(
+        program,
+        oer_tools_os_process::grace::NOTHING_TO_RELEASE,
+    )?;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        std::thread::sleep(INSTALLER_POLL);
+    }
+}
+
+/// How often the installer's end is looked for.
+#[cfg(target_os = "linux")]
+const INSTALLER_POLL: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The lease for installing `provider`: stand maintenance of its fixture,
 /// served before every waiting request; every run that uses the fixture is

@@ -21,6 +21,7 @@ oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-image-bundle = { path = "../bundle" }
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
 oer-tools-os-durable = { path = "../../os/durable" }
+oer-tools-os-process = { path = "../../os/process" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
 rustc-demangle = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

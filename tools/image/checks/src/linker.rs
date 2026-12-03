@@ -29,6 +29,7 @@ pub mod hot;
 pub mod irq_stacks;
 pub mod strict;
 pub mod task_stack;
+use oer_tools_os_process::{Parent, Program, owned::Child};
 use strict::InputSection;
 
 /// An input section bound for a zeroed region that carries an initializer.
@@ -82,8 +83,9 @@ fn runtime_link(arguments: &mut Vec<OsString>) -> std::result::Result<(), String
 }
 
 /// Run the link: check its inputs, then the real linker. Returns the exit
-/// code.
-pub fn run(arguments: Vec<OsString>, zeroed: &[String]) -> i32 {
+/// code. `rust-lld`, and the downloads of a ROM ELF the store lacks, start
+/// under `parent`.
+pub fn run(parent: Parent, arguments: Vec<OsString>, zeroed: &[String]) -> i32 {
     let mut arguments = match expand_response_files(arguments) {
         Ok(arguments) => arguments,
         Err(error) => {
@@ -113,7 +115,13 @@ pub fn run(arguments: Vec<OsString>, zeroed: &[String]) -> i32 {
         return 1;
     }
     let spec_path = std::env::var_os(strict::SPEC_ENV).map(PathBuf::from);
-    match link(&mut arguments, &sections, spec_path.as_deref(), run_linker) {
+    match link(
+        parent,
+        &mut arguments,
+        &sections,
+        spec_path.as_deref(),
+        |arguments| run_linker(parent, arguments),
+    ) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("oer-image-linker: {error}");
@@ -123,6 +131,7 @@ pub fn run(arguments: Vec<OsString>, zeroed: &[String]) -> i32 {
 }
 
 fn link(
+    parent: Parent,
     arguments: &mut Vec<OsString>,
     sections: &[InputSection],
     spec: Option<&std::path::Path>,
@@ -170,7 +179,7 @@ fn link(
     if code != 0 {
         return Ok(code);
     }
-    let placement = strict::analyze(&spec, &output, sections, &mut inputs)?;
+    let placement = strict::analyze(parent, &spec, &output, sections, &mut inputs)?;
     if !placement.functions.is_empty()
         || !placement.irq_stacks.is_empty()
         || !placement.task_stacks.is_empty()
@@ -208,7 +217,7 @@ fn link(
             return Ok(code);
         }
     }
-    strict::verify(&spec, &output, &placement, &mut inputs)?;
+    strict::verify(parent, &spec, &output, &placement, &mut inputs)?;
     strict::save(placement, directory, &output, inputs)?;
     Ok(0)
 }
@@ -260,13 +269,14 @@ fn output_file(arguments: &[OsString]) -> Option<PathBuf> {
 }
 
 /// `rust-lld -flavor gnu` with the arguments, from the `PATH` rustc gives
-/// its linker (the sysroot's tool directory).
-fn run_linker(arguments: &[OsString]) -> i32 {
-    let mut command = std::process::Command::new("rust-lld");
+/// its linker (the sysroot's tool directory), started under `parent`.
+fn run_linker(parent: Parent, arguments: &[OsString]) -> i32 {
+    let mut command = Program::new("rust-lld");
     if arguments.first().map(OsString::as_os_str) != Some(OsStr::new("-flavor")) {
         command.args(["-flavor", "gnu"]);
     }
-    match command.args(arguments).status() {
+    command.args(arguments);
+    match Child::spawn(parent, &mut command).and_then(|mut child| child.wait()) {
         Ok(status) => status.code().unwrap_or(1),
         Err(error) => {
             eprintln!("oer-image-linker: cannot run rust-lld: {error}");

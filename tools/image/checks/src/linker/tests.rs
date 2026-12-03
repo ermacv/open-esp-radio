@@ -207,6 +207,7 @@ fn an_initialized_bss_section_fails_the_link_before_the_real_linker_runs() {
     let output = directory.join("image.elf");
     // `rust-lld` would write the output; a refused link never reaches it.
     let status = crate::linker::run(
+        oer_tools_os_process::Parent::test_owner(),
         vec![
             OsString::from(&object),
             OsString::from("-o"),
@@ -249,9 +250,13 @@ fn a_runtime_link_without_a_specification_fails_naming_the_bin() {
             output.clone().into(),
         ])
         .unwrap();
-        let error = link(&mut arguments, &[], None, |_| {
-            panic!("a runtime without a specification must never reach LLD")
-        })
+        let error = link(
+            oer_tools_os_process::Parent::test_owner(),
+            &mut arguments,
+            &[],
+            None,
+            |_| panic!("a runtime without a specification must never reach LLD"),
+        )
         .unwrap_err()
         .to_string();
         for required in [
@@ -310,21 +315,27 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
             output.clone().into(),
         ];
         let original = arguments.clone();
-        let status = link(&mut arguments, &[], Some(&specification), |arguments| {
-            let result = std::process::Command::new(
-                oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner())
-                    .unwrap(),
-            )
-            .args(arguments)
-            .output()
-            .unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-            result.status.code().unwrap()
-        })
+        let status = link(
+            oer_tools_os_process::Parent::test_owner(),
+            &mut arguments,
+            &[],
+            Some(&specification),
+            |arguments| {
+                let result = std::process::Command::new(
+                    oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner())
+                        .unwrap(),
+                )
+                .args(arguments)
+                .output()
+                .unwrap();
+                assert!(
+                    result.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                result.status.code().unwrap()
+            },
+        )
         .unwrap();
         assert_eq!(status, 0);
         assert_eq!(arguments, original);
@@ -373,22 +384,28 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
             "-o".into(),
             root.join("runtime.elf").into(),
         ];
-        let status = link(&mut arguments, &[], Some(&spec), |arguments| {
-            let guards: Vec<_> = arguments
-                .iter()
-                .filter_map(|argument| argument.to_str())
-                .filter(|argument| argument.starts_with("--defsym=__runtime_cpu"))
-                .collect();
-            assert_eq!(guards.len(), expected.len());
-            for hart in &expected {
-                assert!(guards.contains(
-                    &format!("--defsym=__runtime_cpu{hart}_irq_stack_guard_bytes=0").as_str()
-                ));
-            }
-            // Stop here: this test checks the contract handoff before any
-            // analysis or output ELF is available.
-            17
-        })
+        let status = link(
+            oer_tools_os_process::Parent::test_owner(),
+            &mut arguments,
+            &[],
+            Some(&spec),
+            |arguments| {
+                let guards: Vec<_> = arguments
+                    .iter()
+                    .filter_map(|argument| argument.to_str())
+                    .filter(|argument| argument.starts_with("--defsym=__runtime_cpu"))
+                    .collect();
+                assert_eq!(guards.len(), expected.len());
+                for hart in &expected {
+                    assert!(guards.contains(
+                        &format!("--defsym=__runtime_cpu{hart}_irq_stack_guard_bytes=0").as_str()
+                    ));
+                }
+                // Stop here: this test checks the contract handoff before any
+                // analysis or output ELF is available.
+                17
+            },
+        )
         .unwrap();
         assert_eq!(status, 17);
     }
@@ -431,19 +448,25 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
             root.join("runtime.elf").into(),
         ];
         let fragment = root.join(hot::FRAGMENT);
-        let status = link(&mut arguments, &[], Some(&spec), |_| {
-            // The fragment is in the linker's search path before the first
-            // pass: the levels the image takes, and no other.
-            let text = fs::read_to_string(&fragment).unwrap();
-            for (level, taken) in (1..).zip(expected) {
-                assert_eq!(
-                    text.contains(&format!(".hot.{level}.text :")),
-                    taken,
-                    "{text}"
-                );
-            }
-            17
-        })
+        let status = link(
+            oer_tools_os_process::Parent::test_owner(),
+            &mut arguments,
+            &[],
+            Some(&spec),
+            |_| {
+                // The fragment is in the linker's search path before the first
+                // pass: the levels the image takes, and no other.
+                let text = fs::read_to_string(&fragment).unwrap();
+                for (level, taken) in (1..).zip(expected) {
+                    assert_eq!(
+                        text.contains(&format!(".hot.{level}.text :")),
+                        taken,
+                        "{text}"
+                    );
+                }
+                17
+            },
+        )
         .unwrap();
         assert_eq!(status, 17);
     }
@@ -466,9 +489,13 @@ fn folding_and_llvm_overrides_in_response_files_fail_before_lld_runs() {
         fs::write(&response, flag).unwrap();
         let mut arguments =
             expand_response_files(vec![format!("@{}", outer.display()).into()]).unwrap();
-        let error = link(&mut arguments, &[], None, |_| {
-            panic!("rejected link reached LLD")
-        })
+        let error = link(
+            oer_tools_os_process::Parent::test_owner(),
+            &mut arguments,
+            &[],
+            None,
+            |_| panic!("rejected link reached LLD"),
+        )
         .unwrap_err();
         assert!(
             error.downcast_ref::<CodegenPrecondition>().is_some(),
@@ -484,10 +511,16 @@ fn ordinary_link_arguments_pass_through_the_codegen_guard() {
         OsString::from("-oimage.elf"),
     ];
     assert_eq!(
-        link(&mut arguments, &[], None, |actual| {
-            assert_eq!(actual, ["--gc-sections", "-oimage.elf"]);
-            0
-        })
+        link(
+            oer_tools_os_process::Parent::test_owner(),
+            &mut arguments,
+            &[],
+            None,
+            |actual| {
+                assert_eq!(actual, ["--gc-sections", "-oimage.elf"]);
+                0
+            }
+        )
         .unwrap(),
         0
     );

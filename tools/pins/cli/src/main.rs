@@ -89,7 +89,7 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
     let result = (|| -> artifacts::Result<()> {
         let root = root()?;
         match cli.command {
-            Command::Fetch { chip, ids } => artifacts::run(&root, &chip, &ids),
+            Command::Fetch { chip, ids } => artifacts::run(parent, &root, &chip, &ids),
             Command::Conformance => {
                 let inputs = artifacts::conformance::fetch(parent, &root)?;
                 println!("riscv-arch-test  {}", inputs.arch_test.display());
