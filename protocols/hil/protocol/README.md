@@ -4,8 +4,8 @@
 
 - [Wire contract](wire.md): framing, version checks, discovery and boot identity.
 
-Each message's key hashes its path and postcard schema. A semantic change with the same schema requires a new path. `messages!` emits typed endpoints/topics/properties and their compile-time `KEYS`. There are no radio-family features or dependencies.
+Each message's key hashes its path and postcard schema. A semantic change with the same schema requires a new path. `messages!` emits typed endpoints and topics (an endpoint's response) and their compile-time `KEYS`. There are no radio-family features or dependencies.
 
 A changed path or schema changes the key, so an image and a scenario built from different vocabularies disagree on the keys the image announces, which the host checks before any case. Domain crates depend on the framework, never the reverse; the framework knows no other owner's messages.
 
-An image's advertised keys come from its mounted [services](../agent/README.md#image-keys). A scenario requires the keys of the services it uses; unrelated extra keys remain accepted. Properties are unit markers and never sent as frames. A refusal is `base::Rejected`; an endpoint has exactly one typed response, which may follow related events.
+An image's advertised keys come from its mounted [services](../agent/README.md#image-keys). A scenario requires the keys of the services it uses; unrelated extra keys remain accepted. A refusal is `base::Rejected`; an endpoint has exactly one typed response.

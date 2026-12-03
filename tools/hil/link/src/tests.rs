@@ -7,9 +7,7 @@ use oer_protocols_hil_protocol::{
 use serde::{Deserialize, Serialize};
 
 use crate::test_support::{Device, HELLO};
-use crate::{
-    CallError, Completeness, EVENT_CAPACITY, LinkError, NOTES_CAPACITY, NotSent, OUTBOUND_CAPACITY,
-};
+use crate::{CallError, LinkError, NOTES_CAPACITY, NotSent, OUTBOUND_CAPACITY};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
 struct Ping(u32);
@@ -27,7 +25,7 @@ impl Message for Pong {
     const PATH: &'static str = "test/pong";
 }
 
-/// An event of a request, or of no request.
+/// A message no request waits for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
 struct Progress(u32);
 impl Message for Progress {
@@ -126,7 +124,6 @@ fn a_hello_that_answers_get_hello_reaches_its_request() {
     let (mut device, link) = Device::new(12);
     device.send(0, HELLO);
     let boot = link.boot(SHORT).unwrap();
-    let mut cursor = link.cursor(&boot);
     let server = thread::spawn(move || {
         let request = device.request().unwrap();
         assert_eq!(request.key, GetHello::KEY);
@@ -135,11 +132,7 @@ fn a_hello_that_answers_get_hello_reaches_its_request() {
     });
     assert_eq!(link.call(&boot, GetHello, SHORT), Ok(HELLO));
     let _device = server.join().unwrap();
-    assert!(
-        link.take(&mut cursor, |_| true, Duration::ZERO)
-            .unwrap()
-            .is_none()
-    );
+    assert_eq!(link.health().running.unwrap().unawaited, 0);
 }
 
 #[test]
@@ -163,168 +156,24 @@ fn another_boot_ends_the_requests_of_the_earlier_one() {
 }
 
 #[test]
-fn a_stream_of_events_to_the_limit_cannot_displace_a_response() {
-    let (mut device, link) = Device::new(8);
-    device.send(0, HELLO);
-    let boot = link.boot(SHORT).unwrap();
-    let mut cursor = link.cursor(&boot);
-    let server = thread::spawn(move || {
-        let request = device.request().unwrap();
-        // A related event before the response, then a flood past the ring.
-        device.send(request.request_id, Progress(1));
-        for value in 0..EVENT_CAPACITY as u32 + 10 {
-            device.send(0, Progress(value));
-        }
-        device.send(request.request_id, Pong(7));
-        device
-    });
-    assert_eq!(link.call(&boot, Ping(6), SHORT), Ok(Pong(7)));
-    let _device = server.join().unwrap();
-    let health = link.health().running.unwrap();
-    assert_eq!((health.displaced, health.missing), (11, 0));
-    assert_eq!(link.completeness(&cursor), Completeness::Lossy);
-    // The displaced messages were the oldest: the related event among them.
-    let kept = link
-        .take(&mut cursor, |message| message.is::<Progress>(), SHORT)
-        .unwrap()
-        .unwrap();
-    assert_eq!(kept.decode::<Progress>(), Some(Ok(Progress(10))));
-}
-
-#[test]
-fn a_cursor_made_before_a_request_sees_its_related_event_before_the_response() {
-    let (mut device, link) = Device::new(8);
-    device.send(0, HELLO);
-    let boot = link.boot(SHORT).unwrap();
-    // An event before the cursor is not the cursor's.
-    let mut earlier = link.cursor(&boot);
-    device.send(0, Pong(99));
-    assert!(link.take(&mut earlier, |_| true, SHORT).unwrap().is_some());
-    let mut cursor = link.cursor(&boot);
-    let server = thread::spawn(move || {
-        let request = device.request().unwrap();
-        device.send(request.request_id, Progress(1));
-        device.send(request.request_id, Pong(2));
-        device
-    });
-    assert_eq!(link.call(&boot, Ping(0), SHORT), Ok(Pong(2)));
-    let related = link
-        .take(&mut cursor, |message| message.is::<Progress>(), SHORT)
-        .unwrap()
-        .unwrap();
-    assert_eq!(related.request_id, 1);
-    assert_eq!(related.decode::<Progress>(), Some(Ok(Progress(1))));
-    assert!(
-        link.take(&mut cursor, |message| message.is::<Pong>(), Duration::ZERO)
-            .unwrap()
-            .is_none(),
-        "the event before the cursor"
-    );
-    assert_eq!(link.completeness(&cursor), Completeness::Complete);
-    let _device = server.join().unwrap();
-}
-
-#[test]
-fn a_new_boot_inherits_no_backlog_and_ends_the_old_boots_cursors() {
+fn a_new_boot_keeps_the_ended_boot_s_counters_and_starts_its_own() {
     let (mut device, link) = Device::new(1);
     device.send(0, HELLO);
-    let boot = link.boot(SHORT).unwrap();
-    let mut cursor = link.cursor(&boot);
+    link.boot(SHORT).unwrap();
     for value in 0..5 {
         device.send(0, Pong(value));
     }
     device.reboot(2, HELLO);
     device.send(0, Pong(50));
-    let rebooted = loop {
-        let boot = link.boot(SHORT).unwrap();
-        if boot.boot_id == 2 {
-            break boot;
-        }
-    };
-    assert_eq!(
-        link.completeness(&cursor),
-        Completeness::Ended { boot_id: 2 }
-    );
-    assert!(matches!(
-        link.take(&mut cursor, |_| true, SHORT),
-        Err(CallError::Rebooted { boot_id: 2 })
-    ));
+    until(|| {
+        link.health()
+            .running
+            .is_some_and(|running| (running.boot_id, running.unawaited) == (2, 1))
+    });
+    assert_eq!(link.boot(SHORT).unwrap().boot_id, 2);
     let health = link.health();
     assert_eq!(health.past.len(), 1);
-    assert_eq!(health.past[0].boot_id, 1);
-    // The new boot's cursor starts at its own messages; Pong(50) came before.
-    let mut fresh = link.cursor(&rebooted);
-    device.send(0, Pong(51));
-    let first = link.take(&mut fresh, |_| true, SHORT).unwrap().unwrap();
-    assert_eq!(first.decode::<Pong>(), Some(Ok(Pong(51))));
-}
-
-#[test]
-fn a_device_gap_spoils_only_the_cursors_that_span_it() {
-    let (mut device, link) = Device::new(4);
-    device.send(0, HELLO);
-    let boot = link.boot(SHORT).unwrap();
-    let mut before = link.cursor(&boot);
-    device.sequence = 5;
-    device.send(0, Pong(1));
-    assert!(link.take(&mut before, |_| true, SHORT).unwrap().is_some());
-    let mut after = link.cursor(&boot);
-    device.send(0, Pong(2));
-    assert!(link.take(&mut after, |_| true, SHORT).unwrap().is_some());
-    assert_eq!(link.completeness(&before), Completeness::Lossy);
-    assert_eq!(link.completeness(&after), Completeness::Complete);
-    let mut spanning = after;
-    device.sequence += 2;
-    device.send(0, Pong(3));
-    assert!(link.take(&mut spanning, |_| true, SHORT).unwrap().is_some());
-    assert_eq!(link.completeness(&spanning), Completeness::Lossy);
-    assert_eq!(
-        link.completeness(&link.cursor(&boot)),
-        Completeness::Complete
-    );
-    assert_eq!(link.health().running.unwrap().missing, 6);
-}
-
-#[test]
-fn two_cursors_read_independently_and_lose_only_what_they_did_not_read() {
-    let (mut device, link) = Device::new(9);
-    device.send(0, HELLO);
-    let boot = link.boot(SHORT).unwrap();
-    let mut ahead = link.cursor(&boot);
-    let mut behind = link.cursor(&boot);
-    for value in 0..3 {
-        device.send(0, Pong(value));
-    }
-    for value in 0..3 {
-        let read = link.take(&mut ahead, |_| true, SHORT).unwrap().unwrap();
-        assert_eq!(read.decode::<Pong>(), Some(Ok(Pong(value))));
-    }
-    // Reading by one cursor leaves the message for the other.
-    let read = link.take(&mut behind, |_| true, SHORT).unwrap().unwrap();
-    assert_eq!(read.decode::<Pong>(), Some(Ok(Pong(0))));
-    // The ring displaces Pong(0) and Pong(1): `ahead` read both, `behind`
-    // had not read Pong(1).
-    let flood = EVENT_CAPACITY as u32 - 1;
-    for value in 0..flood {
-        device.send(0, Progress(value));
-    }
-    let last = link
-        .take(
-            &mut ahead,
-            |message| message.decode::<Progress>() == Some(Ok(Progress(flood - 1))),
-            SHORT,
-        )
-        .unwrap();
-    assert!(last.is_some());
-    assert_eq!(link.health().running.unwrap().displaced, 2);
-    assert_eq!(link.completeness(&ahead), Completeness::Complete);
-    assert_eq!(link.completeness(&behind), Completeness::Lossy);
-    let read = link
-        .take(&mut behind, |message| message.is::<Pong>(), SHORT)
-        .unwrap()
-        .unwrap();
-    assert_eq!(read.decode::<Pong>(), Some(Ok(Pong(2))));
-    assert_eq!(link.completeness(&behind), Completeness::Lossy);
+    assert_eq!((health.past[0].boot_id, health.past[0].unawaited), (1, 5));
 }
 
 #[test]
@@ -375,23 +224,16 @@ fn diagnostic_lines_beyond_the_ring_are_counted_as_lost() {
 fn missing_messages_are_counted_and_a_reordered_one_fails_the_link() {
     let (mut device, link) = Device::new(3);
     device.send(0, HELLO);
-    let boot = link.boot(SHORT).unwrap();
-    let mut cursor = link.cursor(&boot);
+    link.boot(SHORT).unwrap();
     device.sequence = 4;
     device.send(0, Pong(1));
-    assert!(
-        link.take(&mut cursor, |message| message.is::<Pong>(), SHORT)
-            .unwrap()
-            .is_some()
-    );
+    until(|| link.health().running.unwrap().unawaited == 1);
     assert_eq!(link.health().running.unwrap().missing, 3);
     device.sequence = 2;
     device.send(0, Pong(2));
-    let failed = link.take(&mut cursor, |_| false, SHORT);
-    assert!(
-        matches!(failed, Err(CallError::Link(LinkError::Protocol(_)))),
-        "{failed:?}"
-    );
+    until(|| link.boot(Duration::ZERO).is_err());
+    let failed = link.boot(Duration::ZERO);
+    assert!(matches!(failed, Err(LinkError::Protocol(_))), "{failed:?}");
 }
 
 #[test]
@@ -419,7 +261,7 @@ fn the_reserved_boot_identity_fails_the_link() {
 }
 
 #[test]
-fn a_posted_request_s_response_waits_while_another_link_or_cursor_works() {
+fn a_posted_request_s_response_waits_while_other_messages_arrive() {
     let (mut device, link) = Device::new(9);
     device.send(0, HELLO);
     let boot = link.boot(SHORT).unwrap();
@@ -427,24 +269,14 @@ fn a_posted_request_s_response_waits_while_another_link_or_cursor_works() {
     let server = thread::spawn(move || {
         let request = device.request().unwrap();
         let Ping(value) = postcard::from_bytes(&request.payload).unwrap();
-        // An event while the posted request runs, then its answer once told.
+        // A message while the posted request runs, then its answer once told.
         device.send(0, Progress(value));
         answered.recv().unwrap();
         device.send(request.request_id, Pong(value + 1));
         device
     });
-    let mut cursor = link.cursor(&boot);
     let posted = link.post(&boot, Ping(9)).unwrap();
-    let progress = link
-        .take(&mut cursor, crate::Received::is::<Progress>, SHORT)
-        .unwrap()
-        .and_then(|message| message.decode::<Progress>())
-        .unwrap();
-    assert_eq!(
-        progress,
-        Ok(Progress(9)),
-        "the link serves its cursor meanwhile"
-    );
+    until(|| link.health().running.unwrap().unawaited == 1);
     answer.send(()).unwrap();
     assert_eq!(link.wait(&boot, posted, SHORT), Ok(Pong(10)));
     drop(server.join().unwrap());

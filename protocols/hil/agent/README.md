@@ -14,9 +14,8 @@ firmware links.
 ## Image keys
 
 A request service is a `service!` declaration: its enum decodes the
-endpoints it serves, its `Service::KEYS` holds each endpoint's key, the key of
-that endpoint's response and the keys of the topics and properties in its
-`publishes [...]` list, and its `Service::REQUESTS` the endpoints' keys.
+endpoints it serves, its `Service::KEYS` holds each endpoint's key and the key
+of that endpoint's response, and its `Service::REQUESTS` the endpoints' keys.
 `image_keys!` declares an image's `ImageKeySet` from the `Base` service (the
 intake's own module) and the services the image mounts. The set is sorted,
 deduplicated (a response two endpoints share counts once) and checked against
@@ -34,9 +33,6 @@ implements the traits; a missing or extra method does not compile. A
 handler that cannot answer still returns its endpoint's response type, so
 every request is answered. Several services compose as `base::Either`, with
 a tuple of observing and a tuple of commanding values; nothing is `dyn`.
-
-An image component with no requests can implement `Service` for its
-properties alone.
 
 Discovery, key pages, boot evidence and link health stay in `base`; Hello
 is also the reachability check.

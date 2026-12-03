@@ -1,5 +1,4 @@
-//! What an image serves: the keys of its endpoints, of the topics it
-//! publishes and of its properties.
+//! What an image serves: the keys of its endpoints and of their responses.
 
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
