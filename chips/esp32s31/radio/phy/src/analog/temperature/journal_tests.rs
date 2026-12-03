@@ -98,6 +98,27 @@ const fn outcome(temperature: i16, sensor_index: u8, next_dac: u8) -> PhyTempera
     }
 }
 
+/// One read in each range, its temperature inside it: the code's
+/// temperature moves with the range's offset (`phy_code_to_temp`: the
+/// code times 44, the offset times −2 788, less 2 052, over 100), so an
+/// offset changed by one changes the outcome.
+#[test]
+fn a_read_in_each_range_applies_that_range_s_offset() {
+    for (dac, temperature, index) in [
+        (5, 79, 0),
+        (7, 51, 1),
+        (15, 23, 2),
+        (11, -4, 3),
+        (10, -32, 4),
+    ] {
+        let run = read(sensor(dac, 100, HostIdle::AtFirstRead));
+        assert_eq!(run.result, Ok(outcome(temperature, index, dac)), "{dac}");
+        assert_eq!(run.written(), [], "{dac}");
+        assert!(run.sampled());
+        assert_eq!(run.record, PhyRecord::Clean);
+    }
+}
+
 #[test]
 fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_one() {
     for (dac, code, expected, written) in [
