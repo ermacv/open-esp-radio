@@ -159,8 +159,10 @@ fn repair(
     let mut bytes = Vec::new();
     file.seek(SeekFrom::Start(0))?;
     file.read_to_end(&mut bytes)?;
-    let (committed, tail) = split(&bytes);
+    let (committed, tail) = split(&bytes)?;
     let kept = keep(disk, path, committed.len(), tail, durability)?;
+    // DEFECT: no input reaches the conversion's refusal: the length was
+    // read from a file whose size is a `u64`; `usize` does not name that.
     file.set_len(u64::try_from(committed.len())?)?;
     Ok(Repair::Cut(kept))
 }
@@ -175,6 +177,8 @@ fn keep(
     tail: &[u8],
     durability: Durability,
 ) -> crate::Result<Kept> {
+    // DEFECT: no input reaches this refusal: the log was opened as a file
+    // before, so its path ends in a name; `Path` does not type that.
     let name = path
         .file_name()
         .ok_or_else(|| format!("path has no file name: {}", path.display()))?
@@ -210,18 +214,27 @@ fn keep(
 
 /// `bytes` split after their last newline: the committed lines, and the
 /// tail that follows them.
-fn split(bytes: &[u8]) -> (&[u8], &[u8]) {
+fn split(bytes: &[u8]) -> crate::Result<(&[u8], &[u8])> {
     let committed = bytes
         .iter()
         .rposition(|byte| *byte == b'\n')
         .map_or(0, |newline| newline.saturating_add(1));
-    bytes.split_at_checked(committed).unwrap_or((&[], bytes))
+    // DEFECT: no input reaches this refusal: a newline's position lies
+    // below the length, so the cut after it lies at most at the length; a
+    // slice's type does not carry that bound.
+    bytes.split_at_checked(committed).ok_or_else(|| {
+        format!(
+            "the cut after the last newline, {committed}, lies beyond the {} bytes (a defect)",
+            bytes.len()
+        )
+        .into()
+    })
 }
 
 /// The committed lines of `bytes` that are not blank, each with its
 /// number counted from one, and the tail.
-fn lines(bytes: &[u8]) -> (impl Iterator<Item = (usize, &[u8])>, Tail) {
-    let (committed, tail) = split(bytes);
+fn lines(bytes: &[u8]) -> crate::Result<(impl Iterator<Item = (usize, &[u8])>, Tail)> {
+    let (committed, tail) = split(bytes)?;
     let tail = if tail.is_empty() {
         Tail::Clean
     } else {
@@ -230,7 +243,7 @@ fn lines(bytes: &[u8]) -> (impl Iterator<Item = (usize, &[u8])>, Tail) {
     let lines = (1_usize..)
         .zip(committed.split(|byte| *byte == b'\n'))
         .filter(|(_, line)| !line.iter().all(u8::is_ascii_whitespace));
-    (lines, tail)
+    Ok((lines, tail))
 }
 
 /// Every committed record of `path`, for a decision, and its tail; none
@@ -238,7 +251,7 @@ fn lines(bytes: &[u8]) -> (impl Iterator<Item = (usize, &[u8])>, Tail) {
 /// error naming it.
 pub fn read_strict<T: for<'a> Deserialize<'a>>(path: &Path) -> crate::Result<Committed<T>> {
     let bytes = bytes(path)?;
-    let (lines, tail) = lines(&bytes);
+    let (lines, tail) = lines(&bytes)?;
     let records = lines
         .map(|(number, line)| {
             serde_json::from_slice(line).map_err(|error| {
@@ -254,7 +267,7 @@ pub fn read_strict<T: for<'a> Deserialize<'a>>(path: &Path) -> crate::Result<Com
 /// Never use it for a record that decides something: see [`read_strict`].
 pub fn read_lossy<T: for<'a> Deserialize<'a>>(path: &Path) -> crate::Result<Vec<T>> {
     let bytes = bytes(path)?;
-    let (lines, _) = lines(&bytes);
+    let (lines, _) = lines(&bytes)?;
     Ok(lines
         .filter_map(|(_, line)| serde_json::from_slice(line).ok())
         .collect())
@@ -287,13 +300,13 @@ fn retain_newest_with<T: for<'a> Deserialize<'a> + Serialize>(
     retained: usize,
 ) -> crate::Result<Repair> {
     let bytes = bytes(path)?;
-    let (committed, tail) = split(&bytes);
+    let (committed, tail) = split(&bytes)?;
     let repair = if tail.is_empty() {
         Repair::Clean
     } else {
         Repair::Cut(keep(disk, path, committed.len(), tail, Durability::Synced)?)
     };
-    let (lines, _) = lines(committed);
+    let (lines, _) = lines(committed)?;
     let records: Vec<T> = lines
         .filter_map(|(_, line)| serde_json::from_slice(line).ok())
         .collect();
@@ -546,6 +559,22 @@ mod tests {
             Repair::Clean
         );
         assert_eq!(read_strict::<u32>(&path).unwrap().records, [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_new_log_whose_name_is_not_synced_fails_the_append_with_the_record_written() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("log.jsonl");
+        let disk = Failing {
+            directory_sync_fails: true,
+            ..Failing::default()
+        };
+        let error = append_with(&disk, &path, &1_u32, Durability::Synced)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("may or may not be on the disk"), "{error}");
+        assert_eq!(*disk.directories.borrow(), [directory.path().to_owned()]);
+        assert_eq!(read_strict::<u32>(&path).unwrap().records, [1]);
     }
 
     #[test]

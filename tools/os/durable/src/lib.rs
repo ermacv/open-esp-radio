@@ -371,6 +371,19 @@ mod tests {
     }
 
     #[test]
+    fn a_path_without_a_parent_or_a_name_is_not_replaced() {
+        for path in ["", ".."] {
+            assert!(
+                matches!(
+                    atomic_write(Path::new(path), b"new"),
+                    Err(ReplaceError::NotReplaced(_))
+                ),
+                "{path:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_replacement_syncs_each_directory_it_created_and_its_own() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("a/b/state.json");
