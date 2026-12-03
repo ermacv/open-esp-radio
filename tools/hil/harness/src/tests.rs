@@ -59,7 +59,6 @@ fn hello() -> Hello {
         keys: SERVED.len() as u16,
         keys_digest: digest(&SERVED),
         image_crc32: IMAGE,
-        ..HELLO
     }
 }
 

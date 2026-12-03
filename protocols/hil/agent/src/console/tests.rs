@@ -246,7 +246,7 @@ where
     R::Command: Run<C>,
 {
     let mut writer = Writer::new();
-    let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0, 0);
+    let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0);
     let run = run::<Captured, R, O, C, E>(
         &mut writer,
         observer,
@@ -491,7 +491,7 @@ fn a_refused_read_ends_the_run_with_a_fault_retaining_the_transport_and_reads_no
     }
     let reads = Rc::new(Cell::new(0));
     let mut writer = Writer::new();
-    let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0, 0);
+    let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0);
     let ended = block_on(run::<Captured, crate::base::NoRequests, (), (), _>(
         &mut writer,
         &mut (),
@@ -548,7 +548,7 @@ fn a_read_refused_while_a_command_works_ends_the_run_with_a_fault_and_reads_no_m
         started: &started,
     };
     let mut writer = Writer::new();
-    let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0, 0);
+    let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0);
     let ended = block_on(run::<Captured, Probes, _, _, _>(
         &mut writer,
         &mut Observing::default(),
@@ -862,7 +862,7 @@ fn invalid_read_length_returns_the_transport_without_releasing_it() {
     for length in [RX_CHUNK + 1, usize::MAX] {
         let mut writer = Writer::new();
         let dropped = Rc::new(Cell::new(false));
-        let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0, 0);
+        let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0);
         let ended = block_on(run::<Captured, crate::base::NoRequests, (), (), _>(
             &mut writer,
             &mut (),
@@ -951,7 +951,7 @@ fn boot_evidence_acknowledges_retained_data_only_after_frame_and_trailer_succeed
             retained: RefCell::new(retained),
         };
         let mut writer = Writer::new();
-        let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0, 0);
+        let intake = Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0);
         let base = Base {
             boot: BOOT,
             image_keys: intake.image_keys(),

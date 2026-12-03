@@ -1,7 +1,6 @@
 use core::fmt;
 
 use crc::{CRC_32_ISCSI, Crc};
-use oer_portable_wire::PrefixLength;
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
@@ -60,9 +59,6 @@ const CHECKSUM_BYTES: usize = size_of::<u32>();
 const MAX_RAW_FRAME_BYTES: usize = WIRE_HEADER_BYTES + MAX_POSTCARD_BYTES + CHECKSUM_BYTES;
 const MAX_COBS_FRAME_BYTES: usize = cobs::max_encoding_length(MAX_RAW_FRAME_BYTES);
 pub const MAX_WIRE_FRAME_BYTES: usize = 2 + MAX_COBS_FRAME_BYTES + 1;
-/// [`MAX_WIRE_FRAME_BYTES`] as a frame counts it.
-pub(crate) const MAX_WIRE_FRAME_COUNT: u16 =
-    PrefixLength::<MAX_WIRE_FRAME_BYTES>::constant::<MAX_WIRE_FRAME_BYTES>().to_u16();
 
 const CRC32C: Crc<u32> = Crc::<u32>::new(&CRC_32_ISCSI);
 
