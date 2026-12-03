@@ -390,13 +390,13 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// A disk whose writes stop after `written` bytes and whose syncs fail
-    /// as told, recording every directory it is asked to sync.
     /// The time a test's append runs at.
     fn at() -> SystemTime {
         std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_000_000)
     }
 
+    /// A disk whose writes stop after `written` bytes and whose syncs fail
+    /// as told, recording every directory it is asked to sync.
     #[derive(Default)]
     struct Failing {
         written: Option<usize>,
