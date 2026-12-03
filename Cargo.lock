@@ -2507,20 +2507,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-tools-analysis-blobray-linker"
-version = "0.1.0"
-dependencies = [
- "object",
- "oer-tools-analysis-blobray-application",
- "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-riscv-model",
- "oer-tools-os-process",
- "rustix",
- "sha2 0.10.9",
- "tempfile",
-]
-
-[[package]]
 name = "oer-tools-analysis-blobray-riscv"
 version = "0.1.0"
 dependencies = [
@@ -3035,29 +3021,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-tools-probe-codegen"
-version = "0.1.0"
-dependencies = [
- "object",
- "oer-tools-analysis-elf",
- "oer-tools-repository-toolchain",
- "proc-macro2",
- "quote",
- "serde",
- "serde_json",
- "syn 2.0.119",
- "tempfile",
-]
-
-[[package]]
-name = "oer-tools-probe-macros"
-version = "0.1.0"
-dependencies = [
- "oer-tools-probe-codegen",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "oer-tools-registers-cli"
 version = "0.1.0"
 dependencies = [
@@ -3179,10 +3142,8 @@ dependencies = [
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-chip-profile",
- "oer-tools-image-build",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
- "oer-tools-probe-codegen",
  "oer-tools-registers-model",
  "oer-tools-repository-checkout",
  "oer-tools-repository-command-tree",
@@ -3218,39 +3179,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "toml",
-]
-
-[[package]]
-name = "oer-tools-vendor-scenario"
-version = "0.1.0"
-dependencies = [
- "clap",
- "object",
- "oer-chips-esp32s31-knowledge",
- "oer-tools-analysis-blobray-application",
- "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-blobray-linker",
- "oer-tools-analysis-blobray-riscv",
- "oer-tools-analysis-blobray-verification",
- "oer-tools-analysis-elf",
- "oer-tools-analysis-riscv-lift",
- "oer-tools-analysis-riscv-model",
- "oer-tools-image-build",
- "oer-tools-os-durable",
- "oer-tools-pins-artifacts",
- "oer-tools-probe-codegen",
- "oer-tools-registers-model",
- "oer-tools-repository-checkout",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "oer-tools-vendor-scenario-cli"
-version = "0.1.0"
-dependencies = [
- "oer-tools-vendor-scenario",
 ]
 
 [[package]]

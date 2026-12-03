@@ -1,11 +1,11 @@
 /*
- * Vendor link environment of the ESP32-S31 vendor scenarios.
+ * An ESP32-S31 ESP-IDF image that no board runs: Blobray reads its image,
+ * its bootloader and the component archives of its build as pinned inputs
+ * (chips/esp32s31/vendor/artifacts.toml).
  *
- * The scenarios never run this application. They link vendor archive
- * sections against its image and bootloader, which define the PHY, Wi-Fi,
- * network-stack and logging symbols those sections reference. A station
- * that initializes the network interface, enables the PHY and starts Wi-Fi
- * keeps every such symbol in the image.
+ * A station that initializes the network interface, enables the PHY and
+ * starts Wi-Fi keeps the PHY, Wi-Fi, network-stack and logging code in the
+ * image.
  */
 #include "esp_event.h"
 #include "esp_netif.h"

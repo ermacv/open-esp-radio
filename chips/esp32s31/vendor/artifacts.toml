@@ -62,8 +62,8 @@ kind = "git"
 repository = "https://github.com/espressif/esp-idf"
 revision = "4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d"
 
-# The vendor link environment: the vendor firmware project
-# phy-tracking-reference, built against the pins above; never fetched. The
+# The vendor firmware project phy-tracking-reference, a whole ESP-IDF
+# image built against the pins above; never fetched. The
 # recipe is the pin, so its outputs carry no SHA-256, and `path` is where
 # each output lies below the repository root.
 [[source]]
@@ -186,8 +186,8 @@ source = "esp-rom-elfs"
 path = "esp32s31_rev0_rom.elf"
 sha256 = "a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87"
 
-# The image and bootloader of the vendor link environment, built from the
-# vendor firmware project phy-tracking-reference.
+# The image and bootloader built from the vendor firmware project
+# phy-tracking-reference: pinned inputs of Blobray and `vendor-check copies`.
 [[artifact]]
 id = "sdk"
 source = "phy-tracking-reference"
@@ -199,7 +199,7 @@ source = "phy-tracking-reference"
 path = "target/vendor-firmware/esp32s31/phy-tracking-reference/build/phy_tracking_reference.elf"
 
 # ESP-IDF component archives of the same build: the modem clock
-# driver and its HAL, linked for the Bluetooth low-power clock comparison.
+# driver and its HAL: pinned inputs of Blobray and `vendor-check copies`.
 [[artifact]]
 id = "libesp-hw-support"
 source = "phy-tracking-reference"

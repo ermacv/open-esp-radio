@@ -8,7 +8,6 @@ pub enum AnalysisProfile {
     ImageChecks,
     RegisterInventory,
     SignatureCorpus,
-    VendorScenario,
     VendorCopies,
 }
 
@@ -28,7 +27,6 @@ impl AnalysisProfile {
             Self::ImageChecks => "image-checks",
             Self::RegisterInventory => "register-inventory",
             Self::SignatureCorpus => "signature-corpus",
-            Self::VendorScenario => "vendor-scenario",
             Self::VendorCopies => "vendor-copies",
         }
     }
@@ -49,11 +47,6 @@ impl AnalysisProfile {
                 work_units: DEFAULT_WORK_UNITS,
                 working_memory_bytes: DEFAULT_WORKING_BYTES,
                 timeout_ms: 3_600_000,
-            },
-            Self::VendorScenario => OperationLimits {
-                work_units: 2_000_000_000,
-                working_memory_bytes: 256 << 20,
-                timeout_ms: 600_000,
             },
             Self::VendorCopies => OperationLimits {
                 work_units: 1_000_000_000_000,
@@ -567,7 +560,6 @@ mod tests {
             AnalysisProfile::ImageChecks,
             AnalysisProfile::RegisterInventory,
             AnalysisProfile::SignatureCorpus,
-            AnalysisProfile::VendorScenario,
             AnalysisProfile::VendorCopies,
         ] {
             assert_eq!(
@@ -591,14 +583,6 @@ mod tests {
                 }
             );
         }
-        assert_eq!(
-            AnalysisProfile::VendorScenario.limits(),
-            OperationLimits {
-                work_units: 2_000_000_000,
-                working_memory_bytes: 256 << 20,
-                timeout_ms: 600_000,
-            }
-        );
         assert_eq!(
             AnalysisProfile::VendorCopies.limits(),
             OperationLimits {

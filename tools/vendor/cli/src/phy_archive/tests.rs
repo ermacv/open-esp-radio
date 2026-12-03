@@ -1,6 +1,6 @@
 use super::*;
 
-/// The crates a chip's PHY may call into, as the gate passes them.
+/// The crates a chip's PHY may call into, as `phy-archive --source` names them.
 fn sources() -> Vec<String> {
     ["oer_chip_a_hal", "oer_chip_a_pac", "oer_chip_a_pac_raw"]
         .map(String::from)
