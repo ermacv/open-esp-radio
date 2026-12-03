@@ -11,7 +11,7 @@ use oer_protocols_hil_protocol::base::{
 };
 use oer_protocols_hil_protocol::{
     DecodeCounters, DecodeError, Endpoint, Frame, FrameDecoder, Key, Message, RequestIdentity,
-    WireKind,
+    Service, WireKind,
 };
 
 /// What the base module reads from the platform.
@@ -36,16 +36,6 @@ pub trait Requests: Sized {
     /// `frame` as one of the image's requests: `None` when its key is none
     /// of them.
     fn decode(frame: &Frame<'_>) -> Option<Result<Self, DecodeError>>;
-}
-
-/// What a mounted service puts on the wire: the keys of the endpoints it
-/// serves and of their responses. An image's key set is the union of its
-/// services' keys ([`image_keys!`](crate::image_keys)).
-pub trait Service {
-    const KEYS: &'static [Key];
-    /// The keys of the endpoints it serves: no two services of an image
-    /// serve the same one ([`image_keys!`](crate::image_keys) checks it).
-    const REQUESTS: &'static [Key];
 }
 
 /// The base module the intake serves for every image: discovery, image
@@ -301,7 +291,7 @@ macro_rules! __requests {
             }
         }
 
-        impl $crate::base::Service for $name {
+        impl $crate::oer_protocols_hil_protocol::Service for $name {
             const KEYS: &'static [$crate::oer_protocols_hil_protocol::Key] = &[
                 $(
                     $(#[cfg($cfg)])*
@@ -608,8 +598,8 @@ macro_rules! image_keys {
         $vis const $name: $crate::oer_protocols_hil_protocol::base::ImageKeySet<'static> = {
             use $crate::oer_protocols_hil_protocol::{Key, base};
             const GROUPS: &[&[Key]] = &[
-                <$crate::base::Base as $crate::base::Service>::KEYS,
-                $(<$service as $crate::base::Service>::KEYS,)*
+                <$crate::base::Base as $crate::oer_protocols_hil_protocol::Service>::KEYS,
+                $(<$service as $crate::oer_protocols_hil_protocol::Service>::KEYS,)*
             ];
             const LENGTH: usize = match base::keys_len(GROUPS) {
                 Some(length) => length,
@@ -620,8 +610,8 @@ macro_rules! image_keys {
                 None => panic!("the image key array holds every service key"),
             };
             const REQUEST_GROUPS: &[&[Key]] = &[
-                <$crate::base::Base as $crate::base::Service>::REQUESTS,
-                $(<$service as $crate::base::Service>::REQUESTS,)*
+                <$crate::base::Base as $crate::oer_protocols_hil_protocol::Service>::REQUESTS,
+                $(<$service as $crate::oer_protocols_hil_protocol::Service>::REQUESTS,)*
             ];
             const REQUEST_LENGTH: usize = match base::keys_len(REQUEST_GROUPS) {
                 Some(length) => length,

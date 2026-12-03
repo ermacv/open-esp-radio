@@ -27,7 +27,7 @@ pub use framing::{
     Addressed, DecodeCounters, DecodeError, EncodeError, FRAMING_VERSION, Frame, FrameDecoder,
     FrameEncoder, MAX_POSTCARD_BYTES, MAX_WIRE_FRAME_BYTES, RequestIdentity,
 };
-pub use key::{Endpoint, Key, Message};
+pub use key::{Endpoint, Key, Message, Service};
 
 // The modules: each is a path prefix and a directory.
 pub mod base;

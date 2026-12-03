@@ -9,7 +9,7 @@ publish = false
 description = "SYSTIMER facts on the stand: a target loaded while its comparator stays enabled, cases a to g of tasks/380, over the timer facts probe"
 
 [dependencies]
-oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
+oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-tools-hil-harness = { path = "../../../tools/hil/harness" }
 oer-hil-services-timer-facts = { path = "../../services/timer-facts" }
 serde_json = "1.0"
