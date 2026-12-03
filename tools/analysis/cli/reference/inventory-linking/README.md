@@ -141,10 +141,9 @@ The manifest labels the image synthetic.
 
 Domain owns the request, manifest and typed observations; artifacts owns input
 and output ELF validation. Application owns selection, materialization, semantic
-policy, root proof and validation of every linker claim. The Linux adapters own
-CLI/script dialects and parsers behind `LinkerHost`; the common subprocess
-helper owns bounded transport and the linker process, which is killed and
-reaped when the link ends early. `SectionPlacement` and `ArchiveExtraction`
+policy, root proof and validation of every linker claim. An adapter behind
+`LinkerHost` owns the linker process, its CLI/script dialects and their
+parsers; the tree has none. `SectionPlacement` and `ArchiveExtraction`
 identify the materialized member; application checks occurrence identity,
 extraction coverage, root extent and exit observations. Extraction evidence
 comes from LLD's why-extract.

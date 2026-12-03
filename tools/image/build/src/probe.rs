@@ -1,5 +1,5 @@
-//! The probe images of the vendor comparison: the packages of
-//! `hil/probes/`, built with `cfg(oer_probe)`.
+//! The probe images: the packages of `hil/probes/`, built with
+//! `cfg(oer_probe)`.
 //!
 //! Only this build sets `cfg(oer_probe)`, only for a verification package,
 //! and in its own target directory (`target/fw-probe`), so the production

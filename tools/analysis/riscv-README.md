@@ -41,7 +41,6 @@ Blobray's application.
 The workspace manifests declare these internal dependencies. Blobray's
 component boundaries are described in its
 [architecture](blobray-docs/design/architecture.md#crates-and-modules).
-Its linker adapters also use the host process library.
 
 | Package | May depend on |
 | --- | --- |

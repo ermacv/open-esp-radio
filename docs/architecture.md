@@ -1556,13 +1556,13 @@ the entry hands them out in every build. `debug-control` separately names
 knobs that force paths under `oer_debug_control`, and `fault-injection` a
 one-shot fault on a real path under `oer_fault_injection`, which changes nothing
 else, so an image that measures can carry it; neither is an observer. Only
-`cargo fw` sets these cfgs for an image declaring the corresponding class. Comparison probe images (`cargo fw probe`) are built
+`cargo fw` sets these cfgs for an image declaring the corresponding class. Probe images (`cargo fw probe`) are built
 over the production crates' public API alone. The HAL may
 expose typed access to registers that production does not use, on the owner
-that already holds them, so a comparison probe reaches them through the public
+that already holds them, so a probe reaches them through the public
 API. Such access grants nothing the owner's partition does not hold, and
 production has no `cfg(oer_probe)`, probe constructor or probe module.
-A comparison probe's observation needs do not justify generalizing driver
+A probe's observation needs do not justify generalizing driver
 attachment, lifecycle or retirement APIs.
 
 ### Switchable network-core diagnostics

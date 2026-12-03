@@ -179,7 +179,7 @@ in the caller the callee's full authority.
 | application / in_process | Request, executables, contracts and projections | Sessions, devices, call models and records of one comparison | Executables the caller did not give |
 | analysis | Byte/image views, ISA ports and run control | Observations, hypotheses and disposable operation-local indexes | Tool discovery or input selection |
 | verification / comparison | Execution observations, coverage and declared relation | Verdict, counterexample and unsatisfied obligations | Substituting an implementation or upgrading a claim ceiling |
-| linker adapters | A fixed semantic link invocation and workspace | Linker process, dialect flags and raw evidence parsing | Research selection or verdict policy |
+| a linker adapter (none in the tree) | A fixed semantic link invocation and workspace | Linker process, dialect flags and raw evidence parsing | Research selection or verdict policy |
 
 Computation modules receive only byte sources, selected records and output
 sinks. An artifact parser validates binary structure; application validates
@@ -217,18 +217,16 @@ reason in this section. The table records the current paths and their limits;
 | Instruction decoding and semantics | [`riscv-decode`](../../riscv-decode/README.md), [`riscv-lift`](../../riscv-lift/README.md) | — | Decoder extension profiles differ explicitly; consumers share lifted operations. |
 | Function CFG and values | [`riscv-analysis`](../../riscv-analysis/README.md) | — | Coverage and semantic gaps remain explicit in canonical function records. |
 | Transfers outside the function CFG | No single owner | [`blobray-analysis::closure`](../../blobray-analysis/src/closure.rs), [`image/stack::sweep`](../../../image/stack/src/sweep.rs) | Closure follows reachable code and supplied observations, sweep scans a function's entire extent. Their scopes and unresolved-target evidence differ. |
-| Register-access bits | [`blobray-analysis::registers`](../../blobray-analysis/src/registers.rs) | One domain-parameterized CFG engine supplies read uses and stored provenance in separate passes; [`vendor/scenario::report::inspect`](../../../vendor/scenario/src/report/inspect.rs) has a separate forward interpreter | Read selection comes from load dependencies and opt-in call-result sources in the same pass, including shift selection and stack transfers; CallArgument shift reports exact uninverted wiring only for the opt-in query; comparisons omit sink sites. The read domain retains dependency sets and its original work cost. Stored provenance projects fixed bit tags from the second domain, including stack transfers and returned call mappings; different tags at a join become unknown. Inspect forgets state at joins and has its own bit masks. |
+| Register-access bits | [`blobray-analysis::registers`](../../blobray-analysis/src/registers.rs) | One domain-parameterized CFG engine supplies read uses and stored provenance in separate passes | Read selection comes from load dependencies and opt-in call-result sources in the same pass, including shift selection and stack transfers; CallArgument shift reports exact uninverted wiring only for the opt-in query; comparisons omit sink sites. The read domain retains dependency sets and its original work cost. Stored provenance projects fixed bit tags from the second domain, including stack transfers and returned call mappings; different tags at a join become unknown. |
 | Definition-to-use dependencies | No single owner | `ReadUsesEvaluator` in [`registers`](../../blobray-analysis/src/registers.rs), [`image/stack::producers`](../../../image/stack/src/producers.rs), [`image/stack::recursion`](../../../image/stack/src/recursion.rs) | Read flow tracks load bits and stack bytes; producers proves reaching definitions of indirect targets; recursion follows bounded argument construction on acyclic local paths. |
 | Callee facts | [`riscv-model::calls`](../../riscv-model/src/calls.rs): `CallSummaries`, `CallBehavior` | [`riscv-analysis::writes`](../../riscv-analysis/src/writes.rs) exposes write-effect and word-postcondition summaries through separate typed ports | `CallSummaries` shares result constants, argument-bit consumption/return wiring and IDF signature contracts. Application alone parses signature TOML; contracts supply missing summaries and validate computed ones through this same port. Blobray's `library` produces it in two analyses, bottom-up by SCC; recursion or flow-incomplete callees supply no summary. `CallBehavior` and memory effects retain separate contracts. |
-| Call-site arguments, fields and references | [`application::library::queries`](../../blobray-application/src/library/queries.rs), [`call_arguments`](../../blobray-application/src/call_arguments.rs), [`field`](../../blobray-application/src/field.rs), [`references`](../../blobray-application/src/references.rs) | [`vendor/scenario::report::inspect`](../../../vendor/scenario/src/report/inspect.rs) | Application projects canonical facts and shares whole-library outcome accounting. Inspect still computes its own register state, pointer paths and format-argument selection. |
-| Object fields | [`application::field`](../../blobray-application/src/field.rs) for root/offset access paths | [`image/stack::cha`](../../../image/stack/src/cha.rs), `riscv-analysis::writes`, [`vendor/scenario::report::inspect`](../../../vendor/scenario/src/report/inspect.rs) fields | Root/offset paths, DWARF storage types, values captured at a load PC and inspect symbolic locations remain distinct representations. Inspect remains a separate path for object-field queries. |
+| Call-site arguments, fields and references | [`application::library::queries`](../../blobray-application/src/library/queries.rs), [`call_arguments`](../../blobray-application/src/call_arguments.rs), [`field`](../../blobray-application/src/field.rs), [`references`](../../blobray-application/src/references.rs) | — | Application projects canonical facts and shares whole-library outcome accounting. |
+| Object fields | [`application::field`](../../blobray-application/src/field.rs) for root/offset access paths | [`image/stack::cha`](../../../image/stack/src/cha.rs), `riscv-analysis::writes` | Root/offset paths, DWARF storage types and values captured at a load PC remain distinct representations. |
 | Function fingerprints | [`vendor/provenance::fingerprint`](../../../vendor/provenance/src/fingerprint.rs) | — | Code and named fingerprints differ by inclusion of external target names; both share relocation normalization. |
 
 ```mermaid
 flowchart TD
     Host[CLI / JSON] --> App[Application]
-    Linker[Linker adapters] --> App
-    Linker --> Domain
     Host --> RV[RV32 backend]
     Host --> Lift
     Host --> Domain
@@ -265,10 +263,11 @@ do not add a reverse crate dependency.
 
 ## Authority and extension boundaries
 
-The host injects the decoder/executor and the linker adapter into each
-operation. Library code does not install a process-global registry, inspect
-CLI flags or read environment variables to select an implementation; several
-callers with different injections can coexist in one process.
+The host injects the decoder/executor and a linker adapter into each
+operation; the tree has no linker adapter. Library code does not install a
+process-global registry, inspect CLI flags or read environment variables to
+select an implementation; several callers with different injections can
+coexist in one process.
 
 Linking owns link planning. Its host adapter owns each external linker
 process, CLI/script dialect and raw evidence parsers. `LinkerHost` accepts a

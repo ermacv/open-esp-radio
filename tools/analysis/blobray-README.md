@@ -136,11 +136,6 @@ against the one compiled in and refuses changed or newly added layers with a
 and debug profiles use this check; even a comment change in a layer requires
 a rebuild.
 
-The Linux linker adapter uses the shared process foundation's `command`
-factory to clear unrelated operation context. Linker ownership and resource
-limits remain the adapter's policy; the analysis core does not depend on
-subprocess mechanisms. The crate boundary test enforces that split.
-
 ```console
 cargo build --profile tools -p oer-tools-analysis-cli --bin blobray
 cargo blobray --format json register-accesses --input vendor=/path/to/lib.a --range 0x60000000:0x100000
