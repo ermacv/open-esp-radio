@@ -340,7 +340,6 @@ critical-section = "1.2.0"
 addr2line = { version = "0.27.1", default-features = false }
 cargo-platform = "0.3.3"
 clap = "4.5.48"
-espflash = { version = "4.5.0", default-features = false }
 gimli = { version = "0.34.0", default-features = false }
 hex = "0.4.3"
 jiff = { version = "0.2.37", default-features = false }

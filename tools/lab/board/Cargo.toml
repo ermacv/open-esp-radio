@@ -9,7 +9,7 @@ publish = false
 description = "Board discovery, serial consoles, resets, OpenOCD and receipted image writes under a device lock"
 
 [dependencies]
-espflash = { workspace = true, features = ["serialport"] }
+espflash = { version = "=4.5.0", default-features = false, features = ["serialport"] }
 oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
 oer-tools-lab-model = { path = "../model" }
