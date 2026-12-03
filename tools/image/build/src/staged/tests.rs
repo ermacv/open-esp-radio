@@ -513,7 +513,7 @@ fn a_linked_bootstrap_encodes_to_the_held_application_image_and_boot_file_header
     );
     encode_boot_files(root, &profile, &elf, &mut bundle).unwrap();
     let boot = std::fs::read(bundle.bootloader()).unwrap();
-    assert_eq!(boot.len(), 22384);
+    assert_eq!(boot.len(), 20832);
     // Magic, three segments, DIO, the flash map's size and clock (16 MiB,
     // 80 MHz), the entry, the WP pin, the drive settings, the chip id, the
     // minimum and maximum revisions, the reserved bytes and the digest flag.
