@@ -146,16 +146,11 @@ impl Oracle {
                 // commands it makes, the read answered 0xa5.
                 let value = step.value();
                 let address = value.address().address();
+                self.trace
+                    .push(format!("field:Read {{ address: {address:?} }}"));
                 self.trace.push(format!(
-                    "field:{:?}",
-                    oer_chips_family_drivers_regi2c::Action::<_, ()>::Read { address }
-                ));
-                self.trace.push(format!(
-                    "field:{:?}",
-                    oer_chips_family_drivers_regi2c::Action::<_, ()>::Write {
-                        address,
-                        value: value.apply(0xa5),
-                    }
+                    "field:Write {{ address: {address:?}, value: {} }}",
+                    value.apply(0xa5)
                 ));
                 step.complete(Ok(())).expect("field accepted");
             }

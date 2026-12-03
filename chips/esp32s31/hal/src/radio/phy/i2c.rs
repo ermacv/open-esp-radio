@@ -14,11 +14,9 @@ pub mod master;
 
 pub use commands::{
     BluetoothTxPowerControlRegister, PhyAdcRate, PhyFilterDcapInputs, PhyI2cCommandMemoryInputs,
-    PhyI2cConfigurationCommand, PhyI2cConfigurationOperation, PhyI2cInitializationStageOneInputs,
-    RoutedCommand,
+    PhyI2cConfigurationOperation, PhyI2cInitializationStageOneInputs, RoutedCommand,
 };
-use master::{ConfigurationBus, MasterPort};
-use oer_chips_family_drivers_regi2c::BusRefusal;
+use master::MasterPort;
 use oer_chips_family_radio_phy::serial::AnalogBus;
 
 pub use crate::radio::phy::restore::{
@@ -31,154 +29,6 @@ use crate::{
     system::owner::{SharedPhyAccess, phy_parts_mut},
 };
 use oer_portable_mmio::Placement;
-
-/// Current externally driven edge of a PHY-I²C configuration.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyI2cConfigurationAction {
-    StartCommand,
-    AwaitCompletionEdge,
-    Complete,
-}
-
-/// One independently delivered configuration-completion edge was consumed.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyI2cConfigurationObservation {
-    StillPending,
-    EdgeConsumed,
-}
-
-/// A PHY-I²C configuration transaction could not advance.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyI2cConfigurationError {
-    BusyAtStart,
-    /// No host serves the command's address; nothing was started.
-    UnroutedAddress,
-    /// A command's value does not fit its field; nothing was started.
-    InvalidCommand,
-    WrongAction,
-    AlreadyComplete,
-}
-
-/// The commands of one configuration operation as portable commands.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct OperationCommands(PhyI2cConfigurationOperation);
-
-impl oer_chips_family_drivers_regi2c::ConfigurationCommands for OperationCommands {
-    type Address = Address;
-
-    fn command(
-        &self,
-        index: usize,
-    ) -> Option<oer_chips_family_drivers_regi2c::ConfigurationCommand<Address>> {
-        use oer_chips_family_drivers_regi2c::ConfigurationCommand;
-        let index = u8::try_from(index).ok()?;
-        Some(match self.0.command(index)? {
-            PhyI2cConfigurationCommand::Read(address) => ConfigurationCommand::Read(address),
-            PhyI2cConfigurationCommand::Write(address, value) => {
-                ConfigurationCommand::Write(address, value)
-            }
-            PhyI2cConfigurationCommand::Modify(field, value) => {
-                ConfigurationCommand::Modify(field, value)
-            }
-        })
-    }
-}
-
-/// Non-cloneable owner of one complete recovered PHY-I²C write plan.
-///
-/// [`commands`] supplies the operation's commands with opaque analog identities;
-/// the portable [`oer_chips_family_drivers_regi2c::ConfigurationTransition`] owns the
-/// command order and read-modify-write value, and this transaction owns the
-/// start and completion edges of each byte command.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyI2cConfigurationTransaction {
-    transition:
-        oer_chips_family_drivers_regi2c::ConfigurationTransition<OperationCommands, Address>,
-    started: bool,
-}
-
-impl PhyI2cConfigurationTransaction {
-    pub fn new(operation: PhyI2cConfigurationOperation) -> Self {
-        Self {
-            transition: oer_chips_family_drivers_regi2c::ConfigurationTransition::new(
-                OperationCommands(operation),
-            ),
-            started: false,
-        }
-    }
-
-    pub fn action(&self) -> PhyI2cConfigurationAction {
-        use oer_chips_family_drivers_regi2c::ByteTransition;
-        match self.transition.action() {
-            oer_chips_family_drivers_regi2c::Action::Complete(_) => {
-                PhyI2cConfigurationAction::Complete
-            }
-            _ if self.started => PhyI2cConfigurationAction::AwaitCompletionEdge,
-            _ => PhyI2cConfigurationAction::StartCommand,
-        }
-    }
-
-    fn start_with(
-        &mut self,
-        bus: &mut impl oer_chips_family_drivers_regi2c::AnalogRegisterBus<Address = Address>,
-    ) -> Result<(), PhyI2cConfigurationError> {
-        use oer_chips_family_drivers_regi2c::{Action, ByteTransition};
-        if self.started {
-            return Err(PhyI2cConfigurationError::WrongAction);
-        }
-        let started = match self.transition.action() {
-            Action::Read { address } => bus.try_start_read(address),
-            Action::Write { address, value } => bus.try_start_write(address, value),
-            Action::Complete(Ok(())) => return Err(PhyI2cConfigurationError::AlreadyComplete),
-            Action::Complete(Err(_)) => return Err(PhyI2cConfigurationError::InvalidCommand),
-        };
-        started.map_err(|refusal| match refusal {
-            BusRefusal::Busy => PhyI2cConfigurationError::BusyAtStart,
-            BusRefusal::Unrouted => PhyI2cConfigurationError::UnroutedAddress,
-        })?;
-        self.started = true;
-        Ok(())
-    }
-
-    fn observe_with(
-        &mut self,
-        bus: &impl oer_chips_family_drivers_regi2c::AnalogRegisterBus<Address = Address>,
-    ) -> Result<PhyI2cConfigurationObservation, PhyI2cConfigurationError> {
-        use oer_chips_family_drivers_regi2c::{Action, ByteTransition, Completion};
-        if !self.started {
-            return Err(match self.transition.action() {
-                Action::Complete(_) => PhyI2cConfigurationError::AlreadyComplete,
-                _ => PhyI2cConfigurationError::WrongAction,
-            });
-        }
-        let completion = match self.transition.action() {
-            Action::Read { address } => match bus.try_finish_read(address) {
-                Ok(value) => Completion::Read { address, value },
-                Err(BusRefusal::Busy) => {
-                    return Ok(PhyI2cConfigurationObservation::StillPending);
-                }
-                Err(BusRefusal::Unrouted) => {
-                    return Err(PhyI2cConfigurationError::UnroutedAddress);
-                }
-            },
-            Action::Write { address, .. } => match bus.try_finish_write(address) {
-                Ok(()) => Completion::Written { address },
-                Err(BusRefusal::Busy) => {
-                    return Ok(PhyI2cConfigurationObservation::StillPending);
-                }
-                Err(BusRefusal::Unrouted) => {
-                    return Err(PhyI2cConfigurationError::UnroutedAddress);
-                }
-            },
-            Action::Complete(_) => return Err(PhyI2cConfigurationError::AlreadyComplete),
-        };
-        self.transition
-            .advance(completion)
-            .map_err(|_| PhyI2cConfigurationError::WrongAction)?;
-        self.started = false;
-        Ok(PhyI2cConfigurationObservation::EdgeConsumed)
-    }
-}
 
 /// One complete Bluetooth TX-power analog-control operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -523,26 +373,6 @@ const fn map_restore_error(
             BluetoothTxPowerControlError::RestoreNotPending
         }
     }
-}
-
-/// Start the current command of one PHY-I²C configuration.
-pub fn start_configuration(
-    transaction: &mut PhyI2cConfigurationTransaction,
-    registers: &mut impl SharedPhyAccess,
-) -> Result<(), PhyI2cConfigurationError> {
-    transaction.start_with(&mut ConfigurationBus::new(
-        &mut phy_blocks_mut(registers).i2c_ana_mst,
-    ))
-}
-
-/// Consume one configuration-completion edge.
-pub fn observe_configuration(
-    transaction: &mut PhyI2cConfigurationTransaction,
-    registers: &mut impl SharedPhyAccess,
-) -> Result<PhyI2cConfigurationObservation, PhyI2cConfigurationError> {
-    transaction.observe_with(&ConfigurationBus::new(
-        &mut phy_blocks_mut(registers).i2c_ana_mst,
-    ))
 }
 
 /// Start the current command of one Bluetooth TX-power transaction.

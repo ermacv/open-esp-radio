@@ -946,39 +946,6 @@ impl<A: Answers> Answers for FrequencyAnswers<A> {
     }
 }
 
-/// The answers of `rest`, with the MAC's microsecond counter advancing by
-/// `step` at each of its reads, from 0 at the first.
-#[derive(Clone, Copy, Debug)]
-pub struct MacMicros<A> {
-    /// The microseconds between two reads of the counter.
-    pub step: u32,
-    /// The answers of every other word.
-    pub rest: A,
-}
-
-impl<A: Answers> Answers for MacMicros<A> {
-    fn answer(&self, read: &Read<'_>) -> u32 {
-        if read.block == "modem_pwr" && read.offset == pac::modem_pwr::counter::OFFSET {
-            read.earlier.wrapping_mul(self.step)
-        } else {
-            self.rest.answer(read)
-        }
-    }
-}
-
-/// `accesses` without the reads of the MAC's microsecond counter.
-pub fn without_mac_counter(
-    accesses: &[oer_portable_mmio::journal::Access],
-) -> Vec<oer_portable_mmio::journal::Access> {
-    accesses
-        .iter()
-        .filter(|access| {
-            access.block != "modem_pwr" || access.offset != pac::modem_pwr::counter::OFFSET
-        })
-        .copied()
-        .collect()
-}
-
 /// The answers of `rest`, with the temperature sensor's code reading
 /// `code`.
 #[derive(Clone, Copy, Debug)]

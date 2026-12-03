@@ -8,7 +8,7 @@
 
 #![forbid(unsafe_code)]
 
-use super::{Address, Field, analog_i2c};
+use super::{Address, analog_i2c};
 use crate::peripherals::analog_bus::Request;
 use oer_chips_family_registers_analog_i2c::FieldValue;
 
@@ -177,38 +177,11 @@ const fn saturate_phy_i2c_value(value: i32, upper: u8, lower: u8) -> u8 {
     }
 }
 
-const PHY_FILTER_DCAP_COMMAND_COUNT: u8 = 18;
-const PHY_I2C_INITIALIZATION_STAGE_ONE_COMMAND_COUNT: u8 = 26;
-const PHY_BIAS_REGISTER_COMMAND_COUNT: u8 = 2;
-const PHY_BBPLL_CALIBRATION_COMMAND_COUNT: u8 = 2;
-const PHY_RC_CALIBRATION_SETTINGS_COMMAND_COUNT: u8 = 3;
-const PHY_SAR2_INITIALIZATION_COMMAND_COUNT: u8 = 2;
-
 /// One of the two complete-ROM ADC-rate selections.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyAdcRate {
     Low,
     High,
-}
-
-impl PhyAdcRate {
-    const fn analog_configuration_field_value(self) -> u8 {
-        match self {
-            Self::Low => analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION_LOW,
-            Self::High => analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION_HIGH,
-        }
-    }
-}
-
-/// One step of a complete recovered PHY-I²C configuration operation.
-///
-/// Analog identities remain opaque; `Modify` replaces one reviewed field of
-/// the value read back from its register.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyI2cConfigurationCommand {
-    Read(Address),
-    Write(Address, u8),
-    Modify(Field, u8),
 }
 
 /// One step of a configuration operation on its routed byte: a byte read
@@ -219,16 +192,6 @@ pub enum RoutedCommand {
     Read(Request),
     Write(Request, u8),
     Modify(FieldValue<Request>),
-}
-
-impl PhyI2cConfigurationCommand {
-    /// The byte register addressed by this command.
-    pub const fn address(self) -> Address {
-        match self {
-            Self::Read(address) | Self::Write(address, _) => address,
-            Self::Modify(field, _) => field.address(),
-        }
-    }
 }
 
 const fn bias_register_command(index: u8) -> Option<(Request, u8)> {
@@ -439,73 +402,9 @@ pub enum PhyI2cConfigurationOperation {
 }
 
 impl PhyI2cConfigurationOperation {
-    /// Return the command at `index`, or `None` after the last command.
-    pub const fn command(self, index: u8) -> Option<PhyI2cConfigurationCommand> {
-        let write = match self {
-            Self::ConfigureAdcRate(rate) => {
-                return match index {
-                    0 => Some(PhyI2cConfigurationCommand::Modify(
-                        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION,
-                        rate.analog_configuration_field_value(),
-                    )),
-                    _ => None,
-                };
-            }
-            Self::BiasRegisters => bias_register_command(index),
-            Self::EnableBbpllCalibration => {
-                return match index {
-                    0 => Some(PhyI2cConfigurationCommand::Modify(
-                        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION,
-                        0,
-                    )),
-                    1 => Some(PhyI2cConfigurationCommand::Read(
-                        analog_i2c::bbpll::rstb_div_adc::ADDRESS,
-                    )),
-                    _ => None,
-                };
-            }
-            Self::FilterDcap(inputs) => inputs.command(index),
-            Self::InitializationStageOne(inputs) => inputs.command(index),
-            Self::RcCalibrationSettings => {
-                return match index {
-                    0 => Some(PhyI2cConfigurationCommand::Modify(
-                        analog_i2c::txrf::rc_configuration_0::RC_CONFIGURATION_0,
-                        3,
-                    )),
-                    1 => Some(PhyI2cConfigurationCommand::Modify(
-                        analog_i2c::txrf::rc_configuration_1::RC_CONFIGURATION_1,
-                        1,
-                    )),
-                    2 => Some(PhyI2cConfigurationCommand::Modify(
-                        analog_i2c::txrf::rc_calibration_enable::RC_CONFIGURATION_2,
-                        9,
-                    )),
-                    _ => None,
-                };
-            }
-            Self::Sar2Initialization => {
-                return match index {
-                    0 => Some(PhyI2cConfigurationCommand::Modify(
-                        analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR,
-                        0x05,
-                    )),
-                    1 => Some(PhyI2cConfigurationCommand::Write(
-                        analog_i2c::saradc::adc_sar2_initial_code_low_addr::ADDRESS,
-                        0x78,
-                    )),
-                    _ => None,
-                };
-            }
-        };
-        match write {
-            Some((byte, value)) => Some(PhyI2cConfigurationCommand::Write(byte.address(), value)),
-            None => None,
-        }
-    }
-
     /// The command at `index` on its routed byte, or `None` after the last:
     /// every byte and field value is built at compile time.
-    pub const fn routed_command(self, index: u8) -> Option<RoutedCommand> {
+    pub const fn command(self, index: u8) -> Option<RoutedCommand> {
         let write = match self {
             Self::ConfigureAdcRate(PhyAdcRate::Low) => {
                 return match index {
@@ -576,19 +475,6 @@ impl PhyI2cConfigurationOperation {
             None => None,
         }
     }
-
-    /// Number of commands in this operation.
-    pub const fn command_count(self) -> u8 {
-        match self {
-            Self::ConfigureAdcRate(_) => 1,
-            Self::BiasRegisters => PHY_BIAS_REGISTER_COMMAND_COUNT,
-            Self::EnableBbpllCalibration => PHY_BBPLL_CALIBRATION_COMMAND_COUNT,
-            Self::FilterDcap(_) => PHY_FILTER_DCAP_COMMAND_COUNT,
-            Self::InitializationStageOne(_) => PHY_I2C_INITIALIZATION_STAGE_ONE_COMMAND_COUNT,
-            Self::RcCalibrationSettings => PHY_RC_CALIBRATION_SETTINGS_COMMAND_COUNT,
-            Self::Sar2Initialization => PHY_SAR2_INITIALIZATION_COMMAND_COUNT,
-        }
-    }
 }
 
 /// One of the four Bluetooth TX-power analog-control byte registers.
@@ -616,51 +502,6 @@ impl BluetoothTxPowerControlRegister {
         }
     }
 }
-
-/// Whether a host serves `address` on the normal profile.
-const fn routed(address: Address) -> bool {
-    super::route(super::Profile::LibphyNormal, address.block()).is_some()
-}
-
-/// Every command of `operation` reaches a routed byte.
-const fn operation_routed(operation: PhyI2cConfigurationOperation) -> bool {
-    let mut index = 0;
-    while index < operation.command_count() {
-        let address = match operation.command(index) {
-            Some(PhyI2cConfigurationCommand::Read(address))
-            | Some(PhyI2cConfigurationCommand::Write(address, _)) => address,
-            Some(PhyI2cConfigurationCommand::Modify(field, _)) => field.address(),
-            None => return false,
-        };
-        if !routed(address) {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
-
-// A table's addresses depend on the command's index alone: its inputs reach
-// only the values, so one set of inputs proves every operation of its kind.
-const _: () = {
-    use PhyI2cConfigurationOperation::{
-        BiasRegisters, ConfigureAdcRate, EnableBbpllCalibration, FilterDcap,
-        InitializationStageOne, RcCalibrationSettings, Sar2Initialization,
-    };
-    if !(operation_routed(ConfigureAdcRate(PhyAdcRate::Low))
-        && operation_routed(ConfigureAdcRate(PhyAdcRate::High))
-        && operation_routed(BiasRegisters)
-        && operation_routed(EnableBbpllCalibration)
-        && operation_routed(FilterDcap(PhyFilterDcapInputs::new(0, 0, 0, 0, 0)))
-        && operation_routed(InitializationStageOne(
-            PhyI2cInitializationStageOneInputs::new(0, 0),
-        ))
-        && operation_routed(RcCalibrationSettings)
-        && operation_routed(Sar2Initialization))
-    {
-        panic!("a configuration command reaches an unrouted analog block");
-    }
-};
 
 #[cfg(test)]
 mod tests {

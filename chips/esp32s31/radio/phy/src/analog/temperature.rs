@@ -11,6 +11,8 @@
 //! temperature pass, and the vendor-oracle handoff primes the same field to
 //! the first ROM range (DAC 5) before entering the open channel graph.
 
+#[cfg(test)]
+mod journal_tests;
 mod procedure;
 
 #[cfg(test)]
@@ -38,6 +40,3 @@ pub const fn temperature_from_code(code: u8, calibration: i8) -> i16 {
         }
     }
 }
-
-#[cfg(test)]
-pub(crate) mod today;

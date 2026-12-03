@@ -1336,7 +1336,6 @@ dependencies = [
  "oer-chips-family-drivers-efuse",
  "oer-chips-family-drivers-pmu",
  "oer-chips-family-drivers-receive-list",
- "oer-chips-family-drivers-regi2c",
  "oer-chips-family-drivers-system-timer",
  "oer-chips-family-drivers-usb-serial-jtag",
  "oer-chips-family-drivers-watchdog",
@@ -1460,7 +1459,6 @@ name = "oer-chips-esp32s31-radio-phy"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-hal",
- "oer-chips-family-drivers-regi2c",
  "oer-chips-family-platform-interrupt-table",
  "oer-chips-family-radio-phy",
  "oer-chips-family-registers-analog-i2c",

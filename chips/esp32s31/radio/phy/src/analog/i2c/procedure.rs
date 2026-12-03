@@ -165,7 +165,7 @@ pub(crate) fn i2c_configuration<K: SettleCounter + WaitTally + ?Sized>(
     site: WaitSite,
 ) -> Result<(), PhyFault> {
     let mut index = 0_u8;
-    while let Some(command) = operation.routed_command(index) {
+    while let Some(command) = operation.command(index) {
         match command {
             RoutedCommand::Read(byte) => {
                 read_byte(counter, registers, byte, record, site)?;
@@ -188,7 +188,7 @@ pub(crate) fn i2c_configuration<K: SettleCounter + WaitTally + ?Sized>(
 pub(crate) const fn configuration_bound(operation: PhyI2cConfigurationOperation) -> Duration {
     let mut waits = 0_u64;
     let mut index = 0_u8;
-    while let Some(command) = operation.routed_command(index) {
+    while let Some(command) = operation.command(index) {
         waits += match command {
             RoutedCommand::Read(_) | RoutedCommand::Write(..) => super::COMMAND_WAITS,
             RoutedCommand::Modify(_) => super::FIELD_WRITE_WAITS,

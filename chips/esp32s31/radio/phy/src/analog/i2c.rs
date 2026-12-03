@@ -32,10 +32,10 @@ use oer_chips_esp32s31_hal::radio::phy::i2c::PhyAdcRate;
 use oer_chips_esp32s31_hal::radio::phy::i2c as hal_phy_i2c;
 pub(crate) use oer_chips_esp32s31_hal::radio::phy::i2c::{Address, Field, analog_i2c};
 
+#[cfg(test)]
+mod journal_tests;
 mod procedure;
 mod profile;
-#[cfg(test)]
-pub(crate) mod today;
 
 pub use procedure::SdmStability;
 #[cfg(test)]
