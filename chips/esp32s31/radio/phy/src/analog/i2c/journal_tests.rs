@@ -433,6 +433,82 @@ fn the_rc_calibration_pulses_waits_its_delay_reads_its_result_and_ends() {
     }
 }
 
+/// A field and the value written to it.
+type Written = (super::Field, u8);
+
+/// ROM `phy_get_rc_dout`'s writes before its delay, written out here.
+const RC_START_WRITES: [Written; 4] = [
+    (
+        analog_i2c::ulp_bod::rc_calibration_dout_path_enable::RC_CALIBRATION_DOUT_PATH_ENABLE,
+        1,
+    ),
+    (
+        analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE,
+        1,
+    ),
+    (
+        analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_PULSE,
+        0,
+    ),
+    (
+        analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_PULSE,
+        1,
+    ),
+];
+/// Its writes after the result's read.
+const RC_END_WRITES: [Written; 2] = [
+    (
+        analog_i2c::ulp_bod::rc_calibration_dout_path_enable::RC_CALIBRATION_DOUT_PATH_ENABLE,
+        0,
+    ),
+    (
+        analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE,
+        0,
+    ),
+];
+
+#[test]
+fn the_rc_calibration_writes_its_fields_in_the_vendor_s_order() {
+    let result = analog_i2c::txrf::rc_calibration_result::RC_CALIBRATION_RESULT;
+    // Two fills, each the other's complement: a write of one field and a
+    // write of another give the same byte over at most one of them.
+    for fill in [ANSWERED, !ANSWERED] {
+        let run = rc(CountedHostAnswers::new(
+            HostIdle::AtFirstRead,
+            move |address, _| {
+                Some(if address == result.address() {
+                    result.place(RC_RESULT).expect("fits its field").apply(fill)
+                } else {
+                    fill
+                })
+            },
+        ));
+        assert_eq!(run.result, Ok(RC_RESULT));
+        // Each field's write: its byte read, then the byte written with the
+        // field set over what was read.
+        let write = |(field, value): Written| {
+            [
+                AnalogCommand {
+                    address: field.address(),
+                    written: None,
+                },
+                AnalogCommand {
+                    address: field.address(),
+                    written: Some(field.place(value).expect("fits its field").apply(fill)),
+                },
+            ]
+        };
+        let mut expected: Vec<AnalogCommand> =
+            RC_START_WRITES.into_iter().flat_map(write).collect();
+        expected.push(AnalogCommand {
+            address: result.address(),
+            written: None,
+        });
+        expected.extend(RC_END_WRITES.into_iter().flat_map(write));
+        assert_eq!(run.commands(), expected, "{fill:#010b}");
+    }
+}
+
 #[test]
 fn the_rc_calibration_s_bound_is_its_commands_each_wait_at_its_longest() {
     let done = rc(rc_answers(HostIdle::AtFirstRead));

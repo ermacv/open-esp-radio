@@ -232,4 +232,56 @@ mod tests {
         assert_eq!(Range::Dac5.selected(125), Range::Dac5);
         assert_eq!(Range::Dac10.selected(-40), Range::Dac10);
     }
+
+    /// ROM `phy_tsens_attribute` at 0x2f84_d9ec, written out here: each
+    /// range's DAC, index, calibration offset and two ends.
+    const TABLE: [(Range, u8, u8, i8, i16, i16); 5] = [
+        (Range::Dac5, 5, 0, -2, 50, 125),
+        (Range::Dac7, 7, 1, -1, 20, 100),
+        (Range::Dac15, 15, 2, 0, -10, 80),
+        (Range::Dac11, 11, 3, 1, -30, 50),
+        (Range::Dac10, 10, 4, 2, -40, 20),
+    ];
+
+    /// Each range holds its two ends and the temperature beside each inside,
+    /// and not the one beside each outside.
+    #[test]
+    fn each_range_is_the_vendor_s_row_and_holds_its_ends() {
+        for (range, dac, index, calibration, low, high) in TABLE {
+            assert_eq!(
+                (range.dac(), range.index(), range.calibration()),
+                (dac, index, calibration),
+                "{range:?}"
+            );
+            for inside in [low, low + 1, high - 1, high] {
+                assert!(range.holds(inside), "{range:?} {inside}");
+            }
+            for outside in [low - 1, high + 1] {
+                assert!(!range.holds(outside), "{range:?} {outside}");
+            }
+        }
+    }
+
+    /// `phy_tsens_dac_cal`'s selection at each of its four thresholds, from
+    /// both sides, from a range that does not hold the temperature.
+    #[test]
+    fn the_selection_turns_at_the_vendor_s_four_thresholds() {
+        for (from, temperature, selected) in [
+            (Range::Dac10, 100, Range::Dac5),
+            (Range::Dac10, 99, Range::Dac7),
+            (Range::Dac10, 80, Range::Dac7),
+            (Range::Dac10, 79, Range::Dac15),
+            (Range::Dac5, -9, Range::Dac15),
+            (Range::Dac5, -10, Range::Dac11),
+            (Range::Dac5, -29, Range::Dac11),
+            (Range::Dac5, -30, Range::Dac10),
+        ] {
+            assert!(!from.holds(temperature), "{from:?} {temperature}");
+            assert_eq!(
+                from.selected(temperature),
+                selected,
+                "{from:?} {temperature}"
+            );
+        }
+    }
 }
