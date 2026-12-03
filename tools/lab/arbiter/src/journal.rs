@@ -422,7 +422,7 @@ impl Journal {
         kind: BoardEventKind,
     ) -> Result<Repair> {
         let event = BoardEvent {
-            unix: oer_tools_os_durable::unix_seconds(),
+            unix: oer_tools_os_durable::unix_seconds()?,
             owner,
             checkout: std::env::current_dir()
                 .ok()

@@ -21,6 +21,7 @@ use std::{
     fs::{self, File},
     io::{Read as _, Seek as _, SeekFrom},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use serde::{Deserialize, Serialize};
@@ -76,13 +77,15 @@ pub struct Committed<T> {
 /// Append `value` as one line of `path`, creating the log and its missing
 /// directories. A torn tail is cut off and kept first ([`Repair::Cut`]).
 /// The caller excludes a second writer of `path` (a lock, or being the one
-/// writer) for the whole call.
+/// writer) for the whole call. A torn tail is kept under the time of the
+/// call: a wall clock that names no time refuses the append, the log
+/// untouched ([`crate::ClockError`]).
 pub fn append(
     path: &Path,
     value: &impl Serialize,
     durability: Durability,
 ) -> crate::Result<Repair> {
-    append_with(&System, path, value, durability)
+    append_with(&System, path, value, durability, SystemTime::now())
 }
 
 pub(crate) fn append_with(
@@ -90,6 +93,7 @@ pub(crate) fn append_with(
     path: &Path,
     value: &impl Serialize,
     durability: Durability,
+    now: SystemTime,
 ) -> crate::Result<Repair> {
     let mut line = serde_json::to_vec(value)?;
     line.push(b'\n');
@@ -111,7 +115,7 @@ pub(crate) fn append_with(
         ),
         Err(error) => return Err(format!("open {}: {error}", path.display()).into()),
     };
-    let repair = repair(disk, path, &mut file, durability)?;
+    let repair = repair(disk, path, &mut file, durability, now)?;
     disk.write(&mut file, &line)
         .map_err(|error| format!("append to {}: {error}", path.display()))?;
     if durability == Durability::Synced {
@@ -137,6 +141,7 @@ fn repair(
     path: &Path,
     file: &mut File,
     durability: Durability,
+    now: SystemTime,
 ) -> crate::Result<Repair> {
     let length = file.metadata()?.len();
     if length == 0 {
@@ -152,7 +157,7 @@ fn repair(
     file.seek(SeekFrom::Start(0))?;
     file.read_to_end(&mut bytes)?;
     let (committed, tail) = split(&bytes)?;
-    let kept = keep(disk, path, committed.len(), tail, durability)?;
+    let kept = keep(disk, path, committed.len(), tail, durability, now)?;
     // DEFECT: no input reaches the conversion's refusal: the length was
     // read from a file whose size is a `u64`; `usize` does not name that.
     file.set_len(u64::try_from(committed.len())?)?;
@@ -161,21 +166,26 @@ fn repair(
 
 /// Write `tail`, cut at byte `offset` of the log at `path`, to a new file
 /// beside it named for what it is and when: `<log>.torn-at-<offset>-<unix
-/// milliseconds>`.
+/// milliseconds>` of `now`.
 fn keep(
     disk: &impl Disk,
     path: &Path,
     offset: usize,
     tail: &[u8],
     durability: Durability,
+    now: SystemTime,
 ) -> crate::Result<Kept> {
+    // The time goes first: every caller cuts the log only after the tail is
+    // kept, so a clock that names no time refuses with the log untouched
+    // and nothing kept.
+    let unix_millis = crate::unix_millis_at(now)?;
     // DEFECT: no input reaches this refusal: the log was opened as a file
     // before, so its path ends in a name; `Path` does not type that.
     let name = path
         .file_name()
         .ok_or_else(|| format!("path has no file name: {}", path.display()))?
         .to_string_lossy();
-    let kept = path.with_file_name(format!("{name}.torn-at-{offset}-{}", crate::unix_millis()));
+    let kept = path.with_file_name(format!("{name}.torn-at-{offset}-{unix_millis}"));
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -283,16 +293,17 @@ pub fn retain_newest<T: for<'a> Deserialize<'a> + Serialize>(
     path: &Path,
     retained: usize,
 ) -> crate::Result<Repair> {
-    retain_newest_with::<T>(&System, path, retained)
+    retain_newest_with::<T>(&System, path, retained, SystemTime::now())
 }
 
 fn retain_newest_with<T: for<'a> Deserialize<'a> + Serialize>(
     disk: &impl Disk,
     path: &Path,
     retained: usize,
+    now: SystemTime,
 ) -> crate::Result<Repair> {
     let bytes = bytes(path)?;
-    let (committed, repair) = cut_beside(disk, path, &bytes)?;
+    let (committed, repair) = cut_beside(disk, path, &bytes, now)?;
     let (lines, _) = lines(committed)?;
     let records: Vec<T> = lines
         .filter_map(|(_, line)| serde_json::from_slice(line).ok())
@@ -318,20 +329,21 @@ pub fn rewrite<T: for<'a> Deserialize<'a> + Serialize>(
     path: &Path,
     edit: impl FnMut(T) -> Option<T>,
 ) -> crate::Result<Repair> {
-    rewrite_with(&System, path, edit)
+    rewrite_with(&System, path, edit, SystemTime::now())
 }
 
 fn rewrite_with<T: for<'a> Deserialize<'a> + Serialize>(
     disk: &impl Disk,
     path: &Path,
     mut edit: impl FnMut(T) -> Option<T>,
+    now: SystemTime,
 ) -> crate::Result<Repair> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Repair::Clean),
         Err(error) => return Err(error.into()),
     };
-    let (committed, repair) = cut_beside(disk, path, &bytes)?;
+    let (committed, repair) = cut_beside(disk, path, &bytes, now)?;
     let (lines, _) = lines(committed)?;
     let mut text = Vec::with_capacity(committed.len());
     for (_, line) in lines {
@@ -352,12 +364,13 @@ fn cut_beside<'a>(
     disk: &impl Disk,
     path: &Path,
     bytes: &'a [u8],
+    now: SystemTime,
 ) -> crate::Result<(&'a [u8], Repair)> {
     let (committed, tail) = split(bytes)?;
     if tail.is_empty() {
         return Ok((committed, Repair::Clean));
     }
-    let kept = keep(disk, path, committed.len(), tail, Durability::Synced)?;
+    let kept = keep(disk, path, committed.len(), tail, Durability::Synced, now)?;
     Ok((committed, Repair::Cut(kept)))
 }
 
@@ -379,6 +392,11 @@ mod tests {
 
     /// A disk whose writes stop after `written` bytes and whose syncs fail
     /// as told, recording every directory it is asked to sync.
+    /// The time a test's append runs at.
+    fn at() -> SystemTime {
+        std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_000_000)
+    }
+
     #[derive(Default)]
     struct Failing {
         written: Option<usize>,
@@ -600,13 +618,13 @@ mod tests {
             sync_fails: true,
             ..Failing::default()
         };
-        let error = append_with(&disk, &path, &2_u32, Durability::Synced)
+        let error = append_with(&disk, &path, &2_u32, Durability::Synced, at())
             .unwrap_err()
             .to_string();
         assert!(error.contains("may or may not be on the disk"), "{error}");
         // A cached append asks no sync, so the same disk does not fail it.
         assert_eq!(
-            append_with(&disk, &path, &3_u32, Durability::Cached).unwrap(),
+            append_with(&disk, &path, &3_u32, Durability::Cached, at()).unwrap(),
             Repair::Clean
         );
         assert_eq!(read_strict::<u32>(&path).unwrap().records, [1, 2, 3]);
@@ -620,12 +638,49 @@ mod tests {
             directory_sync_fails: true,
             ..Failing::default()
         };
-        let error = append_with(&disk, &path, &1_u32, Durability::Synced)
+        let error = append_with(&disk, &path, &1_u32, Durability::Synced, at())
             .unwrap_err()
             .to_string();
         assert!(error.contains("may or may not be on the disk"), "{error}");
         assert_eq!(*disk.directories.borrow(), [directory.path().to_owned()]);
         assert_eq!(read_strict::<u32>(&path).unwrap().records, [1]);
+    }
+
+    #[test]
+    fn a_clock_that_names_no_time_refuses_a_cut_with_the_log_untouched() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("log.jsonl");
+        let before = b"1\n2\n{\"a\"";
+        fs::write(&path, before).unwrap();
+        let unnamed = std::time::UNIX_EPOCH - std::time::Duration::from_millis(5);
+        let refusal = |error: crate::Result<Repair>| {
+            *error.unwrap_err().downcast::<crate::ClockError>().unwrap()
+        };
+        let expected = crate::ClockError::BeforeEpoch(std::time::Duration::from_millis(5));
+        assert_eq!(
+            refusal(append_with(
+                &System,
+                &path,
+                &3_u32,
+                Durability::Synced,
+                unnamed
+            )),
+            expected
+        );
+        assert_eq!(
+            refusal(retain_newest_with::<u32>(&System, &path, 1, unnamed)),
+            expected
+        );
+        assert_eq!(
+            refusal(rewrite_with::<u32>(&System, &path, Some, unnamed)),
+            expected
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(kept_beside(&path).is_empty());
+        // A log without a tail cuts nothing and needs no time.
+        let clean = directory.path().join("clean.jsonl");
+        append_with(&System, &clean, &1_u32, Durability::Synced, unnamed).unwrap();
+        assert_eq!(read_strict::<u32>(&clean).unwrap().records, [1]);
     }
 
     #[test]
@@ -642,7 +697,8 @@ mod tests {
                 &disk,
                 &path,
                 &serde_json::json!({"a": 2}),
-                Durability::Synced
+                Durability::Synced,
+                at()
             )
             .is_err()
         );
@@ -667,7 +723,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("a/b/log.jsonl");
         let disk = Failing::default();
-        append_with(&disk, &path, &1_u32, Durability::Synced).unwrap();
+        append_with(&disk, &path, &1_u32, Durability::Synced, at()).unwrap();
         assert_eq!(
             *disk.directories.borrow(),
             [
@@ -677,7 +733,7 @@ mod tests {
             ]
         );
         // The log exists now: its name needs no second sync.
-        append_with(&disk, &path, &2_u32, Durability::Synced).unwrap();
+        append_with(&disk, &path, &2_u32, Durability::Synced, at()).unwrap();
         assert_eq!(disk.directories.borrow().len(), 3);
         // A cached append syncs nothing.
         let cached = Failing::default();
@@ -686,6 +742,7 @@ mod tests {
             &directory.path().join("c/log.jsonl"),
             &1_u32,
             Durability::Cached,
+            at(),
         )
         .unwrap();
         assert!(cached.directories.borrow().is_empty());

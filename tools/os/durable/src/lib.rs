@@ -18,7 +18,7 @@ use std::{
     io::{Read, Write as _},
     path::Path,
     sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Serialize;
@@ -240,26 +240,80 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-/// Wall-clock milliseconds since the Unix epoch; zero for a clock set
-/// before it.
-pub fn unix_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
+/// Why the wall clock gave no time since the Unix epoch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClockError {
+    /// The clock is set before the epoch, by this much.
+    BeforeEpoch(Duration),
+    /// The milliseconds since the epoch do not fit a `u64`.
+    TooLate(Duration),
 }
 
-/// Wall-clock seconds since the Unix epoch; zero for a clock set before it.
-pub fn unix_seconds() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
+impl std::fmt::Display for ClockError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BeforeEpoch(by) => write!(
+                formatter,
+                "the wall clock is set {by:?} before the Unix epoch"
+            ),
+            Self::TooLate(since) => write!(
+                formatter,
+                "the wall clock is {since:?} past the Unix epoch, beyond a count of milliseconds"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ClockError {}
+
+/// Wall-clock milliseconds since the Unix epoch, read now.
+pub fn unix_millis() -> std::result::Result<u64, ClockError> {
+    unix_millis_at(SystemTime::now())
+}
+
+/// `time`'s milliseconds since the Unix epoch.
+pub fn unix_millis_at(time: SystemTime) -> std::result::Result<u64, ClockError> {
+    let since = since_epoch(time)?;
+    u64::try_from(since.as_millis()).map_err(|_| ClockError::TooLate(since))
+}
+
+/// Wall-clock seconds since the Unix epoch, read now.
+pub fn unix_seconds() -> std::result::Result<u64, ClockError> {
+    unix_seconds_at(SystemTime::now())
+}
+
+/// `time`'s whole seconds since the Unix epoch.
+pub fn unix_seconds_at(time: SystemTime) -> std::result::Result<u64, ClockError> {
+    Ok(since_epoch(time)?.as_secs())
+}
+
+fn since_epoch(time: SystemTime) -> std::result::Result<Duration, ClockError> {
+    time.duration_since(UNIX_EPOCH)
+        .map_err(|before| ClockError::BeforeEpoch(before.duration()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clock_before_the_epoch_is_refused_with_by_how_much() {
+        let before = UNIX_EPOCH - Duration::from_millis(1500);
+        let refusal = ClockError::BeforeEpoch(Duration::from_millis(1500));
+        assert_eq!(unix_millis_at(before), Err(refusal));
+        assert_eq!(unix_seconds_at(before), Err(refusal));
+        let at = UNIX_EPOCH + Duration::from_millis(1500);
+        assert_eq!(unix_millis_at(at), Ok(1500));
+        assert_eq!(unix_seconds_at(at), Ok(1));
+    }
+
+    #[test]
+    fn milliseconds_beyond_a_u64_are_refused_and_seconds_still_count() {
+        let since = Duration::from_secs(u64::MAX / 1000 + 1);
+        let late = UNIX_EPOCH.checked_add(since).unwrap();
+        assert_eq!(unix_millis_at(late), Err(ClockError::TooLate(since)));
+        assert_eq!(unix_seconds_at(late), Ok(since.as_secs()));
+    }
 
     #[test]
     fn atomic_json_replaces_the_file_and_leaves_no_temporary() {
