@@ -10,9 +10,9 @@ use core::cell::Cell;
 use oer_chips_esp32s31_hal::radio::{
     domain::PhyHardware,
     phy::registers::journal::{
-        EstimatorAnswers, EstimatorControl, EstimatorReads, EstimatorReady, HostIdle,
-        JournalPlacement, PbusAnswers, PbusCommand, PbusEnd, PbusOver, RadioMemories, SignalWords,
-        with_hardware,
+        ActiveFrom, BbResults, DcByLevel, DcFrom, EstimatorAnswers, EstimatorControl,
+        EstimatorReads, EstimatorReady, HostIdle, JournalPlacement, PbusAnswers, PbusCommand,
+        PbusEnd, PbusOver, RadioMemories, SignalWords, with_hardware,
     },
 };
 use oer_portable_mmio::journal::{Answers, JournalLog};
@@ -380,6 +380,152 @@ mod rx_dc_offset {
         }
     }
 
+    /// The estimate the accumulators `dc` make, as the calibration asks it.
+    fn estimate_of(dc: [i32; 3]) -> crate::calibration::estimator::PhyDcIqEstimate {
+        calculate_dc_iq_estimate(
+            PhyDcIqEstimateRequest {
+                iteration: 0,
+                chain: 1,
+                control: 0x0fa0,
+                mode: 0,
+            },
+            PhyDcIqAccumulatorSnapshot {
+                i: dc[0],
+                q: dc[1],
+                power: dc[2],
+            },
+        )
+    }
+
+    /// Twelve rounds that do not converge: the force tests of the set-up
+    /// and of each round, each round's codes moved by `step` of it, and the
+    /// configuration the last move leaves.
+    fn unconverged(
+        configuration: [u32; 2],
+        step: impl Fn(u8) -> (i32, i32),
+    ) -> (std::vec::Vec<PbusCommand>, [u32; 2]) {
+        let mut i = configuration[0] as u16 as i16;
+        let mut q = (configuration[0] >> 16) as u16 as i16;
+        let mut expected = set_up(configuration).to_vec();
+        for round in 0..12 {
+            expected.push(at(Selector::DcoA, PbusPath::First, i as u16));
+            expected.push(at(Selector::DcoB, PbusPath::First, q as u16));
+            let (step_i, step_q) = step(round);
+            i = i32::from(i).wrapping_sub(step_i) as i16;
+            q = i32::from(q).wrapping_sub(step_q) as i16;
+        }
+        let ended = [
+            u32::from(i as u16) | (u32::from(q as u16) << 16),
+            configuration[1],
+        ];
+        (outside_debug(&expected), ended)
+    }
+
+    /// The BB group's second PBUS result sets the step: the population of
+    /// its low six bits and whether its field above them is 4 or more.
+    #[test]
+    fn the_pbus_result_sets_the_step() {
+        let dc = [0x3fff_0000, -0x3fff_0000, 0x7fff_ffff];
+        let estimate = estimate_of(dc);
+        // Four of the low six bits, and 4 above them.
+        let result = 0b100_111100;
+        let step = |value: i32| rx_dco_compensation_step(value, value, 4, 4);
+        assert_ne!(
+            step(estimate.i),
+            rx_dco_compensation_step(estimate.i, estimate.i, 0, 0)
+        );
+        for configuration in CONFIGURATIONS {
+            let (result, _, record, accesses) = run(
+                BbResults {
+                    first: 0,
+                    second: result,
+                    rest: EstimatorAnswers {
+                        dc,
+                        ..estimator(EstimatorReady::After(0), 0)
+                    },
+                },
+                configuration,
+            );
+            let outcome = result.expect("the calibration ends");
+            let (expected, ended) =
+                unconverged(configuration, |_| (step(estimate.i), step(estimate.q)));
+            assert_eq!(forces(&accesses), expected);
+            assert!(!outcome.converged);
+            assert_eq!(outcome.configuration, ended);
+            assert_eq!(record, PhyRecord::Clean);
+        }
+    }
+
+    /// An offset within the threshold on one side alone: that side's code
+    /// stays, the other's moves, and no round converges.
+    #[test]
+    fn an_offset_within_the_threshold_on_one_side_moves_only_the_other() {
+        for (dc, moves) in [
+            ([0, -0x3fff_0000, 0x7fff_ffff], (false, true)),
+            ([0x3fff_0000, 0, 0x7fff_ffff], (true, false)),
+        ] {
+            let estimate = estimate_of(dc);
+            let step = |value: i32, moves: bool| {
+                if moves {
+                    rx_dco_compensation_step(value, value, 0, 0)
+                } else {
+                    0
+                }
+            };
+            let (result, _, _, accesses) = run(
+                EstimatorAnswers {
+                    dc,
+                    ..estimator(EstimatorReady::After(0), 0)
+                },
+                CONFIGURATIONS[1],
+            );
+            let outcome = result.expect("the calibration ends");
+            let (expected, ended) = unconverged(CONFIGURATIONS[1], |_| {
+                (step(estimate.i, moves.0), step(estimate.q, moves.1))
+            });
+            assert_eq!(forces(&accesses), expected, "{dc:?}");
+            assert!(!outcome.converged);
+            assert_eq!(outcome.iterations, 12);
+            assert_eq!(outcome.configuration, ended);
+        }
+    }
+
+    /// Every round's step weighs its estimate against the round before's,
+    /// the first round's against itself: an estimate far from the one
+    /// before halves its step.
+    #[test]
+    fn every_step_weighs_its_estimate_against_the_one_before() {
+        // An I of -1 000, then of 100 from the second round on; Q none.
+        let divided = 64 * (0x0fa0 + 1);
+        let (first, later) = (
+            [-1_000 * divided, 0, 0x7fff_ffff],
+            [100 * divided, 0, 0x7fff_ffff],
+        );
+        let (first_i, later_i) = (estimate_of(first).i, estimate_of(later).i);
+        assert_eq!((first_i, later_i), (-1_000, 100));
+        let halved = rx_dco_compensation_step(later_i, first_i, 0, 0);
+        assert_ne!(halved, rx_dco_compensation_step(later_i, later_i, 0, 0));
+        let (result, _, _, accesses) = run(
+            DcFrom {
+                from: 1,
+                dc: later,
+                rest: EstimatorAnswers {
+                    dc: first,
+                    ..estimator(EstimatorReady::After(0), 0)
+                },
+            },
+            CONFIGURATIONS[1],
+        );
+        let outcome = result.expect("the calibration ends");
+        let (expected, ended) = unconverged(CONFIGURATIONS[1], |round| match round {
+            0 => (rx_dco_compensation_step(first_i, first_i, 0, 0), 0),
+            1 => (halved, 0),
+            _ => (rx_dco_compensation_step(later_i, later_i, 0, 0), 0),
+        });
+        assert_eq!(forces(&accesses), expected);
+        assert_eq!(outcome.configuration, ended);
+    }
+
     /// A force test that runs out, or an estimate that never gets ready,
     /// is the calibration's fault at its site; the control is restored.
     #[test]
@@ -449,14 +595,15 @@ mod control_cleared {
     }
 
     /// The restore runs once on either arm: by the end alone on the
-    /// success arm, by the destructor on a body that fails. It ran: the
-    /// slot takes a new capture; it ran once: a second restore would find
-    /// the slot empty and leave its refusal in the record.
+    /// success arm, by the destructor on a body that fails. It ran once: a
+    /// second restore would find the slot empty and leave its refusal in
+    /// the record; it ran: after a new level's whole cycle the slot is
+    /// empty, and a restore beside the levels is refused.
     #[test]
     fn the_restore_runs_once_on_either_arm() {
         for fails in [false, true] {
             let mut log = JournalLog::new(estimator(EstimatorReady::After(0), 0));
-            let ((first, again), record) = on(&mut log, |_, registers, record| {
+            let ((first, again, left), record) = on(&mut log, |_, registers, record| {
                 let first = (|| -> Result<(), PhyFault> {
                     let level = ControlCleared::open(registers, record, WaitSite::RxDcOffset)?;
                     body(fails)?;
@@ -464,10 +611,12 @@ mod control_cleared {
                 })();
                 let again = ControlCleared::open(registers, record, WaitSite::RxDcOffset)
                     .and_then(ControlCleared::end);
-                (first, again)
+                let left = oer_chips_esp32s31_hal::radio::phy::rx_dco::restore_control(registers);
+                (first, again, left)
             });
             assert_eq!(first, body(fails), "fails: {fails}");
             assert_eq!(again, Ok(()), "fails: {fails}");
+            assert!(left.is_err(), "fails: {fails}: the slot is empty");
             assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
         }
     }
@@ -829,6 +978,28 @@ mod crystal_duty {
         assert_eq!(outcome.high_frequency.best_filtered_power, 800);
     }
 
+    /// A sample on its lower bound lies inside it and is kept: powers of
+    /// 16, 16, 16 and 9 make a mean of 14 and a lower bound of 9, and no
+    /// candidate is measured again.
+    #[test]
+    fn a_sample_on_its_lower_bound_is_kept() {
+        let whole = answers(0x1e, EstimatorReady::After(0), Signal::Flat);
+        let (result, _, accesses) = run(EstimatorAnswers {
+            signal: SignalWords::Dip {
+                words: [4 << 10, 0, 0, 0],
+                low: [3 << 10, 0, 0, 0],
+                from: 3,
+                count: 1,
+            },
+            ..whole
+        });
+        let outcome = result.expect("the calibration ends");
+        assert_eq!(EstimatorReads::of(&accesses).measurements, 2 * 24 * 4);
+        assert_eq!(outcome.high_frequency.best_filtered_power, 16);
+        // The first candidate's filtered power: its four samples, kept.
+        assert_eq!(outcome.low_frequency.best_filtered_power, (3 * 16 + 9) / 4);
+    }
+
     /// A fault in a pass's set-up or in its search ends the calibration
     /// with it, and the pass's take-down runs: its three force tests and
     /// the work mode.
@@ -885,7 +1056,8 @@ mod crystal_duty {
 
     /// The bound counts what the longest run does: in each pass 24
     /// candidates, each with twelve measurements when every sample and
-    /// every repeat lies outside its bounds; and that run spins within it.
+    /// every repeat lies outside its bounds; it is the sum of that run's
+    /// counts, and that run spins within it.
     #[test]
     fn the_crystal_duty_spins_within_its_bound() {
         let mut log = JournalLog::new(answers(0x1e, EstimatorReady::After(0), Signal::Alternating));
@@ -908,6 +1080,27 @@ mod crystal_duty {
         assert_eq!(
             measurements as u64 / 2,
             24 * crate::analog::crystal_duty::CANDIDATE_MEASUREMENTS
+        );
+        // The bound is these counts' sum: the initial duty's read and every
+        // duty's write a command, the path's three writes a field each,
+        // every measurement a signal power; and in each pass the direct
+        // frequency, the set-up's ten and the take-down's three force
+        // tests, the RX DC offset, each candidate's settle and the
+        // take-down's two settles.
+        use crate::executor::wait::poll::OBSERVATION_MICROS;
+        let command = crate::analog::i2c::COMMAND_WAITS * OBSERVATION_MICROS;
+        let field = crate::analog::i2c::FIELD_WRITE_WAITS * OBSERVATION_MICROS;
+        assert_eq!(
+            crate::analog::crystal_duty::CRYSTAL_DUTY_BOUND.as_micros(),
+            (1 + writes as u64) * command
+                + 3 * field
+                + measurements as u64 * crate::rx::signal_power::SIGNAL_POWER_BOUND.as_micros()
+                + 2 * (crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
+                    + (10 + 3) * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
+                    + crate::rx::dc_offset::RX_DCO_BOUND.as_micros()
+                    + 24 * crate::analog::crystal_duty::CANDIDATE_SETTLE_MICROS
+                    + 1
+                    + 2)
         );
         assert!(
             micros <= crate::analog::crystal_duty::CRYSTAL_DUTY_BOUND.as_micros(),
@@ -1103,6 +1296,7 @@ mod rx_gain {
     const WIFI_RX_OFF: usize = SHARED_RX_OFF + 3 + 7 + 8 * (7 + 50) + 5 * (1 + 18);
     const PUBLICATION: core::ops::Range<usize> = WIFI_RX_OFF + 3..WIFI_RX_OFF + 3 + 28;
 
+    /// The accesses of the shared field set on, alone: what follows TSENS's
     /// acquisition.
     fn field_on() -> std::vec::Vec<oer_portable_mmio::journal::Access> {
         let mut log = JournalLog::new(answers(EstimatorReady::After(0), LOUD));
@@ -1243,6 +1437,308 @@ mod rx_gain {
             procedure(counter, registers, p, tables, record)
         });
         (result, tables, record, log.accesses())
+    }
+
+    /// The accumulators of an offset the baseband reads as an I of `i` (its
+    /// estimate's shift 4 under the search's control `0x800`), with no Q and
+    /// a power every minimum admits at once.
+    const fn baseband_i(i: i32) -> [i32; 3] {
+        [i * 16 * 0x801, 0, 0x40]
+    }
+
+    /// The accumulators the radio stage reads as an I of `i` (its shift 6).
+    const fn radio_i(i: i32) -> [i32; 3] {
+        [i * 64 * 0x801, 0, 0x40]
+    }
+
+    /// The whole graph over `answers`: its quality and the tables it left.
+    fn quality<A: Answers>(
+        answers: A,
+    ) -> (
+        crate::rx::gain_calibration::PhyRxGainDcQuality,
+        PhyRxGainTables,
+    ) {
+        let (result, left, record, _) = run(answers, whole(), tables());
+        assert_eq!(record, PhyRecord::Clean);
+        let quality = result.expect("the procedure ends").dc;
+        (quality.expect("the DC searches ran"), left)
+    }
+
+    /// Each bank's baseband search has its own threshold: an offset of 10
+    /// between the level's two estimates lies within the shared bank's 25,
+    /// whose searches converge, and outside the Wi-Fi bank's 3, whose
+    /// searches do not. The first fine code forces level 0 and converges;
+    /// the others' radio estimate of 2 lies outside the radio stage's 1.
+    #[test]
+    fn each_bank_s_search_has_its_own_threshold() {
+        let (quality, _) = quality(DcByLevel {
+            raised: baseband_i(10),
+            rest: answers(EstimatorReady::After(0), [0, 0, 0x40]),
+        });
+        assert_eq!(quality.shared_baseband(), [true; 11]);
+        assert_eq!(quality.wifi_baseband(), [false; 8]);
+        assert_eq!(quality.wifi_fine(), [true, false, false, false, false]);
+    }
+
+    /// The radio stage's threshold is twice the population of the BB
+    /// group's second result's low six bits, plus one: a population of 2
+    /// makes 5, outside which a radio estimate of 8 lies.
+    #[test]
+    fn the_radio_threshold_counts_the_pbus_result_s_population() {
+        for (second, converged) in [(0b11, false), (0b111_1111, true)] {
+            let (quality, _) = quality(BbResults {
+                first: 0,
+                second,
+                rest: DcByLevel {
+                    raised: radio_i(8),
+                    rest: answers(EstimatorReady::After(0), [0, 0, 0x40]),
+                },
+            });
+            assert_eq!(
+                quality.wifi_fine(),
+                [true, converged, converged, converged, converged],
+                "{second:#b}"
+            );
+        }
+    }
+
+    /// The shared bank forces the BB group's first result with its bit 1
+    /// set, after its seven RX-on.
+    #[test]
+    fn the_shared_bank_forces_its_first_result_with_bit_1_set() {
+        for first in [0x105, 0x107] {
+            let (result, _, _, accesses) = run(
+                BbResults {
+                    first,
+                    second: 0,
+                    rest: answers(EstimatorReady::After(0), LOUD),
+                },
+                whole(),
+                tables(),
+            );
+            assert!(result.is_ok(), "{result:?}");
+            assert_eq!(
+                forces(&accesses)[7],
+                PbusCommand::from(ForceTest::new(crate::analog::pbus::BB_FIRST, 0x107))
+            );
+        }
+    }
+
+    /// A radio minimum that admits no estimate (the estimator was active
+    /// in its poll) answers the search's last measurement, its power the
+    /// vendor's 0x38: the first fine code's search moves its I by that
+    /// measurement at every round after its first, whose estimate of 4
+    /// alone was admitted.
+    #[test]
+    fn a_radio_minimum_without_an_estimate_answers_the_last_measurement() {
+        // Before the first fine code: the shared bank's 11 searches and
+        // the Wi-Fi bank's first, each converged at its first round of two
+        // estimates.
+        let first_radio = 2 * (11 + 1);
+        // Each estimate's poll reads once before it is ready: the reading
+        // that sees the indication.
+        let (quality, left) = quality(ActiveFrom {
+            from: first_radio + 1,
+            rest: answers(EstimatorReady::After(1), radio_i(4)),
+        });
+        assert_eq!(quality.shared_baseband(), [true; 11]);
+        assert!(quality.wifi_baseband()[0]);
+        // Its eight rounds move the I by 4 at each but the last.
+        assert_eq!(left.wifi_fine_dc[0], [0x100 - 7 * 4, 0x100]);
+    }
+
+    /// The publication writes each bank's generated entries, from the
+    /// first to its table's last, the Wi-Fi bank's then the shared bank's
+    /// from 0x50 on.
+    #[test]
+    fn the_publication_writes_every_entry_of_each_bank() {
+        use crate::calibration::baseband::PhyRxGainBank;
+        use crate::calibration::baseband::generate_phy_rx_gain_table;
+        use oer_chips_esp32s31_hal::radio::phy::registers::journal::PbusTableEntry;
+        let (result, _, _, accesses) =
+            run(answers(EstimatorReady::After(0), NEAR), whole(), tables());
+        assert!(result.is_ok(), "{result:?}");
+        let written: std::vec::Vec<u8> = PbusTableEntry::of(&accesses)
+            .into_iter()
+            .filter(|entry| entry.command == (true, false))
+            .map(|entry| entry.index)
+            .collect();
+        let wifi = generate_phy_rx_gain_table(PhyRxGainBank::Wifi).last_index;
+        let shared = generate_phy_rx_gain_table(PhyRxGainBank::Shared).last_index;
+        let expected: std::vec::Vec<u8> = (0..=wifi).chain(0x50..=0x50 + shared).collect();
+        assert_eq!(written, expected);
+    }
+
+    /// The observer is told each phase's edges: its start, and its
+    /// completion when the next one starts or the procedure ends; a fault
+    /// fails the phase it is in.
+    #[test]
+    fn the_observer_is_told_each_phase_s_edges() {
+        use crate::tracking::observation::{Event, Operation};
+        use Operation::{
+            RxGainControlPhase as Control, RxGainDcPhase as Dc, RxGainPublishPhase as Publish,
+        };
+        fn observed<A: Answers>(
+            answers: A,
+            p: PhyRxGainInitParameters,
+        ) -> (Result<(), PhyFault>, std::vec::Vec<(Operation, Event)>) {
+            let mut log = JournalLog::new(answers);
+            let mut events = std::vec::Vec::new();
+            let (result, _) = on(&mut log, |counter, registers, record| {
+                let mut tables = tables();
+                crate::rx::gain::rx_gain::<RomShortDelay, _, _, _>(
+                    counter,
+                    registers,
+                    &p,
+                    &mut tables,
+                    record,
+                    // The phases' edges; under `radio-health` the
+                    // searches' estimates come between them.
+                    |operation, event| {
+                        if matches!(event, Event::Started | Event::Completed | Event::Failed) {
+                            events.push((operation, event));
+                        }
+                    },
+                )
+                .map(|_| ())
+            });
+            (result, events)
+        }
+        let edges = |phases: &[Operation]| {
+            let mut events = std::vec::Vec::new();
+            for (index, phase) in phases.iter().enumerate() {
+                if let Some(before) = index.checked_sub(1).map(|before| phases[before]) {
+                    events.push((before, Event::Completed));
+                }
+                events.push((*phase, Event::Started));
+            }
+            events
+        };
+        let mut published = whole();
+        published.dc_calibrated = true;
+        let mut initialized = whole();
+        initialized.tables_initialized = true;
+        for (p, phases) in [
+            (whole(), &[Control, Dc, Control, Publish, Control][..]),
+            (published, &[Publish, Control][..]),
+            (initialized, &[Control][..]),
+        ] {
+            let (result, events) = observed(answers(EstimatorReady::After(0), NEAR), p);
+            assert_eq!(result, Ok(()));
+            let mut expected = edges(phases);
+            expected.push((Control, Event::Completed));
+            assert_eq!(events, expected);
+        }
+        let (result, events) = observed(
+            over(
+                answers(EstimatorReady::After(0), NEAR),
+                PbusAnswers::StuckFrom(0),
+            ),
+            whole(),
+        );
+        assert_eq!(result, Err(PhyFault::Pbus));
+        let mut expected = edges(&[Control, Dc]);
+        expected.push((Dc, Event::Failed));
+        assert_eq!(events, expected);
+    }
+
+    /// With `radio-health`, the observer is told each DC/IQ estimate of the
+    /// searches in its search's context, and each search's correction. The
+    /// first estimate is the shared bank's first gain's, at its low level;
+    /// the last radio stage's, the last fine code's.
+    #[cfg(feature = "radio-health")]
+    #[test]
+    fn the_observer_is_told_each_estimate_and_each_correction() {
+        use crate::calibration::estimator::{PhyDcIqAccumulatorSnapshot, calculate_dc_iq_estimate};
+        use crate::tracking::observation::{Event, health};
+        let mut log = JournalLog::new(answers(EstimatorReady::After(0), NEAR));
+        let (mut estimates, mut corrections) = (std::vec::Vec::new(), std::vec::Vec::new());
+        let (result, _) = on(&mut log, |counter, registers, record| {
+            let mut tables = tables();
+            crate::rx::gain::rx_gain::<RomShortDelay, _, _, _>(
+                counter,
+                registers,
+                &whole(),
+                &mut tables,
+                record,
+                |_, event| match event {
+                    Event::DcIq(estimate) => estimates.push(estimate),
+                    Event::RxDcCorrection(correction) => corrections.push(correction),
+                    _ => {}
+                },
+            )
+            .map(|_| ())
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            estimates.len(),
+            EstimatorReads::of(&log.accesses()).accumulators
+        );
+        // A correction a search: the shared bank's 11, the Wi-Fi bank's 8
+        // and its 5 fine codes.
+        assert_eq!(corrections.len(), 11 + 8 + 5);
+        let [i, q, power] = NEAR;
+        let measured = |mode: u8| {
+            let estimate = calculate_dc_iq_estimate(
+                PhyDcIqEstimateRequest {
+                    iteration: 0,
+                    chain: 1,
+                    control: 0x800,
+                    mode,
+                },
+                PhyDcIqAccumulatorSnapshot { i, q, power },
+            );
+            [estimate.i, estimate.q, estimate.power]
+        };
+        let frequency_code = estimates[0].request.context.frequency_code;
+        assert!(frequency_code.is_some());
+        let first = health::DcIq {
+            request: health::Request {
+                context: health::Context {
+                    gain: 0,
+                    measurement: 0,
+                    shared_radio: true,
+                    radio_stage: false,
+                    fine_code: None,
+                    high_level: false,
+                    frequency_code,
+                },
+                iteration: 0,
+                chain: 1,
+                control: 0x800,
+                mode: 1,
+            },
+            estimate: measured(1),
+            readiness_activity_edges: 0,
+        };
+        assert_eq!(estimates[0], first);
+        let last = estimates
+            .iter()
+            .rev()
+            .find(|estimate| estimate.request.context.radio_stage)
+            .expect("the last fine code's estimate");
+        assert_eq!(
+            last.request.context,
+            health::Context {
+                gain: 0,
+                measurement: 0,
+                shared_radio: false,
+                radio_stage: true,
+                fine_code: Some(4),
+                high_level: false,
+                frequency_code,
+            }
+        );
+        assert_eq!((last.request.mode, last.estimate), (0, measured(0)));
+        // The first search ends at its first round's high level.
+        assert_eq!(
+            corrections[0].context,
+            health::Context {
+                measurement: 1,
+                high_level: true,
+                ..first.request.context
+            }
+        );
     }
 
     /// The paths the parameters choose end as they name: the DC search

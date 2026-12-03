@@ -548,3 +548,49 @@ fn external_lowering_covers_every_rxiq_operation_layer() {
         Ok(PhyRxIqInitExternalBinding::Timer(_))
     ));
 }
+
+/// The TX IQ's gain and phase steps each take only the completion of the
+/// coefficient they asked for: another value of the same kind is refused,
+/// and the step stays where it was.
+#[test]
+fn each_tx_iq_step_takes_only_its_own_coefficient() {
+    let mut transition = PhyRxIqGainTransition::new(PhyRxIqGainParameters {
+        pbus_rx_path_value: 0x20,
+        channel_6_dcode: [0; 2],
+        adjusted_tx: PhyRxIqAdjustedTxParameters {
+            coefficient: 0x0102,
+            current_channel: 6,
+            current_temperature: 0,
+            calibration_temperature: 0,
+            calibration_dcode: [0; 2],
+        },
+    });
+    let mut configured_phase = None;
+    let mut asked = std::vec::Vec::new();
+    for _ in 0..64 {
+        let action = transition.action();
+        if let PhyRxIqGainAction::ConfigureTxIq { kind, value } = action {
+            let other = PhyRxIqGainCompletion::TxIqConfigured {
+                kind,
+                value: value.wrapping_add(1),
+            };
+            assert_eq!(
+                transition.advance(other),
+                Err(PhyRxIqGainTransitionError::WrongCompletion),
+                "{kind:?}"
+            );
+            assert_eq!(transition.action(), action);
+            asked.push(kind);
+        }
+        if matches!(action, PhyRxIqGainAction::Dco(_)) {
+            break;
+        }
+        transition
+            .advance(gain_completion(action, &mut configured_phase))
+            .expect("the completion asked for");
+    }
+    assert_eq!(
+        asked,
+        [PhyTxIqCoefficientKind::Gain, PhyTxIqCoefficientKind::Phase]
+    );
+}

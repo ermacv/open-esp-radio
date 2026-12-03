@@ -98,7 +98,7 @@ const PASS_FREQUENCIES: [u16; 2] = [0x988, 0x9b0];
 /// A candidate's settle after its write.
 ///
 /// SOURCE: libphy `phy_rx_cal.o::phy_xtal_duty_cal`, `ets_delay_us(20)`.
-const CANDIDATE_SETTLE_MICROS: u64 = 20;
+pub(crate) const CANDIDATE_SETTLE_MICROS: u64 = 20;
 const CANDIDATE_SETTLE: oer_portable_settle::SettleLimit =
     match oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(
         CANDIDATE_SETTLE_MICROS,

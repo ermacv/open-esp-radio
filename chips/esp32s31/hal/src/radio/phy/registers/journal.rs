@@ -1219,6 +1219,141 @@ impl EstimatorReads {
     }
 }
 
+/// The answers of `rest`, with the BB group's two PBUS results reading
+/// `first` and `second`: their nine bits each.
+#[derive(Clone, Copy, Debug)]
+pub struct BbResults<A> {
+    /// The result of the BB group's first path.
+    pub first: u16,
+    /// The result of its second path.
+    pub second: u16,
+    /// The answers of every other word.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for BbResults<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::read_result_0 as result;
+        if read.block != "fe" || read.offset != result::OFFSET {
+            return self.rest.answer(read);
+        }
+        let place = |value: u16, mask: u32| (u32::from(value) << mask.trailing_zeros()) & mask;
+        (read.written() & !(result::BITS_9_17_OPAQUE_MASK | result::RESULT_WINDOW_0_RX_DCO_MASK))
+            | place(self.first, result::BITS_9_17_OPAQUE_MASK)
+            | place(self.second, result::RESULT_WINDOW_0_RX_DCO_MASK)
+    }
+}
+
+/// The answers of `rest`, with the DC/IQ estimator's I, Q and power
+/// accumulators reading `dc` from their read `from` on, counted from 0 and
+/// from the journal's beginning: from the estimate `from` on.
+#[derive(Clone, Copy, Debug)]
+pub struct DcFrom<A> {
+    /// The first estimate that reads `dc`.
+    pub from: u32,
+    /// The I, Q and power accumulators.
+    pub dc: [i32; 3],
+    /// The answers of every other word, and of the accumulators before.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for DcFrom<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::{dc_i_accumulator, dc_q_accumulator, power_accumulator};
+        let [i, q, power] = self.dc;
+        let value = match read.offset {
+            _ if read.block != "fe" || read.earlier < self.from => None,
+            dc_i_accumulator::OFFSET => Some(i),
+            dc_q_accumulator::OFFSET => Some(q),
+            power_accumulator::OFFSET => Some(power),
+            _ => None,
+        };
+        value.map_or_else(|| self.rest.answer(read), i32::cast_unsigned)
+    }
+}
+
+/// The answers of `rest`, with the DC/IQ estimator's activity indication
+/// read active from the estimate `from` on: from the read after the I
+/// accumulator's `from` reads, counted from the journal's beginning.
+#[derive(Clone, Copy, Debug)]
+pub struct ActiveFrom<A> {
+    /// The first estimate whose readiness poll reads the indication active.
+    pub from: usize,
+    /// The answers of every other word, and of the indication before.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for ActiveFrom<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::{dc_i_accumulator, word_08d0_opaque};
+        let answer = self.rest.answer(read);
+        if read.block != "fe" || read.offset != word_08d0_opaque::OFFSET {
+            return answer;
+        }
+        let estimates = read
+            .history()
+            .iter()
+            .filter(|access| {
+                access.block == "fe"
+                    && access.offset == dc_i_accumulator::OFFSET
+                    && access.direction == Direction::Read
+            })
+            .count();
+        if estimates < self.from {
+            answer
+        } else {
+            answer | word_08d0_opaque::BITS_20_21_OPAQUE_MASK
+        }
+    }
+}
+
+/// The answers of `rest`, with the DC/IQ estimator's I, Q and power
+/// accumulators reading `raised` while the last force test of the BB
+/// group's second path (its level) forced a value other than 0, and `rest`'s
+/// while none did or it forced 0.
+#[derive(Clone, Copy, Debug)]
+pub struct DcByLevel<A> {
+    /// The accumulators under a raised level.
+    pub raised: [i32; 3],
+    /// The answers of every other word, and of the accumulators at level 0.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for DcByLevel<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
+        use pac::fe::{dc_i_accumulator, dc_q_accumulator, power_accumulator};
+        let accumulator = read.block == "fe"
+            && [
+                dc_i_accumulator::OFFSET,
+                dc_q_accumulator::OFFSET,
+                power_accumulator::OFFSET,
+            ]
+            .contains(&read.offset);
+        let level = PbusCommand::from(ForceTest::new(
+            PbusPoint::new(Selector::Bb, PbusPath::Second),
+            0,
+        ));
+        let raised = accumulator
+            && PbusCommand::of(read.history())
+                .iter()
+                .rev()
+                .find(|command| command.selector == level.selector && command.path == level.path)
+                .is_some_and(|command| command.value != 0);
+        if !raised {
+            return self.rest.answer(read);
+        }
+        let [i, q, power] = self.raised;
+        match read.offset {
+            dc_i_accumulator::OFFSET => i,
+            dc_q_accumulator::OFFSET => q,
+            _ => power,
+        }
+        .cast_unsigned()
+    }
+}
+
 impl<A: Answers> Answers for EstimatorAnswers<A> {
     fn answer(&self, read: &Read<'_>) -> u32 {
         use pac::fe::{

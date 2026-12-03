@@ -68,6 +68,51 @@ fn the_rx_gain_s_fault_fails_the_baseband_and_publishes_nothing() {
     assert!(!parent_state.rx_gain_init_parameters().dc_calibrated);
 }
 
+/// The RX saturation's step takes only the procedure's completion: its
+/// measurement goes on to the RX gain, its fault fails the baseband.
+#[test]
+fn the_rx_saturation_step_takes_its_completion() {
+    for (result, saturated) in [
+        (
+            Ok(crate::rx::saturation::PhyRxSaturation {
+                saturated_samples: 3,
+            }),
+            true,
+        ),
+        (
+            Ok(crate::rx::saturation::PhyRxSaturation {
+                saturated_samples: 0,
+            }),
+            false,
+        ),
+        (Err(crate::fault::PhyFault::Pbus), false),
+    ] {
+        let mut state = crate::state::PhyState::default();
+        let mut parent = super::PhyBbInitTransition::new();
+        parent.step = super::PhyBbInitStep::RxSaturation(0x42);
+        assert_eq!(
+            parent.step_local(&mut state).expect("pending saturation"),
+            super::PhyBbInitLocalStep::External(super::PhyBbInitAction::RxSaturation(0x42))
+        );
+        parent
+            .advance_external(&mut state, super::PhyBbInitCompletion::RxSaturation(result))
+            .expect("the procedure's completion");
+        match result {
+            Ok(_) => assert!(matches!(parent.step, super::PhyBbInitStep::RxGain)),
+            Err(fault) => assert!(matches!(
+                parent.step,
+                super::PhyBbInitStep::FailureDisableForcedDigitalGain(
+                    super::PhyBbInitFailure::RxSaturation(found)
+                ) if found == fault
+            )),
+        }
+        assert_eq!(
+            state.rx_gain_dc_parameters().rx_saturation_detected,
+            saturated
+        );
+    }
+}
+
 #[test]
 fn rx_gain_generator_reproduces_both_cold_parent_tables() {
     let wifi = generate_phy_rx_gain_table(PhyRxGainBank::Wifi);
@@ -594,4 +639,68 @@ fn every_parent_step_produces_the_vendor_s_register_action() {
             "row {row}"
         );
     }
+}
+
+/// Each Wi-Fi entry takes the fine pair of the population of its encoded
+/// gain's bits 4..=9; a shared entry takes none.
+#[test]
+fn each_entry_takes_the_fine_pair_of_its_population() {
+    use crate::rx::gain_calibration::{FINE_CODES, PhyRxGainTables};
+    let mut fine = [[0_u16; 2]; FINE_CODES];
+    for (code, pair) in (0_u16..).zip(fine.iter_mut()) {
+        *pair = [0x10 + code, 0x20 + code];
+    }
+    let distinct = PhyRxGainTables {
+        wifi_index_dc: [[1, 2]; 8],
+        wifi_fine_dc: fine,
+        shared_index_dc: [[3, 4]; 11],
+    };
+    let parameters = PhyRxGainMemoryParameters {
+        parameter_002: 0xbf,
+        wifi_auxiliary: 5,
+    };
+    let mut populations = [0_usize; 7];
+    for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
+        let table = generate_phy_rx_gain_table(bank);
+        let mut entry = super::PhyRxGainEntry::FIRST;
+        loop {
+            let population = ((entry.at(&table.words) >> 4) & 0x3f).count_ones() as usize;
+            let code = population.min(FINE_CODES - 1);
+            // A Wi-Fi entry sees its own code's pair in every place; a
+            // shared one sees no fine pair at all.
+            let expected = PhyRxGainTables {
+                wifi_fine_dc: match bank {
+                    PhyRxGainBank::Wifi => [fine[code]; FINE_CODES],
+                    PhyRxGainBank::Shared => [[0; 2]; FINE_CODES],
+                },
+                ..distinct
+            };
+            assert_eq!(
+                phy_generated_rx_gain_memory_entry(&distinct, parameters, bank, &table, entry),
+                phy_generated_rx_gain_memory_entry(&expected, parameters, bank, &table, entry),
+                "{bank:?} entry {}",
+                entry.get()
+            );
+            if bank == PhyRxGainBank::Wifi {
+                populations[population] += 1;
+            }
+            match entry.next() {
+                Some(next) if entry.get() != table.last_index => entry = next,
+                _ => break,
+            }
+        }
+    }
+    // Every fine code is taken by some Wi-Fi entry. No generated entry's
+    // population passes the last code: the vendor's saturation is never
+    // reached by the tables the generator makes.
+    assert!(
+        populations[..FINE_CODES]
+            .iter()
+            .all(|&entries| entries != 0)
+    );
+    assert!(
+        populations[FINE_CODES..]
+            .iter()
+            .all(|&entries| entries == 0)
+    );
 }
