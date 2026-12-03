@@ -203,6 +203,7 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
         temperature,
         sensor_index: current.index(),
         next_dac: next.dac(),
+        found_dac: dac,
     })
 }
 

@@ -89,6 +89,7 @@ fn state(temperature: i16) -> PhyState {
         temperature,
         sensor_index: 3,
         next_dac: 4,
+        found_dac: 4,
     });
     state
 }

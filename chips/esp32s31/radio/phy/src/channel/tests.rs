@@ -42,6 +42,7 @@ const TEMPERATURE: crate::analog::temperature::PhyTemperatureOutcome =
         temperature: 35,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     };
 
 fn direct_completion(action: PhyChipChannelAction, ready: bool) -> PhyChipChannelCompletion {

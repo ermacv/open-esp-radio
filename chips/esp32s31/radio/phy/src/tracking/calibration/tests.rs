@@ -43,6 +43,7 @@ const fn channel_outcome(
             temperature,
             sensor_index: 2,
             next_dac: 15,
+            found_dac: 15,
         },
     }
 }
@@ -1080,6 +1081,7 @@ fn failed_calibration_cannot_publish_partial_results_even_after_cleanup() {
         temperature: 50,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     });
     let before = state.calibration_tracking_parameters(None);
     let mut child = parent.begin_calibration_tracking(&mut state).unwrap();

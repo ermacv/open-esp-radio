@@ -88,11 +88,13 @@ fn sensor(dac: u8, code: u8, idle: HostIdle) -> SensorCode<impl Answers + Clone>
     }
 }
 
+/// The outcome of a read that found the DAC its range names.
 const fn outcome(temperature: i16, sensor_index: u8, next_dac: u8) -> PhyTemperatureOutcome {
     PhyTemperatureOutcome {
         temperature,
         sensor_index,
         next_dac,
+        found_dac: next_dac,
     }
 }
 
@@ -113,6 +115,11 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
         (0, 0, outcome(35, 0, 15), &[5, 15]),
     ] {
         let run = read(sensor(dac, code, HostIdle::AtFirstRead));
+        // The outcome names the DAC the read found, the reset one included.
+        let expected = PhyTemperatureOutcome {
+            found_dac: dac,
+            ..expected
+        };
         assert_eq!(run.result, Ok(expected), "{dac} {code}");
         assert_eq!(run.written(), written, "{dac} {code}");
         assert_eq!(run.commands().len(), 1 + 2 * written.len(), "{dac} {code}");

@@ -171,12 +171,14 @@ fn rfpll_child_routes_threshold_and_mints_parent_proof_only_after_commit() {
             temperature: 20,
             sensor_index: 2,
             next_dac: 15,
+            found_dac: 15,
         },
     );
     state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
         temperature: 25,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     });
 
     let child = transition.begin_rfpll_cap_tracking(&mut state).unwrap();
@@ -203,6 +205,7 @@ fn rfpll_child_routes_threshold_and_mints_parent_proof_only_after_commit() {
         temperature: 35,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     });
     let child = incomplete.begin_rfpll_cap_tracking(&mut state).unwrap();
     assert_eq!(
@@ -229,12 +232,14 @@ fn measured_rfpll_reference_waits_for_restoration_and_parent_commit() {
             temperature: 20,
             sensor_index: 2,
             next_dac: 15,
+            found_dac: 15,
         },
     );
     state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
         temperature: 35,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     });
     let mut child = parent.begin_rfpll_cap_tracking(&mut state).unwrap();
     for _ in 0..256 {
@@ -350,6 +355,7 @@ fn skipped_calibration_commits_without_hardware_or_reference_changes() {
             temperature: 20,
             sensor_index: 2,
             next_dac: 15,
+            found_dac: 15,
         },
     );
     state.apply_rx_gain_init_outcome(crate::rx::gain::PhyRxGainInitOutcome {
@@ -362,6 +368,7 @@ fn skipped_calibration_commits_without_hardware_or_reference_changes() {
         temperature: 50,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     });
 
     let child = transition.begin_calibration_tracking(&mut state).unwrap();
@@ -463,6 +470,7 @@ fn an_uncommitted_temperature_child_leaves_parent_and_state_alone() {
                 temperature: 35,
                 sensor_index: 2,
                 next_dac: 15,
+                found_dac: 15,
             },
             None,
             None,

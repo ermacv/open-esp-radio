@@ -19,11 +19,15 @@ mod procedure;
 pub(crate) use procedure::TEMPERATURE_BOUND;
 pub(crate) use procedure::temperature;
 
+/// A temperature read: the temperature, the index of the range it was read
+/// in, the DAC it left the sensor at, and the DAC it found on the bus (zero,
+/// the reset value, before the read primed the first range's).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTemperatureOutcome {
     pub temperature: i16,
     pub sensor_index: u8,
     pub next_dac: u8,
+    pub found_dac: u8,
 }
 
 /// Exact arithmetic of ROM `phy_code_to_temp`.

@@ -184,6 +184,7 @@ fn a_temperature_without_its_state_owner_keeps_the_phase() {
         temperature: 24,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     };
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::esp32s31_default());
     let mut transition = PhyRegisterTransition::with_production_config();

@@ -145,6 +145,7 @@ fn temperature_outcome_is_single_and_scoped_to_the_active_child() {
         temperature: 61,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     };
     let mut outside = Recorder::default();
     outside.observe_temperature(outcome);
