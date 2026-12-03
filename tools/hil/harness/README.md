@@ -59,7 +59,7 @@ A case talks to the device through `Cx`:
 | Method | Gives |
 | --- | --- |
 | `call`, `request` | A request's typed response; `call` turns errors into the case's failure, `request` returns them as they came |
-| `events`, `event`, `take_message` | A cursor over the running boot's messages from now on, made before a request to see its events, also those before its response; it reads in order, past what its filter refused, and other cursors read on their own; `event::<M>` fails the case when no `M` came in a complete interval and leaves it incomplete when a message of the interval was lost |
+| `events`, `event`, `take_message` | A cursor over the running boot's messages from now on that reach no waiting request (a reply that came after its request stopped waiting is one); it reads in order, past what its filter refused, and other cursors read on their own; `event::<M>` fails the case when no `M` came in a complete interval and leaves it incomplete when a message of the interval was lost |
 | `completeness`, `health` | Whether a cursor's interval lost a message or ended with its boot; the link's counters |
 | `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; the boot seen last, also before a failed reset, is no reset |
 
@@ -70,7 +70,8 @@ leaves the rest of its boot incomplete. The program prints the device's
 diagnostic lines and how many were lost, then the cleanup and the summary,
 and exits 0 when every case passed, 1 when one failed and 2 when one could
 not finish and none failed. A passing scenario whose cleanup was not clean
-exits 2; a recovery never turns a failure into a pass. It stores nothing.
+exits 2; a recovery never turns a failure into a pass. The one file it
+writes is the results file of step 6.
 
 A program killed outright leaves no child running (the `oer-tools-os-process`
 guardian), the arbiter powers the board's hub port back for the next holder,

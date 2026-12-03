@@ -1,4 +1,4 @@
-//! The one text protocol of the stand's reference peers (`hil/peers/*`) on
+//! The one text protocol of the stand's reference peers (`tools/lab/peers/*`) on
 //! their USB Serial/JTAG console: `@READY protocol=N key=value...`, `@OK
 //! <command>`, `@ERR <command> <reason>` and `@<REPORT> fields...` lines,
 //! and the hex encoding of their byte fields.

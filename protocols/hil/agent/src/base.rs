@@ -278,7 +278,7 @@ fn serve(frame: &Frame<'_>, boot_id: u64, hello: Hello) -> Option<Served> {
 /// `sessions` says whether a request may belong to a session; a variant
 /// and a published message take `#[cfg(...)]` attributes only. A set
 /// whose answers may end in a trap says `traps = true` after it: only such a set
-/// can build [`After::Trap`](crate::mailbox::After::Trap).
+/// can build [`After::Trap`](crate::serve::After::Trap).
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __requests {

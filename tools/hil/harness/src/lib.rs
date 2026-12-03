@@ -10,10 +10,11 @@
 //! runs the cases and releases the stand: the link first, then the board,
 //! then the lease, also on an error or a cancellation.
 //!
-//! The harness knows no scenario, service or stored result. A case talks
-//! to the device through [`Cx`] and decides its own verdict; the harness
-//! prints each case's outcome as it is known and the device's diagnostic
-//! lines, finishes the device under the lease, and exits with
+//! The harness knows no scenario or service. The one file it writes is the
+//! run's results file (`target/hil/results/`), after the lease is released.
+//! A case talks to the device through [`Cx`] and decides its own verdict;
+//! the harness prints each case's outcome as it is known and the device's
+//! diagnostic lines, finishes the device under the lease, and exits with
 //! the scenario's verdict: 0 when every case passed, 1 when one failed, 2
 //! when one could not finish (the stand, the link, an unconfirmed request
 //! or a cancellation) and none failed, or when the finish was not clean.

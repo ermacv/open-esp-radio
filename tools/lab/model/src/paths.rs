@@ -3,7 +3,7 @@
 //!
 //! - the stand file: [`crate::path`];
 //! - the arbiter's state (queue, holders, history, board journal):
-//!   `open-esp-radio/arbiter` in `$XDG_CACHE_HOME` (else `~/.cache`), or
+//!   `open-esp-radio/arbiter` in `$XDG_STATE_HOME` (else `~/.local/state`), or
 //!   `$OER_STAND_ARBITER_DIR`, which tests and a nested private arbiter use;
 //! - the LAB service's socket: `open-esp-radio/lab.sock` in
 //!   `$XDG_RUNTIME_DIR` (else the cache base), or `$OER_LAB_SOCKET`.
