@@ -25,7 +25,7 @@ cache, provider registry, or correspondence between library versions. The
 | Exact data ranges keep their provenance and reject unmapped ranges | [data export](../../blobray-application/src/data.rs) | [data tests](../../cli/tests/data.rs) |
 | Section relocation admission supports small extents | [prepared object](../../blobray-artifacts/src/function.rs) | `ten_thousand_section_relocations_fit_small_function_capacity` in [analysis tests](../../cli/tests/analysis.rs) |
 | A memory failure names the phase it happened in | [in-process limits](../../blobray-application/src/in_process.rs) | `value_state_capacity_failure_names_its_phase` in [analysis tests](../../cli/tests/analysis.rs) |
-| Links validate every linker claim and report blockers | [linking](../../blobray-application/src/linking.rs) | [linking tests](../../blobray-linker/tests/linking.rs) |
+| Links validate every linker claim and report blockers | [linking](../../blobray-application/src/linking.rs) | none in the tree: the linking tests went with the linker adapter |
 
 ## Workflow contract map
 

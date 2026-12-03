@@ -1007,7 +1007,7 @@ fn metadata_requires_an_admitted_owner_and_fault_class() {
         "{ owner = 'hil/probes/esp32s31-boot-smoke', classes = [] }",
         "{ owner = 'hil/probes/esp32s31-boot-smoke', classes = ['impossible-because-named-fault'] }",
         "{ owner = 'hil/probes/esp32s31-boot-smoke', classes = ['hardware-impossible'] }",
-        "{ owner = 'hil/probes/esp32s31-radio-root', classes = ['rust-panic'] }",
+        "{ owner = 'hil/probes/esp32s31-peer-overdue', classes = ['rust-panic'] }",
     ] {
         assert!(registry(&format!("version = 1\n[sites]\n'hil/probes/esp32s31-boot-smoke/src/main.rs:crate::run:panic-macro:panic:1' = {metadata}\n")).is_err());
     }

@@ -69,8 +69,6 @@ fn the_name_follows_the_path() {
         ),
         ("tools/image/build", "oer-tools-image-build"),
         ("tools/image/bundle", "oer-tools-image-bundle"),
-        ("tools/vendor/scenario", "oer-tools-vendor-scenario"),
-        ("tools/vendor/scenario-cli", "oer-tools-vendor-scenario-cli"),
         ("tools/image/cli", "oer-tools-image-cli"),
         ("tools/image/large-values", "oer-tools-image-large-values"),
     ] {
@@ -149,7 +147,7 @@ fn the_boundary_is_named_by_package_or_domain() {
         "chips/esp32s31/hal",
         "chips/family/platform/runtime",
         "tools/os/serial",
-        "hil/probes/esp32s31-radio",
+        "hil/probes/esp32s31-case-c-sender",
     ] {
         assert!(below_the_boundary(package), "{package}");
     }
@@ -1472,7 +1470,7 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
         "chips/esp32s31/radio/phy",
         "chips/family/drivers/watchdog",
         "chips/family/radio/power",
-        "hil/probes/esp32s31-radio",
+        "hil/probes/esp32s31-case-c-sender",
         "portable/time-virtual",
     ] {
         assert!(of(&[hardware]).is_empty(), "{hardware}");
@@ -2802,7 +2800,10 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ),
         (
             "trouble-host",
-            vec!["portable/embassy/trouble", "hil/probes/esp32s31-radio-root"],
+            vec![
+                "portable/embassy/trouble",
+                "hil/probes/esp32s31-peer-overdue",
+            ],
         ),
         ("bt-hci", vec![]),
     ] {
@@ -2864,7 +2865,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/network/testing/model", true),
         ("portable/cooperate", true),
         ("portable/embassy/net", true),
-        ("hil/probes/esp32s31-radio-root", true),
+        ("hil/probes/esp32s31-peer-overdue", true),
         ("tools/lab/fixture-helpers", true),
     ] {
         assert_eq!(
@@ -3181,7 +3182,7 @@ fn the_edge_rules_see_optional_target_and_aliased_dependencies_and_judge_by_path
 [dependencies]
 hal = { package = "oer-chips-esp32s31-hal", version = "1", optional = true }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-app = { package = "oer-hil-probes-esp32s31-radio-root", version = "1" }
+app = { package = "oer-hil-probes-esp32s31-peer-overdue", version = "1" }
 [dev-dependencies]
 tool = { package = "oer-tool-pins", version = "1" }
 "#,
@@ -3200,8 +3201,8 @@ tool = { package = "oer-tool-pins", version = "1" }
             &[],
         ),
         member(
-            "hil/probes/esp32s31-radio-root",
-            "oer-hil-probes-esp32s31-radio-root",
+            "hil/probes/esp32s31-peer-overdue",
+            "oer-hil-probes-esp32s31-peer-overdue",
             Built::Executable,
             &[],
         ),
@@ -3237,7 +3238,7 @@ tool = { package = "oer-tool-pins", version = "1" }
         BTreeSet::from([
             edge(
                 "chips/family/platform/executor",
-                "hil/probes/esp32s31-radio-root"
+                "hil/probes/esp32s31-peer-overdue"
             ),
             edge("tools/image/checks", "tools/pins"),
         ])
@@ -3512,7 +3513,7 @@ fn only_a_composition_assembles_runtimes_and_backends() {
             (Role::Pac, "chips/esp32s31/pac", false),
             (Role::HilAgent, "protocols/hil/agent", false),
             (Role::HilImage, "hil/images/aes", false),
-            (Role::Image, "hil/probes/esp32s31-radio-root", false),
+            (Role::Image, "hil/probes/esp32s31-peer-overdue", false),
         ],
     );
     assert!(!keeps_the_backend_rule(Role::Composition));
@@ -3655,7 +3656,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", false),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
-            (Role::Image, "hil/probes/esp32s31-radio-root", false),
+            (Role::Image, "hil/probes/esp32s31-peer-overdue", false),
         ],
     );
 }
@@ -3786,7 +3787,7 @@ fn a_hil_image_without_the_entry_is_named_and_another_image_is_not() {
             &["oer-chips-esp32s31-platform-runtime"],
         ),
         member(
-            "hil/probes/esp32s31-radio-root",
+            "hil/probes/esp32s31-peer-overdue",
             "radio-root",
             Built::Executable,
             &["oer-chips-esp32s31-platform-runtime"],
@@ -8752,12 +8753,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "a host-test root claims the typed blocks of its fictitious chip",
     ),
     (
-        "chips/esp32s31/knowledge/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
         "chips/esp32s31/pac/src/lib.rs",
         "clippy::disallowed_methods",
         1,
@@ -10276,48 +10271,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "clippy::unwrap_in_result",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "tools/analysis/blobray-riscv/src/lib.rs",
         "clippy::cast_lossless",
         1,
@@ -11752,12 +11705,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/probe/codegen/src/lib.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "tools/registers/cli/src/main.rs",
         "clippy::print_stderr",
         1,
@@ -12038,137 +11985,5 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::type_complexity",
         1,
         "read once and split by the survey",
-    ),
-    (
-        "tools/vendor/scenario/src/esp32s31/phy/i2c.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::allow_attributes",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::allow_attributes_without_reason",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::cast_precision_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::float_arithmetic",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::panic",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::panic_in_result_fn",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::string_slice",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/phy/mod.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
     ),
 ];

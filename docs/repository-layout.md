@@ -24,7 +24,7 @@ folders. This inventory corresponds to `cargo metadata --no-deps`.
 
 ```text
 tools/analysis/{blobray-analysis, blobray-application, blobray-artifacts,
-    blobray-domain, blobray-linker, blobray-riscv, blobray-verification, cli,
+    blobray-domain, blobray-riscv, blobray-verification, cli,
     elf, riscv-analysis, riscv-decode, riscv-lift, riscv-model, riscv-program}/
 tools/chip/profile/
 tools/hil/{cli, harness, link}/
@@ -34,12 +34,11 @@ tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers,
     fixture-install, model, records, router, service}/
 tools/os/{durable, process, serial}/
 tools/pins/{artifacts, cli}/
-tools/probe/{codegen, macros}/
 tools/registers/{cli, contracts, generate, model}/
 tools/repository/{checkout, command-tree, toolchain}/
 tools/regulatory/generate/
 tools/test/{layers, ui-cases}/
-tools/vendor/{cli, lineage, provenance, scenario, scenario-cli}/
+tools/vendor/{cli, lineage, provenance}/
 portable/{aes-software, bounded, clock, cooperate, crypto, diagnostics, events,
     hand-over, hot, memory, mmio, receive-keeper, riscv, settle, sync, time,
     time-virtual, trace, waker, wire}/

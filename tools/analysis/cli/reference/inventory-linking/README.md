@@ -56,7 +56,8 @@ Both JSON documents are schema 2 (`{"schema":2,"analysis_resources":{...},"input
 directory, memory, control)` links the image a `LinkRequest` describes and
 returns a `LinkedImage`: its `ImageManifest`, the ELF bytes as an `Executable`
 and the linker's map. `linker` is the path of an explicitly selected LLD (the only
-supported linker); `host` is the linker adapter (`oer_tools_analysis_blobray_linker::ElfLinker`);
+supported linker); `host` is the caller's adapter of the `LinkerHost` port, which
+identifies the linker and runs it (the tree holds no adapter);
 `directory` is where the link's private workspace is created and removed.
 
 A `LinkRequest` has ordered `inputs` (executable content identities), the
@@ -96,13 +97,13 @@ The generated script defines CODE and DATA regions, RX/RW load segments,
 text/rodata/eh-frame, data/sdata and bss/common sections and the RISC-V global
 pointer. Both adapters use `elf32lriscv`, section GC, emitted relocations,
 no relaxation, no build ID, no demangling and strict undefined-symbol handling.
-LLD also explicitly disables ICF and uses one thread. The environment contains
-only `LC_ALL=C` and `TZ=UTC`; core dumps are disabled. Other sections follow the
+LLD also explicitly disables ICF and uses one thread. How the process runs
+(its environment and limits) is the adapter's. Other sections follow the
 selected tool's placement rules and must pass the same post-link validation.
 No PATH/rustc search, archive regrouping or linker substitution occurs.
 
-`ElfLinker` recognizes the family using `--version` and exercises the actual
-adapter with two bounded synthetic RV32 links before accepting it. Their ELF,
+The adapter's `identify` recognizes the family using `--version`; the link
+exercises the actual adapter with two bounded synthetic RV32 links before accepting it. Their ELF,
 raw evidence, normalized observations and stderr digests must agree. Each probe
 output channel is capped at 64 KiB and observations at 128 records. The probe checks
 root extent/layout, garbage collection, retained relocations and normalized
@@ -140,10 +141,9 @@ The manifest labels the image synthetic.
 
 Domain owns the request, manifest and typed observations; artifacts owns input
 and output ELF validation. Application owns selection, materialization, semantic
-policy, root proof and validation of every linker claim. The Linux adapters own
-CLI/script dialects and parsers behind `LinkerHost`; the common subprocess
-helper owns bounded transport and the linker process, which is killed and
-reaped when the link ends early. `SectionPlacement` and `ArchiveExtraction`
+policy, root proof and validation of every linker claim. An adapter behind
+`LinkerHost` owns the linker process, its CLI/script dialects and their
+parsers; the tree has none. `SectionPlacement` and `ArchiveExtraction`
 identify the materialized member; application checks occurrence identity,
 extraction coverage, root extent and exit observations. Extraction evidence
 comes from LLD's why-extract.

@@ -30,9 +30,8 @@ them:
 - `registry`: the chip's registry (`chips/<chip>/vendor/facts/provenance.toml`),
   the survey of every citation — production `SOURCE` blocks, the register
   model's descriptions (read through `oer_tools_registers_model::descriptions`),
-  verification decisions, ROM summaries and vendor documents — and `check`,
-  `violations`, `registered` and `update` (`show` is a callback: the
-  library never runs the vendor scenarios);
+  ROM summaries and vendor documents — and `check`, `violations`,
+  `registered` and `update`;
 - `diff`: function-by-function classification of two archive revisions. A test pins one function's fingerprint and `oer-tools-analysis-elf` pins the
 relocation table: changing either changes registered fingerprints, which are
 then regenerated with `cargo vendor-check provenance --chip <chip> --rebuild`

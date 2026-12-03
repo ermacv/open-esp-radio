@@ -39,7 +39,7 @@
 
 #[allow(
     unsafe_code,
-    reason = "pre-exec child setup calls async-signal-safe libc"
+    reason = "a forked helper's setup calls async-signal-safe libc"
 )]
 pub mod child_setup;
 pub mod context;

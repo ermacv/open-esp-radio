@@ -1,8 +1,7 @@
 # Blobray CLI: in-process operations over captured executables
 
 `oer-tools-analysis-cli` is the `blobray` command line and the JSON wire types in
-`oer_tools_analysis_cli::wire`; the Linux linker adapters live in
-[`oer-tools-analysis-blobray-linker`](../blobray-linker/src/lib.rs). Every operation runs
+`oer_tools_analysis_cli::wire`. Every operation runs
 in the calling process over executables given as bytes and identified by
 content: inventory, whole-library analysis and register accesses, synthetic
 linking with explicit ROM companions, exact data export, final-image target

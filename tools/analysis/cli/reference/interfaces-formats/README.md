@@ -14,7 +14,6 @@ Reference application owners, content identities, result assessment and native f
 | [analysis](../../../blobray-analysis/README.md) | Code closure and register navigation over the shared function analysis |
 | [riscv](../../../blobray-riscv/README.md) | Concrete RV32 execution over the shared decoder and lifter |
 | [application](../../../blobray-application/README.md) | Operations over given executables: inventory, library analysis, linking, data and in-process comparison |
-| [linker](../../../blobray-linker/src/lib.rs) | Linux adapters of the external ELF linkers behind `LinkerHost` |
 | [cli](../../src/main.rs) | CLI rendering and host composition |
 
 Which crate may depend on which, the `oer-riscv-*` crates of the

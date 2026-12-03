@@ -2,8 +2,8 @@
 
 Blobray investigates captured RV32 ELF/archive inputs inside the calling
 process and returns analysis and concrete comparison results. `cargo blobray`
-runs the CLI; the typed vendor scenarios call the same operations as a
-library. Inputs are given as bytes and identified by their SHA-256 content;
+runs the CLI; other host tools call the same operations as a library.
+Inputs are given as bytes and identified by their SHA-256 content;
 nothing is imported, stored or published.
 
 Use Blobray when the missing information is in a captured binary: where a
@@ -123,8 +123,8 @@ top-level command and subcommands. Blobray has no TUI or code generation.
 
 ## Start an investigation
 
-The Blobray CLI and typed vendor scenarios are members of the repository's root
-Cargo workspace. They share its `Cargo.lock` and `target` directory. From the
+The Blobray CLI is a member of the repository's root
+Cargo workspace. It shares its `Cargo.lock` and `target` directory. From the
 repository root, `cargo blobray` runs `oer-tools-analysis-cli` with the `tools`
 profile.
 
@@ -135,11 +135,6 @@ against the one compiled in and refuses changed or newly added layers with a
 `cargo blobray` rebuild message before resolving the artifact. Both the tools
 and debug profiles use this check; even a comment change in a layer requires
 a rebuild.
-
-The Linux linker adapter uses the shared process foundation's `command`
-factory to clear unrelated operation context. Linker ownership and resource
-limits remain the adapter's policy; the analysis core does not depend on
-subprocess mechanisms. The crate boundary test enforces that split.
 
 ```console
 cargo build --profile tools -p oer-tools-analysis-cli --bin blobray
@@ -179,8 +174,8 @@ remain conditional on the selected cases and explicit modeling assumptions.
 
 [Reviewed effect contracts](cli/reference/comparison/README.md#reviewed-effect-comparison) are
 implemented and retain their conditional claim ceiling. Unsupported execution
-remains `INCOMPLETE`. The typed vendor scenarios run the same execution and
-comparison inside their own process through
+remains `INCOMPLETE`. A caller runs the same execution and comparison
+inside its own process through
 [in-process verification](cli/reference/execution/README.md#in-process-verification).
 
 The [architecture](blobray-docs/design/architecture.md), [contracts](blobray-docs/design/contracts.md)

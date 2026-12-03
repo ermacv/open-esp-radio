@@ -77,7 +77,7 @@ fn aliases_targets_and_other_facts_suffixes_do_not_expand_the_exception() {
         assert!(found.is_empty());
     }
     for owner in [
-        "hil/probes/esp32s31-radio",
+        "hil/probes/esp32s31-case-c-sender",
         "hil/probes/other-facts",
         "hil/probes/esp32s31-rx-ring-2",
         "examples/x",

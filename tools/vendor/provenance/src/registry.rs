@@ -22,9 +22,8 @@
 //! define (the ROM's copy and a library's, which may handle the same
 //! register bits differently) must be cited by its copy, and a bare name of
 //! one is an error. The platform's ROM function summaries cite the ROM's
-//! copy. Observation and state decisions name the functions their scenarios
-//! compare and cite every pinned copy. Accepting a copy no citation names
-//! any longer removes its registration.
+//! copy. Accepting a copy no citation names any longer removes its
+//! registration.
 use crate::Result;
 use crate::fingerprint::Function;
 use oer_tools_pins_artifacts::artifacts::project::{self, Project};
@@ -146,50 +145,6 @@ fn is_code_name(word: &str) -> bool {
     word.contains('_')
         || word.chars().any(|c| c.is_ascii_digit())
         || word.chars().skip(1).any(|c| c.is_ascii_uppercase())
-}
-
-/// The chip's observation and state decision modules. A missing directory
-/// or unreadable module is an error, never an empty list.
-fn decision_files(root: &Path, project: &Project) -> Result<Vec<PathBuf>> {
-    let mut files = vec![];
-    let modules = root.join(project.scenario_decisions());
-    for entry in std::fs::read_dir(&modules).map_err(|e| format!("{}: {e}", modules.display()))? {
-        let path = entry?.path();
-        if path.extension().is_some_and(|e| e == "rs") {
-            files.push(path);
-        }
-    }
-    files.sort();
-    Ok(files)
-}
-
-/// Code-shaped string literals of the decision `files`, by name, with the
-/// names of the files that name them: observation and state decisions
-/// name the vendor functions they review.
-fn decision_words(files: &[PathBuf]) -> Result<BTreeMap<String, BTreeSet<String>>> {
-    let mut words: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for path in files {
-        let file = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or("decision file name")?
-            .to_owned();
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        for literal in text.split('"').skip(1).step_by(2) {
-            if !literal.is_empty()
-                && literal
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && is_code_name(literal)
-            {
-                words
-                    .entry(literal.to_owned())
-                    .or_default()
-                    .insert(file.clone());
-            }
-        }
-    }
-    Ok(words)
 }
 
 /// The chips with a vendor verification project, which a citation may name.
@@ -399,8 +354,6 @@ struct Survey {
     bare_at: Vec<(String, BTreeSet<String>)>,
     /// Every cited identifier, whether or not it names a function.
     words: BTreeSet<String>,
-    /// Names the verification decisions cite, with the files citing them.
-    decisions: BTreeMap<String, BTreeSet<String>>,
     pinned: BTreeMap<String, (PathBuf, Vec<Function>)>,
     /// Obfuscated vendor symbols the chip's vendor documents name that no
     /// pinned artifact defines.
@@ -472,10 +425,6 @@ fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Resu
         &mut bare_at,
     );
 
-    // Observation and state decisions name the compared function and cite
-    // every pinned copy.
-    let decisions = decision_words(&decision_files(root, &scanned)?)?;
-    words.extend(decisions.keys().cloned());
     if let Some(rom) = scanned.rom(root)?
         && let Some(summaries) = rom.summaries
     {
@@ -501,11 +450,6 @@ fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Resu
     } else {
         document_symbols(root, chip, &pinned, &defined)?
     };
-    // Only names of pinned or registered functions are decision citations.
-    let decisions = decisions
-        .into_iter()
-        .filter(|(name, _)| known.contains(name.as_str()))
-        .collect();
     Ok(Survey {
         documents,
         registry,
@@ -515,7 +459,6 @@ fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Resu
         qualified_at,
         bare_at,
         words,
-        decisions,
         pinned,
         citations,
     })
@@ -611,27 +554,10 @@ fn problems_of(survey: &Survey) -> Vec<String> {
                 entry.artifact, entry.member, entry.symbol
             )),
             Some(code) if *code != entry.code => problems.push(format!(
-                "{}[{}]::{} changed since its cited facts were reviewed{}",
-                entry.artifact,
-                entry.member,
-                entry.symbol,
-                review_hint(survey.decisions.get(&entry.symbol))
+                "{}[{}]::{} changed since its cited facts were reviewed",
+                entry.artifact, entry.member, entry.symbol
             )),
             Some(_) => {}
-        }
-        let citing: Vec<String> = survey
-            .decisions
-            .get(&entry.symbol)
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect();
-        if citing != entry.decisions {
-            problems.push(format!(
-                "{}::{} is registered for decisions {:?} but cited by {:?}; review them and run \
-                 `cargo vendor-check provenance --accept {}`",
-                entry.artifact, entry.symbol, entry.decisions, citing, entry.symbol
-            ));
         }
     }
     for (artifact, member, symbol) in survey.current.keys() {
@@ -704,18 +630,6 @@ fn ambiguous_citations(survey: &Survey) -> Vec<String> {
     problems
 }
 
-/// What a changed function's reviewer re-reads: the exclusions of every
-/// decision file that names it.
-fn review_hint(decisions: Option<&BTreeSet<String>>) -> String {
-    match decisions {
-        Some(files) if !files.is_empty() => {
-            let files: Vec<&str> = files.iter().map(String::as_str).collect();
-            format!("; re-review the exclusions in {}", files.join(", "))
-        }
-        _ => String::new(),
-    }
-}
-
 /// The check: fails with every violation.
 pub fn check(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Result<()> {
     let problems = violations(parent, root, chip)?;
@@ -736,13 +650,8 @@ fn survey_count(root: &Path, chip: &str) -> Result<usize> {
     Ok(oer_tools_pins_artifacts::provenance::registered(root, chip)?.len())
 }
 
-/// Prints the annotated pinned code of a cited function.
-pub type Show<'a> = dyn Fn(&str) -> Result<()> + 'a;
-
 /// Record reviewed fingerprints. `accept` names the functions whose pinned
-/// code was reviewed, and each prints how its fingerprint moves; `show`,
-/// when given, prints a cited function's annotated pinned code first (the
-/// caller runs the vendor scenarios' `show`). `rebuild` recomputes
+/// code was reviewed, and each prints how its fingerprint moves. `rebuild` recomputes
 /// the whole registry from the current citations, taking fingerprints from
 /// the namesake files in `baseline` (the revision the facts were observed
 /// in) where present.
@@ -753,18 +662,8 @@ pub fn update(
     accept: &[String],
     rebuild: bool,
     baseline: Option<PathBuf>,
-    show: Option<&Show<'_>>,
 ) -> Result<()> {
     let survey = survey(parent, root, chip)?;
-    let decisions_of = |name: &str| -> Vec<String> {
-        survey
-            .decisions
-            .get(name)
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect()
-    };
     let mut entries: BTreeSet<Entry> = if rebuild {
         BTreeSet::new()
     } else {
@@ -780,7 +679,6 @@ pub fn update(
                 member: member.clone(),
                 symbol: name.clone(),
                 code: code.clone(),
-                decisions: decisions_of(name),
             })
             .collect()
     };
@@ -809,7 +707,6 @@ pub fn update(
                         member: f.member.clone(),
                         symbol: f.name.clone(),
                         code: f.code.clone(),
-                        decisions: decisions_of(&f.name),
                     });
                 }
             }
@@ -869,20 +766,8 @@ pub fn update(
                 }
             }
         }
-        if let Some(show) = show
-            && !current.is_empty()
-        {
-            show(symbol)
-                .map_err(|error| format!("{accepted}: showing its pinned code failed: {error}"))?;
-        }
         for entry in &current {
             println!("{}", fingerprint_move(entry, &previous));
-            if !entry.decisions.is_empty() {
-                println!(
-                    "{symbol}: accepted with the exclusions of {}",
-                    entry.decisions.join(", ")
-                );
-            }
         }
         entries.extend(current);
     }

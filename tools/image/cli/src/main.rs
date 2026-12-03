@@ -343,9 +343,9 @@ mod tests {
     fn remaining_images_keep_build_flash_and_run_commands() {
         for image in [
             "esp32s31-boot-smoke",
-            "esp32s31-radio-root",
+            "esp32s31-timer-facts",
             "station",
-            "esp32s31-radio",
+            "esp32s31-rx-ring",
         ] {
             assert!(matches!(
                 parse(&format!("fw build {image}")).unwrap().command,
@@ -369,7 +369,7 @@ mod tests {
         }
         assert!(matches!(
             parse(
-                "fw build esp32s31-radio --bin oer-hil-probes-esp32s31-radio-hardware --diagnostic"
+                "fw build esp32s31-rx-ring --bin oer-hil-probes-esp32s31-rx-ring-hardware --diagnostic"
             )
             .unwrap()
             .command,
