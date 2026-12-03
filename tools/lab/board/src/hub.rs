@@ -46,15 +46,16 @@ pub fn parse_status(text: &str) -> Vec<HubStatus> {
     let mut hubs: Vec<HubStatus> = Vec::new();
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("Current status for hub ") {
-            let Some((location, description)) = rest.split_once(' ') else {
-                continue;
-            };
-            hubs.push(HubStatus {
-                location: location.to_owned(),
-                per_port_power: description.trim_end_matches(']').ends_with(", ppps"),
-                ports: Vec::new(),
-            });
-        } else if let Some(rest) = line.trim_start().strip_prefix("Port ")
+            if let Some((location, description)) = rest.split_once(' ') {
+                hubs.push(HubStatus {
+                    location: location.to_owned(),
+                    per_port_power: description.trim_end_matches(']').ends_with(", ppps"),
+                    ports: Vec::new(),
+                });
+            }
+            continue;
+        }
+        if let Some(rest) = line.trim_start().strip_prefix("Port ")
             && let Some(hub) = hubs.last_mut()
             && let Some((port, state)) = rest.split_once(':')
             && let Ok(port) = port.trim().parse()

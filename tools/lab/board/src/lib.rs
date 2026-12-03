@@ -1,5 +1,6 @@
-//! The one path to a stand board: discovery, serial ports, console
-//! captures, resets, OpenOCD, hub power (`power`) and the stand file's
+//! The one path to a stand board: discovery, the boards attached over USB
+//! (`boards`) and the hub port that powers each (`hub`), serial ports,
+//! console captures, resets, OpenOCD, hub power (`power`) and the stand file's
 //! board with every operation on it (`stand`). What is known of a board
 //! apart from its hardware (reset paths, the ladder, ROM lines, the
 //! reference peers' line grammar) is the stand model's
@@ -45,6 +46,8 @@
     reason = "host tool: the ban covers the code an image reaches"
 )]
 
+pub mod boards;
+pub mod hub;
 pub mod power;
 pub mod stand;
 

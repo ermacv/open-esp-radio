@@ -21,7 +21,6 @@ serde_json = { workspace = true }
 serialport = { workspace = true }
 oer-tools-os-serial = { path = "../../os/serial" }
 tempfile = { workspace = true }
-oer-tools-lab-router = { path = "../router" }
 oer-tools-registers-model = { path = "../../registers/model" }
 
 [dev-dependencies]

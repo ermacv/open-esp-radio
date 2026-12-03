@@ -19,7 +19,8 @@ tools/
   probe/      probe code generation and macros
   image/      the image pipeline: bundle format, build, checks, stack analysis, ESP-IDF; cli/ is `cargo fw`,
               linker/ the image linker rustc runs
-  lab/        the stand: boards, leases, power, router, fixtures; cli/ is `cargo stand`,
+  lab/        the stand: board/ the boards (their USB place, hub port, power, consoles,
+              writes), router/ the lab router and its SSH, leases, fixtures; cli/ is `cargo stand`,
               fixture/ the Linux fixture contract (a library), fixture-install/ the
               privileged installer and launchers, fixture-helpers/ the Linux helper
               programs, linux-net/ their provider

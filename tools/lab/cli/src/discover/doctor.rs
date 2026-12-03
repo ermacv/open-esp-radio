@@ -41,7 +41,7 @@ pub fn doctor(root: &Path, path: &Path) -> Vec<Check> {
     checks.push(check(
         "udev rule",
         same_file(
-            &root.join("tools/lab/router/stand/udev/52-oer-uhubctl.rules"),
+            &root.join("tools/lab/board/stand/udev/52-oer-uhubctl.rules"),
             Path::new(UDEV_RULE),
         )
         .map_err(|error| format!("{error}; install it with sudo and reload udev").into()),

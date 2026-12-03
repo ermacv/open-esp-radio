@@ -26,10 +26,10 @@ pub fn hub_port(
     if !board.reset.contains(&oer_tools_lab_model::ResetStep::Power) {
         return None;
     }
-    let attached = oer_tools_lab_router::boards::find(&board.mac)?;
-    let report = oer_tools_lab_router::hub::status().ok()?;
-    let port = oer_tools_lab_router::hub::power_port(
-        std::path::Path::new(oer_tools_lab_router::hub::SYSFS_USB_DEVICES),
+    let attached = crate::boards::find(&board.mac)?;
+    let report = crate::hub::status().ok()?;
+    let port = crate::hub::power_port(
+        std::path::Path::new(crate::hub::SYSFS_USB_DEVICES),
         &report,
         Some(stand),
         &attached.location,
