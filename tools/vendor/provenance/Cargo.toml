@@ -11,6 +11,7 @@ readme = "README.md"
 
 [dependencies]
 hex = { workspace = true }
+oer-tools-os-process = { path = "../../os/process" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-registers-model = { path = "../../registers/model" }

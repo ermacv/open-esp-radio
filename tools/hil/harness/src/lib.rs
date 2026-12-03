@@ -89,6 +89,10 @@ pub use finish::Cleanup;
 pub use oer_tools_image_bundle::BuildChoice;
 pub use run::{Outcome, Verdict};
 
+/// What a scenario's `main` returns: this process as the scenario's tool,
+/// or as the stub of one of its children.
+pub type Main = oer_tools_os_process::stub::Role<ExitCode>;
+
 /// One device under test of a scenario: its role, the image it runs
 /// (`oer_tools_image_build::images`) and the services that image must serve
 /// (each its `Service::KEYS`).
@@ -511,8 +515,17 @@ struct Arguments {
 }
 
 /// Run the cases of `scenario`'s `groups` that are for this run's build on
-/// the stand, and exit with its verdict.
-pub fn main(scenario: &Scenario, groups: &[Group]) -> ExitCode {
+/// the stand, and exit with its verdict: a scenario's `main`, which routes
+/// the stub of `oer-tools-os-process` first.
+pub fn main(scenario: &Scenario, groups: &[Group]) -> Main {
+    oer_tools_os_process::route(|parent| scenario_main(parent, scenario, groups))
+}
+
+fn scenario_main(
+    parent: oer_tools_os_process::Parent,
+    scenario: &Scenario,
+    groups: &[Group],
+) -> ExitCode {
     let arguments = <Arguments as clap::Parser>::parse();
     if arguments.list {
         for group in groups {
@@ -552,7 +565,7 @@ pub fn main(scenario: &Scenario, groups: &[Group]) -> ExitCode {
     let selection = stand::Selection {
         boards: arguments.boards.clone(),
     };
-    let (outcomes, cleanup) = match stand::Session::open(scenario, &selection, &choice) {
+    let (outcomes, cleanup) = match stand::Session::open(parent, scenario, &selection, &choice) {
         Ok(mut session) => {
             let links = session
                 .devices()

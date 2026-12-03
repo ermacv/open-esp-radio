@@ -123,15 +123,17 @@ impl Session {
     /// chip for a scenario of one) and the stand owner, then
     /// build each role's image, lease the boards, write each image unless its
     /// board runs it, and open each link with a reset. A selection or an
-    /// owner that cannot be resolved fails before the build.
+    /// owner that cannot be resolved fails before the build. Git and the
+    /// image pipeline start under `parent`.
     pub(crate) fn open(
+        parent: oer_tools_os_process::Parent,
         scenario: &Scenario,
         selection: &Selection,
         choice: &Choice,
     ) -> Result<Self> {
         let root = oer_tools_repository_checkout::Checkout::discover("HIL scenario")?.root;
         // Read before the build: the images are built from this checkout.
-        let source = crate::source::Source::read(&root)?;
+        let source = crate::source::Source::read(parent, &root)?;
         let stand = Stand::load(&oer_tools_lab_model::path()?)?;
         let (boards, owner) = resolve(&stand, scenario, selection, || {
             Ok(oer_tools_lab_client::owner::from_environment()?.to_string())
@@ -139,6 +141,7 @@ impl Session {
         let mut bundles = Vec::with_capacity(boards.len());
         for (at, role) in scenario.roles().iter().enumerate() {
             let bundle = build(
+                parent,
                 &root,
                 role.image,
                 choice.features.of(at),
@@ -181,6 +184,7 @@ impl Session {
             boards.iter().zip(scenario.roles()).zip(bundles)
         {
             let stand_board = StandBoard {
+                parent,
                 client: std::rc::Rc::clone(&client),
                 board: board.mac.clone(),
                 owner: owner.clone(),
@@ -247,8 +251,10 @@ impl Session {
     }
 }
 
-/// A leased board, reached through the service.
+/// A leased board, reached through the service; its write asks Git under
+/// `parent`.
 pub(crate) struct StandBoard {
+    parent: oer_tools_os_process::Parent,
     client: std::rc::Rc<Mutex<Client>>,
     /// The board's MAC.
     board: String,
@@ -268,8 +274,9 @@ impl StandBoard {
     /// Write `bundle` unless the board runs it; the service journals it.
     fn write(&self, root: &Path, image: &str, bundle: &ImageBundle) -> Result<()> {
         eprintln!("hil: writing {image} unless the board runs it");
-        let git =
-            |arguments: &[&str]| oer_tools_repository_checkout::git::text(root, arguments).ok();
+        let git = |arguments: &[&str]| {
+            oer_tools_repository_checkout::git::text(self.parent, root, arguments).ok()
+        };
         let written = self.run(Operation::Flash {
             board: self.board.clone(),
             bundle: bundle.directory().display().to_string(),
@@ -332,6 +339,7 @@ fn claims(macs: &[String], scenario: &Scenario) -> Vec<Claim> {
 
 /// Build `image` through the image pipeline into its bundle.
 fn build(
+    parent: oer_tools_os_process::Parent,
     root: &Path,
     image: &str,
     features: &[String],
@@ -341,7 +349,7 @@ fn build(
     let mut spec = images::spec(root, image, oer_tools_image_checks::Enforced::Reported)?;
     spec.application.features.extend(features.iter().cloned());
     spec.application.default_features = default_features;
-    let bundle = oer_tools_image_build::build(&spec)?;
+    let bundle = oer_tools_image_build::build(parent, &spec)?;
     for warning in &bundle.warnings {
         eprintln!("warning: {warning}");
     }

@@ -26,6 +26,7 @@ toml = { workspace = true }
 tempfile = { workspace = true }
 
 [dev-dependencies]
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 oer-tools-registers-contracts = { path = "../contracts" }
 tempfile = { workspace = true }
 

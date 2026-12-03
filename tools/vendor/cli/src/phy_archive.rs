@@ -20,17 +20,26 @@ struct Symbols {
 
 /// Audit the PHY archive at `path`, whose source-only code may call into
 /// the crates `sources` (by crate name); fails naming the first symbol
-/// outside the policy.
-pub fn audit_phy(ctx: &Checkout, path: &Path, sources: &[String]) -> Result<()> {
+/// outside the policy. `llvm-nm` starts under `parent`.
+pub fn audit_phy(
+    parent: oer_tools_os_process::Parent,
+    ctx: &Checkout,
+    path: &Path,
+    sources: &[String],
+) -> Result<()> {
     let bytes = std::fs::read(path)
         .map_err(|error| format!("cannot read PHY archive {}: {error}", path.display()))?;
-    let symbols = archive_symbols(ctx, &bytes)?;
+    let symbols = archive_symbols(parent, ctx, &bytes)?;
     check_symbols(&symbols, sources)?;
     println!("source-only PHY archive symbols passed: {}", path.display());
     Ok(())
 }
 
-fn archive_symbols(ctx: &Checkout, bytes: &[u8]) -> Result<Symbols> {
+fn archive_symbols(
+    parent: oer_tools_os_process::Parent,
+    ctx: &Checkout,
+    bytes: &[u8],
+) -> Result<Symbols> {
     let members = oer_tools_analysis_elf::members(bytes)
         .map_err(|error| format!("PHY archive must contain its own members: {error}"))?;
     let mut symbols = Symbols::default();
@@ -46,12 +55,12 @@ fn archive_symbols(ctx: &Checkout, bytes: &[u8]) -> Result<Symbols> {
         } else if is_bitcode(data) {
             let tool = match &llvm_nm {
                 Some(tool) => tool,
-                None => llvm_nm.insert(matched_llvm_nm()?),
+                None => llvm_nm.insert(matched_llvm_nm(parent)?),
             };
             // Never interpret archive names as extraction paths.
             let input = temporary.path().join(format!("member-{index}.bc"));
             std::fs::write(&input, data)?;
-            bitcode_symbols(ctx, tool, &input, &mut symbols)
+            bitcode_symbols(parent, ctx, tool, &input, &mut symbols)
                 .map_err(|error| format!("cannot inspect bitcode member {name}: {error}"))?;
         } else {
             return Err(format!(
@@ -103,19 +112,27 @@ fn is_bitcode(bytes: &[u8]) -> bool {
 
 /// The `llvm-nm` of the active Rust toolchain: an LLVM on `PATH` need not
 /// read the compiler's bitcode.
-fn matched_llvm_nm() -> Result<PathBuf> {
-    Ok(
-        oer_tools_repository_toolchain::program(oer_tools_repository_toolchain::Tool::LlvmNm)?
-            .into(),
-    )
+fn matched_llvm_nm(parent: oer_tools_os_process::Parent) -> Result<PathBuf> {
+    Ok(oer_tools_repository_toolchain::program(
+        parent,
+        oer_tools_repository_toolchain::Tool::LlvmNm,
+    )?
+    .into())
 }
 
-fn bitcode_symbols(ctx: &Checkout, tool: &Path, input: &Path, symbols: &mut Symbols) -> Result<()> {
+fn bitcode_symbols(
+    parent: oer_tools_os_process::Parent,
+    ctx: &Checkout,
+    tool: &Path,
+    input: &Path,
+    symbols: &mut Symbols,
+) -> Result<()> {
     for (mode, destination) in [
         ("--defined-only", &mut symbols.defined),
         ("--undefined-only", &mut symbols.undefined),
     ] {
         let output = process::capture(
+            parent,
             ctx.command(tool)
                 .args([mode, "--just-symbol-name", "--no-demangle"])
                 .arg(input),

@@ -74,8 +74,9 @@ not finish and none failed. A passing scenario whose cleanup was not clean
 exits 2; a recovery never turns a failure into a pass. The one file it
 writes is the results file of step 6.
 
-A program killed outright leaves no child running (the `oer-tools-os-process`
-guardian), the arbiter powers the board's hub port back for the next holder,
+A program killed outright leaves no child running (each child's parent is a
+stub of `oer-tools-os-process`, which ends its group when the program is
+gone), the arbiter powers the board's hub port back for the next holder,
 and the next session resets the board and checks its image before any case.
 
 ```console

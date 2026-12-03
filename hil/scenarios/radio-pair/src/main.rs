@@ -21,7 +21,6 @@
 )]
 
 use std::{
-    process::ExitCode,
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -286,7 +285,7 @@ const GROUPS: [oer_tools_hil_harness::Group; 3] = [
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
 ];
 
-fn main() -> ExitCode {
+fn main() -> oer_tools_hil_harness::Main {
     oer_tools_hil_harness::main(&SCENARIO, &GROUPS)
 }
 
