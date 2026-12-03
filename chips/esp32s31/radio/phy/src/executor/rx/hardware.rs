@@ -43,7 +43,7 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Hardware for R 
         Ok(())
     }
     #[inline]
-    fn pbus<C: Clock + oer_portable_settle::SettleCounter>(
+    fn pbus<C: Clock + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally>(
         &mut self,
         clock: &C,
         command: ForceTest,
@@ -92,7 +92,10 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Hardware for R 
         }
     }
     #[inline]
-    fn frequency<D: PhyShortDelay, C: Clock + oer_portable_settle::SettleCounter>(
+    fn frequency<
+        D: PhyShortDelay,
+        C: Clock + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    >(
         &mut self,
         clock: &C,
         frequency: TableFrequency,
@@ -107,7 +110,9 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Hardware for R 
         )
     }
     #[inline]
-    fn write_field<C: Clock + oer_portable_settle::SettleCounter>(
+    fn write_field<
+        C: Clock + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    >(
         &mut self,
         clock: &C,
         value: crate::analog::i2c::FieldValue,

@@ -11,7 +11,7 @@
 //!
 //! These are values about the hardware; they perform no access. A chip's
 //! PAC writes its generated `analog_i2c` dictionary in them, and the bus
-//! driver (`oer-chips-family-drivers-regi2c`) takes their fields.
+//! driver (`oer-chips-family-drivers-regi2c`) takes their hosts.
 
 #![no_std]
 #![forbid(unsafe_code)]

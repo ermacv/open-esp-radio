@@ -57,7 +57,6 @@ pub(crate) fn run_param_tx_power<
             registers,
             timer,
             None,
-            None,
         ),
     }
 }
@@ -121,7 +120,9 @@ fn prepare(action: Action, state: &PhyState, gain: &mut Cursor) -> Result<Work, 
 #[inline(never)]
 pub(super) fn advance<
     D: crate::executor::wait::PhyShortDelay,
-    C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+    C: oer_portable_clock::Clock
+        + oer_portable_settle::SettleCounter
+        + crate::executor::wait::WaitTally,
 >(
     io: &mut Io<'_>,
     child: &mut PhyParamTrackingTxPowerTransition<'_>,
@@ -201,7 +202,7 @@ fn gain_record(
 #[inline(never)]
 fn execute<
     D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
 >(
     io: &mut Io<'_>,
     counter: &K,

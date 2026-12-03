@@ -27,7 +27,7 @@ pub(crate) trait Hardware {
     ) -> Result<(), RxError>;
     /// The force test, whole, in its wait: done, or not, its record
     /// written; the program decides on it.
-    fn pbus<C: Clock + oer_portable_settle::SettleCounter>(
+    fn pbus<C: Clock + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally>(
         &mut self,
         clock: &C,
         command: ForceTest,
@@ -42,7 +42,10 @@ pub(crate) trait Hardware {
     ) -> Result<PhyDcIqCompletion, RxError>;
     /// The table frequency, whole: set, or not ready, its record written;
     /// the program decides on it.
-    fn frequency<D: PhyShortDelay, C: Clock + oer_portable_settle::SettleCounter>(
+    fn frequency<
+        D: PhyShortDelay,
+        C: Clock + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    >(
         &mut self,
         clock: &C,
         frequency: TableFrequency,
@@ -50,7 +53,9 @@ pub(crate) trait Hardware {
     ) -> Result<(), crate::fault::PhyFault>;
     /// The field write, whole, each wait in its own settle; one that ran out is written
     /// to the record.
-    fn write_field<C: Clock + oer_portable_settle::SettleCounter>(
+    fn write_field<
+        C: Clock + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    >(
         &mut self,
         clock: &C,
         value: crate::analog::i2c::FieldValue,
@@ -68,7 +73,11 @@ enum Atom {
 /// before this function returns. No await or early ? separates publication
 /// from recording the program's cleanup obligation.
 #[inline(never)]
-fn atom<D: PhyShortDelay, R: Hardware, C: Clock + oer_portable_settle::SettleCounter>(
+fn atom<
+    D: PhyShortDelay,
+    R: Hardware,
+    C: Clock + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+>(
     program: &mut RxProgram,
     registers: &mut R,
     clock: &C,

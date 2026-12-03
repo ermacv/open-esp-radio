@@ -43,6 +43,8 @@ oer_protocols_hil_protocol::messages! {
     topic SnapshotPage = "radio-pair/snapshot-page";
     endpoint BringUp = "radio-pair/bring-up" => BroughtUp;
     topic BroughtUp = "radio-pair/brought-up";
+    endpoint RegistrationWaits = "radio-pair/registration-waits" => Waits;
+    topic Waits = "radio-pair/waits";
     endpoint ReceiveCounters = "radio-pair/receive-counters" => Counters;
     topic Counters = "radio-pair/counters";
     endpoint Stop = "radio-pair/stop" => Stopped;
@@ -380,20 +382,31 @@ pub enum Item {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct BringUp;
 
+/// Ask for the waits of the last registration, as [`Waits`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct RegistrationWaits;
+
 /// The answer to [`BringUp`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum BroughtUp {
-    /// Up and receiving: the station's and the access point's addresses,
-    /// the PHY's registration's time in microseconds and what it waited.
+    /// Up and receiving: the station's and the access point's addresses and
+    /// the PHY's registration's time in microseconds; what it waited is
+    /// [`RegistrationWaits`]'s.
     Up {
         station: [u8; 6],
         ap: [u8; 6],
         register_micros: u32,
-        waits: Waits,
         /// The polls the registration's future took to its end: a healthy
         /// run's length, over which [`TakeDownKind::LetGoRegistration`]
         /// sweeps its moments.
         register_polls: u32,
+        /// The bring-up's channel selection, in microseconds.
+        channel_micros: u32,
+        /// The DAC the first temperature read after the registration found
+        /// on the bus; absent when the bring-up observed none.
+        temperature_dac: Option<u8>,
+        /// The PHY's record after the bring-up.
+        record: PhyRecord,
     },
     Failed(Failure),
     Refused(Refusal),
@@ -410,13 +423,16 @@ pub struct Wait {
 
 /// One kind of an operation's polls of readiness made with no wait before
 /// them: how many polls, the reads they made, how many ended ready, and
-/// the time they took in microseconds. Each sum saturates.
+/// the time they took in microseconds, each sum saturating; and the most
+/// reads and the longest time of one poll.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ReadinessPoll {
     pub count: u32,
     pub reads: u32,
     pub ready: u32,
     pub taken_micros: u32,
+    pub most_reads: u32,
+    pub longest_micros: u32,
 }
 
 /// An operation's polls of readiness by kind (the PHY's
@@ -429,10 +445,106 @@ pub struct ReadinessPolls {
     pub tone_sar_ready: ReadinessPoll,
     /// The power detector's SAR ready word, inside one short settle.
     pub pwdet_ready: ReadinessPoll,
+    /// The frequency control's ready word after a table frequency's switch.
+    pub frequency_ready: ReadinessPoll,
+    /// The RFPLL calibration's lock status.
+    pub rfpll_lock: ReadinessPoll,
+    /// One wait of an analog-bus command: before its start, or for its
+    /// completion.
+    pub bus_command: ReadinessPoll,
+    /// A PBUS force test's wait.
+    pub pbus_force_test: ReadinessPoll,
+    /// The SDM's stable value after the analog supply opens.
+    pub sdm_stable: ReadinessPoll,
+    /// The charge pump calibration's lock status.
+    pub charge_pump_lock: ReadinessPoll,
+}
+
+/// The PHY's diagnostic record after an operation (the PHY's
+/// `record::PhyRecord`): how many of its hardware's waits ran out since the
+/// registration began, saturating, and the last one's site and
+/// transaction.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PhyRecord {
+    pub count: u16,
+    pub last: Option<ExhaustedWait>,
+}
+
+/// A wait that ran out: its site and its transaction's kind (the PHY's
+/// `record::ExhaustedWait`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ExhaustedWait {
+    pub site: WaitSite,
+    pub transaction: Transaction,
+}
+
+/// Where a wait ran out, as the PHY's `record::WaitSite` names it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum WaitSite {
+    WakePbusClear,
+    TrackingPbusClear,
+    ColdPbusClear,
+    ColdForceTest,
+    RxGain,
+    RxSaturation,
+    RxIqGain,
+    RxIqInit,
+    RxDcOffset,
+    TxCalibrationEnvironment,
+    TxDcOffset,
+    TxDcPowerDetector,
+    TxDcPowerDetectorSearch,
+    TxIq,
+    TxPowerDetector,
+    BluetoothTxPower,
+    RxProgramField,
+    TrackingField,
+    TxCalibrationField,
+    TxIqField,
+    ChannelFrequencyInit,
+    CrystalDutyFrequency,
+    BluetoothTxGainFrequency,
+    RxIqInitFrequency,
+    TxIqInitFrequency,
+    RxProgramFrequency,
+    TxCapFrequency,
+    TxPowerFrequency,
+    BasebandDcode,
+    TrackingDcode,
+    WakeClockGenerator,
+    WakeFrequencyI2c,
+    ColdOpenI2c,
+    WakeOpenI2c,
+    ColdI2cConfiguration,
+    WakeI2cConfiguration,
+    ColdRcCalibration,
+    ColdChargePump,
+    BasebandTemperatureFirst,
+    BasebandTemperatureSecond,
+    RegistrationTemperature,
+    ChannelTemperature,
+    TrackingTemperature,
+    TxIqTemperature,
+    CloseTemperature,
+}
+
+/// The kind of the transaction whose wait ran out, as the PHY's
+/// `record::Transaction` names it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Transaction {
+    Pbus,
+    AnalogBus,
+    RfpllLock,
+    FrequencyReady,
+    SdmStable,
+    ChargePumpLock,
+    TemperatureDac,
 }
 
 /// An operation's waits by kind (the PHY's `executor::wait::Waited`), and
-/// its polls of readiness, which are no waits.
+/// its polls of readiness, which are no waits. The answer to
+/// [`RegistrationWaits`]: the last registration's, whether it completed or
+/// failed, and none when no registration ran: a true count, never refused.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Waits {
     /// Short settles, spun.
@@ -1106,6 +1218,14 @@ pub enum Turned {
         keeper: KeeperRecord,
         rf: TurnedRf,
         start_micros: u32,
+        /// The cold start's channel selection, in microseconds.
+        channel_micros: u32,
+        /// The DAC the turn's first temperature read found on the bus, after
+        /// its wake where the turn has one; absent when the turn observed
+        /// none.
+        temperature_dac: Option<u8>,
+        /// The PHY's record after the turn's cold start.
+        record: PhyRecord,
     },
     Failed(Failure),
     Refused(Refusal),
@@ -1198,6 +1318,7 @@ oer_protocols_hil_agent::service! {
         SnapshotCold(SnapshotCold) => observe snapshot_cold,
         SnapshotUp(SnapshotUp) => command snapshot_up,
         BringUp(BringUp) => command bring_up,
+        RegistrationWaits(RegistrationWaits) => command registration_waits,
         ReceiveCounters(ReceiveCounters) => command receive_counters,
         Stop(Stop) => command stop,
         Target(Target) => command target,
@@ -1214,6 +1335,7 @@ oer_protocols_hil_agent::service! {
         SnapshotCold(SnapshotCold) => observe snapshot_cold,
         SnapshotUp(SnapshotUp) => command snapshot_up,
         BringUp(BringUp) => command bring_up,
+        RegistrationWaits(RegistrationWaits) => command registration_waits,
         ReceiveCounters(ReceiveCounters) => command receive_counters,
         Stop(Stop) => command stop,
         Expect(Expect) => command expect,

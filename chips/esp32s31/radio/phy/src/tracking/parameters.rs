@@ -771,10 +771,10 @@ impl<'state> PhyParamTrackingWifiI2cTransition<'state> {
 
 /// Final temperature child selected by the outer periodic transition.
 ///
-/// A failed or incomplete sensor transaction retains this owner and cannot
-/// mint `TemperatureRead`; the pass ends with its error.
+/// Its driver runs [`crate::analog::temperature::temperature`] whole; only
+/// the outcome it returns mints `TemperatureRead`. A fault leaves this
+/// owner uncommitted and the pass ends with its error.
 pub struct PhyParamTrackingTemperatureTransition<'state> {
-    child: crate::analog::temperature::PhyTemperatureTransition,
     state: &'state mut crate::state::PhyState,
 }
 
@@ -782,16 +782,14 @@ impl fmt::Debug for PhyParamTrackingTemperatureTransition<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("PhyParamTrackingTemperatureTransition")
-            .field("action", &self.child.action())
             .finish_non_exhaustive()
     }
 }
 
 impl<'state> PhyParamTrackingTemperatureTransition<'state> {
-    pub(crate) fn transition_mut(
-        &mut self,
-    ) -> &mut crate::analog::temperature::PhyTemperatureTransition {
-        &mut self.child
+    /// The PHY's record, lent to the read beside the registers.
+    pub(crate) const fn record_mut(&mut self) -> &mut crate::record::PhyRecord {
+        self.state.record_mut()
     }
 
     fn lower(
@@ -801,25 +799,18 @@ impl<'state> PhyParamTrackingTemperatureTransition<'state> {
         if parent_action != PhyParamTrackingAction::TemperatureRead {
             return Err(PhyParamTrackingChildError::UnsupportedAction);
         }
-        Ok(Self {
-            child: crate::analog::temperature::PhyTemperatureTransition::new(),
-            state,
-        })
+        Ok(Self { state })
     }
 
     pub(crate) fn commit_observed(
         self,
+        outcome: crate::analog::temperature::PhyTemperatureOutcome,
         started: Option<u64>,
         completed: Option<u64>,
-    ) -> Result<PhyParamTrackingCompletion, Self> {
-        let crate::analog::temperature::PhyTemperatureAction::Complete(outcome) =
-            self.child.action()
-        else {
-            return Err(self);
-        };
+    ) -> PhyParamTrackingCompletion {
         self.state
             .apply_observed_temperature_outcome(outcome, started, completed);
-        Ok(PhyParamTrackingCompletion::TemperatureRead)
+        PhyParamTrackingCompletion::TemperatureRead
     }
 }
 

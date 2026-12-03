@@ -173,7 +173,7 @@ pub use {
     analog::{
         dcode::PhyDcodeOutcome, pbus::PhyPbusClearOutcome, temperature::PhyTemperatureOutcome,
     },
-    channel::PhyChipChannelFailure,
+    channel::{PhyChipChannelFailure, PhyChipChannelOutcome},
     rx::{
         gain::PhyRxGainInitOutcome,
         gain_calibration::{FINE_CODES as PHY_RX_FINE_DC_CODES, PhyRxGainDcQuality},

@@ -176,61 +176,54 @@ fn wrong_baseband_completion_preserves_the_exact_child_owner() {
     );
 }
 
+/// A temperature outcome without its state owner is refused and leaves
+/// the phase where it was; with the owner, the outcome is applied.
 #[test]
-fn wrong_temperature_completion_preserves_the_exact_child_owner() {
+fn a_temperature_without_its_state_owner_keeps_the_phase() {
+    let outcome = crate::analog::temperature::PhyTemperatureOutcome {
+        temperature: 24,
+        sensor_index: 2,
+        next_dac: 15,
+        found_dac: 15,
+    };
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::esp32s31_default());
     let mut transition = PhyRegisterTransition::with_production_config();
-    transition.phase = Some(super::Phase::Temperature(
-        crate::analog::temperature::PhyTemperatureTransition::new(),
-    ));
-
+    transition.phase = Some(super::Phase::Temperature);
     assert_eq!(
-        transition.advance_external(
-            &mut phy,
-            PhyRegisterCompletion::Temperature(
-                crate::analog::temperature::PhyTemperatureCompletion::CodeSampled { value: 0 },
-            )
-        ),
-        Err(super::PhyRegisterTransitionError::WrongCompletion)
+        transition.advance_external(&mut phy, PhyRegisterCompletion::Temperature(Ok(outcome))),
+        Err(super::PhyRegisterTransitionError::MissingStateOwner)
     );
-    assert!(matches!(
+    assert_eq!(
         transition.step_local(&mut phy).unwrap(),
-        PhyRegisterLocalStep::External(PhyRegisterAction::Temperature(
-            crate::analog::temperature::PhyTemperatureAction::ReadMasked { .. }
-        ))
+        PhyRegisterLocalStep::External(PhyRegisterAction::Temperature)
+    );
+    transition.temperature_control = Some(phy.register_temperature_control());
+    transition
+        .advance_external(&mut phy, PhyRegisterCompletion::Temperature(Ok(outcome)))
+        .unwrap();
+    assert!(matches!(
+        transition.phase,
+        Some(super::Phase::Tail(super::TailStep::BackupCalibration))
     ));
 }
 
+/// A temperature fault begins the cleanup with the fault as its failure.
 #[test]
-fn temperature_step_error_restores_the_terminal_child() {
-    let mut temperature = crate::analog::temperature::PhyTemperatureTransition::new();
-    let crate::analog::temperature::PhyTemperatureAction::ReadMasked { field } =
-        temperature.action()
-    else {
-        unreachable!()
-    };
-    temperature
-        .advance(
-            crate::analog::temperature::PhyTemperatureCompletion::MaskedRead { field, value: 5 },
-        )
-        .unwrap();
-    temperature
-        .advance(crate::analog::temperature::PhyTemperatureCompletion::CodeSampled { value: 128 })
-        .unwrap();
-
+fn a_temperature_fault_begins_the_cleanup() {
+    let fault = crate::fault::PhyFault::TemperatureDac;
     let mut phy = crate::state::PhyState::new(crate::state::PhyConfig::esp32s31_default());
-
     let mut transition = PhyRegisterTransition::with_production_config();
-    transition.phase = Some(super::Phase::Temperature(temperature));
-    assert_eq!(
-        transition.step_local(&mut phy),
-        Err(super::PhyRegisterTransitionError::MissingStateOwner)
-    );
-    transition.temperature_control = Some(phy.register_temperature_control());
-    assert_eq!(
-        transition.step_local(&mut phy).unwrap(),
-        PhyRegisterLocalStep::StateAdvanced
-    );
+    transition.phase = Some(super::Phase::Temperature);
+    transition
+        .advance_external(&mut phy, PhyRegisterCompletion::Temperature(Err(fault)))
+        .unwrap();
+    assert!(matches!(
+        transition.phase,
+        Some(super::Phase::Cleanup {
+            step: super::TailStep::CalibrationClockOff,
+            failure: super::PhyRegisterFailure::Temperature(crate::fault::PhyFault::TemperatureDac),
+        })
+    ));
 }
 
 #[test]

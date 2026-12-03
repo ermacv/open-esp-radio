@@ -138,7 +138,7 @@ pub(crate) fn cap_memory(
 ///
 /// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
 /// keeps its byte and `site`.
-pub(crate) fn frequency_i2c<K: SettleCounter + ?Sized>(
+pub(crate) fn frequency_i2c<K: SettleCounter + crate::executor::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: PhyFrequencyI2cRequest,
@@ -199,7 +199,10 @@ const SDM_REGISTER_SIX: Byte = routed_byte!(analog_i2c::sdm::low::LOW.address())
 ///
 /// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
 /// keeps its byte and [`WaitSite::ChannelFrequencyInit`].
-pub(crate) fn channel_frequency_init<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+pub(crate) fn channel_frequency_init<
+    D: PhyShortDelay,
+    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: PhyChannelFrequencyInitRequest,

@@ -945,3 +945,24 @@ impl<A: Answers> Answers for FrequencyAnswers<A> {
         }
     }
 }
+
+/// The answers of `rest`, with the temperature sensor's code reading
+/// `code`.
+#[derive(Clone, Copy, Debug)]
+pub struct SensorCode<A> {
+    /// The code a read of the sensor's output finds.
+    pub code: u8,
+    /// The answers of every other word.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for SensorCode<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::tsens::ctrl;
+        if read.block == "lp_tsens" && read.offset == ctrl::OFFSET {
+            (read.written() & !ctrl::OUT_MASK) | u32::from(self.code)
+        } else {
+            self.rest.answer(read)
+        }
+    }
+}

@@ -145,6 +145,7 @@ fn temperature_outcome_is_single_and_scoped_to_the_active_child() {
         temperature: 61,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     };
     let mut outside = Recorder::default();
     outside.observe_temperature(outcome);
@@ -540,26 +541,6 @@ fn a_release_without_a_set_invalidates_the_report() {
     let mut recorder = Recorder::default();
     recorder.observe(Operation::GrantProtectCommon, Event::Completed, 10);
     assert!(recorder.report().invalid);
-}
-
-#[test]
-fn preparation_trace_reports_truncation_without_losing_the_failure() {
-    use oer_portable_clock::Clock;
-    let clock = oer_portable_time_virtual::VirtualClock::<1>::new();
-    let mut trace = ReadinessTrace::default();
-    trace.command_started(clock.now());
-    for index in 0..21 {
-        clock
-            .advance(oer_portable_time::Duration::from_micros(1))
-            .expect("time fits");
-        trace.checked(clock.now(), index == 0, true, None);
-    }
-    trace.checked(clock.now(), false, false, Some((0, 19)));
-    assert_eq!(trace.not_ready_samples().len(), 16);
-    assert!(!trace.complete());
-    assert_eq!(trace.failure_busy, Some(0));
-    assert_eq!(trace.failure_elapsed_micros, 21);
-    assert_eq!(trace.failure_lateness_micros, 19);
 }
 
 #[test]

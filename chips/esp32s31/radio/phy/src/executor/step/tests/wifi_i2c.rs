@@ -23,10 +23,11 @@ use crate::{
 
 fn state(temperature: i16) -> PhyState {
     let mut state = PhyState::new(PhyConfig::production());
-    state.apply_temperature_outcome(PhyTemperatureOutcome {
+    state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
         temperature,
         sensor_index: 3,
         next_dac: 4,
+        found_dac: 4,
     });
     state
 }

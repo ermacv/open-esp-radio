@@ -67,7 +67,6 @@ reset or retained-sleep wakeup replay.
 | [The one owner](src/owner.rs) and its [target operations](src/target_port/owner.rs) | The state's place, the registered handle, the proofs of RF open and closed, and when a tracking pass is due | The registered state has its own type; RF open and closed are proofs the operations take and give |
 | [Tracking graphs](src/tracking.rs) and [executor](src/executor.rs) | Execute selected children and validate their completions | No independent RF arbitration |
 | [Target port](src/target_port.rs), [family PHY](../../../family/radio/phy/README.md) and [HAL PHY](../../hal/src/radio/phy.rs) | Driver sequences over owned HAL register atoms | Hardware access is borrowed from the admitted owner |
-| [Analog register bus](../../../family/drivers/regi2c/README.md) | Field, configuration and parallel transitions of the vendor analog-I2C leaves | The transitions touch no bus; the target port and HAL drive them |
 | [Hardware coex control](../../../family/radio/coex/README.md) | Recovered timer requests, PTI, clock conversion and withdrawal accounting | Programmed timer identity is not an RF grant |
 
 ```mermaid
@@ -322,17 +321,18 @@ after the limit is seen. This is a readiness policy, not a minimum delay or a
 The retained-wake frequency-ready edge already belongs to an asynchronous
 transaction and retries through the timer in 10 µs steps.
 
-The final temperature child of parameter tracking uses the private
-[`executor::step`](src/executor/step.rs) transport driver. Its read, masked
-read/modify/write and sensor-code atoms share the driver's cooperative batching.
-The first bus completion sample follows a 1 µs timer backoff; not-ready retries
-use the caller's timer. This retry cadence is separate from a vendor minimum
-settle. T7's named answer window is our 100 µs budget from completed command
-publication. The bus is sampled before judging the deadline: a completed
-answer is accepted even after a late resume; only a still-busy bus times out.
-The existing temperature graph owns conversion, range writes and dated commit.
-Letting it go ends its borrows; the operation's proof is gone with it.
-At `Runnable`, the driver continues while CPU admission allows; otherwise it
+The temperature read ([`analog::temperature`](src/analog/temperature/procedure.rs))
+is a plain function, `phy_tsens_temp_read` whole: the sensor's DAC read, the
+reset DAC primed to the first range's, the code sampled, the temperature
+computed in its range and the range's DAC written when the temperature lies
+outside it. Each bus call is one analog-bus transaction, each wait one 20 µs
+observation settle. A DAC written is a const-built field value; a DAC read
+from the bus outside the sensor's table is `PhyFault::TemperatureDac`, its
+code in the record, and nothing is sampled or written. The final temperature child of parameter tracking, the
+close's observation and the registration's reads call it.
+
+The [`executor::step`](src/executor/step.rs) transport driver runs the
+remaining tracking atoms with cooperative batching. At `Runnable`, the driver continues while CPU admission allows; otherwise it
 self-wakes and returns `Pending` without a timer. A future `WaitAt` constructs
 and polls the timer; an already reached `WaitAt` still yields once before
 another hardware step. The gap between RMW commands has no command in
@@ -397,7 +397,7 @@ The timing mechanisms have different scopes:
 | Mechanism | Meaning | Enforcement / limitation |
 | --- | --- | --- |
 | Vendor minimum settle | Wait at least the required time after a hardware action | Named 1–20 µs settles count cycles on the counter beside the caller's timer; longer settles use the timer. Preemption can lengthen them. |
-| Readiness deadline | Our bound for observing completion or giving up on busy hardware | Direct observations use 20 µs; T7 accepts a completed answer after its 100 µs busy window; SAR gives up after 40 µs without a ready sample and accepts any ready sample. These are not vendor maximum delays. |
+| Readiness deadline | Our bound for observing completion or giving up on busy hardware | Direct observations use 20 µs; SAR gives up after 40 µs without a ready sample and accepts any ready sample. These are not vendor maximum delays. |
 | CPU admission | Decide whether another complete atom may run | Stop at a ready peer or 900 µs admission threshold, reserving 100 µs toward the 1 ms contract. No universal atom/poll elapsed-time cutoff. |
 | RF admission | Decide whether the shared RF transaction may start | Pending tracking state and the owned PHY transaction; grant-protect brackets request hardware arbitration. No hard-window calendar, grant proof or one-period deferral bound. |
 

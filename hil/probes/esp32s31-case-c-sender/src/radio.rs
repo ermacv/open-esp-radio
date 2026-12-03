@@ -26,10 +26,12 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyTargetObserver, PhyCalibrationIdentity, PhyConfig, PhyRegisterConfig, PhyState,
-    PhyTargetObserver, PhyTxTargetPowerProfile, RomShortDelay, enable_wifi_rx,
+    NoopPhyTargetObserver, PhyCalibrationIdentity, PhyChipChannelOutcome, PhyConfig,
+    PhyRegisterConfig, PhyState, PhyTargetObserver, PhyTemperatureOutcome, PhyTxTargetPowerProfile,
+    RomShortDelay, enable_wifi_rx,
     executor::wait::{Polled, WaitTally, Waited},
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
+    record::{PhyRecord, Transaction, WaitSite},
 };
 use oer_hil_services_radio_pair as service;
 use oer_portable_clock::Clock as _;
@@ -63,22 +65,36 @@ pub(crate) type CooperativeTimer<'t> = oer_chips_esp32s31_radio_phy::executor::w
     &'t WaitBook,
 >;
 
-/// The session's waits and polls of readiness since it was last read, by
-/// kind.
+/// The session's waits and polls of readiness by kind: those since it was
+/// last read, and the last registration's, kept for its request.
 #[derive(Default)]
-pub(crate) struct WaitBook(core::cell::Cell<service::Waits>);
+pub(crate) struct WaitBook {
+    running: core::cell::Cell<service::Waits>,
+    registration: core::cell::Cell<service::Waits>,
+}
 
 impl WaitBook {
     /// The waits since the last read, and an empty book.
     pub(crate) fn take(&self) -> service::Waits {
-        self.0.take()
+        self.running.take()
+    }
+
+    /// The waits since the last read are the registration's that just
+    /// ended, whether it completed or failed.
+    pub(crate) fn registered(&self) {
+        self.registration.set(self.running.take());
+    }
+
+    /// The last registration's waits; none when no registration ran.
+    pub(crate) fn registration(&self) -> service::Waits {
+        self.registration.get()
     }
 }
 
 impl WaitTally for WaitBook {
     const COUNTS: bool = true;
     fn waited(&self, kind: Waited, asked_micros: u64, taken_micros: u64) {
-        let mut waits = self.0.get();
+        let mut waits = self.running.get();
         let wait = match kind {
             Waited::SettleSpun => &mut waits.settle_spun,
             Waited::SettleTimed => &mut waits.settle_timed,
@@ -90,20 +106,129 @@ impl WaitTally for WaitBook {
         wait.count = wait.count.saturating_add(1);
         wait.asked_micros = wait.asked_micros.saturating_add(saturated(asked_micros));
         wait.taken_micros = wait.taken_micros.saturating_add(saturated(taken_micros));
-        self.0.set(waits);
+        self.running.set(waits);
     }
     fn polled(&self, kind: Polled, reads: u32, ready: bool, taken_micros: u64) {
-        let mut waits = self.0.get();
+        let mut waits = self.running.get();
+        let polls = &mut waits.polls;
         let poll = match kind {
-            Polled::DcIqReadiness => &mut waits.polls.dc_iq_readiness,
-            Polled::ToneSarReady => &mut waits.polls.tone_sar_ready,
-            Polled::PwdetReady => &mut waits.polls.pwdet_ready,
+            Polled::DcIqReadiness => &mut polls.dc_iq_readiness,
+            Polled::ToneSarReady => &mut polls.tone_sar_ready,
+            Polled::PwdetReady => &mut polls.pwdet_ready,
+            Polled::FrequencyReady => &mut polls.frequency_ready,
+            Polled::RfpllLock => &mut polls.rfpll_lock,
+            Polled::BusCommand => &mut polls.bus_command,
+            Polled::PbusForceTest => &mut polls.pbus_force_test,
+            Polled::SdmStable => &mut polls.sdm_stable,
+            Polled::ChargePumpLock => &mut polls.charge_pump_lock,
         };
+        let taken = saturated(taken_micros);
         poll.count = poll.count.saturating_add(1);
         poll.reads = poll.reads.saturating_add(reads);
         poll.ready = poll.ready.saturating_add(u32::from(ready));
-        poll.taken_micros = poll.taken_micros.saturating_add(saturated(taken_micros));
-        self.0.set(waits);
+        poll.taken_micros = poll.taken_micros.saturating_add(taken);
+        poll.most_reads = poll.most_reads.max(reads);
+        poll.longest_micros = poll.longest_micros.max(taken);
+        self.running.set(waits);
+    }
+}
+
+/// The DAC the first temperature read of an operation found on the bus:
+/// the first a tracking pass or a channel selection reports. The probe
+/// reads it after the registration and after each wake.
+#[derive(Default)]
+pub(crate) struct FirstDac(core::cell::Cell<Option<u8>>);
+
+impl FirstDac {
+    /// The DAC the first read found, if a read ran.
+    pub(crate) fn get(&self) -> Option<u8> {
+        self.0.get()
+    }
+
+    fn seen(&self, found: u8) {
+        if self.0.get().is_none() {
+            self.0.set(Some(found));
+        }
+    }
+}
+
+impl PhyTargetObserver for &FirstDac {
+    fn temperature_completed(&mut self, outcome: PhyTemperatureOutcome) {
+        self.seen(outcome.found_dac);
+    }
+    fn channel_completed(&mut self, outcome: PhyChipChannelOutcome, _operations: u32) {
+        self.seen(outcome.temperature.found_dac);
+    }
+}
+
+/// The PHY's record as the service reports it.
+pub(crate) fn phy_record_of(record: &PhyRecord) -> service::PhyRecord {
+    service::PhyRecord {
+        count: record.count(),
+        last: record.last().map(|last| service::ExhaustedWait {
+            site: site_of(last.site),
+            transaction: match last.transaction {
+                Transaction::Pbus(_) => service::Transaction::Pbus,
+                Transaction::AnalogBus(_) => service::Transaction::AnalogBus,
+                Transaction::RfpllLock => service::Transaction::RfpllLock,
+                Transaction::FrequencyReady => service::Transaction::FrequencyReady,
+                Transaction::SdmStable => service::Transaction::SdmStable,
+                Transaction::ChargePumpLock => service::Transaction::ChargePumpLock,
+                Transaction::TemperatureDac(_) => service::Transaction::TemperatureDac,
+            },
+        }),
+    }
+}
+
+/// A wait's site as the service names it.
+const fn site_of(site: WaitSite) -> service::WaitSite {
+    use service::WaitSite as S;
+    match site {
+        WaitSite::WakePbusClear => S::WakePbusClear,
+        WaitSite::TrackingPbusClear => S::TrackingPbusClear,
+        WaitSite::ColdPbusClear => S::ColdPbusClear,
+        WaitSite::ColdForceTest => S::ColdForceTest,
+        WaitSite::RxGain => S::RxGain,
+        WaitSite::RxSaturation => S::RxSaturation,
+        WaitSite::RxIqGain => S::RxIqGain,
+        WaitSite::RxIqInit => S::RxIqInit,
+        WaitSite::RxDcOffset => S::RxDcOffset,
+        WaitSite::TxCalibrationEnvironment => S::TxCalibrationEnvironment,
+        WaitSite::TxDcOffset => S::TxDcOffset,
+        WaitSite::TxDcPowerDetector => S::TxDcPowerDetector,
+        WaitSite::TxDcPowerDetectorSearch => S::TxDcPowerDetectorSearch,
+        WaitSite::TxIq => S::TxIq,
+        WaitSite::TxPowerDetector => S::TxPowerDetector,
+        WaitSite::BluetoothTxPower => S::BluetoothTxPower,
+        WaitSite::RxProgramField => S::RxProgramField,
+        WaitSite::TrackingField => S::TrackingField,
+        WaitSite::TxCalibrationField => S::TxCalibrationField,
+        WaitSite::TxIqField => S::TxIqField,
+        WaitSite::ChannelFrequencyInit => S::ChannelFrequencyInit,
+        WaitSite::CrystalDutyFrequency => S::CrystalDutyFrequency,
+        WaitSite::BluetoothTxGainFrequency => S::BluetoothTxGainFrequency,
+        WaitSite::RxIqInitFrequency => S::RxIqInitFrequency,
+        WaitSite::TxIqInitFrequency => S::TxIqInitFrequency,
+        WaitSite::RxProgramFrequency => S::RxProgramFrequency,
+        WaitSite::TxCapFrequency => S::TxCapFrequency,
+        WaitSite::TxPowerFrequency => S::TxPowerFrequency,
+        WaitSite::BasebandDcode => S::BasebandDcode,
+        WaitSite::TrackingDcode => S::TrackingDcode,
+        WaitSite::WakeClockGenerator => S::WakeClockGenerator,
+        WaitSite::WakeFrequencyI2c => S::WakeFrequencyI2c,
+        WaitSite::ColdOpenI2c => S::ColdOpenI2c,
+        WaitSite::WakeOpenI2c => S::WakeOpenI2c,
+        WaitSite::ColdI2cConfiguration => S::ColdI2cConfiguration,
+        WaitSite::WakeI2cConfiguration => S::WakeI2cConfiguration,
+        WaitSite::ColdRcCalibration => S::ColdRcCalibration,
+        WaitSite::ColdChargePump => S::ColdChargePump,
+        WaitSite::BasebandTemperatureFirst => S::BasebandTemperatureFirst,
+        WaitSite::BasebandTemperatureSecond => S::BasebandTemperatureSecond,
+        WaitSite::RegistrationTemperature => S::RegistrationTemperature,
+        WaitSite::ChannelTemperature => S::ChannelTemperature,
+        WaitSite::TrackingTemperature => S::TrackingTemperature,
+        WaitSite::TxIqTemperature => S::TxIqTemperature,
+        WaitSite::CloseTemperature => S::CloseTemperature,
     }
 }
 
@@ -248,16 +373,18 @@ pub(crate) async fn register<'a, 't>(
     Ok((registered.open, polls))
 }
 
-/// The PHY's tracking pass, when one is due.
+/// The PHY's tracking pass, when one is due, its temperature read's DAC
+/// told to `dac`.
 pub(crate) async fn track_if_due<'a, 't>(
     open: RfOpen<'a, 't>,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
+    dac: &FirstDac,
 ) -> Result<RfOpen<'a, 't>, Failure> {
     if let Tracking::NotBefore(_) = tracking_due(open.state(), timer.now()) {
         return Ok(open);
     }
-    track(open, platform, NoopPhyTargetObserver).await
+    track(open, platform, dac).await
 }
 
 /// The PHY's tracking pass, observed by `observer`.
@@ -274,15 +401,20 @@ pub(crate) async fn track<'a, 't>(
 }
 
 /// The channel's selection, by its primary number (20 MHz), over the
-/// registers the guard's domain and Wi-Fi's client lend.
+/// registers the guard's domain and Wi-Fi's client lend, its temperature
+/// read's DAC told to `dac`: RF's proof and the selection's time in
+/// microseconds.
 async fn tune<'a, 't>(
     open: RfOpen<'a, 't>,
     clocked: &mut WifiClocked,
     platform: &mut (),
     channel: Ghz2_4Channel,
-) -> Result<RfOpen<'a, 't>, Failure> {
-    let mut observer = NoopPhyTargetObserver;
-    apart!(oer_chips_esp32s31_radio_phy::select_channel(
+    timer: &CooperativeTimer<'_>,
+    dac: &FirstDac,
+) -> Result<(RfOpen<'a, 't>, u32), Failure> {
+    let mut observer = dac;
+    let began = timer.now();
+    let open = apart!(oer_chips_esp32s31_radio_phy::select_channel(
         open,
         clocked,
         platform,
@@ -290,7 +422,8 @@ async fn tune<'a, 't>(
         CBW,
         &mut observer,
     ))
-    .map_err(|_| (phase::CHANNEL, 1))
+    .map_err(|_| (phase::CHANNEL, 1))?;
+    Ok((open, micros_between(began, timer.now())))
 }
 
 /// What stays held for the run beside the radio: coexistence, and the
@@ -314,8 +447,10 @@ pub(crate) struct Brought<'a, 't> {
     pub(crate) register_polls: u32,
     /// The registration's time, in microseconds.
     pub(crate) register_micros: u32,
-    /// The registration's waits, by kind.
-    pub(crate) waits: service::Waits,
+    /// The bring-up's channel selection, in microseconds.
+    pub(crate) channel_micros: u32,
+    /// The DAC the first temperature read after the registration found.
+    pub(crate) temperature_dac: Option<u8>,
     pub(crate) clocked: WifiClocked,
     pub(crate) first: MacFirstReset,
     pub(crate) walker: WifiRxDmaRegisters,
@@ -410,10 +545,11 @@ pub(crate) async fn bring_up<'a, 't>(
     } = rest;
     let _before = timer.tally().take();
     let began = timer.now();
-    let (mut open, register_polls) =
-        register(timer, radio, right, memory, platform, identity).await?;
+    let registered = register(timer, radio, right, memory, platform, identity).await;
     let register_micros = micros_between(began, timer.now());
-    let waits = timer.tally().take();
+    // The registration's waits are kept whether it completed or failed.
+    timer.tally().registered();
+    let (mut open, register_polls) = registered?;
     let coexisting = open.radio().enter_coex(coex);
     let (cold, walker) = WifiCold::from_partition(wifi);
     let powered = cold.power_up(open.radio());
@@ -424,11 +560,13 @@ pub(crate) async fn bring_up<'a, 't>(
         let platform = radio.observe_platform_clocks(&observed.1);
         crate::pair::power_words(observed, platform)
     };
-    let mut open = track_if_due(open, timer, platform).await?;
+    let dac = FirstDac::default();
+    let mut open = track_if_due(open, timer, platform, &dac).await?;
     enable_wifi_rx(&mut open);
     let channel =
         Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20).map_err(|_| (phase::CHANNEL, 0))?;
-    let mut open = apart!(tune(open, &mut clocked, platform, channel))?;
+    let (mut open, channel_micros) =
+        apart!(tune(open, &mut clocked, platform, channel, timer, &dac))?;
     let ceiling = Country::new(*b"DE")
         .ok()
         .and_then(RegulatoryDomain::of)
@@ -468,7 +606,8 @@ pub(crate) async fn bring_up<'a, 't>(
         open,
         register_polls,
         register_micros,
-        waits,
+        channel_micros,
+        temperature_dac: dac.get(),
         clocked,
         first,
         walker,
@@ -486,8 +625,10 @@ pub(crate) async fn bring_up<'a, 't>(
 }
 
 /// The cold preparation (S5) with the walker's registers lent, then the
-/// channel (S6): the preparation's proof, which the core's opening takes.
-/// A failed preparation gives none, and RF's proof does not come back.
+/// channel (S6), its temperature read's DAC told to `dac`: the
+/// preparation's proof, which the core's opening takes, and the channel's
+/// time in microseconds. A failed preparation gives none, and RF's proof
+/// does not come back.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is one owner the preparation borrows"
@@ -502,15 +643,16 @@ pub(crate) async fn prepare<'a, 't>(
     channel: Ghz2_4Channel,
     timer: &CooperativeTimer<'_>,
     platform: &mut (),
-) -> Result<(MacPrepared, RfOpen<'a, 't>), Failure> {
+    dac: &FirstDac,
+) -> Result<(MacPrepared, RfOpen<'a, 't>, u32), Failure> {
     let (_outcome, prepared) = {
         let mut hal = clocked.cold_mac_hal(walker);
         initialize_wifi_mac(reset, sources, &mut hal, timer, mac)
             .await
             .map_err(|_| (phase::MAC_COLD, 0))?
     };
-    let open = apart!(tune(open, clocked, platform, channel))?;
-    Ok((prepared, open))
+    let (open, channel_micros) = apart!(tune(open, clocked, platform, channel, timer, dac))?;
+    Ok((prepared, open, channel_micros))
 }
 
 /// The microseconds from `began` to `ended`, saturated.

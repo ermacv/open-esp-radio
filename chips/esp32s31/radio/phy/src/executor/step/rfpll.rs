@@ -31,6 +31,18 @@ impl<C: oer_portable_settle::SettleCounter + ?Sized> oer_portable_settle::Settle
     }
 }
 
+impl<C: crate::executor::wait::WaitTally + ?Sized> crate::executor::wait::WaitTally
+    for OutlinedClock<'_, C>
+{
+    const COUNTS: bool = C::COUNTS;
+    fn waited(&self, kind: crate::executor::wait::Waited, asked: u64, taken: u64) {
+        self.0.waited(kind, asked, taken);
+    }
+    fn polled(&self, kind: crate::executor::wait::Polled, reads: u32, ready: bool, taken: u64) {
+        self.0.polled(kind, reads, ready, taken);
+    }
+}
+
 pub(crate) enum Cursor<'a> {
     #[cfg(test)]
     Search(&'a mut crate::tracking::rfpll::search::Search),

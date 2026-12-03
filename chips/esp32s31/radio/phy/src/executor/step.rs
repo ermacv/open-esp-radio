@@ -3,16 +3,12 @@ mod channel_gain;
 mod io;
 pub(crate) mod power;
 pub(crate) mod rfpll;
-pub(crate) mod temperature;
 pub(crate) mod wifi_i2c;
 pub(crate) use io::Registers;
 use oer_portable_cooperate::CooperativeTimer as Timer;
 
 use crate::executor::wait::Waited;
-use crate::{
-    calibration::cold::{PhyColdI2cAction, PhyColdI2cObservation, PhyColdI2cTransaction},
-    tracking::observation::{EngineTiming, ReadinessTrace},
-};
+use crate::tracking::observation::EngineTiming;
 use core::{
     future::Future,
     pin::Pin,
@@ -27,21 +23,6 @@ const RETRY: Duration = Duration::from_micros(1);
 
 // Leave 100 us for admission, one <=50-us atom and the return path.
 const POLL_ADMISSION_MICROS: u64 = oer_portable_cooperate::POLL_ADMISSION_MICROS as u64;
-
-// T7's answer window: the hardware boundary is 20 us. It starts when command
-// publication returns, yields the CPU, and does not delay a ready result. A
-// late resume never fails an edge on its own: the bus is sampled before the
-// window decides a timeout, so the window bounds only how long a busy bus is
-// awaited, not the executor's resume lateness.
-pub(crate) const T7_ANSWER_MICROS: u64 = 100;
-
-#[derive(Clone, Copy)]
-pub(crate) enum I2cTiming {
-    /// The step tests' plain transaction timing.
-    #[cfg(test)]
-    Direct,
-    Temperature,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Failure {
@@ -66,8 +47,6 @@ enum Work<'a> {
         gain: channel_gain::Cursor,
     },
     Rfpll(rfpll::Run<'a>),
-    I2c(&'a mut PhyColdI2cTransaction),
-    Code(Option<u8>),
 }
 
 pub(crate) struct Job<'a> {
@@ -75,43 +54,23 @@ pub(crate) struct Job<'a> {
     // Transport answer deadline, or RFPLL's earliest status time after a
     // completed capacitor write. RFPLL never arms a timer from this field.
     deadline: Instant,
-    temperature: bool,
     rfpll_observed: bool,
-    first_wait: bool,
     finished: bool,
-    start_pending: bool,
     /// One completed edge, consumed by the poll recorder at its exit.
     ready_started: Option<Instant>,
 }
 impl<'a> Job<'a> {
-    fn new(work: Work<'a>, now: Instant, temperature: bool) -> Result<Self, Failure> {
+    fn new(work: Work<'a>, now: Instant) -> Result<Self, Failure> {
         Ok(Self {
             work,
             deadline: deadline(now)?,
-            temperature,
             rfpll_observed: false,
-            first_wait: false,
             finished: false,
-            start_pending: temperature,
             ready_started: None,
         })
     }
-    pub(crate) fn i2c(
-        transaction: &'a mut PhyColdI2cTransaction,
-        now: Instant,
-        timing: I2cTiming,
-    ) -> Result<Self, Failure> {
-        Self::new(
-            Work::I2c(transaction),
-            now,
-            matches!(timing, I2cTiming::Temperature),
-        )
-    }
     pub(crate) fn rfpll(cursor: rfpll::Cursor<'a>, now: Instant) -> Result<Self, Failure> {
-        Self::new(Work::Rfpll(rfpll::Run::new(cursor)), now, false)
-    }
-    pub(crate) fn code(now: Instant) -> Result<Self, Failure> {
-        Self::new(Work::Code(None), now, false)
+        Self::new(Work::Rfpll(rfpll::Run::new(cursor)), now)
     }
     pub(crate) fn channel(
         binding: &'a mut Option<crate::channel::PhyChipChannelExternalBinding>,
@@ -125,7 +84,6 @@ impl<'a> Job<'a> {
                 gain: channel_gain::Cursor::default(),
             },
             now,
-            false,
         )?;
         job.deadline = Instant::from_micros(u64::MAX);
         Ok(job)
@@ -134,17 +92,8 @@ impl<'a> Job<'a> {
     pub(crate) fn channel_maximum_entries(&self) -> [u8; 2] {
         match &self.work {
             Work::Channel { gain, .. } => gain.maximum_entries(),
-            _ => [0; 2],
+            Work::Rfpll(_) => [0; 2],
         }
-    }
-
-    pub(crate) fn code_value(&self) -> Result<u8, Failure> {
-        if let Work::Code(Some(value)) = self.work
-            && self.finished
-        {
-            return Ok(value);
-        }
-        Err(Failure::Binding)
     }
 
     /// One admitted hardware checkpoint, or terminal software-only recognition.
@@ -154,7 +103,9 @@ impl<'a> Job<'a> {
     #[inline(never)]
     fn advance_one<
         D: super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
     >(
         &mut self,
         io: Io<'_>,
@@ -176,7 +127,9 @@ impl<'a> Job<'a> {
     }
     fn advance<
         D: super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
     >(
         &mut self,
         mut io: Io<'_>,
@@ -184,7 +137,6 @@ impl<'a> Job<'a> {
         now: Instant,
     ) -> Result<Step, Failure> {
         self.ready_started = None;
-        self.first_wait = false;
         match &mut self.work {
             Work::Channel {
                 binding,
@@ -195,91 +147,19 @@ impl<'a> Job<'a> {
                     return Ok(Step::Complete);
                 }
                 self.ready_started = Some(clock.now());
-                return if io.channel::<D, _>(clock, binding, completion, gain)? {
+                if io.channel::<D, _>(clock, binding, completion, gain)? {
                     Ok(Step::WaitAt(
                         now.checked_add(RETRY).ok_or(Failure::DeadlineOverflow)?,
                     ))
                 } else {
                     Ok(Step::Runnable)
-                };
+                }
             }
             Work::Rfpll(run) => {
-                return io.advance_rfpll::<D, _>(
-                    clock,
-                    run,
-                    &mut self.deadline,
-                    self.rfpll_observed,
-                );
-            }
-            Work::Code(code) => {
-                if code.is_some() {
-                    return Ok(Step::Complete);
-                }
-                *code = Some(io.temperature_code());
-                return Ok(Step::Runnable);
-            }
-            Work::I2c(transaction) => {
-                if matches!(transaction.action(), PhyColdI2cAction::Complete(_)) {
-                    return Ok(Step::Complete);
-                }
-                // No command is in flight while Runnable waits for the next
-                // poll. Bound a busy-at-start retry from its first attempt,
-                // rather than charging that voluntary yield to hardware.
-                if self.start_pending {
-                    self.deadline = deadline(now)?;
-                    self.start_pending = false;
-                }
-                // The bus is sampled before the deadline is judged: a resume
-                // late after the hardware answered consumes that answer, and
-                // a start busy at its deadline gets this last attempt. Only
-                // a bus still busy at or after the deadline times out below.
-                match transaction.action() {
-                    PhyColdI2cAction::StartRead { .. } | PhyColdI2cAction::StartWrite { .. } => {
-                        if io.i2c(transaction, true)? == PhyColdI2cObservation::EdgeConsumed {
-                            self.deadline = if self.temperature {
-                                answer_deadline(now)?
-                            } else {
-                                deadline(now)?
-                            };
-                            if !self.temperature {
-                                return Ok(Step::Runnable);
-                            }
-                            self.first_wait = true;
-                        }
-                    }
-                    _ => {
-                        if io.i2c(transaction, false)? == PhyColdI2cObservation::EdgeConsumed {
-                            // The checked command answer deadline retains its publication timestamp.
-                            self.ready_started = Some(Instant::from_micros(
-                                self.deadline.as_micros().wrapping_sub(if self.temperature {
-                                    T7_ANSWER_MICROS
-                                } else {
-                                    EDGE_MICROS
-                                }),
-                            ));
-                            if !matches!(transaction.action(), PhyColdI2cAction::Complete(_)) {
-                                self.deadline = deadline(now)?;
-                                self.start_pending = self.temperature;
-                            }
-                            return Ok(Step::Runnable);
-                        }
-                    }
-                }
+                io.advance_rfpll::<D, _>(clock, run, &mut self.deadline, self.rfpll_observed)
             }
         }
-        if now >= self.deadline {
-            return Err(Failure::TimedOut);
-        }
-        Ok(Step::WaitAt(
-            now.checked_add(RETRY)
-                .ok_or(Failure::DeadlineOverflow)?
-                .min(self.deadline),
-        ))
     }
-}
-fn answer_deadline(now: Instant) -> Result<Instant, Failure> {
-    now.checked_add(Duration::from_micros(T7_ANSWER_MICROS))
-        .ok_or(Failure::DeadlineOverflow)
 }
 fn deadline(now: Instant) -> Result<Instant, Failure> {
     now.checked_add(Duration::from_micros(EDGE_MICROS))
@@ -334,7 +214,6 @@ pin_project_lite::pin_project! {
         registers: &'a mut R,
         timer: &'a T,
         rfpll: Option<&'a mut crate::tracking::observation::RfpllEngineTrace>,
-        trace: Option<&'a mut ReadinessTrace>,
         make_wait: M,
         gate: Gate,
     }
@@ -435,13 +314,6 @@ impl<
         let batch_started = started.unwrap_or_else(|| clock.now());
         let result = loop {
             if *this.gate == Gate::Yield {
-                if let Some(trace) = this.trace.as_deref_mut()
-                    && let RouteProj::Transport { wait_at, .. } = &route
-                {
-                    trace.yield_resumed(
-                        clock.now().saturating_duration_since(**wait_at).as_micros(),
-                    );
-                }
                 if T::COUNTS
                     && let RouteProj::Transport { waited_from, .. } = &route
                 {
@@ -489,44 +361,17 @@ impl<
             }
             let (step, now) = match &mut route {
                 RouteProj::Transport { job, stats, .. } => {
-                    let sample = this.trace.as_ref().and_then(|_| match &job.work {
-                        Work::I2c(t) => match t.action() {
-                            PhyColdI2cAction::StartRead { .. }
-                            | PhyColdI2cAction::StartWrite { .. } => Some(None),
-                            PhyColdI2cAction::AwaitReadCompletionEdge { .. }
-                            | PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
-                                Some(Some(job.first_wait))
-                            }
-                            PhyColdI2cAction::Complete(_) => None,
-                        },
-                        _ => None,
-                    });
                     let now = if matches!(&job.work, Work::Rfpll(_)) {
                         Instant::EPOCH
                     } else {
                         clock.now()
                     };
-                    let mut step = this.registers.advance::<D, _>(job, *this.timer, now);
-                    if job.first_wait {
-                        match answer_deadline(clock.now()) {
-                            Ok(at) => job.deadline = at,
-                            Err(error) => step = Step::Failure(error),
-                        }
-                    }
+                    let step = this.registers.advance::<D, _>(job, *this.timer, now);
                     if stats.is_some()
                         && let Some(at) = job.ready_started.take()
                     {
                         let at = *ready_started.get_or_insert(at);
                         ready_elapsed = Some(clock.now().saturating_duration_since(at));
-                    }
-                    if let (Some(trace), Some(sample)) = (this.trace.as_deref_mut(), sample) {
-                        if let Some(first) = sample {
-                            trace_checked(trace, *this.registers, now, first, step, resumed);
-                        } else if job.first_wait {
-                            trace.command_started(clock.now());
-                        } else {
-                            // Neither a sample nor the job's first wait: nothing is traced.
-                        }
                     }
                     (step, now)
                 }
@@ -573,11 +418,6 @@ impl<
                     }
                     *this.gate = Gate::Yield;
                     context.waker().wake_by_ref();
-                    if this.trace.is_some()
-                        && let RouteProj::Transport { wait_at, .. } = &mut route
-                    {
-                        **wait_at = clock.now();
-                    }
                     if T::COUNTS
                         && let RouteProj::Transport { waited_from, .. } = &mut route
                     {
@@ -593,11 +433,7 @@ impl<
                     let RouteProj::Transport { job, .. } = &route else {
                         break Poll::Ready(Err(Failure::Binding));
                     };
-                    if job.first_wait {
-                        at
-                    } else {
-                        at.min(job.deadline)
-                    }
+                    at.min(job.deadline)
                 }
             };
             let RouteProj::Transport {
@@ -643,32 +479,6 @@ impl<
     }
 }
 
-// Keep failure/status accounting off the hardware dispatch path.
-#[inline(never)]
-fn trace_checked<R: Registers>(
-    trace: &mut ReadinessTrace,
-    registers: &mut R,
-    now: Instant,
-    first: bool,
-    step: Step,
-    resumed: Option<(Instant, Instant)>,
-) {
-    let failure = if step == Step::Failure(Failure::TimedOut) {
-        Some((
-            registers.i2c_status(),
-            resumed.map_or(0, |(at, now)| now.saturating_duration_since(at).as_micros()),
-        ))
-    } else {
-        None
-    };
-    trace.checked(
-        now,
-        first,
-        matches!(step, Step::WaitAt(_)) || failure.is_some_and(|(busy, _)| busy != 0),
-        failure,
-    );
-}
-
 #[inline(never)]
 fn poll_timer<F: Future<Output = ()>>(wait: Pin<&mut F>, context: &mut Context<'_>) -> Poll<()> {
     wait.poll(context)
@@ -684,7 +494,6 @@ fn driver<
     input: Input<'a, 'j>,
     registers: &'a mut R,
     timer: &'a T,
-    trace: Option<&'a mut ReadinessTrace>,
     rfpll: Option<&'a mut crate::tracking::observation::RfpllEngineTrace>,
 ) -> impl Engine + 'a {
     let route = match input {
@@ -711,7 +520,6 @@ fn driver<
         registers,
         timer,
         rfpll,
-        trace,
         make_wait: |timer: &'a T, at| timer.wait_until(at),
         gate: Gate::Idle,
     }
@@ -727,16 +535,9 @@ pub(crate) fn drive<
     registers: &'a mut R,
     timer: &'a T,
     stats: Option<&'a mut EngineTiming>,
-    trace: Option<&'a mut ReadinessTrace>,
     rfpll: Option<&'a mut crate::tracking::observation::RfpllEngineTrace>,
 ) -> impl Future<Output = Result<(), Failure>> + 'a {
-    driver::<D, _, _>(
-        Input::Transport { job, stats },
-        registers,
-        timer,
-        trace,
-        rfpll,
-    )
+    driver::<D, _, _>(Input::Transport { job, stats }, registers, timer, rfpll)
 }
 
 pin_project_lite::pin_project! {
@@ -765,13 +566,7 @@ pub(crate) fn drive_calibration<
     stats: Option<&'a mut EngineTiming>,
 ) -> impl Future<Output = Result<(), Failure>> + 'a {
     CalibrationTrace {
-        inner: driver::<D, _, _>(
-            Input::Transport { job, stats },
-            registers,
-            timer,
-            None,
-            None,
-        ),
+        inner: driver::<D, _, _>(Input::Transport { job, stats }, registers, timer, None),
     }
 }
 

@@ -1,6 +1,5 @@
 //! The old PHY machines' ports over the analog bus's atoms
-//! ([`crate::peripherals::analog_bus`]) and the legacy calibration bus
-//! binding. Serial-byte sequencing belongs to
+//! ([`crate::peripherals::analog_bus`]). Serial-byte sequencing belongs to
 //! `oer_chips_family_radio_phy::serial`.
 #![forbid(unsafe_code)]
 use super::{Address, Host, Profile, Route};
@@ -8,8 +7,7 @@ use crate::peripherals::analog_bus::{
     configure_host_map, data, is_busy, publish_command, publish_read_mask, select_parallel_host_map,
 };
 use oer_chips_esp32s31_pac::i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite};
-use oer_chips_family_drivers_regi2c::BusRefusal;
-use oer_chips_family_radio_phy::serial::{AnalogBus, PhyI2cAccessError, Port, SamplePort};
+use oer_chips_family_radio_phy::serial::{Port, SamplePort};
 use oer_portable_mmio::Placement;
 
 /// Exclusive atom loan from the master owner.
@@ -125,38 +123,6 @@ impl<P: Placement> oer_chips_family_radio_phy::i2c::PhyI2cParallelAccess for Mas
         publish_command(self.master, Host::Host0, address, value, ReadWrite::Write);
         let (address, value) = pair.second;
         publish_command(self.master, Host::Host1, address, value, ReadWrite::Write);
-    }
-}
-
-/// Binding for the calibration machines that still consume the analog transition port.
-/// The command tables prove their routes at compile time; an address from
-/// elsewhere is refused as [`BusRefusal::Unrouted`].
-pub struct ConfigurationBus<'a, P: Placement>(AnalogBus<MasterPort<'a, P>>);
-impl<'a, P: Placement> ConfigurationBus<'a, P> {
-    pub(crate) fn new(master: &'a mut I2cAnaMst<P>) -> Self {
-        Self(AnalogBus::new(MasterPort::new(master)))
-    }
-}
-impl<P: Placement> oer_chips_family_drivers_regi2c::AnalogRegisterBus for ConfigurationBus<'_, P> {
-    type Address = Address;
-    fn try_start_read(&mut self, address: Address) -> Result<(), BusRefusal> {
-        self.0.try_start_read(address).map_err(refusal)
-    }
-    fn try_finish_read(&self, address: Address) -> Result<u8, BusRefusal> {
-        self.0.try_finish_read(address).map_err(refusal)
-    }
-    fn try_start_write(&mut self, address: Address, value: u8) -> Result<(), BusRefusal> {
-        self.0.try_start_write(address, value).map_err(refusal)
-    }
-    fn try_finish_write(&self, address: Address) -> Result<(), BusRefusal> {
-        self.0.try_finish_write(address).map_err(refusal)
-    }
-}
-/// The port's refusal, in the bus's words.
-fn refusal(error: PhyI2cAccessError) -> BusRefusal {
-    match error {
-        PhyI2cAccessError::Busy => BusRefusal::Busy,
-        PhyI2cAccessError::UnroutedAddress => BusRefusal::Unrouted,
     }
 }
 

@@ -21,7 +21,7 @@ use oer_portable_settle::SettleCounter;
 
 use crate::{
     executor::wait::{
-        PhyShortDelay, SETTLE_ONE_MICRO, SETTLE_TWO_MICROS, poll::observation_settle,
+        PhyShortDelay, Polled, SETTLE_ONE_MICRO, SETTLE_TWO_MICROS, WaitTally, poll::observed,
     },
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
@@ -78,7 +78,7 @@ pub(crate) const FORCE_TXRX_BOUND: oer_portable_time::Duration =
 /// # Errors
 ///
 /// [`PhyFault::Pbus`]: the force test stayed busy past its wait.
-pub(crate) fn force<K: SettleCounter + ?Sized>(
+pub(crate) fn force<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     command: ForceTest,
@@ -88,7 +88,7 @@ pub(crate) fn force<K: SettleCounter + ?Sized>(
     oer_chips_esp32s31_hal::radio::phy::pbus::force_test(
         registers,
         command,
-        observation_settle(counter),
+        observed(counter, Polled::PbusForceTest),
     )
     .map_err(|fault| {
         record.exhausted(site, Transaction::Pbus(fault.command));
@@ -109,7 +109,7 @@ pub(crate) trait ParentForceTest {
 /// A parent's force test, whole, in one observation settle: the parent's
 /// input. A wait that runs out is written to `record` at `site` and is
 /// the parent's timed-out input, which it decides on as it does today.
-pub(crate) fn force_for_parent<B: ParentForceTest, K: SettleCounter + ?Sized>(
+pub(crate) fn force_for_parent<B: ParentForceTest, K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     binding: B,
@@ -119,7 +119,7 @@ pub(crate) fn force_for_parent<B: ParentForceTest, K: SettleCounter + ?Sized>(
     match oer_chips_esp32s31_hal::radio::phy::pbus::force_test(
         registers,
         binding.command(),
-        observation_settle(counter),
+        observed(counter, Polled::PbusForceTest),
     ) {
         Ok(()) => binding.completed(),
         Err(fault) => {
@@ -137,7 +137,7 @@ pub(crate) fn force_for_parent<B: ParentForceTest, K: SettleCounter + ?Sized>(
 /// # Errors
 ///
 /// [`PhyFault::Pbus`]: a force test stayed busy past its wait.
-pub(crate) fn pbus_clear<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+pub(crate) fn pbus_clear<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyContext,
     record: &mut PhyRecord,
@@ -175,9 +175,12 @@ impl PhyPbusClearOutcome {
     pub(crate) const fn of(cleared: Result<(), PhyFault>) -> Self {
         match cleared {
             Ok(()) => Self::Cleared,
-            Err(PhyFault::Pbus | PhyFault::AnalogBus | PhyFault::FrequencyReady) => {
-                Self::ForceTestTimedOut
-            }
+            Err(
+                PhyFault::Pbus
+                | PhyFault::AnalogBus
+                | PhyFault::FrequencyReady
+                | PhyFault::TemperatureDac,
+            ) => Self::ForceTestTimedOut,
         }
     }
 }
@@ -197,7 +200,7 @@ pub enum ForceTxRx {
 /// SOURCE: complete rev0 ROM `phy_force_txrx_off` at `0x2f82_7bb0`, size
 /// `0x66`: two fresh-read replacements of bits 11:8, a one-microsecond
 /// delay after each.
-pub(crate) fn force_txrx<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+pub(crate) fn force_txrx<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     force: ForceTxRx,

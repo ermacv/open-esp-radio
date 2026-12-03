@@ -171,6 +171,13 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             word: Some(u32::MAX),
         }),
     };
+    let record = PhyRecord {
+        count: u16::MAX,
+        last: Some(ExhaustedWait {
+            site: WaitSite::CloseTemperature,
+            transaction: Transaction::TemperatureDac,
+        }),
+    };
     let turned = Turned::Turned {
         before: counts,
         after: counts,
@@ -182,6 +189,9 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             wake_micros: u32::MAX,
         },
         start_micros: u32::MAX,
+        channel_micros: u32::MAX,
+        temperature_dac: Some(u8::MAX),
+        record,
     };
     let tracked = Turned::Turned {
         before: counts,
@@ -202,6 +212,9 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             },
         },
         start_micros: u32::MAX,
+        channel_micros: u32::MAX,
+        temperature_dac: Some(u8::MAX),
+        record,
     };
     let wait = Wait {
         count: u32::MAX,
@@ -213,24 +226,35 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         reads: u32::MAX,
         ready: u32::MAX,
         taken_micros: u32::MAX,
+        most_reads: u32::MAX,
+        longest_micros: u32::MAX,
     };
     let up = BroughtUp::Up {
         station: [u8::MAX; 6],
         ap: [u8::MAX; 6],
         register_micros: u32::MAX,
         register_polls: u32::MAX,
-        waits: Waits {
-            settle_spun: wait,
-            settle_timed: wait,
-            completion: wait,
-            bus_busy: wait,
-            engine_retry: wait,
-            yields: wait,
-            polls: ReadinessPolls {
-                dc_iq_readiness: poll,
-                tone_sar_ready: poll,
-                pwdet_ready: poll,
-            },
+        channel_micros: u32::MAX,
+        temperature_dac: Some(u8::MAX),
+        record,
+    };
+    let waits = Waits {
+        settle_spun: wait,
+        settle_timed: wait,
+        completion: wait,
+        bus_busy: wait,
+        engine_retry: wait,
+        yields: wait,
+        polls: ReadinessPolls {
+            dc_iq_readiness: poll,
+            tone_sar_ready: poll,
+            pwdet_ready: poll,
+            frequency_ready: poll,
+            rfpll_lock: poll,
+            bus_command: poll,
+            pbus_force_test: poll,
+            sdm_stable: poll,
+            charge_pump_lock: poll,
         },
     };
     let hang = HangCounters {
@@ -270,6 +294,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         ("turned", encoded_length(&turned)),
         ("tracked", encoded_length(&tracked)),
         ("brought up", encoded_length(&up)),
+        ("registration waits", encoded_length(&waits)),
         (
             "level waited",
             encoded_length(&LevelWaited::Waited {
@@ -383,13 +408,13 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     let sender: BTreeSet<_> = SenderRequest::KEYS.iter().copied().collect();
     let receiver: BTreeSet<_> = ReceiverRequest::KEYS.iter().copied().collect();
     let shared: BTreeSet<_> = sender.intersection(&receiver).copied().collect();
-    // Six endpoints (two snapshots, the bring-up, the counters, the stop,
-    // the level's restart) and their five answers: the two snapshots share
-    // their page.
-    assert_eq!(shared.len(), 11);
+    // Seven endpoints (two snapshots, the bring-up, the registration's
+    // waits, the counters, the stop, the level's restart) and their six
+    // answers: the two snapshots share their page.
+    assert_eq!(shared.len(), 13);
     // Each side's own: the sender four endpoints and four answers, the
     // receiver eight and seven (the hand-over's, the take-down's and the
     // warm reset's among them; the power words answer with the page).
-    assert_eq!(sender.len(), 11 + 8);
-    assert_eq!(receiver.len(), 11 + 17);
+    assert_eq!(sender.len(), 13 + 8);
+    assert_eq!(receiver.len(), 13 + 17);
 }

@@ -1,17 +1,10 @@
-use crate::analog::i2c::analog_i2c;
 use oer_chips_esp32s31_hal::types::FrequencyRegisterMode;
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
 
 use super::{
-    AdcRateAction, AdcRateCompletion, FilterDcapAction, FilterDcapCompletion, FilterDcapParameters,
-    FilterDcapTransition, FilterDcapTransitionError, I2cInit1Action, I2cInit1Completion,
-    I2cInit1Transition, I2cInit1TransitionError, OpenI2cXpdAction, OpenI2cXpdCompletion,
-    OpenI2cXpdOutcome, OpenI2cXpdTransition, OpenI2cXpdTransitionError, PhyRfInitParameterSnapshot,
-    PhyRfInitPrefixAction, PhyRfInitPrefixCompletion, PhyRfInitPrefixOutcome, PhyRfInitPrefixStep,
-    PhyRfInitPrefixTransition, PhyRfInitPrefixTransitionError, RcCalibrationAction,
-    RcCalibrationCompletion, RcCalibrationTransition, RcCalibrationTransitionError,
-    RfpllChargePumpAction, RfpllChargePumpCompletion, RfpllChargePumpOutcome,
-    RfpllChargePumpTransition,
+    FilterDcapParameters, PhyRfInitParameterSnapshot, PhyRfInitPrefixAction,
+    PhyRfInitPrefixCompletion, PhyRfInitPrefixOutcome, PhyRfInitPrefixStep,
+    PhyRfInitPrefixTransition, PhyRfInitPrefixTransitionError, RfpllChargePumpOutcome,
 };
 use crate::analog::frequency::{
     PhyChannelFrequencyInitControl, PhyChannelFrequencyInitOutcome, PhyFrequencyI2cOutcome,
@@ -524,379 +517,89 @@ fn xtal_child_timeouts_reach_the_rf_parent_in_both_frequency_passes() {
 }
 
 #[test]
-fn rc_calibration_plan_has_only_explicit_async_edges() {
-    let mut transition = RcCalibrationTransition::new();
-    for _ in 0..4 {
-        assert!(matches!(
-            transition.action(),
-            RcCalibrationAction::WriteMasked { .. }
-        ));
-        transition.advance(RcCalibrationCompletion::Write).unwrap();
-    }
-    assert_eq!(transition.action(), RcCalibrationAction::DelayMicros(100));
-    assert_eq!(
-        transition.advance(RcCalibrationCompletion::Write),
-        Err(RcCalibrationTransitionError::WrongCompletion)
-    );
-    transition.advance(RcCalibrationCompletion::Delay).unwrap();
-    assert!(matches!(
-        transition.action(),
-        RcCalibrationAction::ReadMasked {
-            field: analog_i2c::txrf::rc_calibration_result::RC_CALIBRATION_RESULT,
-        }
-    ));
-    transition
-        .advance(RcCalibrationCompletion::Read(0x2d))
-        .unwrap();
-    transition.advance(RcCalibrationCompletion::Write).unwrap();
-    transition.advance(RcCalibrationCompletion::Write).unwrap();
-    assert_eq!(transition.action(), RcCalibrationAction::ApplyResult(0x2d));
-    transition
-        .advance(RcCalibrationCompletion::Applied)
-        .unwrap();
-    assert_eq!(transition.action(), RcCalibrationAction::Complete);
-    assert_eq!(
-        transition.advance(RcCalibrationCompletion::Applied),
-        Err(RcCalibrationTransitionError::AlreadyComplete)
-    );
-}
+fn rf_init_prefix_emits_each_procedure_once_in_vendor_order() {
+    use crate::analog::i2c::{PhyRfInitPrefixRead, SdmStability};
+    use oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation as Operation;
 
-#[test]
-fn filter_dcap_exposes_one_semantic_operation() {
-    let parameter = FilterDcapParameters::new(0x12, 0x34, 0x3a, 0x56, 0x87);
-    let mut transition = FilterDcapTransition::new(parameter);
-    assert_eq!(transition.action(), FilterDcapAction::Configure(parameter));
-    transition
-        .advance(FilterDcapCompletion::Configured)
-        .unwrap();
-    assert_eq!(transition.action(), FilterDcapAction::Complete);
-    assert_eq!(
-        transition.advance(FilterDcapCompletion::Configured),
-        Err(FilterDcapTransitionError::AlreadyComplete)
-    );
-}
-
-#[test]
-fn i2c_init1_exposes_one_semantic_operation() {
-    let filter = FilterDcapParameters::new(1, 2, 3, 0xfe, 5);
-    let parameter = PhyRfInitParameterSnapshot::new(filter, 0x55);
-    let mut transition = I2cInit1Transition::new(parameter);
-    assert_eq!(transition.action(), I2cInit1Action::Configure(parameter));
-    transition.advance(I2cInit1Completion::Configured).unwrap();
-    assert_eq!(transition.action(), I2cInit1Action::Complete);
-    assert_eq!(
-        transition.advance(I2cInit1Completion::Configured),
-        Err(I2cInit1TransitionError::AlreadyComplete)
-    );
-    assert_eq!(parameter.parameter_18e(), 0x55);
-    assert_eq!(parameter.filter_dcap(), filter);
-}
-
-fn complete_rfpll_initial_writes(transition: &mut RfpllChargePumpTransition) {
-    for (field, value) in [
-        (
-            analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_CALIBRATION_ENABLE,
-            0,
-        ),
-        (
-            analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_CALIBRATION_PULSE,
-            0,
-        ),
-        (
-            analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_CALIBRATION_PULSE,
-            1,
-        ),
-    ] {
-        assert_eq!(
-            transition.action(),
-            RfpllChargePumpAction::WriteMasked {
-                value: field.place(value).unwrap()
-            }
-        );
-        transition
-            .advance(RfpllChargePumpCompletion::Write)
-            .unwrap();
-    }
-}
-
-#[test]
-fn rfpll_charge_pump_lock_path_uses_async_delay_and_owned_result() {
-    let mut transition = RfpllChargePumpTransition::new();
-    complete_rfpll_initial_writes(&mut transition);
-    assert_eq!(transition.action(), RfpllChargePumpAction::DelayMicros(20));
-    transition
-        .advance(RfpllChargePumpCompletion::Delay)
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        RfpllChargePumpAction::ReadMasked {
-            field: analog_i2c::rfpll::charge_pump_lock_status::CHARGE_PUMP_LOCK_STATUS,
-        }
-    );
-    transition
-        .advance(RfpllChargePumpCompletion::ReadMasked(1))
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        RfpllChargePumpAction::ReadMasked {
-            field: analog_i2c::rfpll::charge_pump_lock_status::CHARGE_PUMP_RESULT,
-        }
-    );
-    transition
-        .advance(RfpllChargePumpCompletion::ReadMasked(12))
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        RfpllChargePumpAction::WriteMasked {
-            value:
-                analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_CALIBRATION_ENABLE
-                    .place(1)
-                    .unwrap(),
-        }
-    );
-    transition
-        .advance(RfpllChargePumpCompletion::Write)
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        RfpllChargePumpAction::WriteMasked {
-            value: placed!(
-                analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_VALUE,
-                23
-            ),
-        }
-    );
-    transition
-        .advance(RfpllChargePumpCompletion::Write)
-        .unwrap();
-    let final_address =
-        analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_VALUE.address();
-    assert_eq!(
-        transition.action(),
-        RfpllChargePumpAction::ReadByte {
-            address: final_address,
-        }
-    );
-    transition
-        .advance(RfpllChargePumpCompletion::ReadByte {
-            address: final_address,
-            value: 0xaa,
-        })
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        RfpllChargePumpAction::Complete(RfpllChargePumpOutcome {
-            parameter_18e: 0xaa,
-            lock_observed: true,
-        })
-    );
-}
-
-#[test]
-fn rfpll_charge_pump_final_miss_is_data_not_a_blocking_print() {
-    let mut transition = RfpllChargePumpTransition::new();
-    complete_rfpll_initial_writes(&mut transition);
-    for attempt in 0..100 {
-        assert_eq!(transition.action(), RfpllChargePumpAction::DelayMicros(20));
-        transition
-            .advance(RfpllChargePumpCompletion::Delay)
-            .unwrap();
-        transition
-            .advance(RfpllChargePumpCompletion::ReadMasked(0))
-            .unwrap();
-        if attempt != 99 {
-            assert_eq!(transition.action(), RfpllChargePumpAction::DelayMicros(20));
-        }
-    }
-    assert_eq!(
-        transition.action(),
-        RfpllChargePumpAction::ReadMasked {
-            field: analog_i2c::rfpll::charge_pump_lock_status::CHARGE_PUMP_RESULT,
-        }
-    );
-    transition
-        .advance(RfpllChargePumpCompletion::ReadMasked(31))
-        .unwrap();
-    transition
-        .advance(RfpllChargePumpCompletion::Write)
-        .unwrap();
-    transition
-        .advance(RfpllChargePumpCompletion::Write)
-        .unwrap();
-    let final_address =
-        analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_VALUE.address();
-    transition
-        .advance(RfpllChargePumpCompletion::ReadByte {
-            address: final_address,
-            value: 0xbb,
-        })
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        RfpllChargePumpAction::Complete(RfpllChargePumpOutcome {
-            parameter_18e: 0xbb,
-            lock_observed: false,
-        })
-    );
-}
-
-#[test]
-fn rf_init_prefix_composes_mmio_i2c_and_timer_edges_in_vendor_order() {
     let mut transition = PhyRfInitPrefixTransition::new();
-
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::ConfigureFeBbClock
-    );
+    let filter = FilterDcapParameters::new(0x12, 0x34, 0x3a, 0x56, 0x87);
+    let steps: [(PhyRfInitPrefixAction, PhyRfInitPrefixCompletion); 13] = [
+        (
+            PhyRfInitPrefixAction::ConfigureFeBbClock,
+            PhyRfInitPrefixCompletion::FeBbClockConfigured,
+        ),
+        (
+            PhyRfInitPrefixAction::ConfigureBbpllCalibration {
+                calibration: PhyBbpllCalibration::Enabled,
+            },
+            PhyRfInitPrefixCompletion::BbpllCalibrationConfigured,
+        ),
+        (
+            PhyRfInitPrefixAction::I2cConfiguration(Operation::BiasRegisters),
+            PhyRfInitPrefixCompletion::I2cConfigured(Ok(())),
+        ),
+        (
+            PhyRfInitPrefixAction::OpenI2cXpd,
+            PhyRfInitPrefixCompletion::OpenI2cXpd(Ok(SdmStability::NotSeen)),
+        ),
+        (
+            PhyRfInitPrefixAction::DelayMicros(10),
+            PhyRfInitPrefixCompletion::DelayElapsed,
+        ),
+        (
+            PhyRfInitPrefixAction::PbusClear,
+            PhyRfInitPrefixCompletion::PbusClear(PhyPbusClearOutcome::Cleared),
+        ),
+        (
+            PhyRfInitPrefixAction::ConfigureI2cClockSelection,
+            PhyRfInitPrefixCompletion::I2cClockSelectionConfigured,
+        ),
+        (
+            PhyRfInitPrefixAction::I2cConfiguration(Operation::EnableBbpllCalibration),
+            PhyRfInitPrefixCompletion::I2cConfigured(Ok(())),
+        ),
+        (
+            PhyRfInitPrefixAction::AdcRate(PhyAdcRate::High),
+            PhyRfInitPrefixCompletion::AdcRate(Ok(())),
+        ),
+        (
+            PhyRfInitPrefixAction::ConfigureI2cMasterRegisters,
+            PhyRfInitPrefixCompletion::I2cMasterRegistersConfigured,
+        ),
+        (
+            PhyRfInitPrefixAction::ConfigurePowerDetectorRegisters,
+            PhyRfInitPrefixCompletion::PowerDetectorRegistersConfigured,
+        ),
+        (
+            PhyRfInitPrefixAction::ConfigureFrontEndRegisters,
+            PhyRfInitPrefixCompletion::FrontEndRegistersConfigured,
+        ),
+        (
+            PhyRfInitPrefixAction::ConfigureTemperatureSensorRead,
+            PhyRfInitPrefixCompletion::TemperatureSensorReadConfigured,
+        ),
+    ];
+    for (action, completion) in steps {
+        assert_eq!(transition.action(), action);
+        transition.advance(completion).unwrap();
+    }
     assert_eq!(
         transition.advance(PhyRfInitPrefixCompletion::BbpllCalibrationConfigured),
         Err(PhyRfInitPrefixTransitionError::WrongCompletion)
     );
-    transition
-        .advance(PhyRfInitPrefixCompletion::FeBbClockConfigured)
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::ConfigureBbpllCalibration {
-            calibration: PhyBbpllCalibration::Enabled
-        }
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::BbpllCalibrationConfigured)
-        .unwrap();
-
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::ConfigureBiasRegisters
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::BiasRegistersConfigured)
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::ConfigurePreDelay)
-    );
-
-    transition
-        .advance(PhyRfInitPrefixCompletion::OpenI2cXpd(
-            OpenI2cXpdCompletion::PreDelayConfigured,
-        ))
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::OpenI2cXpd(OpenI2cXpdAction::DelayMicros(100))
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::OpenI2cXpd(
-            OpenI2cXpdCompletion::DelayElapsed,
-        ))
-        .unwrap();
-    transition
-        .advance(PhyRfInitPrefixCompletion::OpenI2cXpd(
-            OpenI2cXpdCompletion::PowerAndPulseConfigured {
-                started_at_cycle: 0x1234_5678,
-            },
-        ))
-        .unwrap();
-    transition
-        .advance(PhyRfInitPrefixCompletion::OpenI2cXpd(
-            OpenI2cXpdCompletion::DeadlineObserved { expired: false },
-        ))
-        .unwrap();
-    transition
-        .advance(PhyRfInitPrefixCompletion::OpenI2cXpd(
-            OpenI2cXpdCompletion::SdmSample(0x5b),
-        ))
-        .unwrap();
-
-    assert_eq!(transition.action(), PhyRfInitPrefixAction::DelayMicros(10));
-    transition
-        .advance(PhyRfInitPrefixCompletion::DelayElapsed)
-        .unwrap();
-    assert_eq!(transition.action(), PhyRfInitPrefixAction::PbusClear);
-    transition
-        .advance(PhyRfInitPrefixCompletion::PbusClear(
-            PhyPbusClearOutcome::Cleared,
-        ))
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::ConfigureI2cClockSelection
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::I2cClockSelectionConfigured)
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::ConfigureI2cBbpll
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::I2cBbpllConfigured)
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::AdcRate(AdcRateAction::ConfigureI2c {
-            rate: PhyAdcRate::High,
-        })
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::AdcRate(
-            AdcRateCompletion::I2cConfigured,
-        ))
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::AdcRate(AdcRateAction::ConfigureMmio {
-            rate: PhyAdcRate::High,
-        })
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::AdcRate(
-            AdcRateCompletion::MmioConfigured,
-        ))
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::ConfigureI2cMasterRegisters
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::I2cMasterRegistersConfigured)
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::ConfigurePowerDetectorRegisters
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::PowerDetectorRegistersConfigured)
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::ConfigureFrontEndRegisters
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::FrontEndRegistersConfigured)
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::ConfigureTemperatureSensorRead
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::TemperatureSensorReadConfigured)
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::ConfigureTxPowerControlBackground
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::TxPowerControlBackgroundConfigured)
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::ConfigureRcCalibrationSettings
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::RcCalibrationSettingsConfigured)
-        .unwrap();
+    for (action, completion) in [
+        (
+            PhyRfInitPrefixAction::ConfigureTxPowerControlBackground,
+            PhyRfInitPrefixCompletion::TxPowerControlBackgroundConfigured,
+        ),
+        (
+            PhyRfInitPrefixAction::I2cConfiguration(Operation::RcCalibrationSettings),
+            PhyRfInitPrefixCompletion::I2cConfigured(Ok(())),
+        ),
+    ] {
+        assert_eq!(transition.action(), action);
+        transition.advance(completion).unwrap();
+    }
     assert_eq!(
         transition.action(),
         PhyRfInitPrefixAction::InspectRcCalibrationState
@@ -918,170 +621,43 @@ fn rf_init_prefix_composes_mmio_i2c_and_timer_edges_in_vendor_order() {
             already_complete: false,
         })
         .unwrap();
-    for expected in [
-        RcCalibrationAction::WriteMasked {
-            value: placed!(analog_i2c::ulp_bod::rc_calibration_dout_path_enable::RC_CALIBRATION_DOUT_PATH_ENABLE, 1),
-        },
-        RcCalibrationAction::WriteMasked {
-            value: placed!(analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE, 1),
-        },
-        RcCalibrationAction::WriteMasked {
-            value: placed!(analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_PULSE, 0),
-        },
-        RcCalibrationAction::WriteMasked {
-            value: placed!(analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_PULSE, 1),
-        },
+    for (action, completion) in [
+        (
+            PhyRfInitPrefixAction::RcCalibration,
+            PhyRfInitPrefixCompletion::RcCalibration(Ok(0x2d)),
+        ),
+        (
+            PhyRfInitPrefixAction::ApplyRcCalibration(0x2d),
+            PhyRfInitPrefixCompletion::RcCalibrationApplied,
+        ),
+        (
+            PhyRfInitPrefixAction::CaptureFilterDcapParameters,
+            PhyRfInitPrefixCompletion::FilterDcapParametersCaptured(filter),
+        ),
+        (
+            PhyRfInitPrefixAction::FilterDcap(filter),
+            PhyRfInitPrefixCompletion::FilterDcap(Ok(())),
+        ),
+        (
+            PhyRfInitPrefixAction::Read(PhyRfInitPrefixRead::Parameter18e),
+            PhyRfInitPrefixCompletion::Read(Ok(0x55)),
+        ),
+        (
+            PhyRfInitPrefixAction::I2cInit1(PhyRfInitParameterSnapshot::new(filter, 0x55)),
+            PhyRfInitPrefixCompletion::I2cInit1(Ok(())),
+        ),
+        (
+            PhyRfInitPrefixAction::RfpllChargePump,
+            PhyRfInitPrefixCompletion::RfpllChargePump(Ok(RfpllChargePumpOutcome {
+                parameter_18e: 0xaa,
+                lock_observed: true,
+            })),
+        ),
     ] {
-        assert_eq!(
-            transition.action(),
-            PhyRfInitPrefixAction::RcCalibration(expected)
-        );
-        transition
-            .advance(PhyRfInitPrefixCompletion::RcCalibration(
-                RcCalibrationCompletion::Write,
-            ))
-            .unwrap();
+        assert_eq!(transition.action(), action);
+        transition.advance(completion).unwrap();
     }
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::DelayMicros(100))
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::RcCalibration(
-            RcCalibrationCompletion::Delay,
-        ))
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::ReadMasked {
-            field: analog_i2c::txrf::rc_calibration_result::RC_CALIBRATION_RESULT,
-        })
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::RcCalibration(
-            RcCalibrationCompletion::Read(0x2d),
-        ))
-        .unwrap();
-    for expected in [
-        RcCalibrationAction::WriteMasked {
-            value: placed!(analog_i2c::ulp_bod::rc_calibration_dout_path_enable::RC_CALIBRATION_DOUT_PATH_ENABLE, 0),
-        },
-        RcCalibrationAction::WriteMasked {
-            value: placed!(analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_ENABLE, 0),
-        },
-    ] {
-        assert_eq!(
-            transition.action(),
-            PhyRfInitPrefixAction::RcCalibration(expected)
-        );
-        transition
-            .advance(PhyRfInitPrefixCompletion::RcCalibration(
-                RcCalibrationCompletion::Write,
-            ))
-            .unwrap();
-    }
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::RcCalibration(RcCalibrationAction::ApplyResult(0x2d))
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::RcCalibration(
-            RcCalibrationCompletion::Applied,
-        ))
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::CaptureFilterDcapParameters
-    );
-
-    transition
-        .advance(PhyRfInitPrefixCompletion::FilterDcapParametersCaptured(
-            FilterDcapParameters::new(0x12, 0x34, 0x3a, 0x56, 0x87),
-        ))
-        .unwrap();
-    assert!(matches!(
-        transition.action(),
-        PhyRfInitPrefixAction::FilterDcap(FilterDcapAction::Configure(_))
-    ));
-    transition
-        .advance(PhyRfInitPrefixCompletion::FilterDcap(
-            FilterDcapCompletion::Configured,
-        ))
-        .unwrap();
-    let parameter_18e_address =
-        analog_i2c::rfpll::charge_pump_calibration_enable::CHARGE_PUMP_VALUE.address();
-    assert_eq!(
-        transition.action(),
-        PhyRfInitPrefixAction::ReadParameter18e {
-            address: parameter_18e_address,
-        }
-    );
-    assert_eq!(
-        transition.advance(PhyRfInitPrefixCompletion::Parameter18eRead {
-            address: analog_i2c::rfpll::charge_pump_lock_status::CHARGE_PUMP_RESULT.address(),
-            value: 0x55,
-        }),
-        Err(PhyRfInitPrefixTransitionError::WrongCompletion)
-    );
-    transition
-        .advance(PhyRfInitPrefixCompletion::Parameter18eRead {
-            address: parameter_18e_address,
-            value: 0x55,
-        })
-        .unwrap();
-    assert!(matches!(
-        transition.action(),
-        PhyRfInitPrefixAction::I2cInit1(I2cInit1Action::Configure(_))
-    ));
-    transition
-        .advance(PhyRfInitPrefixCompletion::I2cInit1(
-            I2cInit1Completion::Configured,
-        ))
-        .unwrap();
-    for _ in 0..3 {
-        transition
-            .advance(PhyRfInitPrefixCompletion::RfpllChargePump(
-                RfpllChargePumpCompletion::Write,
-            ))
-            .unwrap();
-    }
-    transition
-        .advance(PhyRfInitPrefixCompletion::RfpllChargePump(
-            RfpllChargePumpCompletion::Delay,
-        ))
-        .unwrap();
-    transition
-        .advance(PhyRfInitPrefixCompletion::RfpllChargePump(
-            RfpllChargePumpCompletion::ReadMasked(1),
-        ))
-        .unwrap();
-    transition
-        .advance(PhyRfInitPrefixCompletion::RfpllChargePump(
-            RfpllChargePumpCompletion::ReadMasked(12),
-        ))
-        .unwrap();
-    transition
-        .advance(PhyRfInitPrefixCompletion::RfpllChargePump(
-            RfpllChargePumpCompletion::Write,
-        ))
-        .unwrap();
-    transition
-        .advance(PhyRfInitPrefixCompletion::RfpllChargePump(
-            RfpllChargePumpCompletion::Write,
-        ))
-        .unwrap();
-    transition
-        .advance(PhyRfInitPrefixCompletion::RfpllChargePump(
-            RfpllChargePumpCompletion::ReadByte {
-                address: parameter_18e_address,
-                value: 0xaa,
-            },
-        ))
-        .unwrap();
-    let final_parameter = PhyRfInitParameterSnapshot::new(
-        FilterDcapParameters::new(0x12, 0x34, 0x3a, 0x56, 0x87),
-        0xaa,
-    );
+    let final_parameter = PhyRfInitParameterSnapshot::new(filter, 0xaa);
     assert_eq!(
         transition.action(),
         PhyRfInitPrefixAction::ConfigureI2cMasterCommandMemory {
@@ -1093,25 +669,25 @@ fn rf_init_prefix_composes_mmio_i2c_and_timer_edges_in_vendor_order() {
         .unwrap();
     assert_eq!(
         transition.action(),
-        PhyRfInitPrefixAction::ReadMasked69 {
-            field:
-                analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR,
-        }
+        PhyRfInitPrefixAction::Read(PhyRfInitPrefixRead::Sar2InitialCode)
     );
     let mut already_initialized = transition;
     already_initialized
-        .advance(PhyRfInitPrefixCompletion::Masked69Read(1))
+        .advance(PhyRfInitPrefixCompletion::Read(Ok(1)))
         .unwrap();
     assert_eq!(
         already_initialized.action(),
         PhyRfInitPrefixAction::ConfigureFrontEndRegisterUpdate
     );
     transition
-        .advance(PhyRfInitPrefixCompletion::Masked69Read(0))
+        .advance(PhyRfInitPrefixCompletion::Read(Ok(0)))
         .unwrap();
-    assert_eq!(transition.action(), PhyRfInitPrefixAction::ConfigureSar2);
+    assert_eq!(
+        transition.action(),
+        PhyRfInitPrefixAction::I2cConfiguration(Operation::Sar2Initialization)
+    );
     transition
-        .advance(PhyRfInitPrefixCompletion::Sar2Configured)
+        .advance(PhyRfInitPrefixCompletion::I2cConfigured(Ok(())))
         .unwrap();
     assert_eq!(
         transition.action(),
@@ -1180,8 +756,11 @@ fn rf_init_prefix_composes_mmio_i2c_and_timer_edges_in_vendor_order() {
     assert_eq!(channel_frequency.calibration, None);
 }
 
+/// A procedure's fault ends the prefix at once, whichever procedure it
+/// is; nothing after it is emitted.
 #[test]
-fn rf_init_prefix_propagates_sdm_timeout_without_running_post_delay() {
+fn rf_init_prefix_ends_at_a_procedures_fault() {
+    let fault = PhyFault::AnalogBus;
     let mut transition = PhyRfInitPrefixTransition::new();
     transition
         .advance(PhyRfInitPrefixCompletion::FeBbClockConfigured)
@@ -1189,135 +768,26 @@ fn rf_init_prefix_propagates_sdm_timeout_without_running_post_delay() {
     transition
         .advance(PhyRfInitPrefixCompletion::BbpllCalibrationConfigured)
         .unwrap();
+    let mut opened = transition;
     transition
-        .advance(PhyRfInitPrefixCompletion::BiasRegistersConfigured)
-        .unwrap();
-    transition
-        .advance(PhyRfInitPrefixCompletion::OpenI2cXpd(
-            OpenI2cXpdCompletion::PreDelayConfigured,
-        ))
-        .unwrap();
-    transition
-        .advance(PhyRfInitPrefixCompletion::OpenI2cXpd(
-            OpenI2cXpdCompletion::DelayElapsed,
-        ))
-        .unwrap();
-    transition
-        .advance(PhyRfInitPrefixCompletion::OpenI2cXpd(
-            OpenI2cXpdCompletion::PowerAndPulseConfigured {
-                started_at_cycle: 0x1234_5678,
-            },
-        ))
-        .unwrap();
-    transition
-        .advance(PhyRfInitPrefixCompletion::OpenI2cXpd(
-            OpenI2cXpdCompletion::DeadlineObserved { expired: true },
-        ))
+        .advance(PhyRfInitPrefixCompletion::I2cConfigured(Err(fault)))
         .unwrap();
     assert_eq!(
         transition.action(),
-        PhyRfInitPrefixAction::Complete(PhyRfInitPrefixOutcome::SdmTimedOut)
+        PhyRfInitPrefixAction::Complete(PhyRfInitPrefixOutcome::AnalogFailed(fault))
     );
     assert_eq!(
-        transition.advance(PhyRfInitPrefixCompletion::DelayElapsed),
+        transition.advance(PhyRfInitPrefixCompletion::OpenI2cXpd(Err(fault))),
         Err(PhyRfInitPrefixTransitionError::AlreadyComplete)
     );
-}
-
-#[test]
-fn open_i2c_xpd_delayed_path_requires_explicit_async_completions() {
-    let mut transition = OpenI2cXpdTransition::new(true);
-    assert_eq!(transition.action(), OpenI2cXpdAction::ConfigurePreDelay);
-    assert_eq!(
-        transition.advance(OpenI2cXpdCompletion::DelayElapsed),
-        Err(OpenI2cXpdTransitionError::WrongCompletion)
-    );
-    transition
-        .advance(OpenI2cXpdCompletion::PreDelayConfigured)
+    opened
+        .advance(PhyRfInitPrefixCompletion::I2cConfigured(Ok(())))
         .unwrap();
-    assert_eq!(transition.action(), OpenI2cXpdAction::DelayMicros(100));
-    transition
-        .advance(OpenI2cXpdCompletion::DelayElapsed)
+    opened
+        .advance(PhyRfInitPrefixCompletion::OpenI2cXpd(Err(fault)))
         .unwrap();
     assert_eq!(
-        transition.action(),
-        OpenI2cXpdAction::ConfigurePowerAndPulse
+        opened.action(),
+        PhyRfInitPrefixAction::Complete(PhyRfInitPrefixOutcome::AnalogFailed(fault))
     );
-    transition
-        .advance(OpenI2cXpdCompletion::PowerAndPulseConfigured {
-            started_at_cycle: 0x1234_5678,
-        })
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        OpenI2cXpdAction::CheckSdmDeadline {
-            started_at_cycle: 0x1234_5678,
-            maximum_cycles: 9_999
-        }
-    );
-}
-
-#[test]
-fn open_i2c_xpd_samples_only_after_deadline_and_i2c_edges() {
-    let mut transition = OpenI2cXpdTransition::new(false);
-    transition
-        .advance(OpenI2cXpdCompletion::PowerAndPulseConfigured {
-            started_at_cycle: 0xffff_ff00,
-        })
-        .unwrap();
-    transition
-        .advance(OpenI2cXpdCompletion::DeadlineObserved { expired: false })
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        OpenI2cXpdAction::ReadSdmSample {
-            address: analog_i2c::sdm::update_enable::UPDATE_ENABLE.address()
-        }
-    );
-
-    transition
-        .advance(OpenI2cXpdCompletion::SdmSample(0x42))
-        .unwrap();
-    assert_eq!(transition.samples(), 1);
-    assert!(matches!(
-        transition.action(),
-        OpenI2cXpdAction::CheckSdmDeadline {
-            started_at_cycle: 0xffff_ff00,
-            ..
-        }
-    ));
-
-    transition
-        .advance(OpenI2cXpdCompletion::DeadlineObserved { expired: false })
-        .unwrap();
-    transition
-        .advance(OpenI2cXpdCompletion::SdmSample(0x5b))
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        OpenI2cXpdAction::Complete(OpenI2cXpdOutcome::Stable)
-    );
-    assert_eq!(transition.samples(), 2);
-    assert_eq!(
-        transition.advance(OpenI2cXpdCompletion::SdmSample(0x5b)),
-        Err(OpenI2cXpdTransitionError::AlreadyComplete)
-    );
-}
-
-#[test]
-fn open_i2c_xpd_deadline_is_a_terminal_outcome() {
-    let mut transition = OpenI2cXpdTransition::new(false);
-    transition
-        .advance(OpenI2cXpdCompletion::PowerAndPulseConfigured {
-            started_at_cycle: 7,
-        })
-        .unwrap();
-    transition
-        .advance(OpenI2cXpdCompletion::DeadlineObserved { expired: true })
-        .unwrap();
-    assert_eq!(
-        transition.action(),
-        OpenI2cXpdAction::Complete(OpenI2cXpdOutcome::TimedOut)
-    );
-    assert_eq!(transition.samples(), 0);
 }

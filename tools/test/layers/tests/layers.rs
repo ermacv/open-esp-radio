@@ -4074,11 +4074,6 @@ const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[
         "the family watchdog driver's deadline types over the HAL's register port",
     ),
     (
-        "chips/esp32s31/hal/src/radio/phy/prelude.rs",
-        2,
-        "the SDM deadline counter register, sampled",
-    ),
-    (
         "chips/esp32s31/hal/src/radio/phy/registers.rs",
         1,
         "the SDM deadline counter register, sampled",
@@ -4617,8 +4612,8 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/receive.rs", 842, RX_RING_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 537, WIFI_DMA),
-    ("radio/phy/i2c.rs", 706, PHY_DRIVER),
-    ("radio/phy/i2c/commands.rs", 552, PHY_DRIVER),
+    ("radio/phy/i2c.rs", 537, PHY_DRIVER),
+    ("radio/phy/i2c/commands.rs", 528, PHY_DRIVER),
     ("radio/phy/restore.rs", 361, PHY_DRIVER),
     ("radio/phy/temperature.rs", 159, PHY_DRIVER),
     ("radio/phy/temperature/", 79, PHY_DRIVER),
@@ -4995,7 +4990,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "predicate: interrupts were enabled before the mask",
     ),
     ("OwnedTransmit::notice_waiting", PHASE_C),
-    ("ParallelAnalogBus::is_busy", SAMPLED_BIT),
     ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
     ("PhyI2cParallelAccess::is_busy", SAMPLED_BIT),
     ("PllRegisters::calibration_done", SAMPLED_BIT),
@@ -6027,7 +6021,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[("chips/esp32s31/app/src/lib.rs", 1, BY
 const ERROR_STATES: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/app/src/lib.rs", 1, BY_PUMP),
     ("chips/esp32s31/hal/src/radio/coex.rs", 1, BY_RECEIVE),
-    ("chips/esp32s31/hal/src/radio/phy/i2c.rs", 2, BY_PHY_OWNER),
+    ("chips/esp32s31/hal/src/radio/phy/i2c.rs", 1, BY_PHY_OWNER),
     (
         "chips/esp32s31/hal/src/radio/phy/temperature.rs",
         1,
@@ -6041,11 +6035,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/analog/i2c.rs",
-        7,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/analog/temperature.rs",
         1,
         BY_PHY_PROGRAMS,
     ),
@@ -6156,7 +6145,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         1,
         BY_PHY_PROGRAMS,
     ),
-    ("chips/family/drivers/regi2c/src/lib.rs", 1, BY_PHY_PROGRAMS),
     (
         "chips/family/drivers/watchdog/src/policy.rs",
         1,
@@ -6184,11 +6172,6 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/analog/crystal_duty.rs",
         5,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/analog/temperature.rs",
-        1,
         BY_PHY_PROGRAMS,
     ),
     (
@@ -6268,7 +6251,6 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
         1,
         BY_PHY_PROGRAMS,
     ),
-    ("chips/family/drivers/regi2c/src/lib.rs", 2, BY_PHY_PROGRAMS),
     (
         "chips/family/platform/executor/src/observation/timer.rs",
         1,

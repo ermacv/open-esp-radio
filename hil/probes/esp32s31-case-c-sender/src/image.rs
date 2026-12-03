@@ -416,6 +416,7 @@ pub(crate) enum Answer {
     LevelRestarted(service::LevelRestarted),
     SnapshotPage(service::SnapshotPage),
     BroughtUp(service::BroughtUp),
+    Waits(service::Waits),
     Counters(service::Counters),
     Stopped(service::Stopped),
     Targeted(service::Targeted),
@@ -439,6 +440,12 @@ impl From<service::SnapshotPage> for Answer {
 impl From<service::BroughtUp> for Answer {
     fn from(answer: service::BroughtUp) -> Self {
         Self::BroughtUp(answer)
+    }
+}
+
+impl From<service::Waits> for Answer {
+    fn from(answer: service::Waits) -> Self {
+        Self::Waits(answer)
     }
 }
 
@@ -487,6 +494,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::LevelRestarted(answer) => frame.write(answer),
             Self::SnapshotPage(answer) => frame.write(answer),
             Self::BroughtUp(answer) => frame.write(answer),
+            Self::Waits(answer) => frame.write(answer),
             Self::Counters(answer) => frame.write(answer),
             Self::Stopped(answer) => frame.write(answer),
             Self::Targeted(answer) => frame.write(answer),
@@ -702,9 +710,16 @@ fn answer(done: Reply<'_>, body: impl Into<Answer>) {
     done.answer(Outcome::Answer(body.into()));
 }
 
-/// Answer `request` with its endpoint's refusal.
-fn refuse(identity: Reply<'_>, request: SenderCommand, refusal: Refusal) {
+/// Answer `request` with its endpoint's refusal. The registration's waits
+/// are never refused: `book` answers them.
+fn refuse(
+    identity: Reply<'_>,
+    request: SenderCommand,
+    refusal: Refusal,
+    book: &crate::radio::WaitBook,
+) {
     match request {
+        SenderCommand::RegistrationWaits(_) => answer(identity, book.registration()),
         SenderCommand::SnapshotUp(_) => {
             answer(identity, service::SnapshotPage::Refused(refusal));
         }
@@ -723,16 +738,20 @@ fn refuse(identity: Reply<'_>, request: SenderCommand, refusal: Refusal) {
     }
 }
 
-/// After the bring-up's failure or the stop: the cold snapshot still
-/// answers, every other step is refused, until the next boot.
+/// After the bring-up's failure or the stop: the cold snapshot and the
+/// registration's waits in `book` still answer, every other step is
+/// refused, until the next boot.
 #[expect(
     clippy::infinite_loop,
     reason = "every step is refused until the next boot; the task's type is `Result<Infallible, Ended>`"
 )]
-async fn down(mut inbox: RadioWork) -> Result<core::convert::Infallible, Ended> {
+async fn down(
+    mut inbox: RadioWork,
+    book: &crate::radio::WaitBook,
+) -> Result<core::convert::Infallible, Ended> {
     loop {
         let (request, identity) = inbox.next().await;
-        refuse(identity, request, Refusal::Down);
+        refuse(identity, request, Refusal::Down, book);
     }
 }
 
@@ -763,6 +782,7 @@ async fn worker(
     let identity = parts.identity;
     let cycles = parts.cycles;
     let ap = parts.ap;
+    let book = crate::radio::WaitBook::default();
     let bring = loop {
         let (request, id) = inbox.next().await;
         match request {
@@ -772,10 +792,9 @@ async fn worker(
                 id.answer(Outcome::Ending);
                 return Ok((parts, inbox));
             }
-            other => refuse(id, other, Refusal::NotUp),
+            other => refuse(id, other, Refusal::NotUp, &book),
         }
     };
-    let book = crate::radio::WaitBook::default();
     let timer = CooperativeTimer::counted(waits, cycles, &book);
     let mut platform = ();
     // The sender's frame number, one a frame it sends to the receiver or
@@ -810,7 +829,8 @@ async fn worker(
             mut open,
             register_polls,
             register_micros,
-            waits,
+            channel_micros,
+            temperature_dac,
             mut clocked,
             first,
             mut walker,
@@ -827,7 +847,10 @@ async fn worker(
         let reset =
             open.radio()
                 .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::CBW);
-        let (prepared, open) = apart!(prepare(
+        // The preparation's channel is the bring-up's second; its time and
+        // DAC are not reported.
+        let dac = crate::radio::FirstDac::default();
+        let (prepared, open, _channel_micros) = apart!(prepare(
             &mut clocked,
             open,
             &mut walker,
@@ -837,6 +860,7 @@ async fn worker(
             channel,
             &timer,
             &mut platform,
+            &dac,
         ))?;
         let (mut access, clocks_on) = clocked.into_running();
         let parts = RxRingParts {
@@ -855,7 +879,13 @@ async fn worker(
         );
         let (frames, ordinary) = transmit::prepare(&sources)?;
         Ok((
-            (open, register_micros, register_polls, waits),
+            (
+                open,
+                register_micros,
+                register_polls,
+                channel_micros,
+                temperature_dac,
+            ),
             access,
             clocks_on,
             ring,
@@ -870,7 +900,7 @@ async fn worker(
     };
     let (
         // RF open stays held for the run.
-        (mut open, register_micros, register_polls, waits),
+        (mut open, register_micros, register_polls, channel_micros, temperature_dac),
         mut access,
         clocks_on,
         mut ring,
@@ -892,7 +922,7 @@ async fn worker(
                 bring,
                 service::BroughtUp::Failed(service::Failure { phase, index }),
             );
-            return down(inbox).await.map(|never| match never {});
+            return down(inbox, &book).await.map(|never| match never {});
         }
     };
     answer(
@@ -901,8 +931,10 @@ async fn worker(
             station,
             ap,
             register_micros,
-            waits,
             register_polls,
+            channel_micros,
+            temperature_dac,
+            record: crate::radio::phy_record_of(open.state().record()),
         },
     );
     let up = pair::up(reset, &mut open, identity);
@@ -913,6 +945,7 @@ async fn worker(
         let (request, id) = inbox.next().await;
         match request {
             SenderCommand::SnapshotUp(request) => answer(id, pair::page(&up, request.page)),
+            SenderCommand::RegistrationWaits(_) => answer(id, book.registration()),
             SenderCommand::BringUp(_) => {
                 answer(id, service::BroughtUp::Refused(Refusal::AlreadyUp));
             }
@@ -1141,7 +1174,7 @@ async fn worker(
                         keeper: None,
                     },
                 );
-                return down(inbox).await.map(|never| match never {});
+                return down(inbox, &book).await.map(|never| match never {});
             }
         }
     }

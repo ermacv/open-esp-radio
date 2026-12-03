@@ -17,10 +17,7 @@ use crate::{
         i2c::{Address, Field, analog_i2c},
         pbus::ForceTest,
         rfpll::{RfpllFrequencyOutcome, RfpllFrequencyRequest},
-        temperature::{
-            PhyTemperatureAction, PhyTemperatureCompletion, PhyTemperatureFailure,
-            PhyTemperatureOutcome, PhyTemperatureTransition,
-        },
+        temperature::PhyTemperatureOutcome,
     },
     tx::{
         calibration::{
@@ -1290,7 +1287,9 @@ pub enum PhyTxIqInitFailure {
     /// [`crate::record::WaitSite::TxIqInitFrequency`].
     Rfpll(crate::fault::PhyFault),
     Calibration(PhyTxIqCalibrationFailure),
-    Temperature(PhyTemperatureFailure),
+    /// The temperature read; the record keeps
+    /// [`crate::record::WaitSite::TxIqTemperature`].
+    Temperature(crate::fault::PhyFault),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1306,7 +1305,9 @@ pub enum PhyTxIqInitAction {
         field: Field,
     },
     Calibration(PhyTxIqCalibrationAction),
-    Temperature(PhyTemperatureAction),
+    /// The temperature read, whole: its driver runs
+    /// [`crate::analog::temperature::temperature`].
+    Temperature,
     Complete(PhyTxIqInitOutcome),
     Failed(PhyTxIqInitFailure),
 }
@@ -1317,7 +1318,7 @@ pub enum PhyTxIqInitCompletion {
     I2cWritten { address: Address, value: u8 },
     I2cMaskedRead { field: Field, value: u8 },
     Calibration(PhyTxIqCalibrationCompletion),
-    Temperature(PhyTemperatureCompletion),
+    Temperature(Result<PhyTemperatureOutcome, crate::fault::PhyFault>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1343,7 +1344,7 @@ enum InitStep {
         phase: u8,
         transition: PhyTxIqCalibrationTransition,
     },
-    Temperature(PhyTemperatureTransition),
+    Temperature,
     Complete,
     Failed(PhyTxIqInitFailure),
 }
@@ -1450,9 +1451,7 @@ impl PhyTxIqInitTransition {
             InitStep::Calibration { transition, .. } => {
                 PhyTxIqInitAction::Calibration(transition.action())
             }
-            InitStep::Temperature(transition) => {
-                PhyTxIqInitAction::Temperature(transition.action())
-            }
+            InitStep::Temperature => PhyTxIqInitAction::Temperature,
             InitStep::Complete => PhyTxIqInitAction::Complete(self.outcome()),
             InitStep::Failed(failure) => PhyTxIqInitAction::Failed(failure),
         }
@@ -1555,7 +1554,7 @@ impl PhyTxIqInitTransition {
                         let [first, second] = &mut self.coefficient;
                         *(if phase == 0 { first } else { second }) = outcome.coefficient;
                         if phase == 0 {
-                            self.step = InitStep::Temperature(PhyTemperatureTransition::new());
+                            self.step = InitStep::Temperature;
                         } else {
                             self.step = InitStep::Complete;
                         }
@@ -1566,27 +1565,18 @@ impl PhyTxIqInitTransition {
                     _ => self.step = InitStep::Calibration { phase, transition },
                 }
             }
-            (
-                InitStep::Temperature(mut transition),
-                PhyTxIqInitCompletion::Temperature(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyTxIqInitTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    PhyTemperatureAction::Complete(outcome) => {
-                        self.temperature = Some(outcome);
-                        self.step = InitStep::Calibration {
-                            phase: 1,
-                            transition: self.calibration(1),
-                        };
-                    }
-                    PhyTemperatureAction::Failed(failure) => {
-                        self.step = InitStep::Failed(PhyTxIqInitFailure::Temperature(failure));
-                    }
-                    _ => self.step = InitStep::Temperature(transition),
+            (InitStep::Temperature, PhyTxIqInitCompletion::Temperature(result)) => match result {
+                Ok(outcome) => {
+                    self.temperature = Some(outcome);
+                    self.step = InitStep::Calibration {
+                        phase: 1,
+                        transition: self.calibration(1),
+                    };
                 }
-            }
+                Err(fault) => {
+                    self.step = InitStep::Failed(PhyTxIqInitFailure::Temperature(fault));
+                }
+            },
             (InitStep::Complete | InitStep::Failed(_), _) => {
                 return Err(PhyTxIqInitTransitionError::AlreadyComplete);
             }
@@ -2130,7 +2120,9 @@ pub enum PhyTxIqInitExternalBinding {
     Rfpll(RfpllFrequencyRequest),
     I2c(PhyTxIqInitI2cBinding),
     Calibration(PhyTxIqCalibrationExternalBinding),
-    Temperature(crate::analog::temperature::PhyTemperatureExternalBinding),
+    /// The temperature read, whole: its driver runs
+    /// [`crate::analog::temperature::temperature`].
+    Temperature,
 }
 
 impl PhyTxIqInitExternalBinding {
@@ -2143,11 +2135,7 @@ impl PhyTxIqInitExternalBinding {
             PhyTxIqInitAction::Calibration(action) => {
                 PhyTxIqCalibrationExternalBinding::lower(action).map(Self::Calibration)
             }
-            PhyTxIqInitAction::Temperature(action) => {
-                crate::analog::temperature::PhyTemperatureExternalBinding::lower(action)
-                    .map(Self::Temperature)
-                    .map_err(|_| PhyTxIqExternalBindingError::UnsupportedAction)
-            }
+            PhyTxIqInitAction::Temperature => Ok(Self::Temperature),
             PhyTxIqInitAction::Complete(_) | PhyTxIqInitAction::Failed(_) => {
                 Err(PhyTxIqExternalBindingError::UnsupportedAction)
             }

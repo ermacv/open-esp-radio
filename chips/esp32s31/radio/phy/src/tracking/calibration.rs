@@ -1041,7 +1041,7 @@ impl PhyCalibrationDcodeTransition {
     /// `record`.
     pub fn run<
         D: crate::executor::wait::PhyShortDelay,
-        K: oer_portable_settle::SettleCounter + ?Sized,
+        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     >(
         self,
         counter: &K,
@@ -1072,7 +1072,7 @@ impl PhyCalibrationPbusClearTransition {
     /// written to `record`.
     pub fn run<
         D: crate::executor::wait::PhyShortDelay,
-        K: oer_portable_settle::SettleCounter + ?Sized,
+        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     >(
         self,
         counter: &K,
@@ -1112,7 +1112,7 @@ impl PhyCalibrationForceTxRxTransition {
     /// The force (`enabled`) or the release, whole, and its proof.
     pub fn run<
         D: crate::executor::wait::PhyShortDelay,
-        K: oer_portable_settle::SettleCounter + ?Sized,
+        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     >(
         self,
         counter: &K,

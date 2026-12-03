@@ -6,7 +6,9 @@ use oer_portable_time::Instant;
 pub(crate) trait Registers {
     fn advance<
         D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
     >(
         &mut self,
         job: &mut Job<'_>,
@@ -15,7 +17,9 @@ pub(crate) trait Registers {
     ) -> Step;
     fn advance_power<
         D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
     >(
         &mut self,
         _child: &mut crate::tracking::parameters::PhyParamTrackingTxPowerTransition<'_>,
@@ -26,7 +30,6 @@ pub(crate) trait Registers {
     ) -> Step {
         Step::Failure(Failure::Binding)
     }
-    fn i2c_status(&mut self) -> u8;
 }
 pub(super) enum Io<'a> {
     Shared(oer_chips_esp32s31_hal::radio::domain::PhyHardware<'a>),
@@ -36,7 +39,9 @@ pub(super) enum Io<'a> {
 impl Registers for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
     fn advance<
         D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
     >(
         &mut self,
         job: &mut Job<'_>,
@@ -47,7 +52,9 @@ impl Registers for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
     }
     fn advance_power<
         D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
     >(
         &mut self,
         child: &mut crate::tracking::parameters::PhyParamTrackingTxPowerTransition<'_>,
@@ -66,9 +73,6 @@ impl Registers for oer_chips_esp32s31_hal::radio::domain::PhyHardware<'_> {
         )
         .unwrap_or_else(Step::Failure)
     }
-    fn i2c_status(&mut self) -> u8 {
-        Io::Shared(self.reborrow()).i2c_status()
-    }
 }
 
 impl Io<'_> {
@@ -76,7 +80,9 @@ impl Io<'_> {
     #[inline(never)]
     pub(super) fn channel<
         D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
     >(
         &mut self,
         clock: &C,
@@ -100,7 +106,9 @@ impl Io<'_> {
     #[inline(never)]
     fn channel_direct<
         D: super::super::wait::PhyShortDelay,
-        C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+        C: oer_portable_clock::Clock
+            + oer_portable_settle::SettleCounter
+            + crate::executor::wait::WaitTally,
     >(
         &mut self,
         clock: &C,
@@ -110,7 +118,9 @@ impl Io<'_> {
         let binding = binding.take().ok_or(Failure::Binding)?;
         fn apply<
             D: super::super::wait::PhyShortDelay,
-            C: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+            C: oer_portable_clock::Clock
+                + oer_portable_settle::SettleCounter
+                + crate::executor::wait::WaitTally,
         >(
             clock: &C,
             registers: &mut (impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess + Registers),
@@ -128,7 +138,7 @@ impl Io<'_> {
         let result = match self {
             Self::Shared(registers) => apply::<D, _>(clock, registers, binding),
             #[cfg(test)]
-            Self::Test(..) => Err(Failure::Binding),
+            Self::Test(io) => io.channel_direct(),
         }?;
         let waiting = matches!(
             result,
@@ -180,7 +190,7 @@ impl Io<'_> {
 
     pub(super) fn power<
         D: super::super::wait::PhyShortDelay,
-        K: oer_portable_settle::SettleCounter + ?Sized,
+        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     >(
         &mut self,
         counter: &K,
@@ -391,19 +401,6 @@ impl Io<'_> {
             }
         }
     }
-
-    fn i2c_status(&mut self) -> u8 {
-        fn sample(registers: &impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess) -> u8 {
-            use oer_chips_esp32s31_hal::radio::phy::i2c::{Host, sample_master_reset_busy};
-            u8::from(sample_master_reset_busy(registers, Host::Host0))
-                | (u8::from(sample_master_reset_busy(registers, Host::Host1)) << 1)
-        }
-        match self {
-            Self::Shared(registers) => sample(registers),
-            #[cfg(test)]
-            Self::Test(io) => Registers::i2c_status(*io),
-        }
-    }
     #[inline(never)]
     pub(super) fn i2c(
         &mut self,
@@ -443,15 +440,6 @@ impl Io<'_> {
                     io.sample_i2c(transaction)
                 }
             }
-        }
-    }
-    pub(super) fn temperature_code(&mut self) -> u8 {
-        match self {
-            Self::Shared(registers) => {
-                oer_chips_esp32s31_hal::radio::phy::temperature::read_code(registers)
-            }
-            #[cfg(test)]
-            Self::Test(io) => io.temperature_code(),
         }
     }
 }

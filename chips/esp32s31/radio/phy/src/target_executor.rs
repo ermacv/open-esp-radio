@@ -12,13 +12,9 @@ use core::future::Future;
 
 use crate::{
     HARDWARE_EDGE_LIMIT,
-    analog::temperature::{PhyTemperatureCompletion, PhyTemperatureI2cBinding},
     calibration::{
         bluetooth::{PhyBluetoothI2cAction, PhyBluetoothI2cBinding, PhyBluetoothTxPowerCompletion},
-        cold::{
-            PhyColdI2cAction, PhyColdI2cConfigurationBinding, PhyColdI2cError,
-            PhyColdI2cObservation,
-        },
+        cold::{PhyColdI2cAction, PhyColdI2cError, PhyColdI2cObservation},
         registration::{PhyRegisterCompletion, PhyRegisterFinalI2cBinding},
     },
     channel::{PhyChipChannelCompletion, PhyChipChannelI2cBinding},
@@ -120,6 +116,20 @@ impl From<crate::executor::wait::PhyWaitRefused> for PhyTargetPortError {
     fn from(refused: crate::executor::wait::PhyWaitRefused) -> Self {
         match refused {
             crate::executor::wait::PhyWaitRefused::Deadline => Self::DeadlineOverflow,
+        }
+    }
+}
+
+/// A procedure's fault at a port: a wait that ran out is its edge's
+/// timeout, an answer outside the procedure's admission the hardware's
+/// invariant. The record keeps which.
+impl From<crate::fault::PhyFault> for PhyTargetPortError {
+    fn from(fault: crate::fault::PhyFault) -> Self {
+        match fault {
+            crate::fault::PhyFault::AnalogBus
+            | crate::fault::PhyFault::Pbus
+            | crate::fault::PhyFault::FrequencyReady => Self::HardwareEdgeTimedOut,
+            crate::fault::PhyFault::TemperatureDac => Self::HardwareInvariant,
         }
     }
 }
@@ -250,11 +260,6 @@ macro_rules! define_i2c_executor {
 // recognition share one named settle.
 
 define_i2c_executor!(
-    complete_temperature_i2c,
-    PhyTemperatureI2cBinding,
-    PhyTemperatureCompletion
-);
-define_i2c_executor!(
     complete_tx_power_i2c,
     PhyTxPowerI2cBinding,
     PhyTxPowerCompletion
@@ -290,40 +295,6 @@ pub async fn complete_bluetooth_i2c<D: PhyShortDelay>(
     Err(PhyTargetPortError::HardwareEdgeTimedOut)
 }
 
-pub async fn complete_i2c_configuration<D: PhyShortDelay>(
-    timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally),
-    mut binding: PhyColdI2cConfigurationBinding,
-    registers: &mut impl SharedPhyAccess,
-) -> Result<crate::analog::i2c::PhyRfInitPrefixCompletion, PhyTargetPortError> {
-    for _ in 0..HARDWARE_EDGE_LIMIT {
-        match binding.action() {
-            oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationAction::StartCommand => {
-                match binding.start_target(registers) {
-                    Ok(()) => {}
-                    Err(PhyColdI2cError::BusyAtStart) => {
-                        delay::<D, _>(timer, Kind::BusBusy, 1).await?
-                    }
-                    Err(_) => return Err(PhyTargetPortError::HardwareInvariant),
-                }
-            }
-            oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationAction::AwaitCompletionEdge => {
-                delay::<D, _>(timer, Kind::Completion, 1).await?;
-                match binding
-                    .observe_target_edge(registers)
-                    .map_err(|_| PhyTargetPortError::HardwareInvariant)?
-                {
-                    PhyColdI2cObservation::EdgeConsumed | PhyColdI2cObservation::StillPending => {}
-                }
-            }
-            oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationAction::Complete => {
-                return binding
-                    .into_completion()
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding);
-            }
-        }
-    }
-    Err(PhyTargetPortError::HardwareEdgeTimedOut)
-}
 define_i2c_executor!(
     complete_txiq_init_i2c,
     PhyTxIqInitI2cBinding,

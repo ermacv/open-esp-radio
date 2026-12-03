@@ -79,6 +79,33 @@ pub enum WaitSite {
     WakeClockGenerator,
     /// The retained wake's frequency I2C publication.
     WakeFrequencyI2c,
+    /// The analog supply's opening and its SDM poll of the cold RF-init
+    /// prefix.
+    ColdOpenI2c,
+    /// The analog supply's opening and its SDM poll of the retained wake.
+    WakeOpenI2c,
+    /// A configuration operation or a read of the cold RF-init prefix.
+    ColdI2cConfiguration,
+    /// A configuration operation of the retained wake.
+    WakeI2cConfiguration,
+    /// The RC calibration of the cold RF-init prefix.
+    ColdRcCalibration,
+    /// The charge pump calibration of the cold RF-init prefix.
+    ColdChargePump,
+    /// The baseband initialization's first temperature read.
+    BasebandTemperatureFirst,
+    /// The baseband initialization's second temperature read.
+    BasebandTemperatureSecond,
+    /// The registration's temperature read.
+    RegistrationTemperature,
+    /// A channel's temperature read.
+    ChannelTemperature,
+    /// A tracking pass's temperature read.
+    TrackingTemperature,
+    /// The TX IQ initialization's temperature read.
+    TxIqTemperature,
+    /// The close's temperature read.
+    CloseTemperature,
 }
 
 /// The transaction whose wait ran out.
@@ -94,6 +121,15 @@ pub enum Transaction {
     /// The frequency control did not report the selected frequency ready
     /// within its poll.
     FrequencyReady,
+    /// The SDM did not show its stable value within its poll after the
+    /// analog supply opened; the procedure went on, as the vendor's does.
+    SdmStable,
+    /// The charge pump's calibration did not report its lock within its
+    /// poll; the procedure went on, as the vendor's does.
+    ChargePumpLock,
+    /// The temperature sensor's DAC, read from the bus, is none of its
+    /// table's: the code read.
+    TemperatureDac(u8),
 }
 
 /// A wait that ran out: its site and its transaction.

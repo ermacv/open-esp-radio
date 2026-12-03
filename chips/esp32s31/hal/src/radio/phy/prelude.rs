@@ -14,13 +14,3 @@ use crate::{phy_pac_mut, system::owner::SharedPhyAccess};
 pub fn configure_fixed_xtal_40mhz(registers: &mut impl SharedPhyAccess) {
     phy_pac_mut(registers).configure_fixed_xtal_40mhz_tick();
 }
-
-/// Sample the full-width counter used by the SDM-stability deadline.
-///
-/// Complete rev0 ROM `phy_wait_i2c_sdm_stable` at `0x2f823e76`, size
-/// `0x4a`, samples this word before and after each PHY-I2C read and compares
-/// their wrapping unsigned difference with 9,999. This method performs one
-/// read; deadline arithmetic and retry ownership stay in the transition.
-pub fn sample_sdm_deadline_counter(registers: &mut impl SharedPhyAccess) -> u32 {
-    phy_pac_mut(registers).sample_sdm_deadline_counter()
-}

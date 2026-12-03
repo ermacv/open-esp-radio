@@ -150,6 +150,7 @@ pub fn channel<
     _platform: &'a mut P,
     registers: &'a mut (impl SharedPhyAccess + crate::executor::step::Registers),
     observer: &'a mut O,
+    record: &'a mut crate::record::PhyRecord,
 ) -> impl core::future::Future<Output = Result<(), PhyTargetPortError>> + 'a {
     Channel {
         inner: async move {
@@ -171,12 +172,23 @@ pub fn channel<
                 } else {
                     0
                 };
-                let mut atom_timing = EngineTiming::default();
-                let mut binding = Some(
+                let lowered = child
+                    .lower_external()
+                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
+                if let crate::channel::PhyChipChannelExternalBinding::Temperature = lowered {
+                    // The temperature read runs whole, beside the engine.
                     child
-                        .lower_external()
-                        .map_err(|_| PhyTargetPortError::UnexpectedBinding)?,
-                );
+                        .advance(Done::Temperature(crate::analog::temperature::temperature(
+                            clock,
+                            registers,
+                            record,
+                            crate::record::WaitSite::ChannelTemperature,
+                        )))
+                        .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
+                    continue;
+                }
+                let mut atom_timing = EngineTiming::default();
+                let mut binding = Some(lowered);
                 let mut completion = None;
                 let mut job = Job::channel(&mut binding, &mut completion, clock.now())
                     .map_err(super::step::port_error)?;
@@ -231,7 +243,10 @@ pub(crate) fn complete_channel_direct<
     D: PhyShortDelay,
     P,
     O: PhyTargetObserver,
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
+    C: oer_portable_clock::Clock
+        + ?Sized
+        + oer_portable_settle::SettleCounter
+        + crate::executor::wait::WaitTally,
 >(
     clock: &C,
     binding: crate::channel::PhyChipChannelExternalBinding,
@@ -252,11 +267,9 @@ pub(crate) fn complete_channel_direct<
             }
             _ => Ok(binding.execute_target(platform, registers)),
         },
-        PhyChipChannelExternalBinding::Temperature(binding) => {
-            Ok(PhyChipChannelCompletion::Temperature(
-                complete_temperature_direct(clock, binding, registers)?,
-            ))
-        }
+        // The temperature read is run by the engine's caller, which holds
+        // the record; it never reaches the engine.
+        PhyChipChannelExternalBinding::Temperature => Err(PhyTargetPortError::UnexpectedBinding),
         PhyChipChannelExternalBinding::Timer(binding) => {
             short_settle::<D, _>(clock, binding.micros())?;
             Ok(binding.into_completion())
@@ -276,52 +289,6 @@ pub(crate) fn complete_channel_direct<
             }
             Ok(completion)
         }
-    }
-}
-
-fn complete_temperature_direct<
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
->(
-    clock: &C,
-    binding: crate::analog::temperature::PhyTemperatureExternalBinding,
-    registers: &mut impl SharedPhyAccess,
-) -> Result<crate::analog::temperature::PhyTemperatureCompletion, PhyTargetPortError> {
-    use crate::analog::temperature::PhyTemperatureExternalBinding;
-    match binding {
-        PhyTemperatureExternalBinding::I2c(mut binding) => {
-            use crate::calibration::cold::{PhyColdI2cAction, PhyColdI2cError};
-            let completed = crate::executor::wait::i2c::complete(
-                clock,
-                &mut binding,
-                crate::analog::temperature::PhyTemperatureI2cBinding::action,
-                |binding, action| {
-                    match action {
-                        PhyColdI2cAction::StartRead { .. }
-                        | PhyColdI2cAction::StartWrite { .. } => {
-                            match binding.start_target(registers) {
-                                Ok(()) | Err(PhyColdI2cError::BusyAtStart) => {}
-                                Err(_) => return Err(PhyTargetPortError::UnexpectedBinding),
-                            }
-                        }
-                        PhyColdI2cAction::AwaitReadCompletionEdge { .. }
-                        | PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
-                            binding
-                                .observe_target_edge(registers)
-                                .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-                        }
-                        PhyColdI2cAction::Complete(_) => {}
-                    }
-                    Ok(())
-                },
-            )?;
-            if !completed {
-                return Err(PhyTargetPortError::HardwareEdgeTimedOut);
-            }
-            binding
-                .into_completion()
-                .map_err(|_| PhyTargetPortError::UnexpectedBinding)
-        }
-        PhyTemperatureExternalBinding::Sample(binding) => Ok(binding.execute_target(registers)),
     }
 }
 

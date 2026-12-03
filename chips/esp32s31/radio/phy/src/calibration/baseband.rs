@@ -592,9 +592,10 @@ pub enum PhyBbInitFailure {
     TxDc(crate::tx::dc_offset::PhyTxDcFailure),
     Pwdet(crate::tx::power_detector::PhyPwdetFailure),
     TxCap(crate::tx::calibration::PhyTxCapFailure),
+    /// A temperature read; the record keeps its pass's site.
     Temperature {
-        pass: u8,
-        failure: crate::analog::temperature::PhyTemperatureFailure,
+        pass: PhyBbTemperaturePass,
+        fault: crate::fault::PhyFault,
     },
     TxPower(crate::tx::power::PhyTxPowerFailure),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetFailure),
@@ -608,6 +609,15 @@ pub enum PhyBbInitFailure {
     Channel(crate::channel::PhyChipChannelFailure),
 }
 
+/// The baseband's two temperature reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PhyBbTemperaturePass {
+    /// After the TX capacitor's calibration.
+    First,
+    /// After the forced digital gain is released.
+    Second,
+}
+
 /// Exactly one externally completed operation emitted by the baseband
 /// parent. No variant means "call a vendor child".
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -616,7 +626,9 @@ pub enum PhyBbInitAction {
     TxDc(crate::tx::dc_offset::PhyTxDcAction),
     Pwdet(crate::tx::power_detector::PhyPwdetAction),
     TxCap(crate::tx::calibration::PhyTxCapAction),
-    Temperature(crate::analog::temperature::PhyTemperatureAction),
+    /// A temperature read, whole: its driver runs
+    /// [`crate::analog::temperature::temperature`].
+    Temperature(PhyBbTemperaturePass),
     TxPower(crate::tx::power::PhyTxPowerAction),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetAction),
     /// The D-code, whole: its driver runs [`crate::analog::dcode::dcode`].
@@ -639,7 +651,7 @@ pub enum PhyBbInitCompletion {
     TxDc(crate::tx::dc_offset::PhyTxDcCompletion),
     Pwdet(crate::tx::power_detector::PhyPwdetCompletion),
     TxCap(crate::tx::calibration::PhyTxCapCompletion),
-    Temperature(crate::analog::temperature::PhyTemperatureCompletion),
+    Temperature(Result<crate::analog::temperature::PhyTemperatureOutcome, crate::fault::PhyFault>),
     TxPower(crate::tx::power::PhyTxPowerCompletion),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetCompletion),
     Dcode(Result<crate::analog::dcode::PhyDcodeOutcome, crate::fault::PhyFault>),
@@ -669,7 +681,7 @@ pub enum PhyBbExternalBinding {
     TxDc(crate::tx::dc_offset::PhyTxDcExternalBinding),
     Pwdet(crate::tx::power_detector::PhyPwdetExternalBinding),
     TxCap(crate::tx::calibration::PhyTxCapExternalBinding),
-    Temperature(crate::analog::temperature::PhyTemperatureExternalBinding),
+    Temperature(PhyBbTemperaturePass),
     TxPower(crate::tx::power::PhyTxPowerExternalBinding),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetExternalBinding),
     Dcode,
@@ -701,11 +713,7 @@ impl PhyBbExternalBinding {
                     .map(Self::TxCap)
                     .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
             }
-            PhyBbInitAction::Temperature(action) => {
-                crate::analog::temperature::PhyTemperatureExternalBinding::lower(action)
-                    .map(Self::Temperature)
-                    .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
-            }
+            PhyBbInitAction::Temperature(pass) => Ok(Self::Temperature(pass)),
             PhyBbInitAction::TxPower(action) => {
                 crate::tx::power::PhyTxPowerExternalBinding::lower(action)
                     .map(Self::TxPower)
@@ -766,7 +774,7 @@ enum PhyBbInitStep {
     TxDc(crate::tx::dc_offset::PhyTxDcTransition),
     Pwdet(crate::tx::power_detector::PhyPwdetTransition),
     TxCap(crate::tx::calibration::PhyTxCapTransition),
-    TemperatureFirst(crate::analog::temperature::PhyTemperatureTransition),
+    TemperatureFirst,
     TxPower(crate::tx::power::PhyTxPowerTransition),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetTransition),
     Dcode,
@@ -774,7 +782,7 @@ enum PhyBbInitStep {
     TxCfr(PhyTxCfrTransition),
     BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitTransition),
     PbusMemory(crate::analog::pbus::memory::PhyPbusMemoryParameters),
-    TemperatureSecond(crate::analog::temperature::PhyTemperatureTransition),
+    TemperatureSecond,
     RxIq(crate::rx::iq::PhyRxIqInitTransition),
     RxTable(PhyRxTableInitParameters),
     RxSaturationPrepare,
@@ -907,9 +915,7 @@ impl PhyBbInitTransition {
             PhyBbInitStep::TxCap(transition) => match transition.action() {
                 crate::tx::calibration::PhyTxCapAction::Complete(outcome) => {
                     state.apply_tx_cap_outcome(outcome);
-                    self.step = PhyBbInitStep::TemperatureFirst(
-                        crate::analog::temperature::PhyTemperatureTransition::new(),
-                    );
+                    self.step = PhyBbInitStep::TemperatureFirst;
                     PhyBbInitLocalStep::StateAdvanced
                 }
                 crate::tx::calibration::PhyTxCapAction::Failed(failure) => {
@@ -918,20 +924,9 @@ impl PhyBbInitTransition {
                 }
                 action => PhyBbInitLocalStep::External(PhyBbInitAction::TxCap(action)),
             },
-            PhyBbInitStep::TemperatureFirst(transition) => match transition.action() {
-                crate::analog::temperature::PhyTemperatureAction::Complete(outcome) => {
-                    state.apply_temperature_outcome(outcome);
-                    self.step = PhyBbInitStep::TxPower(
-                        crate::tx::power::PhyTxPowerTransition::new(state.tx_power_parameters()),
-                    );
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                crate::analog::temperature::PhyTemperatureAction::Failed(failure) => {
-                    self.begin_failure(PhyBbInitFailure::Temperature { pass: 1, failure });
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                action => PhyBbInitLocalStep::External(PhyBbInitAction::Temperature(action)),
-            },
+            PhyBbInitStep::TemperatureFirst => PhyBbInitLocalStep::External(
+                PhyBbInitAction::Temperature(PhyBbTemperaturePass::First),
+            ),
             PhyBbInitStep::TxPower(transition) => match transition.action() {
                 crate::tx::power::PhyTxPowerAction::Complete(outcome) => {
                     state.apply_tx_power_outcome(outcome);
@@ -1019,20 +1014,9 @@ impl PhyBbInitTransition {
             PhyBbInitStep::PbusMemory(parameters) => {
                 PhyBbInitLocalStep::External(PhyBbInitAction::PbusMemory(*parameters))
             }
-            PhyBbInitStep::TemperatureSecond(transition) => match transition.action() {
-                crate::analog::temperature::PhyTemperatureAction::Complete(outcome) => {
-                    state.apply_temperature_outcome(outcome);
-                    self.step = PhyBbInitStep::RxIq(crate::rx::iq::PhyRxIqInitTransition::new(
-                        state.rx_iq_parameters(),
-                    ));
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                crate::analog::temperature::PhyTemperatureAction::Failed(failure) => {
-                    self.begin_failure(PhyBbInitFailure::Temperature { pass: 2, failure });
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                action => PhyBbInitLocalStep::External(PhyBbInitAction::Temperature(action)),
-            },
+            PhyBbInitStep::TemperatureSecond => PhyBbInitLocalStep::External(
+                PhyBbInitAction::Temperature(PhyBbTemperaturePass::Second),
+            ),
             PhyBbInitStep::RxIq(transition) => match transition.action() {
                 crate::rx::iq::PhyRxIqInitAction::Complete(outcome) => {
                     state.apply_rx_iq_outcome(outcome);
@@ -1187,14 +1171,21 @@ impl PhyBbInitTransition {
                     .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
                 PhyBbInitStep::TxCap(*transition)
             }
-            (
-                PhyBbInitStep::TemperatureFirst(transition),
-                PhyBbInitCompletion::Temperature(completed),
-            ) => {
-                transition
-                    .advance(completed)
-                    .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
-                PhyBbInitStep::TemperatureFirst(*transition)
+            (PhyBbInitStep::TemperatureFirst, PhyBbInitCompletion::Temperature(result)) => {
+                match result {
+                    Ok(outcome) => {
+                        state.apply_temperature_outcome(outcome);
+                        PhyBbInitStep::TxPower(crate::tx::power::PhyTxPowerTransition::new(
+                            state.tx_power_parameters(),
+                        ))
+                    }
+                    Err(fault) => PhyBbInitStep::FailureDisableForcedDigitalGain(
+                        PhyBbInitFailure::Temperature {
+                            pass: PhyBbTemperaturePass::First,
+                            fault,
+                        },
+                    ),
+                }
             }
             (PhyBbInitStep::TxPower(transition), PhyBbInitCompletion::TxPower(completed)) => {
                 transition
@@ -1243,14 +1234,21 @@ impl PhyBbInitTransition {
             (PhyBbInitStep::PbusMemory(_), PhyBbInitCompletion::PbusMemoryProgrammed) => {
                 PhyBbInitStep::DisableForcedDigitalGain
             }
-            (
-                PhyBbInitStep::TemperatureSecond(transition),
-                PhyBbInitCompletion::Temperature(completed),
-            ) => {
-                transition
-                    .advance(completed)
-                    .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
-                PhyBbInitStep::TemperatureSecond(*transition)
+            (PhyBbInitStep::TemperatureSecond, PhyBbInitCompletion::Temperature(result)) => {
+                match result {
+                    Ok(outcome) => {
+                        state.apply_temperature_outcome(outcome);
+                        PhyBbInitStep::RxIq(crate::rx::iq::PhyRxIqInitTransition::new(
+                            state.rx_iq_parameters(),
+                        ))
+                    }
+                    Err(fault) => PhyBbInitStep::FailureDisableForcedDigitalGain(
+                        PhyBbInitFailure::Temperature {
+                            pass: PhyBbTemperaturePass::Second,
+                            fault,
+                        },
+                    ),
+                }
             }
             (PhyBbInitStep::RxIq(transition), PhyBbInitCompletion::RxIq(completed)) => {
                 transition
@@ -1360,9 +1358,7 @@ impl PhyBbInitTransition {
                         gain: PhyForcedDigitalGain::Disabled,
                     }) =>
             {
-                PhyBbInitStep::TemperatureSecond(
-                    crate::analog::temperature::PhyTemperatureTransition::new(),
-                )
+                PhyBbInitStep::TemperatureSecond
             }
             (
                 PhyBbInitStep::FailureDisableForcedDigitalGain(failure),

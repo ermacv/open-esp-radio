@@ -28,9 +28,9 @@ use std::{
 
 use oer_hil_services_radio_pair::{
     self as service, BringUp, BroughtUp, Counters, Expect, Expecting, HandOver, HandedOver,
-    ReceiveCounters, ReceiverRequest, Record, Round, SenderRequest, Sent, SnapshotCold,
-    SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped, Target, Targeted, Turn, TurnKind,
-    Turned, TurnedRf, Window, Windowed,
+    PhyRecord, ReceiveCounters, ReceiverRequest, Record, RegistrationWaits, Round, SenderRequest,
+    Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped, Target, Targeted,
+    Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
 use oer_protocols_hil_agent::base::Service as _;
 use oer_tools_hil_harness::{Case, Cx, Failure, Role, Scenario, check};
@@ -412,20 +412,44 @@ pub(crate) fn console_not_as_reset(readings: &[service::Reading]) -> Vec<String>
         .collect()
 }
 
+/// Whether the PHY's record is clean: no wait of its hardware ran out.
+/// Otherwise the count and the last one's site and transaction.
+pub(crate) fn phy_clean(record: PhyRecord) -> Result<(), String> {
+    match record.last {
+        None if record.count == 0 => Ok(()),
+        last => Err(format!(
+            "the PHY's record: {} waits ran out, the last {last:?}",
+            record.count
+        )),
+    }
+}
+
 /// Both boards up and receiving, then their snapshots and counters after it.
+/// A board whose PHY record is not clean fails the case once the rest of it
+/// ran.
 fn bring_up(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut stations = [[0_u8; 6]; 2];
+    let mut failed = Vec::new();
     for (role, station) in [RECEIVER, SENDER].into_iter().zip(&mut stations) {
         match cx.device(role)?.call(BringUp, BRING_UP)? {
             BroughtUp::Up {
                 station: up,
                 register_micros,
-                waits,
+                channel_micros,
+                temperature_dac,
+                record,
                 ..
             } => {
                 *station = up;
                 keep(cx, role, "register-micros", &register_micros);
+                let waits = cx.device(role)?.call(RegistrationWaits, STEP)?;
                 keep(cx, role, "register-waits", &waits);
+                keep(cx, role, "channel-micros", &channel_micros);
+                keep(cx, role, "temperature-dac", &temperature_dac);
+                keep(cx, role, "phy-record", &record);
+                if let Err(record) = phy_clean(record) {
+                    failed.push(format!("{role}: bring-up: {record}"));
+                }
             }
             other => return Err(Failure::Fail(format!("{role}: bring-up: {other:?}"))),
         }
@@ -438,7 +462,11 @@ fn bring_up(cx: &mut Cx<'_>) -> Result<(), Failure> {
         keep(cx, role, "snapshot-up", &readings);
         counters(cx, role, "counters-up")?;
     }
-    Ok(())
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
 }
 
 fn addresses() -> Result<Addresses, Failure> {
@@ -573,9 +601,12 @@ fn turns(
                 handles,
                 rf,
                 keeper,
+                record,
                 ..
             } => {
-                kept(keeper).is_ok()
+                // The PHY's record clean: the turn's message names its last.
+                phy_clean(*record).is_ok()
+                    && kept(keeper).is_ok()
                     && after.sender >= R4_UNITS
                     && before.sender > 0
                     && *handles == BUFFERS
@@ -852,6 +883,24 @@ fn stop(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A clean record passes; one with a wait run out fails naming its
+    /// count and its last site.
+    #[test]
+    fn a_phy_record_with_a_wait_run_out_fails_naming_its_site() {
+        assert_eq!(phy_clean(PhyRecord::default()), Ok(()));
+        let failed = phy_clean(PhyRecord {
+            count: 2,
+            last: Some(service::ExhaustedWait {
+                site: service::WaitSite::ColdOpenI2c,
+                transaction: service::Transaction::SdmStable,
+            }),
+        });
+        let message = failed.expect_err("a wait ran out");
+        assert!(message.contains("2 waits"), "{message}");
+        assert!(message.contains("ColdOpenI2c"), "{message}");
+        assert!(message.contains("SdmStable"), "{message}");
+    }
 
     /// The harness refuses a run whose scenario names a case in two groups.
     #[test]

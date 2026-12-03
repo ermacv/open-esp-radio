@@ -88,6 +88,7 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
             temperature: 20,
             sensor_index: 3,
             next_dac: 4,
+            found_dac: 4,
         },
     );
     assert_eq!(
@@ -104,6 +105,7 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
         temperature: 25,
         sensor_index: 3,
         next_dac: 4,
+        found_dac: 4,
     });
     state.commit_rfpll_tracking(crate::tracking::rfpll::thermal::Outcome {
         reference_temperature: 99,
@@ -137,6 +139,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
             temperature: 20,
             sensor_index: 2,
             next_dac: 15,
+            found_dac: 15,
         },
     );
     // A cold registration commits the common reference with its RX-gain
@@ -186,6 +189,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
                 temperature: 50,
                 sensor_index: 3,
                 next_dac: 15,
+                found_dac: 15,
             },
         }),
         wifi_tx_dc_pwdet: Some(crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
@@ -265,6 +269,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
                 temperature: 70,
                 sensor_index: 3,
                 next_dac: 15,
+                found_dac: 15,
             },
         }),
         wifi_tx_dc_pwdet: None,
@@ -282,6 +287,7 @@ fn periodic_gain_tracking_commits_only_terminal_runtime_outcomes() {
         temperature: 25,
         sensor_index: 3,
         next_dac: 4,
+        found_dac: 4,
     });
     assert_eq!(
         state.tx_power_tracking_parameters(true),
@@ -599,6 +605,7 @@ fn registration_restarts_power_tracking_from_the_power_reference() {
         temperature,
         sensor_index: 2,
         next_dac: 15,
+        found_dac: 15,
     };
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(PhyRegisterTemperatureControl::FULL, temperature(23));
@@ -677,6 +684,7 @@ fn calibration_outputs_have_named_cache_fields() {
         temperature: -37,
         sensor_index: 3,
         next_dac: 11,
+        found_dac: 11,
     });
     state.apply_dcode_outcome(PhyDcodeOutcome {
         codes: [1, 2, 3, 4, 5, 6, 7, 8],

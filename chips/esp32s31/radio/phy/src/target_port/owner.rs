@@ -226,7 +226,7 @@ where
 /// the temperature observation's among them, takes the PHY down.
 pub async fn close<'a, T, D, P>(
     open: RfOpen<'a, T, D>,
-    platform: &mut P,
+    _platform: &mut P,
 ) -> Result<RfClosed<'a, T, D>, CloseFailure>
 where
     T: oer_portable_cooperate::CooperativeTimer
@@ -239,13 +239,8 @@ where
     let timer = parts.timer;
     let closed = {
         let mut registers = parts.radio.phy_hardware(parts.right);
-        let observed = radio_lifecycle::observe_temperature_with_hal::<P, D>(
-            timer,
-            platform,
-            &mut registers,
-            parts.state,
-        )
-        .await;
+        let observed =
+            radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, parts.state);
         match observed {
             Ok(()) => radio_lifecycle::execute_rf_close_with_hal::<D, _>(timer, &mut registers)
                 .map(|()| {

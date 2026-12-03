@@ -282,7 +282,7 @@ impl ControlBinding {
     }
     pub fn execute_target<
         D: crate::executor::wait::PhyShortDelay,
-        K: oer_portable_settle::SettleCounter + ?Sized,
+        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     >(
         self,
         counter: &K,
