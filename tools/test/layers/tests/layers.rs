@@ -11052,18 +11052,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/image/large-values/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/image/large-values/src/main.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/image/large-values/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",

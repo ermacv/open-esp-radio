@@ -3,14 +3,6 @@
     clippy::print_stderr,
     reason = "host tool: the rule covers the code an image reaches"
 )]
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_sign_loss,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![feature(rustc_private)]
 #![forbid(unsafe_code)]
 #![expect(
