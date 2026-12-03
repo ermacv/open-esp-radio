@@ -418,8 +418,10 @@ fn usb_start(hold: bool, bundle: Start) -> Start {
 
 /// Write `bundle`, known as `image`, into the board `device` through
 /// `transport` for the command `by`: snapshot, invalidate, write the
-/// snapshot, publish the receipt. The one write of a board's flash.
+/// snapshot, publish the receipt. The one write of a board's flash; OpenOCD
+/// starts under `parent`.
 pub fn write<'a>(
+    parent: oer_tools_os_process::Parent,
     store: &'a Store,
     device: &'a DeviceId,
     bundle: &ImageBundle,
@@ -451,7 +453,7 @@ pub fn write<'a>(
             // this write uses.
             let staging = tempfile::tempdir()?;
             let files = snapshot.materialize(staging.path())?;
-            crate::openocd::Openocd::locate()?.program(chip, device, &files)?;
+            crate::openocd::Openocd::locate(parent)?.program(chip, device, &files)?;
             Start::Reset
         }
     };

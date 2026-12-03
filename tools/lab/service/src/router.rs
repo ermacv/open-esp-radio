@@ -45,7 +45,7 @@ struct Fixture {
     channels: Vec<u8>,
 }
 
-fn fixture(stand: &Stand) -> Result<Fixture> {
+fn fixture(parent: oer_tools_os_process::Parent, stand: &Stand) -> Result<Fixture> {
     let router = stand
         .router
         .as_ref()
@@ -57,7 +57,7 @@ fn fixture(stand: &Stand) -> Result<Fixture> {
         ));
     }
     Ok(Fixture {
-        ssh: Ssh::new(router.ssh_target.expose())?,
+        ssh: Ssh::new(parent, router.ssh_target.expose())?,
         radio: router.radio.clone(),
         ap_section: router.ap_section.clone(),
         interface: router.wireless_interface.expose().to_owned(),
@@ -74,14 +74,15 @@ fn json(value: impl Serialize) -> Result<serde_json::Value> {
 }
 
 /// Run `operation` on the router of `stand`; a change of the router's
-/// airtime limits goes into `journal`.
+/// airtime limits goes into `journal`; `ssh` starts under `parent`.
 pub(crate) fn run(
+    parent: oer_tools_os_process::Parent,
     operation: &RouterOperation,
     stand: &Stand,
     io: &OperationIo,
     journal: &Journal,
 ) -> Result<serde_json::Value> {
-    let mut router = fixture(stand)?;
+    let mut router = fixture(parent, stand)?;
     let execute = |ssh: &Ssh| {
         let ssh = ssh.parallel();
         move |script: &str| ssh.output(script, Duration::from_secs(30))
@@ -329,8 +330,12 @@ const AP_DOWN: Duration = Duration::from_secs(20);
 /// mac80211's defaults, journaled in `journal`. Both are attempted
 /// whatever the other's outcome; the end state is confirmed only when both
 /// are.
-pub(crate) fn park(stand: &Stand, journal: &Journal) -> Result<()> {
-    let mut router = fixture(stand)?;
+pub(crate) fn park(
+    parent: oer_tools_os_process::Parent,
+    stand: &Stand,
+    journal: &Journal,
+) -> Result<()> {
+    let mut router = fixture(parent, stand)?;
     let quiet = quiet(&mut router);
     let airtime = restore_airtime(&mut router, journal);
     end_state(quiet, airtime)

@@ -6,7 +6,6 @@
 use std::{
     fmt,
     io::{Read as _, Write as _},
-    process::Stdio,
     time::Duration,
 };
 
@@ -31,8 +30,9 @@ pub trait Remote {
 
 /// `ssh -o BatchMode=yes -o ConnectTimeout=5 <target> sh -s`, the script
 /// on its stdin: never prompts, never waits longer than
-/// [`COMMAND_TIMEOUT`].
+/// [`COMMAND_TIMEOUT`]; `ssh` starts under `parent`.
 pub struct Ssh {
+    parent: oer_tools_os_process::Parent,
     target: String,
     log: Option<CommandLog>,
 }
@@ -46,7 +46,7 @@ impl fmt::Debug for Ssh {
 impl Ssh {
     /// SSH to `target`: letters, digits, `.`, `_`, `-` and `@`, not starting
     /// with `-`.
-    pub fn new(target: &str) -> Result<Self> {
+    pub fn new(parent: oer_tools_os_process::Parent, target: &str) -> Result<Self> {
         if !token(target) {
             return Err(
                 "[router].ssh_target holds characters other than letters, digits, \
@@ -55,6 +55,7 @@ impl Ssh {
             );
         }
         Ok(Self {
+            parent,
             target: target.to_owned(),
             log: None,
         })
@@ -68,6 +69,7 @@ impl Ssh {
     /// Another command connection to the same host, with the same run sink.
     pub fn parallel(&self) -> Self {
         Self {
+            parent: self.parent,
             target: self.target.clone(),
             log: self.log.clone(),
         }
@@ -78,14 +80,15 @@ impl Ssh {
     }
 
     /// The command; the script is not in it.
-    fn command(&self) -> std::process::Command {
-        let mut ssh = oer_tools_os_process::command("ssh");
+    fn command(&self) -> oer_tools_os_process::Program {
+        use oer_tools_os_process::Stream;
+        let mut ssh = oer_tools_os_process::Program::new("ssh");
         ssh.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
             .arg(&self.target)
             .args(["sh", "-s"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stdin(Stream::piped())
+            .stdout(Stream::piped())
+            .stderr(Stream::piped());
         ssh
     }
 
@@ -144,8 +147,8 @@ impl Ssh {
     /// Start a script with piped output, owned by the caller until stopped.
     /// Streaming observers consume and filter both streams in memory.
     pub fn start(&self, script: &str) -> Result<oer_tools_os_process::owned::Child> {
-        let mut child =
-            oer_tools_os_process::owned::Child::spawn(&mut self.command()).map_err(|error| {
+        let mut child = oer_tools_os_process::owned::Child::spawn(self.parent, &mut self.command())
+            .map_err(|error| {
                 let error = format!("cannot run ssh: {error}");
                 self.observe(script).finish(None, "", Some(&error));
                 error
@@ -236,7 +239,9 @@ mod tests {
     #[test]
     fn the_argument_list_holds_the_target_and_no_other_value() {
         // Not run: only its command line is checked.
-        let command = Ssh::new(TARGET).unwrap().command();
+        let command = Ssh::new(oer_tools_os_process::Parent::test_owner(), TARGET)
+            .unwrap()
+            .command();
         assert_eq!(command.get_program(), "ssh");
         assert_eq!(
             command
@@ -266,13 +271,26 @@ mod tests {
 
     #[test]
     fn the_target_is_a_plain_token_and_never_shown() {
-        assert!(Ssh::new("-oProxyCommand=x").is_err());
-        assert!(Ssh::new("host name").is_err());
-        assert!(Ssh::new("").is_err());
-        assert!(Ssh::new("user@lab-router.local").is_ok());
-        let ssh = Ssh::new(TARGET).unwrap();
+        assert!(
+            Ssh::new(
+                oer_tools_os_process::Parent::test_owner(),
+                "-oProxyCommand=x"
+            )
+            .is_err()
+        );
+        assert!(Ssh::new(oer_tools_os_process::Parent::test_owner(), "host name").is_err());
+        assert!(Ssh::new(oer_tools_os_process::Parent::test_owner(), "").is_err());
+        assert!(
+            Ssh::new(
+                oer_tools_os_process::Parent::test_owner(),
+                "user@lab-router.local"
+            )
+            .is_ok()
+        );
+        let ssh = Ssh::new(oer_tools_os_process::Parent::test_owner(), TARGET).unwrap();
         assert!(!format!("{ssh:?}").contains("made-up"));
-        let error = Ssh::new("made-up router").unwrap_err();
+        let error =
+            Ssh::new(oer_tools_os_process::Parent::test_owner(), "made-up router").unwrap_err();
         assert!(!error.contains("made-up"), "{error}");
     }
 }

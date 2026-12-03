@@ -23,7 +23,7 @@ use oer_tools_lab_fixture::network_client::{
     Hook, Ipv4, Lease, Ping, Profile, SessionCommand, SessionState,
 };
 use oer_tools_os_process::{
-    self as process,
+    self as process, Parent, Program, Stream,
     deadline::{Bound, Deadline},
     ending::Ending,
     grace,
@@ -35,7 +35,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::fs::MetadataExt,
     path::Path,
-    process::{ExitCode, Stdio},
+    process::ExitCode,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -45,8 +45,12 @@ const STATE: &str = "/run/open-radio-net";
 const LEASE: &str = "/run/open-radio-net/client-lease.json";
 const PID: &str = "/run/open-radio-net/client-session.json";
 
-fn main() -> ExitCode {
-    match run() {
+fn main() -> process::stub::Role<ExitCode> {
+    process::route(helper)
+}
+
+fn helper(parent: Parent) -> ExitCode {
+    match run(parent) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("linux-net client operation failed: {error}");
@@ -54,7 +58,7 @@ fn main() -> ExitCode {
         }
     }
 }
-fn run() -> Result<()> {
+fn run(parent: Parent) -> Result<()> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     let [operation] = arguments.as_slice() else {
         return Err("station helper takes one finite operation".into());
@@ -72,9 +76,9 @@ fn run() -> Result<()> {
     }
     match operation.as_str() {
         "profile" => profile(),
-        "dhcp" => session(),
-        "stop-dhcp" => stop(),
-        "bound" | "renew" | "deconfig" | "leasefail" | "nak" => hook(operation),
+        "dhcp" => session(parent),
+        "stop-dhcp" => stop(parent),
+        "bound" | "renew" | "deconfig" | "leasefail" | "nak" => hook(parent, operation),
         _ => Err("unknown station helper operation".into()),
     }
 }
@@ -97,9 +101,10 @@ fn remove(path: impl AsRef<Path>) -> Result<()> {
         Err(e) => Err(e.into()),
     }
 }
-fn ip(arguments: &[&str]) -> Result<()> {
+fn ip(parent: Parent, arguments: &[&str]) -> Result<()> {
     let output = process::output(
-        process::command("/usr/bin/ip").args(arguments),
+        parent,
+        Program::new("/usr/bin/ip").args(arguments),
         Duration::from_secs(5),
     )?;
     if !output.status.success() {
@@ -107,9 +112,9 @@ fn ip(arguments: &[&str]) -> Result<()> {
     }
     Ok(())
 }
-fn deconfig() -> Result<()> {
+fn deconfig(parent: Parent) -> Result<()> {
     remove(LEASE)?;
-    ip(&["-4", "address", "flush", "dev", "wlan0"])
+    ip(parent, &["-4", "address", "flush", "dev", "wlan0"])
 }
 fn profile() -> Result<()> {
     let mut input = String::new();
@@ -126,18 +131,18 @@ fn profile() -> Result<()> {
     print!("{}", p.setup());
     Ok(())
 }
-fn hook(event: &str) -> Result<()> {
+fn hook(parent: Parent, event: &str) -> Result<()> {
     let value = |name: &str| std::env::var(name).map_err(|_| "missing DHCP option");
     let event = Hook::parse(event, &value("interface")?)?;
     match event {
-        Hook::Deconfig | Hook::LeaseFail | Hook::Nak => deconfig(),
+        Hook::Deconfig | Hook::LeaseFail | Hook::Nak => deconfig(parent),
         Hook::Bound | Hook::Renew => {
             // All untrusted DHCP fields are validated before any address change.
             let parsed = (|| -> Result<Lease> { Ok(Lease::from_hook_options(now()?, value)?) })();
             let lease = match parsed {
                 Ok(l) => l,
                 Err(e) => {
-                    deconfig()?;
+                    deconfig(parent)?;
                     return Err(e);
                 }
             };
@@ -148,10 +153,10 @@ fn hook(event: &str) -> Result<()> {
             };
             if previous.is_none_or(|old| (old.address, old.prefix) != (lease.address, lease.prefix))
             {
-                deconfig()?;
+                deconfig(parent)?;
             }
             let cidr = format!("{}/{}", lease.address, lease.prefix);
-            ip(&["-4", "address", "replace", &cidr, "dev", "wlan0"])?;
+            ip(parent, &["-4", "address", "replace", &cidr, "dev", "wlan0"])?;
             write_private(LEASE, &serde_json::to_vec(&lease)?)?;
             Ok(())
         }
@@ -181,33 +186,37 @@ struct Owner {
     start_ticks: u64,
 }
 
+/// A DHCP session; udhcpc and the programs of its close start under
+/// `parent`.
 struct Session {
+    parent: Parent,
     child: Child,
     closed: bool,
 }
 impl Session {
     /// Start the session; [`session`] holds its lock from before the start
     /// until after the close.
-    fn start() -> Result<Self> {
+    fn start(parent: Parent) -> Result<Self> {
         let config: Ipv4 =
             serde_json::from_slice(&fs::read(Path::new(STATE).join("client-network.json"))?)?;
         if !matches!(config, Ipv4::Dhcp {}) {
             return Err("station profile does not request DHCP".into());
         }
-        deconfig()?;
+        deconfig(parent)?;
         let exe = std::env::current_exe()?;
         let generation = exe.parent().ok_or("station helper has no generation")?;
-        let mut cmd = process::command(generation.join("udhcpc"));
+        let mut cmd = Program::new(generation.join("udhcpc"));
         cmd.args([
             "-f", "-R", "-n", "-t", "5", "-T", "3", "-A", "1", "-i", "wlan0", "-s",
         ])
         .arg(&exe)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdin(Stream::null())
+        .stdout(Stream::null())
+        .stderr(Stream::null());
         // BusyBox releases its lease on SIGTERM with -R.
-        let child = Child::spawn_with_grace(&mut cmd, grace::RELEASES_ON_SIGTERM)?;
+        let child = Child::spawn_with_grace(parent, &mut cmd, grace::RELEASES_ON_SIGTERM)?;
         Ok(Self {
+            parent,
             child,
             closed: false,
         })
@@ -220,9 +229,9 @@ impl Session {
         }
         self.closed = true;
         let child = self.child.stop();
-        let address = deconfig();
+        let address = deconfig(self.parent);
         let marker = remove(PID);
-        let disconnect = disconnect();
+        let disconnect = disconnect(self.parent);
         released(child?)?;
         address?;
         marker?;
@@ -286,9 +295,10 @@ fn ended<T>(body: Result<T>, close: Result<()>) -> Result<T> {
     }
 }
 
-fn disconnect() -> Result<()> {
+fn disconnect(parent: Parent) -> Result<()> {
     let result = process::output(
-        process::command("/usr/bin/wpa_cli").args([
+        parent,
+        Program::new("/usr/bin/wpa_cli").args([
             "-p",
             "/run/open-radio-wpa-control",
             "-i",
@@ -314,7 +324,7 @@ impl Drop for Session {
 
 /// A session's life is this call: its body, then its close on every path,
 /// in the cleanup scope so that a cancellation does not refuse it.
-fn session() -> Result<()> {
+fn session(parent: Parent) -> Result<()> {
     let _signals = process::install_signal_handlers()?;
     // Declared before the session, so that a panic's unwinding closes the
     // session before the lock's destructor gives the lock back.
@@ -324,7 +334,7 @@ fn session() -> Result<()> {
         process::lock::Moved::Fixed,
     )?
     .ok_or("another station DHCP session is running")?;
-    let mut session = Session::start()?;
+    let mut session = Session::start(parent)?;
     let body = serve(&mut session);
     let close = process::cleanup(|| session.close());
     if ended(body, close)? == Leave::Disconnected {
@@ -392,7 +402,8 @@ fn serve(session: &mut Session) -> Result<Leave> {
                 let remaining = state.command(SessionCommand::Ping, elapsed())?;
                 let before = lease()?;
                 let output = process::output(
-                    process::command("/usr/bin/ping")
+                    session.parent,
+                    Program::new("/usr/bin/ping")
                         .args(["-n", "-c", "100", "-i", "1", "-W", "1", "-I", "wlan0"])
                         .arg(before.router.to_string()),
                     Duration::from_micros(remaining.min(115_000_000)),
@@ -420,7 +431,7 @@ fn serve(session: &mut Session) -> Result<Leave> {
     }
 }
 
-fn stop() -> Result<()> {
+fn stop(parent: Parent) -> Result<()> {
     let record = match fs::read(PID) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -461,7 +472,7 @@ fn stop() -> Result<()> {
             }
         }
     }
-    deconfig()?;
+    deconfig(parent)?;
     remove(PID)?;
     Ok(())
 }

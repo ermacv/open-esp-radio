@@ -131,7 +131,11 @@ impl Owners {
 /// `--owner`), else [`OWNER_ENV`] (an enclosing lease's), else the owner
 /// registered for the checkout, else that of the main checkout of a
 /// worktree that registered none. Nothing is derived from directory names.
-pub fn resolve(explicit: Option<&str>, root: &Path) -> Result<Owner> {
+pub fn resolve(
+    parent: oer_tools_os_process::Parent,
+    explicit: Option<&str>,
+    root: &Path,
+) -> Result<Owner> {
     let context = oer_tools_os_process::Context::current()?;
     if let Some(owner) = explicit
         .map(str::to_owned)
@@ -150,7 +154,7 @@ pub fn resolve(explicit: Option<&str>, root: &Path) -> Result<Owner> {
     }
     // A worktree added from a registered checkout acts for that checkout's
     // owner until it registers one of its own.
-    if let Some(main) = main_checkout(root)
+    if let Some(main) = main_checkout(parent, root)
         && main != root
         && let Some(owner) = owners.of(&main)?
     {
@@ -161,8 +165,9 @@ pub fn resolve(explicit: Option<&str>, root: &Path) -> Result<Owner> {
 
 /// The main checkout of the worktree at `root`: the directory holding the
 /// repository's common `.git`.
-fn main_checkout(root: &Path) -> Option<PathBuf> {
+fn main_checkout(parent: oer_tools_os_process::Parent, root: &Path) -> Option<PathBuf> {
     let common = oer_tools_repository_checkout::git::text(
+        parent,
         root,
         ["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )

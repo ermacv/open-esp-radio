@@ -75,7 +75,7 @@ fn time_or_cause(
 /// service was built from: its chip profiles describe the boards. Call it
 /// first in `main`, before any thread starts: it takes the socket systemd
 /// handed over.
-pub fn serve(root: PathBuf) -> Result<()> {
+pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf) -> Result<()> {
     let handed = activated()?;
     let _signals = oer_tools_os_process::install_signal_handlers()?;
     let arbiter = Arbiter::open()?;
@@ -104,6 +104,7 @@ pub fn serve(root: PathBuf) -> Result<()> {
         }
     };
     let drivers = Arc::new(StandDrivers::new(
+        parent,
         root,
         arbiter.stand_file().to_owned(),
         arbiter.journal(),

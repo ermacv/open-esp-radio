@@ -24,6 +24,7 @@ tempfile = { workspace = true }
 oer-tools-registers-model = { path = "../../registers/model" }
 
 [dev-dependencies]
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 tempfile = { workspace = true }
 
 [lints]

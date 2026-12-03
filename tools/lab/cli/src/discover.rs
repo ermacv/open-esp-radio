@@ -32,6 +32,7 @@ pub(crate) enum StandCli {
 }
 
 pub(crate) fn stand(
+    parent: oer_tools_os_process::Parent,
     ctx: &Checkout,
     owner: impl FnOnce() -> Result<String>,
     cli: StandCli,
@@ -72,7 +73,7 @@ pub(crate) fn stand(
         }
         StandCli::Doctor => {
             let mut failed = false;
-            for check in doctor::doctor(&ctx.root, &path) {
+            for check in doctor::doctor(parent, &ctx.root, &path) {
                 match &check.failure {
                     None => println!("PASS {}", check.name),
                     Some(failure) => {

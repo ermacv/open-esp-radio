@@ -98,7 +98,11 @@ mod linux {
         }
     }
 
-    struct RuntimeEffects;
+    /// The effects on the system; `visudo` and the helpers start under
+    /// `parent`.
+    struct RuntimeEffects {
+        parent: oer_tools_os_process::Parent,
+    }
 
     impl Effects for RuntimeEffects {
         fn validate_candidate(&mut self, layout: &Layout, candidate: &Path) -> Result<()> {
@@ -115,18 +119,19 @@ mod linux {
                 layout.expected_uid,
                 layout.expected_gid,
             )?;
-            let result = run_visudo(layout, &["-c", "-f"], Some(&composite));
+            let result = run_visudo(self.parent, layout, &["-c", "-f"], Some(&composite));
             let _ = fs::remove_file(&composite);
             result
         }
 
         fn validate_effective(&mut self, layout: &Layout) -> Result<()> {
-            run_visudo(layout, &["-c"], None)
+            run_visudo(self.parent, layout, &["-c"], None)
         }
 
         fn verify_capabilities(&mut self, helper: &Path, expected: &str) -> Result<()> {
             let output = oer_tools_os_process::output(
-                oer_tools_os_process::command(helper).arg("capabilities"),
+                self.parent,
+                oer_tools_os_process::Program::new(helper).arg("capabilities"),
                 std::time::Duration::from_secs(5),
             )?;
             if !output.status.success() || String::from_utf8(output.stdout)?.trim() != expected {
@@ -174,13 +179,19 @@ mod linux {
         }
     }
 
-    fn run_visudo(layout: &Layout, args: &[&str], file: Option<&Path>) -> Result<()> {
-        let mut command = oer_tools_os_process::command(&layout.visudo);
+    fn run_visudo(
+        parent: oer_tools_os_process::Parent,
+        layout: &Layout,
+        args: &[&str],
+        file: Option<&Path>,
+    ) -> Result<()> {
+        let mut command = oer_tools_os_process::Program::new(&layout.visudo);
         command.args(args);
         if let Some(file) = file {
             command.arg(file);
         }
-        let output = oer_tools_os_process::output(&mut command, std::time::Duration::from_secs(5))?;
+        let output =
+            oer_tools_os_process::output(parent, &mut command, std::time::Duration::from_secs(5))?;
         if !output.status.success() {
             return Err(format!(
                 "visudo rejected fixture policy: {}",
@@ -1611,6 +1622,7 @@ mod linux {
     }
 
     pub(super) fn system_apply(
+        parent: oer_tools_os_process::Parent,
         provider: Provider,
         bundle: &Path,
         operator: &str,
@@ -1623,7 +1635,7 @@ mod linux {
             bundle,
             operator,
             operator_uid,
-            &mut RuntimeEffects,
+            &mut RuntimeEffects { parent },
         )
     }
 
@@ -1655,11 +1667,22 @@ pub fn inspect_system(provider: Provider) -> Result<ExistingInstallation> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn apply_system(provider: Provider, bundle: &Path, operator: &str) -> Result<InstallResult> {
-    linux::system_apply(provider, bundle, operator)
+/// Apply `bundle` as root; `visudo` and the helpers start under `parent`.
+pub fn apply_system(
+    parent: oer_tools_os_process::Parent,
+    provider: Provider,
+    bundle: &Path,
+    operator: &str,
+) -> Result<InstallResult> {
+    linux::system_apply(parent, provider, bundle, operator)
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn apply_system(_provider: Provider, _bundle: &Path, _operator: &str) -> Result<InstallResult> {
+pub fn apply_system(
+    _parent: oer_tools_os_process::Parent,
+    _provider: Provider,
+    _bundle: &Path,
+    _operator: &str,
+) -> Result<InstallResult> {
     Err("fixture installation requires Linux".into())
 }

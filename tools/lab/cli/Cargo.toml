@@ -30,6 +30,7 @@ rustix = { workspace = true, features = ["process"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 tempfile = { workspace = true }
 
 [lints]

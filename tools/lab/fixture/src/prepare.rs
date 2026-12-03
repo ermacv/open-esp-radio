@@ -12,6 +12,7 @@ use super::{
     SourceIdentity, model::PlannedArtifact,
 };
 use crate::Result;
+use oer_tools_os_process::Parent;
 
 pub fn build_plan(root: &Path, provider: Provider) -> Result<InstallPlan> {
     let artifacts = provider
@@ -56,7 +57,8 @@ pub fn build_plan(root: &Path, provider: Provider) -> Result<InstallPlan> {
     })
 }
 
-pub fn prepare(root: &Path, provider: Provider, operator: &str) -> Result<PathBuf> {
+/// Prepare `provider`'s bundle; its helpers and Git start under `parent`.
+pub fn prepare(parent: Parent, root: &Path, provider: Provider, operator: &str) -> Result<PathBuf> {
     validate_operator(operator)?;
     let output = root.join("target/lab/fixture-install");
     fs::create_dir_all(&output)?;
@@ -66,7 +68,7 @@ pub fn prepare(root: &Path, provider: Provider, operator: &str) -> Result<PathBu
         oer_tools_os_process::lock::Moved::Checkout,
     )?;
 
-    let source = source_identity(root)?;
+    let source = source_identity(parent, root)?;
     let temporary = tempfile::Builder::new()
         .prefix(&format!("{}-", provider.as_str()))
         .tempdir_in(&output)?;
@@ -101,7 +103,7 @@ pub fn prepare(root: &Path, provider: Provider, operator: &str) -> Result<PathBu
             mode: spec.mode,
         });
     }
-    validate_prepared_contract(provider, &artifact_directory, &artifacts)?;
+    validate_prepared_contract(parent, provider, &artifact_directory, &artifacts)?;
 
     let mut bundle = Bundle {
         schema: BUNDLE_SCHEMA,
@@ -116,7 +118,7 @@ pub fn prepare(root: &Path, provider: Provider, operator: &str) -> Result<PathBu
     bundle.generation = bundle_identity(&bundle)?;
     let final_directory = output.join(provider.as_str()).join(&bundle.generation);
     if final_directory.exists() {
-        validate_existing_bundle(&final_directory, &bundle)?;
+        validate_existing_bundle(parent, &final_directory, &bundle)?;
         lock.release()?;
         return Ok(final_directory);
     }
@@ -128,6 +130,7 @@ pub fn prepare(root: &Path, provider: Provider, operator: &str) -> Result<PathBu
 }
 
 fn validate_prepared_contract(
+    parent: Parent,
     provider: Provider,
     directory: &Path,
     artifacts: &[Artifact],
@@ -164,10 +167,12 @@ fn validate_prepared_contract(
                 );
             }
             require_capabilities(
+                parent,
                 &directory.join("open-radio-net-client"),
                 provider.runtime_contract(),
             )?;
             require_capabilities(
+                parent,
                 &directory.join("open-radio-net"),
                 provider.runtime_contract(),
             )
@@ -175,17 +180,19 @@ fn validate_prepared_contract(
     }
 }
 
-fn require_capabilities(helper: &Path, expected: &str) -> Result<()> {
-    require_capabilities_with_timeout(helper, expected, std::time::Duration::from_secs(5))
+fn require_capabilities(parent: Parent, helper: &Path, expected: &str) -> Result<()> {
+    require_capabilities_with_timeout(parent, helper, expected, std::time::Duration::from_secs(5))
 }
 
 fn require_capabilities_with_timeout(
+    parent: Parent,
     helper: &Path,
     expected: &str,
     timeout: std::time::Duration,
 ) -> Result<()> {
     let output = oer_tools_os_process::output(
-        oer_tools_os_process::command(helper).arg("capabilities"),
+        parent,
+        oer_tools_os_process::Program::new(helper).arg("capabilities"),
         timeout,
     )?;
     if !output.status.success() || String::from_utf8(output.stdout)?.trim() != expected {
@@ -198,7 +205,7 @@ fn require_capabilities_with_timeout(
     Ok(())
 }
 
-fn validate_existing_bundle(directory: &Path, expected: &Bundle) -> Result<()> {
+fn validate_existing_bundle(parent: Parent, directory: &Path, expected: &Bundle) -> Result<()> {
     let actual: Bundle = serde_json::from_slice(&fs::read(directory.join("bundle.json"))?)?;
     if &actual != expected {
         return Err(format!("existing bundle identity mismatch: {}", directory.display()).into());
@@ -215,6 +222,7 @@ fn validate_existing_bundle(directory: &Path, expected: &Bundle) -> Result<()> {
         }
     }
     validate_prepared_contract(
+        parent,
         actual.provider,
         &directory.join("artifacts"),
         &actual.artifacts,
@@ -222,14 +230,16 @@ fn validate_existing_bundle(directory: &Path, expected: &Bundle) -> Result<()> {
     Ok(())
 }
 
-fn source_identity(root: &Path) -> Result<SourceIdentity> {
-    let commit = oer_tools_repository_checkout::git::text(root, ["rev-parse", "HEAD"])?;
+fn source_identity(parent: Parent, root: &Path) -> Result<SourceIdentity> {
+    let commit = oer_tools_repository_checkout::git::text(parent, root, ["rev-parse", "HEAD"])?;
     let state = oer_tools_repository_checkout::git::output(
+        parent,
         root,
         ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
     )
     .map_err(|error| format!("cannot capture repository state for fixture bundle: {error}"))?;
     let diff = oer_tools_repository_checkout::git::output(
+        parent,
         root,
         ["diff", "--binary", "--no-ext-diff", "HEAD", "--"],
     )
@@ -303,6 +313,7 @@ mod tests {
         fs::write(&helper, "#!/bin/sh\nexec sleep 60\n").unwrap();
         fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
         let error = require_capabilities_with_timeout(
+            Parent::test_owner(),
             &helper,
             "expected",
             std::time::Duration::from_millis(30),
