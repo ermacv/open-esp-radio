@@ -96,6 +96,52 @@ mod tests {
     }
 
     #[test]
+    fn appended_records_are_read_back_in_order_by_both_readers() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("log.jsonl");
+        assert!(read_strict::<u32>(&path).unwrap().is_empty());
+        assert!(read_lossy::<u32>(&path).unwrap().is_empty());
+        for value in 1..=3_u32 {
+            append(&path, &value).unwrap();
+        }
+        assert_eq!(fs::read(&path).unwrap(), b"1\n2\n3\n");
+        assert_eq!(read_strict::<u32>(&path).unwrap(), [1, 2, 3]);
+        assert_eq!(read_lossy::<u32>(&path).unwrap(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn an_append_keeps_the_records_already_there() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("log.jsonl");
+        fs::write(&path, "{\"a\":1}\n{\"a\":2}\n").unwrap();
+        append(&path, &serde_json::json!({"a": 3})).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n"
+        );
+    }
+
+    #[test]
+    fn blank_lines_are_no_records_and_the_lossy_reader_skips_a_foreign_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("log.jsonl");
+        fs::write(&path, "1\n\n  \n2\n").unwrap();
+        assert_eq!(read_strict::<u32>(&path).unwrap(), [1, 2]);
+        fs::write(&path, "1\n{\"future\":true}\n2\n").unwrap();
+        assert_eq!(read_lossy::<u32>(&path).unwrap(), [1, 2]);
+        assert!(read_strict::<u32>(&path).is_err());
+    }
+
+    #[test]
+    fn trimming_drops_the_lines_this_build_cannot_read() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("log.jsonl");
+        fs::write(&path, "1\n{\"future\":true}\n2\n3\n").unwrap();
+        retain_newest::<u32>(&path, 5).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "1\n2\n3\n");
+    }
+
+    #[test]
     fn trimming_keeps_the_newest_records_and_all_of_a_shorter_log() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("log.jsonl");
