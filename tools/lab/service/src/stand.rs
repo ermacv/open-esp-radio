@@ -280,6 +280,7 @@ impl StandDrivers {
                     ..image.clone()
                 },
             )
+            .map(|repair| crate::service::report_cut(self.journal.path(), repair))
             .map_err(text)
     }
 

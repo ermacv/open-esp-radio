@@ -13,6 +13,13 @@
 //! other change is recorded by [`Journal::record`], which refuses a flash.
 //! [`Journal::latest_flash`] reads the newest flash back strictly, as a
 //! hint (a source commit beside a receipt's digest).
+//!
+//! A record is committed by its newline, and the board journal's append is
+//! synced before it answers: a record whose newline never reached the disk
+//! was never acknowledged, so the strict reader leaves such a torn tail out
+//! and the older flash it then returns is the acknowledged one. The next
+//! append cuts the tail off and keeps it beside the journal, and every
+//! writer of the journal answers what it cut ([`Repair`]).
 #![forbid(unsafe_code)]
 
 use std::{
@@ -21,6 +28,8 @@ use std::{
 };
 
 use oer_tools_lab_model::rom::{RecoveryStep, ResetPath};
+use oer_tools_os_durable::jsonl::Durability;
+pub use oer_tools_os_durable::jsonl::{Kept, Repair};
 use oer_tools_os_process::lock::{FileLock, Mode};
 use serde::{Deserialize, Serialize};
 
@@ -345,9 +354,10 @@ impl Journal {
     }
 
     /// The newest journaled flash of the board with `mac`, read strictly: an
-    /// unreadable line is an error, not an older flash.
+    /// unreadable committed line is an error, not an older flash; a torn
+    /// tail is no record (the module's note).
     pub fn latest_flash(&self, mac: &str) -> Result<Option<BoardEvent>> {
-        let events: Vec<BoardEvent> = oer_tools_os_durable::jsonl::read_strict(&self.path)?;
+        let events = oer_tools_os_durable::jsonl::read_strict::<BoardEvent>(&self.path)?.records;
         Ok(events.into_iter().rev().find(|event| {
             event.device.as_deref() == Some(mac)
                 && matches!(event.kind, BoardEventKind::Flashed { .. })
@@ -361,7 +371,7 @@ impl Journal {
         owner: String,
         mac: &oer_tools_lab_model::device_id::DeviceId,
         image: &ImageIdentity,
-    ) -> Result<()> {
+    ) -> Result<Repair> {
         if image.sha256.len() != 64 || !image.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(format!("`{}` is not a SHA-256", image.sha256).into());
         }
@@ -381,7 +391,7 @@ impl Journal {
     /// Journal a change of the board with MAC `device` (the device under
     /// test when unknown), attributed to the current owner. A flash is
     /// journaled by [`Self::record_flash`] only.
-    pub fn record(&self, device: Option<String>, kind: BoardEventKind) -> Result<()> {
+    pub fn record(&self, device: Option<String>, kind: BoardEventKind) -> Result<Repair> {
         // A journal entry is not a lease: it names an unregistered owner as such.
         let owner = crate::owner::from_environment()
             .map_or_else(|_| String::from("unregistered"), |owner| owner.to_string());
@@ -394,14 +404,22 @@ impl Journal {
         owner: String,
         device: Option<String>,
         kind: BoardEventKind,
-    ) -> Result<()> {
+    ) -> Result<Repair> {
         if matches!(kind, BoardEventKind::Flashed { .. }) {
             return Err("a flash is journaled by the flash operation (record_flash) only".into());
         }
         self.append(owner, device, kind)
     }
 
-    fn append(&self, owner: String, device: Option<String>, kind: BoardEventKind) -> Result<()> {
+    /// Append `event` under the journal's lock, synced: the lock excludes
+    /// every other writer of the journal (each goes through this function)
+    /// for the cut of a torn tail, the write and the trim.
+    fn append(
+        &self,
+        owner: String,
+        device: Option<String>,
+        kind: BoardEventKind,
+    ) -> Result<Repair> {
         let event = BoardEvent {
             unix: oer_tools_os_durable::unix_seconds(),
             owner,
@@ -412,20 +430,33 @@ impl Journal {
             kind,
         };
         if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
+            oer_tools_os_durable::create_directories(parent)?;
         }
         let _lock = FileLock::acquire(&self.path.with_extension("lock"), Mode::Exclusive)?;
-        oer_tools_os_durable::jsonl::append(&self.path, &event)?;
-        if fs::metadata(&self.path)?.len() > MAX_BYTES {
-            oer_tools_os_durable::jsonl::retain_newest::<BoardEvent>(&self.path, RETAINED_RECORDS)?;
+        let appended = oer_tools_os_durable::jsonl::append(&self.path, &event, Durability::Synced)?;
+        if fs::metadata(&self.path)?.len() <= MAX_BYTES {
+            return Ok(appended);
         }
-        Ok(())
+        let trimmed =
+            oer_tools_os_durable::jsonl::retain_newest::<BoardEvent>(&self.path, RETAINED_RECORDS)?;
+        Ok(first_cut(appended, trimmed))
+    }
+}
+
+/// The cut of `appended`, else that of `trimmed`: the trim follows an
+/// append that left the journal ending in a newline, so it finds no tail
+/// of its own under the same lock.
+pub(crate) fn first_cut(appended: Repair, trimmed: Repair) -> Repair {
+    match (appended, trimmed) {
+        (Repair::Cut(kept), _) | (Repair::Clean, Repair::Cut(kept)) => Repair::Cut(kept),
+        (Repair::Clean, Repair::Clean) => Repair::Clean,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     #[test]
     fn a_router_airtime_change_names_no_board_and_is_not_a_flash() {
@@ -569,9 +600,73 @@ mod tests {
         assert_eq!(latest.owner, "peer");
         assert_eq!(latest.device.as_deref(), Some("02:00:00:00:25:64"));
         // An unreadable line fails the strict reader, not the history view.
-        oer_tools_os_durable::jsonl::append(&arbiter.path, &serde_json::json!({"broken": true}))
-            .unwrap();
+        oer_tools_os_durable::jsonl::append(
+            &arbiter.path,
+            &serde_json::json!({"broken": true}),
+            oer_tools_os_durable::jsonl::Durability::Cached,
+        )
+        .unwrap();
         assert!(arbiter.latest_flash(&mac).is_err());
         assert_eq!(arbiter.events().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_journal_with_a_torn_tail_is_read_at_the_start_and_written_again_without_loss() {
+        let directory = tempfile::tempdir().unwrap();
+        let journal = crate::Arbiter::at(directory.path()).unwrap().journal();
+        let mac = oer_tools_lab_model::device_id::DeviceId::parse("02:00:00:00:25:64").unwrap();
+        let image = |name: &str, byte| ImageIdentity {
+            name: name.into(),
+            sha256: sha(byte),
+            commit: None,
+            dirty: None,
+            origin: "test".into(),
+        };
+        journal
+            .record_flash("a".into(), &mac, &image("first", 'a'))
+            .unwrap();
+        journal
+            .record_flash("b".into(), &mac, &image("second", 'b'))
+            .unwrap();
+        let committed = fs::read(journal.path()).unwrap();
+        // A crash in the middle of the next append leaves a part of its line.
+        let torn = b"{\"unix\":7,\"owner\":\"c\",\"dev";
+        fs::OpenOptions::new()
+            .append(true)
+            .open(journal.path())
+            .unwrap()
+            .write_all(torn)
+            .unwrap();
+        // The service's start reads both views: the committed records only.
+        let latest = journal.latest_flash(&mac).unwrap().unwrap();
+        assert_eq!(latest.owner, "b");
+        assert_eq!(journal.events().unwrap().len(), 2);
+        // Its next write cuts the tail off, keeps it beside and loses nothing.
+        let Repair::Cut(kept) = journal
+            .record_flash("c".into(), &mac, &image("third", 'c'))
+            .unwrap()
+        else {
+            panic!("the torn tail was not cut");
+        };
+        assert_eq!(kept.bytes, torn.len());
+        assert_eq!(fs::read(&kept.path).unwrap(), torn);
+        assert_eq!(kept.path.parent(), journal.path().parent());
+        let after = fs::read(journal.path()).unwrap();
+        assert!(after.starts_with(&committed));
+        let owners: Vec<_> = journal
+            .events()
+            .unwrap()
+            .into_iter()
+            .map(|event| event.owner)
+            .collect();
+        assert_eq!(owners, ["a", "b", "c"]);
+        assert_eq!(journal.latest_flash(&mac).unwrap().unwrap().owner, "c");
+        // The next write finds a clean journal.
+        assert_eq!(
+            journal
+                .record_flash("d".into(), &mac, &image("fourth", 'd'))
+                .unwrap(),
+            Repair::Clean
+        );
     }
 }

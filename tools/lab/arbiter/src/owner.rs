@@ -145,13 +145,21 @@ impl Owners {
     pub fn set(&self, checkout: &Path, owner: Owner) -> Result<()> {
         let checkout = checkout.canonicalize()?;
         if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
+            oer_tools_os_durable::create_directories(parent)?;
         }
         let _lock = FileLock::acquire(&self.path.with_extension("lock"), Mode::Exclusive)?;
         let mut registry = self.registry()?;
         registry.schema = 1;
         registry.checkouts.insert(checkout, owner);
         oer_tools_os_durable::atomic_write(&self.path, &serde_json::to_vec_pretty(&registry)?)
+            .map_err(|error| match error {
+                // Not replaced, or replaced and not known to be durable: either
+                // fails this call.
+                error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+                | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+                    Box::<dyn std::error::Error + Send + Sync>::from(error)
+                }
+            })
     }
 
     /// The registered checkouts that still exist.

@@ -306,7 +306,8 @@ impl Store {
     }
 
     fn replace(&self, device: &DeviceId, generation: u64, state: State) -> Result<()> {
-        std::fs::create_dir_all(&self.directory)?;
+        // The replacement creates the receipts' directory, each new link
+        // synced.
         oer_tools_os_durable::atomic_json(
             &self.path(device),
             &File {
@@ -315,7 +316,15 @@ impl Store {
                 generation,
                 state,
             },
-        )?;
+        )
+        .map_err(|error| match error {
+            // Not replaced, or replaced and not known to be durable: either
+            // fails this call.
+            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+                Box::<dyn std::error::Error + Send + Sync>::from(error)
+            }
+        })?;
         Ok(())
     }
 }

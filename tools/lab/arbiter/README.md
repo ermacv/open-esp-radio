@@ -91,8 +91,14 @@ only writer of a flash is `journal::Journal::record_flash`, called by the
 service's flash and for `cargo stand lease --flashed`; `Journal::record`
 records every other change and refuses a flash. The board image store's
 receipts decide what a board currently carries. The JSON-lines files keep
-their newest 2000 records once they exceed 1 MiB; readers skip lines they
-cannot parse.
+their newest 2000 records once they exceed 1 MiB. A record is committed by
+its newline: a write cut short leaves a torn tail, which the next append,
+trim or rename of an owner cuts off and keeps beside the file as
+`<file>.torn-at-<offset>-<unix ms>`; the service reports each cut on its
+standard error. The board journal's appends are
+synced, under its lock `board.lock`; the history's are not, and its one
+writer is the service. The newest flash is read strictly, a committed
+line that does not parse failing it; history views skip such lines.
 
 ## Limitations
 

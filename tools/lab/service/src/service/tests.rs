@@ -1201,3 +1201,16 @@ fn a_readiness_follows_the_output_queued_before_it_and_is_never_dropped() {
     let reply: Reply = serde_json::from_slice(json).unwrap();
     assert!(matches!(reply, Reply::Ready { id: 9 }), "{reply:?}");
 }
+
+#[test]
+fn a_cut_is_reported_with_its_log_its_bytes_and_its_kept_file() {
+    let kept = oer_tools_lab_arbiter::journal::Kept {
+        path: "state/board.jsonl.torn-at-120-1700000000000".into(),
+        bytes: 17,
+    };
+    assert_eq!(
+        cut_report(std::path::Path::new("state/board.jsonl"), &kept),
+        "lab-service: state/board.jsonl ended in a torn tail of 17 bytes; it was cut off \
+         and kept in state/board.jsonl.torn-at-120-1700000000000"
+    );
+}

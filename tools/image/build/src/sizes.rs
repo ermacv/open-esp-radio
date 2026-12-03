@@ -229,7 +229,16 @@ impl Summary {
     pub(crate) fn publish(&self, output: &Path) -> Result<()> {
         let mut measured = self.clone();
         measured.contents(output)?;
-        oer_tools_os_durable::atomic_json(&output.join(FILE), &measured)?;
+        oer_tools_os_durable::atomic_json(&output.join(FILE), &measured).map_err(|error| {
+            match error {
+                // Not replaced, or replaced and not known to be durable: either
+                // fails this call.
+                error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+                | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+                    Box::<dyn std::error::Error + Send + Sync>::from(error)
+                }
+            }
+        })?;
         Ok(())
     }
 
