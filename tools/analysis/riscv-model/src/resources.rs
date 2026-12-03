@@ -90,18 +90,6 @@ impl<F: FnMut() -> Result<()>> RunControl for F {
     }
 }
 
-/// Bound human prose independently of lossless artifact metadata.
-pub fn truncate_message(message: &mut String) {
-    if message.len() > 1024 {
-        let mut end = 1024;
-        while !message.is_char_boundary(end) {
-            end -= 1;
-        }
-        message.truncate(end);
-        message.push_str(" [truncated]");
-    }
-}
-
 /// Preserve typed errors transported through std I/O adapters.
 pub fn storage_io(error: std::io::Error) -> Error {
     if let Some(typed) = error.get_ref().and_then(|e| e.downcast_ref::<Error>()) {

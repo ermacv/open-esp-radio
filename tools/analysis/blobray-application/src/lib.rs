@@ -84,7 +84,6 @@
 use oer_tools_analysis_blobray_artifacts::{MemberCursor, inspect_source};
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
-use std::path::Path;
 
 pub mod access_groups;
 pub mod call_arguments;
@@ -102,7 +101,6 @@ mod external_calls;
 pub mod field;
 pub mod in_process;
 pub mod library;
-pub mod linking;
 pub mod mmio_diff;
 pub mod references;
 mod registers;

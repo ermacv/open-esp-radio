@@ -23,8 +23,6 @@ oer-tools-analysis-blobray-artifacts = { path = "../blobray-artifacts" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
-tempfile = { workspace = true }
-
 [dev-dependencies]
 oer-tools-analysis-riscv-lift = { path = "../riscv-lift" }
 object = { workspace = true, features = ["elf", "read", "std", "write"] }

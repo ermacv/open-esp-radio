@@ -10157,18 +10157,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unknown, to read",
     ),
     (
-        "tools/analysis/blobray-application/src/linking.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/blobray-application/src/linking/proposal.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
         "tools/analysis/blobray-application/src/mmio_diff.rs",
         "clippy::too_many_arguments",
         2,
@@ -10191,12 +10179,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-artifacts/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/analysis/blobray-artifacts/src/lib.rs",
