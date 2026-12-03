@@ -29,13 +29,14 @@ const PARAM_TRACKING_PARENT_EDGE_LIMIT: u8 = 16;
 pub trait PhyRegisterPort {
     type Error;
 
-    /// The RX gain's program, whole; a wait of its hardware that runs out
-    /// is written to `record`.
-    fn rx_gain<'a>(
-        &'a mut self,
-        program: &'a mut crate::rx::gain::RxProgram,
-        record: &'a mut crate::record::PhyRecord,
-    ) -> impl Future<Output = Result<(), Self::Error>> + 'a;
+    /// The RX gain, whole, its tables written into `tables`; a wait of its
+    /// hardware that runs out is written to `record`.
+    fn rx_gain(
+        &mut self,
+        parameters: &crate::rx::gain::PhyRxGainInitParameters,
+        tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
+        record: &mut crate::record::PhyRecord,
+    ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault>;
 
     /// One external edge; a wait of its hardware that runs out is written
     /// to `record`.
@@ -146,16 +147,23 @@ pub async fn run_phy_register<P: PhyRegisterPort>(
             .map_err(PhyRegisterRunError::Transition)?
         {
             PhyRegisterLocalStep::StateAdvanced => {}
-            PhyRegisterLocalStep::RxGain => {
-                let program =
-                    transition
-                        .rx_program_mut()
-                        .ok_or(PhyRegisterRunError::Transition(
-                            PhyRegisterTransitionError::WrongCompletion,
-                        ))?;
-                port.rx_gain(program, state.record_mut())
-                    .await
-                    .map_err(PhyRegisterRunError::Port)?;
+            PhyRegisterLocalStep::RxGain(parameters) => {
+                // COPY: the new tables are built beside the confirmed ones,
+                // which stay the state's until the new ones are whole; 96
+                // bytes on this frame, across no await.
+                let mut tables = state.rx_gain_tables();
+                let result = port.rx_gain(&parameters, &mut tables, state.record_mut());
+                if let Ok(crate::rx::gain::PhyRxGainInitOutcome { dc: Some(_), .. }) = result {
+                    state.publish_rx_gain_tables(&tables);
+                }
+                transition
+                    .advance_external(
+                        state,
+                        PhyRegisterCompletion::Baseband(
+                            crate::calibration::baseband::PhyBbInitCompletion::RxGain(result),
+                        ),
+                    )
+                    .map_err(PhyRegisterRunError::Transition)?;
             }
             PhyRegisterLocalStep::External(action) => {
                 let binding = PhyRegisterExternalBinding::lower(action).map_err(|error| {

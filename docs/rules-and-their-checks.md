@@ -56,7 +56,7 @@ fails it, and so does a stale entry.
 | | `layers.rs`: `hidden_flags_are_listed_and_only_shrink`, `hidden_bool_parameters_are_listed_and_only_shrink`, `option_slots_are_listed_and_only_shrink` | build |
 | Set up, take down | `hil/scenarios/radio-pair`'s level restarts (`level_restart.rs`): ten restarts of each board's task, each judged | stand |
 | | That a stop leaves the state its start begins from, and every split has its reunion | review |
-| A level is a guard | Lints: `mem_forget`, `let_underscore_drop` | build |
+| A level is a guard | Lints: `mem_forget`, which holds the spelling, not the property (a guard can be leaked another way); `let_underscore_drop`, a guard dropped at once | build |
 | | That a level's set-up has its guard | review |
 | Runtime panics | The panic lints of the workspace's table, `get_unwrap`, `string_slice`, `arithmetic_side_effects` | build |
 | | The image's panic budgets (`runtime-panics.txt`, `bootstrap-panics.txt`) | report |

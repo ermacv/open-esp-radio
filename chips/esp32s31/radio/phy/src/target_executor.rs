@@ -128,8 +128,11 @@ impl From<crate::fault::PhyFault> for PhyTargetPortError {
         match fault {
             crate::fault::PhyFault::AnalogBus
             | crate::fault::PhyFault::Pbus
-            | crate::fault::PhyFault::FrequencyReady => Self::HardwareEdgeTimedOut,
-            crate::fault::PhyFault::TemperatureDac => Self::HardwareInvariant,
+            | crate::fault::PhyFault::FrequencyReady
+            | crate::fault::PhyFault::EstimatorReady => Self::HardwareEdgeTimedOut,
+            crate::fault::PhyFault::TemperatureDac | crate::fault::PhyFault::RestoreSlot => {
+                Self::HardwareInvariant
+            }
         }
     }
 }

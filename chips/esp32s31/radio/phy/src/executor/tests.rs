@@ -28,12 +28,14 @@ struct StopAfterFirstMmio {
 impl PhyRegisterPort for StopAfterFirstMmio {
     type Error = u8;
 
-    fn rx_gain<'a>(
-        &'a mut self,
-        _program: &'a mut crate::rx::gain::RxProgram,
-        _record: &'a mut crate::record::PhyRecord,
-    ) -> impl Future<Output = Result<(), Self::Error>> + 'a {
-        ready(Err(0xff))
+    fn rx_gain(
+        &mut self,
+        _parameters: &crate::rx::gain::PhyRxGainInitParameters,
+        _tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
+        _record: &mut crate::record::PhyRecord,
+    ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault> {
+        // The run stops at its first MMIO edge, before the RX gain.
+        Err(crate::fault::PhyFault::Pbus)
     }
 
     fn complete<'a>(

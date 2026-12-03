@@ -169,7 +169,7 @@ pub struct PhyCalibrationDcodeCompletion {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyCalibrationRxGainCompletion {
-    result: Result<crate::rx::gain::PhyRxGainInitOutcome, crate::rx::gain::PhyRxGainInitFailure>,
+    result: Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault>,
 }
 
 /// Opaque terminal result of the complete chip-channel child.
@@ -243,7 +243,9 @@ pub enum PhyCalibrationTrackingFailure {
     PbusClearTimedOut,
     /// The D-code; the record keeps [`crate::record::WaitSite::TrackingDcode`].
     Dcode(crate::fault::PhyFault),
-    RxGain(crate::rx::gain::PhyRxGainInitFailure),
+    /// The RX gain's recalibration; the record keeps the site (see
+    /// [`crate::rx::gain`]).
+    RxGain(crate::fault::PhyFault),
     Channel(crate::channel::PhyChipChannelFailure),
     TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetFailure),
 }
@@ -814,7 +816,7 @@ pub struct PhyCalibrationDcodeTransition {
 /// Non-cloneable calibration-child owner for complete RX-gain recalibration.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyCalibrationRxGainTransition {
-    child: crate::rx::gain::RxProgram,
+    parameters: crate::rx::gain::PhyRxGainInitParameters,
 }
 
 /// Non-cloneable calibration-child owner for complete channel restoration.
@@ -996,34 +998,49 @@ impl PhyCalibrationChannelTransition {
 }
 
 impl PhyCalibrationRxGainTransition {
-    pub(crate) fn transition_mut(&mut self) -> &mut crate::rx::gain::RxProgram {
-        &mut self.child
-    }
-
-    fn lower(
+    pub(crate) fn lower(
         parent_action: PhyCalibrationTrackingAction,
         parameters: crate::rx::gain::PhyRxGainInitParameters,
     ) -> Result<Self, PhyCalibrationTrackingChildError> {
         if parent_action != PhyCalibrationTrackingAction::RecalibrateRxGain {
             return Err(PhyCalibrationTrackingChildError::UnsupportedAction);
         }
-        Ok(Self {
-            child: crate::rx::gain::RxProgram::new(parameters),
-        })
+        Ok(Self { parameters })
     }
 
-    #[expect(
-        clippy::result_large_err,
-        reason = "the pending variant must return the non-allocating linear table owner"
-    )]
-    pub fn commit(self) -> Result<PhyCalibrationTrackingCompletion, Self> {
-        let result = match self.child.terminal() {
-            Some(result) => result,
-            None => return Err(self),
-        };
-        Ok(PhyCalibrationTrackingCompletion::RxGainRecalibrated(
-            PhyCalibrationRxGainCompletion { result },
-        ))
+    /// The RX gain, whole, and its proof. Its tables are built beside the
+    /// state's and published into it after `Ok`; a wait that runs out is
+    /// written to the state's record.
+    pub(crate) fn run<
+        D: crate::executor::wait::PhyShortDelay,
+        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+        R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+        O: FnMut(crate::tracking::observation::Operation, crate::tracking::observation::Event),
+    >(
+        self,
+        counter: &K,
+        registers: &mut R,
+        state: &mut crate::state::PhyState,
+        observe: O,
+    ) -> PhyCalibrationTrackingCompletion {
+        // COPY: the new tables are built beside the confirmed ones, which
+        // stay the state's until the new ones are whole; 96 bytes on this
+        // frame.
+        let mut tables = state.rx_gain_tables();
+        let result = crate::rx::gain::rx_gain::<D, K, R, O>(
+            counter,
+            registers,
+            &self.parameters,
+            &mut tables,
+            state.record_mut(),
+            observe,
+        );
+        if let Ok(crate::rx::gain::PhyRxGainInitOutcome { dc: Some(_), .. }) = result {
+            state.publish_rx_gain_tables(&tables);
+        }
+        PhyCalibrationTrackingCompletion::RxGainRecalibrated(PhyCalibrationRxGainCompletion {
+            result,
+        })
     }
 }
 

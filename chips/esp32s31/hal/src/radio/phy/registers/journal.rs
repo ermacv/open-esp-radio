@@ -344,10 +344,31 @@ impl<A: Answers> Answers for WifiBasebandEnabled<A> {
     }
 }
 
+/// PBUS's status answered as `pbus` says, every other word as `rest`.
+#[derive(Clone, Copy, Debug)]
+pub struct PbusOver<A> {
+    /// The status's answers.
+    pub pbus: PbusAnswers,
+    /// Every other word's.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for PbusOver<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::status_clock_force;
+        if read.block == "fe" && read.offset == status_clock_force::OFFSET {
+            self.pbus.answer(read)
+        } else {
+            self.rest.answer(read)
+        }
+    }
+}
+
 /// Where a run left PBUS, read from its journal: the commands it published,
 /// whether the last write of the command word left a transaction open, and
 /// whether the last read of the status found it busy (none without such a
-/// read).
+/// read), and the work mode the mode word was last written with after the
+/// last command (none without such a write).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
 pub struct PbusEnd {
     /// The writes of the command word that set its transaction bit.
@@ -356,17 +377,21 @@ pub struct PbusEnd {
     pub open: bool,
     /// Whether the last read of the status found it busy.
     pub busy_at_last_read: Option<bool>,
+    /// Whether the last write of the mode word after the last command
+    /// enabled the work mode.
+    pub work_mode_after_last_command: Option<bool>,
 }
 
 impl PbusEnd {
     /// Where the run of `accesses` left PBUS.
     pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
         use oer_portable_mmio::journal::Direction;
-        use pac::fe::{pbus_command, status_clock_force};
+        use pac::fe::{mode, pbus_command, status_clock_force};
         let mut end = Self {
             commands: 0,
             open: false,
             busy_at_last_read: None,
+            work_mode_after_last_command: None,
         };
         for access in accesses.iter().filter(|access| access.block == "fe") {
             match (access.offset, access.direction) {
@@ -374,7 +399,12 @@ impl PbusEnd {
                     end.open = access.value & pbus_command::TRANSACTION_START_MASK != 0;
                     if end.open {
                         end.commands = end.commands.saturating_add(1);
+                        end.work_mode_after_last_command = None;
                     }
+                }
+                (mode::OFFSET, Direction::Write) => {
+                    end.work_mode_after_last_command =
+                        Some(access.value & mode::WORK_MODE_ENABLE_MASK != 0);
                 }
                 (status_clock_force::OFFSET, Direction::Read) => {
                     end.busy_at_last_read = Some(access.value & status_clock_force::BUSY_MASK != 0);
@@ -383,6 +413,236 @@ impl PbusEnd {
             }
         }
         end
+    }
+}
+
+/// One force test a run published to PBUS, read from its journal: the
+/// fields of a write of the command word that sets its transaction bit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PbusCommand {
+    /// Whether the write left the debug mode enabled.
+    pub debug: bool,
+    /// The selector field.
+    pub selector: u8,
+    /// The test value field: its nine bits.
+    pub value: u16,
+    /// The path field: its two bits.
+    pub path: u8,
+}
+
+impl PbusCommand {
+    /// The force tests of `accesses`, in their order.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::pbus_command as command;
+        let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
+        accesses
+            .iter()
+            .filter(|access| {
+                access.block == "fe"
+                    && access.offset == command::OFFSET
+                    && access.direction == Direction::Write
+                    && access.value & command::TRANSACTION_START_MASK != 0
+            })
+            .filter_map(|access| {
+                Some(Self {
+                    debug: access.value & command::DEBUG_MODE_ENABLE_MASK != 0,
+                    selector: u8::try_from(field(access.value, command::SELECTOR_MASK)).ok()?,
+                    value: u16::try_from(field(access.value, command::TEST_VALUE_MASK)).ok()?,
+                    path: u8::try_from(field(access.value, command::PATH_MASK)).ok()?,
+                })
+            })
+            .collect()
+    }
+}
+
+impl From<crate::radio::phy::pbus::ForceTest> for PbusCommand {
+    /// The fields the publication of `test` writes in the debug mode, as
+    /// every force test is published: the value's bits above the test
+    /// value's nine land on the path.
+    fn from(test: crate::radio::phy::pbus::ForceTest) -> Self {
+        use pac::fe::pbus_command as command;
+        let value = u32::from(test.value);
+        let low = |bits: u32, width: u32| bits & ((1 << width) - 1);
+        let selector = pac::Bits::<4>::from(test.point.selector).get();
+        let path =
+            pac::Bits::<2>::from(test.point.path).get() | (value >> command::TEST_VALUE_WIDTH);
+        Self {
+            debug: true,
+            selector: u8::try_from(low(selector, command::SELECTOR_WIDTH)).unwrap_or(u8::MAX),
+            value: low(value, command::TEST_VALUE_WIDTH)
+                .try_into()
+                .unwrap_or(u16::MAX),
+            path: u8::try_from(low(path, command::PATH_WIDTH)).unwrap_or(u8::MAX),
+        }
+    }
+}
+
+/// One write of the DC/IQ estimator's control word, read from its journal:
+/// the control value, the start's enable and the measurement's enable it
+/// leaves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EstimatorControl {
+    /// The control value: the word's bits 2 to 16.
+    pub control: u16,
+    /// The start's enable.
+    pub start: bool,
+    /// The measurement's enable.
+    pub measurement: bool,
+}
+
+impl EstimatorControl {
+    /// The control word's writes of `accesses`, in their order.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::estimator_control as control;
+        let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
+        accesses
+            .iter()
+            .filter(|access| {
+                access.block == "fe"
+                    && access.offset == control::OFFSET
+                    && access.direction == Direction::Write
+            })
+            .map(|access| Self {
+                control: u16::try_from(field(access.value, control::BITS_2_16_OPAQUE_MASK))
+                    .unwrap_or(u16::MAX),
+                start: access.value & control::START_ENABLE_MASK != 0,
+                measurement: access.value & control::MEASUREMENT_ENABLE_MASK != 0,
+            })
+            .collect()
+    }
+}
+
+/// The values `accesses` wrote to the word at `offset` of `block`, in
+/// their order.
+fn written<'a>(
+    accesses: &'a [oer_portable_mmio::journal::Access],
+    block: &'static str,
+    offset: usize,
+) -> impl Iterator<Item = u32> + 'a {
+    use oer_portable_mmio::journal::Direction;
+    accesses
+        .iter()
+        .filter(move |access| {
+            access.block == block && access.offset == offset && access.direction == Direction::Write
+        })
+        .map(|access| access.value)
+}
+
+/// One write of the PHY's clock-force word, read from its journal: the
+/// RX and the TX clock pair it leaves, each none when its two bits differ.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ClockPairs {
+    /// The RX clock pair.
+    pub rx: Option<crate::types::PhyClockPair>,
+    /// The TX clock pair.
+    pub tx: Option<crate::types::PhyClockPair>,
+}
+
+impl ClockPairs {
+    /// The clock-force word's writes of `accesses`, in their order.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+        use crate::types::PhyClockPair;
+        use pac::fe::status_clock_force as force;
+        let pair = |value: u32, mask: u32| match value & mask {
+            0 => Some(PhyClockPair::Disabled),
+            bits if bits == mask => Some(PhyClockPair::Enabled),
+            _ => None,
+        };
+        written(accesses, "fe", force::OFFSET)
+            .map(|value| Self {
+                rx: pair(value, force::BIT_14_OPAQUE_MASK | force::BIT_15_OPAQUE_MASK),
+                tx: pair(value, force::TX_CLOCK_ENABLE_PAIR_MASK),
+            })
+            .collect()
+    }
+}
+
+/// The RX gain's DC calibration selections of `accesses`, in their order:
+/// each write of its field's word, by the generated name it holds (none
+/// for a code without one).
+pub fn rx_gain_dc_calibrations(
+    accesses: &[oer_portable_mmio::journal::Access],
+) -> Vec<Option<crate::types::PhyRxGainDcCalibration>> {
+    use crate::types::PhyRxGainDcCalibration as Calibration;
+    use pac::fe::rx_gain_dc_control as control;
+    written(accesses, "fe", control::OFFSET)
+        .map(|value| {
+            [Calibration::Disabled, Calibration::Enabled]
+                .into_iter()
+                .find(|named| value & control::BITS_5_6_OPAQUE_MASK == named.register_bits())
+        })
+        .collect()
+}
+
+/// The steps the first tone path's control word was written with, in
+/// their order: each write's negated step, negated back.
+pub fn tone_path_0_steps(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u8> {
+    use pac::fe::tone_path_0_control as control;
+    let mask = control::NEGATED_STEP_OR_ATTENUATION_MASK;
+    written(accesses, "fe", control::OFFSET)
+        .map(|value| (((value & mask) >> mask.trailing_zeros()) as u8).wrapping_neg())
+        .collect()
+}
+
+/// The IQ correction's modes as the last write of each of their words left
+/// them: whether both RX and both TX mode bits are set; none for a word
+/// not written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct IqCorrectionModes {
+    /// Both RX modes set, by the RX word's last write.
+    pub rx: Option<bool>,
+    /// Both TX modes set, by the TX word's last write.
+    pub tx: Option<bool>,
+}
+
+impl IqCorrectionModes {
+    /// The modes `accesses` left.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
+        use pac::fe::{iq_correction_aux as tx, iq_correction_control as rx};
+        let both = |value: u32, mask: u32| value & mask == mask;
+        Self {
+            rx: written(accesses, "fe", rx::OFFSET).last().map(|value| {
+                both(
+                    value,
+                    rx::RX_IQ_CORRECTION_MODE_LOW_MASK | rx::RX_IQ_CORRECTION_MODE_HIGH_MASK,
+                )
+            }),
+            tx: written(accesses, "fe", tx::OFFSET).last().map(|value| {
+                both(
+                    value,
+                    tx::TX_IQ_CORRECTION_MODE_LOW_MASK | tx::TX_IQ_CORRECTION_MODE_HIGH_MASK,
+                )
+            }),
+        }
+    }
+}
+
+/// The RX gain table's limits as the last write of each of their words
+/// left them: the Wi-Fi bank's largest gain index and the initial gain
+/// index; none for a word not written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RxGainLimits {
+    /// The Wi-Fi bank's largest gain index.
+    pub max_index: Option<u8>,
+    /// The initial gain index.
+    pub initial_index: Option<u8>,
+}
+
+impl RxGainLimits {
+    /// The limits `accesses` left.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
+        use pac::wifi_bb::{agc_shared_control as shared, rx_gain_limit_control as limit};
+        let field = |value: u32, mask: u32| ((value & mask) >> mask.trailing_zeros()) as u8;
+        Self {
+            max_index: written(accesses, "wifi_bb", shared::OFFSET)
+                .last()
+                .map(|value| field(value, shared::WIFI_MAX_GAIN_INDEX_MASK)),
+            initial_index: written(accesses, "wifi_bb", limit::OFFSET)
+                .last()
+                .map(|value| field(value, limit::INITIAL_GAIN_INDEX_MASK)),
+        }
     }
 }
 
@@ -964,5 +1224,371 @@ impl<A: Answers> Answers for SensorCode<A> {
         } else {
             self.rest.answer(read)
         }
+    }
+}
+
+/// When the DC/IQ estimator reads ready: from which read of its ready
+/// status after the last write of its control word (the measurement's
+/// enable).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EstimatorReady {
+    /// From the read that follows this many reads since the control word's
+    /// last write.
+    After(u32),
+    /// Never: every read finds the estimator busy.
+    Never,
+    /// Ready for this many reads of the status, then never: with each
+    /// estimate ready at its first read, the first this many estimates.
+    For(u32),
+}
+
+/// The DC/IQ estimator's words: its ready status as `ready` says, its
+/// activity indication active for its first `active` reads, its three DC
+/// accumulators and its four signal-power words reading their values, and
+/// every other word as `rest` answers it.
+#[derive(Clone, Copy, Debug)]
+pub struct EstimatorAnswers<A> {
+    /// When the ready status reads ready.
+    pub ready: EstimatorReady,
+    /// How many reads of the activity indication find it active, from the
+    /// journal's beginning.
+    pub active: u32,
+    /// The I, Q and power accumulators.
+    pub dc: [i32; 3],
+    /// The signal-power words.
+    pub signal: SignalWords,
+    /// The answers of every other word.
+    pub rest: A,
+}
+
+/// The four signal-power words a measurement reads: the sum of I, the
+/// difference of I, the difference of Q and the sum of Q. A measurement is
+/// a read of each word; the measurements are counted by the reads of each
+/// word from the journal's beginning.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SignalWords {
+    /// The same words at every measurement.
+    Constant([i32; 4]),
+    /// The first words at two measurements, the second at the next two,
+    /// and so on in turn.
+    InPairs([i32; 4], [i32; 4]),
+    /// The `low` words at `count` measurements from the measurement `from`
+    /// on, counted from 0, and `words` at every other.
+    Dip {
+        /// The words outside the dip.
+        words: [i32; 4],
+        /// The words inside it.
+        low: [i32; 4],
+        /// The first measurement inside it.
+        from: u32,
+        /// How many measurements it holds.
+        count: u32,
+    },
+}
+
+impl SignalWords {
+    /// The words of the measurement that follows `earlier` ones.
+    const fn at(self, earlier: u32) -> [i32; 4] {
+        match self {
+            Self::Constant(words) => words,
+            Self::InPairs(first, second) => {
+                if (earlier / 2).is_multiple_of(2) {
+                    first
+                } else {
+                    second
+                }
+            }
+            Self::Dip {
+                words,
+                low,
+                from,
+                count,
+            } => {
+                if earlier >= from && earlier - from < count {
+                    low
+                } else {
+                    words
+                }
+            }
+        }
+    }
+}
+
+/// What a run asked of the DC/IQ estimator, read from its journal: the
+/// reads of its ready status and of its activity indication, the DC/IQ
+/// captures (the reads of the I accumulator) and the signal-power
+/// measurements (the reads of the sum of I).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EstimatorReads {
+    /// The reads of the ready status.
+    pub ready: usize,
+    /// The reads of the activity indication.
+    pub activity: usize,
+    /// The DC/IQ captures.
+    pub accumulators: usize,
+    /// The signal-power measurements.
+    pub measurements: usize,
+}
+
+impl EstimatorReads {
+    /// What the run of `accesses` asked of the estimator.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Self {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::{
+            dc_i_accumulator, estimator_ready_status, signal_power_sum_i, word_08d0_opaque,
+        };
+        let reads = |offset| {
+            accesses
+                .iter()
+                .filter(|access| {
+                    access.block == "fe"
+                        && access.offset == offset
+                        && access.direction == Direction::Read
+                })
+                .count()
+        };
+        Self {
+            ready: reads(estimator_ready_status::OFFSET),
+            activity: reads(word_08d0_opaque::OFFSET),
+            accumulators: reads(dc_i_accumulator::OFFSET),
+            measurements: reads(signal_power_sum_i::OFFSET),
+        }
+    }
+}
+
+/// The answers of `rest`, with the BB group's two PBUS results reading
+/// `first` and `second`: their nine bits each.
+#[derive(Clone, Copy, Debug)]
+pub struct BbResults<A> {
+    /// The result of the BB group's first path.
+    pub first: u16,
+    /// The result of its second path.
+    pub second: u16,
+    /// The answers of every other word.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for BbResults<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::read_result_0 as result;
+        if read.block != "fe" || read.offset != result::OFFSET {
+            return self.rest.answer(read);
+        }
+        let place = |value: u16, mask: u32| (u32::from(value) << mask.trailing_zeros()) & mask;
+        (read.written() & !(result::BITS_9_17_OPAQUE_MASK | result::RESULT_WINDOW_0_RX_DCO_MASK))
+            | place(self.first, result::BITS_9_17_OPAQUE_MASK)
+            | place(self.second, result::RESULT_WINDOW_0_RX_DCO_MASK)
+    }
+}
+
+/// The answers of `rest`, with the DC/IQ estimator's I, Q and power
+/// accumulators reading `dc` from their read `from` on, counted from 0 and
+/// from the journal's beginning: from the estimate `from` on.
+#[derive(Clone, Copy, Debug)]
+pub struct DcFrom<A> {
+    /// The first estimate that reads `dc`.
+    pub from: u32,
+    /// The I, Q and power accumulators.
+    pub dc: [i32; 3],
+    /// The answers of every other word, and of the accumulators before.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for DcFrom<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::{dc_i_accumulator, dc_q_accumulator, power_accumulator};
+        let [i, q, power] = self.dc;
+        let value = match read.offset {
+            _ if read.block != "fe" || read.earlier < self.from => None,
+            dc_i_accumulator::OFFSET => Some(i),
+            dc_q_accumulator::OFFSET => Some(q),
+            power_accumulator::OFFSET => Some(power),
+            _ => None,
+        };
+        value.map_or_else(|| self.rest.answer(read), i32::cast_unsigned)
+    }
+}
+
+/// The answers of `rest`, with the DC/IQ estimator's activity indication
+/// read active from the estimate `from` on: from the read after the I
+/// accumulator's `from` reads, counted from the journal's beginning.
+#[derive(Clone, Copy, Debug)]
+pub struct ActiveFrom<A> {
+    /// The first estimate whose readiness poll reads the indication active.
+    pub from: usize,
+    /// The answers of every other word, and of the indication before.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for ActiveFrom<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::{dc_i_accumulator, word_08d0_opaque};
+        let answer = self.rest.answer(read);
+        if read.block != "fe" || read.offset != word_08d0_opaque::OFFSET {
+            return answer;
+        }
+        let estimates = read
+            .history()
+            .iter()
+            .filter(|access| {
+                access.block == "fe"
+                    && access.offset == dc_i_accumulator::OFFSET
+                    && access.direction == Direction::Read
+            })
+            .count();
+        if estimates < self.from {
+            answer
+        } else {
+            answer | word_08d0_opaque::BITS_20_21_OPAQUE_MASK
+        }
+    }
+}
+
+/// The answers of `rest`, with the DC/IQ estimator's I, Q and power
+/// accumulators reading `raised` while the last force test of the BB
+/// group's second path (its level) forced a value other than 0, and `rest`'s
+/// while none did or it forced 0.
+#[derive(Clone, Copy, Debug)]
+pub struct DcByLevel<A> {
+    /// The accumulators under a raised level.
+    pub raised: [i32; 3],
+    /// The answers of every other word, and of the accumulators at level 0.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for DcByLevel<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
+        use pac::fe::{dc_i_accumulator, dc_q_accumulator, power_accumulator};
+        let accumulator = read.block == "fe"
+            && [
+                dc_i_accumulator::OFFSET,
+                dc_q_accumulator::OFFSET,
+                power_accumulator::OFFSET,
+            ]
+            .contains(&read.offset);
+        let level = PbusCommand::from(ForceTest::new(
+            PbusPoint::new(Selector::Bb, PbusPath::Second),
+            0,
+        ));
+        let raised = accumulator
+            && PbusCommand::of(read.history())
+                .iter()
+                .rev()
+                .find(|command| command.selector == level.selector && command.path == level.path)
+                .is_some_and(|command| command.value != 0);
+        if !raised {
+            return self.rest.answer(read);
+        }
+        let [i, q, power] = self.raised;
+        match read.offset {
+            dc_i_accumulator::OFFSET => i,
+            dc_q_accumulator::OFFSET => q,
+            _ => power,
+        }
+        .cast_unsigned()
+    }
+}
+
+/// The answers of `rest`, with the DC/IQ estimator's I and Q accumulators
+/// those of a receiver whose offset the DCO codes cancel: at each
+/// estimate, the codes forced last at the DCO's second path less
+/// `second`, and, while the BB group's second path (its level) was forced
+/// last to a value other than 0, the codes forced last at the first path
+/// less `first`, each code `scale` in the accumulators. Its power
+/// accumulator reads as `rest` answers it.
+#[derive(Clone, Copy, Debug)]
+pub struct DcByCodes<A> {
+    /// The I and Q codes that cancel the first path's offset.
+    pub first: [u16; 2],
+    /// The I and Q codes that cancel the second path's offset.
+    pub second: [u16; 2],
+    /// One code's step in the I and Q accumulators.
+    pub scale: i32,
+    /// The answers of every other word.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for DcByCodes<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
+        use pac::fe::{dc_i_accumulator, dc_q_accumulator};
+        let side = match read.offset {
+            _ if read.block != "fe" => return self.rest.answer(read),
+            dc_i_accumulator::OFFSET => 0,
+            dc_q_accumulator::OFFSET => 1,
+            _ => return self.rest.answer(read),
+        };
+        let commands = PbusCommand::of(read.history());
+        let last = |selector: Selector, path: PbusPath| {
+            let point = PbusCommand::from(ForceTest::new(PbusPoint::new(selector, path), 0));
+            commands
+                .iter()
+                .rev()
+                .find(|command| command.selector == point.selector && command.path == point.path)
+                .map(|command| command.value)
+        };
+        let dco = [Selector::DcoA, Selector::DcoB];
+        let offset = |path: PbusPath, cancel: [u16; 2]| {
+            let code = dco.get(side).and_then(|selector| last(*selector, path));
+            let cancel = cancel.get(side).copied().unwrap_or(0);
+            code.map_or(0, |code| i32::from(code).wrapping_sub(i32::from(cancel)))
+        };
+        let raised = last(Selector::Bb, PbusPath::Second).is_some_and(|level| level != 0);
+        let mut codes = offset(PbusPath::Second, self.second);
+        if raised {
+            codes = codes.wrapping_add(offset(PbusPath::First, self.first));
+        }
+        codes.wrapping_mul(self.scale).cast_unsigned()
+    }
+}
+
+impl<A: Answers> Answers for EstimatorAnswers<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::{
+            dc_i_accumulator, dc_q_accumulator, estimator_control, estimator_ready_status,
+            power_accumulator, signal_power_difference_i, signal_power_difference_q,
+            signal_power_sum_i, signal_power_sum_q, word_08d0_opaque,
+        };
+        if read.block != "fe" {
+            return self.rest.answer(read);
+        }
+        let [i, q, power] = self.dc;
+        let [sum_i, difference_i, difference_q, sum_q] = self.signal.at(read.earlier);
+        let value = match read.offset {
+            estimator_ready_status::OFFSET => {
+                let ready = match self.ready {
+                    EstimatorReady::After(reads) => {
+                        read.since_write_of(estimator_control::OFFSET)
+                            .unwrap_or(read.earlier)
+                            >= reads
+                    }
+                    EstimatorReady::Never => false,
+                    EstimatorReady::For(reads) => read.earlier < reads,
+                };
+                return if ready {
+                    read.written() | estimator_ready_status::READY_MASK
+                } else {
+                    read.written() & !estimator_ready_status::READY_MASK
+                };
+            }
+            word_08d0_opaque::OFFSET => {
+                return if read.earlier < self.active {
+                    read.written() | word_08d0_opaque::BITS_20_21_OPAQUE_MASK
+                } else {
+                    read.written() & !word_08d0_opaque::BITS_20_21_OPAQUE_MASK
+                };
+            }
+            dc_i_accumulator::OFFSET => i,
+            dc_q_accumulator::OFFSET => q,
+            power_accumulator::OFFSET => power,
+            signal_power_sum_i::OFFSET => sum_i,
+            signal_power_difference_i::OFFSET => difference_i,
+            signal_power_difference_q::OFFSET => difference_q,
+            signal_power_sum_q::OFFSET => sum_q,
+            _ => return self.rest.answer(read),
+        };
+        value.cast_unsigned()
     }
 }

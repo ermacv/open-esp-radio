@@ -178,6 +178,50 @@ fn the_comparison_names_the_first_access_where_two_paths_part() {
     assert_eq!(difference.second, wake_first.first().copied());
 }
 
+/// The front end's register update, lowered from the RF-init prefix to its
+/// MMIO binding, writes what the update writes and completes as the
+/// update.
+#[test]
+fn the_front_end_update_s_binding_writes_the_update() {
+    use crate::{
+        analog::i2c::{PhyRfInitPrefixAction, PhyRfInitPrefixCompletion},
+        calibration::cold::PhyColdMmioBinding,
+    };
+    let bound = |action: PhyRfInitPrefixAction| {
+        move |log: &mut JournalLog<_>| {
+            let memories = RadioMemories::new(log, 0);
+            let completion = with_hardware(log, memories, |hardware| {
+                PhyColdMmioBinding::new(action)
+                    .expect("an MMIO action")
+                    .execute_target(hardware, || {})
+            })
+            .expect("each memory holds its block's window");
+            assert_eq!(
+                completion,
+                Ok(PhyRfInitPrefixCompletion::FrontEndRegisterUpdateConfigured)
+            );
+        }
+    };
+    let direct = |log: &mut JournalLog<_>| {
+        let memories = RadioMemories::new(log, 0);
+        with_hardware(log, memories, |hardware| {
+            crate::hardware::configure_phy_front_end_update(hardware);
+        })
+        .expect("each memory holds its block's window");
+    };
+    assert_eq!(
+        compare_runs(
+            ready_at_once(),
+            bound(PhyRfInitPrefixAction::ConfigureFrontEndRegisterUpdate),
+            direct
+        ),
+        None
+    );
+    let mut log = JournalLog::new(ready_at_once());
+    direct(&mut log);
+    assert!(!log.accesses().is_empty());
+}
+
 /// The analog bus's whole transactions against today's direct completion
 /// (`executor/wait/i2c.rs`) of the same request, over the same answers.
 mod analog_bus {
@@ -477,3 +521,5 @@ mod analog_bus {
         }
     }
 }
+
+mod receive;

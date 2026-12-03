@@ -307,7 +307,7 @@ fn level_waker<W: Wakes>(data: *const ()) -> Waker {
 /// carries only its word: a `Waker` is `Send`, so it holds no proof. It
 /// lives with the futures inside a level task that await through a waker:
 /// in the pair, the PHY interpreter's self-wakes
-/// (`radio/phy/src/executor/step.rs`, `executor/rx.rs`).
+/// (`radio/phy/src/executor/step.rs`).
 pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
     // SAFETY: `data` is even, so it is no task's word: only `level_waker`
     // makes a waker of this kind, from `LevelPlace::wake_data` of a bound

@@ -6029,11 +6029,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ),
     ("chips/esp32s31/hal/src/system/cores.rs", 2, BY_PUMP),
     (
-        "chips/esp32s31/radio/phy/src/analog/crystal_duty.rs",
-        5,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/analog/i2c.rs",
         1,
         BY_PHY_PROGRAMS,
@@ -6054,11 +6049,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/phy/src/calibration/estimator.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/calibration/registration.rs",
         1,
         BY_PHY_PROGRAMS,
@@ -6073,22 +6063,7 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         1,
         BY_PHY_PROGRAMS,
     ),
-    (
-        "chips/esp32s31/radio/phy/src/rx/dc_offset.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
     ("chips/esp32s31/radio/phy/src/rx/iq.rs", 7, BY_PHY_PROGRAMS),
-    (
-        "chips/esp32s31/radio/phy/src/rx/saturation.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/rx/signal_power.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
     (
         "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
         1,
@@ -6170,11 +6145,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
 /// count of failure variants. The list only shrinks.
 const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
-        "chips/esp32s31/radio/phy/src/analog/crystal_duty.rs",
-        5,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/calibration/baseband.rs",
         2,
         BY_PHY_PROGRAMS,
@@ -6182,11 +6152,6 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/calibration/bluetooth.rs",
         3,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/calibration/estimator.rs",
-        1,
         BY_PHY_PROGRAMS,
     ),
     (
@@ -6204,17 +6169,7 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
         1,
         BY_PHY_PROGRAMS,
     ),
-    (
-        "chips/esp32s31/radio/phy/src/rx/dc_offset.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
     ("chips/esp32s31/radio/phy/src/rx/iq.rs", 6, BY_PHY_PROGRAMS),
-    (
-        "chips/esp32s31/radio/phy/src/rx/signal_power.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
     (
         "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
         1,
@@ -8913,14 +8868,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
         "clippy::result_large_err",
-        3,
-        "the pending variant must return the allocation-free bounded calibration owner / the pending variant must return the allocation-free complete channel owner / the pending variant must return the non-allocating linear table owner",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tracking/parameters.rs",
-        "clippy::result_large_err",
-        1,
-        "the pending variant must retain the allocation-free calibration outcome and live state owner",
+        2,
+        "the pending variant must return the allocation-free bounded calibration owner / the pending variant must return the allocation-free complete channel owner",
     ),
     (
         "chips/esp32s31/radio/phy/src/tracking/parameters.rs",

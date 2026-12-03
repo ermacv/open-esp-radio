@@ -23,7 +23,7 @@ pub enum WaitSite {
     ColdPbusClear,
     /// A force test of the cold calibration (the crystal duty, RX DCO).
     ColdForceTest,
-    /// A force test of the RX gain's programs.
+    /// A force test of the RX gain.
     RxGain,
     /// A force test of the RX saturation detector.
     RxSaturation,
@@ -47,8 +47,8 @@ pub enum WaitSite {
     TxPowerDetector,
     /// A force test of the Bluetooth TX power.
     BluetoothTxPower,
-    /// A field write of the RX gain's programs.
-    RxProgramField,
+    /// A field write of the RX gain.
+    RxGainField,
     /// A field write of tracking.
     TrackingField,
     /// A field write of the TX calibration.
@@ -59,14 +59,16 @@ pub enum WaitSite {
     ChannelFrequencyInit,
     /// The crystal duty's frequency of the cold RF-init prefix.
     CrystalDutyFrequency,
+    /// The crystal duty of the cold RF-init prefix, but its frequency.
+    CrystalDuty,
     /// The Bluetooth TX gain initialization's frequency.
     BluetoothTxGainFrequency,
     /// The RX IQ initialization's frequency.
     RxIqInitFrequency,
     /// The TX IQ initialization's frequency.
     TxIqInitFrequency,
-    /// The RX gain programs' frequency.
-    RxProgramFrequency,
+    /// The RX gain's frequency.
+    RxGainFrequency,
     /// The TX capacitor calibration's frequencies.
     TxCapFrequency,
     /// The TX power calibration's frequency.
@@ -130,6 +132,11 @@ pub enum Transaction {
     /// The temperature sensor's DAC, read from the bus, is none of its
     /// table's: the code read.
     TemperatureDac(u8),
+    /// The DC/IQ estimator did not report ready within its poll.
+    EstimatorReady,
+    /// The HAL's restore slot refused a capture or a restore. Debt: it
+    /// leaves with the slot.
+    RestoreSlot,
 }
 
 /// A wait that ran out: its site and its transaction.

@@ -470,7 +470,7 @@ fn table(
             hardware,
             frequency,
             &mut record,
-            WaitSite::RxProgramFrequency,
+            WaitSite::RxGainFrequency,
         )
     })
     .expect("each memory holds its block's window");
@@ -494,7 +494,7 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
             assert_eq!(result, Err(PhyFault::FrequencyReady), "{ready:?}");
             assert_eq!(
                 record.last().map(|last| (last.site, last.transaction)),
-                Some((WaitSite::RxProgramFrequency, Transaction::FrequencyReady)),
+                Some((WaitSite::RxGainFrequency, Transaction::FrequencyReady)),
                 "{ready:?}"
             );
         }
@@ -535,7 +535,7 @@ fn nrx_write(mhz: Option<u32>) -> Access {
                 hardware,
                 table_frequency!(6),
                 &mut record,
-                WaitSite::RxProgramFrequency,
+                WaitSite::RxGainFrequency,
             ),
             Some(mhz) => {
                 configure_nrx_frequency(hardware, mhz);
@@ -611,7 +611,7 @@ macro_rules! done_with {
             $hardware,
             table_frequency!(6),
             $record,
-            WaitSite::RxProgramFrequency,
+            WaitSite::RxGainFrequency,
         )
         .is_ok()
     };

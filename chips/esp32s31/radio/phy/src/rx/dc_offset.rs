@@ -8,40 +8,20 @@
 //! synchronous delays are absent from the complete reachable graph.
 
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-use crate::{
-    analog::pbus::ForceTest,
-    calibration::estimator::{
-        PhyDcIqAction, PhyDcIqCompletion, PhyDcIqEstimateOutcome, PhyDcIqEstimateTransition,
-        PhyDcIqFailure,
-    },
-};
+use crate::{analog::pbus::ForceTest, calibration::estimator::PhyDcIqEstimateOutcome};
 
 pub use crate::calibration::estimator::{PhyDcIqEstimate, PhyDcIqEstimateRequest};
 
 const MAX_ITERATIONS: u8 = 12;
-const RX_DC_MINIMUM_MAX_ATTEMPTS: u8 = 8;
+pub(crate) const RX_DC_MINIMUM_MAX_ATTEMPTS: u8 = 8;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxDcoRequest {
-    /// Measurement control passed as the second argument to
-    /// `phy_dc_iq_est(1, control, ...)`.
-    pub control: u16,
-    /// Two words initialized by the caller. ROM treats the low and high
-    /// halfwords of word zero as signed I/Q compensation values. Word one is
-    /// retained byte-for-byte even though the reachable ROM body does not
-    /// access it.
-    pub configuration: [u32; 2],
-    /// Timer interval before each IQ measurement.
-    pub delay_micros: u32,
-}
-
-impl PhyRxDcoRequest {
-    pub const XTAL_DUTY: Self = Self {
-        control: 0x0fa0,
-        configuration: [0x0100_0100; 2],
-        delay_micros: 10,
-    };
-}
+/// The two configuration words the crystal-duty pass gives the RX DC
+/// offset. ROM treats the low and high halfwords of word zero as signed
+/// I/Q compensation values, both unset here; word one is kept byte for
+/// byte though the reachable ROM body does not read it.
+/// SOURCE: pinned libphy `phy_xtal_duty_cal`, the two words it
+/// initializes before its call of ROM `phy_pbus_rx_dco_cal`.
+pub(crate) const XTAL_DUTY_CONFIGURATION: [u32; 2] = [0x0100_0100; 2];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcoOutcome {
@@ -55,50 +35,7 @@ pub struct PhyRxDcoOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxDcoFailure {
-    PbusForceTimedOut(ForceTest),
-    DcIq(PhyDcIqFailure),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxDcoAction {
-    PrepareRxDcoControlRestore,
-    ReadPbus(crate::analog::pbus::PbusPoint),
-    ForcePbus(ForceTest),
-    DelayMicros { iteration: u8, micros: u32 },
-    DcIq(PhyDcIqAction),
-    RestoreRxDcoControl,
-    Complete(PhyRxDcoOutcome),
-    Failed(PhyRxDcoFailure),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxDcoCompletion {
-    RxDcoControlRestorePrepared,
-    PbusRead {
-        point: crate::analog::pbus::PbusPoint,
-        value: u32,
-    },
-    PbusForceCompleted(ForceTest),
-    PbusForceTimedOut(ForceTest),
-    DelayElapsed {
-        iteration: u8,
-        micros: u32,
-    },
-    DcIq(PhyDcIqCompletion),
-    RxDcoControlRestored,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxDcoTransitionError {
-    WrongCompletion,
-    AlreadyComplete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcMinimumRequest {
-    /// Parent-owned identity. The ROM function has no corresponding field.
-    pub measurement: u8,
     pub control: u16,
     pub mode: u8,
     /// Rust-owned replacement for `phy_param[0x1ae] == 1`.
@@ -118,11 +55,6 @@ pub struct PhyRxDcMinimumOutcome {
     /// Rust-owned replacement for the cumulative diagnostic halfword at
     /// `phy_param[0x1ac]`.
     pub readiness_activity_edges: u16,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxDcMinimumFailure {
-    DcIq(PhyDcIqFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -187,29 +119,6 @@ impl PhyRxDcMinimumPolicyState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyRxDcoStep {
-    PrepareControlRestore,
-    ReadPbus,
-    SetupPbus {
-        index: u8,
-    },
-    ForceI,
-    ForceQ,
-    Delay,
-    Measure {
-        transition: PhyDcIqEstimateTransition,
-    },
-    RestoreSuccess {
-        outcome: PhyRxDcoOutcome,
-    },
-    RestoreFailure {
-        failure: PhyRxDcoFailure,
-    },
-    Complete(PhyRxDcoOutcome),
-    Failed(PhyRxDcoFailure),
-}
-
 /// Exact fixed-input compensation helper recovered from
 /// `phy_get_dco_comp(1, 0, measurement, previous, population, upper)`.
 ///
@@ -272,444 +181,303 @@ const fn output_configuration(configuration: [u32; 2], i: i16, q: i16) -> [u32; 
     ]
 }
 
-/// Caller-driven, heap-free translation of the reachable RX-DCO loop.
-///
-/// It has no future, waker, allocation, callback, internal delay, readiness
-/// poll, or retry. Each PBus command, timer expiry, and IQ measurement is
-/// accepted only through an identity-bound completion. Both success and
-/// typed child failure restore the saved RX-DCO control field before becoming
-/// terminal.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxDcoTransition {
-    request: PhyRxDcoRequest,
-    step: PhyRxDcoStep,
-    population: u8,
-    upper: u8,
-    threshold: i32,
-    current_i: i16,
-    current_q: i16,
-    previous: PhyDcIqEstimate,
-    iteration: u8,
+/// The DC/IQ estimate's control word of every RX DCO calibration.
+/// SOURCE: pinned libphy `phy_xtal_duty_cal` and `phy_rx_iq_cal` call
+/// `phy_pbus_rx_dco_cal(4000, …, 10, 0, 0)`.
+const RX_DCO_CONTROL: u16 = 0x0fa0;
+/// The settle before each estimate, the same calls' third argument.
+pub(crate) const RX_DCO_SETTLE_MICROS: u64 = 10;
+const RX_DCO_SETTLE: oer_portable_settle::SettleLimit = match oer_portable_settle::SettleLimit::new(
+    oer_portable_time::Duration::from_micros(RX_DCO_SETTLE_MICROS),
+) {
+    Some(limit) => limit,
+    None => panic!("the RX DCO's settle lies within the longest a settle may wait"),
+};
+
+/// The longest [`rx_dco`] spins: every iteration's two force tests, its
+/// settle and a DC/IQ estimate whose poll never sees ready, after the four
+/// set-up force tests.
+#[cfg(test)]
+pub(crate) const RX_DCO_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        (4 + 2 * MAX_ITERATIONS as u64) * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
+            + MAX_ITERATIONS as u64
+                * (RX_DCO_SETTLE_MICROS + crate::calibration::estimator::DC_IQ_BOUND.as_micros()),
+    );
+
+/// The proof that the HAL's restore slot holds this calibration's capture
+/// of the RX DCO's control field: made by the slot's prepare, taken by the
+/// level's end or its destructor.
+struct Owed(());
+
+/// The RX DCO's control field held cleared, its capture in the HAL's
+/// restore slot (pinned libphy `phy_xtal_duty_cal`, rev0 ROM
+/// `phy_pbus_rx_dco_cal`): made by the slot's prepare; its end, or else its
+/// destructor, restores the field. A refusal its destructor's restore meets
+/// goes to the record.
+pub(crate) struct ControlCleared<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> {
+    registers: &'a mut R,
+    record: &'a mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+    /// The restore the level owes. The rule's one exception for an
+    /// `Option` (CLAUDE.md "A state is a sum"): an owner the end and the
+    /// destructor give away through `&mut self`.
+    owed: Option<Owed>,
 }
 
-impl PhyRxDcoTransition {
-    pub const fn new(request: PhyRxDcoRequest) -> Self {
-        Self {
-            request,
-            step: PhyRxDcoStep::PrepareControlRestore,
-            population: 0,
-            upper: 0,
-            threshold: 0,
-            current_i: initial_i(request.configuration),
-            current_q: initial_q(request.configuration),
-            previous: PhyDcIqEstimate {
-                i: 0,
-                q: 0,
-                power: 0,
-            },
-            iteration: 0,
+impl<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> ControlCleared<'a, R> {
+    /// Capture and clear the field through the restore slot.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::fault::PhyFault::RestoreSlot`]: the slot refused the
+    /// capture; nothing was written and the record keeps `site`.
+    pub(crate) fn open(
+        registers: &'a mut R,
+        record: &'a mut crate::record::PhyRecord,
+        site: crate::record::WaitSite,
+    ) -> Result<Self, crate::fault::PhyFault> {
+        if oer_chips_esp32s31_hal::radio::phy::rx_dco::prepare_control_restore(registers).is_err() {
+            // Debt: a slot that can refuse is a runtime check of our own
+            // order, which the nesting's types are to remove.
+            record.exhausted(site, crate::record::Transaction::RestoreSlot);
+            return Err(crate::fault::PhyFault::RestoreSlot);
         }
+        Ok(Self {
+            registers,
+            record,
+            site,
+            owed: Some(Owed(())),
+        })
     }
 
-    const fn estimate_request(self) -> PhyDcIqEstimateRequest {
-        PhyDcIqEstimateRequest {
-            iteration: self.iteration,
-            chain: 1,
-            control: self.request.control,
-            mode: 0,
-        }
+    /// The registers and the record, for the level's body.
+    pub(crate) fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
+        (self.registers, self.record)
     }
 
-    pub const fn action(self) -> PhyRxDcoAction {
-        match self.step {
-            PhyRxDcoStep::PrepareControlRestore => PhyRxDcoAction::PrepareRxDcoControlRestore,
-            PhyRxDcoStep::ReadPbus => PhyRxDcoAction::ReadPbus(crate::analog::pbus::BB_SECOND),
-            PhyRxDcoStep::SetupPbus { index, .. } => PhyRxDcoAction::ForcePbus(setup_transaction(
-                index,
-                initial_i(self.request.configuration),
-                initial_q(self.request.configuration),
-            )),
-            PhyRxDcoStep::ForceI => PhyRxDcoAction::ForcePbus(ForceTest::new(
+    /// The restore the level owes, written now; the slot's refusal, none
+    /// when it took it, a refusal in the record.
+    fn restore(&mut self) -> Option<crate::fault::PhyFault> {
+        let Owed(()) = self.owed.take()?;
+        if oer_chips_esp32s31_hal::radio::phy::rx_dco::restore_control(self.registers).is_ok() {
+            return None;
+        }
+        // Debt: a slot that can refuse is a runtime check of our own
+        // order, which the nesting's types are to remove.
+        self.record
+            .exhausted(self.site, crate::record::Transaction::RestoreSlot);
+        Some(crate::fault::PhyFault::RestoreSlot)
+    }
+
+    /// The level's answering end: the field restored.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::fault::PhyFault::RestoreSlot`]: the slot refused the
+    /// restore; the record keeps `site`.
+    pub(crate) fn end(mut self) -> Result<(), crate::fault::PhyFault> {
+        self.restore().map_or(Ok(()), Err)
+    }
+}
+
+impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> Drop for ControlCleared<'_, R> {
+    fn drop(&mut self) {
+        // A refusal is in the record; the way out carries its own fault,
+        // and nobody is left to answer.
+        self.restore();
+    }
+}
+
+/// The RX DC offset's calibration, whole: rev0 ROM `phy_pbus_rx_dco_cal`
+/// as its two callers run it. The control field held cleared
+/// ([`ControlCleared`]); the PBUS result's population and upper byte; four
+/// set-up force tests; then up to [`MAX_ITERATIONS`] rounds of the I and Q
+/// force tests, the 10 µs settle and a DC/IQ estimate, each round moving
+/// what lies outside the threshold. The field is restored on every way
+/// out.
+///
+/// # Errors
+///
+/// The first fault of a force test ([`crate::fault::PhyFault::Pbus`]), an
+/// estimate ([`crate::fault::PhyFault::EstimatorReady`]) or the restore
+/// slot ([`crate::fault::PhyFault::RestoreSlot`]); the record keeps
+/// `site`.
+pub(crate) fn rx_dco<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    configuration: [u32; 2],
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<PhyRxDcoOutcome, crate::fault::PhyFault> {
+    const {
+        if (D::MAX_MICROS as u64) < RX_DCO_SETTLE_MICROS {
+            panic!("the backend completes the RX DCO's settle");
+        }
+    }
+    let mut level = ControlCleared::open(registers, record, site)?;
+    let (registers, record) = level.parts();
+    let outcome = rx_dco_rounds::<D, K>(counter, registers, configuration, record, site)?;
+    level.end()?;
+    Ok(outcome)
+}
+
+fn rx_dco_rounds<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    configuration: [u32; 2],
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<PhyRxDcoOutcome, crate::fault::PhyFault> {
+    use crate::analog::pbus::force;
+    let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
+        registers,
+        crate::analog::pbus::BB_SECOND,
+    );
+    let population = (value & 0x3f).count_ones() as u8;
+    let upper = ((value >> 6) & 0xff) as u8;
+    let threshold = threshold(population);
+    let (initial_i, initial_q) = (initial_i(configuration), initial_q(configuration));
+    for index in 0..4 {
+        force(
+            counter,
+            registers,
+            setup_transaction(index, initial_i, initial_q),
+            record,
+            site,
+        )?;
+    }
+    let (mut current_i, mut current_q) = (initial_i, initial_q);
+    let mut previous = PhyDcIqEstimate {
+        i: 0,
+        q: 0,
+        power: 0,
+    };
+    let mut iteration = 0_u8;
+    loop {
+        force(
+            counter,
+            registers,
+            ForceTest::new(
                 PbusPoint::new(Selector::DcoA, PbusPath::First),
-                self.current_i as u16,
-            )),
-            PhyRxDcoStep::ForceQ => PhyRxDcoAction::ForcePbus(ForceTest::new(
+                current_i as u16,
+            ),
+            record,
+            site,
+        )?;
+        force(
+            counter,
+            registers,
+            ForceTest::new(
                 PbusPoint::new(Selector::DcoB, PbusPath::First),
-                self.current_q as u16,
-            )),
-            PhyRxDcoStep::Delay => PhyRxDcoAction::DelayMicros {
-                iteration: self.iteration,
-                micros: self.request.delay_micros,
+                current_q as u16,
+            ),
+            record,
+            site,
+        )?;
+        D::settle(counter, RX_DCO_SETTLE);
+        let estimate = crate::calibration::estimator::dc_iq::<D, K>(
+            counter,
+            registers,
+            PhyDcIqEstimateRequest {
+                iteration,
+                chain: 1,
+                control: RX_DCO_CONTROL,
+                mode: 0,
             },
-            PhyRxDcoStep::Measure { transition } => PhyRxDcoAction::DcIq(transition.action()),
-            PhyRxDcoStep::RestoreSuccess { .. } | PhyRxDcoStep::RestoreFailure { .. } => {
-                PhyRxDcoAction::RestoreRxDcoControl
-            }
-            PhyRxDcoStep::Complete(outcome) => PhyRxDcoAction::Complete(outcome),
-            PhyRxDcoStep::Failed(failure) => PhyRxDcoAction::Failed(failure),
-        }
-    }
-
-    fn pbus_failure(&mut self, transaction: ForceTest) {
-        self.step = PhyRxDcoStep::RestoreFailure {
-            failure: PhyRxDcoFailure::PbusForceTimedOut(transaction),
-        };
-    }
-
-    fn accept_estimate(&mut self, estimate: PhyDcIqEstimate) {
-        let i_within = estimate.i.wrapping_abs() <= self.threshold;
-        let q_within = estimate.q.wrapping_abs() <= self.threshold;
-        let completed_iterations = self.iteration + 1;
-
+            record,
+            site,
+        )?
+        .estimate;
+        let completed = iteration.saturating_add(1);
+        let i_within = estimate.i.wrapping_abs() <= threshold;
+        let q_within = estimate.q.wrapping_abs() <= threshold;
         if i_within && q_within {
-            self.step = PhyRxDcoStep::RestoreSuccess {
-                outcome: PhyRxDcoOutcome {
-                    configuration: output_configuration(
-                        self.request.configuration,
-                        self.current_i,
-                        self.current_q,
-                    ),
-                    iterations: completed_iterations,
-                    converged: true,
-                    last_estimate: estimate,
-                },
-            };
-            return;
+            return Ok(PhyRxDcoOutcome {
+                configuration: output_configuration(configuration, current_i, current_q),
+                iterations: completed,
+                converged: true,
+                last_estimate: estimate,
+            });
         }
-
-        let previous = if self.iteration == 0 {
-            estimate
-        } else {
-            self.previous
-        };
+        if iteration == 0 {
+            previous = estimate;
+        }
         if !i_within {
-            let compensation =
-                rx_dco_compensation_step(estimate.i, previous.i, self.population, self.upper);
-            self.current_i = i32::from(self.current_i).wrapping_sub(compensation) as i16;
+            let step = rx_dco_compensation_step(estimate.i, previous.i, population, upper);
+            current_i = i32::from(current_i).wrapping_sub(step) as i16;
         }
         if !q_within {
-            let compensation =
-                rx_dco_compensation_step(estimate.q, previous.q, self.population, self.upper);
-            self.current_q = i32::from(self.current_q).wrapping_sub(compensation) as i16;
+            let step = rx_dco_compensation_step(estimate.q, previous.q, population, upper);
+            current_q = i32::from(current_q).wrapping_sub(step) as i16;
         }
-        self.previous = estimate;
-
-        if completed_iterations == MAX_ITERATIONS {
-            self.step = PhyRxDcoStep::RestoreSuccess {
-                outcome: PhyRxDcoOutcome {
-                    configuration: output_configuration(
-                        self.request.configuration,
-                        self.current_i,
-                        self.current_q,
-                    ),
-                    iterations: completed_iterations,
-                    converged: false,
-                    last_estimate: estimate,
-                },
-            };
-        } else {
-            self.iteration = completed_iterations;
-            self.step = PhyRxDcoStep::ForceI;
+        previous = estimate;
+        if completed >= MAX_ITERATIONS {
+            return Ok(PhyRxDcoOutcome {
+                configuration: output_configuration(configuration, current_i, current_q),
+                iterations: completed,
+                converged: false,
+                last_estimate: estimate,
+            });
         }
+        iteration = completed;
     }
+}
 
-    pub fn advance(
-        &mut self,
-        completion: PhyRxDcoCompletion,
-    ) -> Result<(), PhyRxDcoTransitionError> {
-        match (self.step, completion) {
-            (
-                PhyRxDcoStep::PrepareControlRestore,
-                PhyRxDcoCompletion::RxDcoControlRestorePrepared,
-            ) => {
-                self.step = PhyRxDcoStep::ReadPbus;
-            }
-            (
-                PhyRxDcoStep::ReadPbus,
-                PhyRxDcoCompletion::PbusRead {
-                    point: crate::analog::pbus::BB_SECOND,
-                    value,
-                },
-            ) => {
-                let low = (value & 0x3f) as u8;
-                self.population = low.count_ones() as u8;
-                self.upper = ((value >> 6) & 0xff) as u8;
-                self.threshold = threshold(self.population);
-                self.step = PhyRxDcoStep::SetupPbus { index: 0 };
-            }
-            (
-                PhyRxDcoStep::SetupPbus { index },
-                PhyRxDcoCompletion::PbusForceCompleted(transaction),
-            ) if transaction
-                == setup_transaction(
-                    index,
-                    initial_i(self.request.configuration),
-                    initial_q(self.request.configuration),
-                ) =>
-            {
-                self.step = if index == 3 {
-                    PhyRxDcoStep::ForceI
-                } else {
-                    PhyRxDcoStep::SetupPbus { index: index + 1 }
-                };
-            }
-            (
-                PhyRxDcoStep::SetupPbus { index },
-                PhyRxDcoCompletion::PbusForceTimedOut(transaction),
-            ) if transaction
-                == setup_transaction(
-                    index,
-                    initial_i(self.request.configuration),
-                    initial_q(self.request.configuration),
-                ) =>
-            {
-                self.pbus_failure(transaction);
-            }
-            (PhyRxDcoStep::ForceI, PhyRxDcoCompletion::PbusForceCompleted(transaction))
-                if transaction
-                    == ForceTest::new(
-                        PbusPoint::new(Selector::DcoA, PbusPath::First),
-                        self.current_i as u16,
-                    ) =>
-            {
-                self.step = PhyRxDcoStep::ForceQ;
-            }
-            (PhyRxDcoStep::ForceI, PhyRxDcoCompletion::PbusForceTimedOut(transaction))
-                if transaction
-                    == ForceTest::new(
-                        PbusPoint::new(Selector::DcoA, PbusPath::First),
-                        self.current_i as u16,
-                    ) =>
-            {
-                self.pbus_failure(transaction);
-            }
-            (PhyRxDcoStep::ForceQ, PhyRxDcoCompletion::PbusForceCompleted(transaction))
-                if transaction
-                    == ForceTest::new(
-                        PbusPoint::new(Selector::DcoB, PbusPath::First),
-                        self.current_q as u16,
-                    ) =>
-            {
-                self.step = PhyRxDcoStep::Delay;
-            }
-            (PhyRxDcoStep::ForceQ, PhyRxDcoCompletion::PbusForceTimedOut(transaction))
-                if transaction
-                    == ForceTest::new(
-                        PbusPoint::new(Selector::DcoB, PbusPath::First),
-                        self.current_q as u16,
-                    ) =>
-            {
-                self.pbus_failure(transaction);
-            }
-            (PhyRxDcoStep::Delay, PhyRxDcoCompletion::DelayElapsed { iteration, micros })
-                if iteration == self.iteration && micros == self.request.delay_micros =>
-            {
-                self.step = PhyRxDcoStep::Measure {
-                    transition: PhyDcIqEstimateTransition::new(self.estimate_request()),
-                };
-            }
-            (PhyRxDcoStep::Measure { mut transition }, PhyRxDcoCompletion::DcIq(completion)) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRxDcoTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    PhyDcIqAction::Complete(outcome) => {
-                        self.accept_estimate(outcome.estimate);
-                    }
-                    PhyDcIqAction::Failed(failure) => {
-                        self.step = PhyRxDcoStep::RestoreFailure {
-                            failure: PhyRxDcoFailure::DcIq(failure),
-                        };
-                    }
-                    _ => {
-                        self.step = PhyRxDcoStep::Measure { transition };
-                    }
-                }
-            }
-            (
-                PhyRxDcoStep::RestoreSuccess { outcome },
-                PhyRxDcoCompletion::RxDcoControlRestored,
-            ) => {
-                self.step = PhyRxDcoStep::Complete(outcome);
-            }
-            (
-                PhyRxDcoStep::RestoreFailure { failure },
-                PhyRxDcoCompletion::RxDcoControlRestored,
-            ) => {
-                self.step = PhyRxDcoStep::Failed(failure);
-            }
-            (PhyRxDcoStep::Complete(_), _) | (PhyRxDcoStep::Failed(_), _) => {
-                return Err(PhyRxDcoTransitionError::AlreadyComplete);
-            }
-            _ => return Err(PhyRxDcoTransitionError::WrongCompletion),
+/// The longest [`rx_dc_minimum`] spins: every attempt a DC/IQ estimate
+/// whose poll never sees ready.
+#[cfg(test)]
+pub(crate) const RX_DC_MINIMUM_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        RX_DC_MINIMUM_MAX_ATTEMPTS as u64 * crate::calibration::estimator::DC_IQ_BOUND.as_micros(),
+    );
+
+/// The search for the RX DC estimate of least power, whole:
+/// `phy_rxdc_est_min`. Up to eight DC/IQ estimates, each given to
+/// `estimated`; an estimate below the power found so far is kept when no
+/// activity was seen or saturation was detected; the search ends below 36,
+/// or below 48 after three attempts, else after eight with the vendor's
+/// sentinel power.
+///
+/// # Errors
+///
+/// [`crate::fault::PhyFault::EstimatorReady`]: an estimate's poll never saw
+/// ready; the record keeps `site`.
+pub(crate) fn rx_dc_minimum<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    request: PhyRxDcMinimumRequest,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+    mut estimated: impl FnMut(&PhyDcIqEstimateOutcome),
+) -> Result<PhyRxDcMinimumOutcome, crate::fault::PhyFault> {
+    let mut policy = PhyRxDcMinimumPolicyState::new(request.previous);
+    loop {
+        let outcome = crate::calibration::estimator::dc_iq::<D, K>(
+            counter,
+            registers,
+            PhyDcIqEstimateRequest {
+                iteration: policy.attempts,
+                chain: 1,
+                control: request.control,
+                mode: request.mode,
+            },
+            record,
+            site,
+        )?;
+        estimated(&outcome);
+        if let PhyRxDcMinimumDecision::Complete(outcome) = policy.accept(request, outcome) {
+            return Ok(outcome);
         }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxDcoBindingError {
-    UnsupportedAction,
-}
-
-/// An RX-DCO restore-stack invariant was violated by target execution.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRxDcoRestoreInvariant {
-    /// The physical temperature/SAR-I2C owner is unavailable.
-    TemperatureUnavailable,
-    /// Another calibration owns the shared route restore slot.
-    OwnedByOtherCalibration,
-    /// More than the reviewed outer-plus-inner nesting was attempted.
-    NestingExceeded,
-    /// Cleanup reached restore without a matching successful prepare.
-    NotPending,
-}
-
-/// The actions this binding admits.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyRxDcoMmioAction {
-    PrepareRxDcoControlRestore,
-    ReadPbus(crate::analog::pbus::PbusPoint),
-    RestoreRxDcoControl,
-}
-
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyRxDcoMmioBinding {
-    action: PhyRxDcoMmioAction,
-}
-
-impl PhyRxDcoMmioBinding {
-    pub fn new(action: PhyRxDcoAction) -> Result<Self, PhyRxDcoBindingError> {
-        let action = match action {
-            PhyRxDcoAction::PrepareRxDcoControlRestore => {
-                PhyRxDcoMmioAction::PrepareRxDcoControlRestore
-            }
-            PhyRxDcoAction::ReadPbus(point) => PhyRxDcoMmioAction::ReadPbus(point),
-            PhyRxDcoAction::RestoreRxDcoControl => PhyRxDcoMmioAction::RestoreRxDcoControl,
-            _ => return Err(PhyRxDcoBindingError::UnsupportedAction),
-        };
-        Ok(Self { action })
-    }
-
-    pub fn execute_target(
-        self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> Result<PhyRxDcoCompletion, PhyRxDcoRestoreInvariant> {
-        match self.action {
-            PhyRxDcoMmioAction::PrepareRxDcoControlRestore => {
-                oer_chips_esp32s31_hal::radio::phy::rx_dco::prepare_control_restore(registers).map_err(
-                    |error| match error {
-                        oer_chips_esp32s31_hal::types::RxDcoControlPrepareError::TemperatureUnavailable => {
-                            PhyRxDcoRestoreInvariant::TemperatureUnavailable
-                        }
-                        oer_chips_esp32s31_hal::types::RxDcoControlPrepareError::RestorePending => {
-                            PhyRxDcoRestoreInvariant::OwnedByOtherCalibration
-                        }
-                        oer_chips_esp32s31_hal::types::RxDcoControlPrepareError::RestoreStackFull => {
-                            PhyRxDcoRestoreInvariant::NestingExceeded
-                        }
-                    },
-                )?;
-                Ok(PhyRxDcoCompletion::RxDcoControlRestorePrepared)
-            }
-            PhyRxDcoMmioAction::ReadPbus(point) => Ok(PhyRxDcoCompletion::PbusRead {
-                point,
-                value: u32::from(oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
-                    registers, point,
-                )),
-            }),
-            PhyRxDcoMmioAction::RestoreRxDcoControl => {
-                oer_chips_esp32s31_hal::radio::phy::rx_dco::restore_control(registers)
-                    .map_err(|_| PhyRxDcoRestoreInvariant::NotPending)?;
-                Ok(PhyRxDcoCompletion::RxDcoControlRestored)
-            }
-        }
-    }
-}
-
-/// The force test of one action: its command, and the parent's two
-/// inputs, done or its wait run out.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyRxDcoPbusBinding {
-    transaction: ForceTest,
-}
-
-impl PhyRxDcoPbusBinding {
-    pub fn new(action: PhyRxDcoAction) -> Result<Self, PhyRxDcoBindingError> {
-        let PhyRxDcoAction::ForcePbus(transaction) = action else {
-            return Err(PhyRxDcoBindingError::UnsupportedAction);
-        };
-        Ok(Self { transaction })
-    }
-}
-
-impl crate::analog::pbus::ParentForceTest for PhyRxDcoPbusBinding {
-    type Completion = PhyRxDcoCompletion;
-
-    fn command(&self) -> crate::analog::pbus::ForceTest {
-        self.transaction
-    }
-
-    fn completed(self) -> PhyRxDcoCompletion {
-        PhyRxDcoCompletion::PbusForceCompleted(self.transaction)
-    }
-
-    fn timed_out(self) -> PhyRxDcoCompletion {
-        PhyRxDcoCompletion::PbusForceTimedOut(self.transaction)
-    }
-}
-
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyRxDcoTimerBinding {
-    iteration: u8,
-    micros: u32,
-}
-
-impl PhyRxDcoTimerBinding {
-    pub fn new(action: PhyRxDcoAction) -> Result<Self, PhyRxDcoBindingError> {
-        match action {
-            PhyRxDcoAction::DelayMicros { iteration, micros } => Ok(Self { iteration, micros }),
-            _ => Err(PhyRxDcoBindingError::UnsupportedAction),
-        }
-    }
-
-    pub const fn micros(&self) -> u32 {
-        self.micros
-    }
-
-    pub const fn into_completion(self) -> PhyRxDcoCompletion {
-        PhyRxDcoCompletion::DelayElapsed {
-            iteration: self.iteration,
-            micros: self.micros,
-        }
-    }
-}
-
-#[derive(Debug, Eq, PartialEq)]
-pub enum PhyRxDcoExternalBinding {
-    Mmio(PhyRxDcoMmioBinding),
-    Pbus(PhyRxDcoPbusBinding),
-    Timer(PhyRxDcoTimerBinding),
-    DcIq(crate::calibration::estimator::PhyDcIqExternalBinding),
-}
-
-impl PhyRxDcoExternalBinding {
-    pub fn lower(action: PhyRxDcoAction) -> Result<Self, PhyRxDcoBindingError> {
-        if let Ok(binding) = PhyRxDcoMmioBinding::new(action) {
-            return Ok(Self::Mmio(binding));
-        }
-        if let Ok(binding) = PhyRxDcoPbusBinding::new(action) {
-            return Ok(Self::Pbus(binding));
-        }
-        if let Ok(binding) = PhyRxDcoTimerBinding::new(action) {
-            return Ok(Self::Timer(binding));
-        }
-        if let PhyRxDcoAction::DcIq(action) = action {
-            return crate::calibration::estimator::PhyDcIqExternalBinding::lower(action)
-                .map(Self::DcIq)
-                .map_err(|_| PhyRxDcoBindingError::UnsupportedAction);
-        }
-        Err(PhyRxDcoBindingError::UnsupportedAction)
     }
 }
 

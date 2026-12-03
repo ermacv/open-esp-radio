@@ -121,64 +121,6 @@ fn loopback_completion(action: PhyTxIqLoopbackAction) -> PhyTxIqLoopbackCompleti
     }
 }
 
-fn dc_iq_completion(
-    action: crate::calibration::estimator::PhyDcIqAction,
-) -> crate::calibration::estimator::PhyDcIqCompletion {
-    use crate::calibration::estimator::{
-        PhyDcIqAccumulatorSnapshot, PhyDcIqAction, PhyDcIqCompletion,
-    };
-
-    match action {
-        PhyDcIqAction::Configure(request) => PhyDcIqCompletion::Configured(request),
-        PhyDcIqAction::SetEnable { request, enable } => {
-            PhyDcIqCompletion::EnableSet { request, enable }
-        }
-        PhyDcIqAction::DelayMicros {
-            request,
-            phase,
-            micros,
-        } => PhyDcIqCompletion::DelayElapsed {
-            request,
-            phase,
-            micros,
-        },
-        PhyDcIqAction::AwaitReadinessEdge { request, .. } => PhyDcIqCompletion::ReadinessObserved {
-            request,
-            snapshot: PhyDcIqReadinessSnapshot {
-                ready: true,
-                activity: false,
-            },
-        },
-        PhyDcIqAction::ReadAccumulators(request) => PhyDcIqCompletion::AccumulatorsRead {
-            request,
-            snapshot: PhyDcIqAccumulatorSnapshot {
-                i: 0,
-                q: 0,
-                power: 0,
-            },
-        },
-        action => panic!("unexpected DC/IQ terminal: {action:?}"),
-    }
-}
-
-fn dco_completion(action: PhyRxDcoAction) -> PhyRxDcoCompletion {
-    match action {
-        PhyRxDcoAction::PrepareRxDcoControlRestore => {
-            PhyRxDcoCompletion::RxDcoControlRestorePrepared
-        }
-        PhyRxDcoAction::ReadPbus(point) => PhyRxDcoCompletion::PbusRead { point, value: 0 },
-        PhyRxDcoAction::ForcePbus(transaction) => {
-            PhyRxDcoCompletion::PbusForceCompleted(transaction)
-        }
-        PhyRxDcoAction::DelayMicros { iteration, micros } => {
-            PhyRxDcoCompletion::DelayElapsed { iteration, micros }
-        }
-        PhyRxDcoAction::DcIq(action) => PhyRxDcoCompletion::DcIq(dc_iq_completion(action)),
-        PhyRxDcoAction::RestoreRxDcoControl => PhyRxDcoCompletion::RxDcoControlRestored,
-        action => panic!("unexpected RX-DCO terminal: {action:?}"),
-    }
-}
-
 fn gain_completion(
     action: PhyRxIqGainAction,
     configured_phase: &mut Option<i8>,
@@ -202,7 +144,19 @@ fn gain_completion(
             }
             PhyRxIqGainCompletion::TxIqConfigured { kind, value }
         }
-        PhyRxIqGainAction::Dco(action) => PhyRxIqGainCompletion::Dco(dco_completion(action)),
+        // The calibration converges at once and keeps its configuration.
+        PhyRxIqGainAction::Dco(configuration) => {
+            PhyRxIqGainCompletion::Dco(Ok(crate::rx::dc_offset::PhyRxDcoOutcome {
+                configuration,
+                iterations: 1,
+                converged: true,
+                last_estimate: crate::calibration::estimator::PhyDcIqEstimate {
+                    i: 0,
+                    q: 0,
+                    power: 0,
+                },
+            }))
+        }
         PhyRxIqGainAction::ConfigureTone {
             enabled,
             selector,
@@ -557,10 +511,8 @@ fn external_lowering_covers_every_rxiq_operation_layer() {
         Ok(PhyRxIqGainExternalBinding::AdjustTx(_))
     ));
     assert!(matches!(
-        PhyRxIqGainExternalBinding::lower(PhyRxIqGainAction::Dco(
-            PhyRxDcoAction::PrepareRxDcoControlRestore
-        )),
-        Ok(PhyRxIqGainExternalBinding::Dco(_))
+        PhyRxIqGainExternalBinding::lower(PhyRxIqGainAction::Dco([0x0100_0100, 0])),
+        Ok(PhyRxIqGainExternalBinding::Dco([0x0100_0100, 0]))
     ));
     assert!(matches!(
         PhyRxIqInitExternalBinding::lower(PhyRxIqInitAction::Rfpll(RfpllFrequencyRequest {
@@ -595,4 +547,50 @@ fn external_lowering_covers_every_rxiq_operation_layer() {
         }),
         Ok(PhyRxIqInitExternalBinding::Timer(_))
     ));
+}
+
+/// The TX IQ's gain and phase steps each take only the completion of the
+/// coefficient they asked for: another value of the same kind is refused,
+/// and the step stays where it was.
+#[test]
+fn each_tx_iq_step_takes_only_its_own_coefficient() {
+    let mut transition = PhyRxIqGainTransition::new(PhyRxIqGainParameters {
+        pbus_rx_path_value: 0x20,
+        channel_6_dcode: [0; 2],
+        adjusted_tx: PhyRxIqAdjustedTxParameters {
+            coefficient: 0x0102,
+            current_channel: 6,
+            current_temperature: 0,
+            calibration_temperature: 0,
+            calibration_dcode: [0; 2],
+        },
+    });
+    let mut configured_phase = None;
+    let mut asked = std::vec::Vec::new();
+    for _ in 0..64 {
+        let action = transition.action();
+        if let PhyRxIqGainAction::ConfigureTxIq { kind, value } = action {
+            let other = PhyRxIqGainCompletion::TxIqConfigured {
+                kind,
+                value: value.wrapping_add(1),
+            };
+            assert_eq!(
+                transition.advance(other),
+                Err(PhyRxIqGainTransitionError::WrongCompletion),
+                "{kind:?}"
+            );
+            assert_eq!(transition.action(), action);
+            asked.push(kind);
+        }
+        if matches!(action, PhyRxIqGainAction::Dco(_)) {
+            break;
+        }
+        transition
+            .advance(gain_completion(action, &mut configured_phase))
+            .expect("the completion asked for");
+    }
+    assert_eq!(
+        asked,
+        [PhyTxIqCoefficientKind::Gain, PhyTxIqCoefficientKind::Phase]
+    );
 }

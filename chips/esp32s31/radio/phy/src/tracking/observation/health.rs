@@ -1,5 +1,5 @@
 //! Diagnostic-only copies of existing estimator completions. The RF owner is unchanged.
-use crate::calibration::estimator::PhyDcIqCompletion;
+use crate::calibration::estimator::PhyDcIqEstimateOutcome;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Context {
     pub gain: u8,
@@ -25,56 +25,33 @@ pub struct Request {
     pub control: u16,
     pub mode: u8,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Completion {
-    Pending { activity: bool },
-    Captured { sums: Option<[i32; 3]> },
-}
+/// One DC/IQ estimate of the RX gain's calibration: its request in its
+/// search's context and what it measured. A time an observer wants it reads
+/// from its own clock.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DcIq {
-    /// Brackets the existing hardware atom, not exact ready/accumulator edges.
-    pub started_micros: u64,
-    pub finished_micros: u64,
     pub request: Request,
-    pub completion: Completion,
+    /// The estimate's I, Q and power.
+    pub estimate: [i32; 3],
+    pub readiness_activity_edges: u16,
 }
 impl DcIq {
-    pub(crate) fn observed(
-        started_micros: u64,
-        finished_micros: u64,
-        completion: PhyDcIqCompletion,
-        context: Context,
-    ) -> Option<Self> {
-        let (request, completion) = match completion {
-            PhyDcIqCompletion::CapturePending { request, snapshot } => (
-                request,
-                Completion::Pending {
-                    activity: snapshot.activity,
-                },
-            ),
-            PhyDcIqCompletion::CaptureFinished {
-                request,
-                accumulators,
-            } => (
-                request,
-                Completion::Captured {
-                    sums: accumulators.map(|a| [a.i, a.q, a.power]),
-                },
-            ),
-            _ => return None,
-        };
-        Some(Self {
-            started_micros,
-            finished_micros,
-            completion,
+    pub(crate) const fn observed(context: Context, outcome: &PhyDcIqEstimateOutcome) -> Self {
+        Self {
             request: Request {
                 context,
-                iteration: request.iteration,
-                chain: request.chain,
-                control: request.control,
-                mode: request.mode,
+                iteration: outcome.request.iteration,
+                chain: outcome.request.chain,
+                control: outcome.request.control,
+                mode: outcome.request.mode,
             },
-        })
+            estimate: [
+                outcome.estimate.i,
+                outcome.estimate.q,
+                outcome.estimate.power,
+            ],
+            readiness_activity_edges: outcome.readiness_activity_edges,
+        }
     }
 }
 

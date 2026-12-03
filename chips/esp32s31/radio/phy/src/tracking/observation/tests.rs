@@ -52,31 +52,6 @@ fn coarse_rx_observation_contains_only_phase_boundaries() {
 }
 
 #[test]
-fn calibration_names_remain_correlated_with_the_poll_and_atom_they_measure() {
-    let mut execution = RxGainExecution::default();
-    let mut timing = EngineTiming::default();
-    for (action, poll, atom) in [(0x95, 48, 40), (24, 44, 41), (21, 48, 39)] {
-        let sample = EngineTiming {
-            maximum_micros: poll,
-            maximum_ready_micros: atom,
-            ..EngineTiming::default()
-        };
-        timing.merge(&sample);
-        execution.observe_engine(&timing, action);
-    }
-    assert_eq!(execution.maximum_engine_micros, [48, 41]);
-    assert_eq!(execution.maximum_engine_actions, [0x95, 24]);
-    assert_eq!(
-        calibration::name(false, execution.maximum_engine_actions[0]).as_str(),
-        "DcIq.Configure"
-    );
-    assert_eq!(
-        calibration::name(false, execution.maximum_engine_actions[1]).as_str(),
-        "DcIq.AwaitReadinessEdge"
-    );
-}
-
-#[test]
 fn action_statistics_merge_preserves_counters_and_marks_overflow() {
     let mut total = EngineTiming::default();
     let action = EngineTiming {
@@ -106,37 +81,6 @@ fn action_statistics_merge_preserves_counters_and_marks_overflow() {
         ..EngineTiming::default()
     });
     assert!(total.invalid, "an incomplete aggregate cannot qualify");
-}
-
-#[test]
-fn rx_execution_summary_is_single_and_scoped_to_the_active_child() {
-    let execution = RxGainExecution {
-        maximum_parts_micros: [0; 3],
-        maximum_parts_actions: [0; 3],
-        maximum_engine_micros: [0; 2],
-        maximum_engine_actions: [0; 2],
-        i2c_poll_micros: [[0; 2]; 2],
-        i2c_samples: [0; 2],
-        quality: None,
-        minimum_searches: 121,
-        minimum_operations: 191,
-        outer_operations: 58,
-        settle_1us: 700,
-        settle_2us: 1,
-        settle_10us: 121,
-    };
-    let mut outside = Recorder::default();
-    outside.observe_rx_gain_execution(execution);
-    assert!(outside.report().invalid);
-
-    let mut recorder = Recorder::default();
-    recorder.observe(Operation::RxGain, Event::Started, 1);
-    recorder.observe_rx_gain_execution(execution);
-    recorder.observe(Operation::RxGain, Event::Completed, 2);
-    assert_eq!(recorder.report().rx_gain_execution, Some(execution));
-    assert!(!recorder.report().invalid);
-    recorder.observe_rx_gain_execution(execution);
-    assert!(recorder.report().invalid);
 }
 
 #[test]

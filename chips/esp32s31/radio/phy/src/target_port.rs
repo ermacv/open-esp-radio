@@ -25,11 +25,7 @@ use crate::{
             PhyBluetoothTxGainInitCompletion, PhyBluetoothTxGainInitExternalBinding,
             PhyBluetoothTxPowerCompletion, PhyBluetoothTxPowerExternalBinding,
         },
-        cold::{
-            PhyColdExternalBinding, PhyColdI2cAction, PhyColdI2cError, PhyColdI2cObservation,
-            PhyColdObservationRequest,
-        },
-        estimator::{PhyDcIqCompletion, PhyDcIqExternalBinding},
+        cold::PhyColdExternalBinding,
         registration::{
             PhyCalibrationIdentity, PhyRegisterCompletion, PhyRegisterExternalBinding,
             PhyRegisterOutcome, PhyRegisterTransition,
@@ -45,16 +41,12 @@ use crate::{
         run_phy_calibration_tracking, run_phy_param_tracking, run_phy_register,
     },
     record::{PhyRecord, WaitSite},
-    rx::{
-        dc_offset::{PhyRxDcoCompletion, PhyRxDcoExternalBinding},
-        iq::{
-            PhyRxIqCoverCompletion, PhyRxIqCoverExternalBinding, PhyRxIqDataCompletion,
-            PhyRxIqDataExternalBinding, PhyRxIqEstimatorCompletion,
-            PhyRxIqEstimatorExternalBinding, PhyRxIqGainCompletion, PhyRxIqGainExternalBinding,
-            PhyRxIqInitCompletion, PhyRxIqInitExternalBinding, PhyRxIqRfCalibrationCompletion,
-            PhyRxIqRfCalibrationExternalBinding,
-        },
-        saturation::{PhyRxSaturationCompletion, PhyRxSaturationExternalBinding},
+    rx::iq::{
+        PhyRxIqCoverCompletion, PhyRxIqCoverExternalBinding, PhyRxIqDataCompletion,
+        PhyRxIqDataExternalBinding, PhyRxIqEstimatorCompletion, PhyRxIqEstimatorExternalBinding,
+        PhyRxIqGainCompletion, PhyRxIqGainExternalBinding, PhyRxIqInitCompletion,
+        PhyRxIqInitExternalBinding, PhyRxIqRfCalibrationCompletion,
+        PhyRxIqRfCalibrationExternalBinding,
     },
     state::{PhyCalibrationCache, PhyState},
     target_executor::{
@@ -252,10 +244,6 @@ pub trait PhyTargetObserver {
         _event: crate::executor::wait::Event,
     ) {
     }
-
-    /// Emitted once after a terminally successful RX-gain child. The child
-    /// performs no diagnostic clock reads while accumulating these counts.
-    fn rx_gain_execution(&mut self, _execution: crate::tracking::observation::RxGainExecution) {}
 
     fn tracking_operation(
         &mut self,
@@ -977,62 +965,6 @@ impl<
         }
     }
 
-    async fn complete_dc_iq(
-        &self,
-        binding: PhyDcIqExternalBinding,
-        registers: &mut impl SharedPhyAccess,
-    ) -> Result<PhyDcIqCompletion, PhyTargetPortError> {
-        match binding {
-            PhyDcIqExternalBinding::Mmio(binding) => Ok(binding.execute_target(registers)),
-            PhyDcIqExternalBinding::Timer(binding) => {
-                delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
-                Ok(binding.into_completion())
-            }
-            PhyDcIqExternalBinding::Readiness(binding) => Ok(polled(
-                self.timer,
-                Polled::DcIqReadiness,
-                || {
-                    binding.observe_with(HARDWARE_EDGE_LIMIT, || {
-                        crate::calibration::estimator::sample_readiness_target(registers)
-                    })
-                },
-                |completion| match completion {
-                    PhyDcIqCompletion::ReadinessObserved { snapshot, .. } => {
-                        Some((1, snapshot.ready))
-                    }
-                    _ => None,
-                },
-            )),
-        }
-    }
-
-    async fn complete_rx_dco(
-        &self,
-        binding: PhyRxDcoExternalBinding,
-        registers: &mut impl SharedPhyAccess,
-        record: &mut PhyRecord,
-    ) -> Result<PhyRxDcoCompletion, PhyTargetPortError> {
-        match binding {
-            PhyRxDcoExternalBinding::Mmio(binding) => binding
-                .execute_target(registers)
-                .map_err(|_| PhyTargetPortError::HardwareInvariant),
-            PhyRxDcoExternalBinding::Pbus(binding) => Ok(crate::analog::pbus::force_for_parent(
-                self.timer,
-                registers,
-                binding,
-                record,
-                WaitSite::RxDcOffset,
-            )),
-            PhyRxDcoExternalBinding::Timer(binding) => {
-                delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
-                Ok(binding.into_completion())
-            }
-            PhyRxDcoExternalBinding::DcIq(binding) => Ok(PhyRxDcoCompletion::DcIq(
-                self.complete_dc_iq(binding, registers).await?,
-            )),
-        }
-    }
-
     async fn complete_rxiq_estimator(
         &self,
         binding: PhyRxIqEstimatorExternalBinding,
@@ -1130,9 +1062,18 @@ impl<
                 .await?,
             )),
             PhyRxIqGainExternalBinding::Mmio(binding) => Ok(binding.execute_target(registers)),
-            PhyRxIqGainExternalBinding::Dco(binding) => Ok(PhyRxIqGainCompletion::Dco(
-                self.complete_rx_dco(binding, registers, record).await?,
-            )),
+            PhyRxIqGainExternalBinding::Dco(configuration) => {
+                Ok(PhyRxIqGainCompletion::Dco(crate::rx::dc_offset::rx_dco::<
+                    D,
+                    _,
+                >(
+                    self.timer,
+                    registers,
+                    configuration,
+                    record,
+                    WaitSite::RxDcOffset,
+                )))
+            }
             PhyRxIqGainExternalBinding::Estimator(binding) => Ok(PhyRxIqGainCompletion::Estimator(
                 self.complete_rxiq_estimator(binding, registers).await?,
             )),
@@ -1184,33 +1125,6 @@ impl<
             PhyRxIqInitExternalBinding::Timer(binding) => {
                 delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
                 Ok(binding.into_completion())
-            }
-        }
-    }
-
-    async fn complete_rx_saturation(
-        &self,
-        binding: PhyRxSaturationExternalBinding,
-        registers: &mut impl SharedPhyContext,
-        record: &mut PhyRecord,
-    ) -> Result<PhyRxSaturationCompletion, PhyTargetPortError> {
-        match binding {
-            PhyRxSaturationExternalBinding::Mmio(binding) => Ok(binding.execute_target(registers)),
-            PhyRxSaturationExternalBinding::Pbus(binding) => {
-                Ok(crate::analog::pbus::force_for_parent(
-                    self.timer,
-                    registers,
-                    binding,
-                    record,
-                    WaitSite::RxSaturation,
-                ))
-            }
-            PhyRxSaturationExternalBinding::Timer(binding) => {
-                delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
-                Ok(binding.into_completion())
-            }
-            PhyRxSaturationExternalBinding::Sample(binding) => {
-                Ok(binding.execute_target(registers))
             }
         }
     }
@@ -1559,10 +1473,15 @@ impl<
                 self.complete_rxiq(binding, platform, registers, record)
                     .await?,
             )),
-            PhyBbExternalBinding::RxSaturation(binding) => Ok(PhyBbInitCompletion::RxSaturation(
-                self.complete_rx_saturation(binding, registers, record)
-                    .await?,
-            )),
+            PhyBbExternalBinding::RxSaturation(parameter_002) => Ok(
+                PhyBbInitCompletion::RxSaturation(crate::rx::saturation::rx_saturation::<D, _>(
+                    self.timer,
+                    registers,
+                    parameter_002,
+                    record,
+                    WaitSite::RxSaturation,
+                )),
+            ),
             PhyBbExternalBinding::Channel(binding) => Ok(PhyBbInitCompletion::Channel(
                 self.complete_channel(binding, platform, registers, observer, record)
                     .await?,
@@ -1651,39 +1570,6 @@ impl<
                     ),
                 ))
             }
-            PhyColdExternalBinding::I2c(mut binding) => {
-                for _ in 0..HARDWARE_EDGE_LIMIT {
-                    match binding.action() {
-                        PhyColdI2cAction::StartRead { .. }
-                        | PhyColdI2cAction::StartWrite { .. } => {
-                            match binding.start_target(registers) {
-                                Ok(()) => {}
-                                Err(PhyColdI2cError::BusyAtStart) => {
-                                    delay::<D, _>(self.timer, Kind::BusBusy, 1).await?
-                                }
-                                Err(_) => return Err(PhyTargetPortError::UnexpectedBinding),
-                            }
-                        }
-                        PhyColdI2cAction::AwaitReadCompletionEdge { .. }
-                        | PhyColdI2cAction::AwaitWriteCompletionEdge { .. } => {
-                            delay::<D, _>(self.timer, Kind::Completion, 1).await?;
-                            match binding
-                                .observe_target_edge(registers)
-                                .map_err(|_| PhyTargetPortError::UnexpectedBinding)?
-                            {
-                                PhyColdI2cObservation::EdgeConsumed
-                                | PhyColdI2cObservation::StillPending => {}
-                            }
-                        }
-                        PhyColdI2cAction::Complete(_) => {
-                            return binding
-                                .into_completion()
-                                .map_err(|_| PhyTargetPortError::UnexpectedBinding);
-                        }
-                    }
-                }
-                Err(PhyTargetPortError::HardwareEdgeTimedOut)
-            }
             PhyColdExternalBinding::Mmio(binding) => {
                 let boundary = match binding.outer_action() {
                     PhyRfInitPrefixAction::ConfigureFeBbClock => Some(PhyRfBoundary::BeforeRfInit),
@@ -1721,43 +1607,11 @@ impl<
                         crate::calibration::cold::PhyColdLoweringError::HardwareRestoreInvariant => {
                             PhyTargetPortError::HardwareInvariant
                         }
-                        _ => PhyTargetPortError::UnexpectedBinding,
+                        crate::calibration::cold::PhyColdLoweringError::UnsupportedAction => {
+                            PhyTargetPortError::UnexpectedBinding
+                        }
                     })
             }
-            PhyColdExternalBinding::Observation(binding) => {
-                if binding.outer_action() == PhyRfInitPrefixAction::CaptureChannelFrequencyControl {
-                    observer.rf_boundary(PhyRfBoundary::BeforeChannelFrequencyInit);
-                }
-                match binding.request() {
-                    PhyColdObservationRequest::ObserveDcIqReadiness {
-                        readiness_samples, ..
-                    }
-                    | PhyColdObservationRequest::ObserveSignalPowerReadiness {
-                        readiness_samples,
-                        ..
-                    } if readiness_samples >= HARDWARE_EDGE_LIMIT => binding
-                        .into_timeout_completion()
-                        .map_err(|_| PhyTargetPortError::UnexpectedBinding),
-                    PhyColdObservationRequest::ObserveDcIqReadiness { .. }
-                    | PhyColdObservationRequest::ObserveSignalPowerReadiness { .. } => {
-                        delay::<D, _>(self.timer, Kind::Completion, 1).await?;
-                        binding
-                            .execute_target(registers)
-                            .map_err(|_| PhyTargetPortError::UnexpectedBinding)
-                    }
-                    _ => binding
-                        .execute_target(registers)
-                        .map_err(|_| PhyTargetPortError::UnexpectedBinding),
-                }
-            }
-            PhyColdExternalBinding::Pbus(binding) => crate::analog::pbus::force_for_parent(
-                self.timer,
-                registers,
-                binding,
-                record,
-                WaitSite::ColdForceTest,
-            )
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding),
             PhyColdExternalBinding::PbusClear => Ok(PhyRfInitPrefixCompletion::PbusClear(
                 crate::analog::pbus::PhyPbusClearOutcome::of(
                     crate::analog::pbus::pbus_clear::<D, _>(
@@ -1768,14 +1622,14 @@ impl<
                     ),
                 ),
             )),
-            PhyColdExternalBinding::CrystalDutyFrequency(request) => {
-                Ok(PhyColdExternalBinding::crystal_duty_frequency(
-                    crate::analog::rfpll::set_frequency::<D, _>(
+            PhyColdExternalBinding::CrystalDuty(parameters) => {
+                Ok(PhyRfInitPrefixCompletion::XtalDuty(
+                    crate::analog::crystal_duty::crystal_duty::<D, _>(
                         self.timer,
                         registers,
-                        request,
+                        parameters,
                         record,
-                        WaitSite::CrystalDutyFrequency,
+                        WaitSite::CrystalDuty,
                     ),
                 ))
             }
@@ -2007,34 +1861,23 @@ impl<
                 observer.with(|observer| {
                     observer.tracking_operation(Operation::RxGain, Event::PollStarted)
                 });
-                let mut timing = crate::tracking::observation::EngineTiming::default();
-                let mut child = transition
+                let child = transition
                     .begin_rx_gain_recalibration()
                     .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-                let result = calibration::rx_gain_init::<D, _>(
+                let completion = transition.run_rx_gain::<D, _, _, _>(
+                    child,
                     self.timer,
-                    child.transition_mut(),
                     self.physical.hardware_mut(),
                     |operation, event| {
                         if operation.is_rx_gain_region() {
                             observer.with(|observer| observer.tracking_operation(operation, event));
                         }
                     },
-                    |execution| observer.with(|observer| observer.rx_gain_execution(execution)),
-                    O::OBSERVE_ENGINE_POLLS.then_some(&mut timing),
-                    transition.record_mut(),
-                )
-                .await;
-                if O::OBSERVE_ENGINE_POLLS {
-                    observer.with(|observer| observer.engine_completed(Operation::RxGain, timing));
-                }
+                );
                 observer.with(|observer| {
                     observer.tracking_operation(Operation::RxGain, Event::PollReady)
                 });
-                result?;
-                child
-                    .commit()
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)?
+                completion
             }
             PhyCalibrationTrackingAction::RestoreChipChannel { .. } => {
                 let mut child = transition
@@ -2235,25 +2078,24 @@ impl<
 {
     type Error = PhyTargetPortError;
 
-    async fn rx_gain<'b>(
-        &'b mut self,
-        program: &'b mut crate::rx::gain::RxProgram,
-        record: &'b mut PhyRecord,
-    ) -> Result<(), Self::Error> {
+    fn rx_gain(
+        &mut self,
+        parameters: &crate::rx::gain::PhyRxGainInitParameters,
+        tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
+        record: &mut PhyRecord,
+    ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault> {
         self.observer.operation_started();
-        let result = calibration::rx_gain_init::<D, _>(
+        let result = crate::rx::gain::rx_gain::<D, _, _, _>(
             self.timer,
-            program,
             self.registers,
+            parameters,
+            tables,
+            record,
             #[cfg(not(feature = "radio-health"))]
             |_, _| {},
             #[cfg(feature = "radio-health")]
             |operation, event| self.observer.tracking_operation(operation, event),
-            |_| {},
-            None,
-            record,
-        )
-        .await;
+        );
         if result.is_ok() {
             self.counters.baseband_operations += 1;
             self.observer.operation_completed();

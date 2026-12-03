@@ -5,7 +5,6 @@ use core::mem::size_of;
 use crate::{
     PhyCalibrationCache, PhyState,
     calibration::{baseband::PhyBbInitTransition, registration::PhyRegisterTransition},
-    rx::gain::RxProgram,
 };
 
 // These are reviewed RV32 budgets, rounded above the 1.97.1 layouts rather
@@ -20,14 +19,12 @@ const PHY_STATE_LIMIT: usize = 384;
 const PHY_CALIBRATION_CACHE_LIMIT: usize = 320;
 const PHY_REGISTER_TRANSITION_LIMIT: usize = 2_560;
 const PHY_BB_INIT_TRANSITION_LIMIT: usize = 1_600;
-const PHY_RX_PROGRAM_LIMIT: usize = 512;
 
 const _: () = {
     if size_of::<PhyState>() > PHY_STATE_LIMIT
         || size_of::<PhyCalibrationCache>() > PHY_CALIBRATION_CACHE_LIMIT
         || size_of::<PhyRegisterTransition>() > PHY_REGISTER_TRANSITION_LIMIT
         || size_of::<PhyBbInitTransition>() > PHY_BB_INIT_TRANSITION_LIMIT
-        || size_of::<RxProgram>() > PHY_RX_PROGRAM_LIMIT
     {
         panic!("a PHY state outgrew its size limit");
     }

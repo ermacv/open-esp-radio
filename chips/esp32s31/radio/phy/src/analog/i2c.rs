@@ -14,10 +14,7 @@
 //! firmware.
 
 use crate::analog::{
-    crystal_duty::{
-        XtalDutyCalibrationAction, XtalDutyCalibrationCompletion, XtalDutyCalibrationOutcome,
-        XtalDutyCalibrationParameters, XtalDutyCalibrationTransition,
-    },
+    crystal_duty::{XtalDutyCalibrationOutcome, XtalDutyCalibrationParameters},
     frequency::{
         PhyChannelFrequencyInitControl, PhyChannelFrequencyInitOutcome,
         PhyChannelFrequencyInitRequest,
@@ -350,7 +347,6 @@ pub enum PhyRfInitPrefixOutcome {
     /// The channel frequency's initialization; the record keeps
     /// [`crate::record::WaitSite::ChannelFrequencyInit`].
     ChannelFrequencyInitializationFailed(crate::fault::PhyFault),
-    XtalDutyCalibrationFailed(crate::analog::crystal_duty::XtalDutyFailure),
     /// A procedure of the prefix's analog area ended in its fault; the
     /// record keeps its site.
     AnalogFailed(crate::fault::PhyFault),
@@ -412,7 +408,9 @@ pub enum PhyRfInitPrefixAction {
         parameter: PhyRfInitParameterSnapshot,
     },
     CaptureXtalDutyParameters,
-    XtalDuty(XtalDutyCalibrationAction),
+    /// The crystal-duty calibration, whole: its driver runs
+    /// [`crate::analog::crystal_duty::crystal_duty`].
+    XtalDuty(XtalDutyCalibrationParameters),
     ConfigureFrontEndRegisterUpdate,
     CaptureChannelFrequencyControl,
     /// The channel frequency's initialization, whole: its driver runs
@@ -446,7 +444,7 @@ pub enum PhyRfInitPrefixCompletion {
     RfpllChargePump(Result<RfpllChargePumpOutcome, crate::fault::PhyFault>),
     I2cMasterCommandMemoryConfigured,
     XtalDutyParametersCaptured(XtalDutyCalibrationParameters),
-    XtalDuty(XtalDutyCalibrationCompletion),
+    XtalDuty(Result<XtalDutyCalibrationOutcome, crate::fault::PhyFault>),
     FrontEndRegisterUpdateConfigured,
     ChannelFrequencyControlCaptured(PhyChannelFrequencyInitControl),
     ChannelFrequency(Result<PhyChannelFrequencyInitOutcome, crate::fault::PhyFault>),
@@ -518,7 +516,6 @@ enum PhyRfInitPrefixStep {
         sar2_reinitialized: bool,
     },
     XtalDuty {
-        transition: XtalDutyCalibrationTransition,
         xtal_parameters: XtalDutyCalibrationParameters,
         parameter: PhyRfInitParameterSnapshot,
         rfpll_lock_observed: bool,
@@ -647,15 +644,9 @@ impl PhyRfInitPrefixTransition {
             PhyRfInitPrefixStep::XtalDutyParameters { .. } => {
                 PhyRfInitPrefixAction::CaptureXtalDutyParameters
             }
-            PhyRfInitPrefixStep::XtalDuty { transition, .. } => match transition.action() {
-                XtalDutyCalibrationAction::Complete(_) => {
-                    PhyRfInitPrefixAction::CaptureChannelFrequencyControl
-                }
-                XtalDutyCalibrationAction::Failed(failure) => PhyRfInitPrefixAction::Complete(
-                    PhyRfInitPrefixOutcome::XtalDutyCalibrationFailed(failure),
-                ),
-                action => PhyRfInitPrefixAction::XtalDuty(action),
-            },
+            PhyRfInitPrefixStep::XtalDuty {
+                xtal_parameters, ..
+            } => PhyRfInitPrefixAction::XtalDuty(xtal_parameters),
             PhyRfInitPrefixStep::FrontEndRegisterUpdate { .. } => {
                 PhyRfInitPrefixAction::ConfigureFrontEndRegisterUpdate
             }
@@ -798,7 +789,6 @@ impl PhyRfInitPrefixTransition {
                 },
                 Done::XtalDutyParametersCaptured(xtal_parameters),
             ) => Step::XtalDuty {
-                transition: XtalDutyCalibrationTransition::new(xtal_parameters),
                 xtal_parameters,
                 parameter,
                 rfpll_lock_observed,
@@ -806,39 +796,22 @@ impl PhyRfInitPrefixTransition {
             },
             (
                 Step::XtalDuty {
-                    mut transition,
                     xtal_parameters,
                     parameter,
                     rfpll_lock_observed,
                     sar2_reinitialized,
                 },
-                Done::XtalDuty(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyRfInitPrefixTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    XtalDutyCalibrationAction::Complete(xtal_duty) => {
-                        Step::ChannelFrequencyControl {
-                            xtal_parameters,
-                            parameter,
-                            rfpll_lock_observed,
-                            sar2_reinitialized,
-                            xtal_duty,
-                        }
-                    }
-                    XtalDutyCalibrationAction::Failed(failure) => {
-                        Step::Complete(PhyRfInitPrefixOutcome::XtalDutyCalibrationFailed(failure))
-                    }
-                    _ => Step::XtalDuty {
-                        transition,
-                        xtal_parameters,
-                        parameter,
-                        rfpll_lock_observed,
-                        sar2_reinitialized,
-                    },
-                }
-            }
+                Done::XtalDuty(result),
+            ) => match result {
+                Ok(xtal_duty) => Step::ChannelFrequencyControl {
+                    xtal_parameters,
+                    parameter,
+                    rfpll_lock_observed,
+                    sar2_reinitialized,
+                    xtal_duty,
+                },
+                Err(fault) => Step::Complete(PhyRfInitPrefixOutcome::AnalogFailed(fault)),
+            },
             (
                 Step::FrontEndRegisterUpdate {
                     parameter,

@@ -1,5 +1,4 @@
 use super::*;
-use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 
 const IDENTITY: crate::calibration::registration::PhyCalibrationIdentity =
     crate::calibration::registration::PhyCalibrationIdentity {
@@ -67,9 +66,11 @@ fn complete_calibration_cache() -> PhyCalibrationCache {
     state.wifi.current_channel = 11;
     state.wifi.wifi_rx_table_last_index = PHY_WIFI_RX_GAIN_LAST_INDEX;
     state.wifi.shared_rx_table_last_index = PHY_SHARED_RX_GAIN_LAST_INDEX;
-    state.wifi.wifi_index_dc = [[31; 2]; 8];
-    state.wifi.wifi_fine_dc = [[32; 2]; crate::rx::gain_calibration::FINE_CODES];
-    state.wifi.shared_index_dc = [[33; 2]; 11];
+    state.wifi.rx_gain_tables = crate::rx::gain_calibration::PhyRxGainTables {
+        wifi_index_dc: [[31; 2]; 8],
+        wifi_fine_dc: [[32; 2]; crate::rx::gain_calibration::FINE_CODES],
+        shared_index_dc: [[33; 2]; 11],
+    };
     state.bluetooth.tx_dc_calibrated = true;
     state.bluetooth.tx_power_calibrated = true;
     state.bluetooth.tx_dco = [[35; 4]; 3];
@@ -170,12 +171,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
         transmit_updated: true,
         dcode: Some(PhyDcodeOutcome { codes: [7; 8] }),
         rx_gain: Some(crate::rx::gain::PhyRxGainInitOutcome {
-            dc: Some(crate::rx::gain_calibration::PhyRxGainDcOutcome {
-                quality: Default::default(),
-                wifi_index_dc: [[1; 2]; 8],
-                wifi_fine_dc: [[2; 2]; crate::rx::gain_calibration::FINE_CODES],
-                shared_index_dc: [[3; 2]; 11],
-            }),
+            dc: Some(Default::default()),
             generated_tables: true,
             wifi_last_index: 69,
             shared_last_index: 75,
@@ -205,8 +201,12 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     assert_eq!(state.common.dcode, [7; 8]);
     assert_eq!(state.wifi.wifi_rx_table_last_index, 69);
     assert_eq!(state.wifi.shared_rx_table_last_index, 75);
-    assert_eq!(state.wifi.wifi_index_dc, [[1; 2]; 8]);
-    assert_eq!(state.wifi.shared_index_dc, [[3; 2]; 11]);
+    // The tables are the procedure's caller's to publish, never the
+    // outcome's.
+    assert_eq!(
+        state.rx_gain_tables(),
+        crate::rx::gain_calibration::PhyRxGainTables::CLEARED
+    );
     assert!(
         state
             .wifi
@@ -493,7 +493,10 @@ fn cached_calibration_restores_products_but_resets_runtime_and_hardware_epoch_st
     );
     assert_eq!(state.common.calibrated_attenuation, 13);
     assert_eq!(state.wifi.tx_dco, snapshot.wifi.tx_dco);
-    assert_eq!(state.wifi.wifi_index_dc, snapshot.wifi.wifi_index_dc);
+    assert_eq!(
+        state.wifi.rx_gain_tables.wifi_index_dc,
+        snapshot.wifi.wifi_index_dc
+    );
     assert_eq!(state.bluetooth.tx_dco, snapshot.bluetooth.tx_dco);
     assert!(
         state
@@ -647,33 +650,19 @@ fn rx_table_preparation_updates_both_semantic_indices() {
 }
 
 #[test]
-fn rx_saturation_is_one_way_and_failures_do_not_commit() {
+fn rx_saturation_is_one_way() {
     let mut state = PhyState::default();
     assert_eq!(state.rx_saturation_parameter_002(), 0xbf);
-    assert_eq!(
-        state.apply_rx_saturation_outcome(PhyRxSaturationOutcome::PbusTimedOut(ForceTest::new(
-            PbusPoint::new(Selector::DcoB, PbusPath::Second),
-            0x100
-        ))),
-        Err(PhyRxSaturationOutcome::PbusTimedOut(ForceTest::new(
-            PbusPoint::new(Selector::DcoB, PbusPath::Second),
-            0x100
-        )))
-    );
+    state.apply_rx_saturation(PhyRxSaturation {
+        saturated_samples: 0,
+    });
     assert!(!state.rx_gain_dc_parameters().rx_saturation_detected);
-
-    state
-        .apply_rx_saturation_outcome(PhyRxSaturationOutcome::Measured {
-            saturated_samples: 1,
-            samples: 100,
-        })
-        .unwrap();
-    state
-        .apply_rx_saturation_outcome(PhyRxSaturationOutcome::Measured {
-            saturated_samples: 0,
-            samples: 100,
-        })
-        .unwrap();
+    state.apply_rx_saturation(PhyRxSaturation {
+        saturated_samples: 1,
+    });
+    state.apply_rx_saturation(PhyRxSaturation {
+        saturated_samples: 0,
+    });
     assert!(state.rx_gain_dc_parameters().rx_saturation_detected);
 }
 
