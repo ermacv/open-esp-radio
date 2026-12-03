@@ -8,10 +8,9 @@
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
-    process::Command,
 };
 
-use oer_tools_os_process::Result;
+use oer_tools_os_process::{Program, Result};
 
 /// This package's directory, relative to the repository root: the marker of
 /// a checkout of this repository.
@@ -76,8 +75,8 @@ impl Checkout {
     }
 
     /// `program` started in the checkout's top directory.
-    pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
-        let mut command = oer_tools_os_process::command(program);
+    pub fn command(&self, program: impl AsRef<OsStr>) -> Program {
+        let mut command = Program::new(program);
         command.current_dir(&self.root);
         command
     }
