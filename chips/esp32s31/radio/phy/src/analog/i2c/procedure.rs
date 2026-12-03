@@ -153,6 +153,11 @@ pub(crate) fn open_i2c_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?S
 /// order, each one bus call. A read's byte is dropped, as the vendor's
 /// leaf drops it.
 ///
+/// Each operation runs its own loop over its own commands: one loop over
+/// every operation's commands keeps the operation's branch in a register
+/// across the bus calls, an indirect jump the image's stack analysis
+/// cannot bound.
+///
 /// # Errors
 ///
 /// [`PhyFault::AnalogBus`]: a command's wait ran out; the commands after it
@@ -164,22 +169,72 @@ pub(crate) fn i2c_configuration<K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    let mut index = 0_u8;
-    while let Some(command) = operation.command(index) {
-        match command {
-            RoutedCommand::Read(byte) => {
-                read_byte(counter, registers, byte, record, site)?;
-            }
-            RoutedCommand::Write(byte, value) => {
-                write_byte(counter, registers, byte, value, record, site)?;
-            }
-            RoutedCommand::Modify(value) => {
-                write_field(counter, registers, value, record, site)?;
-            }
+    use PhyI2cConfigurationOperation as Operation;
+    let mut bus = Bus {
+        counter,
+        registers,
+        record,
+        site,
+    };
+    match operation {
+        Operation::ConfigureAdcRate(rate) => {
+            bus.commands(|index| Operation::ConfigureAdcRate(rate).command(index))
         }
-        index = index.saturating_add(1);
+        Operation::BiasRegisters => bus.commands(|index| Operation::BiasRegisters.command(index)),
+        Operation::EnableBbpllCalibration => {
+            bus.commands(|index| Operation::EnableBbpllCalibration.command(index))
+        }
+        Operation::FilterDcap(inputs) => {
+            bus.commands(|index| Operation::FilterDcap(inputs).command(index))
+        }
+        Operation::InitializationStageOne(inputs) => {
+            bus.commands(|index| Operation::InitializationStageOne(inputs).command(index))
+        }
+        Operation::RcCalibrationSettings => {
+            bus.commands(|index| Operation::RcCalibrationSettings.command(index))
+        }
+        Operation::Sar2Initialization => {
+            bus.commands(|index| Operation::Sar2Initialization.command(index))
+        }
     }
-    Ok(())
+}
+
+/// What a configuration operation's commands are run with.
+struct Bus<'a, K: ?Sized, R> {
+    counter: &'a K,
+    registers: &'a mut R,
+    record: &'a mut PhyRecord,
+    site: WaitSite,
+}
+
+impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyAccess> Bus<'_, K, R> {
+    /// The commands `command` names in order, each one bus call, to the
+    /// first `None`.
+    fn commands(&mut self, command: impl Fn(u8) -> Option<RoutedCommand>) -> Result<(), PhyFault> {
+        let mut index = 0_u8;
+        while let Some(command) = command(index) {
+            match command {
+                RoutedCommand::Read(byte) => {
+                    read_byte(self.counter, self.registers, byte, self.record, self.site)?;
+                }
+                RoutedCommand::Write(byte, value) => {
+                    write_byte(
+                        self.counter,
+                        self.registers,
+                        byte,
+                        value,
+                        self.record,
+                        self.site,
+                    )?;
+                }
+                RoutedCommand::Modify(value) => {
+                    write_field(self.counter, self.registers, value, self.record, self.site)?;
+                }
+            }
+            index = index.saturating_add(1);
+        }
+        Ok(())
+    }
 }
 
 /// The longest a configuration operation waits: a byte's command two
