@@ -97,7 +97,7 @@ fn every_leaf_and_terminal_product_match_the_frozen_semantic_oracle() {
         p.dc_calibrated = calibrated;
         p.tables_initialized = initialized;
         p.dc.rx_saturation_detected = scenario == 2;
-        let mut program = RxProgram::new(p);
+        let mut program = RxProgram::new(p, crate::rx::program::tests::tables());
         let mut oracle = Oracle {
             scenario,
             ..Oracle::default()
@@ -119,6 +119,22 @@ fn every_leaf_and_terminal_product_match_the_frozen_semantic_oracle() {
             .terminal()
             .expect("terminal")
             .expect("successful program");
-        assert_eq!(hash(format!("{outcome:?}").bytes()), outcome_hash);
+        // The outcome as it was frozen, when it carried the tables that now
+        // stay in the caller's place.
+        let tables = program.tables();
+        let dc = match outcome.dc {
+            Some(quality) => format!(
+                "Some(PhyRxGainDcOutcome {{ quality: {quality:?}, wifi_index_dc: {:?}, \
+                 wifi_fine_dc: {:?}, shared_index_dc: {:?} }})",
+                tables.wifi_index_dc, tables.wifi_fine_dc, tables.shared_index_dc
+            ),
+            None => "None".into(),
+        };
+        let frozen = format!(
+            "PhyRxGainInitOutcome {{ dc: {dc}, generated_tables: {:?}, wifi_last_index: {:?}, \
+             shared_last_index: {:?} }}",
+            outcome.generated_tables, outcome.wifi_last_index, outcome.shared_last_index
+        );
+        assert_eq!(hash(frozen.bytes()), outcome_hash);
     }
 }

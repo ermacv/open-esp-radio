@@ -8,15 +8,12 @@
 //! synchronous delays are absent from the complete reachable graph.
 
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-use crate::{
-    analog::pbus::ForceTest,
-    calibration::estimator::{PhyDcIqEstimateOutcome, PhyDcIqFailure},
-};
+use crate::{analog::pbus::ForceTest, calibration::estimator::PhyDcIqEstimateOutcome};
 
 pub use crate::calibration::estimator::{PhyDcIqEstimate, PhyDcIqEstimateRequest};
 
 const MAX_ITERATIONS: u8 = 12;
-const RX_DC_MINIMUM_MAX_ATTEMPTS: u8 = 8;
+pub(crate) const RX_DC_MINIMUM_MAX_ATTEMPTS: u8 = 8;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcoRequest {
@@ -76,9 +73,10 @@ pub struct PhyRxDcMinimumOutcome {
     pub readiness_activity_edges: u16,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxDcMinimumFailure {
-    DcIq(PhyDcIqFailure),
+    DcIq(crate::calibration::estimator::PhyDcIqFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -451,6 +449,57 @@ fn rx_dco_rounds<
             });
         }
         iteration = completed;
+    }
+}
+
+/// The longest [`rx_dc_minimum`] spins: every attempt a DC/IQ estimate
+/// whose poll never sees ready.
+#[cfg(test)]
+pub(crate) const RX_DC_MINIMUM_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        RX_DC_MINIMUM_MAX_ATTEMPTS as u64 * crate::calibration::estimator::DC_IQ_BOUND.as_micros(),
+    );
+
+/// The search for the RX DC estimate of least power, whole:
+/// `phy_rxdc_est_min`. Up to eight DC/IQ estimates, each given to
+/// `estimated`; an estimate below the power found so far is kept when no
+/// activity was seen or saturation was detected; the search ends below 36,
+/// or below 48 after three attempts, else after eight with the vendor's
+/// sentinel power.
+///
+/// # Errors
+///
+/// [`crate::fault::PhyFault::EstimatorReady`]: an estimate's poll never saw
+/// ready; the record keeps `site`.
+pub(crate) fn rx_dc_minimum<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    request: PhyRxDcMinimumRequest,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+    mut estimated: impl FnMut(&PhyDcIqEstimateOutcome),
+) -> Result<PhyRxDcMinimumOutcome, crate::fault::PhyFault> {
+    let mut policy = PhyRxDcMinimumPolicyState::new(request.previous);
+    loop {
+        let outcome = crate::calibration::estimator::dc_iq::<D, K>(
+            counter,
+            registers,
+            PhyDcIqEstimateRequest {
+                iteration: policy.attempts,
+                chain: 1,
+                control: request.control,
+                mode: request.mode,
+            },
+            record,
+            site,
+        )?;
+        estimated(&outcome);
+        if let PhyRxDcMinimumDecision::Complete(outcome) = policy.accept(request, outcome) {
+            return Ok(outcome);
+        }
     }
 }
 

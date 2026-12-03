@@ -9,8 +9,8 @@
 mod quality;
 pub use quality::PhyRxGainDcQuality;
 
+use crate::analog::pbus::ForceTest;
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-use crate::{analog::pbus::ForceTest, fault::PhyFault, rx::dc_offset::PhyRxDcMinimumFailure};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxDcCalibrationStage {
@@ -38,10 +38,11 @@ pub struct PhyRxDcCalibrationOutcome {
     pub readiness_activity_edges: u16,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxDcCalibrationFailure {
     PbusForceTimedOut(ForceTest),
-    Minimum(PhyRxDcMinimumFailure),
+    Minimum(crate::rx::dc_offset::PhyRxDcMinimumFailure),
 }
 
 const fn saturate_9bit(value: i32) -> u16 {
@@ -251,10 +252,10 @@ pub struct PhyRxGainDcParameters {
     pub rx_saturation_detected: bool,
 }
 
+/// The RX gain calibration's three DC tables, 96 bytes: what the
+/// calibration measures and the gain memory's publication reads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxGainDcOutcome {
-    /// Per-search convergence, distinct from successful transaction completion.
-    pub quality: PhyRxGainDcQuality,
+pub struct PhyRxGainTables {
     pub wifi_index_dc: [[u16; 2]; 8],
     /// Five `phy_rxdc_fine_cal` radio DC pairs beginning at
     /// `phy_param[0x16e]`, one per [`fine_code`]. The first is the radio DC
@@ -264,17 +265,26 @@ pub struct PhyRxGainDcOutcome {
     pub shared_index_dc: [[u16; 2]; 11],
 }
 
+impl PhyRxGainTables {
+    /// Every pair zero: a calibration's start, and the state's before one.
+    pub const CLEARED: Self = Self {
+        wifi_index_dc: [[0; 2]; 8],
+        wifi_fine_dc: [[0; 2]; FINE_CODES],
+        shared_index_dc: [[0; 2]; 11],
+    };
+}
+
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRxGainDcFailure {
     /// The calibration's table frequency; the record keeps
     /// [`crate::record::WaitSite::RxProgramFrequency`].
-    Rfpll(PhyFault),
+    Rfpll(crate::fault::PhyFault),
     Pbus {
         bank: PhyRxGainDcBank,
         transaction: ForceTest,
     },
     Calibration(PhyRxDcCalibrationFailure),
-    Minimum(PhyRxDcMinimumFailure),
 }
 
 pub(crate) const fn rx_on(index: u8, pbus_rx_path_value: u8) -> ForceTest {
@@ -311,6 +321,7 @@ pub(crate) const fn fine_code(index: FinePosition) -> u16 {
     index.at(&FINE_CODE_TABLE)
 }
 
+#[cfg(test)]
 pub(super) const fn bank_count(bank: PhyRxGainDcBank) -> u8 {
     match bank {
         PhyRxGainDcBank::Wifi => WIFI_CALIBRATION_GAIN.len() as u8,
@@ -318,6 +329,7 @@ pub(super) const fn bank_count(bank: PhyRxGainDcBank) -> u8 {
     }
 }
 
+#[cfg(test)]
 /// The bank's calibration gain at `index`, when it has one.
 pub(super) fn gain(bank: PhyRxGainDcBank, index: u8) -> Option<u16> {
     let gains = match bank {

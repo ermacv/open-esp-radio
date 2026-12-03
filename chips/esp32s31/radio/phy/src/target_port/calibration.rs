@@ -10,39 +10,7 @@ use super::{
 use crate::{
     executor::wait::PhyShortDelay, tracking::calibration::PhyCalibrationChannelTransition,
 };
-use oer_chips_esp32s31_hal::system::owner::{SharedPhyAccess, SharedPhyContext};
-
-/// Advance the retained coefficient owner; only its caller publishes the result.
-pub async fn rx_gain_init<
-    D: PhyShortDelay,
-    T: oer_portable_cooperate::CooperativeTimer
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
->(
-    clock: &T,
-    child: &mut crate::rx::gain::RxProgram,
-    registers: &mut impl SharedPhyContext,
-    observe: impl FnMut(crate::tracking::observation::Operation, crate::tracking::observation::Event),
-    mut summarize: impl FnMut(crate::tracking::observation::RxGainExecution),
-    timing: Option<&mut crate::tracking::observation::EngineTiming>,
-    record: &mut crate::record::PhyRecord,
-) -> Result<(), PhyTargetPortError> {
-    let mut execution = crate::tracking::observation::RxGainExecution::default();
-    let result = crate::executor::rx::drive::<D, _, _, _>(
-        child,
-        registers,
-        clock,
-        &mut execution,
-        timing,
-        record,
-        observe,
-    )
-    .await
-    .map_err(crate::executor::rx::port_error);
-    execution.quality = child.quality();
-    summarize(execution);
-    result
-}
+use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 
 fn short_settle<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized>(
     counter: &K,

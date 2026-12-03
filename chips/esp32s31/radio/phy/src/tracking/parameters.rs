@@ -527,6 +527,23 @@ impl<'state> PhyParamTrackingCalibrationTransition<'state> {
         self.state.record_mut()
     }
 
+    /// The RX gain's recalibration, whole, over the state it publishes its
+    /// tables into.
+    pub(crate) fn run_rx_gain<
+        D: crate::executor::wait::PhyShortDelay,
+        K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+        R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+        O: FnMut(crate::tracking::observation::Operation, crate::tracking::observation::Event),
+    >(
+        &mut self,
+        child: crate::tracking::calibration::PhyCalibrationRxGainTransition,
+        counter: &K,
+        registers: &mut R,
+        observe: O,
+    ) -> crate::tracking::calibration::PhyCalibrationTrackingCompletion {
+        child.run::<D, K, R, O>(counter, registers, self.state, observe)
+    }
+
     #[inline(always)]
     pub fn begin_force_txrx(
         &self,
@@ -608,10 +625,6 @@ impl<'state> PhyParamTrackingCalibrationTransition<'state> {
         crate::tracking::calibration::PhyCalibrationTrackingExternalBinding::lower(self.action())
     }
 
-    #[expect(
-        clippy::result_large_err,
-        reason = "the pending variant must retain the allocation-free calibration outcome and live state owner"
-    )]
     pub fn commit(self) -> Result<PhyParamTrackingCompletion, Self> {
         let crate::tracking::calibration::PhyCalibrationTrackingAction::Complete(outcome) =
             self.child.action()

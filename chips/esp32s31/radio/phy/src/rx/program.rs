@@ -11,8 +11,8 @@ use super::{
     gain_calibration::{
         self as dc, PhyRxDcCalibrationFailure, PhyRxDcCalibrationOutcome,
         PhyRxDcCalibrationPolicyState, PhyRxDcCalibrationRequest, PhyRxDcCalibrationStage,
-        PhyRxGainDcBank, PhyRxGainDcFailure, PhyRxGainDcOutcome, PhyRxGainDcParameters,
-        PhyRxGainDcQuality,
+        PhyRxGainDcBank, PhyRxGainDcFailure, PhyRxGainDcParameters, PhyRxGainDcQuality,
+        PhyRxGainTables,
     },
 };
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
@@ -177,6 +177,7 @@ pub struct RxProgram {
     generated_tables: bool,
     dc_complete: bool,
     memory: PhyRxGainMemoryParameters,
+    tables: PhyRxGainTables,
     quality: PhyRxGainDcQuality,
     fine_current: [u16; 2],
     shared_force: u16,
@@ -263,7 +264,7 @@ pub(crate) struct SettleStep<'a> {
 }
 
 impl RxProgram {
-    pub fn new(parameters: PhyRxGainInitParameters) -> Self {
+    pub fn new(parameters: PhyRxGainInitParameters, tables: PhyRxGainTables) -> Self {
         let initialized = parameters.tables_initialized;
         let dc_required = !parameters.dc_calibrated && !initialized;
         Self {
@@ -272,6 +273,7 @@ impl RxProgram {
             generated_tables: !initialized,
             dc_complete: false,
             memory: parameters.memory,
+            tables,
             quality: PhyRxGainDcQuality::EMPTY,
             fine_current: [0x100; 2],
             shared_force: 0,
@@ -308,37 +310,33 @@ impl RxProgram {
 
     #[cfg(test)]
     pub fn with_initialized_tables() -> Self {
-        Self::new(PhyRxGainInitParameters {
-            dc_calibrated: true,
-            tables_initialized: true,
-            dc: PhyRxGainDcParameters {
-                crystal_selector: 0,
-                pbus_rx_path_value: 0,
-                rx_saturation_detected: false,
+        Self::new(
+            PhyRxGainInitParameters {
+                dc_calibrated: true,
+                tables_initialized: true,
+                dc: PhyRxGainDcParameters {
+                    crystal_selector: 0,
+                    pbus_rx_path_value: 0,
+                    rx_saturation_detected: false,
+                },
+                memory: PhyRxGainMemoryParameters {
+                    parameter_002: 0,
+                    wifi_auxiliary: 0,
+                },
             },
-            memory: PhyRxGainMemoryParameters {
-                parameter_002: 0,
-                wifi_index_dc: [[0; 2]; 8],
-                wifi_fine_dc: [[0; 2]; dc::FINE_CODES],
-                shared_index_dc: [[0; 2]; 11],
-                wifi_auxiliary: 0,
-            },
-        })
+            PhyRxGainTables::CLEARED,
+        )
+    }
+
+    /// The tables the program calibrated and published.
+    pub(crate) const fn tables(&self) -> &PhyRxGainTables {
+        &self.tables
     }
 
     pub fn terminal(&self) -> Option<Result<PhyRxGainInitOutcome, PhyRxGainInitFailure>> {
         match self.cursor.pc {
             Pc::Complete => Some(Ok(PhyRxGainInitOutcome {
-                dc: if self.dc_complete {
-                    Some(PhyRxGainDcOutcome {
-                        quality: self.quality,
-                        wifi_index_dc: self.memory.wifi_index_dc,
-                        wifi_fine_dc: self.memory.wifi_fine_dc,
-                        shared_index_dc: self.memory.shared_index_dc,
-                    })
-                } else {
-                    None
-                },
+                dc: self.dc_complete.then_some(self.quality),
                 generated_tables: self.generated_tables,
                 wifi_last_index: generated_table(PhyRxGainBank::Wifi).last_index,
                 shared_last_index: generated_table(PhyRxGainBank::Shared).last_index,
@@ -364,10 +362,6 @@ impl RxProgram {
         } else {
             Some(RxPhase::Dc)
         }
-    }
-
-    pub(crate) fn quality(&self) -> Option<PhyRxGainDcQuality> {
-        (self.dc_complete && self.cursor.pc == Pc::Complete).then_some(self.quality)
     }
 
     #[inline(never)]
@@ -510,7 +504,7 @@ impl RxProgram {
     }
     fn baseband(&self) -> [u16; 2] {
         if self.cursor.bank == PhyRxGainDcBank::Wifi && self.cursor.gain != 0 {
-            self.memory.wifi_fine_dc[0]
+            self.tables.wifi_fine_dc[0]
         } else {
             [0x100; 2]
         }
@@ -520,8 +514,8 @@ impl RxProgram {
             [0x100; 2]
         } else {
             match self.cursor.bank {
-                PhyRxGainDcBank::Wifi => self.memory.wifi_index_dc[0],
-                PhyRxGainDcBank::Shared => self.memory.shared_index_dc[0],
+                PhyRxGainDcBank::Wifi => self.tables.wifi_index_dc[0],
+                PhyRxGainDcBank::Shared => self.tables.shared_index_dc[0],
             }
         }
     }
@@ -730,7 +724,7 @@ impl RxProgram {
             self.quality
                 .record_wifi_fine(index.get(), outcome.converged);
             self.fine_current = outcome.configuration;
-            *index.slot(&mut self.memory.wifi_fine_dc) = outcome.configuration;
+            *index.slot(&mut self.tables.wifi_fine_dc) = outcome.configuration;
             self.work = Work::Idle;
             self.cursor.fine = index.next();
             if self.cursor.fine.is_some() {
@@ -743,7 +737,7 @@ impl RxProgram {
             match self.cursor.bank {
                 PhyRxGainDcBank::Wifi => {
                     let slot = self
-                        .memory
+                        .tables
                         .wifi_index_dc
                         .get_mut(usize::from(index))
                         .ok_or(RxError::WrongCompletion)?;
@@ -752,7 +746,7 @@ impl RxProgram {
                 }
                 PhyRxGainDcBank::Shared => {
                     let slot = self
-                        .memory
+                        .tables
                         .shared_index_dc
                         .get_mut(usize::from(index))
                         .ok_or(RxError::WrongCompletion)?;
@@ -927,9 +921,9 @@ impl RxProgram {
             Pc::RootPrepare => {
                 // A fresh DC run starts with fresh products; publication later
                 // uses these same slots, never the stale measured input bank.
-                self.memory.wifi_index_dc = [[0; 2]; 8];
-                self.memory.wifi_fine_dc = [[0; 2]; dc::FINE_CODES];
-                self.memory.shared_index_dc = [[0; 2]; 11];
+                self.tables.wifi_index_dc = [[0; 2]; 8];
+                self.tables.wifi_fine_dc = [[0; 2]; dc::FINE_CODES];
+                self.tables.shared_index_dc = [[0; 2]; 11];
                 Pc::RegistersOn
             }
             Pc::RegistersOn => {
@@ -1080,7 +1074,8 @@ impl GainEntryStep<'_> {
     pub(crate) fn command(&self) -> PhyGainMemoryEntry {
         let bank = self.program.publish_bank();
         phy_generated_rx_gain_memory_entry(
-            &self.program.memory,
+            &self.program.tables,
+            self.program.memory,
             bank,
             generated_table(bank),
             self.program.cursor.entry,

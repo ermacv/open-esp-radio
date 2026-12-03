@@ -192,17 +192,23 @@ pub(crate) fn parameters() -> PhyRxGainInitParameters {
         },
         memory: PhyRxGainMemoryParameters {
             parameter_002: 0xbf,
-            wifi_index_dc: [[0x111; 2]; 8],
-            wifi_fine_dc: [[0x122; 2]; dc::FINE_CODES],
-            shared_index_dc: [[0x133; 2]; 11],
             wifi_auxiliary: 3,
         },
     }
 }
 
+/// The tables a state holds before the program runs.
+pub(crate) const fn tables() -> super::PhyRxGainTables {
+    super::PhyRxGainTables {
+        wifi_index_dc: [[0x111; 2]; 8],
+        wifi_fine_dc: [[0x122; 2]; dc::FINE_CODES],
+        shared_index_dc: [[0x133; 2]; 11],
+    }
+}
+
 #[test]
 fn complete_program_keeps_restore_obligations_until_the_real_tail() {
-    let mut program = RxProgram::new(parameters());
+    let mut program = RxProgram::new(parameters(), tables());
     let mut oracle = Oracle::default();
     oracle.run(&mut program);
     assert!(matches!(program.terminal(), Some(Ok(_))));
@@ -224,7 +230,7 @@ fn complete_program_keeps_restore_obligations_until_the_real_tail() {
 
 #[test]
 fn cold_program_reports_calibration_and_publication_between_control_tails() {
-    let mut program = RxProgram::new(parameters());
+    let mut program = RxProgram::new(parameters(), tables());
     let mut oracle = Oracle::default();
     let mut phases = Vec::new();
     for _ in 0..100_000 {
@@ -253,7 +259,7 @@ fn cold_program_reports_calibration_and_publication_between_control_tails() {
 mod frozen;
 
 fn at_pc(pc: Pc) -> RxProgram {
-    let mut program = RxProgram::new(parameters());
+    let mut program = RxProgram::new(parameters(), tables());
     let mut oracle = Oracle::default();
     for _ in 0..100_000 {
         if program.cursor.pc == pc {
@@ -276,7 +282,7 @@ pub(crate) fn at_field() -> RxProgram {
     reason = "the test explicitly abandons borrowed tokens before publication"
 )]
 fn dropping_a_token_before_publication_does_not_advance_or_claim_cleanup() {
-    let mut program = RxProgram::new(parameters());
+    let mut program = RxProgram::new(parameters(), tables());
     let before = format!("{program:?}");
     let RxStep::Control(step) = program.step().expect("first step") else {
         panic!("first control")
@@ -295,7 +301,7 @@ fn dropping_a_token_before_publication_does_not_advance_or_claim_cleanup() {
 
 #[test]
 fn failed_publication_preserves_the_outer_restore_obligation_and_cannot_finish() {
-    let mut program = RxProgram::new(parameters());
+    let mut program = RxProgram::new(parameters(), tables());
     let RxStep::Control(mut step) = program.step().expect("first step") else {
         panic!("first control")
     };
@@ -459,7 +465,7 @@ fn calibration_failure_cleans_up_with_initial_values_before_outer_restore() {
 fn publication_timeout_preserves_identity_and_finishes_work_mode_cleanup() {
     let mut p = parameters();
     p.dc_calibrated = true;
-    let mut program = RxProgram::new(p);
+    let mut program = RxProgram::new(p, tables());
     let mut oracle = Oracle::default();
     assert!(oracle.step(&mut program));
     let RxStep::Pbus(mut step) = program.step().expect("publication") else {
@@ -543,13 +549,13 @@ fn minimum_low_and_high_searches_reuse_their_own_previous_slots() {
 
 #[test]
 fn later_gains_restart_from_the_first_bank_pair_and_wifi_uses_fine_zero() {
-    let mut program = RxProgram::new(parameters());
+    let mut program = RxProgram::new(parameters(), tables());
     program.cursor.gain = 2;
-    program.memory.shared_index_dc[0] = [0x121, 0x122];
-    program.memory.shared_index_dc[1] = [0x131, 0x132];
-    program.memory.wifi_index_dc[0] = [0x101, 0x102];
-    program.memory.wifi_index_dc[1] = [0x111, 0x112];
-    program.memory.wifi_fine_dc[0] = [0x141, 0x142];
+    program.tables.shared_index_dc[0] = [0x121, 0x122];
+    program.tables.shared_index_dc[1] = [0x131, 0x132];
+    program.tables.wifi_index_dc[0] = [0x101, 0x102];
+    program.tables.wifi_index_dc[1] = [0x111, 0x112];
+    program.tables.wifi_fine_dc[0] = [0x141, 0x142];
     assert_eq!(program.previous(), [0x121, 0x122]);
     assert_eq!(program.baseband(), [0x100; 2]);
     program.cursor.bank = PhyRxGainDcBank::Wifi;
@@ -560,9 +566,9 @@ fn later_gains_restart_from_the_first_bank_pair_and_wifi_uses_fine_zero() {
 #[test]
 fn recalibration_discards_stale_fine_coefficients_before_publication() {
     let run = |old| {
-        let mut p = parameters();
-        p.memory.wifi_fine_dc = [[old; 2]; dc::FINE_CODES];
-        let mut program = RxProgram::new(p);
+        let mut stale = tables();
+        stale.wifi_fine_dc = [[old; 2]; dc::FINE_CODES];
+        let mut program = RxProgram::new(parameters(), stale);
         let mut oracle = Oracle::default();
         oracle.run(&mut program);
         (oracle.trace, program.terminal())

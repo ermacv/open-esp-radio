@@ -1865,34 +1865,23 @@ impl<
                 observer.with(|observer| {
                     observer.tracking_operation(Operation::RxGain, Event::PollStarted)
                 });
-                let mut timing = crate::tracking::observation::EngineTiming::default();
-                let mut child = transition
+                let child = transition
                     .begin_rx_gain_recalibration()
                     .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
-                let result = calibration::rx_gain_init::<D, _>(
+                let completion = transition.run_rx_gain::<D, _, _, _>(
+                    child,
                     self.timer,
-                    child.transition_mut(),
                     self.physical.hardware_mut(),
                     |operation, event| {
                         if operation.is_rx_gain_region() {
                             observer.with(|observer| observer.tracking_operation(operation, event));
                         }
                     },
-                    |execution| observer.with(|observer| observer.rx_gain_execution(execution)),
-                    O::OBSERVE_ENGINE_POLLS.then_some(&mut timing),
-                    transition.record_mut(),
-                )
-                .await;
-                if O::OBSERVE_ENGINE_POLLS {
-                    observer.with(|observer| observer.engine_completed(Operation::RxGain, timing));
-                }
+                );
                 observer.with(|observer| {
                     observer.tracking_operation(Operation::RxGain, Event::PollReady)
                 });
-                result?;
-                child
-                    .commit()
-                    .map_err(|_| PhyTargetPortError::UnexpectedBinding)?
+                completion
             }
             PhyCalibrationTrackingAction::RestoreChipChannel { .. } => {
                 let mut child = transition
@@ -2093,25 +2082,24 @@ impl<
 {
     type Error = PhyTargetPortError;
 
-    async fn rx_gain<'b>(
-        &'b mut self,
-        program: &'b mut crate::rx::gain::RxProgram,
-        record: &'b mut PhyRecord,
-    ) -> Result<(), Self::Error> {
+    fn rx_gain(
+        &mut self,
+        parameters: &crate::rx::gain::PhyRxGainInitParameters,
+        tables: &mut crate::rx::gain_calibration::PhyRxGainTables,
+        record: &mut PhyRecord,
+    ) -> Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault> {
         self.observer.operation_started();
-        let result = calibration::rx_gain_init::<D, _>(
+        let result = crate::rx::gain::rx_gain::<D, _, _, _>(
             self.timer,
-            program,
             self.registers,
+            parameters,
+            tables,
+            record,
             #[cfg(not(feature = "radio-health"))]
             |_, _| {},
             #[cfg(feature = "radio-health")]
             |operation, event| self.observer.tracking_operation(operation, event),
-            |_| {},
-            None,
-            record,
-        )
-        .await;
+        );
         if result.is_ok() {
             self.counters.baseband_operations += 1;
             self.observer.operation_completed();

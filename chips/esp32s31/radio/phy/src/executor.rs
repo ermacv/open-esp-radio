@@ -11,6 +11,7 @@ pub mod wait;
 
 pub(crate) mod step;
 
+#[cfg(test)]
 pub(crate) mod rx;
 
 // The graph drivers and their port traits are model-level API, reached only

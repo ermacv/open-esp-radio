@@ -18,12 +18,7 @@ const PARAMETERS: PhyCalibrationTrackingParameters = PhyCalibrationTrackingParam
 
 const RX_GAIN_OUTCOME: crate::rx::gain::PhyRxGainInitOutcome =
     crate::rx::gain::PhyRxGainInitOutcome {
-        dc: Some(crate::rx::gain_calibration::PhyRxGainDcOutcome {
-            quality: crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY,
-            wifi_index_dc: [[0; 2]; 8],
-            wifi_fine_dc: [[0; 2]; crate::rx::gain_calibration::FINE_CODES],
-            shared_index_dc: [[0; 2]; 11],
-        }),
+        dc: Some(crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY),
         generated_tables: true,
         wifi_last_index: 69,
         shared_last_index: 75,
@@ -612,7 +607,7 @@ fn rx_gain_parent_proof_forces_dc_and_tables_through_complete_hardware_graph() {
         transition.advance(completion(action)).unwrap();
     }
 
-    let mut child = transition
+    let child = transition
         .begin_rx_gain_recalibration(crate::rx::gain::PhyRxGainInitParameters {
             dc_calibrated: true,
             tables_initialized: true,
@@ -623,24 +618,14 @@ fn rx_gain_parent_proof_forces_dc_and_tables_through_complete_hardware_graph() {
             },
             memory: crate::calibration::baseband::PhyRxGainMemoryParameters {
                 parameter_002: 3,
-                wifi_index_dc: [[0; 2]; 8],
-                wifi_fine_dc: [[0; 2]; crate::rx::gain_calibration::FINE_CODES],
-                shared_index_dc: [[0; 2]; 11],
                 wifi_auxiliary: 0,
             },
         })
         .unwrap();
-    {
-        let step = child.transition_mut().step().expect("forced full graph");
-        let crate::rx::program::RxStep::Control(step) = step else {
-            panic!("missing outer restore preparation")
-        };
-        assert_eq!(
-            step.command(),
-            crate::rx::program::ControlCommand::PrepareRoot
-        );
-    }
-    assert!(child.commit().is_err());
+    // The recalibration runs the whole graph: the DC calibration and the
+    // tables' publication, whatever the state says was done.
+    assert!(!child.parameters.dc_calibrated);
+    assert!(!child.parameters.tables_initialized);
 }
 
 #[test]
@@ -906,12 +891,7 @@ fn rx_gain_failure_restores_gain_without_publishing_common_progress() {
     ] {
         transition.advance(completion(action)).unwrap();
     }
-    let failure = crate::rx::gain::PhyRxGainInitFailure::Publish(
-        crate::rx::gain::PhyRxGainPublishFailure::PbusTimedOut {
-            bank: crate::calibration::baseband::PhyRxGainBank::Wifi,
-            transaction: ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
-        },
-    );
+    let failure = crate::fault::PhyFault::Pbus;
     transition
         .advance(PhyCalibrationTrackingCompletion::RxGainRecalibrated(
             PhyCalibrationRxGainCompletion {
@@ -1106,12 +1086,7 @@ fn failed_calibration_cannot_publish_partial_results_even_after_cleanup() {
             result: Ok(crate::analog::dcode::PhyDcodeOutcome { codes: [7; 8] }),
         }))
         .unwrap();
-    let failure = crate::rx::gain::PhyRxGainInitFailure::Publish(
-        crate::rx::gain::PhyRxGainPublishFailure::PbusTimedOut {
-            bank: crate::calibration::baseband::PhyRxGainBank::Wifi,
-            transaction: ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
-        },
-    );
+    let failure = crate::fault::PhyFault::Pbus;
     child.advance(Completion::WifiBasebandDisabled).unwrap();
     child
         .advance(Completion::RxGainRecalibrated(

@@ -1007,6 +1007,9 @@ pub enum EstimatorReady {
     After(u32),
     /// Never: every read finds the estimator busy.
     Never,
+    /// Ready for this many reads of the status, then never: with each
+    /// estimate ready at its first read, the first this many estimates.
+    For(u32),
 }
 
 /// The DC/IQ estimator's words: its ready status as `ready` says, its
@@ -1104,12 +1107,14 @@ impl<A: Answers> Answers for EstimatorAnswers<A> {
         let [sum_i, difference_i, difference_q, sum_q] = self.signal.at(read.earlier);
         let value = match read.offset {
             estimator_ready_status::OFFSET => {
-                let since = read
-                    .since_write_of(estimator_control::OFFSET)
-                    .unwrap_or(read.earlier);
                 let ready = match self.ready {
-                    EstimatorReady::After(reads) => since >= reads,
+                    EstimatorReady::After(reads) => {
+                        read.since_write_of(estimator_control::OFFSET)
+                            .unwrap_or(read.earlier)
+                            >= reads
+                    }
                     EstimatorReady::Never => false,
+                    EstimatorReady::For(reads) => read.earlier < reads,
                 };
                 return if ready {
                     read.written() | estimator_ready_status::READY_MASK

@@ -418,6 +418,7 @@ pub struct RxGainExecution {
 }
 
 impl RxGainExecution {
+    #[cfg(test)]
     /// Associate an engine maximum with its retained action after the poll stamp.
     pub(crate) fn observe_engine(&mut self, timing: &EngineTiming, action: u8) {
         for (index, elapsed) in [timing.maximum_micros, timing.maximum_ready_micros]

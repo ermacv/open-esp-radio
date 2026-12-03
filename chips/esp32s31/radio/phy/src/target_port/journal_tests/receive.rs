@@ -43,6 +43,12 @@ impl oer_portable_settle::SettleCounter for Ticking {
     }
 }
 
+impl oer_portable_clock::Clock for Ticking {
+    fn now(&self) -> Instant {
+        Instant::from_micros(self.micros.get())
+    }
+}
+
 impl crate::executor::wait::WaitTally for Ticking {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
@@ -1016,6 +1022,540 @@ mod crystal_duty {
     }
 }
 
+/// The RX gain's calibration and publication, whole, against today's
+/// receive program as today's driver ran it.
+mod rx_gain {
+    use super::*;
+    use crate::{
+        executor::rx::Hardware as _,
+        rx::{
+            gain::{PhyRxGainInitFailure, PhyRxGainInitOutcome, PhyRxGainInitParameters},
+            gain_calibration::PhyRxGainTables,
+            program::{RxError, RxProgram, RxStep, tests::parameters, tests::tables},
+        },
+    };
+    use oer_chips_esp32s31_hal::radio::phy::registers::journal::{AnalogCommand, ReadyAtOnce};
+    use oer_chips_esp32s31_hal::system::owner::SharedPhyContext;
+
+    /// What today's program ended in: its terminal, the driver's error and
+    /// the tables it holds.
+    pub(super) type Today = (
+        Option<Result<PhyRxGainInitOutcome, PhyRxGainInitFailure>>,
+        Result<(), RxError>,
+        PhyRxGainTables,
+    );
+
+    /// Today's program to its end, each step completed as today's atom
+    /// completed it, a wait for readiness ended at once.
+    pub(super) fn today(
+        counter: &Ticking,
+        registers: &mut impl SharedPhyContext,
+        parameters: PhyRxGainInitParameters,
+        tables: PhyRxGainTables,
+        record: &mut PhyRecord,
+    ) -> Today {
+        let mut program = RxProgram::new(parameters, tables);
+        let result = loop {
+            let step = match program.step() {
+                Ok(step) => step,
+                Err(error) => break Err(error),
+            };
+            let completed = match step {
+                RxStep::Complete => break Ok(()),
+                RxStep::Pbus(mut step) => {
+                    let command = step.command();
+                    step.prepare_publication();
+                    let result = registers.pbus(counter, command, record);
+                    step.complete(result)
+                }
+                RxStep::ReadPbus(step) => {
+                    let result = registers.read_pbus(step.command());
+                    step.complete(result)
+                }
+                RxStep::Control(mut step) => {
+                    let command = step.command();
+                    step.prepare_publication();
+                    let result = registers.control::<RomShortDelay, _>(counter, command);
+                    step.complete(result)
+                }
+                RxStep::GainEntry(step) => {
+                    let result = registers.entry(step.command());
+                    step.complete(result)
+                }
+                RxStep::Settle(step) => {
+                    let limit = crate::executor::wait::short_limit::<RomShortDelay>(u64::from(
+                        step.micros(),
+                    ))
+                    .expect("today's settles are short");
+                    RomShortDelay::settle(counter, limit);
+                    step.complete(Ok(()))
+                }
+                RxStep::Frequency(step) => {
+                    let result =
+                        registers.frequency::<RomShortDelay, _>(counter, step.frequency(), record);
+                    step.complete(result)
+                }
+                RxStep::Estimator(step) => {
+                    let result = registers.estimator::<RomShortDelay, _>(counter, step.command());
+                    step.complete(result)
+                }
+                RxStep::Field(step) => {
+                    let result = registers.write_field(counter, step.value(), record);
+                    step.complete(result)
+                }
+            };
+            if let Err(error) = completed {
+                break Err(error);
+            }
+        };
+        if let Err(error) = result {
+            program.fail_stop(error);
+        }
+        (program.terminal(), result, *program.tables())
+    }
+
+    /// The procedure over `tables`, as its bridge lends them.
+    pub(super) fn procedure(
+        counter: &Ticking,
+        registers: &mut impl SharedPhyContext,
+        parameters: PhyRxGainInitParameters,
+        mut tables: PhyRxGainTables,
+        record: &mut PhyRecord,
+    ) -> (Result<PhyRxGainInitOutcome, PhyFault>, PhyRxGainTables) {
+        let result = crate::rx::gain::rx_gain::<RomShortDelay, _, _, _>(
+            counter,
+            registers,
+            &parameters,
+            &mut tables,
+            record,
+            |_, _| {},
+        );
+        (result, tables)
+    }
+
+    /// The hardware every wait of which is over at once, the shared
+    /// field's byte `0x5a`, the estimator ready as `ready` says, with these
+    /// accumulators.
+    pub(super) fn answers(
+        ready: EstimatorReady,
+        dc: [i32; 3],
+    ) -> EstimatorAnswers<ReadyAtOnce<impl Fn(crate::analog::i2c::Address) -> Option<u8> + Copy>>
+    {
+        EstimatorAnswers {
+            ready,
+            active: 0,
+            dc,
+            signal: SignalWords::Constant([0; 4]),
+            rest: ReadyAtOnce::new(|_| Some(0x5a)),
+        }
+    }
+
+    /// Accumulators of a small offset; of an offset far outside every
+    /// threshold, whose squares leave no power; and of no offset under a
+    /// power above every threshold, which no estimate and no round accepts.
+    pub(super) const NEAR: [i32; 3] = [0x10, -0x08, 0x40];
+    pub(super) const FAR: [i32; 3] = [0x3fff_0000, -0x3fff_0000, 0x7fff_ffff];
+    pub(super) const LOUD: [i32; 3] = [0, 0, 0x7fff_ffff];
+
+    /// The paths the parameters choose: the whole graph, the tables alone,
+    /// the publication alone and neither, each with and without the
+    /// saturation found.
+    pub(super) fn cases() -> impl Iterator<Item = PhyRxGainInitParameters> {
+        [(false, false), (true, false), (false, true), (true, true)]
+            .into_iter()
+            .flat_map(|(dc_calibrated, tables_initialized)| {
+                [false, true].map(move |rx_saturation_detected| {
+                    let mut p = parameters();
+                    p.dc_calibrated = dc_calibrated;
+                    p.tables_initialized = tables_initialized;
+                    p.dc.rx_saturation_detected = rx_saturation_detected;
+                    p
+                })
+            })
+    }
+
+    /// The whole graph's parameters: the DC calibration and the tables.
+    fn whole() -> PhyRxGainInitParameters {
+        let mut p = parameters();
+        p.dc_calibrated = false;
+        p.tables_initialized = false;
+        p
+    }
+
+    /// `answers` with PBUS answering as `pbus` says.
+    fn over<A: Answers>(
+        answers: EstimatorAnswers<A>,
+        pbus: PbusAnswers,
+    ) -> EstimatorAnswers<PbusOver<A>> {
+        EstimatorAnswers {
+            ready: answers.ready,
+            active: answers.active,
+            dc: answers.dc,
+            signal: answers.signal,
+            rest: PbusOver {
+                pbus,
+                rest: answers.rest,
+            },
+        }
+    }
+
+    /// The force tests of the whole graph over `LOUD`, by place: the shared
+    /// bank's seven RX-on and its force, the shared field cleared over its
+    /// 11 gains (each 8 forces and a search of 12 rounds of 4 forces and a
+    /// cleanup of 2), its three RX-off; the Wi-Fi bank's seven RX-on, its
+    /// 8 gains (7 forces and a search each), 5 fine codes (a force and 8
+    /// rounds of 2 forces and a cleanup of 2 each) and three RX-off; then
+    /// both banks' publication, twice seven RX-on each.
+    const SHARED_FIELD: core::ops::Range<usize> = 8..8 + 11 * (8 + 50);
+    const SHARED_RX_OFF: usize = SHARED_FIELD.end;
+    const WIFI_RX_OFF: usize = SHARED_RX_OFF + 3 + 7 + 8 * (7 + 50) + 5 * (1 + 18);
+    const PUBLICATION: core::ops::Range<usize> = WIFI_RX_OFF + 3..WIFI_RX_OFF + 3 + 28;
+
+    /// A run's result, its record and its accesses.
+    type Run<T> = (
+        T,
+        PhyRecord,
+        std::vec::Vec<oer_portable_mmio::journal::Access>,
+    );
+
+    /// The procedure's result and the tables it left.
+    type Procedure = (Result<PhyRxGainInitOutcome, PhyFault>, PhyRxGainTables);
+
+    /// Both runs' results, records and accesses over `answers`.
+    fn both<A: Answers + Clone>(
+        answers: A,
+        p: PhyRxGainInitParameters,
+    ) -> (Run<Today>, Run<Procedure>) {
+        let mut log = JournalLog::new(answers.clone());
+        let (old, old_record) = on(&mut log, |counter, registers, record| {
+            today(counter, registers, p, tables(), record)
+        });
+        let old_accesses = log.accesses();
+        let mut log = JournalLog::new(answers);
+        let (new, new_record) = on(&mut log, |counter, registers, record| {
+            procedure(counter, registers, p, tables(), record)
+        });
+        (
+            (old, old_record, old_accesses),
+            (new, new_record, log.accesses()),
+        )
+    }
+
+    /// The writes among `accesses`.
+    fn writes(
+        accesses: &[oer_portable_mmio::journal::Access],
+    ) -> std::vec::Vec<oer_portable_mmio::journal::Access> {
+        accesses
+            .iter()
+            .filter(|access| access.direction == oer_portable_mmio::journal::Direction::Write)
+            .copied()
+            .collect()
+    }
+
+    /// The accesses of the shared field's set alone, after the blocks'
+    /// acquisition.
+    fn field_on() -> std::vec::Vec<oer_portable_mmio::journal::Access> {
+        let mut log = JournalLog::new(answers(EstimatorReady::After(0), LOUD));
+        on(&mut log, |_, _, _| {});
+        let acquired = log.accesses().len();
+        let mut log = JournalLog::new(answers(EstimatorReady::After(0), LOUD));
+        on(&mut log, |counter, registers, record| {
+            crate::analog::i2c::write_field(
+                counter,
+                registers,
+                crate::rx::gain::SHARED_CALIBRATION_ON,
+                record,
+                WaitSite::RxProgramField,
+            )
+            .expect("the host answers at once")
+        });
+        log.accesses().split_off(acquired)
+    }
+
+    /// A force test that runs out where today's program had no level to
+    /// take down, or took down the same ones, ends the procedure as it
+    /// ended today's: the same accesses, the same record, a PBUS fault.
+    #[test]
+    fn a_force_test_that_runs_out_outside_the_shared_field_ends_as_today_s() {
+        // A search's cleanup and a bank's RX-off are not among them: today
+        // let a cleanup's and an RX-off's force test pass.
+        for stuck in [0, 1, 6, 7, SHARED_RX_OFF + 3, SHARED_RX_OFF + 10, 700, 1100]
+            .into_iter()
+            .chain(PUBLICATION.step_by(3))
+            .chain([PUBLICATION.end - 1])
+        {
+            let ((old, old_record, old_accesses), (new, new_record, new_accesses)) = both(
+                over(
+                    answers(EstimatorReady::After(0), LOUD),
+                    PbusAnswers::StuckFrom(stuck),
+                ),
+                whole(),
+            );
+            assert!(
+                matches!(old.0, Some(Err(_))) && old.1 == Ok(()),
+                "{stuck}: today failed in its own terminal: {old:?}"
+            );
+            assert_eq!(new.0, Err(PhyFault::Pbus), "{stuck}");
+            assert_eq!(old_record, new_record, "{stuck}");
+            assert_eq!(
+                oer_portable_mmio::journal::first_difference(&old_accesses, &new_accesses),
+                None,
+                "{stuck}"
+            );
+        }
+    }
+
+    /// A fault while the shared field is cleared sets it again before the
+    /// bank's take-down; today's program left it cleared. Every other
+    /// access is today's, and so is the record but for an estimate that
+    /// never got ready, which the procedure writes there.
+    #[test]
+    fn a_fault_under_the_shared_field_sets_it_again_and_is_otherwise_today_s() {
+        let on_field = field_on();
+        let stuck = [
+            SHARED_FIELD.start,
+            SHARED_FIELD.start + 5,
+            SHARED_FIELD.start + 8,
+            SHARED_FIELD.start + 40,
+            SHARED_FIELD.end - 3,
+        ]
+        .map(|stuck| {
+            (
+                over(
+                    answers(EstimatorReady::After(0), LOUD),
+                    PbusAnswers::StuckFrom(stuck),
+                ),
+                PhyFault::Pbus,
+            )
+        });
+        let never = [
+            EstimatorReady::Never,
+            EstimatorReady::For(1),
+            EstimatorReady::For(40),
+        ]
+        .map(|ready| {
+            (
+                over(
+                    answers(ready, LOUD),
+                    PbusAnswers::Idle(HostIdle::AtFirstRead),
+                ),
+                PhyFault::EstimatorReady,
+            )
+        });
+        for (answers, fault) in stuck.into_iter().chain(never) {
+            let ((old, old_record, old_accesses), (new, new_record, new_accesses)) =
+                both(answers, whole());
+            assert!(matches!(old.0, Some(Err(_))), "{old:?}");
+            assert_eq!(new.0, Err(fault));
+            let at = oer_portable_mmio::journal::first_difference(&old_accesses, &new_accesses)
+                .map(|difference| difference.index)
+                .expect("the procedure sets the field again");
+            // The set's reads find what earlier writes left; its writes are
+            // the field's set alone.
+            let inserted = new_accesses.len() - old_accesses.len();
+            let set = &new_accesses[at..at + inserted];
+            assert_eq!(writes(set), writes(&on_field));
+            assert_eq!(set.len(), on_field.len());
+            assert_eq!(new_accesses[..at], old_accesses[..at]);
+            assert_eq!(new_accesses[at + inserted..], old_accesses[at..]);
+            if fault == PhyFault::EstimatorReady {
+                assert_eq!(new_record.count(), old_record.count() + 1);
+                assert!(matches!(
+                    new_record.last(),
+                    Some(ExhaustedWait {
+                        site: WaitSite::RxGain,
+                        ..
+                    })
+                ));
+            } else {
+                assert_eq!(new_record, old_record);
+            }
+        }
+    }
+
+    /// An RX-off force test that runs out is the bank's fault: every write
+    /// of its take-down runs, the three RX-off, the work mode and the
+    /// registers, then the DC control is restored and nothing is
+    /// published. Today's program let it pass and published.
+    #[test]
+    fn an_rx_off_that_runs_out_is_the_bank_s_fault_and_publishes_nothing() {
+        let ((old, _, old_accesses), (new, new_record, new_accesses)) = both(
+            over(
+                answers(EstimatorReady::After(0), LOUD),
+                PbusAnswers::StuckFrom(WIFI_RX_OFF),
+            ),
+            whole(),
+        );
+        assert_eq!(new.0, Err(PhyFault::Pbus));
+        assert_eq!(new_record.count(), 3, "each RX-off that ran out");
+        let end = PbusEnd::of(&new_accesses);
+        // The work mode's clear of the debug mode rewrites the command word
+        // whole, and the last RX-off that ran out left its transaction bit
+        // set there: one write more that sets it, then the work mode.
+        assert_eq!(end.commands, WIFI_RX_OFF + 3 + 1);
+        assert_eq!(end.work_mode_after_last_command, Some(true));
+        // Today's run is the procedure's and then its publication's.
+        assert!(old_accesses.len() > new_accesses.len());
+        assert_eq!(old_accesses[..new_accesses.len()], new_accesses[..]);
+        assert!(
+            PbusEnd::of(&old_accesses).commands > WIFI_RX_OFF + 3,
+            "{old:?}"
+        );
+    }
+
+    /// A search's cleanup force test that runs out is the search's fault,
+    /// and every write after it runs: the cleanup's other force test, the
+    /// DC control's restore, the shared field's set and the bank's
+    /// take-down.
+    #[test]
+    fn a_cleanup_force_that_runs_out_is_the_search_s_fault() {
+        // The first gain's eight forces and its search's twelve rounds of
+        // four.
+        let cleanup = SHARED_FIELD.start + 8 + 12 * 4;
+        let mut log = JournalLog::new(over(
+            answers(EstimatorReady::After(0), LOUD),
+            PbusAnswers::StuckFrom(cleanup),
+        ));
+        let ((result, _), record) = on(&mut log, |counter, registers, record| {
+            procedure(counter, registers, whole(), tables(), record)
+        });
+        assert_eq!(result, Err(PhyFault::Pbus));
+        assert_eq!(
+            record.count(),
+            2 + 3,
+            "both cleanup forces and the three RX-off"
+        );
+        let accesses = log.accesses();
+        let end = PbusEnd::of(&accesses);
+        // The work mode's rewrite of the command word with the last RX-off's
+        // transaction bit is one write more that sets it.
+        assert_eq!(end.commands, cleanup + 2 + 3 + 1);
+        assert_eq!(end.work_mode_after_last_command, Some(true));
+        let commands = AnalogCommand::of(&accesses);
+        assert!(
+            commands.ends_with(&AnalogCommand::of(&field_on())),
+            "{commands:?}"
+        );
+    }
+
+    /// The shared field's set that the analog host refuses is the bank's
+    /// fault, at the field's site, and the bank's take-down still runs;
+    /// nothing after the bank does.
+    #[test]
+    fn a_refused_field_set_is_the_bank_s_fault() {
+        use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
+            FrequencyAnswers, FrequencyReady, HostAnswers,
+        };
+        let mut log = JournalLog::new(answers(EstimatorReady::After(0), LOUD));
+        let ((result, _), _) = on(&mut log, |counter, registers, record| {
+            procedure(counter, registers, whole(), tables(), record)
+        });
+        assert!(result.is_ok(), "{result:?}");
+        let whole_run = AnalogCommand::of(&log.accesses());
+        let set = AnalogCommand::of(&field_on());
+        let at = (0..=whole_run.len() - set.len())
+            .rev()
+            .find(|&at| whole_run[at..at + set.len()] == set[..])
+            .expect("the run sets the field");
+        let loud = answers(EstimatorReady::After(0), LOUD);
+        let refused = EstimatorAnswers {
+            ready: loud.ready,
+            active: loud.active,
+            dc: loud.dc,
+            signal: loud.signal,
+            rest: FrequencyAnswers {
+                ready: FrequencyReady::After(0),
+                rest: HostAnswers::stuck_from(at, |_| Some(0x5a)),
+            },
+        };
+        let mut log = JournalLog::new(refused);
+        let ((result, _), record) = on(&mut log, |counter, registers, record| {
+            procedure(counter, registers, whole(), tables(), record)
+        });
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(record.count(), 1);
+        assert!(matches!(
+            record.last(),
+            Some(ExhaustedWait {
+                site: WaitSite::RxProgramField,
+                ..
+            })
+        ));
+        let accesses = log.accesses();
+        // The shared bank's take-down: its three RX-off, then nothing of
+        // the Wi-Fi bank.
+        assert_eq!(PbusEnd::of(&accesses).commands, SHARED_RX_OFF + 3);
+        assert_eq!(AnalogCommand::of(&accesses).len(), at + 1);
+    }
+
+    /// A fault at any estimate leaves the state's tables as they were: the
+    /// procedure builds them beside the state's, and the bridge publishes
+    /// them after `Ok` alone. The run without a fault publishes.
+    #[test]
+    fn a_fault_at_each_estimate_leaves_the_state_s_tables() {
+        use crate::tracking::calibration::{
+            PhyCalibrationRxGainTransition, PhyCalibrationTrackingAction,
+        };
+        let run = |ready| {
+            let mut state = crate::state::PhyState::default();
+            state.publish_rx_gain_tables(&tables());
+            let mut log = JournalLog::new(answers(ready, NEAR));
+            let memories = RadioMemories::new(&mut log, 0);
+            let counter = Ticking::default();
+            with_hardware(&log, memories, |hardware| {
+                oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
+                    .expect("TSENS is idle");
+                PhyCalibrationRxGainTransition::lower(
+                    PhyCalibrationTrackingAction::RecalibrateRxGain,
+                    whole(),
+                )
+                .expect("the RX gain's action")
+                .run::<RomShortDelay, _, _, _>(
+                    &counter,
+                    hardware,
+                    &mut state,
+                    |_, _| {},
+                );
+            })
+            .expect("each memory holds its block's window");
+            let estimates =
+                u32::try_from(EstimatorReads::of(&log.accesses()).ready).expect("a small count");
+            (state.rx_gain_tables(), state.record().count(), estimates)
+        };
+        let (published, faults, estimates) = run(EstimatorReady::After(0));
+        assert_eq!(faults, 0);
+        assert_ne!(published, tables());
+        assert!(estimates > 0);
+        for estimate in 0..estimates {
+            let (kept, faults, _) = run(EstimatorReady::For(estimate));
+            assert_eq!(faults, 1, "the estimate {estimate} ran out");
+            assert_eq!(kept, tables(), "after a fault at the estimate {estimate}");
+        }
+    }
+
+    #[test]
+    fn the_rx_gain_is_today_s() {
+        for p in cases() {
+            for dc in [NEAR, FAR, LOUD] {
+                for ready in [EstimatorReady::After(0), EstimatorReady::After(2)] {
+                    compare(
+                        answers(ready, dc),
+                        |counter, registers, record| today(counter, registers, p, tables(), record),
+                        |counter, registers, record| {
+                            procedure(counter, registers, p, tables(), record)
+                        },
+                        |(old, driver, old_tables), (new, new_tables)| {
+                            *driver == Ok(())
+                                && old_tables == new_tables
+                                && matches!((old, new), (Some(Ok(old)), Ok(new)) if old == new)
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
+
 mod bounds {
     use super::*;
     use crate::{
@@ -1146,6 +1686,88 @@ mod bounds {
         });
         assert_eq!(result, Err(PhyFault::Pbus));
         assert_eq!(last, Some(WaitSite::RxSaturation));
+    }
+
+    /// The RX gain's bound counts its longest run: no search accepts a
+    /// round, every DC search takes its eight attempts, every force test
+    /// is idle at its last attempt. The run makes the bound's counts and
+    /// spins within it with its estimates ready at once.
+    #[test]
+    fn the_rx_gain_spins_within_its_bound() {
+        use crate::rx::{
+            dc_offset::{RX_DC_MINIMUM_BOUND, RX_DC_MINIMUM_MAX_ATTEMPTS},
+            gain::{BASEBAND_ROUNDS, RADIO_ROUNDS, RX_GAIN_BOUND, SEARCH_SETTLE_MICROS},
+            gain_calibration::FINE_CODES,
+        };
+        let attempts =
+            u32::try_from(crate::executor::wait::poll::OBSERVATION_MICROS).expect("a small count");
+        let whole = super::rx_gain::answers(EstimatorReady::After(0), super::rx_gain::LOUD);
+        let longest = EstimatorAnswers {
+            ready: whole.ready,
+            active: whole.active,
+            dc: whole.dc,
+            signal: whole.signal,
+            rest: PbusOver {
+                pbus: PbusAnswers::Idle(HostIdle::AfterEachCommand(attempts - 1)),
+                rest: whole.rest,
+            },
+        };
+        let mut p = crate::rx::program::tests::parameters();
+        p.dc_calibrated = false;
+        p.tables_initialized = false;
+        let ((result, _), accesses, micros) = timed(longest, |counter, registers, record| {
+            super::rx_gain::procedure(
+                counter,
+                registers,
+                p,
+                crate::rx::program::tests::tables(),
+                record,
+            )
+        });
+        assert!(result.is_ok(), "{result:?}");
+        // The searches: a baseband one for each of the 8 Wi-Fi gains and
+        // the 11 shared ones, a radio one for each fine code.
+        let baseband = 19 * u64::from(BASEBAND_ROUNDS);
+        let radio = FINE_CODES as u64 * u64::from(RADIO_ROUNDS);
+        let minimums = 2 * baseband + radio;
+        let estimates = ready_reads(&accesses);
+        assert_eq!(estimates, minimums * u64::from(RX_DC_MINIMUM_MAX_ATTEMPTS));
+        // Each bank's seven RX-on and three RX-off, the shared force, each
+        // gain's DCO and gain forces (and the shared mixer), each search's
+        // rounds and its cleanup, each fine code's force, and each bank's
+        // publication's twice seven RX-on.
+        let forces = force_tests(&accesses);
+        assert_eq!(
+            forces,
+            2 * (7 + 3)
+                + 1
+                + 8 * 7
+                + 11 * 8
+                + 19 * 2
+                + 4 * baseband
+                + FINE_CODES as u64 * (1 + 2)
+                + 2 * radio
+                + 2 * 2 * 7
+        );
+        let settles = 2 * baseband + radio;
+        let field =
+            crate::analog::i2c::FIELD_WRITE_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS;
+        assert_eq!(
+            RX_GAIN_BOUND.as_micros(),
+            forces * FORCE_TEST_BOUND.as_micros()
+                + minimums * RX_DC_MINIMUM_BOUND.as_micros()
+                + settles * SEARCH_SETTLE_MICROS
+                + 2 * field
+                + 2 * crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
+                // Each bank's and each publication's work mode: its two
+                // settles.
+                + 4 * 3
+        );
+        assert_eq!(
+            RX_DC_MINIMUM_BOUND.as_micros(),
+            u64::from(RX_DC_MINIMUM_MAX_ATTEMPTS) * DC_IQ_BOUND.as_micros()
+        );
+        assert!(micros <= RX_GAIN_BOUND.as_micros(), "{micros} µs");
     }
 
     /// The RX DC offset's bound is its set-up's four force tests and, for

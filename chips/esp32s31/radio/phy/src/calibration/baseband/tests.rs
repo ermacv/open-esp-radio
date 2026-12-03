@@ -9,16 +9,14 @@ use oer_chips_esp32s31_hal::types::PhyForcedDigitalGain;
 use oer_chips_esp32s31_hal::types::PhyTxPowerTracking;
 
 #[test]
-fn cold_rx_borrows_one_program_and_rejects_an_external_leaf_completion() {
-    use crate::rx::program::tests::{Oracle, parameters};
+fn the_rx_gain_step_asks_for_the_procedure_and_takes_only_its_completion() {
     let mut parent_state = crate::state::PhyState::default();
     let mut parent = super::PhyBbInitTransition::new();
-    parent.step = super::PhyBbInitStep::RxGain(crate::rx::gain::RxProgram::new(parameters()));
+    parent.step = super::PhyBbInitStep::RxGain;
     assert_eq!(
         parent.step_local(&mut parent_state).expect("pending RX"),
-        super::PhyBbInitLocalStep::RxGain
+        super::PhyBbInitLocalStep::RxGain(parent_state.rx_gain_init_parameters())
     );
-    let before = std::format!("{:?}", parent.rx_program_mut().expect("retained program"));
     assert_eq!(
         parent.advance_external(
             &mut parent_state,
@@ -28,20 +26,46 @@ fn cold_rx_borrows_one_program_and_rejects_an_external_leaf_completion() {
         ),
         Err(super::PhyBbInitTransitionError::WrongCompletion)
     );
-    assert_eq!(
-        std::format!("{:?}", parent.rx_program_mut().expect("same program")),
-        before
-    );
+    assert!(matches!(parent.step, super::PhyBbInitStep::RxGain));
     assert!(!parent_state.rx_gain_init_parameters().tables_initialized);
-    Oracle::default().run(parent.rx_program_mut().expect("same program"));
-    assert_eq!(
-        parent
-            .step_local(&mut parent_state)
-            .expect("terminal child handoff"),
-        super::PhyBbInitLocalStep::StateAdvanced
-    );
+    parent
+        .advance_external(
+            &mut parent_state,
+            super::PhyBbInitCompletion::RxGain(Ok(crate::rx::gain::PhyRxGainInitOutcome {
+                dc: Some(crate::rx::gain_calibration::PhyRxGainDcQuality::EMPTY),
+                generated_tables: true,
+                wifi_last_index: 71,
+                shared_last_index: 75,
+            })),
+        )
+        .expect("the procedure's outcome");
     assert!(parent_state.rx_gain_init_parameters().tables_initialized);
-    assert!(parent.rx_program_mut().is_none());
+    assert!(parent_state.rx_gain_init_parameters().dc_calibrated);
+    assert!(matches!(
+        parent.step,
+        super::PhyBbInitStep::RxSaturationFinalize
+    ));
+}
+
+#[test]
+fn the_rx_gain_s_fault_fails_the_baseband_and_publishes_nothing() {
+    let mut parent_state = crate::state::PhyState::default();
+    let mut parent = super::PhyBbInitTransition::new();
+    parent.step = super::PhyBbInitStep::RxGain;
+    parent
+        .advance_external(
+            &mut parent_state,
+            super::PhyBbInitCompletion::RxGain(Err(crate::fault::PhyFault::EstimatorReady)),
+        )
+        .expect("the procedure's fault");
+    assert!(matches!(
+        parent.step,
+        super::PhyBbInitStep::FailureDisableForcedDigitalGain(super::PhyBbInitFailure::RxGain(
+            crate::fault::PhyFault::EstimatorReady
+        ))
+    ));
+    assert!(!parent_state.rx_gain_init_parameters().tables_initialized);
+    assert!(!parent_state.rx_gain_init_parameters().dc_calibrated);
 }
 
 #[test]
@@ -67,17 +91,20 @@ fn rx_gain_generator_reproduces_both_cold_parent_tables() {
 fn rx_gain_memory_entry_uses_only_copied_owner_state() {
     let mut wifi_index_dc = [[0_u16; 2]; 8];
     wifi_index_dc[0] = [3, 4];
-    let parameters = PhyRxGainMemoryParameters {
-        parameter_002: 0xbf,
+    let tables = crate::rx::gain_calibration::PhyRxGainTables {
         wifi_index_dc,
         wifi_fine_dc: [[11, 22]; crate::rx::gain_calibration::FINE_CODES],
         shared_index_dc: [[0; 2]; 11],
+    };
+    let parameters = PhyRxGainMemoryParameters {
+        parameter_002: 0xbf,
         wifi_auxiliary: 5,
     };
     let table = generate_phy_rx_gain_table(PhyRxGainBank::Wifi);
     assert_eq!(
         phy_generated_rx_gain_memory_entry(
-            &parameters,
+            &tables,
+            parameters,
             PhyRxGainBank::Wifi,
             &table,
             super::PhyRxGainEntry::FIRST

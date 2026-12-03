@@ -92,10 +92,6 @@ pub struct PhyGeneratedRxGainTable {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxGainMemoryParameters {
     pub parameter_002: u8,
-    pub wifi_index_dc: [[u16; 2]; 8],
-    /// Fine radio DC pairs of `phy_rxdc_fine_cal`.
-    pub wifi_fine_dc: [[u16; 2]; crate::rx::gain_calibration::FINE_CODES],
-    pub shared_index_dc: [[u16; 2]; 11],
     pub wifi_auxiliary: u16,
 }
 
@@ -113,7 +109,8 @@ const fn shared_rx_mixer_digital_gain(index: u8) -> u8 {
 /// sequenced by its caller. This function contains the entire per-entry
 /// arithmetic and borrows all calibration inputs from their owning PHY epoch.
 pub fn phy_generated_rx_gain_memory_entry(
-    parameters: &PhyRxGainMemoryParameters,
+    tables: &crate::rx::gain_calibration::PhyRxGainTables,
+    parameters: PhyRxGainMemoryParameters,
     bank: PhyRxGainBank,
     table: &PhyGeneratedRxGainTable,
     index: PhyRxGainEntry,
@@ -121,8 +118,8 @@ pub fn phy_generated_rx_gain_memory_entry(
     let encoded = index.at(&table.words);
     let source = index.at(&table.sources);
     let index_dc = match source {
-        PhyRxGainSource::Wifi(source) => source.at(&parameters.wifi_index_dc),
-        PhyRxGainSource::Shared(source) => source.at(&parameters.shared_index_dc),
+        PhyRxGainSource::Wifi(source) => source.at(&tables.wifi_index_dc),
+        PhyRxGainSource::Shared(source) => source.at(&tables.shared_index_dc),
     };
     let mut selected_bits = 0_u8;
     let mut bit = 4_u8;
@@ -135,7 +132,7 @@ pub fn phy_generated_rx_gain_memory_entry(
     // discards it for the shared bank, whose per-gain radio DC values still
     // come from shared_index_dc.
     let last_fine = crate::rx::gain_calibration::FINE_CODES - 1;
-    let fine = parameters.wifi_fine_dc[if usize::from(selected_bits) > last_fine {
+    let fine = tables.wifi_fine_dc[if usize::from(selected_bits) > last_fine {
         last_fine
     } else {
         selected_bits as usize
@@ -607,7 +604,9 @@ pub enum PhyBbInitFailure {
     /// The RX saturation check; the record keeps
     /// [`crate::record::WaitSite::RxSaturation`].
     RxSaturation(crate::fault::PhyFault),
-    RxGain(crate::rx::gain::PhyRxGainInitFailure),
+    /// The RX gain's calibration and publication; the record keeps the
+    /// site (see [`crate::rx::gain`]).
+    RxGain(crate::fault::PhyFault),
     Channel(crate::channel::PhyChipChannelFailure),
 }
 
@@ -665,6 +664,8 @@ pub enum PhyBbInitCompletion {
     PbusMemoryProgrammed,
     RxIq(crate::rx::iq::PhyRxIqInitCompletion),
     RxSaturation(Result<crate::rx::saturation::PhyRxSaturation, crate::fault::PhyFault>),
+    /// The RX gain, whole; its tables are published by its caller.
+    RxGain(Result<crate::rx::gain::PhyRxGainInitOutcome, crate::fault::PhyFault>),
     Channel(crate::channel::PhyChipChannelCompletion),
 }
 
@@ -787,7 +788,7 @@ enum PhyBbInitStep {
     RxTable(PhyRxTableInitParameters),
     RxSaturationPrepare,
     RxSaturation(u8),
-    RxGain(crate::rx::gain::RxProgram),
+    RxGain,
     RxSaturationFinalize,
     RegisterInit(PhyRegisterInitParameters),
     UpdateAgc,
@@ -809,8 +810,10 @@ pub enum PhyBbInitLocalStep {
     /// One state-only terminal child result was committed. The caller may
     /// invoke `step_local` again or yield to another executor task.
     StateAdvanced,
-    /// Borrow the one RX program through the enclosing registration owner.
-    RxGain,
+    /// The RX gain, whole, with its parameters: its caller runs
+    /// [`crate::rx::gain`]'s procedure with the tables' place and completes
+    /// with [`PhyBbInitCompletion::RxGain`].
+    RxGain(crate::rx::gain::PhyRxGainInitParameters),
     External(PhyBbInitAction),
     Complete(PhyBbInitOutcome),
     Failed(PhyBbInitFailure),
@@ -830,13 +833,6 @@ pub struct PhyBbInitTransition {
 }
 
 impl PhyBbInitTransition {
-    pub(crate) fn rx_program_mut(&mut self) -> Option<&mut crate::rx::gain::RxProgram> {
-        match &mut self.step {
-            PhyBbInitStep::RxGain(program) => Some(program),
-            _ => None,
-        }
-    }
-
     #[cfg(test)]
     pub const fn new() -> Self {
         Self::new_on_channel(11)
@@ -1033,18 +1029,7 @@ impl PhyBbInitTransition {
             PhyBbInitStep::RxSaturation(parameter_002) => {
                 PhyBbInitLocalStep::External(PhyBbInitAction::RxSaturation(*parameter_002))
             }
-            PhyBbInitStep::RxGain(program) => match program.terminal() {
-                Some(Ok(outcome)) => {
-                    state.apply_rx_gain_init_outcome(outcome);
-                    self.step = PhyBbInitStep::RxSaturationFinalize;
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                Some(Err(failure)) => {
-                    self.begin_failure(PhyBbInitFailure::RxGain(failure));
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                None => PhyBbInitLocalStep::RxGain,
-            },
+            PhyBbInitStep::RxGain => PhyBbInitLocalStep::RxGain(state.rx_gain_init_parameters()),
             PhyBbInitStep::Channel(transition) => match transition.action() {
                 crate::channel::PhyChipChannelAction::Complete(outcome) => {
                     state.apply_channel_outcome(outcome);
@@ -1266,15 +1251,22 @@ impl PhyBbInitTransition {
                 match result {
                     Ok(measured) => {
                         state.apply_rx_saturation(measured);
-                        PhyBbInitStep::RxGain(crate::rx::gain::RxProgram::new(
-                            state.rx_gain_init_parameters(),
-                        ))
+                        PhyBbInitStep::RxGain
                     }
                     Err(fault) => PhyBbInitStep::FailureDisableForcedDigitalGain(
                         PhyBbInitFailure::RxSaturation(fault),
                     ),
                 }
             }
+            (PhyBbInitStep::RxGain, PhyBbInitCompletion::RxGain(result)) => match result {
+                Ok(outcome) => {
+                    state.apply_rx_gain_init_outcome(outcome);
+                    PhyBbInitStep::RxSaturationFinalize
+                }
+                Err(fault) => {
+                    PhyBbInitStep::FailureDisableForcedDigitalGain(PhyBbInitFailure::RxGain(fault))
+                }
+            },
             (PhyBbInitStep::RxSaturationFinalize, PhyBbInitCompletion::Mmio(completed))
                 if completed.action
                     == (PhyBbMmioAction::ConfigureRfRxSaturation {

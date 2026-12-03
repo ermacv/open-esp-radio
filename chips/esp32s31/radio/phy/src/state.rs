@@ -28,7 +28,7 @@ use crate::{
         calculate_wifi_tx_gain,
     },
     rx::gain::{PhyRxGainInitOutcome, PhyRxGainInitParameters},
-    rx::gain_calibration::{PhyRxGainDcOutcome, PhyRxGainDcParameters},
+    rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
     rx::iq::{PhyRxIqAdjustedTxParameters, PhyRxIqInitOutcome, PhyRxIqInitParameters},
     rx::saturation::PhyRxSaturation,
     tracking::calibration::{PhyCalibrationTrackingOutcome, PhyCalibrationTrackingParameters},
@@ -333,9 +333,7 @@ struct WifiPhyState {
     channel_bandwidth: u8,
     wifi_rx_table_last_index: u8,
     shared_rx_table_last_index: u8,
-    wifi_index_dc: [[u16; 2]; 8],
-    wifi_fine_dc: [[u16; 2]; FINE_CODES],
-    shared_index_dc: [[u16; 2]; 11],
+    rx_gain_tables: crate::rx::gain_calibration::PhyRxGainTables,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -655,9 +653,7 @@ impl PhyState {
                 channel_bandwidth: 0,
                 wifi_rx_table_last_index: 0,
                 shared_rx_table_last_index: 0,
-                wifi_index_dc: [[0; 2]; 8],
-                wifi_fine_dc: [[0; 2]; FINE_CODES],
-                shared_index_dc: [[0; 2]; 11],
+                rx_gain_tables: PhyRxGainTables::CLEARED,
             },
             bluetooth: BluetoothPhyState {
                 tracking_gain_base: bluetooth_tracking_gain_base,
@@ -971,11 +967,13 @@ impl PhyState {
     pub const fn rx_gain_memory_parameters(&self) -> PhyRxGainMemoryParameters {
         PhyRxGainMemoryParameters {
             parameter_002: self.config.pbus_rx_path,
-            wifi_index_dc: self.wifi.wifi_index_dc,
-            wifi_fine_dc: self.wifi.wifi_fine_dc,
-            shared_index_dc: self.wifi.shared_index_dc,
             wifi_auxiliary: self.wifi.rx_iq_coefficients[0],
         }
+    }
+
+    /// The RX gain calibration's tables as they are confirmed.
+    pub const fn rx_gain_tables(&self) -> PhyRxGainTables {
+        self.wifi.rx_gain_tables
     }
 
     pub const fn rx_gain_dc_parameters(&self) -> PhyRxGainDcParameters {
@@ -989,10 +987,11 @@ impl PhyState {
         }
     }
 
-    pub fn apply_rx_gain_dc_outcome(&mut self, outcome: PhyRxGainDcOutcome) {
-        self.wifi.wifi_index_dc = outcome.wifi_index_dc;
-        self.wifi.wifi_fine_dc = outcome.wifi_fine_dc;
-        self.wifi.shared_index_dc = outcome.shared_index_dc;
+    /// Publish a calibration's whole new tables: one assignment, after
+    /// its `Ok`. A confirmed result is not replaced until the new one is
+    /// whole.
+    pub(crate) fn publish_rx_gain_tables(&mut self, tables: &PhyRxGainTables) {
+        self.wifi.rx_gain_tables = *tables;
     }
 
     pub const fn rx_gain_init_parameters(&self) -> PhyRxGainInitParameters {
@@ -1015,8 +1014,7 @@ impl PhyState {
     /// `phy_set_rx_gain_table` of the pinned libphy stores `phy_param[0]`
     /// into `phy_param[400]` after publishing them.
     pub fn apply_rx_gain_init_outcome(&mut self, outcome: PhyRxGainInitOutcome) {
-        if let Some(dc) = outcome.dc {
-            self.apply_rx_gain_dc_outcome(dc);
+        if outcome.dc.is_some() {
             self.wifi
                 .calibration
                 .set(WifiCalibrationStatus::RX_GAIN_DC, true);
@@ -1585,9 +1583,11 @@ impl PhyState {
         restored.wifi.current_channel = snapshot.wifi.calibration_channel;
         restored.wifi.wifi_rx_table_last_index = snapshot.wifi.wifi_rx_table_last_index;
         restored.wifi.shared_rx_table_last_index = snapshot.wifi.shared_rx_table_last_index;
-        restored.wifi.wifi_index_dc = snapshot.wifi.wifi_index_dc;
-        restored.wifi.wifi_fine_dc = snapshot.wifi.wifi_fine_dc;
-        restored.wifi.shared_index_dc = snapshot.wifi.shared_index_dc;
+        restored.wifi.rx_gain_tables = PhyRxGainTables {
+            wifi_index_dc: snapshot.wifi.wifi_index_dc,
+            wifi_fine_dc: snapshot.wifi.wifi_fine_dc,
+            shared_index_dc: snapshot.wifi.shared_index_dc,
+        };
 
         restored.bluetooth.tx_dc_calibrated = snapshot.bluetooth.tx_dc_calibrated;
         restored.bluetooth.tx_power_calibrated = snapshot.bluetooth.tx_power_calibrated;
@@ -1683,9 +1683,9 @@ impl PhyState {
                 calibration_channel: self.wifi.current_channel,
                 wifi_rx_table_last_index: self.wifi.wifi_rx_table_last_index,
                 shared_rx_table_last_index: self.wifi.shared_rx_table_last_index,
-                wifi_index_dc: self.wifi.wifi_index_dc,
-                wifi_fine_dc: self.wifi.wifi_fine_dc,
-                shared_index_dc: self.wifi.shared_index_dc,
+                wifi_index_dc: self.wifi.rx_gain_tables.wifi_index_dc,
+                wifi_fine_dc: self.wifi.rx_gain_tables.wifi_fine_dc,
+                shared_index_dc: self.wifi.rx_gain_tables.shared_index_dc,
             },
             bluetooth: PhyBluetoothCalibration {
                 tx_dc_calibrated: self.bluetooth.tx_dc_calibrated,

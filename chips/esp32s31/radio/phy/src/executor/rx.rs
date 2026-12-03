@@ -85,7 +85,6 @@ fn atom<
     measured: bool,
     tag: u8,
     record: &mut crate::record::PhyRecord,
-    #[cfg(feature = "radio-health")] observe: &mut impl FnMut(Operation, Event),
 ) -> Result<Atom, RxError> {
     let begun = measured.then(|| clock.now());
     let command = program.step()?;
@@ -157,18 +156,11 @@ fn atom<
                     execution.minimum_searches += 1;
                 }
             }
+            // The estimate's health observation is the procedure's
+            // (`crate::rx::gain`); this machine keeps its context's check.
             #[cfg(feature = "radio-health")]
-            let health_started = clock.now();
+            let _: crate::tracking::observation::health::Context = health_context;
             let result = registers.estimator::<D, _>(clock, command);
-            #[cfg(feature = "radio-health")]
-            let observation = result.ok().and_then(|completion| {
-                crate::tracking::observation::health::DcIq::observed(
-                    health_started.as_micros(),
-                    clock.now().as_micros(),
-                    completion,
-                    health_context,
-                )
-            });
             let wait = matches!(
                 result,
                 Ok(PhyDcIqCompletion::CapturePending { .. }
@@ -192,10 +184,6 @@ fn atom<
                 _ => {}
             }
             let completed = complete!(step, result);
-            #[cfg(feature = "radio-health")]
-            if let Some(observation) = observation {
-                observe(Operation::RxGainDcPhase, Event::DcIq(observation));
-            }
             if wait {
                 completed?;
                 return Ok(Atom::Wait);
@@ -329,8 +317,6 @@ impl<
                 this.timing.is_some(),
                 tag,
                 this.record,
-                #[cfg(feature = "radio-health")]
-                &mut this.observe,
             );
             #[cfg(feature = "radio-health")]
             if let Some(correction) = this.program.take_health_correction() {
@@ -460,17 +446,6 @@ pub(crate) fn drive<
         entered: false,
         finished: false,
         delay: core::marker::PhantomData::<D>,
-    }
-}
-
-pub(crate) fn port_error(error: RxError) -> crate::target_executor::PhyTargetPortError {
-    use crate::target_executor::PhyTargetPortError as E;
-    match error {
-        RxError::WrongCompletion => E::UnexpectedBinding,
-        RxError::Hardware => E::HardwareInvariant,
-        RxError::TimedOut => E::HardwareEdgeTimedOut,
-        RxError::Capability => E::HardwareCapabilityUnavailable,
-        RxError::OperationLimit => E::RfOperationLimit,
     }
 }
 

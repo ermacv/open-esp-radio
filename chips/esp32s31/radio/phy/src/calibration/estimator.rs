@@ -71,6 +71,7 @@ pub struct PhyDcIqEstimateOutcome {
     pub readiness_activity_edges: u16,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyDcIqFailure {
     ReadinessTimedOut {
@@ -307,6 +308,7 @@ pub enum PhyDcIqDelayPhase {
     Stop,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyDcIqAction {
     Configure(PhyDcIqEstimateRequest),
@@ -329,6 +331,7 @@ pub enum PhyDcIqAction {
     Failed(PhyDcIqFailure),
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyDcIqCompletion {
     /// Setup and the first false-ready observation, with measurement still on.
@@ -366,12 +369,14 @@ pub enum PhyDcIqCompletion {
     },
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyDcIqTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyDcIqTerminal {
     Complete(PhyDcIqEstimateOutcome),
@@ -492,6 +497,7 @@ impl PhyDcIqTargetTransaction {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyDcIqStep {
     Configure,
@@ -555,6 +561,7 @@ pub fn calculate_dc_iq_estimate(
     PhyDcIqEstimate { i, q, power }
 }
 
+#[cfg(test)]
 /// Heap-free, externally driven replacement for the complete DC/IQ estimator.
 ///
 /// A false readiness observation represents an independently delivered
@@ -570,6 +577,7 @@ pub struct PhyDcIqEstimateTransition {
     step: PhyDcIqStep,
 }
 
+#[cfg(test)]
 impl PhyDcIqEstimateTransition {
     pub const fn new(request: PhyDcIqEstimateRequest) -> Self {
         Self {
@@ -788,11 +796,13 @@ impl PhyDcIqEstimateTransition {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyDcIqBindingError {
     UnsupportedAction,
 }
 
+#[cfg(test)]
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyDcIqMmioAction {
@@ -804,11 +814,13 @@ enum PhyDcIqMmioAction {
     ReadAccumulators(PhyDcIqEstimateRequest),
 }
 
+#[cfg(test)]
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyDcIqMmioBinding {
     action: PhyDcIqMmioAction,
 }
 
+#[cfg(test)]
 impl PhyDcIqMmioBinding {
     pub fn new(action: PhyDcIqAction) -> Result<Self, PhyDcIqBindingError> {
         let action = match action {
@@ -939,6 +951,7 @@ impl PhyDcIqMmioBinding {
     }
 }
 
+#[cfg(test)]
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum PhyDcIqReadinessAction {
@@ -949,12 +962,14 @@ enum PhyDcIqReadinessAction {
     },
 }
 
+#[cfg(test)]
 /// Non-cloneable async boundary for one scheduled readiness observation.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyDcIqReadinessBinding {
     action: PhyDcIqReadinessAction,
 }
 
+#[cfg(test)]
 impl PhyDcIqReadinessBinding {
     pub(crate) fn capture_target<
         D: crate::executor::wait::PhyShortDelay,
@@ -1062,6 +1077,7 @@ impl PhyDcIqReadinessBinding {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyDcIqTimerBinding {
     request: PhyDcIqEstimateRequest,
@@ -1069,6 +1085,7 @@ pub struct PhyDcIqTimerBinding {
     micros: u32,
 }
 
+#[cfg(test)]
 impl PhyDcIqTimerBinding {
     pub fn new(action: PhyDcIqAction) -> Result<Self, PhyDcIqBindingError> {
         match action {
@@ -1098,6 +1115,7 @@ impl PhyDcIqTimerBinding {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyDcIqExternalBinding {
     Mmio(PhyDcIqMmioBinding),
@@ -1105,6 +1123,7 @@ pub enum PhyDcIqExternalBinding {
     Readiness(PhyDcIqReadinessBinding),
 }
 
+#[cfg(test)]
 impl PhyDcIqExternalBinding {
     pub fn lower(action: PhyDcIqAction) -> Result<Self, PhyDcIqBindingError> {
         if let Ok(binding) = PhyDcIqReadinessBinding::new(action) {

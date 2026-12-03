@@ -178,7 +178,7 @@ impl Hardware for Fake<'_> {
 fn an_unpolled_driver_touches_neither_hardware_nor_the_retained_owner() {
     let clock = VirtualClock::<2>::new();
     let mut io = Fake::new(&clock);
-    let mut program = RxProgram::new(parameters());
+    let mut program = RxProgram::new(parameters(), crate::rx::program::tests::tables());
     let before = std::format!("{program:?}");
     let mut execution = RxGainExecution::default();
     let mut record = crate::record::PhyRecord::Clean;
@@ -202,7 +202,7 @@ fn one_driver_publishes_both_banks_across_bounded_polls_and_counts_each_poll() {
     let calls = io.calls.clone();
     let mut p = parameters();
     p.dc_calibrated = true;
-    let mut program = RxProgram::new(p);
+    let mut program = RxProgram::new(p, crate::rx::program::tests::tables());
     let mut execution = RxGainExecution::default();
     let mut timing = EngineTiming::default();
     let mut phases = Vec::new();
@@ -528,7 +528,7 @@ fn no_peer_continues_until_guard_and_new_peer_stops_at_the_next_atom() {
             );
         }
         let mut io = Fake::new(&clock);
-        let mut program = RxProgram::new(parameters());
+        let mut program = RxProgram::new(parameters(), crate::rx::program::tests::tables());
         let mut execution = RxGainExecution::default();
         let mut timing = EngineTiming::default();
         let mut cx = Context::from_waker(core::task::Waker::noop());
