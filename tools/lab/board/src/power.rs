@@ -27,7 +27,7 @@ pub fn hub_port(
         return None;
     }
     let attached = crate::boards::find(&board.mac)?;
-    let report = crate::hub::status().ok()?;
+    let report = oer_tools_lab_model::hubs::parse(&report_text().ok()?);
     let port = crate::hub::power_port(
         std::path::Path::new(crate::hub::SYSFS_USB_DEVICES),
         &report,
@@ -37,7 +37,7 @@ pub fn hub_port(
     .ok()?;
     Some(HubPort {
         location: port.hub,
-        port: u8::try_from(port.port).ok()?,
+        port: port.port,
     })
 }
 
@@ -300,11 +300,6 @@ pub fn wait_until(within: Duration, condition: &dyn Fn() -> bool) -> bool {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-}
-
-/// `uhubctl`'s report of every hub it reaches.
-pub fn report() -> crate::power::Result<Vec<oer_tools_lab_model::hubs::HubStatus>> {
-    Ok(oer_tools_lab_model::hubs::parse(&report_text()?))
 }
 
 /// `uhubctl`'s report of every hub it reaches, as it printed it.

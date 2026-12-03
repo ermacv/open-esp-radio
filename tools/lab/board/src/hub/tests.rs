@@ -47,7 +47,7 @@ impl Tree {
         self
     }
 
-    fn port(&self, hub: &str, port: u32) -> PathBuf {
+    fn port(&self, hub: &str, port: u8) -> PathBuf {
         self.root()
             .join(hub)
             .join(format!("{hub}:1.0"))
@@ -55,7 +55,7 @@ impl Tree {
     }
 
     /// `hub`'s `port` carries `location`.
-    fn plug(&self, hub: &str, port: u32, location: &str) -> &Self {
+    fn plug(&self, hub: &str, port: u8, location: &str) -> &Self {
         symlink(
             format!("../../../{location}"),
             self.port(hub, port).join("device"),
@@ -65,7 +65,7 @@ impl Tree {
     }
 
     /// `hub`'s `port` and `companion`'s are USB 2 and USB 3 peers.
-    fn peer(&self, hub: &str, companion: &str, port: u32) -> &Self {
+    fn peer(&self, hub: &str, companion: &str, port: u8) -> &Self {
         symlink(
             format!("../../../{companion}/{companion}:1.0/{companion}-port{port}"),
             self.port(hub, port).join("peer"),
@@ -94,37 +94,9 @@ fn stand(hub: &str) -> Stand {
 }
 
 #[test]
-fn the_status_names_each_hub_its_power_switching_and_ports() {
-    let hubs = parse_status(STATUS);
-    assert_eq!(
-        hubs.iter()
-            .map(|hub| hub.location.as_str())
-            .collect::<Vec<_>>(),
-        ["4-1.3.4", "3-8.3.4", "3-8.3", "3-9"]
-    );
-    assert!(hubs[1].per_port_power && !hubs[3].per_port_power);
-    assert_eq!(
-        hubs[1].ports[1],
-        PortStatus {
-            port: 2,
-            powered: false,
-            connected: false
-        }
-    );
-    assert_eq!(
-        hubs[1].ports[3],
-        PortStatus {
-            port: 4,
-            powered: true,
-            connected: true
-        }
-    );
-}
-
-#[test]
 fn the_board_alone_on_a_switching_port_is_found_there() {
     let tree = stand_tree();
-    let report = parse_status(STATUS);
+    let report = oer_tools_lab_model::hubs::parse(STATUS);
     let port = power_port(tree.root(), &report, None, "3-8.3.4.4").unwrap();
     assert_eq!(
         port,
@@ -141,7 +113,7 @@ fn the_board_alone_on_a_switching_port_is_found_there() {
 
 #[test]
 fn a_port_carrying_more_than_the_board_is_refused() {
-    let report = parse_status(STATUS);
+    let report = oer_tools_lab_model::hubs::parse(STATUS);
     // A hub: the port of hub `3-8.3` that carries `3-8.3.4`.
     let tree = stand_tree();
     let error = power_port(tree.root(), &report, None, "3-8.3.4").unwrap_err();
@@ -169,7 +141,7 @@ fn a_port_carrying_more_than_the_board_is_refused() {
 #[test]
 fn a_hub_without_per_port_power_or_the_port_is_refused() {
     let tree = stand_tree();
-    let report = parse_status(STATUS);
+    let report = oer_tools_lab_model::hubs::parse(STATUS);
     let error = power_port(tree.root(), &report, None, "3-9.1").unwrap_err();
     assert!(error.contains("does not switch power per port"), "{error}");
     let error = power_port(tree.root(), &report, None, "3-7.1").unwrap_err();
@@ -181,7 +153,7 @@ fn a_hub_without_per_port_power_or_the_port_is_refused() {
 #[test]
 fn the_stand_file_s_hub_policy_is_kept() {
     let tree = stand_tree();
-    let report = parse_status(STATUS);
+    let report = oer_tools_lab_model::hubs::parse(STATUS);
     for (hub, reason) in [
         ("protected = [4]\n", "is protected"),
         ("switchable = [1, 2]\n", "not in its switchable list"),

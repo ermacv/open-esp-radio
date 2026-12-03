@@ -377,7 +377,9 @@ impl Drivers for StandDrivers {
 
     fn inventory(&self) -> Vec<oer_tools_lab_client::protocol::AttachedBoard> {
         let stand = self.stand().ok();
-        let report = oer_tools_lab_board::hub::status().unwrap_or_default();
+        let report = oer_tools_lab_board::power::report_text()
+            .map(|text| oer_tools_lab_model::hubs::parse(&text))
+            .unwrap_or_default();
         let devices = Path::new(oer_tools_lab_board::hub::SYSFS_USB_DEVICES);
         oer_tools_lab_board::boards::attached()
             .into_iter()
