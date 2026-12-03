@@ -25,6 +25,8 @@ use oer_tools_lab_fixture::network_client::{
 use oer_tools_os_process::{
     self as process,
     deadline::{Bound, Deadline},
+    ending::Ending,
+    grace,
     owned::Child,
 };
 use serde::{Deserialize, Serialize};
@@ -207,35 +209,85 @@ impl Session {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-        let child = Child::spawn_with_shutdown_grace(&mut cmd, Duration::from_secs(5))?;
-        let session = Self {
+        // BusyBox releases its lease on SIGTERM with -R.
+        let child = Child::spawn_with_grace(&mut cmd, grace::RELEASES_ON_SIGTERM)?;
+        Ok(Self {
             child,
             _lock,
             closed: false,
-        };
-        let owner = Owner {
-            pid: std::process::id(),
-            start_ticks: process::proc::start_ticks(std::process::id())
-                .ok_or("cannot identify station session")?,
-        };
-        write_private(PID, &serde_json::to_vec(&owner)?)?;
-        Ok(session)
+        })
     }
+    /// End udhcpc, then flush the address, remove the marker and
+    /// disconnect, whatever came before; fail with the first failure.
     fn close(&mut self) -> Result<()> {
         if self.closed {
             return Ok(());
         }
         self.closed = true;
-        let child = self.child.kill();
-        // BusyBox releases on SIGTERM with -R. Flush even if the hook failed.
+        let child = self.child.stop();
         let address = deconfig();
         let marker = remove(PID);
         let disconnect = disconnect();
-        child?;
+        released(child?)?;
         address?;
         marker?;
         disconnect?;
         Ok(())
+    }
+}
+
+/// The close's verdict on udhcpc's end: one killed after its grace may not
+/// have sent its DHCP release, and the close fails naming it.
+fn released(ending: Ending) -> Result<()> {
+    match ending {
+        Ending::Killed { grace, .. } => Err(format!(
+            "udhcpc did not end within its grace of {} s and was killed: its DHCP release \
+             is not known to have been sent",
+            grace.duration().as_secs()
+        )
+        .into()),
+        Ending::ExitedBefore(_) | Ending::WithinGrace(_) => Ok(()),
+    }
+}
+
+/// How a session's body left it.
+#[derive(Debug, PartialEq, Eq)]
+enum Leave {
+    /// The caller asked to disconnect, or closed its input.
+    Disconnected,
+    /// The input reader is gone without a word.
+    InputGone,
+}
+
+/// A session's body and its close both failed.
+#[derive(Debug)]
+struct BodyAndClose {
+    body: Box<dyn std::error::Error + Send + Sync>,
+    close: Box<dyn std::error::Error + Send + Sync>,
+}
+impl std::fmt::Display for BodyAndClose {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}; and closing the session failed: {}",
+            self.body, self.close
+        )
+    }
+}
+impl std::error::Error for BodyAndClose {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&*self.body)
+    }
+}
+
+/// What a session answers from its body's result and its close's: each
+/// failure that happened, both where both did.
+fn ended<T>(body: Result<T>, close: Result<()>) -> Result<T> {
+    match (body, close) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(body), Ok(())) => Err(body),
+        (Ok(_), Err(close)) => Err(close),
+        (Err(body), Err(close)) => Err(BodyAndClose { body, close }.into()),
     }
 }
 
@@ -255,6 +307,8 @@ fn disconnect() -> Result<()> {
     }
     Ok(())
 }
+/// The last resort, reached only by a panic: [`session`] closes on every
+/// path it returns by.
 impl Drop for Session {
     fn drop(&mut self) {
         if process::cleanup(|| self.close()).is_err() {
@@ -263,9 +317,27 @@ impl Drop for Session {
     }
 }
 
+/// A session's life is this call: its body, then its close on every path,
+/// in the cleanup scope so that a cancellation does not refuse it.
 fn session() -> Result<()> {
     let _signals = process::install_signal_handlers()?;
     let mut session = Session::start()?;
+    let body = serve(&mut session);
+    let close = process::cleanup(|| session.close());
+    if ended(body, close)? == Leave::Disconnected {
+        emit(serde_json::json!({"event":"disconnected"}))?;
+    }
+    Ok(())
+}
+
+/// The session's body: the marker, the lease, then the caller's commands.
+fn serve(session: &mut Session) -> Result<Leave> {
+    let owner = Owner {
+        pid: std::process::id(),
+        start_ticks: process::proc::start_ticks(std::process::id())
+            .ok_or("cannot identify station session")?,
+    };
+    write_private(PID, &serde_json::to_vec(&owner)?)?;
     let deadline = Deadline::after(Instant::now(), Duration::from_secs(30));
     loop {
         process::check_cancelled()?;
@@ -335,12 +407,10 @@ fn session() -> Result<()> {
             }
             Ok(Ok(Some(SessionCommand::Disconnect))) | Ok(Ok(None)) => {
                 state.command(SessionCommand::Disconnect, elapsed())?;
-                session.close()?;
-                emit(serde_json::json!({"event":"disconnected"}))?;
-                return Ok(());
+                return Ok(Leave::Disconnected);
             }
             Ok(Err(e)) => return Err(e.into()),
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(Leave::InputGone),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
@@ -401,4 +471,50 @@ fn exited(fd: &std::os::fd::OwnedFd) -> Result<bool> {
             tv_nsec: 0,
         }),
     )? > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failure(text: &str) -> Result<()> {
+        Err(text.into())
+    }
+
+    #[test]
+    fn a_session_answers_each_failure_of_its_body_and_its_close() {
+        assert_eq!(
+            ended(Ok(Leave::Disconnected), Ok(())).unwrap(),
+            Leave::Disconnected
+        );
+        let body = ended(failure("the lease expired"), Ok(())).unwrap_err();
+        assert_eq!(body.to_string(), "the lease expired");
+        let close = ended(Ok(Leave::InputGone), failure("udhcpc was killed")).unwrap_err();
+        assert_eq!(close.to_string(), "udhcpc was killed");
+        let both = ended(failure("the lease expired"), failure("udhcpc was killed")).unwrap_err();
+        assert_eq!(
+            both.to_string(),
+            "the lease expired; and closing the session failed: udhcpc was killed"
+        );
+        let both = both.downcast::<BodyAndClose>().unwrap();
+        assert_eq!(both.close.to_string(), "udhcpc was killed");
+    }
+
+    #[test]
+    fn a_udhcpc_killed_after_its_grace_fails_the_close_naming_the_release() {
+        use std::os::unix::process::ExitStatusExt;
+        let status = std::process::ExitStatus::from_raw(0);
+        assert!(released(Ending::WithinGrace(status)).is_ok());
+        assert!(released(Ending::ExitedBefore(status)).is_ok());
+        let killed = released(Ending::Killed {
+            status,
+            grace: grace::RELEASES_ON_SIGTERM,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            killed.contains("5 s") && killed.contains("DHCP release"),
+            "{killed}"
+        );
+    }
 }

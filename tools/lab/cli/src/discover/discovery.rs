@@ -27,7 +27,7 @@ pub fn report(stand: &Stand) -> Result<Vec<Finding>> {
 pub fn hubs() -> Result<Vec<HubStatus>> {
     Ok(oer_tools_lab_model::hubs::parse(
         &crate::service::client()?.hubs()?,
-    ))
+    )?)
 }
 
 /// Where a stand-file hub port is, as discovery names it.

@@ -23,6 +23,11 @@ body's type. A frame that does not decode (text, a torn or corrupted frame)
 is counted and skipped on both sides; on the host, another framing version
 ends the link.
 
+A body is at most `MAX_POSTCARD_BYTES` octets and a frame at most
+`MAX_WIRE_FRAME_BYTES`, the same constants of this crate on both sides: the
+encoder refuses a longer body, and the decoder counts a longer frame as an
+overflow and skips it.
+
 ## The channel
 
 The host decides what a device may send. The device sends a frame only as
@@ -39,7 +44,7 @@ it.
 ## Image keys
 
 A boot's first frame is its `base::Hello`: how many keys the image serves, a
-digest of them, its payload limits and the image's identity (`image_crc32`,
+digest of them and the image's identity (`image_crc32`,
 on a staged image the stage-two payload CRC-32 the bootstrap checked and the
 image bundle records). The host refuses a board that runs another image than
 the one it built. The host pages the sorted keys with

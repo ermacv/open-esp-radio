@@ -35,7 +35,7 @@ impl Feeder {
 
 fn intake() -> Feeder {
     Feeder {
-        intake: Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0, 0),
+        intake: Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0),
         decoder: oer_protocols_hil_protocol::FrameDecoder::new(),
     }
 }

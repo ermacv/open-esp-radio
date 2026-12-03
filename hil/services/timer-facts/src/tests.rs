@@ -84,7 +84,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
 }
 
 #[test]
-fn every_request_fits_the_images_payload_bound() {
+fn every_request_fits_one_frame() {
     for length in [
         encoded_length(&Calibrate),
         encoded_length(&Run {
@@ -115,7 +115,7 @@ fn every_request_fits_the_images_payload_bound() {
         encoded_length(&Concurrent::Stop),
         encoded_length(&Words),
     ] {
-        assert!(length <= usize::from(MAXIMUM_PAYLOAD_BYTES));
+        assert!(length <= MAX_POSTCARD_BYTES, "{length} bytes");
     }
 }
 

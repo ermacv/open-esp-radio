@@ -1354,8 +1354,5 @@ oer_protocols_hil_agent::service! {
     }
 }
 
-/// The largest request payload either image takes.
-pub const MAXIMUM_PAYLOAD_BYTES: u16 = 16;
-
 #[cfg(test)]
 mod tests;

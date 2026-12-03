@@ -9,7 +9,15 @@ use oer_tools_lab_client::{
 };
 use oer_tools_lab_records::claims::Claim;
 
+use oer_tools_os_process::{
+    ending::{EndFailed, Ending},
+    grace::Grace,
+};
+
 use crate::Result;
+
+#[cfg(test)]
+mod tests;
 
 /// This command's connection to the service.
 pub(crate) fn client() -> Result<Client> {
@@ -73,34 +81,81 @@ pub(crate) fn command(
     let mut child = if std::io::stdin().is_terminal() {
         Child::Foreground(oer_tools_os_process::foreground::Child::spawn(
             &mut command,
+            GRACE,
         )?)
     } else {
-        Child::Owned(
-            oer_tools_os_process::owned::Child::spawn_with_shutdown_grace(&mut command, GRACE)?,
-        )
+        Child::Owned(oer_tools_os_process::owned::Child::spawn_with_grace(
+            &mut command,
+            GRACE,
+        )?)
     };
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Ended::Exited(
-                oer_tools_os_process::exit_code(status),
-                status.success(),
-            ));
-        }
-        let ended = match client.revoked() {
-            Some(reason) => Ended::Revoked(reason),
-            None if oer_tools_os_process::cancellation_requested() => Ended::Cancelled,
-            None => {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                continue;
-            }
-        };
-        child.stop()?;
-        return Ok(ended);
-    }
+    supervise(&mut child, || client.revoked())
 }
 
-/// How long a stopped command has to end before it is killed.
-const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a stopped command has to end before it is killed: it may be a
+/// tool that ends a session on the stand.
+const GRACE: Grace = oer_tools_os_process::grace::RUNS_A_SESSION_ENDER;
+
+/// Why a leased command is ended.
+enum Why {
+    /// It exited by itself.
+    Exited,
+    Revoked(String),
+    Cancelled,
+    /// Its state could not be read.
+    Unknown(std::io::Error),
+}
+
+/// Wait for `child` until it exits, `revoked` names a reason or this command
+/// is cancelled; then end it by its stop, on every path, and answer how.
+fn supervise(child: &mut Child, mut revoked: impl FnMut() -> Option<String>) -> Result<Ended> {
+    let why = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break Why::Exited,
+            Ok(None) => {}
+            Err(error) => break Why::Unknown(error),
+        }
+        match revoked() {
+            Some(reason) => break Why::Revoked(reason),
+            None if oer_tools_os_process::cancellation_requested() => break Why::Cancelled,
+            None => std::thread::sleep(std::time::Duration::from_millis(200)),
+        }
+    };
+    let ending = child.stop();
+    if let Ok(Ending::Killed { grace, .. }) = ending {
+        eprintln!(
+            "stand: the command did not end within its grace of {} s and was killed",
+            grace.duration().as_secs()
+        );
+    }
+    answer(why, ending)
+}
+
+/// How a leased command ended, from why it was ended and its stop's
+/// answer. A revocation or an unreadable state whose stop failed too keeps
+/// both; an exited or cancelled command whose stop failed is that failure.
+fn answer<E>(why: Why, ending: std::result::Result<Ending, E>) -> Result<Ended>
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    match (why, ending) {
+        (Why::Unknown(error), Ok(_)) => Err(error.into()),
+        (Why::Unknown(error), Err(end)) => {
+            Err(format!("{error}; and the command could not be ended: {end}").into())
+        }
+        (Why::Revoked(reason), Err(end)) => Err(format!(
+            "the lease ended: {reason}; and the command could not be ended: {end}"
+        )
+        .into()),
+        (Why::Exited | Why::Cancelled, Err(end)) => Err(end.into()),
+        (Why::Exited, Ok(ending)) => Ok(Ended::Exited(
+            oer_tools_os_process::exit_code(ending.status()),
+            ending.status().success(),
+        )),
+        (Why::Revoked(reason), Ok(_)) => Ok(Ended::Revoked(reason)),
+        (Why::Cancelled, Ok(_)) => Ok(Ended::Cancelled),
+    }
+}
 
 /// A command run under a lease.
 enum Child {
@@ -116,14 +171,12 @@ impl Child {
         }
     }
 
-    fn stop(&mut self) -> Result<()> {
+    /// End the command with the grace of its spawn.
+    fn stop(&mut self) -> std::result::Result<Ending, EndFailed> {
         match self {
-            Self::Foreground(child) => {
-                child.terminate(GRACE)?;
-            }
-            Self::Owned(child) => child.kill()?,
+            Self::Foreground(child) => child.terminate(),
+            Self::Owned(child) => child.stop(),
         }
-        Ok(())
     }
 }
 

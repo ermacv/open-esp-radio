@@ -614,10 +614,7 @@ oer_protocols_hil_agent::image_keys! {
     KEYS = [Request]
 }
 
-const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
-    keys: KEYS,
-    maximum_payload_bytes: service::MAXIMUM_PAYLOAD_BYTES,
-};
+const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image { keys: KEYS };
 
 /// The console's state: only the console's task touches it.
 static WRITER: static_cell::ConstStaticCell<oer_hil_agent::Writer> =

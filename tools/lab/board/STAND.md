@@ -16,14 +16,17 @@ its one caller, puts them together for its clients.
 | `openocd` | The one OpenOCD: located in the ESP-IDF tools of the shared cache; reset, register reads without a reset, flash programming |
 | `boards` | The Espressif USB Serial/JTAG boards attached to the host, from sysfs: each one's USB location, MAC and tty |
 | `hub` | The hub port that powers a board, found from its USB location and `uhubctl`'s status, and whether the board's place and the stand file's hub policy let it be switched off |
-| `power` | Hub port power through `uhubctl`: on, cycles and the proof of power loss; its report's parser is `oer_tools_lab_model::hubs` |
+| `power` | Hub port power through `uhubctl`: on, cycles and the proof of power loss; what powers a board (no `power` in its ladder, its port, or why the port is unknown); its report's parser is `oer_tools_lab_model::hubs`, which refuses a report at its first line that is neither a hub's header nor a port |
 | `console` | The one serial line reader, bounded reads and the ROM's reset line |
 
 A board's start policy belongs to its chip profile: `reset` (the writer's
 hard reset starts the image, esp32s31) or `power-on` (the writer leaves the
 ROM in its download mode; a power-on reset of the board's hub port starts
-the image, an RTS reset on a board that does not reset by power; an RTS reset
-out of download mode starts an esp32c5's image with its USB console silent).
+the image, an RTS reset on a board whose reset ladder has no `power`; an RTS
+reset out of download mode starts an esp32c5's image with its USB console
+silent). A board whose ladder lists `power` on a hub port that is not found
+(not attached, `uhubctl`'s report unread, or the hub's policy refusing it)
+is refused there with the cause: its image stays written and not started.
 
 ```console
 cargo test -p oer-tools-lab-board

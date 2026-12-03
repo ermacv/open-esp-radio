@@ -23,6 +23,46 @@ pub fn start_ticks(pid: u32) -> Option<u64> {
     field(&stat_fields(pid)?, 22)
 }
 
+/// Whether a stat line's process runs in process group `group`: it is in
+/// the group (field 5) and has not exited (state, field 3, is neither a
+/// zombie nor dead).
+fn runs_in_group(fields: &[String], group: u64) -> bool {
+    let running = fields
+        .first()
+        .is_some_and(|state| state != "Z" && state != "X");
+    running && field(fields, 5) == Some(group)
+}
+
+/// Whether a process other than `leader` runs in `leader`'s process group.
+/// A process that left between the listing and its read is not one.
+pub(crate) fn group_has_others(leader: u32) -> std::io::Result<bool> {
+    for entry in std::fs::read_dir("/proc")? {
+        let Some(pid) = entry?
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid != leader
+            && stat_fields(pid).is_some_and(|fields| runs_in_group(&fields, u64::from(leader)))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether process `pid` runs: it exists and has not exited.
+#[cfg(test)]
+pub(crate) fn runs(pid: u32) -> bool {
+    stat_fields(pid).is_some_and(|fields| {
+        fields
+            .first()
+            .is_some_and(|state| state != "Z" && state != "X")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -37,5 +77,16 @@ mod tests {
             field(&fields_after_command("42 (x) S 1").unwrap(), 22),
             None
         );
+    }
+
+    #[test]
+    fn a_member_runs_in_its_group_until_it_exits() {
+        let member = fields_after_command("43 (m) S 42 42 42 0").unwrap();
+        assert!(runs_in_group(&member, 42));
+        assert!(!runs_in_group(&member, 7), "another group");
+        let zombie = fields_after_command("43 (m) Z 42 42 42 0").unwrap();
+        assert!(!runs_in_group(&zombie, 42));
+        let dead = fields_after_command("43 (m) X 42 42 42 0").unwrap();
+        assert!(!runs_in_group(&dead, 42));
     }
 }
