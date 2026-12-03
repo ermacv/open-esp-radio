@@ -27,6 +27,8 @@ pub use object::elf::{
     R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, R_RISCV_TPREL_S,
 };
 
+use object::elf::{FileFlags, RelocationType};
+
 /// The bits of the location a relocation patches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Field {
@@ -100,7 +102,7 @@ pub struct Kind {
 pub fn kind(r_type: u32) -> Kind {
     use Field as F;
     use Role as R;
-    let (name, field, role) = match r_type {
+    let (name, field, role) = match RelocationType(r_type) {
         R_RISCV_NONE => ("NONE", F::None, R::Hint),
         R_RISCV_32 => ("32", F::Data(4), R::Word),
         R_RISCV_64 => ("64", F::Data(8), R::Other),
@@ -255,16 +257,16 @@ pub struct HeaderFlags {
 /// Decode an RV32 file header's `e_flags`.
 pub fn header_flags(e_flags: u32) -> HeaderFlags {
     use object::elf::{
-        EF_RISCV_FLOAT_ABI, EF_RISCV_FLOAT_ABI_DOUBLE, EF_RISCV_FLOAT_ABI_SINGLE,
-        EF_RISCV_FLOAT_ABI_SOFT, EF_RISCV_RVE,
+        EF_RISCV_FLOAT_ABI_DOUBLE, EF_RISCV_FLOAT_ABI_SINGLE, EF_RISCV_FLOAT_ABI_SOFT, EF_RISCV_RVE,
     };
+    let e_flags = FileFlags(e_flags);
     HeaderFlags {
-        float_abi: match e_flags & EF_RISCV_FLOAT_ABI {
+        float_abi: match e_flags.riscv_float_abi() {
             EF_RISCV_FLOAT_ABI_SOFT => FloatAbi::Soft,
             EF_RISCV_FLOAT_ABI_SINGLE => FloatAbi::Single,
             EF_RISCV_FLOAT_ABI_DOUBLE => FloatAbi::Double,
             _ => FloatAbi::Quad,
         },
-        rve: e_flags & EF_RISCV_RVE != 0,
+        rve: e_flags.contains(EF_RISCV_RVE),
     }
 }

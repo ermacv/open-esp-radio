@@ -154,38 +154,91 @@ fn espflash_is_a_host_tool_only() {
     assert_eq!(manifest_uses(&manifest, Side::Target), 1);
 }
 
-#[test]
-fn the_lock_has_no_vendor_platform_packages() {
-    let lock: toml::Value =
-        toml::from_str(include_str!("../../../../Cargo.lock")).expect("lock parses");
-    let packages = lock["package"].as_array().expect("locked packages");
+/// The `esp-*` packages host `espflash` pulls in, which no other package may
+/// depend on:
+/// - `esp-idf-part`: the image format (ESP-IDF partition tables and images);
+/// - `esp-metadata-generated`: its chip metadata (the memory regions by which
+///   espflash places an image's segments).
+const ESPFLASH_ONLY: [&str; 2] = ["esp-idf-part", "esp-metadata-generated"];
+
+/// What the lock `text` holds against the rule: each package other than
+/// `espflash` that depends on one of [`ESPFLASH_ONLY`], and each other
+/// `esp-*` or `esp32*` package.
+fn lock_refusals(text: &str) -> Vec<String> {
+    let lock: toml::Value = toml::from_str(text).expect("lock parses");
+    let packages = lock
+        .get("package")
+        .and_then(toml::Value::as_array)
+        .expect("locked packages");
+    let mut refusals = Vec::new();
     for package in packages {
-        let name = package["name"].as_str().expect("package name");
+        let name = package
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .expect("package name");
         if name == "espflash" {
             continue;
         }
-        if name == "esp-idf-part" {
-            // espflash uses this host-only partition format internally. No
-            // workspace manifest may depend on it; only espflash may pull it in.
-            for user in packages {
-                if user
-                    .get("dependencies")
-                    .and_then(toml::Value::as_array)
-                    .is_some_and(|deps| {
-                        deps.iter().any(|dep| {
-                            dep.as_str()
-                                .is_some_and(|dep| dep.split(' ').next() == Some(name))
-                        })
-                    })
-                {
-                    assert_eq!(user["name"].as_str(), Some("espflash"));
-                }
+        let dependencies = package
+            .get("dependencies")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .filter_map(|dependency| dependency.split(' ').next());
+        for dependency in dependencies {
+            if ESPFLASH_ONLY.contains(&dependency) {
+                refusals.push(format!("{name} depends on {dependency}"));
             }
-            continue;
         }
-        assert!(
-            !name.starts_with("esp-") && !name.starts_with("esp32"),
-            "forbidden locked package: {name}"
+        if !ESPFLASH_ONLY.contains(&name) && (name.starts_with("esp-") || name.starts_with("esp32"))
+        {
+            refusals.push(format!("forbidden locked package: {name}"));
+        }
+    }
+    refusals
+}
+
+#[test]
+fn the_lock_has_no_vendor_platform_packages() {
+    assert_eq!(
+        lock_refusals(include_str!("../../../../Cargo.lock")),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn only_espflash_depends_on_its_two_host_packages_and_no_other_esp_package_is_locked() {
+    let espflash = r#"version = 4
+
+[[package]]
+name = "espflash"
+version = "4.7.0"
+dependencies = ["esp-idf-part", "esp-metadata-generated"]
+
+[[package]]
+name = "esp-idf-part"
+version = "0.6.0"
+
+[[package]]
+name = "esp-metadata-generated"
+version = "0.5.3"
+"#;
+    assert_eq!(lock_refusals(espflash), Vec::<String>::new());
+    for dependency in ESPFLASH_ONLY {
+        let lock = format!(
+            "{espflash}\n[[package]]\nname = \"oer-tools-other\"\nversion = \"0.1.0\"\ndependencies = [\"{dependency} 0.1.0\"]\n"
+        );
+        assert_eq!(
+            lock_refusals(&lock),
+            [format!("oer-tools-other depends on {dependency}")]
+        );
+    }
+    for name in ["esp-hal", "esp32s3"] {
+        let lock = format!("{espflash}\n[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\n");
+        assert_eq!(
+            lock_refusals(&lock),
+            [format!("forbidden locked package: {name}")]
         );
     }
 }

@@ -244,7 +244,7 @@ fn relax_with_null_symbol_is_metadata_not_a_missing_definition() {
         .unwrap();
     // Replace the third relocation with a valid r_sym=0 RELAX marker.
     let info = offset as usize + 2 * 12 + 4;
-    bytes[info..info + 4].copy_from_slice(&object::elf::R_RISCV_RELAX.to_le_bytes());
+    bytes[info..info + 4].copy_from_slice(&object::elf::R_RISCV_RELAX.0.to_le_bytes());
     let f = analyze(bytes);
     assert!(f.records.iter().any(|r| matches!(r, FunctionRecord::Reference { raw, reference_kind: ReferenceKind::Metadata, known: true, .. } if raw.target.definition == SymbolDefinition::Null && raw.target.symbol.index == 0)));
 }

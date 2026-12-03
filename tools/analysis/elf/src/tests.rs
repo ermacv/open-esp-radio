@@ -94,12 +94,12 @@ fn relocatable_code_carries_its_relocation_sites() {
         [
             Site {
                 offset: 0,
-                r_type: rv32::R_RISCV_HI20,
+                r_type: rv32::R_RISCV_HI20.0,
                 reference: Reference::Symbol("data".into()),
             },
             Site {
                 offset: 4,
-                r_type: rv32::R_RISCV_LO12_I,
+                r_type: rv32::R_RISCV_LO12_I.0,
                 reference: Reference::Symbol("data".into()),
             },
         ]
@@ -223,26 +223,26 @@ fn each_field_masks_exactly_its_immediate_bits() {
     };
     let word = |bytes: &[u8]| u32::from_le_bytes(bytes[..4].try_into().unwrap());
     let half = |bytes: &[u8]| u16::from_le_bytes(bytes[..2].try_into().unwrap());
-    assert_eq!(word(&masked(rv32::R_RISCV_HI20, 4)), 0x0000_0fff);
-    assert_eq!(word(&masked(rv32::R_RISCV_JAL, 4)), 0x0000_0fff);
-    assert_eq!(word(&masked(rv32::R_RISCV_LO12_I, 4)), 0x000f_ffff);
-    assert_eq!(word(&masked(rv32::R_RISCV_LO12_S, 4)), 0x01ff_f07f);
-    assert_eq!(word(&masked(rv32::R_RISCV_BRANCH, 4)), 0x01ff_f07f);
-    let call = masked(rv32::R_RISCV_CALL, 8);
+    assert_eq!(word(&masked(rv32::R_RISCV_HI20.0, 4)), 0x0000_0fff);
+    assert_eq!(word(&masked(rv32::R_RISCV_JAL.0, 4)), 0x0000_0fff);
+    assert_eq!(word(&masked(rv32::R_RISCV_LO12_I.0, 4)), 0x000f_ffff);
+    assert_eq!(word(&masked(rv32::R_RISCV_LO12_S.0, 4)), 0x01ff_f07f);
+    assert_eq!(word(&masked(rv32::R_RISCV_BRANCH.0, 4)), 0x01ff_f07f);
+    let call = masked(rv32::R_RISCV_CALL.0, 8);
     assert_eq!((word(&call), word(&call[4..])), (0x0000_0fff, 0x000f_ffff));
-    assert_eq!(half(&masked(rv32::R_RISCV_RVC_BRANCH, 2)), 0xe383);
-    assert_eq!(half(&masked(rv32::R_RISCV_RVC_JUMP, 2)), 0xe003);
-    assert_eq!(half(&masked(rv32::R_RISCV_RVC_LUI, 2)), 0xef83);
-    assert_eq!(masked(rv32::R_RISCV_SET6, 2), [0xc0, 0xff]);
-    assert_eq!(masked(rv32::R_RISCV_ADD16, 4), [0, 0, 0xff, 0xff]);
-    assert_eq!(masked(rv32::R_RISCV_32, 4), [0; 4]);
-    assert_eq!(masked(rv32::R_RISCV_RELAX, 4), [0xff; 4]);
+    assert_eq!(half(&masked(rv32::R_RISCV_RVC_BRANCH.0, 2)), 0xe383);
+    assert_eq!(half(&masked(rv32::R_RISCV_RVC_JUMP.0, 2)), 0xe003);
+    assert_eq!(half(&masked(rv32::R_RISCV_RVC_LUI.0, 2)), 0xef83);
+    assert_eq!(masked(rv32::R_RISCV_SET6.0, 2), [0xc0, 0xff]);
+    assert_eq!(masked(rv32::R_RISCV_ADD16.0, 4), [0, 0, 0xff, 0xff]);
+    assert_eq!(masked(rv32::R_RISCV_32.0, 4), [0; 4]);
+    assert_eq!(masked(rv32::R_RISCV_RELAX.0, 4), [0xff; 4]);
     assert_eq!(masked(42, 4), [0; 4], "an unknown type masks its word");
     let mut leb = vec![0xff, 0xff, 0x7f, 0xff];
-    rv32::mask(&mut leb, 0, rv32::R_RISCV_SET_ULEB128);
+    rv32::mask(&mut leb, 0, rv32::R_RISCV_SET_ULEB128.0);
     assert_eq!(leb, [0x80, 0x80, 0x00, 0xff]);
     let mut short = vec![0xff; 3];
-    rv32::mask(&mut short, 0, rv32::R_RISCV_HI20);
+    rv32::mask(&mut short, 0, rv32::R_RISCV_HI20.0);
     assert_eq!(short, [0xff; 3], "a part past the end is left alone");
 }
 
@@ -379,8 +379,11 @@ fn every_symbol_type_matches_the_object_reader_and_both_symbol_views() {
             weak: false,
             section: SymbolSection::Section(text),
             flags: SymbolFlags::Elf {
-                st_info: (object::elf::STB_GLOBAL << 4) | st_type,
-                st_other: object::elf::STV_DEFAULT,
+                st_info: object::elf::SymbolInfo::new(
+                    object::elf::STB_GLOBAL,
+                    object::elf::SymbolType(st_type),
+                ),
+                st_other: object::elf::STV_DEFAULT.into(),
             },
         });
     }
@@ -570,7 +573,7 @@ fn a_local_reference_is_its_offset_from_the_function_or_a_refusal() {
     };
     let site = |local| Site {
         offset: 4,
-        r_type: rv32::R_RISCV_32,
+        r_type: rv32::R_RISCV_32.0,
         reference: Reference::Local(local),
     };
     // The section's start is eight bytes before the function.

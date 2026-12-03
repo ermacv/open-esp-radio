@@ -133,7 +133,7 @@ impl SymbolKind {
     /// the ELF reader: common objects are data and GNU indirect functions text.
     pub fn of_type(st_type: u8) -> Self {
         use object::elf::*;
-        match st_type {
+        match SymbolType(st_type) {
             STT_FUNC | STT_GNU_IFUNC => Self::Text,
             STT_OBJECT | STT_COMMON => Self::Data,
             STT_SECTION => Self::Section,
@@ -243,7 +243,7 @@ impl SectionKind {
     /// Classify the raw section-header `sh_type`.
     pub fn of(sh_type: u32) -> Self {
         use object::elf::*;
-        match sh_type {
+        match object::elf::SectionType(sh_type) {
             SHT_PROGBITS => Self::Program,
             SHT_NOBITS => Self::NoBits,
             SHT_SYMTAB => Self::SymbolTable,
@@ -251,7 +251,7 @@ impl SectionKind {
             SHT_REL => Self::Rel,
             SHT_RELA => Self::Rela,
             SHT_DYNAMIC => Self::Dynamic,
-            other => Self::Other(other),
+            other => Self::Other(other.0),
         }
     }
 }
@@ -274,17 +274,17 @@ pub struct ProgramHeader {
 impl ProgramHeader {
     /// `PF_R`.
     pub fn readable(&self) -> bool {
-        self.flags & object::elf::PF_R != 0
+        self.flags & object::elf::PF_R.0 != 0
     }
 
     /// `PF_W`.
     pub fn writable(&self) -> bool {
-        self.flags & object::elf::PF_W != 0
+        self.flags & object::elf::PF_W.0 != 0
     }
 
     /// `PF_X`.
     pub fn executable(&self) -> bool {
-        self.flags & object::elf::PF_X != 0
+        self.flags & object::elf::PF_X.0 != 0
     }
 }
 
@@ -570,13 +570,13 @@ impl<'data> Elf<'data> {
                         object::elf::PT_DYNAMIC => ProgramHeaderKind::Dynamic,
                         object::elf::PT_INTERP => ProgramHeaderKind::Interpreter,
                         object::elf::PT_TLS => ProgramHeaderKind::Tls,
-                        other => ProgramHeaderKind::Other(other),
+                        other => ProgramHeaderKind::Other(other.0),
                     },
                     address: header.p_vaddr(endian).into(),
                     file_offset: header.p_offset(endian).into(),
                     file_size: header.p_filesz(endian).into(),
                     memory_size: header.p_memsz(endian).into(),
-                    flags: header.p_flags(endian),
+                    flags: header.p_flags(endian).0,
                 })
                 .collect()
         }
@@ -590,7 +590,7 @@ impl<'data> Elf<'data> {
     /// The raw `e_flags` of the file header.
     pub fn header_flags(&self) -> u32 {
         match self.file.flags() {
-            object::FileFlags::Elf { e_flags, .. } => e_flags,
+            object::FileFlags::Elf { e_flags, .. } => e_flags.0,
             _ => 0,
         }
     }
@@ -637,7 +637,7 @@ impl<'data> Elf<'data> {
             size: segment.size(),
             executable: matches!(
                 segment.flags(),
-                object::SegmentFlags::Elf { p_flags } if p_flags & object::elf::PF_X != 0
+                object::SegmentFlags::Elf { p_flags, .. } if p_flags.contains(object::elf::PF_X)
             ),
             data: segment.data().unwrap_or_default(),
         })
@@ -894,7 +894,7 @@ fn raw_symbol<'data>(entry: object::Symbol<'data, '_>) -> RawSymbol<'data> {
 
 fn symbol_kind(entry: &object::Symbol<'_, '_>) -> SymbolKind {
     match entry.flags() {
-        object::SymbolFlags::Elf { st_info, .. } => SymbolKind::of_type(st_info & 0xf),
+        object::SymbolFlags::Elf { st_info, .. } => SymbolKind::of_type(st_info.st_type().0),
         _ => SymbolKind::Unknown,
     }
 }
@@ -918,7 +918,7 @@ fn section<'data>(
     header: &object::Section<'data, '_>,
 ) -> Section<'data> {
     let flags = classify::SectionFlags(match header.flags() {
-        object::SectionFlags::Elf { sh_flags } => sh_flags,
+        object::SectionFlags::Elf { sh_flags, .. } => sh_flags.0,
         _ => 0,
     });
     // Only `SHT_NOBITS` (and the null section) occupy no file bytes.
@@ -956,13 +956,13 @@ fn elf_section_header(file: &object::File<'_>, index: usize) -> (u32, u32) {
             .elf_section_table()
             .section(index)
             .map_or((0, 0), |header| {
-                (header.sh_type(elf.endian()), header.sh_info(elf.endian()))
+                (header.sh_type(elf.endian()).0, header.sh_info(elf.endian()))
             }),
         object::File::Elf64(elf) => elf
             .elf_section_table()
             .section(index)
             .map_or((0, 0), |header| {
-                (header.sh_type(elf.endian()), header.sh_info(elf.endian()))
+                (header.sh_type(elf.endian()).0, header.sh_info(elf.endian()))
             }),
         _ => (0, 0),
     }
@@ -985,7 +985,7 @@ fn relocation(section: usize, at: u64, r: &object::Relocation) -> Option<Relocat
     Some(Relocation {
         section,
         at,
-        r_type,
+        r_type: r_type.0,
         target: match r.target() {
             RelocationTarget::Symbol(index) => Target::Symbol(index.0),
             RelocationTarget::Section(index) => Target::Section(index.0),

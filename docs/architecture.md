@@ -1171,8 +1171,9 @@ defines the scan's scope and limits.
 ## Hardware
 
 - **One root at reset.** The S31 workspace contains no esp-* platform
-  crates or bridges. Host `espflash` and its transitive image-format parser
-  serve image encoding and the stand. The reset root claims the chip once
+  crates or bridges. Host `espflash` and its two transitive dependencies,
+  `esp-idf-part` (the image format) and `esp-metadata-generated` (its chip
+  metadata), serve image encoding and the stand. The reset root claims the chip once
   through the PAC's single `take()`. The HAL's `Root::take` returns that
   unique owner; `Root::into_bootstrap` and `Root::into_runtime` split its
   partitions for each image's phase. Only these owned partitions grant

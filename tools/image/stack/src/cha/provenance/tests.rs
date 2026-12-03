@@ -422,7 +422,7 @@ fn one_unknown_relocation_among_typed_uses_keeps_the_function_a_candidate() {
                 section.executable
                     && file.relocations(section.index).unwrap().any(|relocation| {
                         relocation.target == oer_tools_analysis_elf::Target::Symbol(different.index)
-                            && relocation.r_type == oer_tools_analysis_elf::rv32::R_RISCV_HI20
+                            && relocation.r_type == oer_tools_analysis_elf::rv32::R_RISCV_HI20.0
                     })
             })
             .unwrap();
@@ -438,7 +438,8 @@ fn one_unknown_relocation_among_typed_uses_keeps_the_function_a_candidate() {
             .chunks_exact(12)
             .position(|entry| {
                 u32::from_le_bytes(entry[4..8].try_into().unwrap())
-                    == ((different.index as u32) << 8 | oer_tools_analysis_elf::rv32::R_RISCV_HI20)
+                    == ((different.index as u32) << 8
+                        | oer_tools_analysis_elf::rv32::R_RISCV_HI20.0)
             })
             .unwrap();
         rela.file_offset as usize + index * 12 + 4
@@ -527,11 +528,19 @@ fn the_resolver_uses_prepared_metadata_when_debug_sections_cannot_be_loaded_agai
     let flags = shoff + info * 40 + 8;
     // Marking the already prepared debug section compressed makes any
     // subsequent DebugSections::load fail while preserving machine code.
-    elf[flags..flags + 4].copy_from_slice(&object::elf::SHF_COMPRESSED.to_le_bytes());
+    elf[flags..flags + 4].copy_from_slice(
+        &u32::try_from(object::elf::SHF_COMPRESSED.0)
+            .unwrap()
+            .to_le_bytes(),
+    );
     // Corrupt only the retained source's section flags, in the same buffer.
     // All prepared DIE and storage identities still refer to this image.
     std::rc::Rc::get_mut(types.source.as_mut().unwrap()).unwrap()[flags..flags + 4]
-        .copy_from_slice(&object::elf::SHF_COMPRESSED.to_le_bytes());
+        .copy_from_slice(
+            &u32::try_from(object::elf::SHF_COMPRESSED.0)
+                .unwrap()
+                .to_le_bytes(),
+        );
     with_facts(&elf, |image| {
         assert!(oer_tools_analysis_elf::dwarf::DebugSections::load(image.file()).is_err());
         let mut keep = ledger();
