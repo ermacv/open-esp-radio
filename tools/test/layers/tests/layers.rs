@@ -11687,12 +11687,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/os/process/src/lib.rs",
-        "clippy::unwrap_in_result",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/os/process/src/lib.rs",
         "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11700,8 +11694,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/os/process/src/lib.rs",
         "unsafe_code",
-        4,
-        "adopts the inherited lease descriptor and clears its variable / forks the guardian process over a pipe / pre-exec child setup calls async-signal-safe libc / signals the owned process group",
+        3,
+        "adopts the inherited lease descriptor and clears its variable / forks the guardian process over a pipe / pre-exec child setup calls async-signal-safe libc",
     ),
     (
         "tools/os/process/src/lib.rs",

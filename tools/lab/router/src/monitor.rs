@@ -691,7 +691,7 @@ pub mod ssh {
                     within,
                 ));
             if waited.is_err() {
-                let _ = self.child.kill();
+                let _ = self.child.stop();
             }
             // The stream stops its reader whatever the source does.
             let read = self.stream.close(clock, until);

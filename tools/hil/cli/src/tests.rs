@@ -35,7 +35,7 @@ fn role() {
             let _signals = oer_tools_os_process::install_signal_handlers().unwrap();
             let _ = super::owned(
                 &mut this_binary("scenario", &directory),
-                Duration::from_secs(1),
+                oer_tools_os_process::grace::NOTHING_TO_RELEASE,
             );
         }
         "scenario" => {

@@ -1,0 +1,236 @@
+//! The answering ends through the public API, with real children. The test
+//! binary plays every process: `role` is a test that does nothing unless
+//! [`ROLE`] names a part. No assertion depends on how long anything took: a
+//! grace that must pass is spent at once, one that must not is long.
+
+use super::Child;
+use crate::{
+    deadline::Deadline,
+    ending::{Ending, Outcome},
+    grace::{self, Grace},
+    proc::runs,
+};
+use std::{
+    os::unix::process::ExitStatusExt,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Arc, atomic::AtomicBool},
+    time::{Duration, Instant},
+};
+
+const ROLE: &str = "OER_TOOLS_OS_PROCESS_TEST_ROLE";
+const DIRECTORY: &str = "OER_TOOLS_OS_PROCESS_TEST_DIRECTORY";
+
+/// What a role that ends by itself panics with: libtest then exits with
+/// [`FAILED`].
+const FAILS: &str = "this role ends by itself, as a failed test";
+/// The exit code of a test binary whose test failed.
+const FAILED: i32 = 101;
+
+/// A grace that must not pass in a test.
+const LONG: Grace = grace::ENDS_A_STAND_SESSION;
+
+/// This binary running only the `role` test as `role`.
+fn this_binary(role: &str, directory: &Path) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "owned::tests::role",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(ROLE, role)
+        .env(DIRECTORY, directory)
+        // A role's own report, a failure among them, is not this test's.
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
+}
+
+/// Write `text` to `name` in `directory` at once, so a reader sees all of it
+/// or nothing.
+fn publish(directory: &Path, name: &str, text: &str) {
+    let temporary = directory.join(format!("{name}.tmp"));
+    std::fs::write(&temporary, text).unwrap();
+    std::fs::rename(temporary, directory.join(name)).unwrap();
+}
+
+/// The pid `name` in `directory` holds, once it is there.
+fn published_pid(path: PathBuf) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !path.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::read_to_string(&path).unwrap().parse().unwrap()
+}
+
+/// SIGTERM does not end this process.
+fn ignore_sigterm() {
+    signal_hook::flag::register(
+        signal_hook::consts::SIGTERM,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+}
+
+#[test]
+fn role() {
+    let Some(role) = std::env::var_os(ROLE) else {
+        return;
+    };
+    let directory = PathBuf::from(std::env::var_os(DIRECTORY).unwrap());
+    let me = std::process::id().to_string();
+    match role.to_str().unwrap() {
+        "sleeps" => {
+            publish(&directory, "sleeper", &me);
+            std::thread::sleep(Duration::from_secs(120));
+        }
+        "fails" => panic!("{FAILS}"),
+        "fails-leaving-a-descendant" => {
+            let mut descendant = this_binary("sleeps", &directory).spawn().unwrap();
+            published_pid(directory.join("sleeper"));
+            publish(&directory, "descendant", &descendant.id().to_string());
+            // It runs: this does not wait, and the descendant is left.
+            let _ = descendant.try_wait();
+            panic!("{FAILS}");
+        }
+        "ignores-sigterm" => {
+            ignore_sigterm();
+            let mut descendant = this_binary("ignores-sigterm-alone", &directory)
+                .spawn()
+                .unwrap();
+            published_pid(directory.join("descendant"));
+            publish(&directory, "leader", &me);
+            std::thread::sleep(Duration::from_secs(120));
+            let _ = descendant.wait();
+        }
+        "ignores-sigterm-alone" => {
+            ignore_sigterm();
+            publish(&directory, "descendant", &me);
+            std::thread::sleep(Duration::from_secs(120));
+        }
+        "tool" => {
+            let _signals = crate::install_signal_handlers().unwrap();
+            let mut child =
+                Child::spawn_with_grace(&mut this_binary("sleeps", &directory), LONG).unwrap();
+            let answer = match child.wait_or_end(Deadline::never()) {
+                Ok(Outcome::Cancelled(Ending::WithinGrace(status))) => {
+                    format!("cancelled within its grace by {:?}", status.signal())
+                }
+                other => format!("unexpected {other:?}"),
+            };
+            publish(&directory, "answer", &answer);
+        }
+        other => panic!("unknown role {other}"),
+    }
+}
+
+#[test]
+fn a_child_that_exits_by_itself_is_answered_and_its_descendant_ended() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut child = Child::spawn_with_grace(
+        &mut this_binary("fails-leaving-a-descendant", directory.path()),
+        LONG,
+    )
+    .unwrap();
+    let outcome = child.wait_or_end(Deadline::never()).unwrap();
+    assert!(
+        matches!(outcome, Outcome::Exited(status) if status.code() == Some(FAILED)),
+        "{outcome:?}"
+    );
+    let descendant = published_pid(directory.path().join("descendant"));
+    assert!(!runs(descendant), "the descendant outlived the wait");
+}
+
+#[test]
+fn a_passed_deadline_ends_the_child_on_sigterm_within_its_grace() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut child =
+        Child::spawn_with_grace(&mut this_binary("sleeps", directory.path()), LONG).unwrap();
+    let passed = Deadline::after(Instant::now(), Duration::ZERO);
+    let outcome = child.wait_or_end(passed).unwrap();
+    assert!(
+        matches!(
+            outcome,
+            Outcome::DeadlinePassed(Ending::WithinGrace(status))
+                if status.signal() == Some(libc::SIGTERM)
+        ),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_child_that_ignores_sigterm_is_killed_with_its_descendant_once_its_grace_is_spent() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut child = Child::spawn_with_grace(
+        &mut this_binary("ignores-sigterm", directory.path()),
+        grace::SPENT,
+    )
+    .unwrap();
+    let leader = published_pid(directory.path().join("leader"));
+    let descendant = published_pid(directory.path().join("descendant"));
+    let ending = child.stop().unwrap();
+    assert!(
+        matches!(
+            ending,
+            Ending::Killed { status, grace }
+                if status.signal() == Some(libc::SIGKILL) && grace == grace::SPENT
+        ),
+        "{ending:?}"
+    );
+    assert!(!runs(leader), "the leader outlived the stop");
+    assert!(!runs(descendant), "the descendant outlived the stop");
+}
+
+#[test]
+fn a_stop_ends_a_running_child_within_its_grace_and_a_second_answers_the_same() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut child =
+        Child::spawn_with_grace(&mut this_binary("sleeps", directory.path()), LONG).unwrap();
+    let first = child.stop().unwrap();
+    assert!(
+        matches!(first, Ending::WithinGrace(status) if status.signal() == Some(libc::SIGTERM)),
+        "{first:?}"
+    );
+    assert_eq!(child.stop().unwrap(), first);
+    assert_eq!(child.try_wait().unwrap(), Some(first.status()));
+    assert_eq!(
+        child.wait_or_end(Deadline::never()).unwrap(),
+        Outcome::EndedBefore(first)
+    );
+}
+
+#[test]
+fn a_stop_after_the_child_exited_by_itself_answers_its_status() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut child =
+        Child::spawn_with_grace(&mut this_binary("fails", directory.path()), LONG).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let exited = loop {
+        match child.try_wait().unwrap() {
+            Some(status) => break status,
+            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            None => panic!("the child did not exit"),
+        }
+    };
+    assert_eq!(exited.code(), Some(FAILED));
+    assert_eq!(child.stop().unwrap(), Ending::ExitedBefore(exited));
+}
+
+#[test]
+fn a_cancelled_tool_ends_its_child_and_answers_cancelled() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut tool = this_binary("tool", directory.path()).spawn().unwrap();
+    published_pid(directory.path().join("sleeper"));
+    rustix::process::kill_process(
+        rustix::process::Pid::from_child(&tool),
+        rustix::process::Signal::TERM,
+    )
+    .unwrap();
+    assert!(tool.wait().unwrap().success());
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("answer")).unwrap(),
+        format!("cancelled within its grace by {:?}", Some(libc::SIGTERM))
+    );
+}
