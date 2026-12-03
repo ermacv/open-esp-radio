@@ -23,6 +23,12 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - name: Format
         run: cargo fmt --all -- --check
+      - name: Dependencies
+        # Advisories, duplicate versions and sources by deny.toml; a stale
+        # entry of its lists is a warning, which `-D warnings` refuses.
+        run: |
+          cargo install cargo-deny --locked --version 0.22.3
+          cargo deny check -D warnings advisories bans sources
       - name: Pinned ESP-IDF sources
         # The IEEE 802.15.4 host stand compiles the pinned ESP-IDF driver
         # sources in its build script; fetch exactly those pins.
