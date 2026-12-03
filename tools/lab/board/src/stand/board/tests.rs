@@ -130,11 +130,20 @@ fn a_power_on_start_on_an_unknown_port_is_refused_with_the_image_written() {
     board.start(Start::Reset).unwrap();
 }
 
-/// A rung whose reset fails before it acts, or answers `console`, and
+/// A rung whose reset answers `answer`, its console or its error, and
 /// counts its resets.
 struct Fake {
     resets: std::cell::Cell<u32>,
-    console: Option<&'static str>,
+    answer: Result<&'static str, &'static str>,
+}
+
+impl Fake {
+    fn new(answer: Result<&'static str, &'static str>) -> Self {
+        Self {
+            resets: std::cell::Cell::new(0),
+            answer,
+        }
+    }
 }
 
 impl Rung for Fake {
@@ -144,40 +153,34 @@ impl Rung for Fake {
 
     fn reset(&self) -> crate::stand::Result<Option<String>> {
         self.resets.set(self.resets.get() + 1);
-        match self.console {
-            Some(console) => Ok(Some(console.to_owned())),
-            None => Err("OpenOCD is not installed".into()),
+        match self.answer {
+            Ok(console) => Ok(Some(console.to_owned())),
+            Err(error) => Err(error.into()),
         }
     }
 }
 
 #[test]
-fn the_first_rung_that_cannot_be_taken_is_refused_by_its_name() {
-    let failing = Fake {
-        resets: std::cell::Cell::new(0),
-        console: None,
-    };
-    let refusal = first_rung(ResetStep::Jtag, &failing).unwrap_err();
+fn a_first_rung_that_fails_before_it_acts_is_the_failure_by_its_name() {
+    let failing = Fake::new(Err("OpenOCD is not installed"));
+    let failure = first_rung(ResetStep::Jtag, &failing).unwrap_err();
     assert_eq!(
-        refusal,
-        RestartRefused::FirstRung {
+        failure,
+        RestartFailed::FirstRung {
             step: ResetStep::Jtag,
             why: "OpenOCD is not installed".to_owned(),
         }
     );
-    let text = refusal.to_string();
+    let text = failure.to_string();
     assert!(
-        text.contains("first reset, `jtag`, could not be taken"),
+        text.contains("first reset, `jtag`, failed: OpenOCD is not installed"),
         "{text}"
     );
     assert!(text.contains("no other reset was tried"), "{text}");
-    assert!(text.ends_with(refusal.fix()), "{text}");
+    assert!(text.ends_with(failure.fix()), "{text}");
     assert_eq!(failing.resets.get(), 1);
     // A rung that ran answers what its reset read.
-    let running = Fake {
-        resets: std::cell::Cell::new(0),
-        console: Some("rst:0x1 boot:0x8"),
-    };
+    let running = Fake::new(Ok("rst:0x1 boot:0x8"));
     assert_eq!(
         first_rung(ResetStep::Jtag, &running),
         Ok(Some("rst:0x1 boot:0x8".to_owned()))
@@ -185,7 +188,38 @@ fn the_first_rung_that_cannot_be_taken_is_refused_by_its_name() {
 }
 
 #[test]
-fn a_restart_takes_only_the_first_rung_and_refuses_with_it() {
+fn a_first_rung_that_fails_after_it_acted_is_a_failure_naming_the_act_not_a_refusal() {
+    // A power rung's fault after its port was switched off and on: the
+    // board was touched, and the failure carries the rung's error as it
+    // came, which says so.
+    let cycled = "the port was switched off and on again, but whether the board left USB and \
+                  returned could not be read: the serial ports could not be enumerated: no udev";
+    let rung = Fake::new(Err(cycled));
+    let failure = first_rung(ResetStep::Power, &rung).unwrap_err();
+    assert_eq!(
+        failure,
+        RestartFailed::FirstRung {
+            step: ResetStep::Power,
+            why: cycled.to_owned(),
+        }
+    );
+    let text = failure.to_string();
+    assert!(
+        text.contains(&format!("first reset, `power`, failed: {cycled}")),
+        "{text}"
+    );
+    assert!(!text.contains("could not be taken"), "{text}");
+    assert!(!text.contains("refused"), "{text}");
+    assert!(
+        failure.fix().contains("says whether the board was touched"),
+        "{text}"
+    );
+    // Taken once: a reset of unknown result is not repeated.
+    assert_eq!(rung.resets.get(), 1);
+}
+
+#[test]
+fn a_restart_takes_only_the_first_rung_and_fails_with_it() {
     // A first rung of `power` on a port the hub's policy refuses: nothing is
     // switched (no port is known to switch) and the later `usb-jtag-rts` is
     // not tried.
@@ -198,10 +232,10 @@ fn a_restart_takes_only_the_first_rung_and_refuses_with_it() {
     )
     .profiled(&root())
     .unwrap();
-    let refusal = board.restart().unwrap_err();
-    let refusal = refusal.downcast_ref::<RestartRefused>().unwrap();
-    let RestartRefused::FirstRung { step, why } = refusal else {
-        panic!("{refusal:?}");
+    let failure = board.restart().unwrap_err();
+    let failure = failure.downcast_ref::<RestartFailed>().unwrap();
+    let RestartFailed::FirstRung { step, why } = failure else {
+        panic!("{failure:?}");
     };
     assert_eq!(*step, ResetStep::Power);
     assert!(why.contains("is protected"), "{why}");
@@ -211,8 +245,8 @@ fn a_restart_takes_only_the_first_rung_and_refuses_with_it() {
         .unwrap();
     let refusal = board.restart().unwrap_err();
     assert_eq!(
-        refusal.downcast_ref::<RestartRefused>(),
-        Some(&RestartRefused::NoReset)
+        refusal.downcast_ref::<RestartFailed>(),
+        Some(&RestartFailed::NoReset)
     );
 }
 

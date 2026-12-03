@@ -38,8 +38,9 @@ console. The two second ways that stay are taken only on an absence: a
 board without a `/dev/serial/by-id` link is reached by its enumerated
 port, and a reset whose own read held no ROM line has its console read
 again once its port is back. A board's restart takes the first rung of its
-ladder and only it: a rung that cannot be taken is refused by its name
-(`RestartRefused`), and no other is tried.
+ladder and only it: a ladder without a reset is refused, and a rung that
+fails is the failure by its name (`RestartFailed`), carrying the rung's own
+error, which says whether the board was touched; no other is tried.
 
 ```console
 cargo test -p oer-tools-lab-board

@@ -8,6 +8,6 @@
 
 mod board;
 
-pub use board::{Board, BoardConsole, BoardLines, ProfiledBoard, RestartRefused, Via};
+pub use board::{Board, BoardConsole, BoardLines, ProfiledBoard, RestartFailed, Via};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

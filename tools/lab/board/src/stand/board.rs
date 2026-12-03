@@ -512,11 +512,12 @@ impl ProfiledBoard {
     }
 
     /// Reset the board into its image through the first reset its stand
-    /// file lists, its one rung: the ROM's reset line it printed, or why
-    /// that rung could not be taken ([`RestartRefused`]). No later rung is
-    /// tried on a refusal.
+    /// file lists, its one rung: the ROM's reset line it printed, or its
+    /// failure ([`RestartFailed`]). A ladder without a reset is refused
+    /// before any act; a rung that fails says in its own error whether it
+    /// touched the board. No later rung is tried on a failure.
     pub fn restart(&self) -> crate::stand::Result<Option<String>> {
-        let step = *self.reset.first().ok_or(RestartRefused::NoReset)?;
+        let step = *self.reset.first().ok_or(RestartFailed::NoReset)?;
         let banner = first_rung(step, &*self.rung(step))?;
         self.line_after(banner.as_deref())
     }
@@ -588,38 +589,40 @@ impl ProfiledBoard {
     }
 }
 
-/// Why [`ProfiledBoard::restart`] did not reset the board through its first
+/// Why [`ProfiledBoard::restart`] gave no reset through the board's first
 /// rung. No later rung was tried.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RestartRefused {
-    /// The board's ladder lists no reset.
+pub enum RestartFailed {
+    /// The board's ladder lists no reset: the one refusal, before any act.
     NoReset,
-    /// The ladder's first rung, `step`, could not be taken.
+    /// The ladder's first rung, `step`, failed with `why`, the rung's own
+    /// error, which says whether the board was touched: a refusal before
+    /// the rung acted, or a fault after it (a port switched off, a reset
+    /// under way, an open retried after the reset).
     FirstRung { step: ResetStep, why: String },
 }
 
-impl RestartRefused {
+impl RestartFailed {
     /// What the stand's owner does next.
     pub fn fix(&self) -> &'static str {
         match self {
             Self::NoReset => "list the board's resets in its `reset` in the stand file",
             Self::FirstRung { .. } => {
-                "mend what that reset needs, or put first in the board's `reset` in the stand \
-                 file a reset this host can take; `cargo stand board reset --via` takes any one \
-                 of them"
+                "its error says whether the board was touched; mend what that reset needs, or put \
+                 first in the board's `reset` in the stand file a reset this host can take; \
+                 `cargo stand board reset --via` takes any one of them"
             }
         }
     }
 }
 
-impl std::fmt::Display for RestartRefused {
+impl std::fmt::Display for RestartFailed {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NoReset => write!(formatter, "the board's stand file lists no reset"),
             Self::FirstRung { step, why } => write!(
                 formatter,
-                "the board's first reset, `{}`, could not be taken: {why}; no other reset was \
-                 tried",
+                "the board's first reset, `{}`, failed: {why}; no other reset was tried",
                 step.as_str()
             ),
         }?;
@@ -627,12 +630,12 @@ impl std::fmt::Display for RestartRefused {
     }
 }
 
-impl std::error::Error for RestartRefused {}
+impl std::error::Error for RestartFailed {}
 
 /// Take `rung`, the first of the ladder, of `step`: its read console, or its
-/// failure as the refusal that names it.
-fn first_rung(step: ResetStep, rung: &dyn Rung) -> Result<Option<String>, RestartRefused> {
-    rung.reset().map_err(|error| RestartRefused::FirstRung {
+/// error, as it came, inside the failure that names the rung.
+fn first_rung(step: ResetStep, rung: &dyn Rung) -> Result<Option<String>, RestartFailed> {
+    rung.reset().map_err(|error| RestartFailed::FirstRung {
         step,
         why: error.to_string(),
     })

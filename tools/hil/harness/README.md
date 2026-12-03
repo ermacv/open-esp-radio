@@ -56,7 +56,7 @@ A case talks to the device through `Cx`:
 | Method | Gives |
 | --- | --- |
 | `call`, `request` | A request's typed response; `call` turns errors into the case's failure, `request` returns them as they came |
-| `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; a first rung that cannot be taken is refused by its name and no other is tried; the boot seen last, also before a failed reset, is no reset |
+| `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; a first rung that fails is the failure by its name, with the rung's own error saying whether the board was touched, and no other is tried; the boot seen last, also before a failed reset, is no reset |
 
 A refusal, a payload of another type or a reboot fails the
 case; a request that was not sent, a request without a response, a broken
