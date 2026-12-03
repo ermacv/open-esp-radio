@@ -420,3 +420,14 @@ fn a_corrupted_whole_frame_then_text_and_a_whole_frame_delivers_it() {
         ([Some(2), None, None, None], 1)
     );
 }
+
+/// The cause of the recovery above: the frame after a failed one is
+/// delivered because the encoder opens every frame with two delimiters,
+/// the first to end what came before and the second to open the body.
+#[test]
+fn a_frame_opens_with_two_delimiters_and_then_its_body() {
+    let mut encoder = FrameEncoder::new();
+    let frame = encoder.encode(&command(5)).unwrap();
+    assert_eq!(frame.get(..2), Some(&[0, 0][..]));
+    assert_ne!(frame.get(2), Some(&0), "the body follows at once");
+}
