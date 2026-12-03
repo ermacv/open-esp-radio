@@ -1,9 +1,12 @@
 //! `--pointer-chains` and `--analyze-named` through the command line, on one
 //! relocatable object built here.
-#![allow(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "test code: a test may panic"
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        reason = "test code: the helpers outside `#[test]` functions may panic"
+    )
 )]
 use object::{
     Architecture, BinaryFormat, Endianness, RelocationFlags, SectionKind, SymbolFlags, SymbolKind,
