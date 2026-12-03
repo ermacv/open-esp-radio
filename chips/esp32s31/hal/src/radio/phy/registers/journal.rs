@@ -530,6 +530,16 @@ fn written<'a>(
         .map(|access| access.value)
 }
 
+/// The RX-DCO control field's writes of `accesses`, in their order: the
+/// value each write of its word left in the field.
+pub fn rx_dco_controls(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u8> {
+    use pac::fe::control;
+    let mask = control::BITS_22_23_OPAQUE_MASK;
+    written(accesses, "fe", control::OFFSET)
+        .map(|value| ((value & mask) >> mask.trailing_zeros()) as u8)
+        .collect()
+}
+
 /// One write of the PHY's clock-force word, read from its journal: the
 /// RX and the TX clock pair it leaves, each none when its two bits differ.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -905,6 +915,12 @@ enum HostBusy {
     /// Idle for the commands of either host before this one, counted from
     /// 0, and busy from it on.
     StuckFrom(usize),
+    /// Idle but for the first `reads` reads of the host's word after each
+    /// of `commands`, counted from 0 over both hosts.
+    BusyAfter {
+        commands: &'static [usize],
+        reads: u32,
+    },
 }
 
 impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> HostAnswers<F> {
@@ -924,24 +940,44 @@ impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> HostAnswers<F> {
             idle: HostBusy::StuckFrom(command),
         }
     }
+
+    /// Answers whose hosts read idle but for the first `reads` reads of
+    /// the host's word after each of `commands`, counted from 0 over both
+    /// hosts: completions that run out, each host idle again after them.
+    pub const fn busy_after(commands: &'static [usize], reads: u32, analog: F) -> Self {
+        Self {
+            analog,
+            idle: HostBusy::BusyAfter { commands, reads },
+        }
+    }
 }
 
 impl<F: Fn(crate::radio::phy::i2c::Address) -> Option<u8>> Answers for HostAnswers<F> {
     fn answer(&self, read: &Read<'_>) -> u32 {
         use oer_portable_mmio::journal::Direction;
         use pac::i2c_ana_mst::{i2c0_ctrl, i2c1_ctrl};
+        let commands = || {
+            read.history()
+                .iter()
+                .filter(|access| {
+                    access.block == "i2c_ana_mst"
+                        && matches!(access.offset, i2c0_ctrl::OFFSET | i2c1_ctrl::OFFSET)
+                        && access.direction == Direction::Write
+                })
+                .count()
+        };
         let idle = match self.idle {
             HostBusy::Idle(idle) => idle.idle(read.earlier, read.since_write),
-            HostBusy::StuckFrom(command) => {
-                read.history()
+            HostBusy::StuckFrom(command) => commands() <= command,
+            HostBusy::BusyAfter {
+                commands: busy,
+                reads,
+            } => {
+                let published = commands();
+                !busy
                     .iter()
-                    .filter(|access| {
-                        access.block == "i2c_ana_mst"
-                            && matches!(access.offset, i2c0_ctrl::OFFSET | i2c1_ctrl::OFFSET)
-                            && access.direction == Direction::Write
-                    })
-                    .count()
-                    <= command
+                    .any(|command| published == command.saturating_add(1))
+                    || read.since_write.is_none_or(|since| since >= reads)
             }
         };
         match read.block {

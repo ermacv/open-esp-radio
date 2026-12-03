@@ -222,39 +222,40 @@ fn pass<
         record,
         crate::record::WaitSite::CrystalDutyFrequency,
     )?;
-    let mut level = Prepared::<D, K, _>::open(counter, registers, record, site);
-    let (registers, record) = level.parts();
-    for index in 0..10 {
-        crate::analog::pbus::force(
+    let prepared = Prepared::<D, K, _>::new(
+        counter,
+        registers,
+        record,
+        site,
+        parameter.pbus_rx_path_value,
+    );
+    let search = crate::scope::within(prepared, |level| {
+        let (registers, record) = level.parts();
+        // The vendor's pass holds the RX DC offset's control cleared around
+        // the calibration, which clears it again inside: two levels.
+        crate::scope::within(
+            crate::rx::dc_offset::ControlCleared::new(&mut *registers),
+            |cleared| {
+                crate::rx::dc_offset::rx_dco::<D, K>(
+                    counter,
+                    cleared.registers(),
+                    crate::rx::dc_offset::XTAL_DUTY_CONFIGURATION,
+                    record,
+                    site,
+                )
+            },
+        )?;
+        let search = search::<D, K>(counter, registers, initial_duty, record, site)?;
+        crate::analog::i2c::write_byte(
             counter,
             registers,
-            prepare_pbus_transaction(index, parameter.pbus_rx_path_value),
+            DUTY,
+            parameter.restore_duty,
             record,
             site,
         )?;
-    }
-    // The vendor's pass holds the RX DC offset's control cleared around
-    // the calibration, which clears it again inside: the slot's two levels.
-    let mut cleared = crate::rx::dc_offset::ControlCleared::open(registers, record, site)?;
-    let (inner, inner_record) = cleared.parts();
-    crate::rx::dc_offset::rx_dco::<D, K>(
-        counter,
-        inner,
-        crate::rx::dc_offset::XTAL_DUTY_CONFIGURATION,
-        inner_record,
-        site,
-    )?;
-    cleared.end()?;
-    let search = search::<D, K>(counter, registers, initial_duty, record, site)?;
-    crate::analog::i2c::write_byte(
-        counter,
-        registers,
-        DUTY,
-        parameter.restore_duty,
-        record,
-        site,
-    )?;
-    level.end()?;
+        Ok(search)
+    })?;
     Ok(XtalDutyPassOutcome {
         frequency_code,
         best_candidate: search.best_candidate,
@@ -359,10 +360,10 @@ fn candidate_power<
     Ok(filtered / i64::from(INITIAL_SAMPLE_COUNT))
 }
 
-/// The pass's set-up as a level: the tone on, both PHY clocks on and PBUS
-/// in its debug mode, made by those writes. Its destructor is the pass's
-/// take-down on every way out; [`Prepared::end`] is the same take-down on
-/// the success arm, answering its fault.
+/// The pass's set-up as a level run by [`crate::scope::within`]: the tone
+/// on, both PHY clocks on, PBUS in its debug mode and the ten prepare
+/// force tests; its take-down the tone off, both clocks off, three restore
+/// force tests and the work mode, of known values all.
 pub(crate) struct Prepared<
     'a,
     D: crate::executor::wait::PhyShortDelay,
@@ -373,15 +374,9 @@ pub(crate) struct Prepared<
     registers: &'a mut R,
     record: &'a mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-    /// The take-down still owed. The one `Option` "A state is a sum"
-    /// admits: [`Prepared::end`] gives the owed take-down away through
-    /// `&mut self`, so that the destructor does not run it twice.
-    owed: Option<Owed>,
+    pbus_rx_path_value: u8,
     delay: core::marker::PhantomData<fn() -> D>,
 }
-
-/// A take-down owed, held by [`Prepared`] alone.
-struct Owed(());
 
 impl<
     'a,
@@ -390,23 +385,19 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > Prepared<'a, D, K, R>
 {
-    pub(crate) fn open(
+    pub(crate) fn new(
         counter: &'a K,
         registers: &'a mut R,
         record: &'a mut crate::record::PhyRecord,
         site: crate::record::WaitSite,
+        pbus_rx_path_value: u8,
     ) -> Self {
-        use oer_chips_esp32s31_hal::radio::phy::pbus;
-        crate::hardware::configure_phy_calibration_tone(registers, true, 0x80, 0);
-        pbus::configure_rx_clock(registers, PhyClockPair::Enabled);
-        pbus::configure_tx_clock(registers, PhyClockPair::Enabled);
-        oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(registers));
         Self {
             counter,
             registers,
             record,
             site,
-            owed: Some(Owed(())),
+            pbus_rx_path_value,
             delay: core::marker::PhantomData,
         }
     }
@@ -415,14 +406,38 @@ impl<
     pub(crate) fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
         (self.registers, self.record)
     }
+}
 
-    /// The take-down, once: the tone off, both clocks off, three force
-    /// tests and the work mode. Every write runs; the fault of the first
-    /// force test that ran out, none when every one ended, each one that
-    /// ran out in the record.
+impl<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+> crate::scope::Level for Prepared<'_, D, K, R>
+{
+    /// The tone, the clocks and the debug mode, which cannot fail; then
+    /// the ten force tests, the first that runs out the set-up's fault.
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        use oer_chips_esp32s31_hal::radio::phy::pbus;
+        crate::hardware::configure_phy_calibration_tone(self.registers, true, 0x80, 0);
+        pbus::configure_rx_clock(self.registers, PhyClockPair::Enabled);
+        pbus::configure_tx_clock(self.registers, PhyClockPair::Enabled);
+        oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(self.registers));
+        for index in 0..10 {
+            crate::analog::pbus::force(
+                self.counter,
+                self.registers,
+                prepare_pbus_transaction(index, self.pbus_rx_path_value),
+                self.record,
+                self.site,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Every write runs; the fault of the first force test that ran out,
+    /// none when every one ended, each one that ran out in the record.
     fn take_down(&mut self) -> Option<PhyFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
-        self.owed.take()?;
         crate::hardware::configure_phy_calibration_tone(self.registers, false, 0x80, 0x28);
         pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
@@ -440,25 +455,5 @@ impl<
         }
         crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
         first
-    }
-
-    /// The take-down on the success arm: what it observed is the pass's
-    /// fault.
-    pub(crate) fn end(mut self) -> Result<(), PhyFault> {
-        self.take_down().map_or(Ok(()), Err)
-    }
-}
-
-impl<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
-    R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-> Drop for Prepared<'_, D, K, R>
-{
-    fn drop(&mut self) {
-        // The last resort, on a way out that carries its own fault: a
-        // force test that ran out is in the record, and nobody is left
-        // to answer.
-        self.take_down();
     }
 }

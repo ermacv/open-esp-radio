@@ -203,8 +203,8 @@ fn a_pending_calibration_cannot_lose_its_resource_or_saved_restore_fields() {
         .resources_mut()
         .acquire_with(&mut port, || settle(&clock), Acquisition::Warm)
         .expect("acquire");
-    let fields = crate::radio::phy::rx_dco::RxDcoControlField::for_host_test(2);
-    route.prepare_rx_dco_with(|| fields).expect("prepare");
+    let fields = crate::radio::phy::baseband::TxIqToneControlFields::default();
+    route.prepare_txiq_with(|| fields).expect("prepare");
     port.edges.clear();
     route.resources_mut().release_with(&mut port);
     assert_eq!(
@@ -215,11 +215,11 @@ fn a_pending_calibration_cannot_lose_its_resource_or_saved_restore_fields() {
     );
     assert!(matches!(
         route.resources_mut(),
-        Restore::RxDcoControlOne(saved) if *saved == fields
+        Restore::TxIqToneControl(saved) if *saved == fields
     ));
     assert!(port.edges.is_empty());
     route
-        .restore_rx_dco_with(|saved| assert_eq!(saved, fields))
+        .restore_txiq_with(|saved| assert_eq!(saved, fields))
         .expect("restore");
     assert!(matches!(route.resources_mut(), Restore::Empty));
     route.resources_mut().release_with(&mut port);
@@ -229,8 +229,8 @@ fn a_pending_calibration_cannot_lose_its_resource_or_saved_restore_fields() {
 #[test]
 fn idle_resources_reject_calibration_before_capturing_fields() {
     use crate::radio::phy::restore::{
-        BluetoothTxPowerControlPrepareError, PhyRouteState, RxDcoControlPrepareError,
-        TxDcPwdetPrepareError, TxIqToneControlPrepareError,
+        BluetoothTxPowerControlPrepareError, PhyRouteState, TxDcPwdetPrepareError,
+        TxIqToneControlPrepareError,
     };
     let clock = VirtualClock::new();
     let port = Port::new(&clock);
@@ -248,10 +248,6 @@ fn idle_resources_reject_calibration_before_capturing_fields() {
         assert_eq!(
             route.prepare_txiq_with(|| panic!("unavailable owner must not capture")),
             Err(TxIqToneControlPrepareError::TemperatureUnavailable)
-        );
-        assert_eq!(
-            route.prepare_rx_dco_with(|| panic!("unavailable owner must not capture")),
-            Err(RxDcoControlPrepareError::TemperatureUnavailable)
         );
         assert_eq!(
             route.prepare_bluetooth_tx_power_control(),

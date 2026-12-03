@@ -183,7 +183,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   set-up, and no path of failure is written. A destructor's stop
   has no wait: its writes and their bounded settles. An end that
   waits or answers is an awaited call beside the destructor, which
-  then makes the last resort. What a destructor's writes observed
+  then makes the last resort. A stop without a wait answers through
+  its destructor: the scope that makes the guard lends it a place
+  for what its writes observed and returns that after the body's
+  own failure. Such a level is run by its scope and held by no
+  procedure. What a destructor's writes observed
   goes to the diagnostic record. A guard is never forgotten
   (`mem::forget`). A state that alternates without nesting is a
   state inside its level, not a guard. A level its owner must

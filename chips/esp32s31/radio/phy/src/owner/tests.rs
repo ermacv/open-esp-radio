@@ -144,7 +144,6 @@ fn a_threshold_reaches_the_registered_state() {
 enum Wrote {
     TxDc,
     TxIq,
-    RxDco(oer_chips_esp32s31_hal::radio::phy::rx_dco::RxDcoControlField),
     Read(oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister),
     Write(
         oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
@@ -187,9 +186,6 @@ impl WriteBackPort for Record {
     ) {
         self.wrote.push(Wrote::TxIq);
     }
-    fn rx_dco(&mut self, field: oer_chips_esp32s31_hal::radio::phy::rx_dco::RxDcoControlField) {
-        self.wrote.push(Wrote::RxDco(field));
-    }
     fn read(
         &mut self,
         register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
@@ -206,27 +202,14 @@ impl WriteBackPort for Record {
 }
 
 #[test]
-fn what_was_owed_is_written_back_newest_rx_dco_first() {
+fn what_was_owed_is_written_back() {
     use oer_chips_esp32s31_hal::radio::domain::Owed;
-    use oer_chips_esp32s31_hal::radio::phy::rx_dco::RxDcoControlField;
-    let (first, second) = (
-        RxDcoControlField::for_host_test(1),
-        RxDcoControlField::for_host_test(2),
-    );
     let cases = [
         (Owed::Nothing, std::vec![]),
         (Owed::TxDcPwdet(Default::default()), std::vec![Wrote::TxDc]),
         (
             Owed::TxIqToneControl(Default::default()),
             std::vec![Wrote::TxIq],
-        ),
-        (
-            Owed::RxDcoControl(first, None),
-            std::vec![Wrote::RxDco(first)],
-        ),
-        (
-            Owed::RxDcoControl(second, Some(first)),
-            std::vec![Wrote::RxDco(second), Wrote::RxDco(first)],
         ),
     ];
     for (owed, expected) in cases {

@@ -60,16 +60,34 @@ fn each_observer_reads_its_own_word_and_writes_nothing() {
     );
 }
 
+/// The observer reads what the set-up's clear and the take-down's write
+/// leave, each from a word whose bits all read set until it is written.
 #[test]
-fn the_rx_dco_observer_reads_what_the_take_down_writes_back() {
-    let mut log = JournalLog::new(oer_portable_mmio::journal::AsWritten);
-    let memories = RadioMemories::new(&mut log, 0);
-    let read = with_hardware(&log, memories, |hardware| {
-        [0, 1, 2, 3].map(|value| {
-            rx_dco::write_back_control(hardware, rx_dco::RxDcoControlField::for_host_test(value));
-            rx_dco::observe_control(&*hardware).get()
+fn the_rx_dco_observer_reads_what_the_set_up_and_the_take_down_write() {
+    use oer_chips_esp32s31_pac::fe;
+    for take_down in [false, true] {
+        let answers = |read: &Read<'_>| {
+            if read.block == "fe"
+                && read.offset == fe::control::OFFSET
+                && read.since_write.is_none()
+            {
+                u32::MAX
+            } else {
+                read.written()
+            }
+        };
+        let mut log = JournalLog::new(answers);
+        let memories = RadioMemories::new(&mut log, 0);
+        let read = with_hardware(&log, memories, |hardware| {
+            let before = rx_dco::observe_control(&*hardware).get();
+            if take_down {
+                rx_dco::leave_control(hardware);
+            } else {
+                rx_dco::clear_control(hardware);
+            }
+            (before, rx_dco::observe_control(&*hardware).get())
         })
-    })
-    .expect("each memory holds its block's window");
-    assert_eq!(read, [0, 1, 2, 3]);
+        .expect("each memory holds its block's window");
+        assert_eq!(read, (3, 0), "take-down: {take_down}");
+    }
 }

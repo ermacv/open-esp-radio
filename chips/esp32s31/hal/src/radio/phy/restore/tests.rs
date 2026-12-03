@@ -1,11 +1,8 @@
-use crate::radio::phy::{
-    baseband::{TxDcPwdetFields, TxIqToneControlFields},
-    rx_dco::RxDcoControlField,
-};
+use crate::radio::phy::baseband::{TxDcPwdetFields, TxIqToneControlFields};
 
 use super::{
-    PhyRouteState, RxDcoControlPrepareError, RxDcoControlRestoreError, TxDcPwdetPrepareError,
-    TxDcPwdetRestoreError, TxIqToneControlPrepareError, TxIqToneControlRestoreError,
+    PhyRouteState, TxDcPwdetPrepareError, TxDcPwdetRestoreError, TxIqToneControlPrepareError,
+    TxIqToneControlRestoreError,
 };
 use std::{cell::RefCell, vec::Vec};
 
@@ -100,38 +97,6 @@ fn txiq_restore_slot_rejects_interlopers_and_consumes_authority_after_restore() 
 }
 
 #[test]
-fn rx_dco_restore_slot_is_a_bounded_lifo_and_excludes_other_calibrations() {
-    let mut slot = PhyRouteState::powered_for_test();
-    slot.prepare_rx_dco_with(|| RxDcoControlField::for_host_test(1))
-        .unwrap();
-    slot.prepare_rx_dco_with(|| RxDcoControlField::for_host_test(2))
-        .unwrap();
-
-    let rejected = slot.prepare_rx_dco_with(|| panic!("full stack must not capture"));
-    assert_eq!(rejected, Err(RxDcoControlPrepareError::RestoreStackFull));
-    let rejected = slot.prepare_txiq_with(|| panic!("RX-DCO must exclude TX-IQ capture"));
-    assert_eq!(rejected, Err(TxIqToneControlPrepareError::RestorePending));
-
-    let restored = RefCell::new(Vec::new());
-    slot.restore_rx_dco_with(|field| restored.borrow_mut().push(field))
-        .unwrap();
-    assert!(matches!(slot.restore, super::Restore::RxDcoControlOne(_)));
-    slot.restore_rx_dco_with(|field| restored.borrow_mut().push(field))
-        .unwrap();
-    assert_eq!(
-        restored.borrow().as_slice(),
-        [
-            RxDcoControlField::for_host_test(2),
-            RxDcoControlField::for_host_test(1)
-        ]
-    );
-    assert!(matches!(slot.restore, super::Restore::Empty));
-
-    let rejected = slot.restore_rx_dco_with(|_| panic!("empty stack must not write the register"));
-    assert_eq!(rejected, Err(RxDcoControlRestoreError::RestoreNotPending));
-}
-
-#[test]
 fn bluetooth_tx_power_restore_owns_the_slot_until_finished() {
     let mut slot = PhyRouteState::powered_for_test();
     assert!(slot.bluetooth_tx_power_control_values().is_err());
@@ -152,15 +117,13 @@ fn bluetooth_tx_power_restore_owns_the_slot_until_finished() {
     assert!(slot.finish_bluetooth_tx_power_control_restore().is_err());
 }
 
-/// Each pending obligation is answered with its saved fields, newest RX-DCO
-/// capture first; the slot then holds none and keeps TSENS's acquisition.
+/// Each pending obligation is answered with its saved fields; the slot then
+/// holds none and keeps TSENS's acquisition.
 #[test]
 fn the_slot_answers_what_is_owed_once_and_keeps_tsens() {
     use super::{Owed, Restore};
     let low = 7;
     let high = crate::radio::phy::i2c::UNCAPTURED_HIGH;
-    let first = RxDcoControlField::for_host_test(1);
-    let second = RxDcoControlField::for_host_test(2);
     let cases = [
         (
             Restore::TxDcPwdet(TxDcPwdetFields::default()),
@@ -169,14 +132,6 @@ fn the_slot_answers_what_is_owed_once_and_keeps_tsens() {
         (
             Restore::TxIqToneControl(TxIqToneControlFields::default()),
             Owed::TxIqToneControl(TxIqToneControlFields::default()),
-        ),
-        (
-            Restore::RxDcoControlOne(first),
-            Owed::RxDcoControl(first, None),
-        ),
-        (
-            Restore::RxDcoControlTwo(first, second),
-            Owed::RxDcoControl(second, Some(first)),
         ),
         (
             Restore::BluetoothTxPowerControl { low, high },

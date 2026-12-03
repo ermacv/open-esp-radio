@@ -1,0 +1,159 @@
+//! The scope's order and outcomes, over a level that journals.
+
+use super::{Level, within};
+use crate::fault::PhyFault;
+use std::{vec, vec::Vec};
+
+/// What a test's levels did, in order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Step {
+    /// A set-up's write, by the level's name and its ordinal.
+    Up(char, u8),
+    /// A take-down's write.
+    Down(char, u8),
+    Body,
+}
+
+/// A level of two set-up writes and two take-down writes, which can fail
+/// after its first set-up write and after its first take-down write: the
+/// rest of the take-down still runs.
+struct Journaled<'a> {
+    name: char,
+    steps: &'a mut Vec<Step>,
+    set_up_fails: bool,
+    take_down_fails: bool,
+}
+
+impl Level for Journaled<'_> {
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        self.steps.push(Step::Up(self.name, 1));
+        if self.set_up_fails {
+            return Err(PhyFault::FrequencyReady);
+        }
+        self.steps.push(Step::Up(self.name, 2));
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
+        self.steps.push(Step::Down(self.name, 1));
+        let fault = self.take_down_fails.then_some(PhyFault::Pbus);
+        self.steps.push(Step::Down(self.name, 2));
+        fault
+    }
+}
+
+fn level<'a>(name: char, steps: &'a mut Vec<Step>, set_up: bool, take_down: bool) -> Journaled<'a> {
+    Journaled {
+        name,
+        steps,
+        set_up_fails: !set_up,
+        take_down_fails: !take_down,
+    }
+}
+
+/// One scope: whether its set-up, its body and its take-down end well.
+fn run(set_up: bool, body: bool, take_down: bool) -> (Result<u8, PhyFault>, Vec<Step>) {
+    let mut steps = Vec::new();
+    let answer = within(level('a', &mut steps, set_up, take_down), |level| {
+        level.steps.push(Step::Body);
+        if body {
+            Ok(7)
+        } else {
+            Err(PhyFault::EstimatorReady)
+        }
+    });
+    (answer, steps)
+}
+
+#[test]
+fn the_answer_is_the_set_up_s_fault_then_the_body_s_then_the_take_down_s() {
+    let whole = vec![
+        Step::Up('a', 1),
+        Step::Up('a', 2),
+        Step::Body,
+        Step::Down('a', 1),
+        Step::Down('a', 2),
+    ];
+    assert_eq!(run(true, true, true), (Ok(7), whole.clone()));
+    assert_eq!(
+        run(true, true, false),
+        (Err(PhyFault::Pbus), whole.clone()),
+        "the take-down's fault on the success arm"
+    );
+    assert_eq!(
+        run(true, false, false),
+        (Err(PhyFault::EstimatorReady), whole.clone()),
+        "the body's fault before the take-down's"
+    );
+    assert_eq!(
+        run(true, false, true),
+        (Err(PhyFault::EstimatorReady), whole)
+    );
+    let failed_set_up = vec![Step::Up('a', 1), Step::Down('a', 1), Step::Down('a', 2)];
+    assert_eq!(
+        run(false, true, false),
+        (Err(PhyFault::FrequencyReady), failed_set_up.clone()),
+        "the set-up's fault before the take-down's"
+    );
+    assert_eq!(
+        run(false, true, true),
+        (Err(PhyFault::FrequencyReady), failed_set_up)
+    );
+}
+
+#[test]
+fn a_set_up_that_fails_in_its_middle_is_taken_down_once_and_its_body_never_runs() {
+    let (answer, steps) = run(false, true, true);
+    assert_eq!(answer, Err(PhyFault::FrequencyReady));
+    assert!(!steps.contains(&Step::Body));
+    let downs = steps
+        .iter()
+        .filter(|step| matches!(step, Step::Down('a', 1)))
+        .count();
+    assert_eq!(downs, 1);
+}
+
+#[test]
+fn the_take_down_s_writes_after_its_failed_wait_still_run() {
+    let (_, steps) = run(true, true, false);
+    assert_eq!(steps.last(), Some(&Step::Down('a', 2)));
+}
+
+#[test]
+fn nested_scopes_are_taken_down_in_the_reverse_of_their_set_up() {
+    let mut outer_steps = Vec::new();
+    let answer = within(level('o', &mut outer_steps, true, true), |outer| {
+        within(level('i', outer.steps, true, true), |inner| {
+            inner.steps.push(Step::Body);
+            Err::<(), _>(PhyFault::EstimatorReady)
+        })
+    });
+    assert_eq!(answer, Err(PhyFault::EstimatorReady));
+    assert_eq!(
+        outer_steps,
+        vec![
+            Step::Up('o', 1),
+            Step::Up('o', 2),
+            Step::Up('i', 1),
+            Step::Up('i', 2),
+            Step::Body,
+            Step::Down('i', 1),
+            Step::Down('i', 2),
+            Step::Down('o', 1),
+            Step::Down('o', 2),
+        ]
+    );
+}
+
+#[test]
+fn an_inner_take_down_s_fault_is_the_outer_body_s_and_holds_over_the_outer_one() {
+    let mut steps = Vec::new();
+    let answer = within(level('o', &mut steps, true, false), |outer| {
+        within(level('i', outer.steps, true, true), |_| Ok(()))?;
+        within(level('j', outer.steps, true, false), |_| Ok(()))
+    });
+    // The inner `j`'s take-down fault is the outer body's; the outer
+    // take-down's fault comes after it.
+    assert_eq!(answer, Err(PhyFault::Pbus));
+    assert_eq!(steps.last(), Some(&Step::Down('o', 2)));
+}

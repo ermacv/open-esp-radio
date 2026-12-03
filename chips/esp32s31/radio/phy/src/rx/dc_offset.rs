@@ -205,87 +205,37 @@ pub(crate) const RX_DCO_BOUND: oer_portable_time::Duration =
                 * (RX_DCO_SETTLE_MICROS + crate::calibration::estimator::DC_IQ_BOUND.as_micros()),
     );
 
-/// The proof that the HAL's restore slot holds this calibration's capture
-/// of the RX DCO's control field: made by the slot's prepare, taken by the
-/// level's end or its destructor.
-struct Owed(());
-
-/// The RX DCO's control field held cleared, its capture in the HAL's
-/// restore slot (pinned libphy `phy_xtal_duty_cal`, rev0 ROM
-/// `phy_pbus_rx_dco_cal`): made by the slot's prepare; its end, or else its
-/// destructor, restores the field. A refusal its destructor's restore meets
-/// goes to the record.
+/// The RX DCO's control field held cleared (pinned libphy
+/// `phy_xtal_duty_cal`, rev0 ROM `phy_pbus_rx_dco_cal`), a level run by
+/// [`crate::scope::within`]: its set-up clears the field, its take-down
+/// leaves it at the value every calibration leaves it
+/// (`rx_dco::leave_control`, a stand fact). Neither can fail.
 pub(crate) struct ControlCleared<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> {
     registers: &'a mut R,
-    record: &'a mut crate::record::PhyRecord,
-    site: crate::record::WaitSite,
-    /// The restore the level owes. The rule's one exception for an
-    /// `Option` (CLAUDE.md "A state is a sum"): an owner the end and the
-    /// destructor give away through `&mut self`.
-    owed: Option<Owed>,
 }
 
 impl<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> ControlCleared<'a, R> {
-    /// Capture and clear the field through the restore slot.
-    ///
-    /// # Errors
-    ///
-    /// [`crate::fault::PhyFault::RestoreSlot`]: the slot refused the
-    /// capture; nothing was written and the record keeps `site`.
-    pub(crate) fn open(
-        registers: &'a mut R,
-        record: &'a mut crate::record::PhyRecord,
-        site: crate::record::WaitSite,
-    ) -> Result<Self, crate::fault::PhyFault> {
-        if oer_chips_esp32s31_hal::radio::phy::rx_dco::prepare_control_restore(registers).is_err() {
-            // Debt: a slot that can refuse is a runtime check of our own
-            // order, which the nesting's types are to remove.
-            record.exhausted(site, crate::record::Transaction::RestoreSlot);
-            return Err(crate::fault::PhyFault::RestoreSlot);
-        }
-        Ok(Self {
-            registers,
-            record,
-            site,
-            owed: Some(Owed(())),
-        })
+    pub(crate) fn new(registers: &'a mut R) -> Self {
+        Self { registers }
     }
 
-    /// The registers and the record, for the level's body.
-    pub(crate) fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
-        (self.registers, self.record)
-    }
-
-    /// The restore the level owes, written now; the slot's refusal, none
-    /// when it took it, a refusal in the record.
-    fn restore(&mut self) -> Option<crate::fault::PhyFault> {
-        let Owed(()) = self.owed.take()?;
-        if oer_chips_esp32s31_hal::radio::phy::rx_dco::restore_control(self.registers).is_ok() {
-            return None;
-        }
-        // Debt: a slot that can refuse is a runtime check of our own
-        // order, which the nesting's types are to remove.
-        self.record
-            .exhausted(self.site, crate::record::Transaction::RestoreSlot);
-        Some(crate::fault::PhyFault::RestoreSlot)
-    }
-
-    /// The level's answering end: the field restored.
-    ///
-    /// # Errors
-    ///
-    /// [`crate::fault::PhyFault::RestoreSlot`]: the slot refused the
-    /// restore; the record keeps `site`.
-    pub(crate) fn end(mut self) -> Result<(), crate::fault::PhyFault> {
-        self.restore().map_or(Ok(()), Err)
+    /// The registers, for the level's body.
+    pub(crate) fn registers(&mut self) -> &mut R {
+        self.registers
     }
 }
 
-impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> Drop for ControlCleared<'_, R> {
-    fn drop(&mut self) {
-        // A refusal is in the record; the way out carries its own fault,
-        // and nobody is left to answer.
-        self.restore();
+impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> crate::scope::Level
+    for ControlCleared<'_, R>
+{
+    fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
+        oer_chips_esp32s31_hal::radio::phy::rx_dco::clear_control(self.registers);
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
+        oer_chips_esp32s31_hal::radio::phy::rx_dco::leave_control(self.registers);
+        None
     }
 }
 
@@ -294,15 +244,14 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> Drop for Control
 /// ([`ControlCleared`]); the PBUS result's population and upper byte; four
 /// set-up force tests; then up to [`MAX_ITERATIONS`] rounds of the I and Q
 /// force tests, the 10 µs settle and a DC/IQ estimate, each round moving
-/// what lies outside the threshold. The field is restored on every way
-/// out.
+/// what lies outside the threshold. The field is left as every
+/// calibration leaves it on every way out.
 ///
 /// # Errors
 ///
-/// The first fault of a force test ([`crate::fault::PhyFault::Pbus`]), an
-/// estimate ([`crate::fault::PhyFault::EstimatorReady`]) or the restore
-/// slot ([`crate::fault::PhyFault::RestoreSlot`]); the record keeps
-/// `site`.
+/// The first fault of a force test ([`crate::fault::PhyFault::Pbus`]) or
+/// an estimate ([`crate::fault::PhyFault::EstimatorReady`]); the record
+/// keeps `site`.
 pub(crate) fn rx_dco<
     D: crate::executor::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
@@ -318,11 +267,9 @@ pub(crate) fn rx_dco<
             panic!("the backend completes the RX DCO's settle");
         }
     }
-    let mut level = ControlCleared::open(registers, record, site)?;
-    let (registers, record) = level.parts();
-    let outcome = rx_dco_rounds::<D, K>(counter, registers, configuration, record, site)?;
-    level.end()?;
-    Ok(outcome)
+    crate::scope::within(ControlCleared::new(registers), |level| {
+        rx_dco_rounds::<D, K>(counter, level.registers(), configuration, record, site)
+    })
 }
 
 fn rx_dco_rounds<

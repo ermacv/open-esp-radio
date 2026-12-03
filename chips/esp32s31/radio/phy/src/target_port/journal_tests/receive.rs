@@ -186,8 +186,8 @@ fn on<A: Answers, T>(
     let counter = Ticking::default();
     let mut record = PhyRecord::Clean;
     let result = with_hardware(log, memories, |hardware| {
-        // The restore slot of the RX DC offset's control is TSENS's, held
-        // from the cold RF-init's acquisition on.
+        // TSENS is held from the cold RF-init's acquisition on, as the
+        // leaves run under it.
         oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
             .expect("TSENS is idle");
         run(&counter, hardware, &mut record)
@@ -356,38 +356,34 @@ fn the_dc_iq_estimate_enables_polls_reads_and_disables() {
 mod rx_dc_offset {
     use super::*;
     use crate::calibration::estimator::{PhyDcIqAccumulatorSnapshot, calculate_dc_iq_estimate};
-    use crate::rx::dc_offset::{ControlCleared, rx_dco_compensation_step};
+    use crate::rx::dc_offset::rx_dco_compensation_step;
+    use oer_chips_esp32s31_hal::radio::phy::registers::journal::rx_dco_controls;
 
     const CONFIGURATIONS: [[u32; 2]; 2] = [[0x0100_0100; 2], [0xfff0_0010, 0x55aa_aa55]];
 
-    /// The RX DC offset over these accumulators, the slot of its control
-    /// tried again after it: its result, whether the slot was free, its
-    /// record and its accesses.
+    /// The RX DC offset over these accumulators: its result, the values its
+    /// writes left in its control field, its record and its accesses.
     fn run<A: Answers>(
         answers: A,
         configuration: [u32; 2],
     ) -> (
         Result<crate::rx::dc_offset::PhyRxDcoOutcome, PhyFault>,
-        bool,
+        std::vec::Vec<u8>,
         PhyRecord,
         std::vec::Vec<oer_portable_mmio::journal::Access>,
     ) {
         let mut log = JournalLog::new(answers);
-        let ((result, free), record) = on(&mut log, |counter, registers, record| {
-            let result = crate::rx::dc_offset::rx_dco::<RomShortDelay, _>(
+        let (result, record) = on(&mut log, |counter, registers, record| {
+            crate::rx::dc_offset::rx_dco::<RomShortDelay, _>(
                 counter,
                 registers,
                 configuration,
                 record,
                 WaitSite::RxDcOffset,
-            );
-            let mut scratch = PhyRecord::Clean;
-            let free = ControlCleared::open(registers, &mut scratch, WaitSite::RxDcOffset)
-                .and_then(ControlCleared::end)
-                .is_ok();
-            (result, free)
+            )
         });
-        (result, free, record, log.accesses())
+        let accesses = log.accesses();
+        (result, rx_dco_controls(&accesses), record, accesses)
     }
 
     /// `commands` published outside PBUS's debug mode: the calibration
@@ -419,7 +415,7 @@ mod rx_dc_offset {
     #[test]
     fn an_offset_within_the_threshold_converges_at_once() {
         for configuration in CONFIGURATIONS {
-            let (result, free, record, accesses) = run(
+            let (result, controls, record, accesses) = run(
                 EstimatorAnswers {
                     dc: [0, 0, 0x40],
                     ..estimator(EstimatorReady::After(0), 0)
@@ -435,7 +431,7 @@ mod rx_dc_offset {
             expected.extend([i, q]);
             assert_eq!(forces(&accesses), outside_debug(&expected));
             assert_eq!(EstimatorReads::of(&accesses).accumulators, 1);
-            assert!(free, "the control is restored");
+            assert_eq!(controls, [0, 0], "the control cleared, then left");
             assert_eq!(record, PhyRecord::Clean);
         }
     }
@@ -464,7 +460,7 @@ mod rx_dc_offset {
         let step_i = rx_dco_compensation_step(estimate.i, estimate.i, 0, 0);
         let step_q = rx_dco_compensation_step(estimate.q, estimate.q, 0, 0);
         for configuration in CONFIGURATIONS {
-            let (result, free, record, accesses) = run(
+            let (result, controls, record, accesses) = run(
                 EstimatorAnswers {
                     dc,
                     ..estimator(EstimatorReady::After(0), 0)
@@ -493,7 +489,7 @@ mod rx_dc_offset {
                 ]
             );
             assert_eq!(EstimatorReads::of(&accesses).accumulators, 12);
-            assert!(free, "the control is restored");
+            assert_eq!(controls, [0, 0], "the control cleared, then left");
             assert_eq!(record, PhyRecord::Clean);
         }
     }
@@ -701,9 +697,9 @@ mod rx_dc_offset {
             None,
         );
         for (answers, fault, published) in stuck.into_iter().chain([never]) {
-            let (result, free, record, accesses) = run(answers, CONFIGURATIONS[1]);
+            let (result, controls, record, accesses) = run(answers, CONFIGURATIONS[1]);
             assert_eq!(result, Err(fault));
-            assert!(free, "the control is restored");
+            assert_eq!(controls, [0, 0], "the control cleared, then left");
             assert_eq!(record.count(), 1);
             assert!(matches!(
                 record.last(),
@@ -719,75 +715,26 @@ mod rx_dc_offset {
     }
 }
 
-/// The RX DC offset's control held cleared: its end on the success arm.
+/// The RX DC offset's control held cleared, a level run by its scope.
 mod control_cleared {
     use super::*;
     use crate::rx::dc_offset::ControlCleared;
+    use oer_chips_esp32s31_hal::radio::phy::registers::journal::rx_dco_controls;
 
-    /// A restore the slot refuses at the level's end is the end's fault,
-    /// by its own variant, and the record keeps the site.
+    /// The take-down runs once on either arm: by the scope on the body's
+    /// end and on its failure. The field is cleared once and left once,
+    /// the left value a known one, and the answer is the body's.
     #[test]
-    fn a_restore_the_slot_refuses_is_the_level_s_fault() {
-        let mut log = JournalLog::new(estimator(EstimatorReady::After(0), 0));
-        let (result, record) = on(&mut log, |_, registers, record| {
-            let mut level = ControlCleared::open(registers, record, WaitSite::RxDcOffset)
-                .expect("the slot is free");
-            let (inner, _) = level.parts();
-            // A restore beside the level's empties the slot under it.
-            oer_chips_esp32s31_hal::radio::phy::rx_dco::restore_control(inner)
-                .expect("the slot holds the capture");
-            level.end()
-        });
-        assert_eq!(result, Err(PhyFault::RestoreSlot));
-        assert_eq!(
-            record.last(),
-            Some(ExhaustedWait {
-                site: WaitSite::RxDcOffset,
-                transaction: Transaction::RestoreSlot,
-            })
-        );
-    }
-
-    /// The restore runs once on either arm: by the end alone on the
-    /// success arm, by the destructor on a body that fails. It ran once: a
-    /// second restore would find the slot empty and leave its refusal in
-    /// the record; it ran: after a new level's whole cycle the slot is
-    /// empty, and a restore beside the levels is refused.
-    #[test]
-    fn the_restore_runs_once_on_either_arm() {
+    fn the_take_down_runs_once_on_either_arm() {
         for fails in [false, true] {
             let mut log = JournalLog::new(estimator(EstimatorReady::After(0), 0));
-            let ((first, again, left), record) = on(&mut log, |_, registers, record| {
-                let first = (|| -> Result<(), PhyFault> {
-                    let level = ControlCleared::open(registers, record, WaitSite::RxDcOffset)?;
-                    body(fails)?;
-                    level.end()
-                })();
-                let again = ControlCleared::open(registers, record, WaitSite::RxDcOffset)
-                    .and_then(ControlCleared::end);
-                let left = oer_chips_esp32s31_hal::radio::phy::rx_dco::restore_control(registers);
-                (first, again, left)
+            let (result, record) = on(&mut log, |_, registers, _| {
+                crate::scope::within(ControlCleared::new(registers), |_| body(fails))
             });
-            assert_eq!(first, body(fails), "fails: {fails}");
-            assert_eq!(again, Ok(()), "fails: {fails}");
-            assert!(left.is_err(), "fails: {fails}: the slot is empty");
+            assert_eq!(result, body(fails), "fails: {fails}");
             assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
+            assert_eq!(rx_dco_controls(&log.accesses()), [0, 0], "fails: {fails}");
         }
-    }
-
-    /// The level's end on the success arm restores the field: the slot
-    /// is free again for a new level.
-    #[test]
-    fn the_level_s_end_restores_the_field() {
-        let mut log = JournalLog::new(estimator(EstimatorReady::After(0), 0));
-        let (result, record) = on(&mut log, |_, registers, record| {
-            ControlCleared::open(registers, record, WaitSite::RxDcOffset)
-                .expect("the slot is free")
-                .end()?;
-            ControlCleared::open(registers, record, WaitSite::RxDcOffset)?.end()
-        });
-        assert_eq!(result, Ok(()));
-        assert_eq!(record, PhyRecord::Clean);
     }
 }
 
@@ -1427,26 +1374,29 @@ mod crystal_duty {
         assert_eq!(end.work_mode_after_last_command, Some(true));
     }
     /// A pass's set-up is taken down once on either arm: its three force
-    /// tests, once each, by the end on the success arm and by the
-    /// destructor on a body that fails.
+    /// tests, once each, after the set-up's ten, by the scope on the
+    /// body's end and on its failure.
     #[test]
     fn a_pass_s_set_up_is_taken_down_once_on_either_arm() {
         use crate::analog::crystal_duty::Prepared;
         for fails in [false, true] {
             let mut log = JournalLog::new(answers(0x1e, EstimatorReady::After(0), Signal::Flat));
             let (result, record) = on(&mut log, |counter, registers, record| {
-                let prepared = Prepared::<RomShortDelay, _, _>::open(
+                let prepared = Prepared::<RomShortDelay, _, _>::new(
                     counter,
                     registers,
                     record,
                     WaitSite::CrystalDuty,
+                    PARAMETER.pbus_rx_path_value,
                 );
-                body(fails)?;
-                prepared.end()
+                crate::scope::within(prepared, |_| body(fails))
             });
             assert_eq!(result, body(fails), "fails: {fails}");
             assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
-            assert_eq!(forces(&log.accesses()), restored(), "fails: {fails}");
+            // The set-up's ten force tests, then the take-down's three.
+            let expected: std::vec::Vec<PbusCommand> =
+                prepared().into_iter().chain(restored()).collect();
+            assert_eq!(forces(&log.accesses()), expected, "fails: {fails}");
         }
     }
 }
@@ -1579,24 +1529,24 @@ mod rx_gain {
         log.accesses().split_off(acquired)
     }
 
-    /// Each level of the procedure takes itself down once on either arm:
-    /// by its end on the success arm, by its destructor on a body that
-    /// fails. The journal shows each take-down's writes once: the bank's
-    /// three RX-off after its set-up, the shared field set on, the codes forced at the
-    /// search's end (the found ones by the end, the initial ones by the
-    /// destructor).
+    /// Each level of the procedure is taken down once on either arm, by
+    /// its scope on the body's end and on its failure. The journal shows
+    /// each take-down's writes once: the bank's three RX-off after its
+    /// set-up, the shared field set on, the codes forced at the search's
+    /// end (the found ones once the body has set them, the initial ones on
+    /// a body that fails before).
     #[test]
     fn each_level_takes_itself_down_once_on_either_arm() {
         use crate::rx::gain::{CalibrationBank, ForcedCodes, SharedCalibrationOff};
         use crate::rx::gain_calibration::{rx_off, rx_on};
+        use crate::scope::within;
         let on_field = AnalogCommand::of(&field_on());
         for fails in [false, true] {
             let mut log = JournalLog::new(answers(EstimatorReady::After(0), NEAR));
             let (result, record) = on(&mut log, |counter, registers, record| {
                 let bank =
-                    CalibrationBank::<RomShortDelay, _, _>::open(counter, registers, record, 0x42)?;
-                body(fails)?;
-                bank.end()
+                    CalibrationBank::<RomShortDelay, _, _>::new(counter, registers, record, 0x42);
+                within(bank, |_| body(fails))
             });
             assert_eq!(result, body(fails), "fails: {fails}");
             assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
@@ -1612,9 +1562,10 @@ mod rx_gain {
 
             let mut log = JournalLog::new(answers(EstimatorReady::After(0), NEAR));
             let (result, record) = on(&mut log, |counter, registers, record| {
-                let off = SharedCalibrationOff::open(counter, registers, record)?;
-                body(fails)?;
-                off.end()
+                within(
+                    SharedCalibrationOff::new(counter, registers, record),
+                    |_| body(fails),
+                )
             });
             assert_eq!(result, body(fails), "fails: {fails}");
             assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
@@ -1629,10 +1580,12 @@ mod rx_gain {
             let (initial, found) = ([0x101, 0x102], [0x0a1, 0x0a2]);
             let mut log = JournalLog::new(answers(EstimatorReady::After(0), NEAR));
             let (result, record) = on(&mut log, |counter, registers, record| {
-                let codes =
-                    ForcedCodes::open(counter, registers, record, PbusPath::Second, initial);
-                body(fails)?;
-                codes.end(found)
+                let codes = ForcedCodes::new(counter, registers, record, PbusPath::Second, initial);
+                within(codes, |codes| {
+                    body(fails)?;
+                    codes.leave(found);
+                    Ok(())
+                })
             });
             assert_eq!(result, body(fails), "fails: {fails}");
             assert_eq!(record, PhyRecord::Clean, "fails: {fails}");
@@ -1654,6 +1607,45 @@ mod rx_gain {
                 "fails: {fails}"
             );
         }
+    }
+
+    /// The shared field's set-up that fails after its write is still
+    /// taken down: the field-off's write is published and its completion
+    /// runs out, the set-on is published after it, and the record keeps
+    /// both faults, the set-up's the answer. Each field write is two
+    /// commands, its read and its write; the host is busy after each write
+    /// alone (the set-on's too, so that its fault is recorded beside the
+    /// set-up's), for more reads than a completion's wait takes and fewer
+    /// than that wait and the next command's first one take together.
+    #[test]
+    fn a_shared_field_off_whose_completion_runs_out_is_still_set_on() {
+        use crate::rx::gain::SharedCalibrationOff;
+        use oer_chips_esp32s31_hal::radio::phy::registers::journal::HostAnswers;
+        const BUSY: u32 = (crate::executor::wait::poll::OBSERVATION_MICROS * 3 / 2) as u32;
+        // The commands TSENS's acquisition publishes come first.
+        let mut log = JournalLog::new(answers(EstimatorReady::After(0), NEAR));
+        on(&mut log, |_, _, _| {});
+        let acquired = AnalogCommand::of(&log.accesses()).len();
+        assert_eq!(acquired, 0, "the writes below are counted from 0");
+        let mut log = JournalLog::new(EstimatorAnswers {
+            ready: EstimatorReady::After(0),
+            active: 0,
+            dc: NEAR,
+            signal: SignalWords::Constant([0; 4]),
+            rest: HostAnswers::busy_after(&[1, 3], BUSY, |_| Some(0x5a)),
+        });
+        let (result, record) = on(&mut log, |counter, registers, record| {
+            crate::scope::within(
+                SharedCalibrationOff::new(counter, registers, record),
+                |_| Ok(()),
+            )
+        });
+        assert_eq!(result, Err(PhyFault::AnalogBus));
+        assert_eq!(record.count(), 2, "{record:?}");
+        let commands = AnalogCommand::of(&log.accesses());
+        assert_eq!(commands.len(), 4, "{commands:?}");
+        let on_field = AnalogCommand::of(&field_on());
+        assert!(commands.ends_with(&on_field), "{commands:?}");
     }
 
     /// The parameters of the cases: the DC search and the publication,
