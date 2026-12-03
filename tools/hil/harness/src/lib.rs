@@ -13,8 +13,9 @@
 //! The harness knows no scenario or service. The one file it writes is the
 //! run's results file (`target/hil/results/`), after the lease is released.
 //! A case talks to the device through [`Cx`] and decides its own verdict;
-//! the harness prints each case's outcome as it is known and the device's
-//! diagnostic lines, finishes the device under the lease, and exits with
+//! the harness prints each case's outcome as it is known, the device's
+//! diagnostic lines and, after the cases, the link's counters that tell of
+//! a loss, finishes the device under the lease, and exits with
 //! the scenario's verdict: 0 when every case passed, 1 when one failed, 2
 //! when one could not finish (the stand, the link, an unconfirmed request
 //! or a cancellation) and none failed, or when the finish was not clean.
@@ -71,7 +72,7 @@
 use std::{process::ExitCode, time::Duration};
 
 use oer_protocols_hil_protocol::{Endpoint, Key};
-use oer_tools_hil_link::{Boot, CallError, Health, Link, Posted};
+use oer_tools_hil_link::{Boot, CallError, Link, Posted};
 
 mod build;
 mod dut;
@@ -86,7 +87,6 @@ mod stand;
 pub use build::{Build, Group};
 pub use finish::Cleanup;
 pub use oer_tools_image_bundle::BuildChoice;
-pub use oer_tools_lab_client::protocol::{RouterChannelWidth, RouterOperation};
 pub use run::{Outcome, Verdict};
 
 /// One device under test of a scenario: its role, the image it runs
@@ -134,9 +134,6 @@ pub struct Scenario {
     /// alone), shared when they turn a radio on, exclusive when they
     /// measure it.
     pub(crate) air: Option<oer_tools_lab_arbiter::claims::Mode>,
-    /// Whether its cases use the lab router ([`Cx::router`]): its lease
-    /// then holds the router and the air, shared.
-    pub(crate) router: bool,
 }
 
 impl Scenario {
@@ -152,7 +149,6 @@ impl Scenario {
             name,
             devices: Devices::One(Role::new("dut", image, services)),
             air: None,
-            router: false,
         }
     }
 
@@ -163,7 +159,6 @@ impl Scenario {
             name,
             devices: Devices::Roles(roles),
             air: None,
-            router: false,
         }
     }
 
@@ -188,14 +183,6 @@ impl Scenario {
     pub const fn using_air_exclusively(self) -> Self {
         Self {
             air: Some(oer_tools_lab_arbiter::claims::Mode::Exclusive),
-            ..self
-        }
-    }
-
-    /// This scenario, whose cases use the lab router.
-    pub const fn using_router(self) -> Self {
-        Self {
-            router: true,
             ..self
         }
     }
@@ -324,11 +311,6 @@ impl<'a> Cx<'a> {
         self.only_mut()?.call(request, timeout)
     }
 
-    /// [`DeviceCx::health`] on the device.
-    pub fn health(&self) -> Result<Health, Failure> {
-        self.only()?.health()
-    }
-
     /// [`DeviceCx::reset`] on the device.
     pub fn reset(&mut self) -> Result<&Boot, Failure> {
         self.only_mut()?.reset()
@@ -351,16 +333,6 @@ impl<'a> Cx<'a> {
         let name = name.into();
         println!("  measure {name}: {value}");
         self.measurements.push((name, value));
-    }
-
-    /// Run `request` on the lab router under the run's lease (a scenario
-    /// [`Scenario::using_router`]): its result as the operation returns it.
-    /// A router that does not answer leaves the case incomplete.
-    pub fn router(&self, request: RouterOperation) -> Result<serde_json::Value, Failure> {
-        self.first
-            .dut
-            .router(request)
-            .map_err(|error| Failure::Incomplete(format!("the lab router: {error}")))
     }
 }
 
@@ -453,11 +425,6 @@ impl<'a> DeviceCx<'a> {
             self.unconfirmed = None;
         }
         result.map_err(failure)
-    }
-
-    /// What the link observed of the wire.
-    pub fn health(&self) -> Result<Health, Failure> {
-        Ok(self.link()?.health())
     }
 
     /// Reset the device through its board and continue on the new boot of

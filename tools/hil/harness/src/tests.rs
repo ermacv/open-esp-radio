@@ -64,7 +64,9 @@ fn hello() -> Hello {
 }
 
 /// Serve the image's key pages, then answer `Ask(n)` with `Told(n + 1)`,
-/// refuse `Ask(0)`, leave `Ask(1)` unanswered and reboot on `Ask(2)`.
+/// refuse `Ask(0)`, leave `Ask(1)` unanswered and reboot on `Ask(2)`. Before
+/// its answer, `Ask(UNASKED)` sends a message nobody asked for, `Ask(GAP)`
+/// skips two numbers of its sequence and `Ask(TORN)` writes a torn frame.
 fn serve(mut device: Device) {
     device.send(0, hello());
     while let Some(request) = device.request() {
@@ -98,11 +100,24 @@ fn serve(mut device: Device) {
                 0 => device.send(request.request_id, Rejected(RejectReason::Busy)),
                 1 => {}
                 2 => device.reboot(device.boot_id + 1, hello()),
-                _ => device.send(request.request_id, Told(value + 1)),
+                _ => {
+                    match value {
+                        UNASKED => device.send(0, Told(0)),
+                        GAP => device.sequence += 2,
+                        TORN => device.write(&[0, 0x05, 1, 2, 0]),
+                        _ => {}
+                    }
+                    device.send(request.request_id, Told(value + 1));
+                }
             }
         }
     }
 }
+
+/// The requests whose answer follows a fault of the line ([`serve`]).
+const UNASKED: u8 = 100;
+const GAP: u8 = 101;
+const TORN: u8 = 102;
 
 fn ask(value: u8) -> impl Fn(&mut Cx<'_>) -> Result<(), Failure> {
     move |cx| {
@@ -483,40 +498,6 @@ fn the_results_of_a_run_name_no_case_left_out_by_its_build() {
 }
 
 #[test]
-fn a_case_runs_router_operations_and_an_unanswered_router_leaves_it_incomplete() {
-    use oer_tools_lab_client::protocol::RouterOperation;
-    fn probe(cx: &mut Cx<'_>) -> Result<(), Failure> {
-        let answer = cx.router(RouterOperation::VerifyRuntime)?;
-        check(answer == serde_json::json!(null), format!("{answer}"))?;
-        cx.router(RouterOperation::GroupRekeySeconds).map(drop)
-    }
-    let (device, link) = Device::new(7);
-    thread::spawn(move || serve(device));
-    let mut board = crate::fakes::FakeBoard::new(Vec::new());
-    board.router = |request| match request {
-        RouterOperation::VerifyRuntime => Ok(serde_json::Value::Null),
-        _ => Err("ssh refused".to_owned()),
-    };
-    let mut dut = [crate::dut::Dut::new(Some(link), &board, IMAGE, defaults())];
-    let case = Case {
-        name: "router",
-        run: probe,
-    };
-    let outcomes = run::cases(&mut dut, &SCENARIO, &[&case], &mut Vec::new()).outcomes;
-    assert!(
-        matches!(&outcomes[..], [Outcome { verdict: Verdict::Incomplete(why), .. }] if why.contains("ssh refused")),
-        "{outcomes:?}"
-    );
-    assert_eq!(
-        *board.routed.borrow(),
-        [
-            RouterOperation::VerifyRuntime,
-            RouterOperation::GroupRekeySeconds
-        ]
-    );
-}
-
-#[test]
 fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
     fn measured(cx: &mut Cx<'_>) -> Result<(), Failure> {
         cx.measure("throughput", serde_json::json!({ "mbps": 42.5 }));
@@ -682,4 +663,122 @@ fn a_stand_that_gives_another_count_of_devices_runs_no_case() {
     };
     let ran = run::cases(&mut duts, &PAIR, &[&case], &mut Vec::new());
     assert_eq!(verdicts(&ran.outcomes), [(None, 2)]);
+}
+
+/// Run the one case `ask(value)` on a fresh device of boot `boot_id`: its
+/// verdict and what the run printed.
+fn run_one(boot_id: u64, value: u8) -> (Vec<(Option<&'static str>, u8)>, String) {
+    let (device, link) = Device::new(boot_id);
+    let server = thread::spawn(move || serve(device));
+    let case = Case {
+        name: "asks",
+        run: match value {
+            UNASKED => |cx| ask(UNASKED)(cx),
+            GAP => |cx| ask(GAP)(cx),
+            TORN => |cx| ask(TORN)(cx),
+            _ => |cx| ask(7)(cx),
+        },
+    };
+    let board = crate::fakes::FakeBoard::new(Vec::new());
+    let mut dut = [crate::dut::Dut::new(Some(link), &board, IMAGE, defaults())];
+    let mut out = Vec::new();
+    let outcomes = run::cases(&mut dut, &SCENARIO, &[&case], &mut out).outcomes;
+    drop(dut);
+    server.join().unwrap();
+    (verdicts(&outcomes), String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn a_clean_run_prints_no_link_counters() {
+    let (verdicts, out) = run_one(30, 7);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(out, "case asks: pass\n");
+}
+
+#[test]
+fn an_unasked_message_is_printed_at_the_end_and_decides_nothing() {
+    let (verdicts, out) = run_one(31, UNASKED);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(
+        out,
+        "case asks: pass\ndevice: boot 000000000000001f: 0 messages missing, 1 unawaited\n"
+    );
+}
+
+#[test]
+fn a_gap_in_the_sequence_is_printed_at_the_end_and_decides_nothing() {
+    let (verdicts, out) = run_one(32, GAP);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(
+        out,
+        "case asks: pass\ndevice: boot 0000000000000020: 2 messages missing, 0 unawaited\n"
+    );
+}
+
+#[test]
+fn a_torn_frame_is_printed_as_the_decoder_s_loss_and_decides_nothing() {
+    let (verdicts, out) = run_one(33, TORN);
+    assert_eq!(verdicts, [(Some("asks"), 0)]);
+    assert_eq!(
+        out,
+        "case asks: pass\ndevice: frames the decoder discarded: cobs_errors 1\n"
+    );
+}
+
+#[test]
+fn the_link_counters_name_every_boot_with_a_loss_and_only_the_decoder_s_losses() {
+    use oer_tools_hil_link::{BootStats, Health};
+    let quiet = Health {
+        counters: oer_protocols_hil_protocol::DecodeCounters {
+            frames: 40,
+            framing_version_errors: 1,
+            ..Default::default()
+        },
+        boots: 3,
+        running: Some(BootStats {
+            boot_id: 3,
+            missing: 0,
+            unawaited: 0,
+        }),
+        past: vec![BootStats {
+            boot_id: 1,
+            missing: 0,
+            unawaited: 0,
+        }],
+        notes_lost: 9,
+    };
+    assert_eq!(run::link_counters(&quiet), Vec::<String>::new());
+    let lossy = Health {
+        counters: oer_protocols_hil_protocol::DecodeCounters {
+            checksum_errors: 2,
+            overflows: 1,
+            ..quiet.counters
+        },
+        running: Some(BootStats {
+            boot_id: 3,
+            missing: 0,
+            unawaited: 4,
+        }),
+        past: vec![
+            BootStats {
+                boot_id: 1,
+                missing: 5,
+                unawaited: 0,
+            },
+            BootStats {
+                boot_id: 2,
+                missing: 0,
+                unawaited: 0,
+            },
+        ],
+        ..quiet
+    };
+    assert_eq!(
+        run::link_counters(&lossy),
+        [
+            "boot 0000000000000001: 5 messages missing, 0 unawaited",
+            "boot 0000000000000003: 0 messages missing, 4 unawaited",
+            "frames the decoder discarded: checksum_errors 2, overflows 1",
+        ]
+    );
 }

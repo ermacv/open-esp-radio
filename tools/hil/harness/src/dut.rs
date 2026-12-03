@@ -116,11 +116,6 @@ pub(crate) trait Device {
     /// opened again without a restart (its USB enumerated anew), and the
     /// reopenings that found no console before it.
     fn reopen_console(&mut self) -> Result<(Boot, usize), Reopening>;
-    /// Run `request` on the lab router under the run's lease.
-    fn router(
-        &self,
-        request: oer_tools_lab_client::protocol::RouterOperation,
-    ) -> Result<serde_json::Value, String>;
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_tools_image_bundle::BuildChoice;
 }
@@ -176,13 +171,6 @@ impl Device for Dut<'_> {
         }
         self.link = Some(link);
         Ok((boot, reopenings))
-    }
-
-    fn router(
-        &self,
-        request: oer_tools_lab_client::protocol::RouterOperation,
-    ) -> Result<serde_json::Value, String> {
-        self.board.router(request)
     }
 }
 

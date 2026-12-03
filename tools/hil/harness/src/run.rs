@@ -6,7 +6,7 @@ use std::{
 };
 
 use oer_protocols_hil_protocol::base::{GetBootStatus, GetLinkHealth};
-use oer_tools_hil_link::{Boot, Link, LinkError};
+use oer_tools_hil_link::{Boot, Health, Link, LinkError};
 
 use crate::dut::{Device, Dut};
 use crate::finish::{Cleanup, Ending};
@@ -75,8 +75,77 @@ pub(crate) struct Run {
 /// checking that each runs its built image and that the image serves every
 /// service of its role, printing each outcome to `out` as it is known. A
 /// case that sees a reboot fails and the next one runs on the new boot; a
-/// request without a response leaves the remaining cases incomplete.
+/// request without a response leaves the remaining cases incomplete. At the
+/// end each device's link counters that tell of a loss go to `out`
+/// ([`link_counters`]); they decide no verdict.
 pub(crate) fn cases(
+    duts: &mut [Dut<'_>],
+    scenario: &Scenario,
+    cases: &[&Case],
+    out: &mut impl Write,
+) -> Run {
+    let run = run_cases(duts, scenario, cases, out);
+    let roles = scenario.roles();
+    for (dut, role) in duts.iter().zip(roles) {
+        if let Some(link) = dut.link() {
+            let name = if roles.len() > 1 { role.name } else { "device" };
+            for line in link_counters(&link.health()) {
+                let _ = writeln!(out, "{name}: {line}");
+            }
+        }
+    }
+    let _ = out.flush();
+    run
+}
+
+/// What a device's link counted that tells of a loss, a line each: every
+/// boot it still keeps with a message missing from its sequence or one no
+/// request waited for, then the frames its decoder discarded. The decoder's
+/// counters of a loss are every frame it began and could not take (COBS,
+/// too short, header, message kind, payload length, checksum, payload
+/// decoding, overflow); a frame of another framing version ends the link
+/// with its own error instead, and bytes between frames (the ROM's text,
+/// the device's diagnostic lines) are never counted. A clean link has no
+/// line.
+pub(crate) fn link_counters(health: &Health) -> Vec<String> {
+    let mut lines = health
+        .past
+        .iter()
+        .chain(&health.running)
+        .filter(|boot| boot.missing > 0 || boot.unawaited > 0)
+        .map(|boot| {
+            format!(
+                "boot {:016x}: {} messages missing, {} unawaited",
+                boot.boot_id, boot.missing, boot.unawaited
+            )
+        })
+        .collect::<Vec<_>>();
+    let counters = &health.counters;
+    let discarded = [
+        ("cobs_errors", counters.cobs_errors),
+        ("too_short", counters.too_short),
+        ("header_errors", counters.header_errors),
+        ("message_kind_errors", counters.message_kind_errors),
+        ("payload_length_errors", counters.payload_length_errors),
+        ("checksum_errors", counters.checksum_errors),
+        ("deserialize_errors", counters.deserialize_errors),
+        ("overflows", counters.overflows),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(name, count)| format!("{name} {count}"))
+    .collect::<Vec<_>>();
+    if !discarded.is_empty() {
+        lines.push(format!(
+            "frames the decoder discarded: {}",
+            discarded.join(", ")
+        ));
+    }
+    lines
+}
+
+/// [`cases`] without the link counters at the end.
+fn run_cases(
     duts: &mut [Dut<'_>],
     scenario: &Scenario,
     cases: &[&Case],

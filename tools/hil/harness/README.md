@@ -16,11 +16,8 @@ role's image built with exactly those features); `main` then:
    the `dut` role) from the LAB service
    ([tools/lab/service](../../lab/service/README.md)), which runs every
    operation on it; the air, shared, only for a scenario whose cases turn a
-   radio on (`Scenario::using_air`); the lab router exclusively (its cases
-   change its network) and the air for one
-   whose cases use the router (`Scenario::using_router`), which they reach
-   through `Cx::router` — a router that does not answer leaves the case
-   incomplete;
+   radio on (`Scenario::using_air`), exclusively for one whose cases measure
+   it (`Scenario::using_air_exclusively`); no other equipment of the stand;
 3. has the service write the image unless the board's receipt says it runs
    it; the service records the write in the board journal;
 4. opens the board's console with a reset and starts the link on it: the
@@ -59,14 +56,17 @@ A case talks to the device through `Cx`:
 | Method | Gives |
 | --- | --- |
 | `call`, `request` | A request's typed response; `call` turns errors into the case's failure, `request` returns them as they came |
-| `health` | The link's counters: each boot's missing and unawaited device messages, lost diagnostic lines |
 | `reset` | A new boot of the same image through the first rung of the board's ladder and a reopened console; the boot seen last, also before a failed reset, is no reset |
 
 A refusal, a payload of another type or a reboot fails the
 case; a request that was not sent, a request without a response, a broken
 link or a cancellation leaves it incomplete, and an unconfirmed request
 leaves the rest of its boot incomplete. The program prints the device's
-diagnostic lines and how many were lost, then the cleanup and the summary,
+diagnostic lines and how many were lost; at the end of the cases, for each
+device, a line for each boot the link keeps with device messages missing
+from its sequence or unawaited, and one for the frames its decoder began
+and discarded (bytes between frames are not counted), none for a clean
+link and none deciding a verdict; then the cleanup and the summary,
 and exits 0 when every case passed, 1 when one failed and 2 when one could
 not finish and none failed. A passing scenario whose cleanup was not clean
 exits 2; a recovery never turns a failure into a pass. The one file it
