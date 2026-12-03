@@ -26,8 +26,8 @@ fn load(high: u32, low: u32, name: &str) -> Function {
     function(
         &code,
         vec![
-            site(0, R_RISCV_HI20, Reference::Symbol(name.into())),
-            site(4, R_RISCV_LO12_I, Reference::Symbol(name.into())),
+            site(0, R_RISCV_HI20.0, Reference::Symbol(name.into())),
+            site(4, R_RISCV_LO12_I.0, Reference::Symbol(name.into())),
         ],
     )
 }
@@ -65,7 +65,7 @@ fn call_immediates_do_not_change_identity_but_registers_do() {
     let second = [0x97, 0x60, 0x05, 0x00, 0xe7, 0x80, 0x80, 0x07];
     // auipc t1 instead of ra
     let third = [0x17, 0x63, 0x05, 0x00, 0xe7, 0x80, 0x80, 0x07];
-    let call = |name: &str| vec![site(0, R_RISCV_CALL, Reference::Symbol(name.into()))];
+    let call = |name: &str| vec![site(0, R_RISCV_CALL.0, Reference::Symbol(name.into()))];
     let a = function(&first, call("r_sym_bt_first"));
     let b = function(&second, call("r_named_callee"));
     let c = function(&third, call("r_named_callee"));
@@ -77,8 +77,11 @@ fn call_immediates_do_not_change_identity_but_registers_do() {
 #[test]
 fn local_label_offsets_are_part_of_identity() {
     let bytes = [0x63, 0x04, 0x00, 0x00];
-    let a = function(&bytes, vec![site(0, R_RISCV_BRANCH, Reference::Local(8))]);
-    let b = function(&bytes, vec![site(0, R_RISCV_BRANCH, Reference::Local(12))]);
+    let a = function(&bytes, vec![site(0, R_RISCV_BRANCH.0, Reference::Local(8))]);
+    let b = function(
+        &bytes,
+        vec![site(0, R_RISCV_BRANCH.0, Reference::Local(12))],
+    );
     assert_ne!(a.code, b.code);
 }
 
@@ -234,7 +237,7 @@ fn a_relocation_enters_the_token_of_the_instruction_that_holds_its_offset() {
     let local = |offset: usize| {
         function(
             &bytes,
-            vec![site(offset, R_RISCV_BRANCH, Reference::Local(4))],
+            vec![site(offset, R_RISCV_BRANCH.0, Reference::Local(4))],
         )
         .tokens
     };
@@ -260,8 +263,8 @@ fn a_relocation_enters_the_token_of_the_instruction_that_holds_its_offset() {
         function(
             &bytes,
             vec![
-                site(first.0, R_RISCV_BRANCH, Reference::Local(first.1)),
-                site(second.0, R_RISCV_BRANCH, Reference::Local(second.1)),
+                site(first.0, R_RISCV_BRANCH.0, Reference::Local(first.1)),
+                site(second.0, R_RISCV_BRANCH.0, Reference::Local(second.1)),
             ],
         )
         .code
@@ -314,7 +317,7 @@ fn the_fingerprints_of_a_space_of_bodies_are_held() {
                     2 => Reference::Anonymous,
                     _ => Reference::Other,
                 };
-                site(offset, r_type, reference)
+                site(offset, r_type.0, reference)
             })
             .collect();
         let function = function(&bytes, sites);

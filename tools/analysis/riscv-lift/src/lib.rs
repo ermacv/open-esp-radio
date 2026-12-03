@@ -246,11 +246,11 @@ mod tests {
     }
     #[test]
     fn pcrel_lo_uses_label_identity_not_adjacency_or_symbol_name() {
-        let lo = relocation(24, R_RISCV_PCREL_LO12_I, 0);
-        let mut hi = relocation(0, R_RISCV_PCREL_HI20, 128);
+        let lo = relocation(24, R_RISCV_PCREL_LO12_I.0, 0);
+        let mut hi = relocation(0, R_RISCV_PCREL_HI20.0, 128);
         std::sync::Arc::make_mut(&mut hi.target).name = b"actual_data".to_vec();
         hi.addend = Some(4);
-        let other = relocation(20, R_RISCV_PCREL_HI20, 256);
+        let other = relocation(20, R_RISCV_PCREL_HI20.0, 256);
         let all = [hi.clone(), other, lo.clone()];
         let r = RiscvDecoder
             .reference(&lo, &all, 1, &mut || Ok(()))

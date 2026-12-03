@@ -150,7 +150,7 @@ fn missing_string_table_keeps_raw_symbol_inventory() {
 fn dynamic_symbols_have_distinct_table_kind_and_null_entry() {
     let mut bytes = fixture(Architecture::Riscv32, Endianness::Little);
     let (section, _) = symbol_offsets(&bytes);
-    bytes[section + 4..section + 8].copy_from_slice(&elf::SHT_DYNSYM.to_le_bytes());
+    bytes[section + 4..section + 8].copy_from_slice(&elf::SHT_DYNSYM.0.to_le_bytes());
     let after = inventory(&bytes);
     assert!(after.diagnostics.is_empty(), "{:?}", after.diagnostics);
     let symbols = &after.elf.as_ref().unwrap().symbols;
@@ -170,7 +170,7 @@ fn elf64_big_endian_is_not_narrowed_to_selected_rv32_target() {
     let elf = object.elf.unwrap();
     assert_eq!(elf.bits, 64);
     assert!(!elf.little_endian);
-    assert_eq!(elf.machine, object::elf::EM_PPC64);
+    assert_eq!(elf.machine, object::elf::EM_PPC64.0);
 }
 
 #[test]

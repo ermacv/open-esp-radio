@@ -25,8 +25,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
 - **No compatibility layers.** Change an interface together with all its
   callers: no deprecated aliases, re-export shims or fallback paths.
 - **Chip ownership.** The S31 workspace contains no esp-* platform crates
-  or bridges. Host `espflash` and its transitive image-format dependency are
-  host tools. The PAC's single `take()` claims the chip; the HAL's
+  or bridges. Host `espflash` and its two transitive dependencies,
+  `esp-idf-part` (the image format) and `esp-metadata-generated` (its chip
+  metadata), are host tools. The PAC's single `take()` claims the chip; the HAL's
   `Root::take` splits it through `into_bootstrap` or `into_runtime`.
   Only these owned partitions grant register access.
 - **Compile time first.** Every check that can run at compile time runs there;

@@ -44,7 +44,7 @@ pub fn bootstrap(sram: Region, flash: Region, path: &Path) -> Result<String> {
         // Neither a new name nor a prefix of an allowed name grants access.
         // The S31 loader needs two mapped image records, not flash code:
         // payload and tuning reference are separate read-only sources.
-        // SOURCE: ESP-IDF e9da155a bootloader_utility.c:802-851;
+        // SOURCE: ESP-IDF 9a97f6c5 bootloader_utility.c:800-849;
         // chips/esp32s31/facts/chip.toml [boot-chain]. The staged encoder
         // audits the actual ESP segment count after adjacent sections merge.
         let allowed_flash = flash.contains_range(section.address, end)
