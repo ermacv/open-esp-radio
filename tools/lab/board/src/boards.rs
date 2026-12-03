@@ -57,9 +57,10 @@ pub fn attached() -> Vec<Attached> {
     attached_in(Path::new("/sys/bus/usb/devices"))
 }
 
-/// The attached board whose MAC is `mac`.
-pub fn find(mac: &str) -> Option<Attached> {
-    attached()
+/// The board whose MAC is `mac` below the sysfs USB device directory
+/// `devices`.
+pub fn find_in(devices: &Path, mac: &str) -> Option<Attached> {
+    attached_in(devices)
         .into_iter()
         .find(|board| board.mac.eq_ignore_ascii_case(mac))
 }

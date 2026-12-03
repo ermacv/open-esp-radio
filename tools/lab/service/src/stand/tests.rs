@@ -256,3 +256,70 @@ fn the_owners_reset_failure_after_the_edge_is_never_not_started() {
         "{error}"
     );
 }
+
+fn attached(location: &str, mac: &str) -> oer_tools_lab_board::boards::Attached {
+    oer_tools_lab_board::boards::Attached {
+        location: location.to_owned(),
+        mac: mac.to_owned(),
+        tty: None,
+    }
+}
+
+#[test]
+fn a_hub_report_that_could_not_be_read_is_every_attached_board_s_power_cause() {
+    let devices = tempfile::tempdir().unwrap();
+    let stand = Stand::parse(
+        "schema = 2\n[[board]]\nid = \"b\"\nusb-serial = \"02:00:00:00:01:D0\"\nchip = \"esp32s31\"\n",
+    )
+    .unwrap();
+    let boards = [
+        attached("3-8.3.4.4", "02:00:00:00:01:D0"),
+        attached("3-9.1", "02:00:00:00:03:00"),
+    ];
+    let cause = "uhubctl's report line 3 `x` is neither a hub's header nor a port";
+    let listed = inventory(Some(&stand), Err(cause), devices.path(), &boards);
+    assert_eq!(listed.len(), 2);
+    for board in &listed {
+        assert_eq!(board.power, Err(cause.to_owned()), "{board:?}");
+    }
+    // The rest of each board is as without a report.
+    assert_eq!(listed[0].id.as_deref(), Some("b"));
+    assert_eq!(listed[0].hub_port.as_deref(), Some("3-8.3.4:4"));
+    assert_eq!(listed[1].id, None);
+    assert_eq!(listed[1].hub_port.as_deref(), Some("3-9:1"));
+}
+
+#[test]
+fn a_read_hub_report_answers_each_board_s_power_by_its_own_port() {
+    let devices = tempfile::tempdir().unwrap();
+    let report = oer_tools_lab_model::hubs::parse(
+        "Current status for hub 3-9 [1a40:0101 Hub, USB 2.00, 4 ports, nops]\n\
+         \x20 Port 1: 0103 power enable connect [303a:1001 x 02:00:00:00:03:00]\n",
+    )
+    .unwrap();
+    let listed = inventory(
+        None,
+        Ok(&report),
+        devices.path(),
+        &[
+            attached("3-9.1", "02:00:00:00:03:00"),
+            attached("3-7.1", "02:00:00:00:01:D0"),
+        ],
+    );
+    assert_eq!(
+        listed
+            .iter()
+            .map(|board| board.power.clone())
+            .collect::<Vec<_>>(),
+        [
+            Err("hub 3-9 does not switch power per port".to_owned()),
+            Err("uhubctl reports no hub 3-7".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn no_attached_board_lists_nothing_whatever_the_report() {
+    let devices = tempfile::tempdir().unwrap();
+    assert_eq!(inventory(None, Err("unread"), devices.path(), &[]), []);
+}

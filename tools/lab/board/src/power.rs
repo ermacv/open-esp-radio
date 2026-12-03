@@ -16,29 +16,95 @@ pub struct HubPort {
     pub port: u8,
 }
 
-/// The hub port that powers `board` when its reset ladder includes `power`:
-/// the port it is attached to, found on the host, if the hub switches it
-/// and the stand's hub policy allows it.
+/// What powers `board`, by its reset ladder and this host.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BoardPower {
+    /// Its reset ladder has no `power` step.
+    NotInLadder,
+    /// Its ladder has `power`, and the switchable hub port that powers it.
+    Port(HubPower),
+    /// Its ladder has `power`, and why the port that powers it is unknown.
+    Unknown(PortUnknown),
+}
+
+/// Why the hub port that powers a board whose ladder lists `power` is not
+/// known.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PortUnknown {
+    /// The board is not attached to this host.
+    NotAttached,
+    /// `uhubctl`'s report could not be read or parsed.
+    Report(String),
+    /// The hub, the stand file's hub policy or what hangs on the port
+    /// refuses to switch it.
+    Refused(String),
+}
+
+impl PortUnknown {
+    /// What the stand's owner changes so the port is found.
+    pub fn fix(&self) -> &'static str {
+        match self {
+            Self::NotAttached => "attach the board",
+            Self::Report(_) => "mend uhubctl on the host",
+            Self::Refused(_) => {
+                "remove `power` from the board's `reset` in the stand file, or give the board \
+                 a port its hub switches with nothing else on it and the hub's policy allows"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for PortUnknown {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotAttached => formatter.write_str("the board is not attached"),
+            Self::Report(why) | Self::Refused(why) => formatter.write_str(why),
+        }
+    }
+}
+
+/// What powers `board` of `stand`: no `power` step in its reset ladder; the
+/// switchable hub port it is attached to, found on the host, when the hub
+/// switches it and the stand's hub policy allows it; or why that port is
+/// not known.
 pub fn hub_port(
     stand: &oer_tools_lab_model::Stand,
     board: &oer_tools_lab_model::Board,
-) -> Option<HubPort> {
-    if !board.reset.contains(&oer_tools_lab_model::ResetStep::Power) {
-        return None;
-    }
-    let attached = crate::boards::find(&board.mac)?;
-    let report = oer_tools_lab_model::hubs::parse(&report_text().ok()?);
-    let port = crate::hub::power_port(
+) -> BoardPower {
+    hub_port_in(
         std::path::Path::new(crate::hub::SYSFS_USB_DEVICES),
-        &report,
-        Some(stand),
-        &attached.location,
+        report_text,
+        stand,
+        board,
     )
-    .ok()?;
-    Some(HubPort {
-        location: port.hub,
-        port: port.port,
-    })
+}
+
+/// [`hub_port`] in the sysfs USB device directory `devices`, with
+/// `uhubctl`'s report from `report`, which is read only for a board whose
+/// ladder lists `power` and which is attached.
+pub(crate) fn hub_port_in(
+    devices: &std::path::Path,
+    report: impl FnOnce() -> Result<String>,
+    stand: &oer_tools_lab_model::Stand,
+    board: &oer_tools_lab_model::Board,
+) -> BoardPower {
+    if !board.reset.contains(&oer_tools_lab_model::ResetStep::Power) {
+        return BoardPower::NotInLadder;
+    }
+    let Some(attached) = crate::boards::find_in(devices, &board.mac) else {
+        return BoardPower::Unknown(PortUnknown::NotAttached);
+    };
+    let report = match hubs_from(report) {
+        Ok(report) => report,
+        Err(error) => return BoardPower::Unknown(PortUnknown::Report(error.to_string())),
+    };
+    match crate::hub::power_port(devices, &report, Some(stand), &attached.location) {
+        Ok(port) => BoardPower::Port(HubPower::new(HubPort {
+            location: port.hub,
+            port: port.port,
+        })),
+        Err(why) => BoardPower::Unknown(PortUnknown::Refused(why)),
+    }
 }
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -67,7 +133,7 @@ impl HubPower {
             .arg(self.port.port.to_string());
         let output = oer_tools_os_process::output(&mut command, Duration::from_secs(30))?;
         oer_tools_lab_model::hubs::powered(
-            &oer_tools_lab_model::hubs::parse(&String::from_utf8_lossy(&output.stdout)),
+            &oer_tools_lab_model::hubs::parse(&String::from_utf8_lossy(&output.stdout))?,
             &self.port.location,
             self.port.port,
         )
@@ -316,6 +382,21 @@ pub fn report_text() -> crate::power::Result<String> {
         .into());
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// `uhubctl`'s report of every hub it reaches, read by
+/// `oer_tools_lab_model::hubs::parse`.
+pub fn hubs() -> crate::power::Result<Vec<oer_tools_lab_model::hubs::HubStatus>> {
+    hubs_from(report_text)
+}
+
+/// The hubs of the report `read` gives, or why it could not be read or
+/// parsed.
+fn hubs_from(
+    read: impl FnOnce() -> crate::power::Result<String>,
+) -> crate::power::Result<Vec<oer_tools_lab_model::hubs::HubStatus>> {
+    let text = read().map_err(|error| format!("uhubctl's report could not be read: {error}"))?;
+    Ok(oer_tools_lab_model::hubs::parse(&text)?)
 }
 
 #[cfg(test)]
