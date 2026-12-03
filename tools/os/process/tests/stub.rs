@@ -64,7 +64,7 @@ fn cases(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
         .filter(|argument| !argument.starts_with('-'))
         .map(str::to_owned)
         .collect();
-    let all: [Case; 13] = [
+    let all: [Case; 14] = [
         (
             "a_program_that_does_not_exist_is_refused_as_not_found",
             not_found,
@@ -72,6 +72,10 @@ fn cases(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
         (
             "an_owner_killed_before_the_handshake_leaves_no_child",
             owner_before_handshake,
+        ),
+        (
+            "a_stub_on_a_channel_its_parent_did_not_make_starts_nothing",
+            foreign_channel,
         ),
         (
             "an_owner_killed_after_the_handshake_has_its_group_ended_with_the_spawns_grace",
@@ -282,6 +286,55 @@ fn owner_before_handshake(_: Parent, directory: &Path) -> Checked {
     )
 }
 
+/// This process makes the pair and sends a valid start; another process,
+/// the stub's parent, starts the stub on the pair's other end.
+fn foreign_channel(_: Parent, directory: &Path) -> Checked {
+    let (ours, theirs) = rustix::net::socketpair(
+        rustix::net::AddressFamily::UNIX,
+        rustix::net::SocketType::SEQPACKET,
+        rustix::net::SocketFlags::CLOEXEC,
+        None,
+    )
+    .map_err(|error| error.to_string())?;
+    let mut command = role_command("starts-a-stub", directory, &[])?;
+    command.stdin(std::process::Stdio::from(theirs));
+    let mut starter = command
+        .spawn()
+        .map_err(|error| format!("starter: {error}"))?;
+    drop(command);
+    // The start a stub accepts, written here byte by byte: no grace, core
+    // dumps allowed, the three streams `/dev/null`, nothing handed over.
+    let mut start = vec![b'S'];
+    start.extend_from_slice(&0_u64.to_le_bytes());
+    start.extend_from_slice(&0_u32.to_le_bytes());
+    start.extend_from_slice(&[1, 0, 0, 0]);
+    rustix::net::send(&ours, &start, rustix::net::SendFlags::NOSIGNAL)
+        .map_err(|error| format!("start: {error}"))?;
+    let stub = published_pid(directory, "stub")?;
+    let ended = published(directory, "stub-ended");
+    // Whatever the verdict, this process's end closes and the starter is
+    // reaped before the case answers.
+    let mut answer = [0_u8; 16];
+    let answered =
+        rustix::net::recv(&ours, &mut answer, rustix::net::RecvFlags::DONTWAIT).map(|(_, n)| n);
+    drop(ours);
+    starter
+        .wait()
+        .map_err(|error| format!("starter: {error}"))?;
+    ended?;
+    gone(&[stub], "the stub")?;
+    // Nothing to read (the starter may still hold its copy) or the end of
+    // the channel; an answer is a fault.
+    check(
+        !matches!(answered, Ok(length) if length > 0),
+        "the stub answered on a channel its parent did not make",
+    )?;
+    check(
+        !directory.join("marked").exists(),
+        "the stub started its program",
+    )
+}
+
 fn owner_after_handshake(_: Parent, directory: &Path) -> Checked {
     let mut owner = role_command("owner-after-handshake", directory, &[])?
         .spawn()
@@ -478,6 +531,7 @@ fn role(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
         Some("writes-to") => writes_to(first),
         Some("core-limit") => core_limit(),
         Some("owner-before-handshake") => owner_before_handshake_role(&directory),
+        Some("starts-a-stub") => starts_a_stub_role(&directory),
         Some("owner-after-handshake") => owner_after_handshake_role(parent, &directory),
         Some("owner-during-grace") => owner_during_grace_role(parent, &directory),
         Some(_) | None => Err("no such role".to_owned()),
@@ -663,6 +717,23 @@ fn owner_before_handshake_role(directory: &Path) -> Checked {
     std::thread::sleep(AWHILE);
     stub.wait().map_err(|error| error.to_string())?;
     Ok(())
+}
+
+/// The parent of a stub whose channel (this process's standard input) was
+/// made by another process: it starts the stub on it and waits for it.
+fn starts_a_stub_role(directory: &Path) -> Checked {
+    let mut command = std::process::Command::new("/proc/self/exe");
+    command
+        .arg(oer_tools_os_process::stub::ARGUMENT)
+        .arg(this_binary()?)
+        .args(["--role", "marks"])
+        .arg(directory)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut stub = command.spawn().map_err(|error| error.to_string())?;
+    publish(directory, "stub", &stub.id().to_string())?;
+    stub.wait().map_err(|error| error.to_string())?;
+    publish(directory, "stub-ended", "")
 }
 
 /// An owner that started a leader whose group ignores SIGTERM, with a short

@@ -21,6 +21,10 @@
 //! | stub | `D` ended | how the group was ended, and the leader's status |
 //! | stub | `F` end failed | the operating system's error and what is left |
 //!
+//! The stub serves only a channel its parent made as the stub's own
+//! effective user (the pair's peer credentials); on any other it starts
+//! nothing and answers nothing.
+//!
 //! The end of the channel without a message is the owner's death: the stub
 //! ends the group with the grace the spawn named. The stub runs in a
 //! process group of its own, so neither the terminal's signals nor a signal
@@ -557,6 +561,31 @@ fn decode_start(bytes: &[u8], mut descriptors: std::vec::IntoIter<OwnedFd>) -> O
     })
 }
 
+/// Whether `channel` was made by this process's parent, running as this
+/// process's effective user: the stub serves no one else.
+///
+/// The peer credentials of one end of a socket pair (`SO_PEERCRED`) are
+/// the process that called `socketpair` and its effective user at that
+/// call. So this holds the stub to its owner wherever a privilege changes
+/// the user identifier: a caller that starts a binary with more rights
+/// (through `sudo`, or a set-user-ID file) with the hidden argument, on a
+/// pair the caller made, is refused, because the pair's maker either has
+/// another user or is not the stub's parent (`sudo` stays the parent of
+/// what it runs).
+///
+/// It does not establish which program made the pair. A process that made
+/// the pair and then became the stub's parent by `exec` keeps its
+/// identifier and is still the pair's maker; in this crate's use the maker
+/// is the tool itself, which made the pair and then started the stub. Nor
+/// does it hold for a privilege that leaves the user identifier as it is
+/// (file capabilities).
+fn made_by_parent(channel: &OwnedFd) -> bool {
+    let Ok(peer) = rustix::net::sockopt::socket_peercred(channel) else {
+        return false;
+    };
+    rustix::process::getppid() == Some(peer.pid) && rustix::process::geteuid() == peer.uid
+}
+
 /// The stub: read the start, start the child, answer, then serve the
 /// owner's end or its death. `arguments` are the program and its
 /// arguments.
@@ -564,6 +593,10 @@ fn serve(arguments: Vec<OsString>) -> ExitCode {
     let Ok(channel) = rustix::io::fcntl_dupfd_cloexec(std::io::stdin().as_fd(), 3) else {
         return ExitCode::FAILURE;
     };
+    if !made_by_parent(&channel) {
+        // Not our owner's channel: start nothing, answer nothing.
+        return ExitCode::FAILURE;
+    }
     let Some((program, args)) = arguments.split_first() else {
         return ExitCode::FAILURE;
     };

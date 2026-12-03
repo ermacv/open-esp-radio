@@ -19,12 +19,20 @@ standard streams and the descriptors it is handed cross the channel with
 `SCM_RIGHTS`, so nothing runs between `fork` and `exec` in the tool but what
 `std` does, and no descriptor is left inheritable there. The stub runs in a
 process group of its own (neither the terminal's signals nor a signal to the
-tool's group reach it), sets no signal disposition and prints nothing.
+tool's group reach it), sets no signal disposition and prints nothing. It
+serves only a channel its parent made as the stub's own effective user (the
+pair's `SO_PEERCRED`); on any other it starts nothing and answers nothing, so
+a binary that runs with more rights than its caller does not become "run
+any program with my rights" for whoever starts it with the hidden argument.
+This holds where a privilege changes the user identifier (`sudo`, a
+set-user-ID file), not where it leaves it (file capabilities).
 
 A program is a `Program`, which holds what `std`'s `Command` holds as values
 the crate can read: arguments, environment (`env_clear` included),
 directory, the three `Stream`s, `without_core_dumps` and `hand_over` (a
-descriptor the child gets at the same number). The spawn's acceptance point
+descriptor the child gets at the same number). It has no `pre_exec`: code
+between `fork` and `exec` cannot be given to a spawn of this crate, and what
+a child is set up with is what the stub is told. The spawn's acceptance point
 is the stub's answer "started": before it a refusal with the operating
 system's error of the failed step (a program that is not found is
 `io::ErrorKind::NotFound`) and no child left running. After it, the child
@@ -44,9 +52,13 @@ ends by exactly one of three ends:
   same way; after it answers, the owner still calls `stop`. An end that
   cannot be done answers `ending::EndFailed`, with the operating system's
   error and what is known to be left; a stub that died first is such an
-  end, and nothing is signalled.
+  end (`Left::Group`: the group may be left running), and nothing is
+  signalled.
 - **The last resort**, the destructor: one write telling the stub "kill",
-  and no wait. The stub sends SIGKILL to the group and reaps.
+  and no wait. The stub sends SIGKILL to the group and reaps. When the stub
+  has died, the write finds the channel closed and the destructor does
+  nothing else. Nothing reaps a stub after the last resort or after it
+  died: it stays a zombie until the tool exits.
 - **The owner's death**: the stub reads the end of its channel without
   having been told anything, and ends the group with the spawn's grace.
 
@@ -120,6 +132,11 @@ Two more jobs have their one owner here:
   which tells a recycled PID from the process that held it; the crate also
   reads there whether a process other than a leader still runs in its
   group.
+
+The crate requires Linux with `/proc` mounted: the stub is executed as
+`/proc/self/exe`, and a group's members are read there. Without `/proc` a
+spawn is refused with `io::ErrorKind::NotFound`, the same kind as a program
+that is not found.
 
 The implementation supports Unix process groups. Processes that create
 another group or session, and processes on a remote SSH host, need their own
