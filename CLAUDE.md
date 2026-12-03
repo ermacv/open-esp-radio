@@ -490,7 +490,7 @@ A page never relaxes a rule above: where they differ, the rule above holds.
   code removed, or equivalent with its reason. It is a report, never a
   gate ([mutation testing](tools/README.md#mutation-testing)). Images,
   image checks and sizes are built by
-  CI. Changed chip packages may also run `cargo check` and `cargo clippy`
+  CI's chip job, on a push to `main` or by hand. Changed chip packages may also run `cargo check` and `cargo clippy`
   with `--target riscv32imafc-unknown-none-elf -p <pkg>` as type-checks
   only, without images or linking. Judge a check only by its own exit code,
   never through a pipe (redirect to a file and print `exit=$?`).
@@ -523,7 +523,9 @@ A page never relaxes a rule above: where they differ, the rule above holds.
 - **Pull requests.** Conventional Commit subjects (`fix(esp32s31): …`). Open
   the PR as a draft at the start, mark it ready when done (`gh pr ready`). The
   owner or the architect merges, after reviewing the exact revision and
-  repeating its host checks; an executor never merges. CI builds everything;
+  repeating its host checks; an executor never merges. CI runs the host
+  checks on every pull request and on every push to `main` and
+  `clean-architecture`, and everything on a push to `main` or by hand;
   nobody waits for it, a merge included: a PR is ready when its host checks
   pass. A red CI is fixed by whoever broke it. Rebase only on a conflict or
   when main changed the same files. Cite commit hashes as `git` prints them.
