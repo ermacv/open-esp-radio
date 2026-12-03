@@ -37,11 +37,6 @@
 //! Direct subprocess arguments and owned command lifetimes, without a shell;
 //! live-process facts and the one advisory file lock ([`lock::FileLock`]).
 
-#[allow(
-    unsafe_code,
-    reason = "a forked helper's setup calls async-signal-safe libc"
-)]
-pub mod child_setup;
 pub mod context;
 pub mod deadline;
 pub mod ending;

@@ -11641,8 +11641,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/os/process/src/lib.rs",
         "unsafe_code",
-        2,
-        "adopts the inherited lease descriptor and clears its variable / pre-exec child setup calls async-signal-safe libc",
+        1,
+        "adopts the inherited lease descriptor and clears its variable",
     ),
     (
         "tools/os/process/src/lib.rs",
