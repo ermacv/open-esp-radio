@@ -47,6 +47,7 @@ macro_rules! interrupt_table {
 /// interrupted owner held, through the image's platform `P`. No owner
 /// recovery or retry is issued.
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
+#[expect(clippy::disallowed_types, reason = "kept binding: removed by step 17")]
 pub fn reset_binding<
     P: oer_chips_family_platform_port::Platform,
     E: oer_chips_family_platform_interrupt_table::Entry,

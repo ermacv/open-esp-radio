@@ -1,8 +1,9 @@
-# Removed by R2's area of the S31 PHY (tasks/323): ten run-time
-# `debug_assert!`s (rx/gain_calibration/quality.rs 3, state/client.rs 4,
-# calibration/bluetooth.rs, rx/dc_offset.rs, tx/dc_offset.rs), the
-# `debug_assert!` of tx/calibration.rs `new_nonzero`, a `clamp` and the ROM's
-# `wrapping_div`. The root's configuration without what the PHY still calls.
+# Removed by R2's area of the S31 PHY (tasks/323): four run-time
+# `core::debug_assert`s, each with its `core::assert`
+# (rx/gain_calibration/quality.rs 3, tx/calibration.rs `new_nonzero`), a
+# `core::cmp::Ord::clamp` (tx/calibration.rs) and the ROM's
+# `i32::wrapping_div` (rx/dc_offset.rs) and `i64::wrapping_div` (rx/iq.rs 2).
+# The root's configuration without them.
 disallowed-methods = [
     # Only the interrupt table's once gate constructs entry tokens. Binding
     # independently checks table membership and refuses claimed storage.
@@ -431,8 +432,26 @@ suppress-restriction-lint-in-const = false
 
 # The assertion macros, banned outside tests.
 disallowed-macros = [
+    "core::assert_eq",
     "core::assert_ne",
+    "core::debug_assert_eq",
     "core::debug_assert_ne",
+]
+
+# A level is a guard (CLAUDE.md): a guard is never forgotten, and
+# `ManuallyDrop` is forgetting's other spelling. One owner: a `RefCell` is a
+# state several hands enter. A site the rules allow says so at its unsafe home
+# (`allow(clippy::disallowed_types, reason = …)`), as a method's home does.
+disallowed-types = [
+    { path = "core::mem::ManuallyDrop", reason = "A level is a guard: a guard is never forgotten" },
+    { path = "core::cell::RefCell", reason = "One owner: a state has one owner, which holds it by `&mut`" },
+]
+
+# Execution (CLAUDE.md): a critical section raises the threshold and masks
+# interrupts, and no wait lies inside it.
+await-holding-invalid-types = [
+    { path = "critical_section::CriticalSection", reason = "Execution: no wait in a critical section" },
+    { path = "critical_section::RestoreState", reason = "Execution: no wait in a critical section" },
 ]
 
 # A state is a sum (CLAUDE.md): more than one `bool` field is a state kept

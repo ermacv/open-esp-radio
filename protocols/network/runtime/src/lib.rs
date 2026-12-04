@@ -16,6 +16,7 @@
     allow(
         clippy::disallowed_methods,
         clippy::disallowed_macros,
+        clippy::disallowed_types,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
         clippy::mem_forget,

@@ -384,7 +384,7 @@ pub fn service<E: SignalExecutor>() {
 pub mod host {
     extern crate std;
     use super::{ContextToken, ForeignTask, IrqSignal, SignalExecutor};
-    use core::{cell::RefCell, task::Context};
+    use core::{cell::Cell, task::Context};
     use oer_portable_memory::signal::{Raiser, SignalList};
     use std::{boxed::Box, task::Waker, vec::Vec};
 
@@ -392,7 +392,7 @@ pub mod host {
         static HOST_LIST: &'static SignalList<HostTask, oer_portable_memory::HostContext> = Box::leak(Box::new(SignalList::new()));
         static DEFERRED_LIST: &'static SignalList<HostTask, oer_portable_memory::HostContext> = Box::leak(Box::new(SignalList::new()));
         static FOREIGN_LIST: &'static SignalList<HostTask, oer_portable_memory::Never> = Box::leak(Box::new(SignalList::new()));
-        static TASKS: RefCell<Vec<&'static Waker>> = const { RefCell::new(Vec::new()) };
+        static TASKS: Cell<Vec<&'static Waker>> = const { Cell::new(Vec::new()) };
     }
 
     /// One test task: a waker leaked on its thread's first poll with it.
@@ -414,19 +414,22 @@ pub mod host {
         /// `will_wake` tells apart).
         pub fn of(cx: &Context<'_>) -> Self {
             let waker = cx.waker();
-            TASKS.with_borrow_mut(|tasks| {
-                let known = tasks
-                    .iter()
-                    .find(|task| task.data() == waker.data() && task.vtable() == waker.vtable());
-                Self(match known {
-                    Some(task) => task,
-                    None => {
-                        let task: &'static Waker = Box::leak(Box::new(waker.clone()));
-                        tasks.push(task);
-                        task
-                    }
-                })
-            })
+            // Nothing between the take and the set touches `TASKS`, `waker.clone()` included.
+            let mut tasks = TASKS.take();
+            let known = tasks
+                .iter()
+                .find(|task| task.data() == waker.data() && task.vtable() == waker.vtable())
+                .copied();
+            let task = match known {
+                Some(task) => task,
+                None => {
+                    let task: &'static Waker = Box::leak(Box::new(waker.clone()));
+                    tasks.push(task);
+                    task
+                }
+            };
+            TASKS.set(tasks);
+            Self(task)
         }
 
         /// Wake the test's waker, from any thread.

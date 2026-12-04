@@ -30,7 +30,6 @@
 mod cell;
 
 use core::fmt;
-use core::mem::ManuallyDrop;
 use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use core::task::Waker;
 
@@ -51,13 +50,10 @@ const WAKING: usize = 0b10;
 /// registers before it checks that input. A waker's clone and drop run with
 /// the cell held, so they must not call into it.
 ///
-/// The cell's one destructor ([`Drop`]) drops the waker it holds: the field
-/// has no drop glue of its own, so no type that holds a cell inlines a
-/// waker's drop, and every drop of a cell's waker in an image is that one
-/// function.
+/// A cell that goes drops the waker it holds, by its field's drop glue.
 pub struct AtomicWaker {
     state: AtomicUsize,
-    waker: UnsafeCell<ManuallyDrop<Option<Waker>>>,
+    waker: UnsafeCell<Option<Waker>>,
 }
 
 #[expect(unsafe_code, reason = "the waker is reached only under the state word")]
@@ -71,7 +67,7 @@ impl AtomicWaker {
     pub const fn new() -> Self {
         Self {
             state: AtomicUsize::new(WAITING),
-            waker: UnsafeCell::new(ManuallyDrop::new(None)),
+            waker: UnsafeCell::new(None),
         }
     }
 
@@ -80,7 +76,7 @@ impl AtomicWaker {
     pub fn new() -> Self {
         Self {
             state: AtomicUsize::new(WAITING),
-            waker: UnsafeCell::new(ManuallyDrop::new(None)),
+            waker: UnsafeCell::new(None),
         }
     }
 
@@ -173,19 +169,6 @@ impl AtomicWaker {
             let stored: &mut Option<Waker> = unsafe { &mut *stored };
             stored.take()
         })
-    }
-}
-
-impl Drop for AtomicWaker {
-    /// Drop the waker the cell holds, if any: the one place a cell's waker
-    /// is dropped when the cell goes.
-    #[inline(never)]
-    #[expect(unsafe_code, reason = "the destructor holds the cell exclusively")]
-    fn drop(&mut self) {
-        // SAFETY: `&mut self` excludes every registration and wake, so this
-        // context holds the cell; the field is never read after this.
-        let waker = unsafe { self.take_stored() };
-        drop(waker);
     }
 }
 

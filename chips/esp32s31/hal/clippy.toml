@@ -1,7 +1,8 @@
-# Removed by R2, which cleans the HAL by area (tasks/323): its four
-# run-time `debug_assert!`s
-# (power/clock/executor.rs 2, modem/platform.rs, phy/restore.rs). The root's
-# configuration without what the HAL still calls.
+# Removed by R2, which cleans the HAL by area (tasks/323): what the HAL still
+# calls, `core::debug_assert_eq` and with it `core::assert_eq`
+# (radio/phy/restore.rs), `u64::div_ceil` (power/sleep.rs) and
+# `slice::chunks_mut` (peripherals/entropy.rs). The root's configuration
+# without them.
 disallowed-methods = [
     # Only the interrupt table's once gate constructs entry tokens. Binding
     # independently checks table membership and refuses claimed storage.
@@ -129,6 +130,7 @@ disallowed-methods = [
     "u32::saturating_div",
     "u32::ilog",
     "u32::ilog2",
+    "u32::ilog10",
     "u32::strict_add",
     "u32::strict_sub",
     "u32::strict_mul",
@@ -430,8 +432,26 @@ suppress-restriction-lint-in-const = false
 
 # The assertion macros, banned outside tests.
 disallowed-macros = [
+    "core::assert",
     "core::assert_ne",
+    "core::debug_assert",
     "core::debug_assert_ne",
+]
+
+# A level is a guard (CLAUDE.md): a guard is never forgotten, and
+# `ManuallyDrop` is forgetting's other spelling. One owner: a `RefCell` is a
+# state several hands enter. A site the rules allow says so at its unsafe home
+# (`allow(clippy::disallowed_types, reason = …)`), as a method's home does.
+disallowed-types = [
+    { path = "core::mem::ManuallyDrop", reason = "A level is a guard: a guard is never forgotten" },
+    { path = "core::cell::RefCell", reason = "One owner: a state has one owner, which holds it by `&mut`" },
+]
+
+# Execution (CLAUDE.md): a critical section raises the threshold and masks
+# interrupts, and no wait lies inside it.
+await-holding-invalid-types = [
+    { path = "critical_section::CriticalSection", reason = "Execution: no wait in a critical section" },
+    { path = "critical_section::RestoreState", reason = "Execution: no wait in a critical section" },
 ]
 
 # A state is a sum (CLAUDE.md): more than one `bool` field is a state kept

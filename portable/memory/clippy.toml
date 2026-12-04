@@ -1,6 +1,6 @@
-# Removed by R3, which cleans the cores and the contracts (tasks/323): four
-# run-time `assert!`s (claim_cell.rs `hold`, init_in_place.rs 2, placed.rs
-# `init`). The root's configuration without them.
+# Removed by R3, which cleans the cores and the contracts (tasks/323): three
+# run-time `core::assert`s (init_in_place.rs 2, placed.rs `init`). The
+# root's configuration without them.
 disallowed-methods = [
     # Only the interrupt table's once gate constructs entry tokens. Binding
     # independently checks table membership and refuses claimed storage.
@@ -437,6 +437,22 @@ disallowed-macros = [
     "core::debug_assert",
     "core::debug_assert_eq",
     "core::debug_assert_ne",
+]
+
+# A level is a guard (CLAUDE.md): a guard is never forgotten, and
+# `ManuallyDrop` is forgetting's other spelling. One owner: a `RefCell` is a
+# state several hands enter. A site the rules allow says so at its unsafe home
+# (`allow(clippy::disallowed_types, reason = …)`), as a method's home does.
+disallowed-types = [
+    { path = "core::mem::ManuallyDrop", reason = "A level is a guard: a guard is never forgotten" },
+    { path = "core::cell::RefCell", reason = "One owner: a state has one owner, which holds it by `&mut`" },
+]
+
+# Execution (CLAUDE.md): a critical section raises the threshold and masks
+# interrupts, and no wait lies inside it.
+await-holding-invalid-types = [
+    { path = "critical_section::CriticalSection", reason = "Execution: no wait in a critical section" },
+    { path = "critical_section::RestoreState", reason = "Execution: no wait in a critical section" },
 ]
 
 # A state is a sum (CLAUDE.md): more than one `bool` field is a state kept

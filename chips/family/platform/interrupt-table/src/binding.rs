@@ -1,5 +1,4 @@
 //! Binding failures keep ownership and source observations distinct.
-use core::mem::ManuallyDrop;
 
 use crate::Entry;
 
@@ -46,8 +45,10 @@ impl BindFault {
 /// or interrupted task owners.
 pub struct Quarantined<E: Entry> {
     pub fault: BindFault,
-    _token: ManuallyDrop<E>,
-    _part: ManuallyDrop<Part<E::Part>>,
+    #[expect(clippy::disallowed_types, reason = "kept binding: removed by step 17")]
+    _token: core::mem::ManuallyDrop<E>,
+    #[expect(clippy::disallowed_types, reason = "kept binding: removed by step 17")]
+    _part: core::mem::ManuallyDrop<Part<E::Part>>,
 }
 
 enum Part<P: 'static> {
@@ -62,18 +63,20 @@ impl<E: Entry> core::fmt::Debug for Quarantined<E> {
 }
 
 impl<E: Entry> Quarantined<E> {
+    #[expect(clippy::disallowed_types, reason = "kept binding: removed by step 17")]
     pub(crate) fn owned(fault: BindFault, token: E, part: E::Part) -> Self {
         Self {
             fault,
-            _token: ManuallyDrop::new(token),
-            _part: ManuallyDrop::new(Part::Owned(part)),
+            _token: core::mem::ManuallyDrop::new(token),
+            _part: core::mem::ManuallyDrop::new(Part::Owned(part)),
         }
     }
+    #[expect(clippy::disallowed_types, reason = "kept binding: removed by step 17")]
     pub(crate) fn placed(fault: BindFault, token: E, part: &'static mut E::Part) -> Self {
         Self {
             fault,
-            _token: ManuallyDrop::new(token),
-            _part: ManuallyDrop::new(Part::Placed { _owner: part }),
+            _token: core::mem::ManuallyDrop::new(token),
+            _part: core::mem::ManuallyDrop::new(Part::Placed { _owner: part }),
         }
     }
 }
