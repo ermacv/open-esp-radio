@@ -198,11 +198,10 @@ operations nested in them:
 - `WifiBasebandOff` runs from `DisableWifiBaseband` to `EnableMacBaseband`.
 
 A grant-protect interval is the time the request was programmed. It is not
-an observation of RF exclusion. The debug-control class (`cfg(oer_debug_control)`)
-lets a diagnostic image force branches through the vendor's
-temperature-tracking debug policy
-(`PhyState::set_temperature_tracking_debug`), used by the forced
-tracking-hold diagnostics.
+an observation of RF exclusion. The vendor's temperature-tracking debug
+policy is a value of the state (`PhyState::set_temperature_tracking_debug`),
+which the tracking tests set to force branches. The PHY has no code under the
+debug-control class (`cfg(oer_debug_control)`).
 
 The RX gain's recalibration calls the one procedure `rx::gain::rx_gain`
 whole, under the exclusive PHY owner, as cold registration does. Its waits are
