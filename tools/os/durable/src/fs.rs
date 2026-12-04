@@ -14,7 +14,7 @@ use std::{
     ffi::OsString,
     fs::{self, OpenOptions},
     io::{self, Read as _, Write as _},
-    os::unix::fs::{FileExt as _, OpenOptionsExt as _, PermissionsExt as _},
+    os::unix::fs::{FileExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
 };
 
@@ -33,6 +33,10 @@ pub trait FileSystem: Send + Sync {
     /// What `path` names, through a symbolic link.
     fn metadata(&self, path: &Path) -> io::Result<Metadata>;
 
+    /// What `path` names, a symbolic link itself ([`Kind::Link`]) where its
+    /// last component is one.
+    fn symlink_metadata(&self, path: &Path) -> io::Result<Metadata>;
+
     /// `path` made absolute, with every `.`, `..` and symbolic link
     /// resolved; it must exist.
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf>;
@@ -48,6 +52,22 @@ pub trait FileSystem: Send + Sync {
 
     /// Create the directory `path`, whose parent exists.
     fn create_dir(&self, path: &Path) -> io::Result<()>;
+
+    /// Remove the empty directory `path`; a symbolic link is refused
+    /// (`ENOTDIR`).
+    fn remove_dir(&self, path: &Path) -> io::Result<()>;
+
+    /// Create the symbolic link `link`, whose parent exists, naming
+    /// `target`; a name already there is refused (`EEXIST`).
+    fn create_symlink(&self, target: &Path, link: &Path) -> io::Result<()>;
+
+    /// Set the permission bits of what `path` names, through a symbolic
+    /// link, to `mode` (with set-user, set-group and sticky).
+    fn set_mode(&self, path: &Path, mode: u32) -> io::Result<()>;
+
+    /// Give what `path` names, through a symbolic link, to the user `uid`
+    /// and the group `gid`.
+    fn set_owner(&self, path: &Path, uid: u32, gid: u32) -> io::Result<()>;
 
     /// Create the file `path`, which must not exist, with `mode` (before
     /// the umask), open for writing.
@@ -126,6 +146,8 @@ pub enum Kind {
     Directory,
     /// A device, a socket or a pipe.
     Other,
+    /// A symbolic link: only [`FileSystem::symlink_metadata`] answers one.
+    Link,
 }
 
 /// What [`FileSystem::metadata`] answers.
@@ -136,6 +158,33 @@ pub struct Metadata {
     pub len: u64,
     /// The permission bits, with set-user, set-group and sticky.
     pub mode: u32,
+    /// The owning user.
+    pub uid: u32,
+    /// The owning group.
+    pub gid: u32,
+}
+
+impl Metadata {
+    /// What the operating system's `metadata` says, as this crate names
+    /// it: of a path, or of an open file (`fstat`).
+    pub fn of(metadata: &fs::Metadata) -> Self {
+        let kind = metadata.file_type();
+        Self {
+            kind: if kind.is_file() {
+                Kind::File
+            } else if kind.is_dir() {
+                Kind::Directory
+            } else if kind.is_symlink() {
+                Kind::Link
+            } else {
+                Kind::Other
+            },
+            len: metadata.len(),
+            mode: metadata.permissions().mode() & 0o7777,
+            uid: metadata.uid(),
+            gid: metadata.gid(),
+        }
+    }
 }
 
 /// The operating system's file system.
@@ -155,19 +204,11 @@ impl FileSystem for Host {
     }
 
     fn metadata(&self, path: &Path) -> io::Result<Metadata> {
-        let metadata = fs::metadata(path)?;
-        let kind = metadata.file_type();
-        Ok(Metadata {
-            kind: if kind.is_file() {
-                Kind::File
-            } else if kind.is_dir() {
-                Kind::Directory
-            } else {
-                Kind::Other
-            },
-            len: metadata.len(),
-            mode: metadata.permissions().mode() & 0o7777,
-        })
+        Ok(Metadata::of(&fs::metadata(path)?))
+    }
+
+    fn symlink_metadata(&self, path: &Path) -> io::Result<Metadata> {
+        Ok(Metadata::of(&fs::symlink_metadata(path)?))
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
@@ -186,6 +227,22 @@ impl FileSystem for Host {
 
     fn create_dir(&self, path: &Path) -> io::Result<()> {
         fs::create_dir(path)
+    }
+
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        fs::remove_dir(path)
+    }
+
+    fn create_symlink(&self, target: &Path, link: &Path) -> io::Result<()> {
+        std::os::unix::fs::symlink(target, link)
+    }
+
+    fn set_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+    }
+
+    fn set_owner(&self, path: &Path, uid: u32, gid: u32) -> io::Result<()> {
+        std::os::unix::fs::chown(path, Some(uid), Some(gid))
     }
 
     fn create_new(&self, path: &Path, mode: u32) -> io::Result<Box<dyn File>> {
