@@ -106,7 +106,8 @@ fn systemctl(parent: oer_tools_os_process::Parent, arguments: &[&str]) -> Result
     )
 }
 
-/// Ask a running service to drain: wait until it holds no lease. Nothing to
+/// Ask a running service to drain: wait until it holds no lease and no
+/// driver runs a recovery, one past its deadline included. Nothing to
 /// ask when no service listens; a service of another protocol cannot be
 /// asked, and the update stops.
 fn drain() -> Result<()> {

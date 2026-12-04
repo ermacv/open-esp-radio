@@ -183,23 +183,28 @@ static COMMIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// The receipts of every board, in one directory.
 #[derive(Clone, Debug)]
 pub struct Store {
+    fs: crate::host::Files,
     directory: PathBuf,
 }
 
 impl Store {
-    /// The store in `directory`: a test's own.
-    pub fn at(directory: impl Into<PathBuf>) -> Self {
+    /// The store in `directory` of `fs`.
+    pub fn at(
+        fs: std::sync::Arc<dyn oer_tools_os_durable::FileSystem>,
+        directory: impl Into<PathBuf>,
+    ) -> Self {
         Self {
+            fs: crate::host::Files(fs),
             directory: directory.into(),
         }
     }
 
-    /// The user's store, `devices/` in the XDG data directory.
-    pub fn open() -> Result<Self> {
-        Ok(Self::at(oer_tools_os_durable::xdg::path(
-            oer_tools_os_durable::xdg::Base::Data,
-            "devices",
-        )?))
+    /// The user's store, `devices/` in the XDG data directory of `fs`.
+    pub fn open(fs: std::sync::Arc<dyn oer_tools_os_durable::FileSystem>) -> Result<Self> {
+        Ok(Self::at(
+            fs,
+            oer_tools_os_durable::xdg::path(oer_tools_os_durable::xdg::Base::Data, "devices")?,
+        ))
     }
 
     fn path(&self, id: &DeviceId) -> PathBuf {
@@ -209,7 +214,7 @@ impl Store {
     /// Forget the receipt of `id`: something wrote its flash past this
     /// crate, so what it runs is unknown and the next write replaces it.
     pub fn void(&self, id: &DeviceId) -> Result<()> {
-        match std::fs::remove_file(self.path(id)) {
+        match self.fs.0.remove_file(&self.path(id)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         }
@@ -224,7 +229,7 @@ impl Store {
 
     fn file(&self, id: &DeviceId) -> Result<Option<File>> {
         let path = self.path(id);
-        let bytes = match std::fs::read(&path) {
+        let bytes = match self.fs.0.read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
@@ -246,7 +251,7 @@ impl Store {
     /// Whether board `id`'s receipt is a JSON object of a schema other than
     /// [`SCHEMA`].
     fn of_another_schema(&self, id: &DeviceId) -> Result<bool> {
-        let bytes = match std::fs::read(self.path(id)) {
+        let bytes = match self.fs.0.read(&self.path(id)) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.into()),
@@ -327,7 +332,7 @@ impl Store {
         // The replacement creates the receipts' directory, each new link
         // synced.
         oer_tools_os_durable::atomic_json(
-            &oer_tools_os_durable::Host,
+            self.fs.0.as_ref(),
             &self.path(device),
             &File {
                 schema: SCHEMA,

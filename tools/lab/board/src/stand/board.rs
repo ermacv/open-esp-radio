@@ -12,8 +12,11 @@
 
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
+
+use oer_tools_os_durable::FileSystem;
 
 use crate::image::{Receipt, Store, Transport};
 use oer_chips_family_facts::Start;
@@ -57,6 +60,10 @@ pub enum Via {
 #[derive(Clone, Debug)]
 pub struct Board {
     parent: oer_tools_os_process::Parent,
+    /// Where the board's last port and its hub's sysfs are looked for. A
+    /// port that returns is waited for on the host's serial ports, and
+    /// OpenOCD is located in the host's ESP-IDF tools.
+    fs: crate::host::Files,
     pub reference: BoardRef,
     /// Where the board was last seen; a reset or power cycle can move it.
     port: PathBuf,
@@ -84,32 +91,31 @@ impl std::ops::Deref for ProfiledBoard {
 }
 
 impl Board {
-    /// `board` of `stand`, last seen at `port`, with what powers it: the
-    /// hub port when its reset ladder includes `power`, or why that port is
-    /// not known, which each operation that asks for its power answers. No
-    /// chip profile is read; [`Self::profiled`] reads it.
+    /// `board` of `stand`, last seen at `port` of `fs`, with what powers it:
+    /// the hub port when its reset ladder includes `power`, or why that port
+    /// is not known, which each operation that asks for its power answers.
+    /// No chip profile is read; [`Self::profiled`] reads it.
     pub fn new(
         parent: oer_tools_os_process::Parent,
+        fs: Arc<dyn FileSystem>,
         stand: &Stand,
         board: &oer_tools_lab_model::Board,
         port: PathBuf,
     ) -> crate::stand::Result<Self> {
-        Self::with_power(
-            parent,
-            board,
-            port,
-            crate::power::hub_port(parent, stand, board),
-        )
+        let power = crate::power::hub_port(parent, fs.as_ref(), stand, board);
+        Self::with_power(parent, fs, board, port, power)
     }
 
     fn with_power(
         parent: oer_tools_os_process::Parent,
+        fs: Arc<dyn FileSystem>,
         board: &oer_tools_lab_model::Board,
         port: PathBuf,
         power: BoardPower,
     ) -> crate::stand::Result<Self> {
         Ok(Self {
             parent,
+            fs: crate::host::Files(fs),
             reference: board.reference()?,
             port,
             reset: board.reset.clone(),
@@ -128,26 +134,46 @@ impl Board {
         let mac = board.device_id()?;
         let port = crate::discovery::port_of(&mac)?
             .ok_or_else(|| format!("the board {mac} is not attached"))?;
-        Self::new(parent, stand, board, port)
+        Self::new(
+            parent,
+            Arc::new(oer_tools_os_durable::Host),
+            stand,
+            board,
+            port,
+        )
     }
 
     /// The board with its chip's profile from the repository at `root`;
     /// refused for a chip without one, naming what still works.
     pub fn profiled(self, root: &Path) -> crate::stand::Result<ProfiledBoard> {
-        let profile =
-            oer_tools_chip_profile::Profile::load(root, &self.reference.chip).map_err(|error| {
-                format!(
-                    "board `{}`: {error}; without a chip profile only its hub port's power, \
-                     its console without a reset and its description work",
-                    self.reference.id
-                )
-            })?;
-        let reset_cause = profile
-            .facts
-            .reset_cause
-            .as_ref()
-            .map(|field| ResetCauseField::resolve(root, &profile.facts.id, field))
-            .transpose()?;
+        let profile = oer_tools_chip_profile::Profile::load(root, &self.reference.chip);
+        let reset_cause = match &profile {
+            Ok(profile) => profile
+                .facts
+                .reset_cause
+                .as_ref()
+                .map(|field| ResetCauseField::resolve(root, &profile.facts.id, field))
+                .transpose()?,
+            Err(_) => None,
+        };
+        self.with_profile(profile, reset_cause)
+    }
+
+    /// The board with `profile`, the profile of its chip as it was loaded,
+    /// whose reset cause is `reset_cause`; refused for a chip without one,
+    /// naming what still works.
+    fn with_profile(
+        self,
+        profile: oer_tools_chip_profile::Result<oer_tools_chip_profile::Profile>,
+        reset_cause: Option<ResetCauseField>,
+    ) -> crate::stand::Result<ProfiledBoard> {
+        let profile = profile.map_err(|error| {
+            format!(
+                "board `{}`: {error}; without a chip profile only its hub port's power, \
+                 its console without a reset and its description work",
+                self.reference.id
+            )
+        })?;
         Ok(ProfiledBoard {
             board: self,
             espflash_chip: profile.facts.espflash_chip,
@@ -234,11 +260,12 @@ impl std::ops::Deref for BoardLines {
 }
 
 impl Board {
-    /// The board's port now: where it was while that exists, else its port
-    /// once it is attached again within `within`; absent when it did not
-    /// return. A port or an enumeration that could not be read is the error.
+    /// The board's port now: where it was while that exists in the board's
+    /// file system, else its port once it is attached again within `within`,
+    /// enumerated on the host; absent when it did not return. A port or an
+    /// enumeration that could not be read is the error.
     pub fn current_port(&self, within: Duration) -> crate::stand::Result<Option<PathBuf>> {
-        if crate::host::required(&self.port, self.port.try_exists())? {
+        if crate::host::required(&self.port, self.fs.0.kind(&self.port))?.is_some() {
             return Ok(Some(self.port.clone()));
         }
         crate::discovery::wait_for(self.mac(), within)

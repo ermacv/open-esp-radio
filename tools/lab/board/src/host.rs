@@ -9,9 +9,12 @@
 //! must exist, is the refusal. Nothing is switched or reset on it.
 
 use std::{
+    ffi::OsString,
     io,
     path::{Path, PathBuf},
 };
+
+use oer_tools_os_durable::FileSystem;
 
 /// A read of the host that failed.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -94,57 +97,93 @@ pub(crate) fn required<T>(path: &Path, read: io::Result<T>) -> Result<T, Unreada
     read.map_err(|error| Unreadable::path(path, &error))
 }
 
-/// The entries of the directory at `path`, every one read.
-pub(crate) fn entries(path: &Path) -> Result<Vec<std::fs::DirEntry>, Unreadable> {
-    std::fs::read_dir(path)
-        .and_then(Iterator::collect)
+/// The names in the directory at `path` of `fs`, in `fs`'s order.
+pub(crate) fn entries(fs: &dyn FileSystem, path: &Path) -> Result<Vec<OsString>, Unreadable> {
+    fs.read_dir(path)
         .map_err(|error| Unreadable::path(path, &error))
 }
 
-/// The entries of the directory at `path`, absent where it does not exist.
+/// The names in the directory at `path` of `fs`, absent where it does not
+/// exist.
 pub(crate) fn entries_if_present(
+    fs: &dyn FileSystem,
     path: &Path,
-) -> Result<Option<Vec<std::fs::DirEntry>>, Unreadable> {
-    present(path, std::fs::read_dir(path).and_then(Iterator::collect))
+) -> Result<Option<Vec<OsString>>, Unreadable> {
+    present(path, fs.read_dir(path))
 }
 
-/// The trimmed text of the file at `path`, absent where it does not exist.
-pub(crate) fn text_if_present(path: &Path) -> Result<Option<String>, Unreadable> {
-    Ok(present(path, std::fs::read_to_string(path))?.map(|text| text.trim().to_owned()))
+/// A file system held by a value that is shown (`Debug`) or copied
+/// (`Clone`): it shows as its name.
+#[derive(Clone)]
+pub(crate) struct Files(pub(crate) std::sync::Arc<dyn FileSystem>);
+
+impl std::fmt::Debug for Files {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("FileSystem")
+    }
+}
+
+/// The trimmed text of the file at `path` of `fs`, absent where it does
+/// not exist.
+pub(crate) fn text_if_present(
+    fs: &dyn FileSystem,
+    path: &Path,
+) -> Result<Option<String>, Unreadable> {
+    Ok(present(path, fs.read(path).and_then(utf8))?.map(|text| text.trim().to_owned()))
+}
+
+/// The trimmed text of the file at `path` of `fs`, which must exist.
+pub(crate) fn text(fs: &dyn FileSystem, path: &Path) -> Result<String, Unreadable> {
+    required(path, fs.read(path).and_then(utf8)).map(|text| text.trim().to_owned())
+}
+
+/// `bytes` as text, refused as `std::fs::read_to_string` refuses it.
+fn utf8(bytes: Vec<u8>) -> io::Result<String> {
+    String::from_utf8(bytes).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+        )
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_tools_os_durable::Memory;
 
     #[test]
     fn absence_is_an_answer_only_where_it_is_asked() {
-        let root = tempfile::tempdir().unwrap();
-        let missing = root.path().join("missing");
-        assert_eq!(entries_if_present(&missing).unwrap().map(|e| e.len()), None);
-        assert_eq!(text_if_present(&missing).unwrap(), None);
-        let error = entries(&missing).unwrap_err();
+        let fs = Memory::new();
+        let missing = Path::new("/root/missing");
+        assert_eq!(entries_if_present(&fs, missing).unwrap(), None);
+        assert_eq!(text_if_present(&fs, missing).unwrap(), None);
+        let error = entries(&fs, missing).unwrap_err();
         assert!(
-            matches!(&error, Unreadable::Path { path, .. } if *path == missing),
+            matches!(&error, Unreadable::Path { path, .. } if path == missing),
             "{error:?}"
         );
     }
 
     #[test]
     fn what_cannot_be_read_is_the_refusal_with_its_path_and_next_step() {
-        let root = tempfile::tempdir().unwrap();
-        // A file where a directory is read, a directory where a file is read
-        // and a link to itself: failures other than absence, as root too.
-        let file = root.path().join("file");
-        std::fs::write(&file, "").unwrap();
-        let directory = root.path().join("directory");
-        std::fs::create_dir(&directory).unwrap();
-        let looping = root.path().join("loop");
-        std::os::unix::fs::symlink(&looping, &looping).unwrap();
+        let fs = Memory::new();
+        // A file where a directory is read, a directory where a file is read,
+        // a link to itself and text that is not UTF-8: failures other than
+        // absence.
+        let file = Path::new("/root/file");
+        fs.put(file, b"").unwrap();
+        let directory = Path::new("/root/directory");
+        fs.create_dir(directory).unwrap();
+        let looping = Path::new("/root/loop");
+        fs.symlink(looping, looping).unwrap();
+        let binary = Path::new("/root/binary");
+        fs.put(binary, &[0xff]).unwrap();
         for (error, path) in [
-            (entries_if_present(&file).map(drop).unwrap_err(), &file),
-            (entries(&looping).map(drop).unwrap_err(), &looping),
-            (text_if_present(&directory).unwrap_err(), &directory),
+            (entries_if_present(&fs, file).map(drop).unwrap_err(), file),
+            (entries(&fs, looping).map(drop).unwrap_err(), looping),
+            (text_if_present(&fs, directory).unwrap_err(), directory),
+            (text_if_present(&fs, binary).unwrap_err(), binary),
         ] {
             assert!(
                 matches!(&error, Unreadable::Path { path: read, .. } if read == path),
@@ -155,5 +194,17 @@ mod tests {
             assert!(text.ends_with("then ask again"), "{text}");
             assert!(!error.cause().to_string().contains("ask again"));
         }
+    }
+
+    #[test]
+    fn a_directory_s_names_come_in_the_file_system_s_order() {
+        let fs = Memory::new();
+        fs.put(Path::new("/d/b"), b"").unwrap();
+        fs.put(Path::new("/d/a"), b" text \n").unwrap();
+        assert_eq!(entries(&fs, Path::new("/d")).unwrap(), ["a", "b"]);
+        assert_eq!(
+            text_if_present(&fs, Path::new("/d/a")).unwrap().as_deref(),
+            Some("text")
+        );
     }
 }

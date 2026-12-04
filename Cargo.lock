@@ -2840,7 +2840,6 @@ dependencies = [
  "oer-tools-repository-toolchain",
  "rustix",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -2958,7 +2957,6 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]

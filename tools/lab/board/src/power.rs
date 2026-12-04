@@ -69,15 +69,17 @@ impl std::fmt::Display for PortUnknown {
 }
 
 /// What powers `board` of `stand`: no `power` step in its reset ladder; the
-/// switchable hub port it is attached to, found on the host, when the hub
-/// switches it and the stand's hub policy allows it; or why that port is
-/// not known.
+/// switchable hub port it is attached to, found in the sysfs of `fs`, when
+/// the hub switches it and the stand's hub policy allows it; or why that
+/// port is not known.
 pub fn hub_port(
     parent: oer_tools_os_process::Parent,
+    fs: &dyn oer_tools_os_durable::FileSystem,
     stand: &oer_tools_lab_model::Stand,
     board: &oer_tools_lab_model::Board,
 ) -> BoardPower {
     hub_port_in(
+        fs,
         std::path::Path::new(crate::hub::SYSFS_USB_DEVICES),
         || report_text(parent),
         stand,
@@ -85,11 +87,12 @@ pub fn hub_port(
     )
 }
 
-/// [`hub_port`] in the sysfs USB device directory `devices`, with
+/// [`hub_port`] in the sysfs USB device directory `devices` of `fs`, with
 /// `uhubctl`'s report from `report`, which is read only for a board whose
 /// ladder lists `power` and which is attached. A sysfs that could not be
 /// read is the cause, never "not attached" or a port to switch.
 pub(crate) fn hub_port_in(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     devices: &std::path::Path,
     report: impl FnOnce() -> Result<String>,
     stand: &oer_tools_lab_model::Stand,
@@ -98,7 +101,7 @@ pub(crate) fn hub_port_in(
     if !board.reset.contains(&oer_tools_lab_model::ResetStep::Power) {
         return BoardPower::NotInLadder;
     }
-    let attached = match crate::boards::find_in(devices, &board.mac) {
+    let attached = match crate::boards::find_in(fs, devices, &board.mac) {
         Ok(Some(attached)) => attached,
         Ok(None) => return BoardPower::Unknown(PortUnknown::NotAttached),
         Err(unreadable) => return BoardPower::Unknown(PortUnknown::Unreadable(unreadable)),
@@ -107,7 +110,7 @@ pub(crate) fn hub_port_in(
         Ok(report) => report,
         Err(error) => return BoardPower::Unknown(PortUnknown::Report(error.to_string())),
     };
-    match crate::hub::power_port(devices, &report, Some(stand), &attached.location) {
+    match crate::hub::power_port(fs, devices, &report, Some(stand), &attached.location) {
         Ok(port) => BoardPower::Port(HubPower::new(HubPort {
             location: port.hub,
             port: port.port,

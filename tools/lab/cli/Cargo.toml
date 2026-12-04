@@ -33,7 +33,6 @@ serde_json = { workspace = true }
 [dev-dependencies]
 oer-tools-os-clock = { path = "../../os/clock", features = ["test-support"] }
 oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
-tempfile = { workspace = true }
 
 [lints]
 workspace = true

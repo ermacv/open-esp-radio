@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use oer_tools_os_durable::FileSystem;
 use serde::Serialize;
 
 use crate::discovery as ports;
@@ -35,7 +36,7 @@ pub fn devices() -> crate::Result<Vec<Device>> {
         };
         devices.push(Device {
             port: ports::named(&port.port, &mac)?,
-            chip: known_chip(&mac)?,
+            chip: known_chip(&oer_tools_os_durable::Host, &mac)?,
             mac,
         });
     }
@@ -76,16 +77,17 @@ pub fn find(query: Option<&str>) -> crate::Result<Device> {
     found.ok_or_else(|| format!("no attached board is `{}`", query.unwrap_or_default()).into())
 }
 
-/// The chip a write or a probe last saw on the board with `mac`: absent
-/// when none saw it (no record, or an empty one). A record that could not
-/// be found or read is the error: the ROM is not asked again on it.
-pub fn known_chip(mac: &DeviceId) -> crate::Result<Option<String>> {
-    Ok(chip_in(&chip_record(mac)?)?)
+/// The chip a write or a probe last saw on the board with `mac`, its
+/// record in the user's cache in `fs`: absent when none saw it (no record,
+/// or an empty one). A record that could not be found or read is the
+/// error: the ROM is not asked again on it.
+pub fn known_chip(fs: &dyn FileSystem, mac: &DeviceId) -> crate::Result<Option<String>> {
+    Ok(chip_in(fs, &chip_record(mac)?)?)
 }
 
-/// The chip the record at `record` names, absent without one.
-fn chip_in(record: &Path) -> Result<Option<String>, crate::host::Unreadable> {
-    Ok(crate::host::text_if_present(record)?.filter(|chip| !chip.is_empty()))
+/// The chip the record at `record` of `fs` names, absent without one.
+fn chip_in(fs: &dyn FileSystem, record: &Path) -> Result<Option<String>, crate::host::Unreadable> {
+    Ok(crate::host::text_if_present(fs, record)?.filter(|chip| !chip.is_empty()))
 }
 
 fn chip_record(mac: &DeviceId) -> crate::Result<PathBuf> {
@@ -95,37 +97,63 @@ fn chip_record(mac: &DeviceId) -> crate::Result<PathBuf> {
     )
 }
 
-pub fn remember_chip(mac: &DeviceId, chip: &str) -> crate::Result<()> {
-    let path = chip_record(mac)?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(path, chip)?;
+/// Record `chip` as the chip of the board with `mac`, in the user's cache
+/// in `fs`.
+pub fn remember_chip(fs: &dyn FileSystem, mac: &DeviceId, chip: &str) -> crate::Result<()> {
+    remember_in(fs, &chip_record(mac)?, chip)
+}
+
+/// Replace the record at `record` of `fs` by `chip`, durable once this
+/// returns: a reader sees the old record or the new one, never a part.
+fn remember_in(fs: &dyn FileSystem, record: &Path, chip: &str) -> crate::Result<()> {
+    oer_tools_os_durable::atomic_write(fs, record, chip.as_bytes())?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use oer_tools_os_durable::{Errno, Fault, Memory, Operation};
+
     use super::*;
+
+    const RECORD: &str = "/cache/oer/devices/020000000001.chip";
 
     #[test]
     fn a_chip_record_that_cannot_be_read_is_no_unknown_chip() {
-        let cache = tempfile::tempdir().unwrap();
-        let record = cache.path().join("020000000001.chip");
+        let fs = Memory::new();
+        let record = Path::new(RECORD);
         // No record, or an empty one: no write or probe saw the chip.
-        assert_eq!(chip_in(&record), Ok(None));
-        std::fs::write(&record, "\n").unwrap();
-        assert_eq!(chip_in(&record), Ok(None));
-        std::fs::write(&record, "esp32s31\n").unwrap();
-        assert_eq!(chip_in(&record), Ok(Some("esp32s31".to_owned())));
+        assert_eq!(chip_in(&fs, record), Ok(None));
+        fs.put(record, b"\n").unwrap();
+        assert_eq!(chip_in(&fs, record), Ok(None));
+        fs.put(record, b"esp32s31\n").unwrap();
+        assert_eq!(chip_in(&fs, record), Ok(Some("esp32s31".to_owned())));
         // A record that cannot be read: the refusal, never a chip to ask
         // the ROM for.
-        std::fs::remove_file(&record).unwrap();
-        std::fs::create_dir(&record).unwrap();
-        let error = chip_in(&record).unwrap_err();
+        fs.fail(Operation::Read, Fault::Refuse(Errno::ACCESS));
+        let error = chip_in(&fs, record).unwrap_err();
         assert!(
             matches!(&error, crate::host::Unreadable::Path { path, .. } if *path == record),
             "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_remembered_chip_survives_a_crash_and_a_failed_write_keeps_the_last() {
+        let fs = Memory::new();
+        let record = Path::new(RECORD);
+        // The cache's directories are made with the record.
+        remember_in(&fs, record, "esp32s31").unwrap();
+        fs.crash();
+        assert_eq!(chip_in(&fs, record), Ok(Some("esp32s31".to_owned())));
+        // A write that fails before its rename leaves the record it found.
+        fs.fail(Operation::Rename, Fault::Refuse(Errno::IO));
+        remember_in(&fs, record, "esp32c5").unwrap_err();
+        fs.heal();
+        assert_eq!(chip_in(&fs, record), Ok(Some("esp32s31".to_owned())));
+        assert_eq!(
+            fs.names(Path::new("/cache/oer/devices")).unwrap(),
+            [std::ffi::OsString::from("020000000001.chip")]
         );
     }
 }

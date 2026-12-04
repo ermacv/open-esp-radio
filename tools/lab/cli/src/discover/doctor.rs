@@ -68,10 +68,25 @@ pub fn doctor(parent: oer_tools_os_process::Parent, root: &Path, path: &Path) ->
 /// Whether `installed` holds the repository's `source`.
 pub fn same_file(source: &Path, installed: &Path) -> Result<()> {
     let wanted = std::fs::read(source)?;
-    match std::fs::read(installed) {
+    compare(source, &wanted, installed, std::fs::read(installed))
+}
+
+/// Whether `found`, the read of `installed`, holds `wanted`, the content of
+/// `source`: a file that is not there is not installed; one that could not
+/// be read for another reason is that error, with its path.
+fn compare(
+    source: &Path,
+    wanted: &[u8],
+    installed: &Path,
+    found: std::io::Result<Vec<u8>>,
+) -> Result<()> {
+    match found {
         Ok(found) if found == wanted => Ok(()),
         Ok(_) => Err(format!("{} differs from {}", installed.display(), source.display()).into()),
-        Err(_) => Err(format!("{} is not installed", installed.display()).into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(format!("{} is not installed", installed.display()).into())
+        }
+        Err(error) => Err(format!("{} could not be read: {error}", installed.display()).into()),
     }
 }
 
@@ -131,24 +146,20 @@ mod tests {
 
     #[test]
     fn an_installed_host_file_matches_the_repository() {
-        let directory = tempfile::tempdir().unwrap();
-        let source = directory.path().join("source");
-        let installed = directory.path().join("installed");
-        std::fs::write(&source, "rule\n").unwrap();
+        let source = Path::new("/repository/rule.conf");
+        let installed = Path::new("/etc/rule.conf");
+        let compare =
+            |found| compare(source, b"rule\n", installed, found).map_err(|error| error.to_string());
+        let missing = compare(Err(std::io::ErrorKind::NotFound.into())).unwrap_err();
+        assert_eq!(missing, "/etc/rule.conf is not installed");
+        // A file that could not be read is no missing file.
+        let unread = compare(Err(std::io::Error::from_raw_os_error(13))).unwrap_err();
         assert!(
-            same_file(&source, &installed)
-                .unwrap_err()
-                .to_string()
-                .contains("not installed")
+            unread.starts_with("/etc/rule.conf could not be read: Permission denied"),
+            "{unread}"
         );
-        std::fs::write(&installed, "old rule\n").unwrap();
-        assert!(
-            same_file(&source, &installed)
-                .unwrap_err()
-                .to_string()
-                .contains("differs")
-        );
-        std::fs::write(&installed, "rule\n").unwrap();
-        same_file(&source, &installed).unwrap();
+        let differs = compare(Ok(b"old rule\n".to_vec())).unwrap_err();
+        assert_eq!(differs, "/etc/rule.conf differs from /repository/rule.conf");
+        compare(Ok(b"rule\n".to_vec())).unwrap();
     }
 }

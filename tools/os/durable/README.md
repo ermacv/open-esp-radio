@@ -13,7 +13,10 @@ refusal with an errno, or a write cut short), reads the paths each
 operation was asked for (`asked`) and crashes it (`crash`), which keeps a
 file's content as its handle last synced it and a directory's names as it
 was last synced. Its new files and directories take their mode less a
-umask of 0o022; `..` is resolved by name, and it has no links or owners.
+umask of 0o022. Its symbolic links (`symlink`) are followed as the kernel
+follows them, `..` included, and a resolution past 40 links is refused
+(`ELOOP`, `path_resolution(7)`); it has no owners, and a directory's names
+(`read_dir`) come sorted, where the host gives the kernel's order.
 
 - `atomic_write` and `atomic_json` replace a file atomically (the missing
   directories created and each synced in the one that holds it, a

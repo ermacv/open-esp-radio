@@ -43,6 +43,11 @@ const POLL: Duration = Duration::from_millis(50);
 /// start under `parent`.
 pub struct StandDrivers {
     parent: oer_tools_os_process::Parent,
+    /// The file system the stand file, the receipts and the inventory's
+    /// sysfs are read in and the device cache is written in. A board's
+    /// recorded chip is read, and its ports enumerated, on the host
+    /// (`oer_tools_lab_board::devices`).
+    fs: Arc<dyn oer_tools_os_durable::FileSystem>,
     /// The repository the service was built from: the chip profiles.
     root: PathBuf,
     stand_file: PathBuf,
@@ -117,12 +122,14 @@ fn text(error: impl std::fmt::Display) -> String {
 impl StandDrivers {
     pub fn new(
         parent: oer_tools_os_process::Parent,
+        fs: Arc<dyn oer_tools_os_durable::FileSystem>,
         root: PathBuf,
         stand_file: PathBuf,
         journal: Journal,
     ) -> Self {
         Self {
             parent,
+            fs,
             root,
             stand_file,
             journal,
@@ -144,8 +151,13 @@ impl StandDrivers {
         resources
     }
 
+    /// The user's receipts, in the drivers' file system.
+    fn store(&self) -> Result<oer_tools_lab_board::image::Store> {
+        oer_tools_lab_board::image::Store::open(Arc::clone(&self.fs)).map_err(text)
+    }
+
     fn stand(&self) -> Result<Stand> {
-        Stand::load(&oer_tools_os_durable::Host, &self.stand_file).map_err(text)
+        Stand::load(self.fs.as_ref(), &self.stand_file).map_err(text)
     }
 
     /// The owner of the board with `mac`.
@@ -175,7 +187,7 @@ impl StandDrivers {
                 .map_err(text)?
                 .ok_or_else(|| format!("board `{}` is not attached", entry.id))?;
         Ok((
-            Board::new(self.parent, &stand, entry, port).map_err(text)?,
+            Board::new(self.parent, Arc::clone(&self.fs), &stand, entry, port).map_err(text)?,
             entry.mac.clone(),
         ))
     }
@@ -240,8 +252,12 @@ impl StandDrivers {
                         .ok_or_else(|| {
                             format!("board {mac} is an {name}, which no chip profile names")
                         })?;
-                    oer_tools_lab_board::device::remember_chip(&device.mac, &profile.facts.id)
-                        .map_err(text)?;
+                    oer_tools_lab_board::device::remember_chip(
+                        self.fs.as_ref(),
+                        &device.mac,
+                        &profile.facts.id,
+                    )
+                    .map_err(text)?;
                     profile.facts.id.clone()
                 }
             };
@@ -260,7 +276,7 @@ impl StandDrivers {
         skip_carried: bool,
     ) -> Result<serde_json::Value> {
         let bundle = oer_tools_image_bundle::ImageBundle::load(Path::new(bundle)).map_err(text)?;
-        let store = oer_tools_lab_board::image::Store::open().map_err(text)?;
+        let store = self.store()?;
         if skip_carried && let Some(receipt) = board.carries(&store, &bundle).map_err(text)? {
             return Ok(serde_json::json!({ "written": false, "receipt": receipt }));
         }
@@ -350,28 +366,22 @@ fn settling(stand: &Stand, mac: &str) -> Result<Option<ResetPath>> {
 }
 
 /// What `board`'s flash holds, as its receipt says; the journal is history.
-fn carried(board: &Board) -> Result<String> {
+fn carried(store: &oer_tools_lab_board::image::Store, board: &Board) -> Result<String> {
     use oer_tools_lab_board::image::State;
-    Ok(
-        match oer_tools_lab_board::image::Store::open()
-            .map_err(text)?
-            .state(board.mac())
-            .map_err(text)?
-        {
-            Some(State::Started { receipt }) => format!(
-                "{} (bundle {}), written by {}",
-                receipt.image,
-                receipt.digest.get(..12).unwrap_or(&receipt.digest),
-                receipt.by
-            ),
-            Some(State::Written { receipt }) => format!(
-                "{} written by {}, its start unconfirmed",
-                receipt.image, receipt.by
-            ),
-            Some(State::Writing { by, .. }) => format!("unknown, a write by {by} did not finish"),
-            None => "unknown".to_owned(),
-        },
-    )
+    Ok(match store.state(board.mac()).map_err(text)? {
+        Some(State::Started { receipt }) => format!(
+            "{} (bundle {}), written by {}",
+            receipt.image,
+            receipt.digest.get(..12).unwrap_or(&receipt.digest),
+            receipt.by
+        ),
+        Some(State::Written { receipt }) => format!(
+            "{} written by {}, its start unconfirmed",
+            receipt.image, receipt.by
+        ),
+        Some(State::Writing { by, .. }) => format!("unknown, a write by {by} did not finish"),
+        None => "unknown".to_owned(),
+    })
 }
 
 impl Drivers for StandDrivers {
@@ -404,14 +414,17 @@ impl Drivers for StandDrivers {
         let stand = self.stand().ok();
         // A sysfs that could not be read refuses the inventory: no board is
         // listed as absent on it.
-        let boards = oer_tools_lab_board::boards::attached().map_err(text)?;
+        let devices = Path::new(oer_tools_lab_board::hub::SYSFS_USB_DEVICES);
+        let boards =
+            oer_tools_lab_board::boards::attached_in(self.fs.as_ref(), devices).map_err(text)?;
         // Read once: a report that could not be read or parsed is every
         // board's cause.
         let report = oer_tools_lab_board::power::hubs(self.parent).map_err(text);
         Ok(inventory(
+            self.fs.as_ref(),
             stand.as_ref(),
             report.as_deref().map_err(String::as_str),
-            Path::new(oer_tools_lab_board::hub::SYSFS_USB_DEVICES),
+            devices,
             &boards,
         ))
     }
@@ -421,10 +434,13 @@ impl Drivers for StandDrivers {
     }
 
     fn resources(&self) -> std::result::Result<Vec<String>, String> {
-        if !self.stand_file.exists() {
-            return Ok(Vec::new());
+        // No stand file: `cargo stand init` has not written it, and the stand
+        // has no resource. One that cannot be looked at refuses.
+        match self.fs.kind(&self.stand_file) {
+            Ok(None) => Ok(Vec::new()),
+            Ok(Some(_)) => Ok(Self::resources(&self.stand()?)),
+            Err(error) => Err(format!("{}: {error}", self.stand_file.display())),
         }
-        Ok(Self::resources(&self.stand()?))
     }
 
     fn prepare(&self, _: &str, _: &[Claim]) -> std::result::Result<(), String> {
@@ -472,7 +488,7 @@ impl Drivers for StandDrivers {
                 let board = self.profiled(board)?;
                 let bundle =
                     oer_tools_image_bundle::ImageBundle::load(Path::new(bundle)).map_err(text)?;
-                let store = oer_tools_lab_board::image::Store::open().map_err(text)?;
+                let store = self.store()?;
                 into_console(&mut BoardIntoConsole {
                     stand: self,
                     board: &board,
@@ -584,7 +600,7 @@ impl Drivers for StandDrivers {
                 let port = oer_tools_lab_board::discovery::port_of(board.mac())
                     .map_err(text)?
                     .map_or_else(|| "no port".to_owned(), |port| port.display().to_string());
-                let image = carried(&board)?;
+                let image = carried(&self.store()?, &board)?;
                 // Why the chip-dependent operations are refused, if they are.
                 let without_profile = self.profiled(board).err();
                 Ok(serde_json::json!({
@@ -739,6 +755,7 @@ fn air_refusal(operation: &Operation, claims: &[Claim]) -> Option<String> {
 /// board's `power` then names) and the sysfs USB device directory
 /// `devices`.
 fn inventory(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     stand: Option<&Stand>,
     report: std::result::Result<&[oer_tools_lab_model::hubs::HubStatus], &str>,
     devices: &Path,
@@ -756,9 +773,15 @@ fn inventory(
                 location: attached.location.clone(),
                 tty: attached.tty.as_ref().map(|tty| tty.display().to_string()),
                 power: report.map_err(str::to_owned).and_then(|report| {
-                    oer_tools_lab_board::hub::power_port(devices, report, stand, &attached.location)
-                        .map(drop)
-                        .map_err(|why| why.to_string())
+                    oer_tools_lab_board::hub::power_port(
+                        fs,
+                        devices,
+                        report,
+                        stand,
+                        &attached.location,
+                    )
+                    .map(drop)
+                    .map_err(|why| why.to_string())
                 }),
                 warning: board
                     .and_then(|board| board.ignored_port(hub_port.as_deref().unwrap_or("-"))),

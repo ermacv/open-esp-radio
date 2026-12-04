@@ -755,7 +755,7 @@ impl Service {
                         );
                         // The flash went past the board's crate: no receipt
                         // of an earlier write tells what the board runs.
-                        oer_tools_lab_board::image::Store::open()
+                        oer_tools_lab_board::image::Store::open(self.shared.arbiter.shared_fs())
                             .and_then(|store| store.void(&mac))
                             .map_err(|error| error.to_string())
                     });
@@ -1185,8 +1185,10 @@ impl Service {
     /// returns. The driver's thread removes the mark and applies the
     /// confirmation under one lock, so the resource is never ready, and so
     /// granted and released again, while this recovery still holds it, and
-    /// a drain hears the end only once the confirmation is persisted. A
-    /// driver past the deadline leaves the resource unavailable.
+    /// a drain hears the end only after the confirmation's persist: once
+    /// it is persisted when the write succeeds. A failed write is reported
+    /// on standard error, and the drain is answered all the same. A driver
+    /// past the deadline leaves the resource unavailable.
     fn spawn_recovery(&self, inner: &mut Inner, recovery: Recovery, lease: Option<u64>) {
         if inner.recovering.contains(&recovery.resource) {
             // The running recovery's result is stale; a person returns the
@@ -1280,8 +1282,9 @@ impl Service {
         self.pump(inner);
     }
 
-    /// Apply `confirmation` of `recovery`, persisted before anything else
-    /// hears it, and end its part of `lease`. Only the first of the
+    /// Apply `confirmation` of `recovery`, persisting it before anything
+    /// else hears it (a failed write is reported, and not retried), and end
+    /// its part of `lease`. Only the first of the
     /// driver's return and the deadline confirms: the scheduler takes one
     /// confirmation of a generation, and refuses the other.
     fn confirmed(

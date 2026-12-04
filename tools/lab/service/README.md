@@ -84,6 +84,10 @@ releases its lease hears the end once every recovery ended, with each
 resource left unavailable and why; `cargo hil`, `cargo fw` and `cargo stand
 lease` fail on such an end. A recovery has a deadline (180 s); one past it
 leaves the resource unavailable, untouched until the driver returns. A
+driver that panics confirms nothing: its resource is left unavailable for
+that, with an unknown emission, and no longer counts as recovering, so a
+person returns it (`cargo stand devices release <board> --confirm …`) as
+any unavailable resource. A
 driver has returned before its confirmation makes the resource ready, so
 the next lease's end never finds the earlier recovery still running. A grant
 the service could not persist is refused. A restart ends every lease still

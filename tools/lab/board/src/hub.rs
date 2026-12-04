@@ -15,6 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use oer_tools_lab_model::{Hub, Stand, hubs::HubStatus};
+use oer_tools_os_durable::FileSystem;
 
 use crate::host::{self, Unreadable};
 
@@ -76,10 +77,11 @@ impl From<Unreadable> for Refusal {
 }
 
 /// The hub port that powers the board at USB `location` in the sysfs device
-/// directory `devices`, as `report` (`uhubctl`'s, read by
+/// directory `devices` of `fs`, as `report` (`uhubctl`'s, read by
 /// `oer_tools_lab_model::hubs::parse`) and `stand` describe the hubs, or why
 /// it may not be switched off.
 pub fn power_port(
+    fs: &dyn FileSystem,
     devices: &Path,
     report: &[HubStatus],
     stand: Option<&Stand>,
@@ -103,7 +105,7 @@ pub fn power_port(
     if let Some(described) = described {
         refused_by_stand(described, port).map_err(refused)?;
     }
-    only_the_board_below(devices, hub, port, location)?;
+    only_the_board_below(fs, devices, hub, port, location)?;
     Ok(PowerPort {
         hub: hub.to_owned(),
         port,
@@ -139,15 +141,16 @@ fn refused_by_stand(hub: &Hub, port: u8) -> Result<(), String> {
 /// no hub and carries nothing, and the port's USB 3 companion is empty.
 /// Every read that fails, but for the absence each one asks about, refuses.
 fn only_the_board_below(
+    fs: &dyn FileSystem,
     devices: &Path,
     hub: &str,
     port: u8,
     location: &str,
 ) -> Result<(), Refusal> {
-    let node = port_node(devices, hub, port)?
+    let node = port_node(fs, devices, hub, port)?
         .ok_or_else(|| Refusal::Refused(format!("sysfs has no port {port} of hub {hub}")))?;
     // The kernel links `device` only while the port carries one.
-    match linked_name(&node.join("device"))? {
+    match linked_name(fs, &node.join("device"))? {
         Some(attached) if attached == location => {}
         Some(attached) => {
             return Err(Refusal::Refused(format!(
@@ -163,13 +166,13 @@ fn only_the_board_below(
     // Every USB device node has its class: one that is missing could not be
     // read.
     let class = devices.join(location).join("bDeviceClass");
-    if host::required(&class, std::fs::read_to_string(&class))?.trim() == HUB_CLASS {
+    if host::text(fs, &class)? == HUB_CLASS {
         return Err(Refusal::Refused(format!(
             "USB {location} is a hub, not a board"
         )));
     }
     let below = format!("{location}.");
-    if let Some(other) = names(devices)?
+    if let Some(other) = names(fs, devices)?
         .into_iter()
         .find(|name| name.starts_with(&below))
     {
@@ -178,8 +181,8 @@ fn only_the_board_below(
         )));
     }
     // A USB 2 port without a USB 3 companion has no `peer` link.
-    if let Some(peer) = linked_path(&node.join("peer"))?
-        && let Some(attached) = linked_name(&peer.join("device"))?
+    if let Some(peer) = linked_path(fs, &node.join("peer"))?
+        && let Some(attached) = linked_name(fs, &peer.join("device"))?
     {
         return Err(Refusal::Refused(format!(
             "the USB 3 companion of port {port} of hub {hub} carries USB {attached}"
@@ -189,23 +192,30 @@ fn only_the_board_below(
 }
 
 /// The sysfs node of `hub`'s `port`: `<hub>/<hub>:<interface>/<hub>-port<port>`,
-/// absent when the hub's node or that port is not in sysfs.
-fn port_node(devices: &Path, hub: &str, port: u8) -> Result<Option<PathBuf>, Unreadable> {
+/// absent when the hub's node or that port is not in sysfs. The hub's
+/// interfaces are looked at in name order, so the first one that carries
+/// the port answers whatever order the file system lists them in.
+fn port_node(
+    fs: &dyn FileSystem,
+    devices: &Path,
+    hub: &str,
+    port: u8,
+) -> Result<Option<PathBuf>, Unreadable> {
     let name = format!("{hub}-port{port}");
     let interface_prefix = format!("{hub}:");
-    let Some(entries) = host::entries_if_present(&devices.join(hub))? else {
+    let directory = devices.join(hub);
+    let Some(mut entries) = host::entries_if_present(fs, &directory)? else {
         return Ok(None);
     };
+    entries.sort();
     for entry in entries {
-        if !entry
-            .file_name()
-            .to_string_lossy()
-            .starts_with(&interface_prefix)
-        {
+        if !entry.to_string_lossy().starts_with(&interface_prefix) {
             continue;
         }
-        let node = entry.path().join(&name);
-        if host::present(&node, std::fs::metadata(&node))?.is_some_and(|node| node.is_dir()) {
+        let node = directory.join(entry).join(&name);
+        if host::present(&node, fs.metadata(&node))?
+            .is_some_and(|node| node.kind == oer_tools_os_durable::Kind::Directory)
+        {
             return Ok(Some(node));
         }
     }
@@ -213,9 +223,9 @@ fn port_node(devices: &Path, hub: &str, port: u8) -> Result<Option<PathBuf>, Unr
 }
 
 /// Where the link at `link` points, absent where there is no link.
-fn linked_path(link: &Path) -> Result<Option<PathBuf>, Unreadable> {
+fn linked_path(fs: &dyn FileSystem, link: &Path) -> Result<Option<PathBuf>, Unreadable> {
     Ok(
-        host::present(link, std::fs::read_link(link))?.map(|target| match link.parent() {
+        host::present(link, fs.read_link(link))?.map(|target| match link.parent() {
             Some(parent) => parent.join(target),
             None => target,
         }),
@@ -224,23 +234,24 @@ fn linked_path(link: &Path) -> Result<Option<PathBuf>, Unreadable> {
 
 /// The name of what the link at `link` points to, absent where there is no
 /// link.
-fn linked_name(link: &Path) -> Result<Option<String>, Unreadable> {
-    Ok(
-        host::present(link, std::fs::read_link(link))?.and_then(|target| {
-            target
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        }),
-    )
+fn linked_name(fs: &dyn FileSystem, link: &Path) -> Result<Option<String>, Unreadable> {
+    Ok(host::present(link, fs.read_link(link))?.and_then(|target| {
+        target
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    }))
 }
 
-/// The USB device nodes in `devices`, without their interfaces.
-fn names(devices: &Path) -> Result<Vec<String>, Unreadable> {
-    Ok(host::entries(devices)?
+/// The USB device nodes in `devices`, without their interfaces, in name
+/// order whatever order the file system lists them in.
+fn names(fs: &dyn FileSystem, devices: &Path) -> Result<Vec<String>, Unreadable> {
+    let mut names: Vec<String> = host::entries(fs, devices)?
         .into_iter()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .map(|entry| entry.to_string_lossy().into_owned())
         .filter(|name| !name.contains(':'))
-        .collect())
+        .collect();
+    names.sort();
+    Ok(names)
 }
 
 #[cfg(test)]
