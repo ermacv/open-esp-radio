@@ -1362,7 +1362,7 @@ mod receive {
         ]
     }
 
-    /// `phy_set_rx_gain_cal_iq(0, …)`: the window's power is above 0xfff
+    /// `phy_set_rx_gain_cal_iq_new(0, …)`: the window's power is above 0xfff
     /// and at most 0x20000. Inside it one pass; below it a second pass
     /// 0x18 lower; above it a second pass at the baseband gain zero. The
     /// first pass alone writes channel six's D-codes and the adjusted TX

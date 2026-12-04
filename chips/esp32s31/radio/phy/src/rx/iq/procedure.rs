@@ -2,7 +2,7 @@
 //! the estimator's two reads (`phy_iq_est_enable`, `phy_rxiq_get_mis` and
 //! the total power, `phy_iq_est_disable`), `phy_get_txiq_set`,
 //! `phy_rxiq_cover_mg_mp`, `phy_rfcal_rxiq`, `phy_get_rfcal_rxiq_data`,
-//! `phy_set_rx_gain_cal_iq` and `phy_rxiq_cal_init`, each whole, each with
+//! `phy_set_rx_gain_cal_iq_new` and `phy_rxiq_cal_init`, each whole, each with
 //! its declared longest run.
 //!
 //! The calibration tone and the root's two set-ups (its status, PBUS in
@@ -44,15 +44,15 @@ const RF_EXPONENT: u8 = 14;
 const DATA_ATTEMPTS: u8 = 4;
 
 /// The gain search's passes at most. SOURCE: libphy
-/// `phy_set_rx_gain_cal_iq`.
+/// `phy_set_rx_gain_cal_iq_new`.
 const GAIN_PASSES: u8 = 2;
 
 /// The gain search's tone selector, both passes. SOURCE: libphy
-/// `phy_set_rx_gain_cal_iq`.
+/// `phy_set_rx_gain_cal_iq_new`.
 const SELECTOR: u16 = 0x80;
 
 /// The total power's estimator control. SOURCE: libphy
-/// `phy_set_rx_gain_cal_iq`.
+/// `phy_set_rx_gain_cal_iq_new`.
 const POWER_CONTROL: u16 = 0x3ff;
 
 /// The receive path's seven forces of the root, and the five that undo
@@ -451,12 +451,12 @@ pub(crate) fn rx_iq_data<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
 }
 
 /// The search's power inside the window the data is taken in. SOURCE:
-/// libphy `phy_set_rx_gain_cal_iq`.
+/// libphy `phy_set_rx_gain_cal_iq_new`.
 const fn power_in_window(power: i32) -> bool {
     power > 0x0fff && power <= 0x2_0000
 }
 
-/// `phy_set_rx_gain_cal_iq(0, …)`, whole: up to two passes of the
+/// `phy_set_rx_gain_cal_iq_new(0, …)`, whole: up to two passes of the
 /// loopback's seven gain forces; on the first, channel six's D-codes when
 /// both are known, the adjusted TX-IQ coefficient written; the RX DC
 /// offset; the tone's two forces; the total power inside the tone. A

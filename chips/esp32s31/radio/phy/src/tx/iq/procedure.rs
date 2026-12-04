@@ -713,7 +713,7 @@ pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
 }
 
 /// The external D-codes' two byte writes, each its code with the external
-/// select bit: `phy_txiq_cal_init`'s and `phy_set_rx_gain_cal_iq`'s, when
+/// select bit: `phy_txiq_cal_init`'s and `phy_set_rx_gain_cal_iq_new`'s, when
 /// both of channel six's codes are known.
 ///
 /// # Errors
