@@ -119,7 +119,9 @@ pub fn field_accesses(
                         )?;
                     }
                 }
-                LibraryOutcome::Blocked { function, error } => emit(
+                LibraryOutcome::Blocked {
+                    function, error, ..
+                } => emit(
                     &FunctionResult::Blocked {
                         function: function.clone(),
                         error: error.clone(),
@@ -171,7 +173,9 @@ pub fn call_arguments(
                         )?;
                     }
                 }
-                LibraryOutcome::Blocked { function, error } => emit(
+                LibraryOutcome::Blocked {
+                    function, error, ..
+                } => emit(
                     &FunctionResult::Blocked {
                         function: function.clone(),
                         error: error.clone(),
@@ -221,7 +225,9 @@ pub fn callers(
                         )?;
                     }
                 }
-                LibraryOutcome::Blocked { function, error } => emit(
+                LibraryOutcome::Blocked {
+                    function, error, ..
+                } => emit(
                     &CallerResult::Function(FunctionResult::Blocked {
                         function: function.clone(),
                         error: error.clone(),

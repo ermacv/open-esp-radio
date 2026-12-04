@@ -11,10 +11,12 @@ control, visit)` analyzes the selected functions of the given executables in pro
 and visits one `LibraryOutcome` per function, in input, object and symbol
 order:
 
-- `Analyzed`: the function, its records, control-flow coverage and value
-  semantics summary; `complete()` requires both to be complete;
-- `Blocked`: a function that cannot be analyzed, with the error; its behavior
-  is unknown;
+- `Analyzed`: the function, the name of the archive member that defines it
+  (`member`, none for an object that is no member), its records,
+  control-flow coverage and value semantics summary; `complete()` requires
+  both to be complete;
+- `Blocked`: a function that cannot be analyzed, with its `member` and the
+  error; its behavior is unknown;
 - `Gap`: code no function is selected from, such as an object that is not a
   supported RV32 ELF, an unavailable thin member or an executable section with
   no function symbol.

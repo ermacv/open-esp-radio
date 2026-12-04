@@ -269,12 +269,10 @@ struct Collected {
     limited: AnalysisLimited,
 }
 
-/// The member name of every object of a build, and the fingerprint of every
-/// sized function its static symbol tables define, by input, object and
-/// symbol index.
+/// The fingerprint of every sized function the static symbol tables of a
+/// build define, by input, object and symbol index.
 #[derive(Default)]
 struct Identities {
-    members: BTreeMap<(u64, ObjectId), String>,
     fingerprints: BTreeMap<(u64, ObjectId, u64), Function>,
 }
 
@@ -312,16 +310,7 @@ fn identities<'m>(
         let input = u64::try_from(input)
             .map_err(|_| Error::new(ErrorCode::ResourceLimited, "too many inputs"))?;
         crate::captured::visit_members(executable, memory, control, &mut |member, c| {
-            let name = String::from_utf8_lossy(member.name.unwrap_or_default()).into_owned();
-            admit(
-                memory,
-                admitted,
-                name.len().saturating_add(size_of::<(ObjectId, String)>()),
-                c,
-            )?;
-            identities
-                .members
-                .insert((input, member.id.clone()), name.clone());
+            let name = String::from_utf8_lossy(member.name.unwrap_or_default());
             let Ok(source) = member.bytes else {
                 return Ok(());
             };
@@ -356,10 +345,11 @@ fn identities<'m>(
     Ok(identities)
 }
 
-/// The entry of `function` among `functions`, made at its first visit.
+/// The entry of `function`, defined in the archive member named `member`,
+/// among `functions`, made at its first visit.
 fn found<'f, 'm>(
     functions: &'f mut BTreeMap<(u64, SymbolId), Found>,
-    members: &BTreeMap<(u64, ObjectId), String>,
+    member: Option<&[u8]>,
     function: &LibraryFunction,
     memory: &'m WorkingMemory,
     admitted: &mut Vec<MemoryReservation<'m>>,
@@ -371,15 +361,7 @@ fn found<'f, 'm>(
         Entry::Vacant(entry) => {
             let name =
                 String::from_utf8_lossy(function.name.as_deref().unwrap_or_default()).into_owned();
-            let member = members
-                .get(&(function.input, function.symbol.object.clone()))
-                .cloned()
-                .ok_or_else(|| {
-                    Error::new(
-                        ErrorCode::Integrity,
-                        "the analysis visits an object the build's members lack",
-                    )
-                })?;
+            let member = String::from_utf8_lossy(member.unwrap_or_default()).into_owned();
             admit(
                 memory,
                 admitted,
@@ -434,7 +416,7 @@ fn collect<'m>(
                 let mut function_limits = analyzed.limits.clone();
                 let entry = &mut found(
                     &mut functions,
-                    &identities.members,
+                    analyzed.member,
                     analyzed.function,
                     memory,
                     admitted,
@@ -507,18 +489,13 @@ fn collect<'m>(
                 limited.function(&function_limits);
                 Ok(())
             }
-            crate::library::LibraryOutcome::Blocked { function, .. } => {
+            crate::library::LibraryOutcome::Blocked {
+                function, member, ..
+            } => {
                 blocked += 1;
-                found(
-                    &mut functions,
-                    &identities.members,
-                    function,
-                    memory,
-                    admitted,
-                    c,
-                )?
-                .accesses
-                .blocked = true;
+                found(&mut functions, member, function, memory, admitted, c)?
+                    .accesses
+                    .blocked = true;
                 Ok(())
             }
             crate::library::LibraryOutcome::Gap {
@@ -575,7 +552,7 @@ fn collect<'m>(
             }),
             (None, true) => {
                 return Err(Error::new(
-                    ErrorCode::Integrity,
+                    ErrorCode::Incompatible,
                     format!(
                         "the {build} build's function {:?} of input {input} member {:?} is \
                          analyzed but has no sized static symbol to fingerprint",
@@ -1319,12 +1296,19 @@ mod tests {
     /// The comparison of `old` with `new` inside the first page of the
     /// window at `0x2000_0000`.
     fn diff(old: Vec<u8>, new: Vec<u8>) -> MmioDiff {
+        attempt(old, new, false).unwrap()
+    }
+
+    /// The comparison of `old` with `new`, with or without call summaries,
+    /// or its error.
+    fn attempt(old: Vec<u8>, new: Vec<u8>, call_summaries: bool) -> Result<MmioDiff> {
         let memory = WorkingMemory::new(1 << 30).unwrap();
         mmio_diff(
             &[Executable::new(old)],
             &[Executable::new(new)],
             crate::library::Assumptions {
                 abi: Some(oer_tools_analysis_riscv_model::CallAbi::RiscvInteger),
+                call_summaries,
                 ..crate::library::Assumptions::default()
             },
             &[ImageRegion {
@@ -1335,8 +1319,7 @@ mod tests {
             &memory,
             &mut || Ok(()),
         )
-        .unwrap()
-        .0
+        .map(|(diff, ..)| diff)
     }
 
     /// The member and name of a function.
@@ -1534,6 +1517,55 @@ mod tests {
                 (MmioBuild::New, ("a.o", "init"), vec![("a.o", "init")]),
             ]
         );
+    }
+
+    #[test]
+    fn a_function_carries_the_member_that_defines_it_with_call_summaries_too() {
+        use object::SymbolScope::Compilation as Static;
+        let build = |value| {
+            archive(&[
+                ("a.o", object(&[("init", Static, stores(&[(0, value)]))])),
+                ("b.o", object(&[("idle", Static, vec![RET])])),
+            ])
+        };
+        for call_summaries in [false, true] {
+            let report = attempt(build(1), build(2), call_summaries).unwrap();
+            let pairs: Vec<_> = report.changes.iter().map(counterparts).collect();
+            assert_eq!(
+                pairs,
+                [(("a.o", "init"), ("a.o", "init"), Evidence::SameName)],
+                "call summaries: {call_summaries}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_analyzed_function_without_a_static_symbol_is_incompatible() {
+        use object::SymbolScope::Linkage as Global;
+        // The object's symbol table, retyped as the dynamic one: its
+        // functions are analyzed, and none has a static symbol to
+        // fingerprint.
+        let mut dynamic = object(&[("init", Global, stores(&[(0, 1)]))]);
+        let read = |at: usize, width: usize| {
+            dynamic[at..at + width]
+                .iter()
+                .rev()
+                .fold(0, |value, byte| value << 8 | usize::from(*byte))
+        };
+        let (headers, size, count) = (read(0x20, 4), read(0x2e, 2), read(0x30, 2));
+        let table = (0..count)
+            .map(|index| headers + index * size + 4)
+            .find(|&at| read(at, 4) == object::elf::SHT_SYMTAB.0 as usize)
+            .unwrap();
+        dynamic[table..table + 4].copy_from_slice(&object::elf::SHT_DYNSYM.0.to_le_bytes());
+        let error = attempt(
+            object(&[("init", Global, stores(&[(0, 1)]))]),
+            dynamic,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Incompatible, "{error:?}");
+        assert!(error.message.contains("init"), "{error:?}");
     }
 
     #[test]
