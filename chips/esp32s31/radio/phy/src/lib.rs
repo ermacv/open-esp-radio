@@ -34,7 +34,6 @@
 )]
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::expect_used,
     clippy::indexing_slicing,
     clippy::panic,
     reason = "the PHY's procedures as programs"
@@ -157,8 +156,7 @@ pub use analog::rfpll::phy_get_rf_cal_version;
 // evidence carry. The transitions that produce them stay crate-private.
 #[cfg(oer_trace)]
 pub use calibration::registration::{
-    FrequencyCalibrationDiagnostics, ReadyWaitDiagnostics, RfCalibrationDiagnostics,
-    RfpllCalibrationPoint,
+    FrequencyCalibrationDiagnostics, RfCalibrationDiagnostics, RfpllCalibrationPoint,
 };
 pub use calibration::registration::{
     PhyCalibrationIdentity, PhyCalibrationPath, PhyRegisterBindingError, PhyRegisterFailure,

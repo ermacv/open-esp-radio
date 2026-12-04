@@ -1,0 +1,517 @@
+//! The transmit leaves' procedures on the journal of register accesses:
+//! the power attenuation, the TX capacitance's search and its root, the
+//! power control point, the TX power, the power detector's reference
+//! codes, the TX DC offset and the TX DC through the power detector. The
+//! hardware's answers they run over, each procedure's declared longest run
+//! against a run that spins long ([`bounds`]), and the order of every
+//! procedure's writes, its tables and thresholds and its faults
+//! ([`order`]).
+
+use oer_chips_esp32s31_hal::radio::{
+    domain::PhyHardware,
+    phy::{
+        i2c::Address,
+        registers::journal::{
+            HostIdle, JournalPlacement, PbusAnswers, PbusOver, RadioMemories, ReadyAfter,
+            ReadyAtOnce, SarAnswers, TxDcAnswers, with_hardware,
+        },
+    },
+};
+use oer_portable_mmio::journal::{Answers, JournalLog};
+
+use crate::{
+    RomShortDelay,
+    fault::PhyFault,
+    record::{PhyRecord, Transaction, WaitSite},
+    tx::calibration::PhyTxCalibrationParameters,
+};
+
+type Hardware<'a, 'b, A> = PhyHardware<'a, JournalPlacement<'b, A>>;
+
+type Rest = PbusOver<ReadyAtOnce<fn(Address) -> Option<u8>>>;
+
+/// No analog register's byte: a read command's own data.
+fn no_analog(_: Address) -> Option<u8> {
+    None
+}
+
+/// The rest of the hardware: PBUS as `pbus` says, every analog host idle
+/// and the synthesizer ready at once.
+fn rest(pbus: PbusAnswers) -> Rest {
+    PbusOver {
+        pbus,
+        rest: ReadyAtOnce::new(no_analog as fn(Address) -> Option<u8>),
+    }
+}
+
+/// A SAR sample that moves with each conversion.
+fn moving_sample(conversion: u32) -> u16 {
+    (0x0f0 + conversion.wrapping_mul(37) % 211) as u16
+}
+
+/// TX DC comparators that move with each read.
+fn moving_comparators(read: u32) -> [bool; 2] {
+    [read.is_multiple_of(3), read % 5 < 2]
+}
+
+/// The answers of the transmit path: the SAR and the TX DC comparators
+/// ready as `ready` says, over `pbus`.
+fn answers(ready: ReadyAfter, pbus: PbusAnswers) -> SarAnswers<TxDcAnswers<Rest>> {
+    SarAnswers {
+        ready,
+        sample: moving_sample,
+        rest: TxDcAnswers {
+            ready,
+            comparators: moving_comparators,
+            rest: rest(pbus),
+        },
+    }
+}
+
+const IDLE: PbusAnswers = PbusAnswers::Idle(HostIdle::AtFirstRead);
+
+const ENVIRONMENT: PhyTxCalibrationParameters = PhyTxCalibrationParameters {
+    pbus_tx_path_value: 0x0c,
+    pbus_rx_path_value: 0x21,
+    dco: [0x101, 0x0ff, 0x102, 0x0fe],
+};
+
+const REFERENCE_CODES: [i16; 2] = [0x040, 0x180];
+
+/// Each procedure's declared longest run against a run that spins long:
+/// every conversion ready at its poll's last read, every force test idle
+/// at its window's last attempt, every point and attenuation iterating to
+/// its limit.
+mod bounds {
+    use super::*;
+    use core::cell::Cell;
+
+    /// A counter a microsecond a sample that counts the settles it is
+    /// asked for: each settle, hold and poll asks its limit once and takes
+    /// at most one sample past it, so its run less that count is at most
+    /// the sum of their limits.
+    #[derive(Default)]
+    struct Counting {
+        micros: Cell<u64>,
+        settles: Cell<u64>,
+    }
+
+    impl oer_portable_settle::SettleCounter for Counting {
+        fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+            self.settles.set(self.settles.get() + 1);
+            limit.micros()
+        }
+        fn sample(&self) -> u32 {
+            let micros = self.micros.get().wrapping_add(1);
+            self.micros.set(micros);
+            crate::executor::test_clock::sample_at(oer_portable_time::Instant::from_micros(micros))
+        }
+    }
+
+    impl crate::executor::wait::WaitTally for Counting {
+        const COUNTS: bool = false;
+        fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
+        fn polled(
+            &self,
+            _kind: crate::executor::wait::Polled,
+            _reads: u32,
+            _ready: bool,
+            _taken: u64,
+        ) {
+        }
+    }
+
+    /// `run` over the chip's blocks answering `answers`: its result and
+    /// its spun microseconds, each settle's sample past its limit taken
+    /// off.
+    fn spun<A: Answers, T>(
+        answers: A,
+        run: impl FnOnce(&Counting, &mut Hardware<'_, '_, A>, &mut PhyRecord) -> T,
+    ) -> (T, u64) {
+        let mut log = JournalLog::new(answers);
+        let memories = RadioMemories::new(&mut log, 0);
+        let counter = Counting::default();
+        let mut record = PhyRecord::Clean;
+        let result = with_hardware(&log, memories, |hardware| {
+            oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
+                .expect("TSENS is idle");
+            run(&counter, hardware, &mut record)
+        })
+        .expect("each memory holds its block's window");
+        let micros = counter.micros.get() - counter.settles.get();
+        (result, micros)
+    }
+
+    /// A force test idle at its window's last attempt.
+    fn slow_pbus() -> PbusAnswers {
+        let attempts =
+            u32::try_from(crate::executor::wait::poll::OBSERVATION_MICROS).expect("a small count");
+        PbusAnswers::Idle(HostIdle::AfterEachCommand(attempts - 1))
+    }
+
+    /// A conversion ready at its poll's last read.
+    fn last_read() -> ReadyAfter {
+        ReadyAfter::After(u32::from(crate::tx::sar::READY_SAMPLES) - 1)
+    }
+
+    /// Answers whose SAR samples stay at zero: a measured power never
+    /// reaches its target, so every point and attenuation iterates to its
+    /// limit.
+    fn far(ready: ReadyAfter, pbus: PbusAnswers) -> SarAnswers<TxDcAnswers<Rest>> {
+        SarAnswers {
+            sample: |_| 0,
+            ..answers(ready, pbus)
+        }
+    }
+
+    #[test]
+    fn a_tone_conversion_spins_within_its_bound() {
+        let bound = crate::tx::sar::TONE_CONVERSION_BOUND.as_micros();
+        let (result, micros) = spun(
+            far(ReadyAfter::Never, IDLE),
+            |counter, registers, record| {
+                crate::tx::sar::convert::<RomShortDelay, _, _>(
+                    counter,
+                    registers,
+                    crate::tx::sar::ReadyPoll::Tone,
+                    crate::tx::sar::ToneArm::Kept,
+                    &mut crate::tx::sar::Unwatched,
+                    record,
+                    WaitSite::TxCap,
+                )
+            },
+        );
+        assert_eq!(result, Err(PhyFault::SarReady));
+        // The never-ready poll is the longest: it takes the bound whole.
+        assert_eq!(micros, bound);
+    }
+
+    #[test]
+    fn a_reference_conversion_spins_within_its_bound() {
+        let bound = crate::tx::sar::REFERENCE_CONVERSION_BOUND.as_micros();
+        let (result, micros) = spun(
+            far(ReadyAfter::Never, IDLE),
+            |counter, registers, record| {
+                crate::tx::sar::convert::<RomShortDelay, _, _>(
+                    counter,
+                    registers,
+                    crate::tx::sar::ReadyPoll::Reference,
+                    crate::tx::sar::ToneArm::Kept,
+                    &mut crate::tx::sar::Unwatched,
+                    record,
+                    WaitSite::TxPowerDetector,
+                )
+            },
+        );
+        assert_eq!(result, Err(PhyFault::SarReady));
+        assert!(micros <= bound, "{micros} µs > {bound} µs");
+    }
+
+    #[test]
+    fn the_environment_s_two_ends_spin_within_their_bounds() {
+        let enter = crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros();
+        let exit = crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND.as_micros();
+        let (result, micros) = spun(
+            far(last_read(), slow_pbus()),
+            |counter, registers, record| {
+                crate::tx::calibration::enter_tx_calibration(
+                    counter,
+                    registers,
+                    ENVIRONMENT,
+                    record,
+                    WaitSite::TxCalibrationEnvironment,
+                )
+            },
+        );
+        assert_eq!(result, Ok(()));
+        assert!(micros <= enter, "{micros} µs > {enter} µs");
+        let (result, micros) = spun(
+            far(last_read(), slow_pbus()),
+            |counter, registers, record| {
+                crate::tx::calibration::exit_tx_calibration::<RomShortDelay, _>(
+                    counter,
+                    registers,
+                    ENVIRONMENT,
+                    record,
+                    WaitSite::TxCalibrationEnvironment,
+                )
+            },
+        );
+        assert_eq!(result, None);
+        assert!(micros <= exit, "{micros} µs > {exit} µs");
+    }
+
+    #[test]
+    fn the_power_attenuation_spins_within_its_bound() {
+        let bound = crate::tx::calibration::POWER_ATTENUATION_BOUND.as_micros();
+        let request = crate::tx::calibration::PhyPowerAttenuationRequest {
+            tone_selector: 0x80,
+            initial_attenuation: 40,
+            target_power: 0x28,
+            power_offset: 3,
+            reference_codes: REFERENCE_CODES,
+        };
+        let (result, micros) = spun(far(last_read(), IDLE), |counter, registers, record| {
+            crate::tx::calibration::power_attenuation::<RomShortDelay, _>(
+                counter,
+                registers,
+                request,
+                record,
+                WaitSite::TxCap,
+            )
+        });
+        assert!(result.is_ok(), "{result:?}");
+        assert!(micros <= bound, "{micros} µs > {bound} µs");
+    }
+
+    #[test]
+    fn the_tx_capacitance_search_spins_within_its_bound() {
+        let bound = crate::tx::calibration::TX_CAP_SEARCH_BOUND.as_micros();
+        let request = crate::tx::calibration::PhyTxCapSearchRequest {
+            tone_selector: 0x80,
+            attenuation: 40,
+            clear_tone_after_ready: true,
+        };
+        let (result, micros) = spun(answers(last_read(), IDLE), |counter, registers, record| {
+            crate::tx::calibration::tx_cap_search::<RomShortDelay, _>(
+                counter,
+                registers,
+                request,
+                record,
+                WaitSite::TxCap,
+            )
+        });
+        assert!(result.is_ok(), "{result:?}");
+        assert!(micros <= bound, "{micros} µs > {bound} µs");
+    }
+
+    #[test]
+    fn the_power_control_point_spins_within_its_bound() {
+        let bound = crate::tx::power::POWER_CONTROL_POINT_BOUND.as_micros();
+        let request = crate::tx::power::PhyPowerControlPointRequest {
+            identity: 1,
+            target: 52,
+            tone_selector: 0x80,
+            base_attenuation: 20,
+            initial_serial_error: 4,
+            power_offset: 3,
+            reference_codes: REFERENCE_CODES,
+            clear_tone_after_ready: true,
+        };
+        let (result, micros) = spun(far(last_read(), IDLE), |counter, registers, record| {
+            crate::tx::power::power_control_point::<RomShortDelay, _>(
+                counter,
+                registers,
+                request,
+                record,
+                WaitSite::TxPower,
+            )
+        });
+        assert!(result.is_ok(), "{result:?}");
+        assert!(micros <= bound, "{micros} µs > {bound} µs");
+    }
+
+    #[test]
+    fn the_tx_power_spins_within_its_bound_in_both_modes() {
+        let bound = crate::tx::power::TX_POWER_BOUND.as_micros();
+        let parameters = crate::tx::power::PhyTxPowerParameters {
+            already_calibrated: false,
+            crystal_selector: 0,
+            environment: ENVIRONMENT,
+            capacitance: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
+            target_adjustment: 4,
+            power_offset: 3,
+            initial_attenuation: 40,
+            clear_tone_after_ready: true,
+            reference_codes: REFERENCE_CODES,
+        };
+        for mode in [
+            crate::tx::power::PhyTxPowerMode::Wifi,
+            crate::tx::power::PhyTxPowerMode::Bluetooth {
+                tone_selector: 0x40,
+            },
+        ] {
+            let (result, micros) = spun(
+                far(last_read(), slow_pbus()),
+                |counter, registers, record| {
+                    crate::tx::power::tx_power::<RomShortDelay, _>(
+                        counter,
+                        registers,
+                        parameters,
+                        mode,
+                        record,
+                        WaitSite::TxPower,
+                    )
+                },
+            );
+            assert!(result.is_ok(), "{mode:?}: {result:?}");
+            assert!(micros <= bound, "{mode:?}: {micros} µs > {bound} µs");
+        }
+    }
+
+    #[test]
+    fn the_reference_codes_spin_within_their_bound() {
+        let bound = crate::tx::power_detector::PWDET_BOUND.as_micros();
+        let parameters = crate::tx::power_detector::PhyPwdetParameters {
+            already_calibrated: false,
+            pbus_tx_path_value: ENVIRONMENT.pbus_tx_path_value,
+            pbus_rx_path_value: ENVIRONMENT.pbus_rx_path_value,
+            dco: ENVIRONMENT.dco,
+            clear_tone_after_ready: true,
+            reference_codes: REFERENCE_CODES,
+        };
+        let (result, micros) = spun(
+            answers(ReadyAfter::After(3), slow_pbus()),
+            |counter, registers, record| {
+                crate::tx::power_detector::pwdet::<RomShortDelay, _>(
+                    counter,
+                    registers,
+                    parameters,
+                    record,
+                    WaitSite::TxPowerDetector,
+                )
+            },
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert!(micros <= bound, "{micros} µs > {bound} µs");
+    }
+
+    #[test]
+    fn the_tx_dc_offset_spins_within_its_bound_in_both_graphs() {
+        let bound = crate::tx::dc_offset::TX_DC_BOUND.as_micros();
+        for mode in [
+            crate::tx::dc_offset::PhyTxDcMode::Wifi,
+            crate::tx::dc_offset::PhyTxDcMode::Bluetooth { tx_path_value: 5 },
+        ] {
+            let (result, micros) = spun(
+                answers(ReadyAfter::After(3), slow_pbus()),
+                |counter, registers, record| {
+                    crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
+                        counter,
+                        registers,
+                        crate::tx::dc_offset::PhyTxDcParameters {
+                            pbus_rx_path_value: 0x21,
+                        },
+                        mode,
+                        record,
+                        WaitSite::TxDcOffset,
+                    )
+                },
+            );
+            assert!(result.is_ok(), "{mode:?}: {result:?}");
+            assert!(micros <= bound, "{mode:?}: {micros} µs > {bound} µs");
+        }
+    }
+
+    #[test]
+    fn the_tx_dc_through_the_power_detector_spins_within_its_bounds() {
+        let search = crate::tx::dc_power_detector::TX_DC_PWDET_SEARCH_BOUND.as_micros();
+        let request = crate::tx::dc_power_detector::PhyTxDcPwdetSearchRequest {
+            identity: 0,
+            initial: [0x100; 4],
+            clear_tone_after_ready: true,
+        };
+        let (result, micros) = spun(
+            answers(last_read(), slow_pbus()),
+            |counter, registers, record| {
+                crate::tx::dc_power_detector::tx_dc_pwdet_search::<RomShortDelay, _, _>(
+                    counter,
+                    registers,
+                    request,
+                    &mut crate::tx::sar::Unwatched,
+                    record,
+                    WaitSite::TxDcPowerDetectorSearch,
+                )
+            },
+        );
+        assert!(result.is_ok(), "{result:?}");
+        assert!(micros <= search, "{micros} µs > {search} µs");
+
+        let bound = crate::tx::dc_power_detector::TX_DC_PWDET_BOUND.as_micros();
+        let parameters = crate::tx::dc_power_detector::PhyTxDcPwdetParameters {
+            dco: [[0x100; 4]; 3],
+            clear_tone_after_ready: true,
+        };
+        for mode in [
+            crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
+            crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth { tx_path_value: 5 },
+        ] {
+            let (result, micros) = spun(
+                answers(last_read(), slow_pbus()),
+                |counter, registers, record| {
+                    crate::tx::dc_power_detector::tx_dc_pwdet::<RomShortDelay, _, _>(
+                        counter,
+                        registers,
+                        parameters,
+                        mode,
+                        &mut crate::tx::sar::Unwatched,
+                        record,
+                        WaitSite::TxDcPowerDetector,
+                    )
+                },
+            );
+            assert!(result.is_ok(), "{mode:?}: {result:?}");
+            assert!(micros <= bound, "{mode:?}: {micros} µs > {bound} µs");
+        }
+    }
+
+    /// Each declared bound is its exact sum, written out from the counts
+    /// and limits it names: a force test's 20 µs, a tone conversion's
+    /// 1 + 2 + 39, a reference conversion's 1 + 2 + 20, a field write's
+    /// four observation settles and a byte write's two.
+    #[test]
+    fn each_bound_is_its_exact_sum() {
+        use crate::tx::{calibration, dc_offset, dc_power_detector, power, power_detector, sar};
+        let micros = |bound: oer_portable_time::Duration| bound.as_micros();
+        let tone = 1 + 2 + 39;
+        assert_eq!(micros(sar::TONE_CONVERSION_BOUND), tone);
+        assert_eq!(micros(sar::REFERENCE_CONVERSION_BOUND), 1 + 2 + 20);
+        let enter = 15 * 20;
+        let exit = 7 * 20 + 1 + 2;
+        assert_eq!(micros(calibration::ENTER_TX_CALIBRATION_BOUND), enter);
+        assert_eq!(micros(calibration::EXIT_TX_CALIBRATION_BOUND), exit);
+        assert_eq!(micros(calibration::POWER_ATTENUATION_BOUND), 6 * 2 * tone);
+        // Eight and fourteen candidates, each a field write and a
+        // conversion; each bank's best written.
+        assert_eq!(
+            micros(calibration::TX_CAP_SEARCH_BOUND),
+            (8 + 14) * (4 * 20 + tone) + 2 * 4 * 20
+        );
+        let point = 10 * 4 * tone;
+        assert_eq!(micros(power::POWER_CONTROL_POINT_BOUND), point);
+        // Three channels, each its table frequency (1 + 10 + 9 999), its
+        // byte write and its point; the two reference codes' two
+        // measurements of two conversions.
+        assert_eq!(
+            micros(power::TX_POWER_BOUND),
+            enter + exit + 3 * ((1 + 10 + 9_999) + 2 * 20 + point) + 2 * 4 * tone
+        );
+        assert_eq!(
+            micros(power_detector::PWDET_BOUND),
+            enter + exit + 2 * 4 * (1 + 2 + 20)
+        );
+        // Eleven force tests in, five gains of three, twelve iterations of
+        // two force tests, 2 µs and the ready poll's 20, two and 5 µs; seven
+        // out and the work mode's two settles.
+        let gain = 3 * 20 + 12 * (2 * 20 + 2 + 20) + 2 * 20 + 5;
+        assert_eq!(
+            micros(dc_offset::TX_DC_BOUND),
+            11 * 20 + 5 * gain + 7 * 20 + 1 + 2
+        );
+        // Two components of two prechecks of two and two scans of fifty,
+        // each measurement four force tests, 10 µs and two conversions;
+        // the commit's four force tests.
+        let search = 2 * (2 * 2 + 2 * 50) * (4 * 20 + 10 + 2 * tone) + 4 * 20;
+        assert_eq!(micros(dc_power_detector::TX_DC_PWDET_SEARCH_BOUND), search);
+        // Bluetooth's entry: 5 + 3 + 11 + 2 force tests and the tone's
+        // 1 µs; three rows of two force tests and the search; nine force
+        // tests out and the work mode's two settles.
+        assert_eq!(
+            micros(dc_power_detector::TX_DC_PWDET_BOUND),
+            21 * 20 + 1 + 3 * (2 * 20 + search) + 9 * 20 + 1 + 2
+        );
+    }
+}
+
+mod order;
+mod port;

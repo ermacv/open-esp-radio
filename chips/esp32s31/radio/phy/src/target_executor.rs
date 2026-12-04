@@ -22,10 +22,7 @@ use crate::{
         PhyRxIqAdjustedTxCompletion, PhyRxIqAdjustedTxI2cBinding, PhyRxIqGainCompletion,
         PhyRxIqGainI2cBinding, PhyRxIqInitCompletion, PhyRxIqInitI2cBinding,
     },
-    tx::{
-        iq::{PhyTxIqInitCompletion, PhyTxIqInitI2cBinding},
-        power::{PhyTxPowerCompletion, PhyTxPowerI2cBinding},
-    },
+    tx::iq::{PhyTxIqInitCompletion, PhyTxIqInitI2cBinding},
 };
 
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
@@ -129,10 +126,10 @@ impl From<crate::fault::PhyFault> for PhyTargetPortError {
             crate::fault::PhyFault::AnalogBus
             | crate::fault::PhyFault::Pbus
             | crate::fault::PhyFault::FrequencyReady
-            | crate::fault::PhyFault::EstimatorReady => Self::HardwareEdgeTimedOut,
-            crate::fault::PhyFault::TemperatureDac | crate::fault::PhyFault::RestoreSlot => {
-                Self::HardwareInvariant
-            }
+            | crate::fault::PhyFault::EstimatorReady
+            | crate::fault::PhyFault::SarReady
+            | crate::fault::PhyFault::TxDcReady => Self::HardwareEdgeTimedOut,
+            crate::fault::PhyFault::TemperatureDac => Self::HardwareInvariant,
         }
     }
 }
@@ -262,11 +259,6 @@ macro_rules! define_i2c_executor {
 // between command publication and status reads. Publication and terminal
 // recognition share one named settle.
 
-define_i2c_executor!(
-    complete_tx_power_i2c,
-    PhyTxPowerI2cBinding,
-    PhyTxPowerCompletion
-);
 pub async fn complete_bluetooth_i2c<D: PhyShortDelay>(
     timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally),
     mut binding: PhyBluetoothI2cBinding,

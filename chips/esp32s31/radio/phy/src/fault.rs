@@ -18,7 +18,10 @@ pub enum PhyFault {
     TemperatureDac,
     /// The DC/IQ estimator did not report ready within its poll.
     EstimatorReady,
-    /// The HAL's restore slot refused a capture or a restore. Debt: it
-    /// leaves with the slot.
-    RestoreSlot,
+    /// The power detector's SAR did not report a conversion ready within
+    /// its poll.
+    SarReady,
+    /// The TX DC comparators did not report their measurement ready within
+    /// their poll.
+    TxDcReady,
 }

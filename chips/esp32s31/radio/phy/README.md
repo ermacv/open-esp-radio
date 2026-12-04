@@ -305,27 +305,36 @@ of every wait as it ends, by kind (`Waited`: a spun or a timed settle, a
 completion or bus-busy wait, a step engine's retry, a cooperative yield),
 with the microseconds asked and taken; `PhyTimer::new`'s tally counts nothing
 and reads no clock for it.
-TXDC/PWDET retains its direct search/root interpreter inside the owned PHY
-transaction, without CPU-admission queries between its direct operations. Each power-detector conversion is
-[`tx::sar::convert`](src/tx/sar.rs), lent the registers and the caller's
-timer: the tone armed, a named settle of at least 1 µs (a `Kind::Settle` the
-caller's short delay spins), the SAR triggered, a named settle
-of at least 2 µs, then readiness read; while it is not ready and the 40 µs
-bound from the second settle's end is not past, a 1 µs `Kind::Completion`
-wait on the timer yields before the next read. The ROM reference
-(`phy_pwdet_tone_start`) supplies the 1/2 µs minima and no readiness
-deadline; the bound is ours. A read precedes the bound's comparison, so a
-sample that reads ready succeeds at any time, even after a late wake-up,
-and the bound ends only the not-ready case, with no result read. At most the
-two settles spin; the stand's pair reports each tracked pass's conversions
-(`hil/scenarios/radio-pair`, R6).
+The transmit leaves are plain procedures in the same form, called whole by
+cold registration, the Bluetooth TX gain and the transmit tracking branch:
+the TX calibration environment and the power attenuation
+([`tx::calibration`](src/tx/calibration.rs)), the TX capacitance's search
+and its root, the power control point and the TX power
+([`tx::power`](src/tx/power.rs)), the power detector's reference codes
+([`tx::power_detector`](src/tx/power_detector.rs)), the TX DC offset
+([`tx::dc_offset`](src/tx/dc_offset.rs)) and the TX DC through the power
+detector ([`tx::dc_power_detector`](src/tx/dc_power_detector.rs)). Their
+levels (the calibration environment, the PBUS debug mode, the TX DC entry,
+the detector's path) are run by [`scope::within`](src/scope.rs), and each
+declares its longest run, held by a test against a journal run that spins
+long. Each power-detector conversion is [`tx::sar::convert`](src/tx/sar.rs),
+lent the registers and the settle counter: the tone armed, a settle of
+1 µs, the SAR triggered, a settle of 2 µs, then readiness read; a tone
+conversion reads up to 40 times with a 1 µs settle after each read that is
+not ready, a reference conversion reads within one observation settle. The
+ROM reference (`phy_pwdet_tone_start`) supplies the 1/2 µs minima and no
+readiness deadline; the 40 µs bound is ours, from the stand's measurement.
+A read precedes the bound's end, so a sample that reads ready succeeds,
+and the bound ends only the not-ready case, `PhyFault::SarReady`, with no
+result read. Nothing of a conversion yields; the stand's pair reports each
+tracked pass's conversions (`hil/scenarios/radio-pair`, R6).
 Interrupts remain enabled and the physical owner remains held until terminal
 restoration. Longer registration, tracking and lifecycle operations wait on
 the caller's `oer_portable_clock::Timer` through `executor::wait::delay` and its
 `executor::wait::Kind`.
 
 Direct PBus, analog-I2C and TX-DC/PWDET status observations use a named
-20 µs elapsed-time budget on the caller's clock, including a final observation
+20 µs observation settle on the settle counter, including a final observation
 after the limit is seen. This is a readiness policy, not a minimum delay or a
 20 µs bound on a whole transaction. Timeout remains a typed failure.
 The retained-wake frequency-ready edge already belongs to an asynchronous

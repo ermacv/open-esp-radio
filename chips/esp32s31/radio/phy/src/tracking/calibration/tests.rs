@@ -1,5 +1,4 @@
 use super::*;
-use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
     HostIdle, PbusAnswers, RadioMemories, with_hardware,
 };
@@ -782,15 +781,7 @@ fn tx_dc_pwdet_parent_selects_the_complete_hardware_graph() {
         let child = transition
             .begin_tx_dc_pwdet(state.tx_dc_pwdet_parameters())
             .unwrap();
-        assert_eq!(
-            child.action(),
-            crate::tx::dc_power_detector::PhyTxDcPwdetAction::PrepareRegisters
-        );
-        assert!(matches!(
-            child.lower_external(),
-            Ok(crate::tx::dc_power_detector::PhyTxDcPwdetExternalBinding::Mmio(_))
-        ));
-        assert!(child.commit().is_err());
+        assert_eq!(child.parameters(), state.tx_dc_pwdet_parameters());
     }
 }
 
@@ -849,10 +840,7 @@ fn tx_dc_pwdet_failure_runs_outer_force_frequency_and_gain_cleanup() {
         let action = transition.action();
         transition.advance(completion(action)).unwrap();
     }
-    let failure = crate::tx::dc_power_detector::PhyTxDcPwdetFailure::PbusTimedOut(ForceTest::new(
-        PbusPoint::new(Selector::RftxA, PbusPath::First),
-        0,
-    ));
+    let failure = crate::fault::PhyFault::Pbus;
     transition
         .advance(PhyCalibrationTrackingCompletion::TxDcPwdetCalibrated(
             PhyCalibrationTxDcPwdetCompletion {

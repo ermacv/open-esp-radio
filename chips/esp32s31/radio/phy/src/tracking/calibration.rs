@@ -208,10 +208,7 @@ pub struct PhyCalibrationChannelCompletion {
 /// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyCalibrationTxDcPwdetCompletion {
-    result: Result<
-        crate::tx::dc_power_detector::PhyTxDcPwdetOutcome,
-        crate::tx::dc_power_detector::PhyTxDcPwdetFailure,
-    >,
+    result: Result<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome, crate::fault::PhyFault>,
 }
 
 /// Opaque proof that the Wi-Fi gain image derived from the pending
@@ -247,7 +244,9 @@ pub enum PhyCalibrationTrackingFailure {
     /// [`crate::rx::gain`]).
     RxGain(crate::fault::PhyFault),
     Channel(crate::channel::PhyChipChannelFailure),
-    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetFailure),
+    /// The TX DC through the power detector; the record keeps
+    /// [`crate::record::WaitSite::TxDcPowerDetector`] or its search's.
+    TxDcPwdet(crate::fault::PhyFault),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -825,10 +824,11 @@ pub struct PhyCalibrationChannelTransition {
     child: crate::channel::PhyChipChannelTransition,
 }
 
-/// Non-cloneable owner of the complete Wi-Fi TXDC/PWDET graph.
+/// Non-cloneable calibration-child owner for one whole Wi-Fi TX DC through
+/// the power detector.
 #[derive(Debug, Eq, PartialEq)]
 pub struct PhyCalibrationTxDcPwdetTransition {
-    child: crate::tx::dc_power_detector::PhyTxDcPwdetTransition,
+    parameters: crate::tx::dc_power_detector::PhyTxDcPwdetParameters,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -887,12 +887,6 @@ impl PhyCalibrationTxGainBinding {
 }
 
 impl PhyCalibrationTxDcPwdetTransition {
-    pub(crate) fn transition_mut(
-        &mut self,
-    ) -> &mut crate::tx::dc_power_detector::PhyTxDcPwdetTransition {
-        &mut self.child
-    }
-
     fn lower(
         parent_action: PhyCalibrationTrackingAction,
         wifi_parameters: crate::tx::dc_power_detector::PhyTxDcPwdetParameters,
@@ -901,37 +895,23 @@ impl PhyCalibrationTxDcPwdetTransition {
             return Err(PhyCalibrationTrackingChildError::UnsupportedAction);
         };
         Ok(Self {
-            child: crate::tx::dc_power_detector::PhyTxDcPwdetTransition::new(wifi_parameters),
+            parameters: wifi_parameters,
         })
     }
 
-    pub const fn action(&self) -> crate::tx::dc_power_detector::PhyTxDcPwdetAction {
-        self.child.action()
+    /// The parameters its procedure runs with.
+    pub(crate) const fn parameters(&self) -> crate::tx::dc_power_detector::PhyTxDcPwdetParameters {
+        self.parameters
     }
 
-    #[cfg(test)]
-    pub fn lower_external(
-        &self,
-    ) -> Result<
-        crate::tx::dc_power_detector::PhyTxDcPwdetExternalBinding,
-        crate::tx::dc_power_detector::PhyTxDcPwdetExternalBindingError,
-    > {
-        crate::tx::dc_power_detector::PhyTxDcPwdetExternalBinding::lower(self.action())
-    }
-
-    #[expect(
-        clippy::result_large_err,
-        reason = "the pending variant must return the allocation-free bounded calibration owner"
-    )]
-    pub fn commit(self) -> Result<PhyCalibrationTrackingCompletion, Self> {
-        let result = match self.action() {
-            crate::tx::dc_power_detector::PhyTxDcPwdetAction::Complete(outcome) => Ok(outcome),
-            crate::tx::dc_power_detector::PhyTxDcPwdetAction::Failed(failure) => Err(failure),
-            _ => return Err(self),
-        };
-        Ok(PhyCalibrationTrackingCompletion::TxDcPwdetCalibrated(
-            PhyCalibrationTxDcPwdetCompletion { result },
-        ))
+    /// The procedure's answer as the step's completion.
+    pub(crate) fn complete(
+        self,
+        result: Result<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome, crate::fault::PhyFault>,
+    ) -> PhyCalibrationTrackingCompletion {
+        PhyCalibrationTrackingCompletion::TxDcPwdetCalibrated(PhyCalibrationTxDcPwdetCompletion {
+            result,
+        })
     }
 }
 

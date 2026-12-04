@@ -331,7 +331,7 @@ fn complete_parent_enters_or_skips_the_guarded_calibration_prefix() {
     assert_eq!(
         fresh.step_local(&mut fresh_state).unwrap(),
         super::PhyBbInitLocalStep::External(super::PhyBbInitAction::TxDc(
-            crate::tx::dc_offset::PhyTxDcAction::ConfigurePbusDebugMode
+            fresh_state.tx_dc_parameters()
         ))
     );
 

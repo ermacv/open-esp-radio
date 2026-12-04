@@ -540,6 +540,26 @@ pub fn rx_dco_controls(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u
         .collect()
 }
 
+/// The power detector's first table's low byte at each write of its word
+/// in `accesses`, in their order.
+pub fn power_detector_table_lows(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u8> {
+    use pac::fe::power_detector_table_1 as table;
+    let mask = table::BITS_0_7_OPAQUE_MASK;
+    written(accesses, "fe", table::OFFSET)
+        .map(|value| ((value & mask) >> mask.trailing_zeros()) as u8)
+        .collect()
+}
+
+/// The power detector control's calibration field (11:4) at each write of
+/// its word in `accesses`, in their order.
+pub fn power_detector_calibrations(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u8> {
+    use pac::fe::power_detector_control as control;
+    let mask = control::BITS_4_11_OPAQUE_MASK;
+    written(accesses, "fe", control::OFFSET)
+        .map(|value| ((value & mask) >> mask.trailing_zeros()) as u8)
+        .collect()
+}
+
 /// One write of the PHY's clock-force word, read from its journal: the
 /// RX and the TX clock pair it leaves, each none when its two bits differ.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1626,5 +1646,285 @@ impl<A: Answers> Answers for EstimatorAnswers<A> {
             _ => return self.rest.answer(read),
         };
         value.cast_unsigned()
+    }
+}
+
+/// When a status reads ready: from which read of it after the last write
+/// of its command word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReadyAfter {
+    /// From the read that follows this many reads since the command's
+    /// last write.
+    After(u32),
+    /// Never.
+    Never,
+}
+
+impl ReadyAfter {
+    fn at(self, since: Option<u32>) -> bool {
+        match self {
+            Self::After(reads) => since.is_some_and(|since| since >= reads),
+            Self::Never => false,
+        }
+    }
+}
+
+/// The power detector's SAR: its ready status ready as `ready` says from
+/// the last write of the power detector's control (the conversion's
+/// trigger), its sample reading `sample` of how many samples were read
+/// before, and every other word as `rest` answers it.
+#[derive(Clone, Copy, Debug)]
+pub struct SarAnswers<A, S = fn(u32) -> u16> {
+    /// When the SAR's status reads ready.
+    pub ready: ReadyAfter,
+    /// The sample of each read of the result, by the reads before it.
+    pub sample: S,
+    /// The answers of every other word.
+    pub rest: A,
+}
+
+impl<A: Answers, S: Fn(u32) -> u16> Answers for SarAnswers<A, S> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::{
+            power_detector_control, power_detector_sar_control_status as status,
+            power_detector_sar_result as result,
+        };
+        if read.block != "fe" {
+            return self.rest.answer(read);
+        }
+        match read.offset {
+            status::OFFSET => {
+                if self
+                    .ready
+                    .at(read.since_write_of(power_detector_control::OFFSET))
+                {
+                    read.written() | status::SAR_READY_MASK
+                } else {
+                    read.written() & !status::SAR_READY_MASK
+                }
+            }
+            result::OFFSET => {
+                let sample = u32::from((self.sample)(read.earlier));
+                (read.written() & !result::SAR_SAMPLE_MASK)
+                    | ((sample << result::SAR_SAMPLE_MASK.trailing_zeros())
+                        & result::SAR_SAMPLE_MASK)
+            }
+            _ => self.rest.answer(read),
+        }
+    }
+}
+
+/// The TX DC comparators' word: ready as `ready` says from its own last
+/// write (the measurement's trigger), its I and Q comparators reading
+/// `comparators` of how many reads of the word came before, and every
+/// other word as `rest` answers it.
+#[derive(Clone, Copy, Debug)]
+pub struct TxDcAnswers<A, C = fn(u32) -> [bool; 2]> {
+    /// When the measurement reads ready.
+    pub ready: ReadyAfter,
+    /// The I and Q comparators of each read, by the reads before it.
+    pub comparators: C,
+    /// The answers of every other word.
+    pub rest: A,
+}
+
+impl<A: Answers, C: Fn(u32) -> [bool; 2]> Answers for TxDcAnswers<A, C> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::tx_dc_measurement_control_status as word;
+        if read.block != "fe" || read.offset != word::OFFSET {
+            return self.rest.answer(read);
+        }
+        let [i, q] = (self.comparators)(read.earlier);
+        let mut value = read.written()
+            & !(word::MEASUREMENT_READY_MASK
+                | word::I_COMPARATOR_HIGH_MASK
+                | word::Q_COMPARATOR_HIGH_MASK);
+        if self.ready.at(read.since_write) {
+            value |= word::MEASUREMENT_READY_MASK;
+        }
+        if i {
+            value |= word::I_COMPARATOR_HIGH_MASK;
+        }
+        if q {
+            value |= word::Q_COMPARATOR_HIGH_MASK;
+        }
+        value
+    }
+}
+
+/// PBUS's read result of the baseband's first path reading `first`, and
+/// every other word as `rest` answers it.
+#[derive(Clone, Copy, Debug)]
+pub struct BasebandFirstResult<A> {
+    /// The point's nine bits.
+    pub first: u16,
+    /// The other words' answers.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for BasebandFirstResult<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::read_result_0 as result;
+        if read.block != "fe" || read.offset != result::OFFSET {
+            return self.rest.answer(read);
+        }
+        (self.rest.answer(read) & !result::BITS_9_17_OPAQUE_MASK)
+            | ((u32::from(self.first) << result::BITS_9_17_OPAQUE_MASK.trailing_zeros())
+                & result::BITS_9_17_OPAQUE_MASK)
+    }
+}
+
+/// The SAR's result reading `sample` of the two codes last forced at the
+/// second paths of DCO A and DCO B (none forced: 0), and every other word,
+/// the SAR's ready included, as `rest` answers it.
+#[derive(Clone, Copy, Debug)]
+pub struct DcoSamples<A, S> {
+    /// A conversion's result of the codes the hardware is forced to.
+    pub sample: S,
+    /// The other words' answers.
+    pub rest: A,
+}
+
+impl<A: Answers, S: Fn([u16; 2]) -> u16> Answers for DcoSamples<A, S> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use crate::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
+        use pac::fe::power_detector_sar_result as result;
+        if read.block != "fe" || read.offset != result::OFFSET {
+            return self.rest.answer(read);
+        }
+        let forced = PbusCommand::of(read.history());
+        let last = |selector| {
+            let point = PbusCommand::from(ForceTest::new(
+                PbusPoint::new(selector, PbusPath::Second),
+                0,
+            ));
+            forced
+                .iter()
+                .rev()
+                .find(|command| command.selector == point.selector && command.path == point.path)
+                .map_or(0, |command| command.value)
+        };
+        let sample = u32::from((self.sample)([last(Selector::DcoA), last(Selector::DcoB)]));
+        (self.rest.answer(read) & !result::SAR_SAMPLE_MASK)
+            | ((sample << result::SAR_SAMPLE_MASK.trailing_zeros()) & result::SAR_SAMPLE_MASK)
+    }
+}
+
+/// One access of the transmit calibration's words a run made, read from
+/// its journal: the tone's first path and its stop, the power detector's
+/// control, reference, SAR status and result, the TX DC measurement's
+/// word and PBUS's mode word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TransmitEvent {
+    /// A write of the first tone path's control: its arm, the step its
+    /// negated field holds, negated back, and the selector's upper byte.
+    TonePath0 {
+        /// The arm.
+        armed: bool,
+        /// The step.
+        step: u8,
+        /// The selector's upper byte: the selector over four.
+        selector_high: u8,
+    },
+    /// A write of the tone selectors' word: each path's selector's lower
+    /// two bits.
+    ToneSelectors {
+        /// The first path's.
+        path_0: u8,
+        /// The second path's.
+        path_1: u8,
+    },
+    /// A write of the power detector's circuit mode (`LP_AON`).
+    PowerDetectorCircuit(u8),
+    /// A write of the tone's stop field.
+    ToneStop(u8),
+    /// A write of the power detector's control: its SAR trigger.
+    SarTrigger(bool),
+    /// A read of the SAR's ready status.
+    SarReady,
+    /// A read of the SAR's result.
+    SarSample,
+    /// A write of the power detector's reference code.
+    Reference(u16),
+    /// A write of the TX DC measurement's word: its enable and its start.
+    TxDcMeasure {
+        /// The measurement's enable.
+        enable: bool,
+        /// The measurement's start.
+        start: bool,
+    },
+    /// A read of the TX DC measurement's word: its ready status or its
+    /// comparators.
+    TxDcRead,
+    /// A write of PBUS's mode word: its work mode's enable.
+    PbusMode {
+        /// The work mode's enable.
+        work: bool,
+    },
+}
+
+impl TransmitEvent {
+    /// The transmit events of `accesses`, in their order.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::{
+            front_end_and_tone_stop_control as stop, mode, power_detector_control as control,
+            power_detector_reference as reference, power_detector_sar_control_status as status,
+            power_detector_sar_result as result, tone_path_0_control as path,
+            tone_selector_control as selectors, tx_dc_measurement_control_status as tx_dc,
+        };
+        use pac::lp_aonclkrst::rtc_sar2_pwdet_cct as circuit;
+        let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
+        accesses
+            .iter()
+            .filter_map(|access| {
+                let value = access.value;
+                if access.block == "lp_aon_clkrst" {
+                    return (access.direction == Direction::Write
+                        && access.offset == circuit::OFFSET)
+                        .then(|| {
+                            Self::PowerDetectorCircuit(field(
+                                value,
+                                circuit::RTC_SAR2_PWDET_CCT_MASK,
+                            ) as u8)
+                        });
+                }
+                if access.block != "fe" {
+                    return None;
+                }
+                Some(match (access.direction, access.offset) {
+                    (Direction::Write, path::OFFSET) => Self::TonePath0 {
+                        armed: value & path::TONE_ENABLE_OR_ARM_MASK != 0,
+                        step: (field(value, path::NEGATED_STEP_OR_ATTENUATION_MASK) as u8)
+                            .wrapping_neg(),
+                        selector_high: field(value, path::SELECTOR_HIGH_MASK) as u8,
+                    },
+                    (Direction::Write, selectors::OFFSET) => Self::ToneSelectors {
+                        path_0: field(value, selectors::PATH_0_SELECTOR_LOW_MASK) as u8,
+                        path_1: field(value, selectors::PATH_1_SELECTOR_LOW_MASK) as u8,
+                    },
+                    (Direction::Write, stop::OFFSET) => {
+                        Self::ToneStop(field(value, stop::BITS_0_1_OPAQUE_MASK) as u8)
+                    }
+                    (Direction::Write, control::OFFSET) => {
+                        Self::SarTrigger(value & control::SAR_TRIGGER_MASK != 0)
+                    }
+                    (Direction::Read, status::OFFSET) => Self::SarReady,
+                    (Direction::Read, result::OFFSET) => Self::SarSample,
+                    (Direction::Write, reference::OFFSET) => {
+                        Self::Reference(field(value, reference::REFERENCE_CODE_MASK) as u16)
+                    }
+                    (Direction::Write, tx_dc::OFFSET) => Self::TxDcMeasure {
+                        enable: value & tx_dc::MEASUREMENT_ENABLE_MASK != 0,
+                        start: value & tx_dc::MEASUREMENT_START_MASK != 0,
+                    },
+                    (Direction::Read, tx_dc::OFFSET) => Self::TxDcRead,
+                    (Direction::Write, mode::OFFSET) => Self::PbusMode {
+                        work: value & mode::WORK_MODE_ENABLE_MASK != 0,
+                    },
+                    _ => return None,
+                })
+            })
+            .collect()
     }
 }

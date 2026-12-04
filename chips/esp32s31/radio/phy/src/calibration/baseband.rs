@@ -586,16 +586,27 @@ pub struct PhyBbInitOutcome {
 /// Terminal failures from the owned children of `phy_bb_init`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBbInitFailure {
-    TxDc(crate::tx::dc_offset::PhyTxDcFailure),
-    Pwdet(crate::tx::power_detector::PhyPwdetFailure),
-    TxCap(crate::tx::calibration::PhyTxCapFailure),
+    /// The TX DC offset; the record keeps
+    /// [`crate::record::WaitSite::TxDcOffset`].
+    TxDc(crate::fault::PhyFault),
+    /// The power detector's reference codes; the record keeps
+    /// [`crate::record::WaitSite::TxPowerDetector`].
+    Pwdet(crate::fault::PhyFault),
+    /// The TX capacitance; the record keeps
+    /// [`crate::record::WaitSite::TxCap`] or its environment's, field's or
+    /// frequency's site.
+    TxCap(crate::fault::PhyFault),
     /// A temperature read; the record keeps its pass's site.
     Temperature {
         pass: PhyBbTemperaturePass,
         fault: crate::fault::PhyFault,
     },
-    TxPower(crate::tx::power::PhyTxPowerFailure),
-    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetFailure),
+    /// The TX power; the record keeps [`crate::record::WaitSite::TxPower`]
+    /// or its environment's, byte's or frequency's site.
+    TxPower(crate::fault::PhyFault),
+    /// The TX DC through the power detector; the record keeps
+    /// [`crate::record::WaitSite::TxDcPowerDetector`] or its search's.
+    TxDcPwdet(crate::fault::PhyFault),
     /// The D-code; the record keeps [`crate::record::WaitSite::BasebandDcode`].
     Dcode(crate::fault::PhyFault),
     TxIq(crate::tx::iq::PhyTxIqInitFailure),
@@ -624,14 +635,25 @@ pub enum PhyBbTemperaturePass {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBbInitAction {
     Mmio(PhyBbMmioAction),
-    TxDc(crate::tx::dc_offset::PhyTxDcAction),
-    Pwdet(crate::tx::power_detector::PhyPwdetAction),
-    TxCap(crate::tx::calibration::PhyTxCapAction),
+    /// The TX DC offset, whole: its driver runs
+    /// [`crate::tx::dc_offset::tx_dc`] in its Wi-Fi graph.
+    TxDc(crate::tx::dc_offset::PhyTxDcParameters),
+    /// The power detector's reference codes, whole: its driver runs
+    /// [`crate::tx::power_detector::pwdet`].
+    Pwdet(crate::tx::power_detector::PhyPwdetParameters),
+    /// The TX capacitance, whole: its driver runs
+    /// [`crate::tx::calibration::tx_cap`].
+    TxCap(crate::tx::calibration::PhyTxCapParameters),
     /// A temperature read, whole: its driver runs
     /// [`crate::analog::temperature::temperature`].
     Temperature(PhyBbTemperaturePass),
-    TxPower(crate::tx::power::PhyTxPowerAction),
-    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetAction),
+    /// The TX power, whole: its driver runs [`crate::tx::power::tx_power`]
+    /// in its Wi-Fi mode.
+    TxPower(crate::tx::power::PhyTxPowerParameters),
+    /// The TX DC through the power detector, whole, the restore slot's
+    /// fields around it: its driver runs
+    /// [`crate::tx::dc_power_detector::tx_dc_pwdet`] in its Wi-Fi use.
+    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetParameters),
     /// The D-code, whole: its driver runs [`crate::analog::dcode::dcode`].
     Dcode,
     TxIq(crate::tx::iq::PhyTxIqInitAction),
@@ -651,12 +673,12 @@ pub enum PhyBbInitAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBbInitCompletion {
     Mmio(PhyBbMmioCompletion),
-    TxDc(crate::tx::dc_offset::PhyTxDcCompletion),
-    Pwdet(crate::tx::power_detector::PhyPwdetCompletion),
-    TxCap(crate::tx::calibration::PhyTxCapCompletion),
+    TxDc(Result<crate::tx::dc_offset::PhyTxDcOutcome, crate::fault::PhyFault>),
+    Pwdet(Result<crate::tx::power_detector::PhyPwdetOutcome, crate::fault::PhyFault>),
+    TxCap(Result<crate::tx::calibration::PhyTxCapOutcome, crate::fault::PhyFault>),
     Temperature(Result<crate::analog::temperature::PhyTemperatureOutcome, crate::fault::PhyFault>),
-    TxPower(crate::tx::power::PhyTxPowerCompletion),
-    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetCompletion),
+    TxPower(Result<crate::tx::power::PhyTxPowerOutcome, crate::fault::PhyFault>),
+    TxDcPwdet(Result<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome, crate::fault::PhyFault>),
     Dcode(Result<crate::analog::dcode::PhyDcodeOutcome, crate::fault::PhyFault>),
     TxIq(crate::tx::iq::PhyTxIqInitCompletion),
     TxCfr(PhyTxCfrCompletion),
@@ -683,12 +705,12 @@ pub enum PhyBbExternalBindingError {
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyBbExternalBinding {
     Mmio(PhyBbMmioBinding),
-    TxDc(crate::tx::dc_offset::PhyTxDcExternalBinding),
-    Pwdet(crate::tx::power_detector::PhyPwdetExternalBinding),
-    TxCap(crate::tx::calibration::PhyTxCapExternalBinding),
+    TxDc(crate::tx::dc_offset::PhyTxDcParameters),
+    Pwdet(crate::tx::power_detector::PhyPwdetParameters),
+    TxCap(crate::tx::calibration::PhyTxCapParameters),
     Temperature(PhyBbTemperaturePass),
-    TxPower(crate::tx::power::PhyTxPowerExternalBinding),
-    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetExternalBinding),
+    TxPower(crate::tx::power::PhyTxPowerParameters),
+    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetParameters),
     Dcode,
     TxIq(crate::tx::iq::PhyTxIqInitExternalBinding),
     TxCfr(PhyTxCfrMmioBinding),
@@ -703,32 +725,12 @@ impl PhyBbExternalBinding {
     pub fn lower(action: PhyBbInitAction) -> Result<Self, PhyBbExternalBindingError> {
         match action {
             PhyBbInitAction::Mmio(action) => Ok(Self::Mmio(PhyBbMmioBinding::new(action))),
-            PhyBbInitAction::TxDc(action) => {
-                crate::tx::dc_offset::PhyTxDcExternalBinding::lower(action)
-                    .map(Self::TxDc)
-                    .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
-            }
-            PhyBbInitAction::Pwdet(action) => {
-                crate::tx::power_detector::PhyPwdetExternalBinding::lower(action)
-                    .map(Self::Pwdet)
-                    .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
-            }
-            PhyBbInitAction::TxCap(action) => {
-                crate::tx::calibration::PhyTxCapExternalBinding::lower(action)
-                    .map(Self::TxCap)
-                    .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
-            }
+            PhyBbInitAction::TxDc(parameters) => Ok(Self::TxDc(parameters)),
+            PhyBbInitAction::Pwdet(parameters) => Ok(Self::Pwdet(parameters)),
+            PhyBbInitAction::TxCap(parameters) => Ok(Self::TxCap(parameters)),
             PhyBbInitAction::Temperature(pass) => Ok(Self::Temperature(pass)),
-            PhyBbInitAction::TxPower(action) => {
-                crate::tx::power::PhyTxPowerExternalBinding::lower(action)
-                    .map(Self::TxPower)
-                    .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
-            }
-            PhyBbInitAction::TxDcPwdet(action) => {
-                crate::tx::dc_power_detector::PhyTxDcPwdetExternalBinding::lower(action)
-                    .map(Self::TxDcPwdet)
-                    .map_err(|_| PhyBbExternalBindingError::UnsupportedAction)
-            }
+            PhyBbInitAction::TxPower(parameters) => Ok(Self::TxPower(parameters)),
+            PhyBbInitAction::TxDcPwdet(parameters) => Ok(Self::TxDcPwdet(parameters)),
             PhyBbInitAction::Dcode => Ok(Self::Dcode),
             PhyBbInitAction::TxIq(action) => {
                 crate::tx::iq::PhyTxIqInitExternalBinding::lower(action)
@@ -772,12 +774,12 @@ enum PhyBbInitStep {
     EnableForcedDigitalGain,
     DisableForcedDigitalGain,
     FailureDisableForcedDigitalGain(PhyBbInitFailure),
-    TxDc(crate::tx::dc_offset::PhyTxDcTransition),
-    Pwdet(crate::tx::power_detector::PhyPwdetTransition),
-    TxCap(crate::tx::calibration::PhyTxCapTransition),
+    TxDc(crate::tx::dc_offset::PhyTxDcParameters),
+    Pwdet(crate::tx::power_detector::PhyPwdetParameters),
+    TxCap(crate::tx::calibration::PhyTxCapParameters),
     TemperatureFirst,
-    TxPower(crate::tx::power::PhyTxPowerTransition),
-    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetTransition),
+    TxPower(crate::tx::power::PhyTxPowerParameters),
+    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetParameters),
     Dcode,
     TxIq(crate::tx::iq::PhyTxIqInitTransition),
     TxCfr(PhyTxCfrTransition),
@@ -889,78 +891,24 @@ impl PhyBbInitTransition {
             PhyBbInitLocalStep::External(PhyBbInitAction::Mmio(action))
         }
         let local = match &mut self.step {
-            PhyBbInitStep::TxDc(transition) => match transition.action() {
-                crate::tx::dc_offset::PhyTxDcAction::Complete(outcome) => {
-                    state.apply_tx_dc_outcome(outcome);
-                    self.step =
-                        PhyBbInitStep::Pwdet(crate::tx::power_detector::PhyPwdetTransition::new(
-                            state.pwdet_parameters(),
-                        ));
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                crate::tx::dc_offset::PhyTxDcAction::Failed(failure) => {
-                    self.begin_failure(PhyBbInitFailure::TxDc(failure));
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                action => PhyBbInitLocalStep::External(PhyBbInitAction::TxDc(action)),
-            },
-            PhyBbInitStep::Pwdet(transition) => match transition.action() {
-                crate::tx::power_detector::PhyPwdetAction::Complete(outcome) => {
-                    state.apply_pwdet_outcome(outcome);
-                    self.step = PhyBbInitStep::TxCap(
-                        crate::tx::calibration::PhyTxCapTransition::new(state.tx_cap_parameters()),
-                    );
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                crate::tx::power_detector::PhyPwdetAction::Failed(failure) => {
-                    self.begin_failure(PhyBbInitFailure::Pwdet(failure));
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                action => PhyBbInitLocalStep::External(PhyBbInitAction::Pwdet(action)),
-            },
-            PhyBbInitStep::TxCap(transition) => match transition.action() {
-                crate::tx::calibration::PhyTxCapAction::Complete(outcome) => {
-                    state.apply_tx_cap_outcome(outcome);
-                    self.step = PhyBbInitStep::TemperatureFirst;
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                crate::tx::calibration::PhyTxCapAction::Failed(failure) => {
-                    self.begin_failure(PhyBbInitFailure::TxCap(failure));
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                action => PhyBbInitLocalStep::External(PhyBbInitAction::TxCap(action)),
-            },
+            PhyBbInitStep::TxDc(parameters) => {
+                PhyBbInitLocalStep::External(PhyBbInitAction::TxDc(*parameters))
+            }
+            PhyBbInitStep::Pwdet(parameters) => {
+                PhyBbInitLocalStep::External(PhyBbInitAction::Pwdet(*parameters))
+            }
+            PhyBbInitStep::TxCap(parameters) => {
+                PhyBbInitLocalStep::External(PhyBbInitAction::TxCap(*parameters))
+            }
             PhyBbInitStep::TemperatureFirst => PhyBbInitLocalStep::External(
                 PhyBbInitAction::Temperature(PhyBbTemperaturePass::First),
             ),
-            PhyBbInitStep::TxPower(transition) => match transition.action() {
-                crate::tx::power::PhyTxPowerAction::Complete(outcome) => {
-                    state.apply_tx_power_outcome(outcome);
-                    self.step = PhyBbInitStep::TxDcPwdet(
-                        crate::tx::dc_power_detector::PhyTxDcPwdetTransition::new(
-                            state.tx_dc_pwdet_parameters(),
-                        ),
-                    );
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                crate::tx::power::PhyTxPowerAction::Failed(failure) => {
-                    self.begin_failure(PhyBbInitFailure::TxPower(failure));
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                action => PhyBbInitLocalStep::External(PhyBbInitAction::TxPower(action)),
-            },
-            PhyBbInitStep::TxDcPwdet(transition) => match transition.action() {
-                crate::tx::dc_power_detector::PhyTxDcPwdetAction::Complete(outcome) => {
-                    state.apply_tx_dc_pwdet_outcome(outcome);
-                    self.step = PhyBbInitStep::Dcode;
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                crate::tx::dc_power_detector::PhyTxDcPwdetAction::Failed(failure) => {
-                    self.begin_failure(PhyBbInitFailure::TxDcPwdet(failure));
-                    PhyBbInitLocalStep::StateAdvanced
-                }
-                action => PhyBbInitLocalStep::External(PhyBbInitAction::TxDcPwdet(action)),
-            },
+            PhyBbInitStep::TxPower(parameters) => {
+                PhyBbInitLocalStep::External(PhyBbInitAction::TxPower(*parameters))
+            }
+            PhyBbInitStep::TxDcPwdet(parameters) => {
+                PhyBbInitLocalStep::External(PhyBbInitAction::TxDcPwdet(*parameters))
+            }
             PhyBbInitStep::Dcode => PhyBbInitLocalStep::External(PhyBbInitAction::Dcode),
             PhyBbInitStep::TxIq(transition) => match transition.action() {
                 crate::tx::iq::PhyTxIqInitAction::Complete(outcome) => {
@@ -1133,36 +1081,41 @@ impl PhyBbInitTransition {
                 if state.baseband_calibration_complete() {
                     PhyBbInitStep::TxCfr(PhyTxCfrTransition::new())
                 } else {
-                    PhyBbInitStep::TxDc(crate::tx::dc_offset::PhyTxDcTransition::new(
-                        state.tx_dc_parameters(),
-                    ))
+                    PhyBbInitStep::TxDc(state.tx_dc_parameters())
                 }
             }
-            (PhyBbInitStep::TxDc(transition), PhyBbInitCompletion::TxDc(completed)) => {
-                transition
-                    .advance(completed)
-                    .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
-                PhyBbInitStep::TxDc(*transition)
-            }
-            (PhyBbInitStep::Pwdet(transition), PhyBbInitCompletion::Pwdet(completed)) => {
-                transition
-                    .advance(completed)
-                    .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
-                PhyBbInitStep::Pwdet(*transition)
-            }
-            (PhyBbInitStep::TxCap(transition), PhyBbInitCompletion::TxCap(completed)) => {
-                transition
-                    .advance(completed)
-                    .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
-                PhyBbInitStep::TxCap(*transition)
-            }
+            (PhyBbInitStep::TxDc(_), PhyBbInitCompletion::TxDc(result)) => match result {
+                Ok(outcome) => {
+                    state.apply_tx_dc_outcome(outcome);
+                    PhyBbInitStep::Pwdet(state.pwdet_parameters())
+                }
+                Err(fault) => {
+                    PhyBbInitStep::FailureDisableForcedDigitalGain(PhyBbInitFailure::TxDc(fault))
+                }
+            },
+            (PhyBbInitStep::Pwdet(_), PhyBbInitCompletion::Pwdet(result)) => match result {
+                Ok(outcome) => {
+                    state.apply_pwdet_outcome(outcome);
+                    PhyBbInitStep::TxCap(state.tx_cap_parameters())
+                }
+                Err(fault) => {
+                    PhyBbInitStep::FailureDisableForcedDigitalGain(PhyBbInitFailure::Pwdet(fault))
+                }
+            },
+            (PhyBbInitStep::TxCap(_), PhyBbInitCompletion::TxCap(result)) => match result {
+                Ok(outcome) => {
+                    state.apply_tx_cap_outcome(outcome);
+                    PhyBbInitStep::TemperatureFirst
+                }
+                Err(fault) => {
+                    PhyBbInitStep::FailureDisableForcedDigitalGain(PhyBbInitFailure::TxCap(fault))
+                }
+            },
             (PhyBbInitStep::TemperatureFirst, PhyBbInitCompletion::Temperature(result)) => {
                 match result {
                     Ok(outcome) => {
                         state.apply_temperature_outcome(outcome);
-                        PhyBbInitStep::TxPower(crate::tx::power::PhyTxPowerTransition::new(
-                            state.tx_power_parameters(),
-                        ))
+                        PhyBbInitStep::TxPower(state.tx_power_parameters())
                     }
                     Err(fault) => PhyBbInitStep::FailureDisableForcedDigitalGain(
                         PhyBbInitFailure::Temperature {
@@ -1172,18 +1125,24 @@ impl PhyBbInitTransition {
                     ),
                 }
             }
-            (PhyBbInitStep::TxPower(transition), PhyBbInitCompletion::TxPower(completed)) => {
-                transition
-                    .advance(completed)
-                    .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
-                PhyBbInitStep::TxPower(*transition)
-            }
-            (PhyBbInitStep::TxDcPwdet(transition), PhyBbInitCompletion::TxDcPwdet(completed)) => {
-                transition
-                    .advance(completed)
-                    .map_err(|_| PhyBbInitTransitionError::WrongCompletion)?;
-                PhyBbInitStep::TxDcPwdet(*transition)
-            }
+            (PhyBbInitStep::TxPower(_), PhyBbInitCompletion::TxPower(result)) => match result {
+                Ok(outcome) => {
+                    state.apply_tx_power_outcome(outcome);
+                    PhyBbInitStep::TxDcPwdet(state.tx_dc_pwdet_parameters())
+                }
+                Err(fault) => {
+                    PhyBbInitStep::FailureDisableForcedDigitalGain(PhyBbInitFailure::TxPower(fault))
+                }
+            },
+            (PhyBbInitStep::TxDcPwdet(_), PhyBbInitCompletion::TxDcPwdet(result)) => match result {
+                Ok(outcome) => {
+                    state.apply_tx_dc_pwdet_outcome(outcome);
+                    PhyBbInitStep::Dcode
+                }
+                Err(fault) => PhyBbInitStep::FailureDisableForcedDigitalGain(
+                    PhyBbInitFailure::TxDcPwdet(fault),
+                ),
+            },
             (PhyBbInitStep::Dcode, PhyBbInitCompletion::Dcode(result)) => match result {
                 Ok(outcome) => {
                     state.apply_dcode_outcome(outcome);
