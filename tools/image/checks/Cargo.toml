@@ -44,7 +44,7 @@ oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] 
 oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
 object = { workspace = true, features = ["elf", "read", "std", "write"] }
-oer-tools-test-build-directory = { path = "../../test/build-directory" }
+rustix = { workspace = true, features = ["fs"] }
 
 [lints]
 workspace = true

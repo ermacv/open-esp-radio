@@ -312,11 +312,7 @@ fn stripped(elf: &Path, directory: &Path) -> PathBuf {
 
 #[test]
 fn every_fixture_is_the_pinned_toolchains_build() {
-    let build = Build::new(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
-        "checks-fixtures",
-        OnFailure::Keep,
-    );
+    let build = Build::new("checks-fixtures", OnFailure::Keep);
     let mut differ = Vec::new();
     for fixture in &FIXTURES {
         let directory = build.case(fixture.name);

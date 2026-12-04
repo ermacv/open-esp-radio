@@ -102,6 +102,14 @@ fn requested(placement: bool) -> Gates {
     }
 }
 
+/// A file system holding the empty directory `/bundle` of [`empty_bundle`],
+/// as a build's [`crate::exclusion::Building`] leaves it.
+fn bundle_fs() -> Memory {
+    let fs = Memory::new();
+    fs.create_dir(Path::new("/bundle")).unwrap();
+    fs
+}
+
 /// An empty bundle in `/bundle` of the first tracked chip with a flash map.
 fn empty_bundle() -> oer_tools_image_bundle::ImageBundle {
     let profile = oer_chips_family_facts::tracked::ids()
@@ -134,7 +142,7 @@ fn outcome(results: &[(&str, CheckResult)]) -> CheckOutcome {
 
 #[test]
 fn passed_and_not_applicable_checks_are_recorded_and_pass() {
-    let fs = Memory::new();
+    let fs = bundle_fs();
     let mut bundle = empty_bundle();
     let checks = requested(false);
     let results = [
@@ -175,7 +183,7 @@ fn passed_and_not_applicable_checks_are_recorded_and_pass() {
 
 #[test]
 fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
-    let fs = Memory::new();
+    let fs = bundle_fs();
     let mut bundle = empty_bundle();
     let checks = requested(true);
     let results = [
@@ -222,7 +230,7 @@ fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
 
 #[test]
 fn a_reported_check_that_does_not_pass_is_a_warning() {
-    let fs = Memory::new();
+    let fs = bundle_fs();
     let mut bundle = empty_bundle();
     let checks = Gates {
         enforced: Enforced::Reported,
@@ -422,7 +430,7 @@ fn only_interrupts_rejects_failed_missing_and_absent_results() {
         Some(CheckResult::MissingContract("no interrupt table".into())),
         None,
     ] {
-        let fs = Memory::new();
+        let fs = bundle_fs();
         let mut bundle = empty_bundle();
         let checks = Gates {
             enforced: Enforced::Only([Check::Interrupts].into()),
@@ -472,7 +480,7 @@ fn enforced_frame_configuration_errors_and_missing_results_still_reject_both_elf
             Some(CheckResult::Failed("invalid frame exception".into())),
             None,
         ] {
-            let fs = Memory::new();
+            let fs = bundle_fs();
             let mut bundle = empty_bundle();
             let checks = Gates {
                 enforced: Enforced::Only([Check::Frames, Check::Interrupts].into()),
@@ -503,7 +511,7 @@ fn enforced_frame_configuration_errors_and_missing_results_still_reject_both_elf
 fn frame_and_panic_warnings_pass_but_stack_bound_failures_still_reject() {
     for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
         for enforced in [Enforced::All, Enforced::Only([Check::Interrupts].into())] {
-            let fs = Memory::new();
+            let fs = bundle_fs();
             let checks = Gates {
                 enforced,
                 ..Gates::all(oer_tools_image_checks::interrupts::Required::Product)
@@ -547,7 +555,7 @@ fn frame_and_panic_warnings_pass_but_stack_bound_failures_still_reject() {
 #[test]
 fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
     for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
-        let fs = Memory::new();
+        let fs = bundle_fs();
         let mut bundle = empty_bundle();
         let checks = Gates {
             enforced: Enforced::Only([Check::Interrupts].into()),
@@ -587,7 +595,7 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
 
 #[test]
 fn only_interrupts_passes_with_the_executor_invariant_warning() {
-    let fs = Memory::new();
+    let fs = bundle_fs();
     let mut bundle = empty_bundle();
     let checks = Gates {
         enforced: Enforced::Only([Check::Interrupts].into()),
@@ -616,7 +624,7 @@ fn only_all_enforces_the_callers_audit() {
         Enforced::Only([Check::Stack, Check::Placement, Check::Interrupts].into()),
         Enforced::Reported,
     ] {
-        let fs = Memory::new();
+        let fs = bundle_fs();
         let mut bundle = empty_bundle();
         let all = enforced == Enforced::All;
         let checks = Gates {
@@ -641,7 +649,7 @@ fn only_all_enforces_the_callers_audit() {
 
 #[test]
 fn a_failed_stack_check_fails_the_build_only_when_the_image_declares_its_task_stacks_proven() {
-    let fs = Memory::new();
+    let fs = bundle_fs();
     let results = [("stack", CheckResult::Failed("unresolved sites".into()))];
     let checks = Gates {
         enforced: Enforced::Only([Check::Frames].into()),

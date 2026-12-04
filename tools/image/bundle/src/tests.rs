@@ -98,6 +98,8 @@ fn a_build_cut_short_leaves_no_loadable_bundle_and_the_next_build_writes_it_agai
     drop(staged(&fs, &output, b"half"));
     assert!(ImageBundle::load(&fs, &output).is_err());
     staged(&fs, &output, b"second").publish(&fs).unwrap();
+    // Written in place: nothing is renamed into it.
+    assert!(fs.asked(oer_tools_os_durable::Operation::Rename).is_empty());
     let snapshot = ImageBundle::load(&fs, &output)
         .unwrap()
         .snapshot(&fs)

@@ -65,11 +65,7 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
         "dwarf.x",
         include_str!("../../../../chips/family/platform/layout/linker/dwarf.x").as_bytes(),
     );
-    let build = Build::new(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
-        "dwarf-aranges",
-        OnFailure::Remove,
-    );
+    let build = Build::new("dwarf-aranges", OnFailure::Remove);
     for target in [
         "riscv32imafc-unknown-none-elf",
         "riscv32imac-unknown-none-elf",

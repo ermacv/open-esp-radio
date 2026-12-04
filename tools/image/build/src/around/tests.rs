@@ -161,7 +161,7 @@ fn a_run_flashes_a_copy_holding_exactly_its_archived_application() {
 }
 
 #[test]
-fn a_failed_rebuild_leaves_the_published_bundle_untouched() {
+fn a_failed_rebuild_leaves_no_bundle_and_the_next_build_writes_it_again() {
     let fs = tree();
     let root = Path::new(ROOT);
     let application = file(&fs, "app.bin", b"application");
@@ -199,6 +199,23 @@ fn a_failed_rebuild_leaves_the_published_bundle_untouched() {
         )
         .is_err()
     );
-    assert_eq!(ImageBundle::load(&fs, output).unwrap(), published);
-    assert_eq!(fs.read(&published.application()).unwrap(), b"application");
+    // The output holds the failed build's application and no manifest: no
+    // bundle loads from it.
+    assert!(ImageBundle::load(&fs, output).is_err());
+    assert_eq!(fs.read(&published.application()).unwrap(), b"replacement");
+    // The next build writes it again.
+    let rebuilt = around(
+        &fs,
+        lease(output),
+        root,
+        &profile(),
+        &application,
+        BootFiles::Given {
+            bootloader: &bootloader,
+            partition_table: &table,
+        },
+    )
+    .unwrap();
+    assert_eq!(ImageBundle::load(&fs, output).unwrap(), rebuilt);
+    assert_eq!(rebuilt, published);
 }

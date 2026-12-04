@@ -29,11 +29,65 @@ use std::{
 use oer_tools_image_build::{compiler::rustflags, instrumentation::Instrumentation};
 use oer_tools_os_process::Parent;
 use oer_tools_repository_toolchain::Tool;
-use oer_tools_test_build_directory::{Build, OnFailure, held};
 
 /// The checkout's root, where every program starts.
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+/// What a build's drop does with its directory when its test fails.
+#[derive(Clone, Copy)]
+enum OnFailure {
+    /// The directory goes, as when the test passes.
+    Remove,
+    /// The directory stays, so that its output can be copied over a
+    /// committed fixture; the next process of this number empties it.
+    Keep,
+}
+
+/// This process's own build directory `<name>-<pid>` below the one Cargo
+/// gives this package's integration tests, which its drop removes.
+struct Build {
+    directory: PathBuf,
+    on_failure: OnFailure,
+}
+
+impl Build {
+    /// The build `name`, emptied first: a directory of this name is left by
+    /// an ended process whose process number this one has now.
+    fn new(name: &str, on_failure: OnFailure) -> Self {
+        let directory =
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+        if let Err(error) = std::fs::remove_dir_all(&directory) {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+        }
+        Self {
+            directory,
+            on_failure,
+        }
+    }
+
+    /// The directory of the case `name`, made.
+    fn case(&self, name: &str) -> PathBuf {
+        let directory = self.directory.join(name);
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+}
+
+impl Drop for Build {
+    fn drop(&mut self) {
+        let panicking = std::thread::panicking();
+        if panicking && matches!(self.on_failure, OnFailure::Keep) {
+            return;
+        }
+        if let Err(error) = std::fs::remove_dir_all(&self.directory)
+            && error.kind() != std::io::ErrorKind::NotFound
+            && !panicking
+        {
+            panic!("remove {}: {error}", self.directory.display());
+        }
+    }
 }
 
 /// The pinned rustc compiling `source`, given on its standard input, as the
@@ -63,11 +117,7 @@ fn rustc(name: &str, source: &str, arguments: &[String]) -> Output {
 
 #[test]
 fn image_moves_above_the_policy_limit_warn_and_compile() {
-    let build = Build::new(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
-        "toolchain-move-limit",
-        OnFailure::Remove,
-    );
+    let build = Build::new("toolchain-move-limit", OnFailure::Remove);
     let directory = build.case("out");
     for limit in [64, 4096] {
         let mut flags = rustflags(
@@ -117,11 +167,7 @@ fn image_moves_above_the_policy_limit_warn_and_compile() {
 
 #[test]
 fn pinned_codegen_keeps_different_callback_origins_in_distinct_functions() {
-    let build = Build::new(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
-        "toolchain-callback-origins",
-        OnFailure::Remove,
-    );
+    let build = Build::new("toolchain-callback-origins", OnFailure::Remove);
     let directory = build.case("out");
     let source = r#"
         #![no_std]
@@ -226,6 +272,23 @@ fn loader_object(profile: &oer_tools_chip_profile::Profile) -> Vec<u8> {
 /// shared script for the esp32s31 profile.
 const FIXTURE_ELF: &[u8] = include_bytes!("../src/staged/fixtures/bootstrap-loader.elf");
 
+/// `bytes` in a memfd of this process, and the path a child opens it by:
+/// `/proc/<this process>/fd/<n>`. The descriptor closes on exec, so no
+/// child inherits it; it lives while the returned file does.
+fn held(name: &str, bytes: &[u8]) -> (std::fs::File, PathBuf) {
+    use std::os::fd::AsRawFd as _;
+    let mut memory = std::fs::File::from(
+        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
+    );
+    memory.write_all(bytes).unwrap();
+    let path = PathBuf::from(format!(
+        "/proc/{}/fd/{}",
+        std::process::id(),
+        memory.as_raw_fd()
+    ));
+    (memory, path)
+}
+
 /// Link the loader object through the shared script (`split`), or an old
 /// contiguous-data layout, into `directory`. The real espflash encoder then
 /// decides how many mapped ESP records the loader sees; ELF section count is
@@ -256,11 +319,11 @@ fn loader_fixture(
     let (shared, shared_path) = held(
         "sections",
         sections
-            .replace(include, &format!("INCLUDE \"{}\"\n", flash_path))
+            .replace(include, &format!("INCLUDE \"{}\"\n", flash_path.display()))
             .as_bytes(),
     );
     let body = if split {
-        format!("INCLUDE \"{}\"", shared_path)
+        format!("INCLUDE \"{}\"", shared_path.display())
     } else {
         "SECTIONS { .rwtext : { *(.text*) } > SRAM
  .flash.appdesc : { *(.flash.appdesc) } > RODATA
@@ -362,11 +425,7 @@ fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one()
     let flash = profile.facts.flash.clone().unwrap();
     // On a mismatch the build stays, so that the assertion's `loader.elf`
     // can be copied over the fixture.
-    let build = Build::new(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
-        "toolchain-loader-mappings",
-        OnFailure::Keep,
-    );
+    let build = Build::new("toolchain-loader-mappings", OnFailure::Keep);
     for split in [false, true] {
         let directory = build.case(&format!("split-{split}"));
         let bytes = loader_fixture(&directory, &profile, split);

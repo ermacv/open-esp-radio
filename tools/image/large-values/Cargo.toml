@@ -14,7 +14,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
-oer-tools-test-build-directory = { path = "../../test/build-directory" }
+rustix = { workspace = true, features = ["fs"] }
 
 [lints]
 workspace = true

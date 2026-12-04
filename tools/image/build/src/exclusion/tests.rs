@@ -155,6 +155,8 @@ fn a_build_starts_in_its_emptied_output_and_releases_its_lease_once_published() 
         published
     );
     assert_eq!(released.get(), 1);
+    // Written in place: nothing is renamed into the output.
+    assert!(fs.asked(Operation::Rename).is_empty());
 }
 
 #[test]

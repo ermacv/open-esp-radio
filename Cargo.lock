@@ -2669,7 +2669,6 @@ dependencies = [
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-repository-toolchain",
- "oer-tools-test-build-directory",
  "rustix",
  "serde",
  "serde_json",
@@ -2713,8 +2712,8 @@ dependencies = [
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "oer-tools-repository-toolchain",
- "oer-tools-test-build-directory",
  "rustc-demangle",
+ "rustix",
  "serde",
  "serde_json",
  "toml",
@@ -2763,7 +2762,7 @@ dependencies = [
 name = "oer-tools-image-large-values"
 version = "0.1.0"
 dependencies = [
- "oer-tools-test-build-directory",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2796,7 +2795,7 @@ dependencies = [
  "oer-tools-analysis-riscv-program",
  "oer-tools-os-process",
  "oer-tools-repository-toolchain",
- "oer-tools-test-build-directory",
+ "rustix",
  "serde",
  "toml",
 ]
@@ -3105,7 +3104,6 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-tools-os-process",
- "oer-tools-test-build-directory",
 ]
 
 [[package]]
@@ -3132,13 +3130,6 @@ version = "0.1.0"
 dependencies = [
  "oer-tools-os-process",
  "oer-tools-repository-checkout",
-]
-
-[[package]]
-name = "oer-tools-test-build-directory"
-version = "0.1.0"
-dependencies = [
- "rustix",
 ]
 
 [[package]]

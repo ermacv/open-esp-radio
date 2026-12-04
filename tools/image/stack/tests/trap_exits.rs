@@ -15,9 +15,10 @@
 //! rustc writes only the linked program, into the process's build
 //! `trap-exits-<n>-<pid>` under `CARGO_TARGET_TMPDIR`.
 
+use std::io::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use oer_tools_test_build_directory::{Build, OnFailure, held};
+use toolchain::{Build, OnFailure};
 
 use oer_chips_family_facts::generate::{self, Vectors};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, WorkingMemory};
@@ -31,6 +32,19 @@ fn with_facts<R>(elf: &[u8], body: impl FnOnce(&ImageFacts<'_>) -> Result<R>) ->
     let memory = WorkingMemory::new(1 << 32)?;
     let facts = ImageFacts::new(elf, &[], &memory, &mut || Ok(()))?;
     body(&facts)
+}
+
+/// `bytes` held in memory, and the path rustc opens them by:
+/// `/proc/<this process>/fd/<n>`. The descriptor closes on exec; it lives
+/// while the returned file does.
+fn held(name: &str, bytes: &[u8]) -> (std::fs::File, String) {
+    use std::os::fd::AsRawFd as _;
+    let mut memory = std::fs::File::from(
+        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
+    );
+    memory.write_all(bytes).unwrap();
+    let path = format!("/proc/{}/fd/{}", std::process::id(), memory.as_raw_fd());
+    (memory, path)
 }
 
 /// The runtime's hand-written trap assembly: the common entry and exit.
@@ -221,7 +235,6 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {{
     // through it.
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let build = Build::new(
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
         &format!("trap-exits-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
         OnFailure::Remove,
     );
