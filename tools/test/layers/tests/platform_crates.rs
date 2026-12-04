@@ -13,6 +13,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
+
 /// Only build outputs and Git internals are skipped.
 const SKIPPED: [&str; 2] = ["target", ".git"];
 
@@ -68,14 +70,16 @@ fn manifest_uses(value: &toml::Value, side: Side) -> usize {
     count
 }
 
-fn visit(directory: &Path, files: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(directory).expect("source tree is readable") {
-        let path = entry.expect("directory entry is readable").path();
-        let name = path.file_name().map(|name| name.to_string_lossy());
-        let name = name.as_deref().unwrap_or("");
-        if path.is_dir() {
-            if !SKIPPED.contains(&name) {
-                visit(&path, files);
+fn visit(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
+    for name in fs.read_dir(directory).expect("source tree is readable") {
+        let path = directory.join(&name);
+        let name = name.to_string_lossy();
+        if fs
+            .metadata(&path)
+            .is_ok_and(|metadata| metadata.kind == Kind::Directory)
+        {
+            if !SKIPPED.contains(&name.as_ref()) {
+                visit(fs, &path, files);
             }
         } else if name == "Cargo.toml" {
             files.push(path);
@@ -83,14 +87,15 @@ fn visit(directory: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// Uses per file below `root`, only files that have any.
-fn scan(root: &Path) -> BTreeMap<String, usize> {
+/// Uses per file below `root` in the tree `fs` holds, only files that have
+/// any.
+fn scan(fs: &dyn FileSystem, root: &Path) -> BTreeMap<String, usize> {
     let mut files = Vec::new();
-    visit(root, &mut files);
+    visit(fs, root, &mut files);
     files
         .into_iter()
         .filter_map(|path| {
-            let text = std::fs::read_to_string(&path).ok()?;
+            let text = String::from_utf8(fs.read(&path).ok()?).ok()?;
             let tools = path
                 .strip_prefix(root)
                 .expect("file is below root")
@@ -109,7 +114,7 @@ fn scan(root: &Path) -> BTreeMap<String, usize> {
 #[test]
 fn the_workspace_has_no_esp_dependencies() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let found = scan(&root);
+    let found = scan(&Host, &root);
     assert!(
         found.is_empty(),
         "esp-* and esp-pacs dependencies are forbidden: {found:?}"
@@ -245,15 +250,14 @@ version = "0.5.3"
 
 #[test]
 fn facts_and_raw_pac_manifests_cannot_hide_platform_dependencies() {
-    let directory = tempfile::tempdir().expect("temporary directory");
+    let fs = Memory::new();
+    let root = Path::new("/tree");
     for path in ["chips/facts", "chips/pac-raw"] {
-        let package = directory.path().join(path);
-        std::fs::create_dir_all(&package).expect("package directory");
-        std::fs::write(
-            package.join("Cargo.toml"),
-            "[dependencies]\nesp-config = \"1\"\n",
+        fs.put(
+            &root.join(path).join("Cargo.toml"),
+            b"[dependencies]\nesp-config = \"1\"\n",
         )
         .expect("manifest");
     }
-    assert_eq!(scan(directory.path()).len(), 2);
+    assert_eq!(scan(&fs, root).len(), 2);
 }

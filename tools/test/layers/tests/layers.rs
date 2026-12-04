@@ -18,9 +18,11 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 /// The name of the package at `path`: `oer-` and its whole path, the root
@@ -203,6 +205,31 @@ fn root() -> PathBuf {
         .join("../../..")
         .canonicalize()
         .expect("repository root")
+}
+
+/// What `path` names in the tree `fs` holds, through a symbolic link; `None`
+/// where nothing answers.
+fn kind(fs: &dyn FileSystem, path: &Path) -> Option<Kind> {
+    fs.metadata(path).ok().map(|metadata| metadata.kind)
+}
+
+/// The text of the file `path` in the tree `fs` holds.
+fn read_to_string(fs: &dyn FileSystem, path: &Path) -> io::Result<String> {
+    String::from_utf8(fs.read(path)?)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+/// The synthetic trees' root.
+const TREE: &str = "/tree";
+
+/// A tree of `files`, each a path below [`TREE`] with its text.
+fn tree(files: &[(&str, &str)]) -> Memory {
+    let fs = Memory::new();
+    for (path, text) in files {
+        fs.put(&Path::new(TREE).join(path), text.as_bytes())
+            .expect("fixture file");
+    }
+    fs
 }
 
 fn read_toml(path: &Path) -> toml::Value {
@@ -2118,7 +2145,14 @@ enum Nesting {
     Inline,
 }
 
-fn walk(tokens: TokenStream, directory: &Path, file: &Path, nesting: Nesting, visit: &mut Visit) {
+fn walk(
+    fs: &dyn FileSystem,
+    tokens: TokenStream,
+    directory: &Path,
+    file: &Path,
+    nesting: Nesting,
+    visit: &mut Visit,
+) {
     let tokens = tokens.into_iter().collect::<Vec<_>>();
     let mut index = 0;
     let mut attributes = Vec::new();
@@ -2164,6 +2198,7 @@ fn walk(tokens: TokenStream, directory: &Path, file: &Path, nesting: Nesting, vi
                 match body {
                     TokenTree::Group(inline) if inline.delimiter() == Delimiter::Brace => {
                         walk(
+                            fs,
                             inline.stream(),
                             &directory.join(name.to_string()),
                             file,
@@ -2177,12 +2212,14 @@ fn walk(tokens: TokenStream, directory: &Path, file: &Path, nesting: Nesting, vi
                                 file.parent().unwrap_or(directory).join(path)
                             }
                             Some(path) => directory.join(path),
-                            None if directory.join(format!("{name}.rs")).is_file() => {
+                            None if kind(fs, &directory.join(format!("{name}.rs")))
+                                == Some(Kind::File) =>
+                            {
                                 directory.join(format!("{name}.rs"))
                             }
                             None => directory.join(name.to_string()).join("mod.rs"),
                         };
-                        walk_file(&child, visit);
+                        walk_file(fs, &child, visit);
                     }
                 }
                 continue;
@@ -2211,15 +2248,15 @@ fn walk(tokens: TokenStream, directory: &Path, file: &Path, nesting: Nesting, vi
         visit(file, Seen::Token(&tokens, index - 1));
         // Item bodies (`impl`, `fn`, blocks) skip their test-only items too.
         if let TokenTree::Group(group) = token {
-            walk(group.stream(), directory, file, Nesting::Inline, visit);
+            walk(fs, group.stream(), directory, file, Nesting::Inline, visit);
         }
     }
 }
 
 /// Walk a module file: `lib.rs` and `mod.rs` own their directory; another
 /// file `name.rs` owns `name/`.
-fn walk_file(file: &Path, visit: &mut Visit) {
-    let tokens = std::fs::read_to_string(file)
+fn walk_file(fs: &dyn FileSystem, file: &Path, visit: &mut Visit) {
+    let tokens = read_to_string(fs, file)
         .ok()
         .and_then(|source| source.parse::<TokenStream>().ok());
     let (Some(tokens), Some(stem), Some(parent)) = (tokens, file.file_stem(), file.parent()) else {
@@ -2233,20 +2270,20 @@ fn walk_file(file: &Path, visit: &mut Visit) {
     } else {
         parent.join(stem.as_ref())
     };
-    walk(tokens, &directory, file, Nesting::FileTop, visit);
+    walk(fs, tokens, &directory, file, Nesting::FileTop, visit);
 }
 
 /// Walk a crate root: it owns its directory, whatever its name (a binary's
 /// `src/hardware.rs` declares its modules beside it).
-fn walk_crate_root(file: &Path, visit: &mut Visit) {
-    let tokens = std::fs::read_to_string(file)
+fn walk_crate_root(fs: &dyn FileSystem, file: &Path, visit: &mut Visit) {
+    let tokens = read_to_string(fs, file)
         .ok()
         .and_then(|source| source.parse::<TokenStream>().ok());
     let (Some(tokens), Some(parent)) = (tokens, file.parent()) else {
         visit(file, Seen::Unreadable);
         return;
     };
-    walk(tokens, parent, file, Nesting::FileTop, visit);
+    walk(fs, tokens, parent, file, Nesting::FileTop, visit);
 }
 
 /// The identifiers `marker` accepts in a walk, each with its file; a module
@@ -2292,13 +2329,18 @@ fn markers<'m>(marker: &'m Marker, found: &'m mut Vec<String>) -> impl FnMut(&Pa
 
 /// The identifiers `marker` accepts in the production module `file` and the
 /// modules it reaches.
-fn production_file_markers(file: &Path, marker: &Marker, found: &mut Vec<String>) {
-    walk_file(file, &mut markers(marker, found));
+fn production_file_markers(
+    fs: &dyn FileSystem,
+    file: &Path,
+    marker: &Marker,
+    found: &mut Vec<String>,
+) {
+    walk_file(fs, file, &mut markers(marker, found));
 }
 
 /// The identifiers `marker` accepts from a crate root.
-fn crate_root_markers(file: &Path, marker: &Marker, found: &mut Vec<String>) {
-    walk_crate_root(file, &mut markers(marker, found));
+fn crate_root_markers(fs: &dyn FileSystem, file: &Path, marker: &Marker, found: &mut Vec<String>) {
+    walk_crate_root(fs, file, &mut markers(marker, found));
 }
 
 fn waiting(word: &str) -> bool {
@@ -2316,7 +2358,7 @@ fn protocol_cores_never_wait_outside_their_tests() {
     {
         cores += 1;
         for crate_root in crate_roots(&root.join(&path), &manifest) {
-            found.extend(marker_counts(&root, &crate_root, &waiting));
+            found.extend(marker_counts(&Host, &root, &crate_root, &waiting));
         }
     }
     // The rule takes the cores the tree has today, and more as they come.
@@ -2361,12 +2403,15 @@ fn every_protocol_package_but_runtimes_ports_models_and_tests_must_not_wait() {
 
 #[test]
 fn the_waiting_scan_skips_tests_and_follows_production_modules() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("src");
-    std::fs::create_dir_all(source.join("machine")).expect("module directory");
-    std::fs::write(
-        source.join("lib.rs"),
-        r#"
+    let fs = Memory::new();
+    let source = Path::new(TREE).join("src");
+    fs.create_dir(Path::new(TREE)).expect("tree");
+    fs.create_dir(&source).expect("source directory");
+    fs.create_dir(&source.join("machine"))
+        .expect("module directory");
+    fs.put(
+        &source.join("lib.rs"),
+        br#"
 pub mod machine;
 #[cfg(test)]
 mod tests;
@@ -2379,20 +2424,23 @@ pub const NAME: &str = "async";
 "#,
     )
     .expect("root");
-    std::fs::write(
-        source.join("machine.rs"),
-        "pub struct StaTxContext;\nmod inner { pub async fn wait() {} }\n#[path = \"beside.rs\"]\npub(crate) mod beside;\n#[cfg(test)]\npub mod checks { async fn f() {} }\nimpl StaTxContext {\n    #[cfg(test)]\n    pub(crate) fn fixture() { loop {} }\n    pub fn live(&self) -> Poll { todo!() }\n}\n",
+    fs.put(
+        &source.join("machine.rs"),
+        b"pub struct StaTxContext;\nmod inner { pub async fn wait() {} }\n#[path = \"beside.rs\"]\npub(crate) mod beside;\n#[cfg(test)]\npub mod checks { async fn f() {} }\nimpl StaTxContext {\n    #[cfg(test)]\n    pub(crate) fn fixture() { loop {} }\n    pub fn live(&self) -> Poll { todo!() }\n}\n",
     )
     .expect("module");
-    std::fs::write(source.join("beside.rs"), "pub fn poll_beside() -> Poll {}")
-        .expect("module beside its parent");
-    std::fs::write(
-        source.join("tests.rs"),
-        "fn poll() -> core::task::Poll<()> { core::task::Poll::Pending }",
+    fs.put(
+        &source.join("beside.rs"),
+        b"pub fn poll_beside() -> Poll {}",
+    )
+    .expect("module beside its parent");
+    fs.put(
+        &source.join("tests.rs"),
+        b"fn poll() -> core::task::Poll<()> { core::task::Poll::Pending }",
     )
     .expect("tests");
     let mut found = Vec::new();
-    production_file_markers(&source.join("lib.rs"), &waiting, &mut found);
+    production_file_markers(&fs, &source.join("lib.rs"), &waiting, &mut found);
     assert_eq!(
         found,
         [
@@ -2416,16 +2464,17 @@ struct Member {
 
 /// Whether the package has a binary target: `src/main.rs`, `src/bin/*` or a
 /// `[[bin]]` entry.
-fn has_binary(directory: &Path, manifest: &toml::Value) -> bool {
+fn has_binary(fs: &dyn FileSystem, directory: &Path, manifest: &toml::Value) -> bool {
     let autobins = manifest
         .get("package")
         .and_then(|package| package.get("autobins"))
         .and_then(toml::Value::as_bool)
         != Some(false);
     let automatic = autobins
-        && (directory.join("src/main.rs").is_file()
-            || std::fs::read_dir(directory.join("src/bin"))
-                .is_ok_and(|mut entries| entries.next().is_some()));
+        && (kind(fs, &directory.join("src/main.rs")) == Some(Kind::File)
+            || fs
+                .read_dir(&directory.join("src/bin"))
+                .is_ok_and(|entries| !entries.is_empty()));
     automatic
         || manifest
             .get("bin")
@@ -2442,7 +2491,7 @@ fn workspace_members() -> Vec<Member> {
     packages(&root)
         .into_iter()
         .map(|(path, manifest)| Member {
-            executable: has_binary(&root.join(&path), &manifest),
+            executable: has_binary(&Host, &root.join(&path), &manifest),
             name: manifest
                 .get("package")
                 .and_then(|package| package.get("name"))
@@ -3149,16 +3198,15 @@ fn the_name_rule_tells_libraries_from_programs_by_their_binary_targets() {
 
 #[test]
 fn a_binary_target_is_found_by_auto_discovery_and_by_manifest_entries() {
-    let directory = tempfile::tempdir().expect("temporary directory");
+    let fs = Memory::new();
     let package = |name: &str, files: &[&str], extra: &str| {
-        let path = directory.path().join(name);
+        let path = Path::new(TREE).join(name);
         for file in files {
-            std::fs::create_dir_all(path.join(file).parent().expect("parent")).expect("directory");
-            std::fs::write(path.join(file), "").expect("file");
+            fs.put(&path.join(file), b"").expect("file");
         }
         let manifest: toml::Value =
             toml::from_str(&format!("[package]\nname = \"{name}\"\n{extra}")).expect("manifest");
-        has_binary(&path, &manifest)
+        has_binary(&fs, &path, &manifest)
     };
     assert!(!package("lib", &["src/lib.rs"], ""));
     assert!(package("main", &["src/lib.rs", "src/main.rs"], ""));
@@ -4045,30 +4093,27 @@ fn firmware_paths(tokens: TokenStream, root: &Path, file: &Path, found: &mut BTr
 /// The inclusions of image sources in the Rust files below `directory`; an
 /// unreadable entry or a file that does not tokenize is an error.
 fn firmware_inclusions(
+    fs: &dyn FileSystem,
     root: &Path,
     directory: &Path,
     found: &mut BTreeSet<Inclusion>,
 ) -> Result<(), String> {
-    let entries = std::fs::read_dir(directory)
+    let entries = fs
+        .read_dir(directory)
         .map_err(|error| format!("{}: {error}", directory.display()))?;
-    for entry in entries {
-        let path = entry
-            .map_err(|error| format!("{}: {error}", directory.display()))?
-            .path();
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        if path.is_dir() {
-            if ![".git", "target"].contains(&name.as_deref().unwrap_or_default()) {
-                firmware_inclusions(root, &path, found)?;
+    for name in entries {
+        let path = directory.join(&name);
+        if kind(fs, &path) == Some(Kind::Directory) {
+            if ![".git", "target"].contains(&name.to_string_lossy().as_ref()) {
+                firmware_inclusions(fs, root, &path, found)?;
             }
             continue;
         }
         if path.extension().is_none_or(|extension| extension != "rs") {
             continue;
         }
-        let source = std::fs::read_to_string(&path)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let source =
+            read_to_string(fs, &path).map_err(|error| format!("{}: {error}", path.display()))?;
         if !source.contains("path") {
             continue;
         }
@@ -4089,7 +4134,7 @@ fn no_package_outside_firmware_includes_an_image_source() {
     let root = root();
     let mut found = BTreeSet::new();
     for directory in ["protocols", "portable", "chips", "tools", "oer"] {
-        firmware_inclusions(&root, &root.join(directory), &mut found)
+        firmware_inclusions(&Host, &root, &root.join(directory), &mut found)
             .expect("the sources are readable");
     }
     let differences = deviation_differences(&found, FIRMWARE_SOURCES_INCLUDED);
@@ -4098,13 +4143,12 @@ fn no_package_outside_firmware_includes_an_image_source() {
 
 #[test]
 fn the_inclusion_scan_resolves_nested_path_attributes_into_firmware() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let root = directory.path();
+    let fs = Memory::new();
+    let root = Path::new(TREE);
     let tests = root.join("tools/example/tests");
-    std::fs::create_dir_all(&tests).expect("test directory");
-    std::fs::write(
-        tests.join("cases.rs"),
-        r##"
+    fs.put(
+        &tests.join("cases.rs"),
+        br##"
 #[path = "../../../hil/images/image/src/cache.rs"]
 mod cache;
 mod nested {
@@ -4119,7 +4163,8 @@ const TEXT: &str = "#[path = \"../../../hil/probes/esp32s31-boot-smoke/src/strin
     )
     .expect("source");
     let mut found = BTreeSet::new();
-    firmware_inclusions(root, &root.join("tools"), &mut found).expect("the sources are readable");
+    firmware_inclusions(&fs, root, &root.join("tools"), &mut found)
+        .expect("the sources are readable");
     let inclusion = |included: &str| {
         (
             "tools/example/tests/cases.rs".to_owned(),
@@ -4658,9 +4703,14 @@ fn a_feature_turned_on_by_an_inherited_or_a_target_entry_is_found() {
 
 /// Marker counts of the production files reachable from `crate_root`, by
 /// path below `root`.
-fn marker_counts(root: &Path, crate_root: &Path, marker: &Marker) -> BTreeMap<String, usize> {
+fn marker_counts(
+    fs: &dyn FileSystem,
+    root: &Path,
+    crate_root: &Path,
+    marker: &Marker,
+) -> BTreeMap<String, usize> {
     let mut found = Vec::new();
-    crate_root_markers(crate_root, marker, &mut found);
+    crate_root_markers(fs, crate_root, marker, &mut found);
     let unreadable = found
         .iter()
         .filter(|entry| entry.ends_with(": unreadable module"))
@@ -4714,7 +4764,12 @@ fn hal_production_code_gains_no_waits_or_sequences() {
         .expect("the HAL is a workspace member");
     let mut found = BTreeMap::new();
     for crate_root in crate_roots(&root.join(package), &manifest) {
-        found.extend(marker_counts(&root, &crate_root, &hal_sequence_marker));
+        found.extend(marker_counts(
+            &Host,
+            &root,
+            &crate_root,
+            &hal_sequence_marker,
+        ));
     }
     let known = HAL_SEQUENCES
         .iter()
@@ -4775,7 +4830,7 @@ const HAL_DECISION_FILE_ROOTS: &[&str] = &["radio/ieee80211/dma/"];
 /// The production files reachable from `crate_root`, by path below `root`:
 /// every module the production tree follows, its test modules skipped.
 fn production_files(root: &Path, crate_root: &Path) -> BTreeSet<String> {
-    marker_counts(root, crate_root, &|_: &str| true)
+    marker_counts(&Host, root, crate_root, &|_: &str| true)
         .into_keys()
         .collect()
 }
@@ -4785,6 +4840,7 @@ fn production_files(root: &Path, crate_root: &Path) -> BTreeSet<String> {
 /// directory's production files summed; and each production file below a
 /// file root that has no entry of its own, by itself.
 fn decision_lines(
+    fs: &dyn FileSystem,
     root: &Path,
     prefix: &str,
     files: &BTreeSet<String>,
@@ -4792,7 +4848,7 @@ fn decision_lines(
     file_roots: &[&str],
 ) -> BTreeMap<String, usize> {
     let lines = |file: &str| {
-        std::fs::read_to_string(root.join(file)).map_or(0, |source| source.lines().count())
+        read_to_string(fs, &root.join(file)).map_or(0, |source| source.lines().count())
     };
     let mut found = BTreeMap::new();
     for (entry, _, _) in known {
@@ -4837,6 +4893,7 @@ fn hal_code_that_decides_is_listed_and_only_shrinks() {
         files.extend(production_files(&root, &crate_root));
     }
     let found = decision_lines(
+        &Host,
         &root,
         "chips/esp32s31/hal/src/",
         &files,
@@ -4853,8 +4910,8 @@ fn hal_code_that_decides_is_listed_and_only_shrinks() {
 
 #[test]
 fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file_root() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let root = directory.path();
+    let fs = Memory::new();
+    let root = Path::new(TREE);
     for (file, lines) in [
         ("src/dma/ring.rs", 3),
         ("src/dma/new.rs", 2),
@@ -4862,9 +4919,8 @@ fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file
         ("src/engine/b/c.rs", 5),
         ("src/other.rs", 7),
     ] {
-        let path = root.join(file);
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("directory");
-        std::fs::write(path, "x\n".repeat(lines)).expect("file");
+        fs.put(&root.join(file), "x\n".repeat(lines).as_bytes())
+            .expect("file");
     }
     let files = [
         "src/dma/ring.rs",
@@ -4877,7 +4933,7 @@ fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file
     .map(str::to_owned)
     .collect::<BTreeSet<_>>();
     let known: &[(&str, usize, &str)] = &[("dma/ring.rs", 3, "x"), ("engine/", 9, "y")];
-    let found = decision_lines(root, "src/", &files, known, &["dma/"]);
+    let found = decision_lines(&fs, root, "src/", &files, known, &["dma/"]);
     let known = known
         .iter()
         .map(|(entry, lines, _)| (*entry, *lines))
@@ -4966,15 +5022,13 @@ fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
     ] {
         assert!(!reaches_images(other), "{other}");
     }
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("lib.rs");
-    std::fs::write(
-        &source,
+    let fs = tree(&[(
+        "lib.rs",
         "pub fn run(f: &mut dyn FnMut()) {}\n#[cfg(test)]\nmod tests { fn t(_: &dyn Fn()) {} }\n// a dyn in a comment\n",
-    )
-    .expect("source");
+    )]);
+    let source = Path::new(TREE).join("lib.rs");
     let mut found = Vec::new();
-    production_file_markers(&source, &trait_object, &mut found);
+    production_file_markers(&fs, &source, &trait_object, &mut found);
     assert_eq!(found, [format!("{}: dyn", source.display())]);
 }
 
@@ -4987,7 +5041,7 @@ fn library_code_holds_no_trait_object() {
         .filter(|(path, _)| reaches_images(path))
     {
         for crate_root in crate_roots(&root.join(&path), &manifest) {
-            found.extend(marker_counts(&root, &crate_root, &trait_object));
+            found.extend(marker_counts(&Host, &root, &crate_root, &trait_object));
         }
     }
     let known = TRAIT_OBJECTS
@@ -5251,36 +5305,28 @@ fn hal_markers_name_waits_and_leave_settles_and_const_iteration() {
     ] {
         assert!(!hal_sequence_marker(word), "{word}");
     }
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("src");
-    std::fs::create_dir_all(source.join("boot")).expect("module directory");
-    std::fs::write(
-        source.join("lib.rs"),
-        "pub mod boot;\npub mod atoms;\n#[cfg(test)]\nmod tests;\n",
-    )
-    .expect("root");
-    std::fs::write(
-        source.join("boot.rs"),
-        "pub mod wait;\npub fn select(deadline: &BootDeadline) { loop {} }\n",
-    )
-    .expect("boot");
-    std::fs::write(
-        source.join("boot/wait.rs"),
-        "pub async fn ready() { poll().await }\n",
-    )
-    .expect("wait");
-    std::fs::write(
-        source.join("atoms.rs"),
-        "pub const fn mask(v: &[u8]) { let mut i = 0; while i < v.len() { i += 1; } }\n",
-    )
-    .expect("atoms");
-    std::fs::write(source.join("tests.rs"), "async fn fixture() {}").expect("tests");
-    assert_eq!(
-        marker_counts(
-            directory.path(),
-            &source.join("lib.rs"),
-            &hal_sequence_marker
+    let fs = tree(&[
+        (
+            "src/lib.rs",
+            "pub mod boot;\npub mod atoms;\n#[cfg(test)]\nmod tests;\n",
         ),
+        (
+            "src/boot.rs",
+            "pub mod wait;\npub fn select(deadline: &BootDeadline) { loop {} }\n",
+        ),
+        (
+            "src/boot/wait.rs",
+            "pub async fn ready() { poll().await }\n",
+        ),
+        (
+            "src/atoms.rs",
+            "pub const fn mask(v: &[u8]) { let mut i = 0; while i < v.len() { i += 1; } }\n",
+        ),
+        ("src/tests.rs", "async fn fixture() {}"),
+    ]);
+    let root = Path::new(TREE);
+    assert_eq!(
+        marker_counts(&fs, root, &root.join("src/lib.rs"), &hal_sequence_marker),
         BTreeMap::from([("src/boot.rs".into(), 3), ("src/boot/wait.rs".into(), 2)])
     );
 }
@@ -5585,7 +5631,7 @@ fn scan_hits(
             continue;
         }
         for crate_root in crate_roots(&root.join(&path), &manifest) {
-            walk_crate_root(&crate_root, &mut |file: &Path, seen: Seen<'_>| {
+            walk_crate_root(&Host, &crate_root, &mut |file: &Path, seen: Seen<'_>| {
                 let file = file.strip_prefix(&root).map_or_else(
                     |_| file.display().to_string(),
                     |file| file.display().to_string(),
@@ -6942,11 +6988,12 @@ fn the_rule_lists_name_their_removers() {
 #[test]
 fn a_named_discard_is_found_and_a_rename_is_a_new_one() {
     let found = |source: &str| {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let file = directory.path().join("lib.rs");
-        std::fs::write(&file, source).expect("source");
+        let fs = tree(&[("lib.rs", source)]);
         let mut hits = Vec::new();
-        walk_file(&file, &mut |_: &Path, seen: Seen<'_>| {
+        walk_file(&fs, &Path::new(TREE).join("lib.rs"), &mut |_: &Path,
+                                                              seen: Seen<
+            '_,
+        >| {
             if let Seen::Token(tokens, at) = seen
                 && let Some(name) = named_discard_at(tokens, at)
             {
@@ -6998,11 +7045,11 @@ fn a_named_discard_is_found_and_a_rename_is_a_new_one() {
 /// hold.
 #[test]
 fn the_rule_scans_find_their_shapes_and_skip_tests() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("lib.rs");
-    std::fs::write(
+    let fs = Memory::new();
+    let source = Path::new(TREE).join("lib.rs");
+    fs.put(
         &source,
-        r#"
+        br#"
 pub enum StartError { AlreadyRunning, NotStarted, Device }
 pub enum PollStep { Done, Failed }
 pub enum Quiet { Running }
@@ -7042,7 +7089,7 @@ mod tests {
         ("registers", &raw_register_at),
         ("bytes", &raw_bytes_at),
     ];
-    walk_file(&source, &mut |_: &Path, seen: Seen<'_>| match seen {
+    walk_file(&fs, &source, &mut |_: &Path, seen: Seen<'_>| match seen {
         Seen::Token(tokens, at) => {
             for (name, find) in &finders {
                 if let Some(hit) = find(tokens, at) {
@@ -7404,7 +7451,7 @@ fn crate_hits(select: &Select, find: &Finder) -> Vec<Vec<(String, String)>> {
         }
         for crate_root in crate_roots(&root.join(&path), &manifest) {
             let mut hits = Vec::new();
-            walk_crate_root(&crate_root, &mut |file: &Path, seen: Seen<'_>| {
+            walk_crate_root(&Host, &crate_root, &mut |file: &Path, seen: Seen<'_>| {
                 let file = file.strip_prefix(&root).map_or_else(
                     |_| file.display().to_string(),
                     |file| file.display().to_string(),
@@ -8011,11 +8058,11 @@ fn option_slots_are_listed_and_only_shrink() {
 /// The K0 finders on a source of each shape, its tests skipped.
 #[test]
 fn the_state_scans_find_their_shapes_and_skip_tests() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("lib.rs");
-    std::fs::write(
+    let fs = Memory::new();
+    let source = Path::new(TREE).join("lib.rs");
+    fs.put(
         &source,
-        r#"
+        br#"
 pub struct Plain { a: bool, b: bool }
 pub struct Hidden { running: Option<bool>, stopping: core::cell::Cell<bool>, one: bool }
 pub struct Tuple(bool, [bool; 2]);
@@ -8039,7 +8086,7 @@ mod tests {
     let mut flags = Vec::new();
     let mut parameters = Vec::new();
     let mut uses = Vec::new();
-    walk_file(&source, &mut |_: &Path, seen: Seen<'_>| {
+    walk_file(&fs, &source, &mut |_: &Path, seen: Seen<'_>| {
         if let Seen::Token(tokens, at) = seen {
             flags.extend(state_flags_at(tokens, at));
             parameters.extend(bool_parameter_at(tokens, at));
