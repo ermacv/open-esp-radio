@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicU64;
 
 use super::*;
 use oer_tools_lab_client::client::{Client, Event, ROUTE_BUDGET};
+use oer_tools_os_clock::VirtualTime;
 use oer_tools_os_durable::{Errno, Fault, FileSystem as _, Memory};
 
 const A: &str = "02:00:00:00:00:0a";
@@ -121,6 +122,8 @@ struct Fake {
     unread: Mutex<Option<String>>,
     /// The `wait` operations that ended on their stop.
     stopped: AtomicU64,
+    /// Its recoveries panic: their driver ends without a confirmation.
+    panics: AtomicBool,
 }
 
 impl Fake {
@@ -138,6 +141,7 @@ impl Fake {
             go: Steps::default(),
             unread: Mutex::new(None),
             stopped: AtomicU64::new(0),
+            panics: AtomicBool::new(false),
         })
     }
 }
@@ -156,6 +160,9 @@ impl Drivers for Fake {
     fn recover(&self, recovery: &Recovery) -> Confirmation {
         self.recovery.pass();
         self.recoveries.fetch_add(1, Ordering::SeqCst);
+        if self.panics.load(Ordering::SeqCst) {
+            panic!("the fake's driver ends without a confirmation");
+        }
         if lock(&self.unavailable).contains(&recovery.resource) {
             return Confirmation::Unavailable {
                 reason: "unreachable".to_owned(),
@@ -259,11 +266,23 @@ fn open(fs: &Arc<Memory>, fake: &Arc<Fake>) -> Service {
 
 /// A service whose clock reads `now`.
 fn open_at(fs: &Arc<Memory>, fake: &Arc<Fake>, now: Arc<AtomicU64>) -> Service {
+    open_on(fs, fake, now, VirtualTime::new())
+}
+
+/// A service whose clock reads `now` and whose waits for recoveries end
+/// only when `time` declares them unanswered.
+fn open_on(
+    fs: &Arc<Memory>,
+    fake: &Arc<Fake>,
+    now: Arc<AtomicU64>,
+    time: Arc<VirtualTime>,
+) -> Service {
     Service::open(
         oer_tools_lab_arbiter::Arbiter::at(fs.clone(), ARBITER).unwrap(),
         vec![board(A)],
         fake.clone(),
         Box::new(move || now.load(Ordering::SeqCst)),
+        time,
     )
     .unwrap()
 }
@@ -784,15 +803,17 @@ fn a_recovery_past_its_deadline_leaves_the_board_unavailable_and_untouched() {
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     fake.recovery.close();
-    let now = Arc::new(AtomicU64::new(START_MS));
-    let service = Service::open_with(
-        oer_tools_lab_arbiter::Arbiter::at(fs.clone(), ARBITER).unwrap(),
-        vec![board(A)],
-        fake.clone(),
-        Box::new(move || now.load(Ordering::SeqCst)),
-        std::time::Duration::from_millis(1),
-    )
-    .unwrap();
+    let time = VirtualTime::new();
+    let start = (&*time as &dyn WaitClock).now();
+    let service = open_on(
+        &fs,
+        &fake,
+        Arc::new(AtomicU64::new(START_MS)),
+        Arc::clone(&time),
+    );
+    // The driver never answers: the wait for its confirmation reaches its
+    // deadline, on the service's wait clock.
+    time.unanswered();
     service.wait_until(|status| {
         status.resources.iter().any(|(_, readiness)| {
             matches!(
@@ -802,6 +823,10 @@ fn a_recovery_past_its_deadline_leaves_the_board_unavailable_and_untouched() {
             )
         })
     });
+    assert_eq!(
+        (&*time as &dyn WaitClock).now(),
+        start.saturating_add(oer_tools_os_clock::span(RECOVERY_DEADLINE))
+    );
     let mut person = client(&service);
     let refused = person.return_resource(&board(A)).unwrap_err();
     assert!(refused.contains("still runs"), "{refused}");
@@ -1117,6 +1142,31 @@ fn an_unread_operation_never_holds_the_replies_behind_it() {
     drop(flood);
 }
 
+/// Write `requests` as one connection's frames before the service reads
+/// any, attach the connection, and read its replies one by one.
+fn connection(service: &Service, requests: &[Request]) -> std::os::unix::net::UnixStream {
+    let (mut stream, served) = std::os::unix::net::UnixStream::pair().unwrap();
+    for request in requests {
+        Frame::message(request).unwrap().write(&mut stream).unwrap();
+    }
+    service.attach(served).unwrap();
+    stream
+}
+
+fn reply(stream: &mut std::os::unix::net::UnixStream) -> Reply {
+    let Some(Frame::Message(json)) = Frame::read(stream).unwrap() else {
+        panic!("no reply");
+    };
+    serde_json::from_slice(&json).unwrap()
+}
+
+fn hello() -> Request {
+    Request::Hello {
+        protocol: PROTOCOL,
+        client: "test".to_owned(),
+    }
+}
+
 #[test]
 fn a_drain_answers_only_once_every_recovery_returned() {
     let fs = Arc::new(Memory::new());
@@ -1126,21 +1176,118 @@ fn a_drain_answers_only_once_every_recovery_returned() {
     let mut holder = client(&service);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
     fake.recovery.close();
+    let reopened = OpenOnDrop(&fake.recovery);
     drop(holder);
     service.wait_until(|status| status.holders.is_empty() && !status.recovering.is_empty());
-    let (drained, done) = std::sync::mpsc::channel();
-    let draining = service.clone();
-    std::thread::spawn(move || {
-        let result = client(&draining).administer(Request::Drain);
-        let _ = drained.send(result.is_ok());
-    });
+    // One connection's replies come in its requests' order, and the
+    // service decides the drain while it serves the request: a drain
+    // answered before the recovery returned comes before the status.
+    let mut first = connection(&service, &[hello(), Request::Drain, Request::Status]);
+    let mut second = connection(&service, &[hello(), Request::Drain, Request::Status]);
+    for stream in [&mut first, &mut second] {
+        assert!(matches!(reply(stream), Reply::Welcome { .. }));
+        let Reply::Status { status } = reply(stream) else {
+            panic!("drained while the board's recovery ran");
+        };
+        assert_eq!(status.recovering, vec![board(A)]);
+    }
+    drop(reopened);
+    // Each connection that asked hears the drain.
+    for stream in [&mut first, &mut second] {
+        assert!(matches!(reply(stream), Reply::Done { changed: true }));
+    }
+    // The confirmation was persisted before the drain was answered.
+    assert!(matches!(
+        persisted(&fs, &board(A)),
+        oer_tools_lab_records::readiness::Readiness::Ready { .. }
+    ));
+}
+
+/// The readiness of `resource` in the service's persisted state.
+fn persisted(fs: &Memory, resource: &str) -> oer_tools_lab_records::readiness::Readiness {
+    let path = std::path::Path::new(ARBITER).join("service.json");
+    let state: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
+    serde_json::from_value(state["readiness"][resource].clone()).unwrap()
+}
+
+#[test]
+fn a_drain_of_an_idle_service_answers_at_once() {
+    let fs = Arc::new(Memory::new());
+    let fake = Fake::new();
+    let service = open(&fs, &fake);
+    service.wait_until(ready);
+    let mut stream = connection(&service, &[hello(), Request::Drain, Request::Status]);
+    assert!(matches!(reply(&mut stream), Reply::Welcome { .. }));
+    assert!(matches!(reply(&mut stream), Reply::Done { changed: true }));
+    assert!(matches!(reply(&mut stream), Reply::Status { .. }));
+}
+
+#[test]
+fn a_drain_waits_for_the_last_lease_and_grants_nothing_after_it() {
+    let fs = Arc::new(Memory::new());
+    let fake = Fake::new();
+    let service = open(&fs, &fake);
+    service.wait_until(ready);
+    let mut holder = client(&service);
+    holder.acquire(request("ann"), &mut |_| {}).unwrap();
+    let mut stream = connection(&service, &[hello(), Request::Drain, Request::Status]);
+    assert!(matches!(reply(&mut stream), Reply::Welcome { .. }));
+    let Reply::Status { status } = reply(&mut stream) else {
+        panic!("drained while a lease was held");
+    };
+    assert_eq!(status.holders.len(), 1);
+    holder.release().unwrap();
+    assert!(matches!(reply(&mut stream), Reply::Done { changed: true }));
+    // The ready board is not granted again: the lease waits, and the
+    // status after it holds no lease.
+    for request in [
+        Request::Acquire {
+            lease: request("bob"),
+        },
+        Request::Status,
+    ] {
+        Frame::message(&request)
+            .unwrap()
+            .write(&mut stream)
+            .unwrap();
+    }
+    assert!(matches!(reply(&mut stream), Reply::Waiting { .. }));
+    let Reply::Status { status } = reply(&mut stream) else {
+        panic!("granted while draining");
+    };
+    assert!(status.holders.is_empty());
+    assert_eq!(status.waiting.len(), 1);
+}
+
+#[test]
+fn a_driver_that_ends_without_a_confirmation_leaves_its_board_to_be_returned() {
+    use oer_tools_lab_records::readiness::Readiness;
+    let fs = Arc::new(Memory::new());
+    let fake = Fake::new();
+    let service = open(&fs, &fake);
+    service.wait_until(ready);
+    let mut holder = client(&service);
+    holder.acquire(request("ann"), &mut |_| {}).unwrap();
+    fake.panics.store(true, Ordering::SeqCst);
+    let ended = holder.release();
+    // The release hears the board's end, and the board's mark is gone.
     assert_eq!(
-        done.recv_timeout(std::time::Duration::from_millis(200)),
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout),
-        "drained while the board's recovery ran"
+        ended,
+        Err(format!(
+            "the lease ended with {} (its recovery's driver ended without a confirmation) left \
+             unavailable",
+            board(A)
+        ))
     );
-    fake.recovery.open();
-    assert_eq!(done.recv(), Ok(true));
+    service.wait_until(|status| status.recovering.is_empty());
+    let Readiness::Unavailable { reason, .. } = readiness(&service) else {
+        panic!("the board is not unavailable");
+    };
+    assert_eq!(reason, "its recovery's driver ended without a confirmation");
+    // A person returns it, and its next recovery makes it ready.
+    fake.panics.store(false, Ordering::SeqCst);
+    client(&service).return_resource(&board(A)).unwrap();
+    service.wait_until(ready);
 }
 
 #[test]
@@ -1154,6 +1301,7 @@ fn a_board_alone_is_granted_and_used_while_the_router_is_unreachable() {
         vec![board(A), ROUTER.to_owned()],
         fake.clone(),
         Box::new(|| START_MS),
+        VirtualTime::new(),
     )
     .unwrap();
     service.wait_until(|status| {

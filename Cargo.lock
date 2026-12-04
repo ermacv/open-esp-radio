@@ -2617,6 +2617,7 @@ dependencies = [
  "oer-tools-lab-client",
  "oer-tools-lab-model",
  "oer-tools-lab-records",
+ "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-repository-checkout",
@@ -2635,6 +2636,7 @@ dependencies = [
  "oer-portable-time",
  "oer-portable-time-virtual",
  "oer-protocols-hil-protocol",
+ "oer-tools-os-clock",
  "oer-tools-os-process",
  "postcard",
  "postcard-schema",
@@ -2726,6 +2728,7 @@ dependencies = [
  "oer-tools-lab-client",
  "oer-tools-lab-model",
  "oer-tools-lab-records",
+ "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-repository-checkout",
@@ -2829,6 +2832,7 @@ dependencies = [
  "oer-tools-lab-fixture",
  "oer-tools-lab-model",
  "oer-tools-lab-records",
+ "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-repository-checkout",
@@ -2948,12 +2952,22 @@ dependencies = [
  "oer-tools-lab-model",
  "oer-tools-lab-records",
  "oer-tools-lab-router",
+ "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "rustix",
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "oer-tools-os-clock"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-clock",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
 ]
 
 [[package]]

@@ -35,6 +35,7 @@ use oer_tools_lab_records::{
     history::LeaseOutcome,
 };
 
+use oer_tools_os_clock::{Received, WaitClock};
 use oer_tools_os_process::lock::Released;
 
 use oer_tools_lab_client::protocol::{
@@ -320,7 +321,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The service's time, in Unix milliseconds.
+/// The service's wall time, in Unix milliseconds: the times its records
+/// name and its leases' slices are measured in, which a person reads beside
+/// the host's other records.
 pub type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 
 /// The wall-clock time `clock` reads, for the names of the records it keeps.
@@ -345,7 +348,10 @@ struct Shared {
     history_path: PathBuf,
     /// The directory of the stand's records, and its stand file.
     arbiter: oer_tools_lab_arbiter::Arbiter,
-    recovery_deadline: std::time::Duration,
+    /// The time a recovery's wait for its confirmation is bounded by: a
+    /// monotonic span, which a change of the wall clock neither cuts nor
+    /// stretches, and which a test moves itself.
+    wait_clock: Arc<dyn WaitClock>,
     /// A step a recovery worker takes once it published its confirmation,
     /// before it returns: the tests order other threads against it.
     #[cfg(test)]
@@ -367,15 +373,24 @@ struct Inner {
     connections: BTreeMap<u64, Arc<Outbox>>,
     clients: BTreeMap<u64, ProcessIdentity>,
     /// Resources whose driver still runs a recovery, also one past its
-    /// deadline: nothing else touches them until it returns. A mark leaves
-    /// before its recovery's confirmation can make the resource ready.
+    /// deadline: nothing else touches them until it returns.
     recovering: std::collections::BTreeSet<String>,
     /// Released leases whose client waits for their resources' recoveries.
     closing: BTreeMap<u64, Closing>,
     next_connection: u64,
     next_token: u64,
-    /// No more grants: the service is being replaced.
-    draining: bool,
+    mode: Mode,
+}
+
+/// Whether the service grants.
+enum Mode {
+    Serving,
+    /// No more grants: the service is being replaced. The connections
+    /// that asked for the drain hear it once no lease is held and no
+    /// driver works.
+    Draining {
+        answer: Vec<u64>,
+    },
 }
 
 struct Lease {
@@ -418,22 +433,14 @@ impl Service {
     /// Resume the service whose state lives in `arbiter`'s directory, for
     /// the stand's stateful resources `stand`: leases it held end as
     /// abandoned, and every resource left without a confirmed end state is
-    /// recovered before it is granted.
+    /// recovered before it is granted. `clock` is its wall time, which its
+    /// records name; `wait_clock` bounds its waits for recoveries.
     pub fn open(
         arbiter: oer_tools_lab_arbiter::Arbiter,
         stand: Vec<String>,
         drivers: Arc<dyn Drivers>,
         clock: Clock,
-    ) -> oer_tools_lab_arbiter::Result<Self> {
-        Self::open_with(arbiter, stand, drivers, clock, RECOVERY_DEADLINE)
-    }
-
-    fn open_with(
-        arbiter: oer_tools_lab_arbiter::Arbiter,
-        stand: Vec<String>,
-        drivers: Arc<dyn Drivers>,
-        clock: Clock,
-        recovery_deadline: std::time::Duration,
+        wait_clock: Arc<dyn WaitClock>,
     ) -> oer_tools_lab_arbiter::Result<Self> {
         let state_path = arbiter.state_path();
         let history_path = arbiter.history_path();
@@ -458,7 +465,7 @@ impl Service {
                     recovering: Default::default(),
                     closing: BTreeMap::new(),
                     next_connection: 1,
-                    draining: false,
+                    mode: Mode::Serving,
                     next_token: 1,
                 }),
                 changed: Condvar::new(),
@@ -467,7 +474,7 @@ impl Service {
                 state_path,
                 history_path,
                 arbiter,
-                recovery_deadline,
+                wait_clock,
                 #[cfg(test)]
                 published: Mutex::new(None),
             }),
@@ -658,20 +665,15 @@ impl Service {
                 Err(reason) => outbox.push(&Reply::Refused { reason }),
             },
             Request::Drain => {
-                lock(&self.shared.inner).draining = true;
-                let service = self.clone();
-                let outbox = outbox_of(&self.shared, connection);
-                // Drained once no lease is held and no driver works: a
-                // recovery, even one past its deadline, still uses what an
-                // update would replace.
-                std::thread::spawn(move || {
-                    service.wait_until(|status| {
-                        status.holders.is_empty() && status.recovering.is_empty()
-                    });
-                    if let Some(outbox) = outbox {
-                        outbox.push(&Reply::Done { changed: true });
-                    }
-                });
+                let mut inner = lock(&self.shared.inner);
+                if let Mode::Draining { answer } = &mut inner.mode {
+                    answer.push(connection);
+                } else {
+                    inner.mode = Mode::Draining {
+                        answer: vec![connection],
+                    };
+                }
+                answer_drain(&mut inner);
             }
             Request::Report => {
                 let inner = lock(&self.shared.inner);
@@ -1118,6 +1120,8 @@ impl Service {
             return;
         };
         let Some(ended) = inner.scheduler.end(lease, outcome, (self.shared.clock)()) else {
+            // Its lease is gone all the same: a drain may now be answered.
+            answer_drain(inner);
             return;
         };
         self.persist(inner);
@@ -1175,12 +1179,16 @@ impl Service {
         }
     }
 
-    /// Run `recovery` by its driver, for the lease `lease` that left it. A
-    /// driver past the deadline leaves the resource unavailable, and its
-    /// resource stays untouched until the driver returns. The driver's
-    /// confirmation is applied only after its mark in `recovering` left.
+    /// Run `recovery` by its driver, for the lease `lease` that left it.
+    /// Its mark in `recovering` stays while the driver runs, also past the
+    /// deadline: nothing else touches the resource until the driver
+    /// returns. The driver's thread removes the mark and applies the
+    /// confirmation under one lock, so the resource is never ready, and so
+    /// granted and released again, while this recovery still holds it, and
+    /// a drain hears the end only once the confirmation is persisted. A
+    /// driver past the deadline leaves the resource unavailable.
     fn spawn_recovery(&self, inner: &mut Inner, recovery: Recovery, lease: Option<u64>) {
-        if !inner.recovering.insert(recovery.resource.clone()) {
+        if inner.recovering.contains(&recovery.resource) {
             // The running recovery's result is stale; a person returns the
             // resource once it ends.
             if let Some(lease) = lease {
@@ -1195,48 +1203,105 @@ impl Service {
             }
             return;
         }
-        let (done, confirmed) = mpsc::channel();
+        inner.recovering.insert(recovery.resource.clone());
+        // The driver's thread holds the sender: its end closes the mailbox.
+        let (driving, returned) = oer_tools_os_clock::mailbox::<std::convert::Infallible>();
         let driver = self.clone();
         let running = recovery.clone();
         std::thread::spawn(move || {
-            let confirmation = driver.shared.drivers.recover(&running);
-            // The driver returned: its mark goes before its confirmation, so
-            // the resource is never ready, and so granted and released
-            // again, while this recovery still holds it.
-            lock(&driver.shared.inner)
-                .recovering
-                .remove(&running.resource);
-            driver.shared.changed.notify_all();
-            let _ = done.send(confirmation);
+            // A driver that panics confirms nothing: its resource is left
+            // unavailable for that, and its mark goes, so a person can
+            // return it.
+            let confirmation = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                driver.shared.drivers.recover(&running)
+            }))
+            .unwrap_or_else(|_| Confirmation::Unavailable {
+                reason: "its recovery's driver ended without a confirmation".to_owned(),
+                emission: oer_tools_lab_records::readiness::Emission::Unknown,
+            });
+            {
+                let mut inner = lock(&driver.shared.inner);
+                driver.recovered(&mut inner, &running, lease, confirmation);
+            }
+            drop(driving);
             #[cfg(test)]
             driver.published(&running);
         });
         let service = self.clone();
         std::thread::spawn(move || {
-            let confirmation = confirmed
-                .recv_timeout(service.shared.recovery_deadline)
-                .unwrap_or_else(|_| Confirmation::Unavailable {
-                    reason: format!(
-                        "its recovery did not finish within {}",
-                        oer_tools_lab_records::status::format_duration(
-                            service.shared.recovery_deadline
-                        )
-                    ),
-                    emission: oer_tools_lab_records::readiness::Emission::Unknown,
-                });
-            let unavailable = match &confirmation {
-                Confirmation::Ready => None,
-                Confirmation::Unavailable { reason, .. } => Some(reason.clone()),
-            };
-            let mut inner = lock(&service.shared.inner);
-            if inner.scheduler.confirm(&recovery, confirmation) {
-                service.persist(&inner);
+            let clock = &*service.shared.wait_clock;
+            let deadline = clock
+                .now()
+                .saturating_add(oer_tools_os_clock::span(RECOVERY_DEADLINE));
+            match returned.receive(clock, deadline) {
+                Received::Message(never) => match never {},
+                // The driver returned in time and applied its confirmation.
+                Received::Closed => {}
+                Received::Deadline => {
+                    let mut inner = lock(&service.shared.inner);
+                    service.overdue(&mut inner, &recovery, lease);
+                }
             }
-            if let Some(lease) = lease {
-                service.closed(&mut inner, lease, Some((&recovery.resource, unavailable)));
-            }
-            service.pump(&mut inner);
         });
+    }
+
+    /// The driver of `recovery` returned `confirmation`: its mark goes, and
+    /// the confirmation ends its part of `lease` unless the deadline came
+    /// first and left the resource unavailable.
+    fn recovered(
+        &self,
+        inner: &mut Inner,
+        recovery: &Recovery,
+        lease: Option<u64>,
+        confirmation: Confirmation,
+    ) {
+        inner.recovering.remove(&recovery.resource);
+        self.confirmed(inner, recovery, lease, confirmation);
+        self.shared.changed.notify_all();
+        self.pump(inner);
+    }
+
+    /// The driver of `recovery` did not return within the deadline: its
+    /// resource is left unavailable and its part of `lease` ends, unless
+    /// the driver returned first. The mark stays until the driver returns.
+    fn overdue(&self, inner: &mut Inner, recovery: &Recovery, lease: Option<u64>) {
+        self.confirmed(
+            inner,
+            recovery,
+            lease,
+            Confirmation::Unavailable {
+                reason: format!(
+                    "its recovery did not finish within {}",
+                    oer_tools_lab_records::status::format_duration(RECOVERY_DEADLINE)
+                ),
+                emission: oer_tools_lab_records::readiness::Emission::Unknown,
+            },
+        );
+        self.pump(inner);
+    }
+
+    /// Apply `confirmation` of `recovery`, persisted before anything else
+    /// hears it, and end its part of `lease`. Only the first of the
+    /// driver's return and the deadline confirms: the scheduler takes one
+    /// confirmation of a generation, and refuses the other.
+    fn confirmed(
+        &self,
+        inner: &mut Inner,
+        recovery: &Recovery,
+        lease: Option<u64>,
+        confirmation: Confirmation,
+    ) {
+        let unavailable = match &confirmation {
+            Confirmation::Ready => None,
+            Confirmation::Unavailable { reason, .. } => Some(reason.clone()),
+        };
+        if !inner.scheduler.confirm(recovery, confirmation) {
+            return;
+        }
+        self.persist(inner);
+        if let Some(lease) = lease {
+            self.closed(inner, lease, Some((&recovery.resource, unavailable)));
+        }
     }
 
     /// The test's step after a recovery worker published its confirmation.
@@ -1251,7 +1316,8 @@ impl Service {
     /// Grant what can be granted and tell the waiting clients.
     fn pump(&self, inner: &mut Inner) {
         let now = (self.shared.clock)();
-        if inner.draining {
+        if let Mode::Draining { .. } = inner.mode {
+            answer_drain(inner);
             self.shared.changed.notify_all();
             return;
         }
@@ -1462,8 +1528,22 @@ impl Service {
     }
 }
 
-fn outbox_of(shared: &Shared, connection: u64) -> Option<Arc<Outbox>> {
-    lock(&shared.inner).connections.get(&connection).cloned()
+/// Answer the drain once no lease is held and no driver works: a recovery,
+/// even one past its deadline, still uses what an update would replace.
+/// Whoever ends the last lease or the last recovery calls it, under the
+/// lock where it ended them.
+fn answer_drain(inner: &mut Inner) {
+    let Mode::Draining { answer } = &mut inner.mode else {
+        return;
+    };
+    if !inner.leases.is_empty() || !inner.recovering.is_empty() {
+        return;
+    }
+    for connection in std::mem::take(answer) {
+        if let Some(outbox) = inner.connections.get(&connection) {
+            outbox.push(&Reply::Done { changed: true });
+        }
+    }
 }
 
 /// Running operation `id` of connection `connection`.

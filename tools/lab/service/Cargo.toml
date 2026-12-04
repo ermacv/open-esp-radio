@@ -17,6 +17,7 @@ oer-tools-lab-board = { path = "../board" }
 oer-tools-lab-model = { path = "../model" }
 oer-tools-lab-records = { path = "../records" }
 oer-tools-lab-router = { path = "../router" }
+oer-tools-os-clock = { path = "../../os/clock" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
 rustix = { workspace = true, features = ["net"] }
@@ -24,6 +25,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+oer-tools-os-clock = { path = "../../os/clock", features = ["test-support"] }
 oer-tools-lab-client = { path = "../client", features = ["testing"] }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 tempfile = { workspace = true }

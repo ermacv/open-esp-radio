@@ -17,6 +17,7 @@ oer-tools-image-checks = { path = "../../image/checks" }
 oer-tools-lab-model = { path = "../../lab/model" }
 oer-tools-lab-records = { path = "../../lab/records" }
 oer-tools-lab-client = { path = "../../lab/client" }
+oer-tools-os-clock = { path = "../../os/clock" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }
