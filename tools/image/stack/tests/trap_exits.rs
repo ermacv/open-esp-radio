@@ -1,10 +1,55 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test code: a test may panic"
+)]
 //! The staged runtime's own trap entries and exit (`vectors.s`), with the
 //! entries and tables its build generates from each chip's facts, assembled
-//! by the repository's `rustc` as images assemble them: every entry passes
-//! the entry and exit checks, and each way of losing the interrupted state
-//! fails them.
-use super::*;
+//! by the pinned `rustc` as images assemble them: every entry passes the
+//! entry and exit checks, and each way of losing the interrupted state
+//! fails them. The program reaches rustc on its standard input; the
+//! generated files and the (mutated) `vectors.s` it includes are memfds of
+//! this process, and rustc writes only the linked program, into a build
+//! directory of the test's own under `CARGO_TARGET_TMPDIR`.
+
+use std::io::Write as _;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use oer_chips_family_facts::generate::{self, Vectors};
+use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, WorkingMemory};
+use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_tools_image_stack::{TrapEntry, exception_copies};
+
+mod toolchain;
+
+/// Run `body` over the facts of `elf`, read without a work budget.
+fn with_facts<R>(elf: &[u8], body: impl FnOnce(&ImageFacts<'_>) -> Result<R>) -> Result<R> {
+    let memory = WorkingMemory::new(1 << 32)?;
+    let facts = ImageFacts::new(elf, &[], &memory, &mut || Ok(()))?;
+    body(&facts)
+}
+
+/// `bytes` held in memory, and the path rustc opens them by:
+/// `/proc/<this process>/fd/<n>`. The descriptor closes on exec; it lives
+/// while the returned file does.
+fn held(name: &str, bytes: &[u8]) -> (std::fs::File, String) {
+    use std::os::fd::AsRawFd as _;
+    let mut memory = std::fs::File::from(
+        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
+    );
+    memory.write_all(bytes).unwrap();
+    let path = format!("/proc/{}/fd/{}", std::process::id(), memory.as_raw_fd());
+    (memory, path)
+}
+
+/// A build directory of this test binary's own, empty: one per program.
+fn build_directory() -> std::path::PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    // ORDERING: the counter only names directories apart; nothing else is
+    // read through it.
+    let index = NEXT.fetch_add(1, Ordering::Relaxed);
+    toolchain::build_directory("trap-exits", &index.to_string())
+}
 
 /// The runtime's hand-written trap assembly: the common entry and exit.
 const VECTORS: &str = include_str!("../../../../chips/family/platform/runtime/src/vectors.s");
@@ -29,26 +74,17 @@ fn runtime(vectors: &str, chip: &Vectors) -> Vec<u8> {
 /// [`runtime`] as a `cfg(oer_trace)` build assembles it when `trace`: each
 /// entry also records the interrupted `ra` in the hart's word.
 fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
-    let build = tempfile::Builder::new()
-        .prefix("vectors")
-        .tempdir()
-        .unwrap();
-    for (name, text) in [
-        ("generated.s", chip.assembly()),
-        ("vector-markers.rs", chip.vector_markers()),
-        ("stack-symbols.rs", chip.stack_symbols()),
-    ] {
-        std::fs::write(build.path().join(name), text).unwrap();
-    }
-    let path = build.path().join("vectors.s");
-    std::fs::write(&path, vectors).unwrap();
+    let generated = held("generated.s", chip.assembly().as_bytes());
+    let markers = held("vector-markers.rs", chip.vector_markers().as_bytes());
+    let symbols = held("stack-symbols.rs", chip.stack_symbols().as_bytes());
+    let vectors = held("vectors.s", vectors.as_bytes());
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let riscv = root.join("portable/riscv/src/lib.rs");
     let volatile = root.join("portable/mmio/src/volatile.rs");
     let tcontrol = root.join("chips/family/platform/runtime/src/stacks/tcontrol.rs");
     // Compile the runtime's frame declaration and assembly invocation verbatim:
     // adding or changing an operand must affect this fixture as well. Only the
-    // include paths change to select this test's generated files and mutations.
+    // includes change, to this test's generated files and mutations.
     let trap = include_str!("../../../../chips/family/platform/runtime/src/trap.rs")
         .split_once("\n/// Vectors of a hart's CLIC")
         .unwrap()
@@ -61,11 +97,13 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
         .split_once("core::arch::global_asm!(")
         .unwrap();
     let assembly = format!("core::arch::global_asm!({assembly}")
-        .replace("env!(\"OUT_DIR\")", &format!("{:?}", build.path()))
-        .replace("\"/vectors.s\"", "\"/generated.s\"")
+        .replace(
+            "include_str!(concat!(env!(\"OUT_DIR\"), \"/vectors.s\"))",
+            &format!("include_str!({:?})", generated.1),
+        )
         .replace(
             "include_str!(\"vectors.s\")",
-            &format!("include_str!({path:?})"),
+            &format!("include_str!({:?})", vectors.1),
         );
     // The fixture builds without the image's cfg: a trace build selects the
     // traced operands and template by hand, and gives them their word.
@@ -81,7 +119,15 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     } else {
         (assembly, "")
     };
-    let layout = layout.replace("env!(\"OUT_DIR\")", &format!("{:?}", build.path()));
+    let layout = layout
+        .replace(
+            "include!(concat!(env!(\"OUT_DIR\"), \"/stack-symbols.rs\"))",
+            &format!("include!({:?})", symbols.1),
+        )
+        .replace(
+            "include!(concat!(env!(\"OUT_DIR\"), \"/vector-markers.rs\"))",
+            &format!("include!({:?})", markers.1),
+        );
     let tables = chip.vector_tables().expect("vector tables");
     let harts = chip.harts;
     let slots = chip.slots;
@@ -160,35 +206,43 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {{
         }
     }
     let link: Vec<&str> = link.iter().map(String::as_str).collect();
-    compiled_linking(&source, &link, "s")
+    let directory = build_directory();
+    std::fs::read(toolchain::program_elf(&directory, &source, "s", &link)).unwrap()
 }
 
 /// Check every vector of `elf` with the interrupt check and the exception
 /// entry with the entry check; the vectors by slot.
 fn checked(elf: &[u8]) -> Result<(Vec<Option<TrapEntry>>, TrapEntry)> {
     with_facts(elf, |facts| {
-        let slots = crate::vector_table(facts, "_runtime_mtvt", &mut || Ok(()))?;
+        let slots = oer_tools_image_stack::vector_table(facts, "_runtime_mtvt", &mut || Ok(()))?;
         let vectors = slots
             .into_iter()
             .map(|slot| {
-                slot.map(|entry| crate::interrupt_entry(facts, entry, &mut || Ok(())))
-                    .transpose()
+                slot.map(|entry| {
+                    oer_tools_image_stack::interrupt_entry(facts, entry, &mut || Ok(()))
+                })
+                .transpose()
             })
             .collect::<Result<Vec<_>>>()?;
         let exception = facts
             .file()
             .address("_start_trap")
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "no _start_trap"))?;
-        let exception = crate::trap_entry(facts, exception as u32, &mut || Ok(()))?;
+        let exception = u32::try_from(exception)
+            .map_err(|_| Error::new(ErrorCode::Integrity, "_start_trap beyond RV32"))?;
+        let exception = oer_tools_image_stack::trap_entry(facts, exception, &mut || Ok(()))?;
         Ok((vectors, exception))
     })
 }
 
 fn address(elf: &[u8], name: &str) -> u32 {
-    oer_tools_analysis_elf::Elf::parse(elf)
-        .unwrap()
-        .address(name)
-        .unwrap() as u32
+    u32::try_from(
+        oer_tools_analysis_elf::Elf::parse(elf)
+            .unwrap()
+            .address(name)
+            .unwrap(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -201,7 +255,7 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
         let slots = chip.slots as usize;
         assert_eq!(vectors.len(), slots * chip.harts as usize, "{id}");
         for (slot, vector) in vectors.iter().enumerate() {
-            let line = (slot % slots) as u32;
+            let line = u32::try_from(slot % slots).unwrap();
             match vector {
                 Some(vector) => {
                     assert!((1..chip.lines).contains(&line), "{id} slot {slot}");
@@ -278,10 +332,10 @@ fn broken(from: &str, to: &str) -> String {
 
 /// The first failure of the checks on `vectors`.
 fn failure(vectors: &str) -> String {
-    match checked(&runtime(vectors, &s31())) {
-        Ok(_) => panic!("the broken entry passes"),
-        Err(error) => error.message,
-    }
+    checked(&runtime(vectors, &s31()))
+        .map(drop)
+        .expect_err("the broken entry passes")
+        .message
 }
 
 #[test]

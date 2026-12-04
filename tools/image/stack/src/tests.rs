@@ -19,9 +19,6 @@ mod task_polls;
 #[path = "reached_cut_tests.rs"]
 mod reached_cut;
 
-#[path = "trap_exit_tests.rs"]
-mod trap_exits;
-
 /// Working memory of a test's analysis: no test comes near it.
 const TEST_MEMORY: u64 = 1 << 32;
 
@@ -1962,180 +1959,26 @@ fn a_relocated_data_word_takes_a_function_s_address() {
     assert!(!address_taken(&elf, TEXT + 4).unwrap());
 }
 
-/// `source`, a `no_std` program with an `_start`, compiled and linked for
-/// RV32 by the repository's `rustc` with debug information and the link's
+/// The committed fixtures (`fixtures/README.md`), which
+/// `tests/fixtures.rs` rebuilds.
+#[expect(
+    dead_code,
+    reason = "a fixture's build and sources are tests/fixtures.rs's, which rebuilds it"
+)]
+#[path = "../fixtures/catalog.rs"]
+mod catalog;
+
+/// The committed fixture `name` (`fixtures/README.md`): a program the
+/// pinned toolchain built for RV32 with debug information and the link's
 /// relocations kept, as images are.
-/// A build directory no other call shares: tests compiling one program run
-/// in parallel.
-fn build_directory(kind: &str) -> tempfile::TempDir {
-    tempfile::Builder::new().prefix(kind).tempdir().unwrap()
+pub(crate) fn fixture(name: &str) -> Vec<u8> {
+    catalog::FIXTURES
+        .iter()
+        .find(|fixture| fixture.name == name)
+        .unwrap_or_else(|| panic!("no fixture `{name}`"))
+        .elf
+        .to_vec()
 }
-
-pub(crate) fn compiled(source: &str) -> Vec<u8> {
-    compiled_linking(source, &[], "s")
-}
-
-/// [`compiled`], with the extra linker arguments `link`.
-fn compiled_linking(source: &str, link: &[&str], optimization: &str) -> Vec<u8> {
-    let build = build_directory("program");
-    let directory = build.path();
-    let input = directory.join("main.rs");
-    let output = directory.join("main.elf");
-    std::fs::write(&input, source).unwrap();
-    let status = std::process::Command::new("rustc")
-        // Frames come from `.stack_sizes`, as for images.
-        .env("RUSTC_BOOTSTRAP", "1")
-        .args(["-Z", "emit-stack-sizes"])
-        .args(["--edition", "2024", "--crate-type", "bin"])
-        .args(["--target", "riscv32imafc-unknown-none-elf"])
-        .args([
-            "-C",
-            &format!("opt-level={optimization}"),
-            "-C",
-            "debuginfo=2",
-            "-C",
-            "panic=abort",
-        ])
-        .args(["-C", "link-arg=--emit-relocs", "-C", "link-arg=-e_start"])
-        // `keep`, which a program defines to hold what `_start` does not
-        // reach, survives the link's garbage collection.
-        .args(["-C", "link-arg=--undefined=keep"])
-        .args(
-            link.iter()
-                .flat_map(|argument| ["-C".to_owned(), format!("link-arg={argument}")]),
-        )
-        .arg("-o")
-        .arg(&output)
-        .arg(&input)
-        .status()
-        .unwrap();
-    assert!(status.success());
-
-    std::fs::read(&output).unwrap()
-}
-
-/// `program` linked against the library crate `shared` built from `library`
-/// at `library_debuginfo`, with several codegen units each, as images are.
-fn compiled_with_library(library: &str, library_debuginfo: &str, program: &str) -> Vec<u8> {
-    compiled_named_library(library, library_debuginfo, program, "shared", "main")
-}
-
-fn compiled_named_library(
-    library: &str,
-    library_debuginfo: &str,
-    program: &str,
-    library_name: &str,
-    program_name: &str,
-) -> Vec<u8> {
-    let build = build_directory("library");
-    let directory = build.path();
-    let rustc = |debuginfo: &str, arguments: &[&std::ffi::OsStr]| {
-        let status = std::process::Command::new("rustc")
-            .env("RUSTC_BOOTSTRAP", "1")
-            .args(["-Z", "emit-stack-sizes"])
-            .args(["--edition", "2024"])
-            .args(["--target", "riscv32imafc-unknown-none-elf"])
-            .args(["-C", "opt-level=s", "-C", "panic=abort"])
-            .arg("-C")
-            .arg(format!("debuginfo={debuginfo}"))
-            .args(["-C", "codegen-units=4"])
-            .args(arguments)
-            .status()
-            .unwrap();
-        assert!(status.success());
-    };
-    let library_source = directory.join("shared.rs");
-    let program_source = directory.join("main.rs");
-    let output = directory.join("main.elf");
-    std::fs::write(&library_source, library).unwrap();
-    std::fs::write(&program_source, program).unwrap();
-    rustc(
-        library_debuginfo,
-        &[
-            "--crate-type".as_ref(),
-            "rlib".as_ref(),
-            "--crate-name".as_ref(),
-            library_name.as_ref(),
-            "--out-dir".as_ref(),
-            directory.as_os_str(),
-            library_source.as_os_str(),
-        ],
-    );
-    let rlib = directory.join(format!("lib{library_name}.rlib"));
-    let mut extern_shared = std::ffi::OsString::from(format!("{library_name}="));
-    extern_shared.push(&rlib);
-    rustc(
-        "2",
-        &[
-            "--crate-type".as_ref(),
-            "bin".as_ref(),
-            "--crate-name".as_ref(),
-            program_name.as_ref(),
-            "--extern".as_ref(),
-            extern_shared.as_os_str(),
-            "-C".as_ref(),
-            "link-arg=--emit-relocs".as_ref(),
-            "-C".as_ref(),
-            "link-arg=-e_start".as_ref(),
-            "-C".as_ref(),
-            "link-arg=--undefined=keep".as_ref(),
-            "-o".as_ref(),
-            output.as_os_str(),
-            program_source.as_os_str(),
-        ],
-    );
-
-    std::fs::read(&output).unwrap()
-}
-
-const SHARED_LIBRARY: &str = r#"
-#![no_std]
-pub struct Payload<T> {
-    pub value: T,
-    pub tag: u16,
-}
-
-#[inline(never)]
-pub fn consume(payload: &mut Payload<u32>, extra: Option<&u8>) -> u32 {
-    payload.tag = payload.tag.wrapping_add(1);
-    payload.value + extra.map_or(0, |extra| u32::from(*extra))
-}
-"#;
-
-const SHARED_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-use shared::Payload;
-
-static mut HOOK: Option<fn(&mut Payload<u32>, Option<&u8>) -> u32> = None;
-
-mod local {
-    #[inline(never)]
-    pub fn replace(payload: &mut shared::Payload<u32>, _: Option<&u8>) -> u32 {
-        payload.value = 0;
-        1
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep(on: bool) {
-    unsafe { HOOK = Some(if on { shared::consume } else { local::replace }) };
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start() -> ! {
-    let mut payload = Payload { value: 7, tag: 0 };
-    if let Some(hook) = unsafe { HOOK } {
-        core::hint::black_box(hook(&mut payload, None));
-    }
-    loop {}
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
-}
-"#;
 
 /// The soundness of matching Rust-ABI fields by type name rests on rustc
 /// naming one type identically in every crate and codegen unit: a field
@@ -2143,7 +1986,7 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 /// another unit.
 #[test]
 fn a_type_named_in_another_crate_or_unit_still_matches() {
-    let elf = compiled_with_library(SHARED_LIBRARY, "2", SHARED_PROGRAM);
+    let elf = fixture("shared-library");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |name: &str| {
@@ -2182,65 +2025,11 @@ fn a_type_named_in_another_crate_or_unit_still_matches() {
     );
 }
 
-const MERGED_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-
-static mut UNSIGNED: Option<fn(u32) -> u32> = None;
-static mut SIGNED: Option<fn(i32) -> i32> = None;
-
-#[inline(never)]
-#[unsafe(no_mangle)]
-fn step_unsigned(value: u32) -> u32 {
-    value.wrapping_mul(3).wrapping_add(1)
-}
-
-#[inline(never)]
-#[unsafe(no_mangle)]
-fn step_signed(value: i32) -> i32 {
-    value.wrapping_mul(3).wrapping_add(1)
-}
-
-#[inline(never)]
-fn halve_signed(value: i32) -> i32 {
-    value / 2
-}
-
-#[inline(never)]
-fn halve_unsigned(value: u32) -> u32 {
-    value >> 1
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep(on: bool) {
-    unsafe {
-        UNSIGNED = Some(if on { step_unsigned } else { halve_unsigned });
-        SIGNED = Some(if on { step_signed } else { halve_signed });
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start() -> ! {
-    if let Some(signed) = unsafe { SIGNED } {
-        core::hint::black_box(signed(1));
-    }
-    if let Some(unsigned) = unsafe { UNSIGNED } {
-        core::hint::black_box(unsigned(1));
-    }
-    loop {}
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
-}
-"#;
-
 /// Function merging puts `step_signed` and `step_unsigned` at one address.
 /// Auditing all aliases' storage uses preserves it for either field type.
 #[test]
 fn a_merged_function_of_another_type_stays_a_candidate() {
-    let elf = compiled(MERGED_PROGRAM);
+    let elf = fixture("merged");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |name: &str| {
@@ -2281,48 +2070,10 @@ fn a_merged_function_of_another_type_stays_a_candidate() {
     }
 }
 
-const LIMITED_LIBRARY: &str = r#"
-#![no_std]
-#[inline(never)]
-pub fn limited(value: u32) -> u32 {
-    value.wrapping_mul(5) ^ 0x55
-}
-"#;
-
-const LIMITED_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-
-static mut HOOK: Option<fn(u32) -> u32> = None;
-
-#[inline(never)]
-fn local(value: u32) -> u32 {
-    value >> 3
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep(on: bool) {
-    unsafe { HOOK = Some(if on { shared::limited } else { local }) };
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start() -> ! {
-    if let Some(hook) = unsafe { HOOK } {
-        core::hint::black_box(hook(1));
-    }
-    loop {}
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
-}
-"#;
-
 /// Limited DWARF cannot turn an unproven storage use into an exclusion.
 #[test]
 fn a_function_of_a_unit_without_types_stays_a_candidate() {
-    let elf = compiled_with_library(LIMITED_LIBRARY, "limited", LIMITED_PROGRAM);
+    let elf = fixture("limited-library");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |name: &str| {
@@ -2359,72 +2110,9 @@ fn a_function_of_a_unit_without_types_stays_a_candidate() {
     );
 }
 
-const WAKER_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-use core::task::{RawWaker, RawWakerVTable, Waker};
-
-static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, wake, by_ref, drop);
-
-fn mark(value: u32) {
-    unsafe { core::ptr::write_volatile(0x1000 as *mut u32, value) }
-}
-unsafe fn clone(data: *const ()) -> RawWaker {
-    mark(1);
-    RawWaker::new(data, &VTABLE)
-}
-unsafe fn wake(_: *const ()) {
-    let mut buffer = [0_u32; 32];
-    for (i, word) in buffer.iter_mut().enumerate() {
-        unsafe { core::ptr::write_volatile(word, i as u32) };
-    }
-    mark(buffer[3]);
-}
-unsafe fn by_ref(_: *const ()) {
-    mark(3);
-}
-unsafe fn drop(_: *const ()) {
-    mark(4);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start(waker: &Waker) {
-    waker.wake_by_ref();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep() -> *const RawWakerVTable {
-    &VTABLE
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    loop {}
-}
-"#;
-
-/// [`WAKER_PROGRAM`] with a second vtable a kept waker carries.
-fn second_vtable_program() -> String {
-    WAKER_PROGRAM.replace(
-        "#[panic_handler]",
-        r#"static OTHER: RawWakerVTable = RawWakerVTable::new(other_clone, by_ref, by_ref, drop);
-unsafe fn other_clone(data: *const ()) -> RawWaker {
-    mark(5);
-    RawWaker::new(data, &OTHER)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep_other() -> *const RawWakerVTable {
-    &OTHER
-}
-
-#[panic_handler]"#,
-    )
-}
-
 #[test]
 fn a_waker_call_reaches_its_slot_of_the_one_waker_vtable() {
-    let elf = compiled(WAKER_PROGRAM);
+    let elf = fixture("waker");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (dwarf, types) = debug(&elf);
     let vtable = census(&elf, &dwarf, &types, &analysis)
@@ -2502,9 +2190,9 @@ fn census(
     })
 }
 
-/// The census of `source`, linked keeping `undefined` too.
-fn census_of(source: &str, undefined: &str) -> Result<Option<[u32; 4]>> {
-    let elf = compiled_linking(source, &[&format!("--undefined={undefined}")], "s");
+/// The census of the fixture `name`.
+fn census_of(name: &str) -> Result<Option<[u32; 4]>> {
+    let elf = fixture(name);
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (dwarf, types) = debug(&elf);
     census(&elf, &dwarf, &types, &analysis)
@@ -2512,7 +2200,7 @@ fn census_of(source: &str, undefined: &str) -> Result<Option<[u32; 4]>> {
 
 #[test]
 fn a_second_waker_vtable_fails_the_image() {
-    let error = census_of(&second_vtable_program(), "keep_other").unwrap_err();
+    let error = census_of("second-vtable-keep-other").unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
     assert!(
         error.message.contains("two waker vtables"),
@@ -2521,22 +2209,13 @@ fn a_second_waker_vtable_fails_the_image() {
     );
     // The link discards the second one with `keep_other`: its DWARF location
     // is a tombstone outside every section, and the census counts one.
-    assert!(
-        census_of(&second_vtable_program(), "keep")
-            .unwrap()
-            .is_some()
-    );
+    assert!(census_of("second-vtable-keep").unwrap().is_some());
 }
 
 #[test]
 fn a_waker_vtable_in_writable_data_is_counted() {
-    let source = WAKER_PROGRAM
-        .replace(
-            "static VTABLE: RawWakerVTable",
-            "static mut VTABLE: RawWakerVTable",
-        )
-        .replace("&VTABLE", "unsafe { &*&raw const VTABLE }");
-    let elf = compiled(&source);
+    // `VTABLE` is `static mut`.
+    let elf = fixture("writable-vtable");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (dwarf, types) = debug(&elf);
     let vtable = census(&elf, &dwarf, &types, &analysis)
@@ -2555,13 +2234,7 @@ fn a_waker_vtable_in_writable_data_is_counted() {
     })
     .unwrap();
     // A second one there still fails the image.
-    let second = second_vtable_program()
-        .replace(
-            "static OTHER: RawWakerVTable",
-            "static mut OTHER: RawWakerVTable",
-        )
-        .replace("&OTHER", "unsafe { &*&raw const OTHER }");
-    let error = census_of(&second, "keep_other").unwrap_err();
+    let error = census_of("writable-vtable-second").unwrap_err();
     assert!(error.message.contains("two waker vtables"), "{error:?}");
 }
 
@@ -2569,27 +2242,13 @@ fn a_waker_vtable_in_writable_data_is_counted() {
 fn a_waker_clone_address_outside_a_vtable_fails_the_census() {
     // Code holding a clone function's address could build a vtable at run
     // time; so could a lone pointer to it in data.
-    for (kept, undefined) in [
-        (
-            r#"#[unsafe(no_mangle)]
-pub extern "C" fn keep_clone() -> unsafe fn(*const ()) -> RawWaker {
-    clone
-}
-"#,
-            "keep_clone",
-        ),
-        (
-            r#"static CLONE: unsafe fn(*const ()) -> RawWaker = clone;
-#[unsafe(no_mangle)]
-pub extern "C" fn keep_clone() -> *const unsafe fn(*const ()) -> RawWaker {
-    &CLONE
-}
-"#,
-            "keep_clone",
-        ),
+    // `keep_clone` returns the clone function, or a pointer to a static
+    // holding it.
+    for name in [
+        "clone-outside-vtable-function",
+        "clone-outside-vtable-pointer",
     ] {
-        let source = WAKER_PROGRAM.replace("#[panic_handler]", &format!("{kept}#[panic_handler]"));
-        let error = census_of(&source, undefined).unwrap_err();
+        let error = census_of(name).unwrap_err();
         assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
         assert!(
             error.message.contains("outside a waker vtable")
@@ -2603,16 +2262,7 @@ pub extern "C" fn keep_clone() -> *const unsafe fn(*const ()) -> RawWaker {
 #[test]
 fn a_typed_waker_vtable_without_its_layout_fails_the_census() {
     // A `RawWakerVTable` in `.bss` is written at run time.
-    let source = WAKER_PROGRAM.replace(
-        "#[panic_handler]",
-        r#"static mut SLOT: core::mem::MaybeUninit<RawWakerVTable> = core::mem::MaybeUninit::uninit();
-#[unsafe(no_mangle)]
-pub extern "C" fn keep_slot() -> *mut core::mem::MaybeUninit<RawWakerVTable> {
-    &raw mut SLOT
-}
-#[panic_handler]"#,
-    );
-    let error = census_of(&source, "keep_slot").unwrap_err();
+    let error = census_of("vtable-without-layout").unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
     assert!(
         error.message.contains("static `RawWakerVTable`"),
@@ -2621,55 +2271,11 @@ pub extern "C" fn keep_slot() -> *mut core::mem::MaybeUninit<RawWakerVTable> {
     );
 }
 
-/// A library built with line tables only, as the precompiled `core` is: its
-/// DWARF states no function's return. Its waker's clone function takes
-/// `CLONE_BODY` as its body.
-const UNTYPED_WAKER_LIBRARY: &str = r#"
-#![no_std]
-use core::task::{RawWaker, RawWakerVTable, Waker};
-
-pub static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, nothing, nothing, nothing);
-
-unsafe fn clone(data: *const ()) -> RawWaker {
-    CLONE_BODY
-}
-unsafe fn nothing(_: *const ()) {
-    unsafe { core::ptr::write_volatile(0x1000 as *mut u32, 7) }
-}
-
-#[inline(never)]
-pub fn waker() -> Waker {
-    unsafe { Waker::from_raw(RawWaker::new(core::ptr::null(), &VTABLE)) }
-}
-"#;
-
-/// A program keeping the untyped library's waker.
-const UNTYPED_WAKER_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start(waker: &core::task::Waker) {
-    waker.wake_by_ref();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep() {
-    core::mem::forget(shared::waker());
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    loop {}
-}
-"#;
-
-/// The census of `program` linked with the untyped library whose clone
-/// function's body is `clone`, and whether the DWARF leaves the counted
-/// vtable's clone function untyped.
-fn untyped_census(clone: &str, program: &str) -> (Result<Option<[u32; 4]>>, bool) {
-    let library = UNTYPED_WAKER_LIBRARY.replace("CLONE_BODY", clone);
-    let elf = compiled_with_library(&library, "line-tables-only", program);
+/// The census of the fixture `name`, a program linked with a library built
+/// with line tables only, and whether the DWARF leaves the counted vtable's
+/// clone function untyped.
+fn untyped_census(name: &str) -> (Result<Option<[u32; 4]>>, bool) {
+    let elf = fixture(name);
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (dwarf, types) = debug(&elf);
     let census = census(&elf, &dwarf, &types, &analysis);
@@ -2682,7 +2288,7 @@ fn untyped_census(clone: &str, program: &str) -> (Result<Option<[u32; 4]>>, bool
 fn an_untyped_waker_clone_heading_its_vtable_is_counted_by_layout() {
     // The clone function the DWARF gives no return type takes its vtable's
     // address, as `core`'s `Waker::noop` clone does.
-    let (census, untyped) = untyped_census("RawWaker::new(data, &VTABLE)", UNTYPED_WAKER_PROGRAM);
+    let (census, untyped) = untyped_census("untyped-clone-heading");
     assert!(
         census.unwrap().is_some(),
         "the census counts the untyped vtable"
@@ -2692,7 +2298,7 @@ fn an_untyped_waker_clone_heading_its_vtable_is_counted_by_layout() {
 
 #[test]
 fn an_untyped_row_of_function_pointers_its_head_does_not_name_fails_the_census() {
-    let (census, _) = untyped_census("let _ = data;\n    loop {}", UNTYPED_WAKER_PROGRAM);
+    let (census, _) = untyped_census("untyped-row");
     let error = census.unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
     assert!(
@@ -2704,13 +2310,8 @@ fn an_untyped_row_of_function_pointers_its_head_does_not_name_fails_the_census()
 
 #[test]
 fn a_typed_and_an_untyped_waker_vtable_are_two() {
-    let keep = "pub extern \"C\" fn keep() -> *const RawWakerVTable {\n    &VTABLE\n}";
-    assert!(WAKER_PROGRAM.contains(keep));
-    let program = WAKER_PROGRAM.replace(
-        keep,
-        "pub extern \"C\" fn keep() -> *const RawWakerVTable {\n    core::mem::forget(shared::waker());\n    &VTABLE\n}",
-    );
-    let (census, _) = untyped_census("RawWaker::new(data, &VTABLE)", &program);
+    // The program's `keep` also keeps the untyped library's waker.
+    let (census, _) = untyped_census("typed-and-untyped-vtables");
     let error = census.unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity, "{error:?}");
     assert!(
@@ -2851,76 +2452,9 @@ fn a_hart_stacks_one_interrupt_per_level_and_an_exception() {
     );
 }
 
-const HOOK_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-
-static mut HOOK: Option<fn(u32) -> u32> = None;
-static mut OTHER: Option<fn(u8)> = None;
-static mut NEGATE: Option<fn(i32) -> i32> = None;
-
-#[inline(never)]
-fn shallow(value: u32) -> u32 {
-    value + 1
-}
-
-#[inline(never)]
-fn twice(value: u32) -> u32 {
-    value * 2
-}
-
-#[inline(never)]
-fn negate(value: i32) -> i32 {
-    -value
-}
-
-#[inline(never)]
-fn halve(value: i32) -> i32 {
-    value / 2
-}
-
-#[inline(never)]
-fn deep(value: u8) {
-    let mut buffer = [0u32; 64];
-    for (i, word) in buffer.iter_mut().enumerate() {
-        unsafe { core::ptr::write_volatile(word, i as u32 + u32::from(value)) };
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep(on: bool) {
-    unsafe {
-        HOOK = Some(if on { shallow } else { twice });
-        if on {
-            OTHER = Some(deep);
-        }
-        if let Some(other) = OTHER {
-            other(1);
-        }
-        NEGATE = Some(if on { negate } else { halve });
-        if let Some(negate) = NEGATE {
-            core::hint::black_box(negate(1));
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start(value: u32) -> u32 {
-    match unsafe { HOOK } {
-        Some(hook) => hook(value),
-        None => 0,
-    }
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    loop {}
-}
-"#;
-
 #[test]
 fn a_call_through_a_static_preserves_functions_with_unknown_stores() {
-    let elf = compiled(HOOK_PROGRAM);
+    let elf = fixture("hook");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |name: &str| {
@@ -3100,46 +2634,9 @@ fn a_bound_assumes_what_the_resolutions_it_takes_assume() {
     );
 }
 
-const WRITER_PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-
-static mut LEVEL: u8 = 0;
-
-#[inline(always)]
-fn writer(value: u8) {
-    unsafe { core::ptr::write_volatile(&raw mut LEVEL, value) };
-}
-
-#[inline(never)]
-fn start_up() {
-    writer(1);
-}
-
-#[inline(never)]
-fn elsewhere(value: u8) {
-    writer(value);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn _start() -> ! {
-    start_up();
-    elsewhere(2);
-    loop {}
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn keep() {}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
-}
-"#;
-
 #[test]
 fn every_inlined_copy_of_a_function_is_found_with_its_callers() {
-    let elf = compiled(WRITER_PROGRAM);
+    let elf = fixture("writer");
     let (dwarf, _) = debug(&elf);
     let found = dwarf.instances(&["main::writer", "main::absent"]);
     assert!(found["main::absent"].is_empty());
@@ -3441,8 +2938,8 @@ fn image_tables_read_a_labelled_table_a_sized_object_or_a_bounded_run() {
 fn shared_sections_give_the_inline_chain_copied_ones_give() {
     // The analysis's symbolizer reads its sections as ranges of the ELF's
     // bytes; the copying one reads each section's own copy.
-    for program in [WAKER_PROGRAM, WRITER_PROGRAM] {
-        let elf = compiled(program);
+    for name in ["waker", "writer"] {
+        let elf = fixture(name);
         let (dwarf, _) = debug(&elf);
         let copied = oer_tools_analysis_elf::dwarf::Symbolizer::new(&elf).unwrap();
         let mut inlined = 0;
@@ -3476,7 +2973,7 @@ fn the_analyzers_own_structures_fail_on_working_memory() {
         assert!(error.memory.is_some(), "{error:?}");
     };
     let tiny = WorkingMemory::new(1).unwrap();
-    let elf = compiled(WAKER_PROGRAM);
+    let elf = fixture("waker");
     let shared = std::rc::Rc::from(&elf[..]);
     limited(
         crate::read_debug(&shared, &mut kept(&tiny), &mut || Ok(()))
@@ -3540,7 +3037,8 @@ fn the_analyzers_own_structures_fail_on_working_memory() {
 #[test]
 fn a_compressed_debug_section_is_an_error_not_a_read() {
     // `oer-tools-analysis-elf` reads no compressed section; the analysis fails closed.
-    let compressed = compiled_linking(WRITER_PROGRAM, &["--compress-debug-sections=zlib"], "s");
+    // The writer linked with `--compress-debug-sections=zlib`.
+    let compressed = fixture("writer-compressed");
     let error = crate::read_debug(
         &std::rc::Rc::from(&compressed[..]),
         &mut ledger(),
@@ -3678,10 +3176,9 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
 
 #[test]
 fn removing_unproven_declaration_exclusion_exposes_an_unresolved_callee() {
-    let source = HOOK_PROGRAM
-        .replace("#[inline(never)]\nfn deep", "#[unsafe(no_mangle)]\n#[inline(never)]\npub fn deep")
-        .replace("fn deep(value: u8) {", "fn deep(value: u8) {\n    let callback: fn() = unsafe { core::mem::transmute(usize::from(value)) };\n    callback();");
-    let elf = compiled(&source);
+    // The hook program with `deep` exported, and calling a function
+    // pointer it makes from its argument.
+    let elf = fixture("hook-exposed-callee");
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |needle: &str| {

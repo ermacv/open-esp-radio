@@ -2794,8 +2794,10 @@ dependencies = [
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-analysis-riscv-program",
+ "oer-tools-os-process",
+ "oer-tools-repository-toolchain",
+ "rustix",
  "serde",
- "tempfile",
  "toml",
 ]
 
