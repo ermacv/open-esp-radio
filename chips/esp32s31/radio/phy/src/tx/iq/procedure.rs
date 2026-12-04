@@ -851,3 +851,33 @@ pub(crate) fn tx_iq_init<
         calibration_performed: true,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{gain_delta, phase_delta};
+
+    /// `phy_txiq_cover`'s corrections from a mismatch power's pair: the
+    /// gain's `((b - a) * 0x800 / min + 0x10) >> 5` and the phase's
+    /// `((a - b) * 0x1000 / (a + b) + 8) >> 4`, each divisor's zero one, the
+    /// shifts arithmetic and the result's low byte kept.
+    #[test]
+    fn the_corrections_are_the_vendor_s_rounded_ratios() {
+        for (pair, gain, phase) in [
+            ([256, 288], 8, -15),
+            ([288, 256], -8, 15),
+            ([256, 256], 0, 0),
+            // A zero minimum is one: (2048 + 16) >> 5 = 64; the phase's
+            // (-4096 + 8) >> 4 = -256 keeps its low byte, 0.
+            ([0, 1], 64, 0),
+            // A zero sum is one: (8192 + 8) >> 4 = 512, its low byte 0; the
+            // gain's (4096 + 16) >> 5 = 128 is -128 in its byte.
+            ([1, -1], -128, 0),
+        ] {
+            assert_eq!(
+                (gain_delta(pair), phase_delta(pair)),
+                (gain, phase),
+                "{pair:?}"
+            );
+        }
+    }
+}
