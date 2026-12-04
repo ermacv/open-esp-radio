@@ -100,7 +100,7 @@ impl RunControl for Budget {
             self.checks = 0;
             if Instant::now() > self.deadline {
                 return Err(Error::new(
-                    ErrorCode::ResourceLimited,
+                    ErrorCode::TimedOut,
                     "the image analysis exceeds its time limit",
                 ));
             }

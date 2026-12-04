@@ -1199,21 +1199,6 @@ impl PhyState {
         }
     }
 
-    /// Force the next diagnostic power child to regenerate its real gain bank.
-    #[cfg(oer_debug_control)]
-    pub(crate) fn force_power_tracking_debug(&mut self) {
-        use crate::tracking::power::{PhyTxPowerTrackingRequest, decide_tx_power_tracking};
-        let gain = decide_tx_power_tracking(
-            PhyTxPowerTrackingRequest {
-                enabled: true,
-                wifi_channel: self.current_wifi_channel(),
-            },
-            self.tx_power_tracking_parameters(self.tx_power_tracking_slow() != 0),
-        )
-        .gain_base;
-        self.wifi.tracking_gain_base = (gain as u8).wrapping_add(1);
-    }
-
     /// Commit a completed tracking transaction to the live radio owner.
     pub fn apply_tx_power_tracking_outcome(&mut self, outcome: PhyTxPowerTrackingOutcome) {
         if !outcome.gain_updated {

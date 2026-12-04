@@ -4,6 +4,7 @@
 //! branch offsets, the addresses of loaded data and the stored addresses
 //! sized symbols contain are not part of it.
 use crate::*;
+use oer_tools_analysis_function_identity::correspond::Evidence;
 
 /// Where an MMIO access lands.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -150,14 +151,44 @@ pub enum MmioFunctionState {
     Absent,
 }
 
+/// One function of a build, by its place: the input, the object member and
+/// the symbol that define it, and its symbol name as the build spells it.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MmioFunction {
+    /// The build's input, by position among its `ROLE=PATH`s.
+    pub input: u64,
+    /// The archive member, empty for a standalone ELF.
+    pub member: String,
+    pub symbol: SymbolId,
+    /// The symbol name, its invalid UTF-8 replaced; empty for an unnamed
+    /// function.
+    pub name: String,
+}
+
+/// Which functions of the builds one entry is about: a pair, with how the
+/// correspondence established it, or a function only one build has.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum MmioCounterparts {
+    Pair {
+        old: MmioFunction,
+        new: MmioFunction,
+        evidence: Evidence,
+    },
+    /// No function of the new build is its counterpart or its candidate.
+    Old { function: MmioFunction },
+    /// No function of the old build is its counterpart or its candidate.
+    New { function: MmioFunction },
+}
+
 /// How one function's MMIO behavior differs between the builds. A function
 /// one build lacks is all added or all removed; one a build blocks has no
 /// accesses compared, only its state.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MmioFunctionChange {
-    /// The demangled name without crate disambiguators.
-    pub function: String,
+    pub counterparts: MmioCounterparts,
     /// What each build knows of it: old, new.
     pub state: [MmioFunctionState; 2],
     /// Whether each build's analysis of it is complete: an access missing
@@ -171,16 +202,46 @@ pub struct MmioFunctionChange {
     pub unresolved: [u64; 2],
 }
 
-/// A function no difference is seen in, although a build blocks it or
-/// analyzes it incompletely: an access may be unseen.
+/// A pair no difference is seen in, although a build blocks it or analyzes
+/// it incompletely: an access may be unseen.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MmioUncertainFunction {
-    pub function: String,
+    pub old: MmioFunction,
+    pub new: MmioFunction,
+    pub evidence: Evidence,
     /// What each build knows of it: old, new.
     pub state: [MmioFunctionState; 2],
     /// Whether each build's analysis of it is complete.
     pub complete: [bool; 2],
+}
+
+/// The build of a function.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MmioBuild {
+    Old,
+    New,
+}
+
+/// A function the correspondence leaves unpaired although the other build
+/// has candidates for it: none of them can be chosen, so its behavior is
+/// compared with none.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MmioAmbiguousFunction {
+    pub function: MmioFunction,
+    pub build: MmioBuild,
+    /// What its build knows of it: analyzed or blocked.
+    pub state: MmioFunctionState,
+    /// Whether its build's analysis of it is complete.
+    pub complete: bool,
+    pub accesses: Vec<MmioAccess>,
+    /// Accesses outside the stack whose address the analysis does not
+    /// resolve.
+    pub unresolved: u64,
+    /// Its candidates in the other build.
+    pub candidates: Vec<MmioFunction>,
 }
 
 /// The MMIO difference of two builds.
@@ -190,14 +251,19 @@ pub struct MmioDiff {
     pub ranges: Vec<ImageRegion>,
     /// Functions with MMIO accesses in each build: old, new.
     pub functions: [u64; 2],
-    /// Functions whose accesses differ, whose unresolved count does, or
-    /// whose state (analyzed, blocked, absent) does where that hides or
-    /// changes MMIO behavior, in name order.
+    /// Pairs and functions of one build whose accesses differ, whose
+    /// unresolved count does, or whose state (analyzed, blocked, absent)
+    /// does where that hides or changes MMIO behavior, in the order of their
+    /// demangled names.
     pub changes: Vec<MmioFunctionChange>,
-    /// Functions both builds define that `changes` does not list but whose
-    /// sameness is not shown: blocked or incompletely analyzed in a build,
-    /// in name order.
+    /// Pairs that `changes` does not list but whose sameness is not shown:
+    /// blocked or incompletely analyzed in a build, in the order of their
+    /// demangled names.
     pub uncertain: Vec<MmioUncertainFunction>,
+    /// Functions left unpaired with candidates where the function or a
+    /// candidate has MMIO accesses or is blocked, in the order of their
+    /// demangled names.
+    pub ambiguous: Vec<MmioAmbiguousFunction>,
     /// Functions each build blocks, old and new: their accesses are unknown.
     pub blocked: [u64; 2],
     /// Why code of each build was not analyzed, old and new: code no

@@ -63,8 +63,9 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// Schema of the `function-records` document
-/// (`{"schema":11,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...],"missing":[...]}`).
-pub const FUNCTION_RECORDS_SCHEMA: u32 = 11;
+/// (`{"schema":12,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`).
+/// A name no input defines is refused before the analysis.
+pub const FUNCTION_RECORDS_SCHEMA: u32 = 12;
 pub const FIELD_ACCESSES_SCHEMA: u32 = 7;
 pub const CALLERS_SCHEMA: u32 = 6;
 
@@ -109,7 +110,7 @@ pub struct FieldAccessesDocument {
 }
 
 /// The complete analysis of every function the request names, in input,
-/// object and symbol order, and the names no input defines.
+/// object and symbol order.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FunctionRecordsDocument {
@@ -127,8 +128,6 @@ pub struct FunctionRecordsDocument {
     /// The windows the analysis took as read-only.
     pub read_only: Vec<ReadOnlyWindow>,
     pub functions: Vec<NamedFunction>,
-    /// Requested names that no analyzed or blocked function carries.
-    pub missing: Vec<String>,
 }
 
 /// One function a `function-records` request names.
@@ -226,7 +225,7 @@ pub struct CallArgumentsDocument {
 }
 
 /// Schema of the `mmio-diff` document.
-pub const MMIO_DIFF_SCHEMA: u32 = 6;
+pub const MMIO_DIFF_SCHEMA: u32 = 7;
 
 /// The MMIO difference of two builds.
 #[derive(Clone, Debug, Serialize, Deserialize)]

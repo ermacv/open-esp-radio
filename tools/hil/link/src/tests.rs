@@ -103,6 +103,31 @@ fn a_missed_hello_is_asked_again_and_names_the_running_boot() {
     );
 }
 
+/// A boot whose Hello is lost shows itself by another frame: written
+/// before the device lets the link's waits go unanswered, it is the boot
+/// the link names when they end, however late its worker reads it.
+#[test]
+fn a_boot_shown_before_its_waits_go_unanswered_is_the_one_they_end_on() {
+    let (mut device, link) = Device::new(4);
+    device.send(0, Rejected(RejectReason::Busy));
+    device.unanswered();
+    assert_eq!(link.running_boot_id(), Some(4));
+    let server = thread::spawn(move || {
+        // The GetHello asked at half the timeout goes unanswered too.
+        let request = device.request().unwrap();
+        assert_eq!(request.key, GetHello::KEY);
+        device.unanswered();
+        device
+    });
+    assert_eq!(link.boot(TIMEOUT), Err(LinkError::NoHello));
+    assert_eq!(link.running_boot_id(), Some(4));
+    let device = server.join().unwrap();
+    assert_eq!(
+        device.now(),
+        START.saturating_add(oer_tools_os_clock::span(TIMEOUT))
+    );
+}
+
 #[test]
 fn no_response_leaves_the_request_unconfirmed_and_a_late_one_answers_nothing_else() {
     let (mut device, link) = Device::new(5);

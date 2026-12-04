@@ -1,11 +1,13 @@
 //! Vendor function provenance. A recovered fact cites the vendor function
 //! it came from in a `SOURCE` block (`crate::markers::source`, the one recogniser
 //! of that grammar, which tidy uses too), and the citation is registered with
-//! that function's [`fingerprint`] in the chip's provenance registry
+//! that function's fingerprint
+//! ([`oer_tools_analysis_function_identity::fingerprint`]) in the chip's provenance registry
 //! ([`registry`]): its check fails when a pinned artifact's function no
 //! longer matches its registered fingerprint. [`diff`] compares two
-//! revisions of an archive function by function, and `oer-tools-vendor-lineage`
-//! pairs functions across revisions by the same fingerprints.
+//! revisions of an archive function by function over the same identity's
+//! correspondence, by which `oer-tools-vendor-lineage` pairs functions across
+//! revisions too.
 
 #![expect(
     clippy::allow_attributes,
@@ -21,10 +23,6 @@
 )]
 #![expect(
     clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_precision_loss,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
@@ -47,7 +45,6 @@ pub mod markers;
 
 pub mod diff;
 mod files;
-pub mod fingerprint;
 pub mod registry;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

@@ -11,10 +11,12 @@ control, visit)` analyzes the selected functions of the given executables in pro
 and visits one `LibraryOutcome` per function, in input, object and symbol
 order:
 
-- `Analyzed`: the function, its records, control-flow coverage and value
-  semantics summary; `complete()` requires both to be complete;
-- `Blocked`: a function that cannot be analyzed, with the error; its behavior
-  is unknown;
+- `Analyzed`: the function, the name of the archive member that defines it
+  (`member`, none for an object that is no member), its records,
+  control-flow coverage and value semantics summary; `complete()` requires
+  both to be complete;
+- `Blocked`: a function that cannot be analyzed, with its `member` and the
+  error; its behavior is unknown;
 - `Gap`: code no function is selected from, such as an object that is not a
   supported RV32 ELF, an unavailable thin member or an executable section with
   no function symbol.
@@ -77,7 +79,7 @@ the operation, and a completed analysis is never discarded for them. A
 relocation to a `.L` local label in a read-only string section
 (`SHF_STRINGS`) shows the escaped text there in quotes; labels of other data,
 such as jump tables, get no text. The JSON document is
-`{"schema":11,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...],"missing":[...]}`:
+`{"schema":12,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`:
 an `analyzed` function carries its coverage, its value-semantics summary,
 `complete` and every record (instructions, blocks, edges, references,
 expressions, values, memory accesses, conditions and return values); a
@@ -86,8 +88,9 @@ expressions, values, memory accesses, conditions and return values); a
 duplicates) from `{kind: "target-set", site, targets}` (the complete sorted
 union of possible targets, without entry or case numbers). The human view
 prints table entries/cases only for `table`, and `jump targets` for a set.
-`missing` lists the names no
-input defines, and the command then exits with failure. `--working-memory-mib`,
+A `--function` name that no input defines as a function is refused with
+`not-found` before the analysis, as every query by name is (see
+[names](../interfaces-formats/README.md#names-and-exit-status)). `--working-memory-mib`,
 `--timeout-secs` and `--max-work-units` bound the analysis cooperatively.
 
 ### Field accesses

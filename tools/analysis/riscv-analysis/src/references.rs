@@ -35,9 +35,12 @@ impl<'a> PreparedReferences<'a> {
         memory: &'a WorkingMemory,
         c: &mut dyn RunControl,
     ) -> Result<Self> {
+        // INVARIANT: the object preparation sorts each section's relocations
+        // by offset (`blobray-artifacts` `function.rs`). Removed by a sorted
+        // relocation slice type that sort issues.
         if raw.windows(2).any(|w| w[0].offset > w[1].offset) {
             return Err(Error::new(
-                ErrorCode::Integrity,
+                ErrorCode::Invariant,
                 "relocation table is not sorted by offset",
             ));
         }

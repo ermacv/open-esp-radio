@@ -88,7 +88,8 @@ index value is claimed to occur.
 
 `--address ADDR` (repeatable) keeps the observations in that 32-bit word and
 an indexed observation whose progression may reach it, and
-`--function NAME` (repeatable) those of that function; blocked functions it
+`--function NAME` (repeatable) those of that function, a name no input defines
+as a function being refused before the analysis; blocked functions it
 names, every gap and the summary are never filtered, so a selection cannot
 hide an incomplete analysis. `--analyze-named` (which requires `--function`)
 analyzes only the named functions, every definition of each name in every
@@ -319,23 +320,41 @@ data object of a static image (a DMA descriptor, a handler) also names that
 symbol's stable name and offset (`0x…(&name+offset)`). Identical accesses
 match first; of the rest, a pair whose words lie in the same symbol at the
 same offset matches (the object moved between the builds), then a pair
-storing the same value whatever symbol it lands in. Functions are matched across builds by their demangled
-name without crate disambiguators or legacy hashes, and every instance of a
-name is compared as one multiset, so symbol hashes, code layout, branch
-offsets and the addresses of loaded data never produce a difference. A
+storing the same value whatever symbol it lands in.
+
+A function is its place in its build: the input, the object (archive
+member) and the symbol that define it, so two static functions of one name
+and every unnamed function are entries of their own. The functions of the
+two builds are paired by the correspondence of
+[`oer-tools-analysis-function-identity`](../../../function-identity/README.md):
+the same symbol name unique in both builds, then the same demangled name
+(without crate disambiguators or legacy hashes) unique among all the
+functions of both builds, the same relocation-normalized body, the call
+graph, body similarity and the neighbourhood. Each pair carries how it was
+established (`evidence`). Apart from the similarity step's prefilter, which
+keeps six candidates by shingle overlap and among equal overlaps the
+higher places, so that a place can decide the pair and the function that
+matches better can stay unpaired with no candidate, its accesses all
+added, a tie is never settled by choice: a function left unpaired
+whose other build has candidates for it (functions of its name, its
+demangled name or its body, or alike enough to be paired) is `ambiguous`,
+listed with its candidates where it or a candidate has MMIO accesses or is
+blocked, and compared with none of them. Symbol hashes, code layout, branch
+offsets and the addresses of loaded data therefore never produce a
+difference. A
 stored word that is an image address no sized symbol contains, such as a
 buffer's end, a linker-script bound or an address in part of a word,
 compares by its value alone: unchanged code whose layout moves it reports
 that store as changed. Only functions
 whose accesses differ are reported, with the accesses one build has and the
 other lacks (`-` old, `+` new), and a function with MMIO accesses that one
-build lacks is all removed or all added. A function either build blocks has
+build lacks, with no candidate there, is all removed or all added. A function either build blocks has
 no accesses compared: its state (`analyzed`, `blocked`, `absent` in each
 build) is reported where it differs, since its accesses there are unknown.
 Each change says whether each build's analysis of the function is complete:
-an access missing from an incomplete one may only be unseen. A function
-both builds define that is not reported but that a build blocks or analyzes
-incompletely is listed as `uncertain`, with its state and completeness in
+an access missing from an incomplete one may only be unseen. A pair
+that is not reported but that a build blocks or analyzes incompletely is
+listed as `uncertain`, with its state and completeness in
 each build: no difference is seen there, but none is shown absent either. Code a build
 does not analyze is reported with its reason (`gaps`), and a build with no
 analyzed function, such as a file in no supported format or an image
@@ -344,5 +363,7 @@ behavior. A function whose accesses outside the stack with an
 unresolved address change in number is reported too: there the comparison
 sees less, and its accesses there may differ unseen. The JSON document
 (`MMIO_DIFF_SCHEMA`) carries both builds' inputs, the windows, the number of
-functions with MMIO accesses and of blocked functions in each build, and the
-changes.
+functions with MMIO accesses and of blocked functions in each build, the
+changes, the uncertain pairs and the ambiguous functions. The human form
+names a function `member::name`, demangled, and a pair `old -> new` where
+the two differ, with its evidence where it is not the same symbol name.

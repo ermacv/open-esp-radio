@@ -37,7 +37,7 @@ impl FunctionDecoder for Decoder {
         _section: u32,
         _c: &mut dyn RunControl,
     ) -> Result<NormalizedReference> {
-        Err(read_integrity())
+        Err(read_invariant())
     }
 }
 impl FunctionSemantics for Decoder {
@@ -223,7 +223,7 @@ fn operation_errors_and_refused_state_storage_propagate_unchanged() {
     for code in [
         ErrorCode::ResourceLimited,
         ErrorCode::TimedOut,
-        ErrorCode::Cancelled,
+        ErrorCode::Invariant,
     ] {
         for provenance in [false, true] {
             let memory = WorkingMemory::new(1 << 20).expect("working memory");
@@ -597,7 +597,7 @@ fn provenance_work_counts_instruction_visits_and_checks_cancellation_between_the
         );
     }
     assert_eq!(caller.units, 2);
-    let mut cancel = || Err(Error::new(ErrorCode::Cancelled, "cancel fixture"));
+    let mut cancel = || Err(Error::new(ErrorCode::TimedOut, "deadline fixture"));
     let mut work = ReadWork {
         caller: &mut cancel,
         remaining: 2,
@@ -611,7 +611,7 @@ fn provenance_work_counts_instruction_visits_and_checks_cancellation_between_the
         work.checkpoint(32)
             .expect_err("cancellation outside visit")
             .code,
-        ErrorCode::Cancelled
+        ErrorCode::TimedOut
     );
 }
 

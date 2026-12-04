@@ -21,8 +21,6 @@ use oer_tools_analysis_elf::{Code, Reference, Site, rv32};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-pub use oer_tools_analysis_elf::is_binary;
-
 /// Similarity prefilters use runs of this many instruction tokens.
 const SHINGLE: usize = 4;
 
@@ -31,6 +29,8 @@ const SHINGLE: usize = 4;
 pub struct Function {
     /// Archive member, or empty for a standalone ELF.
     pub member: String,
+    /// Index of its symbol in the member's static symbol table.
+    pub symbol: usize,
     pub name: String,
     /// Code bytes.
     pub size: usize,
@@ -91,6 +91,7 @@ impl Function {
             .collect();
         Self {
             member: code.member.clone(),
+            symbol: code.symbol,
             name: code.name.to_owned(),
             size: code.bytes.len(),
             code: hex(code_hash.finalize()),

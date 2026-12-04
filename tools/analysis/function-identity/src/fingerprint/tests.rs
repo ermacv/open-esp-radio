@@ -12,6 +12,7 @@ fn site(offset: usize, r_type: u32, reference: Reference) -> Site {
 fn function(bytes: &[u8], sites: Vec<Site>) -> Function {
     Function::of(&Code {
         member: "a.o".into(),
+        symbol: 1,
         name: "f",
         bytes,
         sites,
@@ -321,7 +322,10 @@ fn the_fingerprints_of_a_space_of_bodies_are_held() {
             })
             .collect();
         let function = function(&bytes, sites);
-        digest = fnv(digest, format!("{bytes:02x?} {function:?}\n").as_bytes());
+        // The symbol index is where the function stands, not what it is:
+        // left out, the digest holds the fingerprints, tokens and calls.
+        let function = format!("{function:?}").replacen("symbol: 1, ", "", 1);
+        digest = fnv(digest, format!("{bytes:02x?} {function}\n").as_bytes());
     }
     assert_eq!(digest, 0x49f9_5fdb_ac2e_beac, "{digest:#018x}");
 }

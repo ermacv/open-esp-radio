@@ -5,18 +5,29 @@
 //! address of a sized symbol that moved: a stored value matches an
 //! identical access first, then the same symbol and offset, then the same
 //! value. Any other stored image address compares by value.
+//!
+//! A function is its place in its build: the input, the object and the
+//! symbol that define it. The functions of the two builds are paired by the
+//! correspondence of `oer-tools-analysis-function-identity` (the symbol
+//! name, then the demangled name, the body, the call graph, similarity and
+//! the neighbourhood), and a function it leaves unpaired with candidates is
+//! ambiguous, compared with none of them.
 use crate::in_process::Executable;
 use crate::*;
 use oer_tools_analysis_elf::{SymbolKind, classify as elf};
+use oer_tools_analysis_function_identity::correspond::{
+    Answer, Correspondence, Fingerprinted, Member, Names, Outcome as CorrespondenceOutcome, Policy,
+    correlate,
+};
+use oer_tools_analysis_function_identity::fingerprint::Function;
 use std::collections::BTreeMap;
 
-/// One function's MMIO accesses in one build, every instance of its name
-/// together.
+/// One function's MMIO accesses in one build.
 #[derive(Default)]
 struct Accesses {
     analyzed: bool,
     blocked: bool,
-    /// Some analyzed instance is incomplete.
+    /// Some analysis of it is incomplete.
     incomplete: bool,
     accesses: Vec<MmioAccess>,
     unresolved: u64,
@@ -29,6 +40,17 @@ impl Accesses {
             (false, true) => MmioFunctionState::Analyzed,
             (false, false) => MmioFunctionState::Absent,
         }
+    }
+
+    /// Whether its analysis is complete.
+    fn complete(&self) -> bool {
+        self.state() == MmioFunctionState::Analyzed && !self.incomplete
+    }
+
+    /// Whether it has MMIO behavior, known or unknown: accesses, unresolved
+    /// ones, or a blocked analysis.
+    fn mmio(&self) -> bool {
+        !self.accesses.is_empty() || self.unresolved != 0 || self.blocked
     }
 }
 
@@ -217,10 +239,29 @@ fn symbols<'m>(
     Ok(out)
 }
 
+/// One function of a build: its place and what the build knows of it.
+struct Found {
+    function: MmioFunction,
+    accesses: Accesses,
+}
+
+/// A function of a build with its fingerprint: what the correspondence
+/// pairs, and what its answers refer to.
+struct Identified {
+    found: Found,
+    fingerprint: Function,
+}
+
+impl Fingerprinted for Identified {
+    fn fingerprint(&self) -> &Function {
+        &self.fingerprint
+    }
+}
+
 /// What one build knows of its functions.
 struct Collected {
-    /// Every function, by stable name.
-    functions: BTreeMap<String, Accesses>,
+    /// Every function with its fingerprint.
+    functions: Vec<Identified>,
     /// How many functions the build blocks.
     blocked: u64,
     /// Why code was not analyzed.
@@ -228,9 +269,123 @@ struct Collected {
     limited: AnalysisLimited,
 }
 
-/// What one build knows of every function, by stable name, how many it
-/// blocks and why code was not analyzed. A build with no analyzed function
-/// is an error: nothing of its behavior is known.
+/// The fingerprint of every sized function the static symbol tables of a
+/// build define, by input, object and symbol index.
+#[derive(Default)]
+struct Identities {
+    fingerprints: BTreeMap<(u64, ObjectId, u64), Function>,
+}
+
+/// The bytes a fingerprint holds.
+fn fingerprint_bytes(function: &Function) -> usize {
+    [
+        size_of::<Function>(),
+        function.member.len(),
+        function.name.len(),
+        function.code.len(),
+        function.named.len(),
+        function.tokens.len().saturating_mul(size_of::<u64>()),
+    ]
+    .into_iter()
+    .chain(
+        function
+            .calls
+            .iter()
+            .map(|call| call.len().saturating_add(size_of::<String>())),
+    )
+    .fold(0, usize::saturating_add)
+}
+
+/// The identities of every object of `inputs`: a member's bytes are read
+/// once, under `memory`, to fingerprint its functions. A member that holds
+/// no bytes or no ELF has no fingerprint; the analysis reports its gap.
+fn identities<'m>(
+    inputs: &[Executable],
+    memory: &'m WorkingMemory,
+    control: &mut dyn RunControl,
+    admitted: &mut Vec<MemoryReservation<'m>>,
+) -> Result<Identities> {
+    let mut identities = Identities::default();
+    for (input, executable) in inputs.iter().enumerate() {
+        let input = u64::try_from(input)
+            .map_err(|_| Error::new(ErrorCode::ResourceLimited, "too many inputs"))?;
+        crate::captured::visit_members(executable, memory, control, &mut |member, c| {
+            let name = String::from_utf8_lossy(member.name.unwrap_or_default());
+            let Ok(source) = member.bytes else {
+                return Ok(());
+            };
+            let length = usize::try_from(source.len())
+                .map_err(|_| Error::new(ErrorCode::ResourceLimited, "member size overflow"))?;
+            // The copy is released when the member's functions are read.
+            let _copy = memory.reserve(source.len(), c.position())?;
+            let mut bytes = vec![0; length];
+            source.read_at(0, &mut bytes, c)?;
+            let Ok(object) = oer_tools_analysis_elf::Elf::parse(&bytes) else {
+                return Ok(());
+            };
+            let codes = object.every_code(&name).map_err(|error| {
+                Error::new(
+                    ErrorCode::Incompatible,
+                    format!("input {input} member {name:?}: functions unreadable: {error}"),
+                )
+            })?;
+            for code in &codes {
+                c.checkpoint(u64::try_from(code.bytes.len()).unwrap_or(u64::MAX))?;
+                let function = Function::of(code);
+                admit(memory, admitted, fingerprint_bytes(&function), c)?;
+                let symbol = u64::try_from(code.symbol)
+                    .map_err(|_| Error::new(ErrorCode::Integrity, "symbol index overflow"))?;
+                identities
+                    .fingerprints
+                    .insert((input, member.id.clone(), symbol), function);
+            }
+            Ok(())
+        })?;
+    }
+    Ok(identities)
+}
+
+/// The entry of `function`, defined in the archive member named `member`,
+/// among `functions`, made at its first visit.
+fn found<'f, 'm>(
+    functions: &'f mut BTreeMap<(u64, SymbolId), Found>,
+    member: Option<&[u8]>,
+    function: &LibraryFunction,
+    memory: &'m WorkingMemory,
+    admitted: &mut Vec<MemoryReservation<'m>>,
+    c: &mut dyn RunControl,
+) -> Result<&'f mut Found> {
+    use std::collections::btree_map::Entry;
+    match functions.entry((function.input, function.symbol.clone())) {
+        Entry::Occupied(entry) => Ok(entry.into_mut()),
+        Entry::Vacant(entry) => {
+            let name =
+                String::from_utf8_lossy(function.name.as_deref().unwrap_or_default()).into_owned();
+            let member = String::from_utf8_lossy(member.unwrap_or_default()).into_owned();
+            admit(
+                memory,
+                admitted,
+                name.len()
+                    .saturating_add(member.len())
+                    .saturating_add(size_of::<Found>()),
+                c,
+            )?;
+            Ok(entry.insert(Found {
+                function: MmioFunction {
+                    input: function.input,
+                    member,
+                    symbol: function.symbol.clone(),
+                    name,
+                },
+                accesses: Accesses::default(),
+            }))
+        }
+    }
+}
+
+/// What one build knows of every function, by place, how many it blocks
+/// and why code was not analyzed. A build with no analyzed function is an
+/// error: nothing of its behavior is known.
 #[allow(clippy::too_many_arguments)]
 fn collect<'m>(
     build: &str,
@@ -243,8 +398,10 @@ fn collect<'m>(
     admitted: &mut Vec<MemoryReservation<'m>>,
 ) -> Result<Collected> {
     let symbols = symbols(inputs, memory, control, admitted)?;
+    let mut identities = identities(inputs, memory, control, admitted)?;
     let callees = crate::registers::Callees::capture(inputs, memory, control)?;
-    let mut functions: BTreeMap<String, Accesses> = BTreeMap::new();
+    // Every function the analysis visits, by input and symbol.
+    let mut functions: BTreeMap<(u64, SymbolId), Found> = BTreeMap::new();
     let mut blocked = 0;
     let mut gaps = Vec::new();
     let mut limited = AnalysisLimited::default();
@@ -257,9 +414,15 @@ fn collect<'m>(
         &mut |outcome, c| match outcome {
             crate::library::LibraryOutcome::Analyzed(analyzed) => {
                 let mut function_limits = analyzed.limits.clone();
-                let name = stable_name(analyzed.function.name.as_deref());
-                admit(memory, admitted, name.len() + size_of::<Accesses>(), c)?;
-                let entry = functions.entry(name).or_default();
+                let entry = &mut found(
+                    &mut functions,
+                    analyzed.member,
+                    analyzed.function,
+                    memory,
+                    admitted,
+                    c,
+                )?
+                .accesses;
                 entry.analyzed = true;
                 entry.incomplete |= !analyzed.complete();
                 c.phase(RunPhase::AnalyzeValues)?;
@@ -326,11 +489,13 @@ fn collect<'m>(
                 limited.function(&function_limits);
                 Ok(())
             }
-            crate::library::LibraryOutcome::Blocked { function, .. } => {
+            crate::library::LibraryOutcome::Blocked {
+                function, member, ..
+            } => {
                 blocked += 1;
-                let name = stable_name(function.name.as_deref());
-                admit(memory, admitted, name.len() + size_of::<Accesses>(), c)?;
-                functions.entry(name).or_default().blocked = true;
+                found(&mut functions, member, function, memory, admitted, c)?
+                    .accesses
+                    .blocked = true;
                 Ok(())
             }
             crate::library::LibraryOutcome::Gap {
@@ -348,7 +513,10 @@ fn collect<'m>(
             }
         },
     )?;
-    if !functions.values().any(|function| function.analyzed) {
+    if !functions
+        .values()
+        .any(|function| function.accesses.analyzed)
+    {
         let why = match (gaps.first(), blocked) {
             (Some(gap), _) => gap.reason.clone(),
             (None, 0) => "it defines none".to_owned(),
@@ -359,8 +527,44 @@ fn collect<'m>(
             format!("the {build} build has no analyzed function: {why}"),
         ));
     }
+    // Every function with its fingerprint. A blocked function the static
+    // symbol table does not size has no body: it pairs by its name or the
+    // call graph alone. An analyzed one always has its fingerprint.
+    let mut identified = Vec::with_capacity(functions.len());
+    for ((input, symbol), found) in functions {
+        control.checkpoint(1)?;
+        let fingerprint = match symbol.table {
+            SymbolTableKind::Static => {
+                identities
+                    .fingerprints
+                    .remove(&(input, symbol.object.clone(), symbol.index))
+            }
+            SymbolTableKind::Dynamic => None,
+        };
+        let fingerprint = match (fingerprint, found.accesses.analyzed) {
+            (Some(fingerprint), _) => fingerprint,
+            (None, false) => Function::of(&oer_tools_analysis_elf::Code {
+                member: found.function.member.clone(),
+                symbol: usize::try_from(symbol.index).unwrap_or(usize::MAX),
+                name: &found.function.name,
+                bytes: &[],
+                sites: Vec::new(),
+            }),
+            (None, true) => {
+                return Err(Error::new(
+                    ErrorCode::Incompatible,
+                    format!(
+                        "the {build} build's function {:?} of input {input} member {:?} is \
+                         analyzed but has no sized static symbol to fingerprint",
+                        found.function.name, found.function.member
+                    ),
+                ));
+            }
+        };
+        identified.push(Identified { found, fingerprint });
+    }
     Ok(Collected {
-        functions,
+        functions: identified,
         blocked,
         gaps,
         limited,
@@ -522,10 +726,173 @@ fn unmatched<'m>(
     Ok((rest(old, &matched[0], c)?, rest(new, &matched[1], c)?))
 }
 
+/// What the accesses of one function in each build show: a difference, a
+/// sameness not shown, or nothing. A build without the function holds no
+/// accesses.
+enum Outcome {
+    Changed {
+        state: [MmioFunctionState; 2],
+        complete: [bool; 2],
+        removed: Vec<MmioAccess>,
+        added: Vec<MmioAccess>,
+        unresolved: [u64; 2],
+    },
+    Uncertain {
+        state: [MmioFunctionState; 2],
+        complete: [bool; 2],
+    },
+    Same,
+}
+
+/// The outcome of `old` against `new`; what it returns is admitted in
+/// `admitted`.
+fn outcome<'m>(
+    old: &Accesses,
+    new: &Accesses,
+    memory: &'m WorkingMemory,
+    admitted: &mut Vec<MemoryReservation<'m>>,
+    control: &mut dyn RunControl,
+) -> Result<Outcome> {
+    control.checkpoint(1)?;
+    let state = [old.state(), new.state()];
+    // A blocked function's accesses are unknown: only its state compares.
+    let compared = !state.contains(&MmioFunctionState::Blocked);
+    let (removed, added) = if compared {
+        unmatched(&old.accesses, &new.accesses, memory, admitted, control)?
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    // A function with no MMIO accesses in either build has no MMIO
+    // behavior to differ, however its presence differs.
+    let mmio = !old.accesses.is_empty()
+        || !new.accesses.is_empty()
+        || old.unresolved != 0
+        || new.unresolved != 0;
+    let changed = !removed.is_empty()
+        || !added.is_empty()
+        || old.unresolved != new.unresolved
+        || (state[0] != state[1] && (mmio || !compared));
+    let complete = [old.complete(), new.complete()];
+    if changed {
+        return Ok(Outcome::Changed {
+            state,
+            complete,
+            removed,
+            added,
+            unresolved: [old.unresolved, new.unresolved],
+        });
+    }
+    let defined = !state.contains(&MmioFunctionState::Absent);
+    Ok(
+        if defined && (!compared || old.incomplete || new.incomplete) {
+            Outcome::Uncertain { state, complete }
+        } else {
+            Outcome::Same
+        },
+    )
+}
+
+/// The bytes one entry of a map or set of the correspondence holds beside
+/// its key and value: the tree's node share or the hash table's control
+/// byte and spare capacity, rounded up.
+const TABLE_ENTRY: usize = 48;
+
+/// The bytes the correspondence of `functions` holds while it runs, per
+/// function:
+///
+/// - its name and code as the candidate keys (a copy of each), its
+///   demangled name in the demangled step's table and in the candidate keys
+///   (a copy each), the three keys' entries and the list of places under
+///   each;
+/// - per token, its shingle and its count, each in a hash table: a word and
+///   a pair of words with their tables' entries;
+/// - per call, the relation in both directions of the call tables;
+/// - its place in each of the tables that key or hold it: the unique
+///   names, the pairs, the paired places, the best scores in both
+///   directions, the neighbourhood's three tables and the candidate sets,
+///   each an entry of a place and a pair at most.
+///
+/// The candidates found are as many as the result lists, and counted with
+/// it ([`result_bytes`]).
+fn correspondence_bytes(functions: &[Identified]) -> usize {
+    const PLACES: usize = 10;
+    let entry = |held: usize| held.saturating_add(TABLE_ENTRY);
+    functions
+        .iter()
+        .map(|Identified { fingerprint, .. }| fingerprint)
+        .map(|function| {
+            let names = function
+                .name
+                .len()
+                .saturating_mul(3)
+                .saturating_add(function.code.len())
+                .saturating_add(entry(size_of::<(u8, String, Vec<usize>)>()).saturating_mul(3));
+            let tokens = function.tokens.len().saturating_mul(
+                entry(size_of::<u64>()).saturating_add(entry(size_of::<(u64, usize)>())),
+            );
+            let calls = function
+                .calls
+                .len()
+                .saturating_mul(entry(size_of::<[usize; 2]>()).saturating_mul(2));
+            let places = entry(size_of::<[usize; 6]>()).saturating_mul(PLACES);
+            [names, tokens, calls, places]
+                .into_iter()
+                .fold(0, usize::saturating_add)
+        })
+        .fold(0, usize::saturating_add)
+}
+
+/// The bytes the correspondence holds once it returns, and held as its
+/// candidate sets just before: an answer a function, and each candidate a
+/// member in the answer and an entry in each direction's set.
+fn result_bytes(correspondence: &Correspondence<'_, Identified>) -> usize {
+    let candidate = size_of::<Member<'_, Identified>>().saturating_add(
+        size_of::<[usize; 2]>()
+            .saturating_add(TABLE_ENTRY)
+            .saturating_mul(2),
+    );
+    let answers = |answers: &[Answer<'_, Identified>]| {
+        answers
+            .iter()
+            .map(|answer| {
+                let candidates = match &answer.outcome {
+                    CorrespondenceOutcome::Paired(_) => 0,
+                    CorrespondenceOutcome::Unpaired { candidates } => candidates.len(),
+                };
+                size_of::<Answer<'_, Identified>>()
+                    .saturating_add(candidates.saturating_mul(candidate))
+            })
+            .fold(0, usize::saturating_add)
+    };
+    answers(correspondence.left()).saturating_add(answers(correspondence.right()))
+}
+
+/// The functions of `candidates`.
+fn candidates(candidates: &[Member<'_, Identified>]) -> Vec<MmioFunction> {
+    candidates
+        .iter()
+        .map(|candidate| candidate.function().found.function.clone())
+        .collect()
+}
+
+/// The entries of one list with the demangled names they are ordered by,
+/// sorted.
+fn ordered<T>(mut entries: Vec<(String, T)>, control: &mut dyn RunControl) -> Result<Vec<T>> {
+    charge_sort(entries.len(), control)?;
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(entries.into_iter().map(|(_, entry)| entry).collect())
+}
+
+/// The demangled name of `function`, without crate disambiguators or
+/// legacy hashes.
+pub fn displayed(function: &MmioFunction) -> String {
+    stable_name(Some(function.name.as_bytes()))
+}
+
 /// Compare the MMIO behavior of the builds `old` and `new` inside `ranges`.
-/// Each build is analyzed as `register-accesses` analyzes it; a function is
-/// matched across builds by its stable name, and every instance of a name
-/// is compared as one multiset of accesses.
+/// Each build is analyzed as `register-accesses` analyzes it; its functions
+/// are told apart by their places, and paired across builds by the
+/// correspondence of their names and fingerprints.
 #[allow(clippy::too_many_arguments)]
 pub fn mmio_diff(
     old: &[Executable],
@@ -575,90 +942,207 @@ pub fn mmio_diff(
         &mut admitted,
     )?;
     limited.merge(&after_limits);
-    let with_accesses = |map: &BTreeMap<String, Accesses>| {
-        map.values().filter(|f| !f.accesses.is_empty()).count() as u64
+    for Identified { found, .. } in before.iter_mut().chain(after.iter_mut()) {
+        charge_sort(found.accesses.accesses.len(), control)?;
+        found.accesses.accesses.sort_unstable();
+    }
+    let with_accesses = |functions: &[Identified]| {
+        functions
+            .iter()
+            .filter(|f| !f.found.accesses.accesses.is_empty())
+            .count() as u64
     };
     let functions = [with_accesses(&before), with_accesses(&after)];
-    let mut names: Vec<String> = Vec::new();
-    for name in before.keys().chain(after.keys()) {
-        admit(
-            memory,
-            &mut admitted,
-            name.len() + size_of::<String>(),
-            control,
+    let correspondence = {
+        let _running = memory.reserve(
+            correspondence_bytes(&before).saturating_add(correspondence_bytes(&after)) as u64,
+            control.position(),
         )?;
-        names.push(name.clone());
-    }
-    charge_sort(names.len(), control)?;
-    names.sort_unstable();
-    names.dedup();
+        correlate(
+            &before,
+            &after,
+            Names::SymbolsThenDemangled,
+            Policy::default(),
+            &mut |units| control.checkpoint(units),
+        )?
+    };
+    admit(
+        memory,
+        &mut admitted,
+        result_bytes(&correspondence),
+        control,
+    )?;
+    let absent = Accesses::default();
     let mut changes = Vec::new();
     let mut uncertain = Vec::new();
-    for name in names {
-        control.checkpoint(1)?;
-        let mut old = before.remove(&name).unwrap_or_default();
-        let mut new = after.remove(&name).unwrap_or_default();
-        let state = [old.state(), new.state()];
-        // A blocked function's accesses are unknown: only its state compares.
-        let compared = !state.contains(&MmioFunctionState::Blocked);
-        charge_sort(old.accesses.len(), control)?;
-        old.accesses.sort_unstable();
-        charge_sort(new.accesses.len(), control)?;
-        new.accesses.sort_unstable();
-        let (removed, added) = if compared {
-            unmatched(&old.accesses, &new.accesses, memory, &mut admitted, control)?
-        } else {
-            (Vec::new(), Vec::new())
+    let mut ambiguous = Vec::new();
+    // Every pair, in the order of its new function.
+    let pairs = correspondence
+        .right()
+        .iter()
+        .filter_map(|answer| match &answer.outcome {
+            CorrespondenceOutcome::Paired(pair) => Some((answer, pair)),
+            CorrespondenceOutcome::Unpaired { .. } => None,
+        });
+    for (answer, pair) in pairs {
+        let (old, new) = (
+            &pair.counterpart.function().found,
+            &answer.function.function().found,
+        );
+        let counterparts = || MmioCounterparts::Pair {
+            old: old.function.clone(),
+            new: new.function.clone(),
+            evidence: pair.evidence,
         };
-        // A function with no MMIO accesses in either build has no MMIO
-        // behavior to differ, however its presence differs.
-        let mmio = !old.accesses.is_empty()
-            || !new.accesses.is_empty()
-            || old.unresolved != 0
-            || new.unresolved != 0;
-        let changed = !removed.is_empty()
-            || !added.is_empty()
-            || old.unresolved != new.unresolved
-            || (state[0] != state[1] && (mmio || !compared));
-        if !changed {
-            let defined = !state.contains(&MmioFunctionState::Absent);
-            if defined && (!compared || old.incomplete || new.incomplete) {
+        let name = displayed(&old.function);
+        match outcome(&old.accesses, &new.accesses, memory, &mut admitted, control)? {
+            Outcome::Changed {
+                state,
+                complete,
+                removed,
+                added,
+                unresolved,
+            } => {
+                admit(
+                    memory,
+                    &mut admitted,
+                    size_of::<MmioFunctionChange>(),
+                    control,
+                )?;
+                changes.push((
+                    name,
+                    MmioFunctionChange {
+                        counterparts: counterparts(),
+                        state,
+                        complete,
+                        removed,
+                        added,
+                        unresolved,
+                    },
+                ));
+            }
+            Outcome::Uncertain { state, complete } => {
                 admit(
                     memory,
                     &mut admitted,
                     size_of::<MmioUncertainFunction>(),
                     control,
                 )?;
-                uncertain.push(MmioUncertainFunction {
-                    function: name,
-                    state,
-                    complete: [
-                        state[0] == MmioFunctionState::Analyzed && !old.incomplete,
-                        state[1] == MmioFunctionState::Analyzed && !new.incomplete,
-                    ],
-                });
+                uncertain.push((
+                    name,
+                    MmioUncertainFunction {
+                        old: old.function.clone(),
+                        new: new.function.clone(),
+                        evidence: pair.evidence,
+                        state,
+                        complete,
+                    },
+                ));
             }
-            continue;
+            Outcome::Same => {}
         }
-        changes.push(MmioFunctionChange {
-            function: name,
-            state,
-            complete: [
-                state[0] == MmioFunctionState::Analyzed && !old.incomplete,
-                state[1] == MmioFunctionState::Analyzed && !new.incomplete,
-            ],
-            removed,
-            added,
-            unresolved: [old.unresolved, new.unresolved],
+    }
+    // A function of one build alone: all its accesses removed or added. One
+    // with candidates is compared with none of them.
+    let sides = [
+        (MmioBuild::Old, correspondence.left()),
+        (MmioBuild::New, correspondence.right()),
+    ];
+    for (build, answers) in sides {
+        let unpaired = answers.iter().filter_map(|answer| match &answer.outcome {
+            CorrespondenceOutcome::Paired(_) => None,
+            CorrespondenceOutcome::Unpaired { candidates } => Some((answer, candidates)),
         });
+        for (answer, function_candidates) in unpaired {
+            let found = &answer.function.function().found;
+            if function_candidates.is_empty() {
+                let (old, new) = match build {
+                    MmioBuild::Old => (&found.accesses, &absent),
+                    MmioBuild::New => (&absent, &found.accesses),
+                };
+                let Outcome::Changed {
+                    state,
+                    complete,
+                    removed,
+                    added,
+                    unresolved,
+                } = outcome(old, new, memory, &mut admitted, control)?
+                else {
+                    continue;
+                };
+                let counterparts = match build {
+                    MmioBuild::Old => MmioCounterparts::Old {
+                        function: found.function.clone(),
+                    },
+                    MmioBuild::New => MmioCounterparts::New {
+                        function: found.function.clone(),
+                    },
+                };
+                admit(
+                    memory,
+                    &mut admitted,
+                    size_of::<MmioFunctionChange>(),
+                    control,
+                )?;
+                changes.push((
+                    displayed(&found.function),
+                    MmioFunctionChange {
+                        counterparts,
+                        state,
+                        complete,
+                        removed,
+                        added,
+                        unresolved,
+                    },
+                ));
+                continue;
+            }
+            control.checkpoint(1)?;
+            let shown = found.accesses.mmio()
+                || function_candidates
+                    .iter()
+                    .any(|candidate| candidate.function().found.accesses.mmio());
+            if !shown {
+                continue;
+            }
+            admit(
+                memory,
+                &mut admitted,
+                found
+                    .accesses
+                    .accesses
+                    .iter()
+                    .map(access_bytes)
+                    .fold(size_of::<MmioAmbiguousFunction>(), usize::saturating_add)
+                    .saturating_add(
+                        function_candidates
+                            .len()
+                            .saturating_mul(size_of::<MmioFunction>()),
+                    ),
+                control,
+            )?;
+            ambiguous.push((
+                displayed(&found.function),
+                MmioAmbiguousFunction {
+                    function: found.function.clone(),
+                    build,
+                    state: found.accesses.state(),
+                    complete: found.accesses.complete(),
+                    accesses: found.accesses.accesses.clone(),
+                    unresolved: found.accesses.unresolved,
+                    candidates: candidates(function_candidates),
+                },
+            ));
+        }
     }
     admit(memory, &mut admitted, size_of_val(ranges), control)?;
     Ok((
         MmioDiff {
             ranges: ranges.to_vec(),
             functions,
-            changes,
-            uncertain,
+            changes: ordered(changes, control)?,
+            uncertain: ordered(uncertain, control)?,
+            ambiguous: ordered(ambiguous, control)?,
             blocked: [blocked_before, blocked_after],
             gaps: [gaps_before, gaps_after],
         },
@@ -669,6 +1153,7 @@ pub fn mmio_diff(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_tools_analysis_function_identity::correspond::Evidence;
 
     /// A store of `value` to `address`.
     fn store(address: u32, value: u32) -> MmioAccess {
@@ -743,5 +1228,362 @@ mod tests {
         // 1024 results) do not cover sorting them.
         let error = compare(&memory, &mut Units(6000)).unwrap_err();
         assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
+    }
+
+    const RET: u32 = 0x0000_8067;
+
+    /// `lui a5, 0x20000; li a4, value; sw a4, offset(a5)` for each
+    /// `(offset, value)`, then `ret`: whole-word stores into the window.
+    fn stores(words: &[(u32, u32)]) -> Vec<u32> {
+        let mut code = vec![0x2000_07b7];
+        for (offset, value) in words {
+            code.push((value << 20) | 0x0000_0713);
+            code.push(0x00e7_a023 | ((offset & 0x1f) << 7) | ((offset >> 5) << 25));
+        }
+        code.push(RET);
+        code
+    }
+
+    /// A relocatable object of the functions `(name, scope, code)`; an empty
+    /// name is an unnamed function symbol.
+    fn object(functions: &[(&str, object::SymbolScope, Vec<u32>)]) -> Vec<u8> {
+        use object::write::{Object, Symbol, SymbolSection};
+        let mut object = Object::new(
+            object::BinaryFormat::Elf,
+            object::Architecture::Riscv32,
+            object::Endianness::Little,
+        );
+        let text = object.add_section(Vec::new(), b".text".to_vec(), object::SectionKind::Text);
+        for (name, scope, code) in functions {
+            let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let offset = object.append_section_data(text, &bytes, 4);
+            object.add_symbol(Symbol {
+                name: name.as_bytes().to_vec(),
+                value: offset,
+                size: bytes.len() as u64,
+                kind: object::SymbolKind::Text,
+                scope: *scope,
+                weak: false,
+                section: SymbolSection::Section(text),
+                flags: object::SymbolFlags::None,
+            });
+        }
+        object.write().unwrap()
+    }
+
+    /// A GNU `ar` archive of `members`.
+    fn archive(members: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut archive = b"!<arch>\n".to_vec();
+        for (name, data) in members {
+            let header = format!(
+                "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+                format!("{name}/"),
+                0,
+                0,
+                0,
+                644,
+                data.len()
+            );
+            archive.extend_from_slice(header.as_bytes());
+            archive.extend_from_slice(data);
+            if data.len() % 2 == 1 {
+                archive.push(b'\n');
+            }
+        }
+        archive
+    }
+
+    /// The comparison of `old` with `new` inside the first page of the
+    /// window at `0x2000_0000`.
+    fn diff(old: Vec<u8>, new: Vec<u8>) -> MmioDiff {
+        attempt(old, new, false).unwrap()
+    }
+
+    /// The comparison of `old` with `new`, with or without call summaries,
+    /// or its error.
+    fn attempt(old: Vec<u8>, new: Vec<u8>, call_summaries: bool) -> Result<MmioDiff> {
+        let memory = WorkingMemory::new(1 << 30)?;
+        mmio_diff(
+            &[Executable::new(old)],
+            &[Executable::new(new)],
+            crate::library::Assumptions {
+                abi: Some(oer_tools_analysis_riscv_model::CallAbi::RiscvInteger),
+                call_summaries,
+                ..crate::library::Assumptions::default()
+            },
+            &[ImageRegion {
+                start: 0x2000_0000,
+                length: 0x1000,
+            }],
+            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &memory,
+            &mut || Ok(()),
+        )
+        .map(|(diff, ..)| diff)
+    }
+
+    /// The member and name of a function.
+    fn place(function: &MmioFunction) -> (&str, &str) {
+        (function.member.as_str(), function.name.as_str())
+    }
+
+    /// The old and new member and name of a change's counterparts, and how
+    /// they were paired.
+    fn counterparts(change: &MmioFunctionChange) -> ((&str, &str), (&str, &str), Evidence) {
+        let MmioCounterparts::Pair { old, new, evidence } = &change.counterparts else {
+            panic!("{change:?}");
+        };
+        (place(old), place(new), *evidence)
+    }
+
+    #[test]
+    fn two_static_functions_of_one_name_stay_two_entries() {
+        use object::SymbolScope::Compilation as Static;
+        let idle = || ("idle", Static, vec![RET]);
+        // Each member's own `init` writes its own word; the new build's
+        // `a.o` writes both, and `b.o` keeps none. Both old ones are alike
+        // the new one: the three stay apart, each with its candidates.
+        let old = archive(&[
+            ("a.o", object(&[("init", Static, stores(&[(0, 1)]))])),
+            (
+                "b.o",
+                object(&[("init", Static, stores(&[(4, 2)])), idle()]),
+            ),
+        ]);
+        let new = archive(&[
+            (
+                "a.o",
+                object(&[("init", Static, stores(&[(0, 1), (4, 2)]))]),
+            ),
+            ("b.o", object(&[idle()])),
+        ]);
+        let merged = diff(old, new);
+        assert!(merged.changes.is_empty(), "{:?}", merged.changes);
+        let ambiguous: Vec<_> = merged
+            .ambiguous
+            .iter()
+            .map(|entry| {
+                let candidates: Vec<_> = entry.candidates.iter().map(place).collect();
+                (entry.build, place(&entry.function), candidates)
+            })
+            .collect();
+        assert_eq!(
+            ambiguous,
+            [
+                (MmioBuild::Old, ("a.o", "init"), vec![("a.o", "init")]),
+                (MmioBuild::Old, ("b.o", "init"), vec![("a.o", "init")]),
+                (
+                    MmioBuild::New,
+                    ("a.o", "init"),
+                    vec![("a.o", "init"), ("b.o", "init")]
+                ),
+            ]
+        );
+        // One of the two changes its value: that one is the change, under
+        // its own member, and the other is not merged into it.
+        let old = archive(&[
+            ("a.o", object(&[("init", Static, stores(&[(0, 1)]))])),
+            ("b.o", object(&[("init", Static, stores(&[(4, 2)]))])),
+        ]);
+        let new = archive(&[
+            ("a.o", object(&[("init", Static, stores(&[(0, 1)]))])),
+            ("b.o", object(&[("init", Static, stores(&[(4, 3)]))])),
+        ]);
+        let changed = diff(old, new);
+        let [change] = changed.changes.as_slice() else {
+            panic!("{:?}", changed.changes);
+        };
+        let (old, new, _) = counterparts(change);
+        assert_eq!((old, new), (("b.o", "init"), ("b.o", "init")));
+        assert_eq!((change.removed.len(), change.added.len()), (1, 1));
+        assert!(changed.ambiguous.is_empty(), "{:?}", changed.ambiguous);
+    }
+
+    #[test]
+    fn an_unnamed_function_is_its_own_entry() {
+        use object::SymbolScope::Compilation as Static;
+        // Two unnamed functions, each writing its own word, become one that
+        // writes both: none is merged into another.
+        let old = object(&[
+            ("", Static, stores(&[(0, 1)])),
+            ("", Static, stores(&[(4, 2)])),
+        ]);
+        let new = object(&[("", Static, stores(&[(0, 1), (4, 2)]))]);
+        let report = diff(old, new);
+        let entries: Vec<_> = report
+            .ambiguous
+            .iter()
+            .map(|entry| {
+                (
+                    entry.build,
+                    entry.function.symbol.index,
+                    entry.candidates.len(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                (MmioBuild::Old, 1, 1),
+                (MmioBuild::Old, 2, 1),
+                (MmioBuild::New, 1, 2)
+            ]
+        );
+    }
+
+    #[test]
+    fn legacy_names_that_differ_by_their_hash_alone_stay_two_entries() {
+        use object::SymbolScope::Compilation as Static;
+        const FIRST: &str = "_ZN3foo4init17h0000000000000001E";
+        const SECOND: &str = "_ZN3foo4init17h0000000000000002E";
+        let old = object(&[
+            (FIRST, Static, stores(&[(0, 1)])),
+            (SECOND, Static, stores(&[(4, 2)])),
+        ]);
+        let new = object(&[
+            (FIRST, Static, stores(&[(0, 3)])),
+            (SECOND, Static, stores(&[(4, 4)])),
+        ]);
+        let report = diff(old, new);
+        let pairs: Vec<_> = report.changes.iter().map(counterparts).collect();
+        assert_eq!(
+            pairs,
+            [
+                (("", FIRST), ("", FIRST), Evidence::SameName),
+                (("", SECOND), ("", SECOND), Evidence::SameName),
+            ]
+        );
+    }
+
+    #[test]
+    fn changes_of_one_displayed_name_follow_the_new_build() {
+        use object::SymbolScope::Compilation as Static;
+        const FIRST: &str = "_ZN3foo4init17h0000000000000001E";
+        const SECOND: &str = "_ZN3foo4init17h0000000000000002E";
+        // Both pair by their names; the new build holds them the other way
+        // round, and both display as `foo::init`.
+        let old = object(&[
+            (FIRST, Static, stores(&[(0, 1)])),
+            (SECOND, Static, stores(&[(4, 2)])),
+        ]);
+        let new = object(&[
+            (SECOND, Static, stores(&[(4, 4)])),
+            (FIRST, Static, stores(&[(0, 3)])),
+        ]);
+        let report = diff(old, new);
+        let pairs: Vec<_> = report.changes.iter().map(counterparts).collect();
+        assert_eq!(
+            pairs,
+            [
+                (("", SECOND), ("", SECOND), Evidence::SameName),
+                (("", FIRST), ("", FIRST), Evidence::SameName),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_function_without_accesses_is_listed_where_one_candidate_has_some() {
+        use object::SymbolScope::Compilation as Static;
+        const NOP: u32 = 0x0000_0013;
+        // The old `init` accesses nothing and is like neither new one; of
+        // its two new namesakes one stores a word, the other accesses
+        // nothing either.
+        let old = archive(&[(
+            "a.o",
+            object(&[("init", Static, vec![NOP, NOP, NOP, NOP, NOP, RET])]),
+        )]);
+        let new = archive(&[
+            ("a.o", object(&[("init", Static, stores(&[(0, 1)]))])),
+            ("b.o", object(&[("init", Static, vec![RET])])),
+        ]);
+        let report = diff(old, new);
+        assert!(report.changes.is_empty(), "{:?}", report.changes);
+        let ambiguous: Vec<_> = report
+            .ambiguous
+            .iter()
+            .map(|entry| {
+                let candidates: Vec<_> = entry.candidates.iter().map(place).collect();
+                (entry.build, place(&entry.function), candidates)
+            })
+            .collect();
+        assert_eq!(
+            ambiguous,
+            [
+                (
+                    MmioBuild::Old,
+                    ("a.o", "init"),
+                    vec![("a.o", "init"), ("b.o", "init")]
+                ),
+                (MmioBuild::New, ("a.o", "init"), vec![("a.o", "init")]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_function_carries_the_member_that_defines_it_with_call_summaries_too() {
+        use object::SymbolScope::Compilation as Static;
+        let build = |value| {
+            archive(&[
+                ("a.o", object(&[("init", Static, stores(&[(0, value)]))])),
+                ("b.o", object(&[("idle", Static, vec![RET])])),
+            ])
+        };
+        for call_summaries in [false, true] {
+            let report = attempt(build(1), build(2), call_summaries).unwrap();
+            let pairs: Vec<_> = report.changes.iter().map(counterparts).collect();
+            assert_eq!(
+                pairs,
+                [(("a.o", "init"), ("a.o", "init"), Evidence::SameName)],
+                "call summaries: {call_summaries}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_analyzed_function_without_a_static_symbol_is_incompatible() {
+        use object::SymbolScope::Linkage as Global;
+        // The object's symbol table, retyped as the dynamic one: its
+        // functions are analyzed, and none has a static symbol to
+        // fingerprint.
+        let mut dynamic = object(&[("init", Global, stores(&[(0, 1)]))]);
+        let read = |at: usize, width: usize| {
+            dynamic[at..at + width]
+                .iter()
+                .rev()
+                .fold(0, |value, byte| value << 8 | usize::from(*byte))
+        };
+        let (headers, size, count) = (read(0x20, 4), read(0x2e, 2), read(0x30, 2));
+        let table = (0..count)
+            .map(|index| headers + index * size + 4)
+            .find(|&at| read(at, 4) == object::elf::SHT_SYMTAB.0 as usize)
+            .unwrap();
+        dynamic[table..table + 4].copy_from_slice(&object::elf::SHT_DYNSYM.0.to_le_bytes());
+        let error = attempt(
+            object(&[("init", Global, stores(&[(0, 1)]))]),
+            dynamic,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Incompatible, "{error:?}");
+        assert!(error.message.contains("init"), "{error:?}");
+    }
+
+    #[test]
+    fn a_hash_changed_between_builds_pairs_by_the_demangled_name() {
+        use object::SymbolScope::Compilation as Static;
+        const OLD: &str = "_ZN3foo4init17h0123456789abcdefE";
+        const NEW: &str = "_ZN3foo4init17hfedcba9876543210E";
+        let report = diff(
+            object(&[(OLD, Static, stores(&[(0, 1)]))]),
+            object(&[(NEW, Static, stores(&[(0, 2)]))]),
+        );
+        let [change] = report.changes.as_slice() else {
+            panic!("{:?}", report.changes);
+        };
+        assert_eq!(
+            counterparts(change),
+            (("", OLD), ("", NEW), Evidence::SameDemangledName)
+        );
+        assert_eq!((change.removed.len(), change.added.len()), (1, 1));
     }
 }

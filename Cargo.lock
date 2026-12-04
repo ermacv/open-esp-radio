@@ -2465,6 +2465,7 @@ dependencies = [
  "oer-tools-analysis-blobray-artifacts",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-analysis",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
@@ -2490,6 +2491,7 @@ dependencies = [
 name = "oer-tools-analysis-blobray-domain"
 version = "0.1.0"
 dependencies = [
+ "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-model",
  "serde",
 ]
@@ -2503,6 +2505,7 @@ dependencies = [
  "oer-chips-family-facts",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
+ "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-os-process",
@@ -2519,6 +2522,16 @@ dependencies = [
  "addr2line",
  "gimli",
  "object",
+]
+
+[[package]]
+name = "oer-tools-analysis-function-identity"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "oer-tools-analysis-elf",
+ "serde",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3127,6 +3140,7 @@ dependencies = [
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-chip-profile",
@@ -3150,7 +3164,7 @@ dependencies = [
  "hex",
  "object",
  "oer-tools-analysis-elf",
- "oer-tools-vendor-provenance",
+ "oer-tools-analysis-function-identity",
  "serde",
  "sha2 0.10.9",
 ]
@@ -3159,13 +3173,12 @@ dependencies = [
 name = "oer-tools-vendor-provenance"
 version = "0.1.0"
 dependencies = [
- "hex",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-function-identity",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "oer-tools-registers-model",
  "oer-tools-repository-checkout",
- "sha2 0.10.9",
  "tempfile",
  "toml",
 ]

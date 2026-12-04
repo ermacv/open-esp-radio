@@ -11,7 +11,7 @@ readme = "README.md"
 
 [dependencies]
 hex = { workspace = true }
-oer-tools-vendor-provenance = { path = "../provenance" }
+oer-tools-analysis-function-identity = { path = "../../analysis/function-identity" }
 serde = { workspace = true, features = ["derive"] }
 sha2 = { workspace = true }
 

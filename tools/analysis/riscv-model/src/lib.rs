@@ -89,24 +89,22 @@ pub use source::*;
 pub enum ErrorCode {
     InvalidRequest,
     NotFound,
-    AlreadyExists,
-    Busy,
     Incompatible,
+    /// The input is not what it claims: its bytes break the format they
+    /// declare. A caller may report it as a gap of that input.
     Integrity,
-    SourceChanged,
-    DigestMismatch,
+    /// The tool's own invariant broke: a contract between two of its
+    /// modules that no type proves yet. Never a gap of the input. No site
+    /// is added; each existing one names the step that removes it.
+    Invariant,
     Io,
-    Storage,
     DiskFull,
-    WorkerExited,
-    WorkerProtocol,
-    DiagnosticChannel,
     Unavailable,
-    Cancelled,
+    /// The operation's wall-clock deadline passed.
     TimedOut,
+    /// The operation's work units or working memory are spent.
     ResourceLimited,
     LocalBudgetExceeded(LocalBudgetExceeded),
-    RecoveryRequired,
     LinkBlocked,
     NeedsExtent,
     Conflict,

@@ -52,15 +52,20 @@ the candidate pools, so a later round can pair a function whose closest
 rival has since been paired elsewhere, and a call-graph or neighbourhood vote
 can use pairs found by similarity.
 
-Bodies are compared by the vendor fingerprint of
-[`oer-tools-vendor-provenance`](../provenance/README.md), the one that
+Pairing is the correspondence of
+[`oer-tools-analysis-function-identity`](../../analysis/function-identity/README.md)
+by symbol names, and bodies are compared by its fingerprint, the one that
 registers cited vendor functions: it masks exactly the bits that each RISC-V
 relocation resolves at link time. Opcodes, registers, relocation types and
 branch targets inside the function stay significant; target symbol names do
 not. Similarity is the longest common subsequence of its per-instruction
 tokens relative to both lengths.
 
-Ambiguity is never resolved by choice. Duplicate names or bodies stay
+Apart from the similarity prefilter's cut, which among equal shingle
+overlaps keeps the higher places, so that a place can decide the pair and
+the function that matches better can stay unpaired with no candidate
+([correspondence](../../analysis/function-identity/README.md#correspondence)),
+ambiguity is never resolved by choice. Duplicate names or bodies stay
 unpaired unless their neighbourhoods tell them apart, and competing votes or
 tied candidates leave functions unpaired. A function that first appears after
 the named revision, or whose chain breaks, has no recovered name and needs a

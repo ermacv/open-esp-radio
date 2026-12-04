@@ -105,17 +105,30 @@ impl MacTxPowerTable {
         }
     }
 
-    const fn primary_byte(&self, rate: u8) -> u8 {
-        // Every rate used by the three cold leaves is in 0..=25. Preserve the
-        // complete hal_get_tx_pwr remap as part of the owned table API because
-        // the same table later formats HE rates above 25.
-        let table_rate = if rate > 25 {
-            rate.wrapping_sub(10)
-        } else {
-            rate
+    /// The primary byte of the entry rate `RATE` looks up. The entry is
+    /// found at compile time, where the rate is written: a rate whose entry
+    /// the table does not hold does not build.
+    const fn primary<const RATE: u8>(&self) -> u8 {
+        let entry = const {
+            match table_entry(RATE) {
+                Ok(entry) => entry,
+                Err(_) => panic!("the rate looks up an entry of the table"),
+            }
         };
-        self.entries[table_rate as usize].primary as u8
+        self.entries[entry.get()].primary as u8
     }
+}
+
+/// The table's entry for `rate`, by the complete `hal_get_tx_pwr` remap: a
+/// rate above 25 looks its entry up ten lower. Refused when the table holds
+/// no such entry. Every rate the three cold leaves use is in 0..=25; the
+/// remap is kept because the same table later formats HE rates above 25.
+const fn table_entry(
+    rate: u8,
+) -> Result<oer_portable_bounded::Index<MAC_TX_POWER_RATE_COUNT>, oer_portable_bounded::IndexError>
+{
+    let table_rate = if rate > 25 { rate - 10 } else { rate };
+    oer_portable_bounded::Index::new(table_rate as usize)
 }
 
 /// The RU delta of `base` above `floor`, clamped at zero, as the vendor's
@@ -190,47 +203,47 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// fresh-read RMW edges and their original child-call order.
     pub fn initialize_mac_tx_power(&mut self, table: &MacTxPowerTable) {
         let init = &mut self.mac.wifi_mac_tx_power_init;
-        let index = |rate: u8| table.primary_byte(rate);
 
         // Complete hal_init_tb_power: rates 16..=25, one six-bit field per RMW.
         let tb0 = element::<3>(0);
         init.modify_tb_power(tb0, |w| {
-            w.set_tb_power_0_low_bits(index(16));
+            w.set_tb_power_0_low_bits(table.primary::<16>());
         });
         init.modify_tb_power(tb0, |w| {
-            w.set_tb_power_1_low_bits(index(17));
+            w.set_tb_power_1_low_bits(table.primary::<17>());
         });
         init.modify_tb_power(tb0, |w| {
-            w.set_tb_power_2_low_bits(index(18));
+            w.set_tb_power_2_low_bits(table.primary::<18>());
         });
         init.modify_tb_power(tb0, |w| {
-            w.set_tb_power_3_low_bits(index(19));
+            w.set_tb_power_3_low_bits(table.primary::<19>());
         });
         let tb1 = element::<3>(1);
         init.modify_tb_power(tb1, |w| {
-            w.set_tb_power_0_low_bits(index(20));
+            w.set_tb_power_0_low_bits(table.primary::<20>());
         });
         init.modify_tb_power(tb1, |w| {
-            w.set_tb_power_1_low_bits(index(21));
+            w.set_tb_power_1_low_bits(table.primary::<21>());
         });
         init.modify_tb_power(tb1, |w| {
-            w.set_tb_power_2_low_bits(index(22));
+            w.set_tb_power_2_low_bits(table.primary::<22>());
         });
         init.modify_tb_power(tb1, |w| {
-            w.set_tb_power_3_low_bits(index(23));
+            w.set_tb_power_3_low_bits(table.primary::<23>());
         });
         let tb2 = element::<3>(2);
         init.modify_tb_power(tb2, |w| {
-            w.set_tb_power_0_low_bits(index(24));
+            w.set_tb_power_0_low_bits(table.primary::<24>());
         });
         init.modify_tb_power(tb2, |w| {
-            w.set_tb_power_1_low_bits(index(25));
+            w.set_tb_power_1_low_bits(table.primary::<25>());
         });
 
         // Complete hal_init_imrsp_power. Each tuple is
-        // (format, encoded rate, table lookup rate). The blob replaces these
-        // three fields through three separate RMWs for every command word.
-        const RESPONSE: [(
+        // (format, encoded rate, the power at the table lookup rate). The
+        // blob replaces these three fields through three separate RMWs for
+        // every command word.
+        let response: [(
             oer_chips_esp32s31_pac::wifi_mac::immediate_response::SigMode,
             oer_chips_esp32s31_pac::wifi_mac::immediate_response::RateIndex,
             u8,
@@ -238,55 +251,55 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             (
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format0,
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate00,
-                0,
+                table.primary::<0>(),
             ),
             (
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format0,
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate01,
-                0,
+                table.primary::<0>(),
             ),
             (
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format0,
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate05,
-                5,
+                table.primary::<5>(),
             ),
             (
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format0,
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate0b,
-                11,
+                table.primary::<11>(),
             ),
             (
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format0,
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate0a,
-                10,
+                table.primary::<10>(),
             ),
             (
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format0,
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate09,
-                9,
+                table.primary::<9>(),
             ),
             (
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format2,
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate10,
-                16,
+                table.primary::<16>(),
             ),
             (
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format2,
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate11,
-                17,
+                table.primary::<17>(),
             ),
             (
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format2,
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate12,
-                18,
+                table.primary::<18>(),
             ),
             (
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::SigMode::Format2,
                 oer_chips_esp32s31_pac::wifi_mac::immediate_response::RateIndex::Rate12,
-                18,
+                table.primary::<18>(),
             ),
         ];
-        for (word, (format, encoded_rate, lookup_rate)) in RESPONSE.into_iter().enumerate() {
+        for (word, (format, encoded_rate, power)) in response.into_iter().enumerate() {
             let response = element::<10>(word);
             init.modify_immediate_response(response, |w| {
                 w.set_sig_mode(format.into());
@@ -295,7 +308,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 w.set_rate_index(encoded_rate.into());
             });
             init.modify_immediate_response(response, |w| {
-                w.set_response_power_index_low_bits(index(lookup_rate));
+                w.set_response_power_index_low_bits(power);
             });
         }
 
@@ -304,7 +317,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // unsigned clamp. The six-bit cut is the fields' vendor cut, after
         // the subtraction: negative i8 values therefore retain the blob's
         // modulo-256 then modulo-64 behavior.
-        let base = table.primary_byte(16);
+        let base = table.primary::<16>();
         let delta_10 = relative_index(base, 10);
         let delta_7 = relative_index(base, 7);
         let delta_4 = relative_index(base, 4);

@@ -142,9 +142,9 @@ fn analyze_with(object: Vec<u8>, memory: u64, control: &mut Limits) -> Result<An
                         semantics: analyzed.semantics,
                     }));
                 }
-                LibraryOutcome::Blocked { function, error }
-                    if function.name.as_deref() == Some(b"entry") =>
-                {
+                LibraryOutcome::Blocked {
+                    function, error, ..
+                } if function.name.as_deref() == Some(b"entry") => {
                     found = Some(Err(error.clone()));
                 }
                 _ => (),
@@ -156,7 +156,10 @@ fn analyze_with(object: Vec<u8>, memory: u64, control: &mut Limits) -> Result<An
 }
 
 fn limits() -> Limits {
-    Limits::new(DEFAULT_WORK_UNITS, std::time::Duration::from_secs(60))
+    Limits::new(
+        DEFAULT_WORK_UNITS,
+        std::time::Instant::now() + std::time::Duration::from_secs(60),
+    )
 }
 
 fn analyze(object: Vec<u8>) -> Analysis {
@@ -259,9 +262,18 @@ fn cycles_terminate_and_budgets_stop_the_analysis() {
     assert_eq!(error.code, ErrorCode::ResourceLimited);
     let mut code = [1, 0].repeat(20000);
     code.extend_from_slice(&[0x67, 0x80, 0, 0]);
-    for mut control in [
-        Limits::new(1, std::time::Duration::from_secs(60)),
-        Limits::new(DEFAULT_WORK_UNITS, std::time::Duration::ZERO),
+    for (mut control, expected) in [
+        (
+            Limits::new(
+                1,
+                std::time::Instant::now() + std::time::Duration::from_secs(60),
+            ),
+            ErrorCode::ResourceLimited,
+        ),
+        (
+            Limits::new(DEFAULT_WORK_UNITS, std::time::Instant::now()),
+            ErrorCode::TimedOut,
+        ),
     ] {
         let error = analyze_with(
             object(&code, code.len() as u64, false),
@@ -270,7 +282,7 @@ fn cycles_terminate_and_budgets_stop_the_analysis() {
         )
         .err()
         .unwrap();
-        assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
+        assert_eq!(error.code, expected, "{error:?}");
     }
 }
 

@@ -6,17 +6,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Vendor function provenance: the SOURCE citation grammar, the one relocation-normalized fingerprint of vendor RV32 functions, the provenance registry and its check, and archive revision diffs"
+description = "Vendor function provenance: the SOURCE citation grammar, the provenance registry and its check, and archive revision diffs"
 readme = "README.md"
 
 [dependencies]
-hex = { workspace = true }
 oer-tools-os-process = { path = "../../os/process" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
+oer-tools-analysis-function-identity = { path = "../../analysis/function-identity" }
 oer-tools-registers-model = { path = "../../registers/model" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
-sha2 = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]

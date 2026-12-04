@@ -82,9 +82,11 @@ pub fn prepare_captured<'a>(
 ) -> Result<PreparedObject<'a, 'a>> {
     control.phase(RunPhase::PrepareObject)?;
     let actual = ArtifactId::of_bytes_controlled(bytes, control)?;
+    // INVARIANT: `payload` is the digest an inventory of these same bytes
+    // computed. Removed by a prepared payload that carries its digest.
     if actual != *payload {
         return Err(Error::new(
-            ErrorCode::Integrity,
+            ErrorCode::Invariant,
             "function payload differs from captured inventory",
         ));
     }
