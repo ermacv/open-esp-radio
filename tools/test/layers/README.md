@@ -4,10 +4,11 @@
 [architecture](../../../docs/architecture.md) and
 [repository layout](../../../docs/repository-layout.md) from the workspace
 manifests and sources: package names, the unsafe boundary, the sans-IO lint
-catalogue, layer roles and their dependencies, protocol isolation, and the
-HAL's atoms. Every rule has synthetic cases beside it. Dependency rules read
-normal dependencies, including optional, target-specific, aliased and
-inherited entries; development dependencies are outside them, and build
+catalogue, layer roles and their dependencies, protocol isolation, the HAL's
+atoms and the hermeticity of test code. Every rule has synthetic cases beside
+it. Dependency rules read normal dependencies, including optional,
+target-specific, aliased and inherited entries; development dependencies are
+outside them but for `tempfile` ([Hermetic tests](#hermetic-tests)), and build
 dependencies count only where a rule says so.
 
 ## Roles
@@ -189,6 +190,43 @@ start of a path, after `use` or in `extern crate`, attributes included;
 comments and strings name nothing. No entry is excepted. The scan is
 lexical: a local module that shares a crate's name hides the crate, and
 `include!` is not followed.
+
+## Hermetic tests
+
+`tests/hermetic_tests.rs` holds the test code of every package under
+`tools/` and `hil/`, the workspace's members and the packages it excludes,
+to `CLAUDE.md` **Tests** by a lexical scan. Test code is every target under
+`tests/` and `benches/` (and `[[test]]`, `[[bench]]` paths), every module
+declared under `cfg(test)` or `cfg(all(test, …))` and what it reaches, and
+every item under such a `cfg` or under `#[test]` in a production module. A
+module under `cfg(any(test, …))` is production code: it is built in
+production under the other configuration. Its marks, counted by file:
+
+| Kind | Marks in test code | It misses |
+| --- | --- | --- |
+| A file the test creates | `tempfile`, `TempDir`, `NamedTempFile`, `CARGO_TARGET_TMPDIR`, `OpenOptions`; `fs::write`, `fs::create_dir`, `fs::create_dir_all`, `fs::copy`, `fs::rename`, `fs::remove_file`, `fs::remove_dir`, `fs::remove_dir_all`, `fs::set_permissions`, `fs::symlink`, `fs::hard_link`, `File::create`, `File::create_new` | A file production code creates for the test that calls it; a function imported by its bare name (`use std::fs::write` is seen at the `use`, `use std::fs::{write}` is not); a path a test only reads (the checkout's committed files) |
+| Process-wide state | `set_var`, `remove_var`, `set_current_dir`; a `static` that is `mut`, a lock, a cell, a lazy or an atomic | State production code keeps (a `OnceLock` of the code under test); a child's inherited environment; signal dispositions, the umask and limits |
+| Real time | `thread::sleep`, `Instant::now`, `SystemTime::now`, `recv_timeout`, `park_timeout`, `wait_timeout`, `wait_timeout_while` | Real time inside the code under test that a test hands a short `Duration` and expects to expire: the scan sees only a `Duration` argument |
+| An external program | `Command::new`, `Program::new`, but where the arguments name the own binary (`env!("CARGO_BIN_EXE_…")`, `current_exe`, `/proc/self/exe`) or the pinned toolchain (`env!("CARGO")`, a `…toolchain…` path); `clap::Command` starts nothing | A program production code starts; the own binary or a toolchain program reached through a variable or a helper is a mark, listed with why it stays |
+| The network | `TcpListener`, `TcpStream`, `UdpSocket`, `UnixListener::bind`, `UnixStream::connect`, `UnixDatagram::bind` | The network a called program or production code reaches (a `cargo` without `--offline`); a host name in a string |
+| A path for tests in production | `#[cfg(test)]` or `cfg(all(test, …))` on an item that is not a module, `cfg(not(test))` anywhere, `cfg!(test)` | `cfg_attr(test, …)` (the crate root's one lint line); a path chosen by an environment variable read for tests' sake |
+
+`EXCEPTIONS` lists every site the tree still has, by file, mark and count,
+with the group of work that removes it or why it stays (the vendor UDP
+receiver's link test). A new site, a higher or lower count and an entry
+whose site is gone all fail, so the list only shrinks.
+`TEMPFILE_DEV_DEPENDENCIES` lists every package under the two roots with
+`tempfile` among its development dependencies, a target's included, each
+with its step; a production dependency on `tempfile` is a thin line and is
+not taken. A module the scan cannot read fails the test.
+
+A refusal that depends on the runner's identity (a `chmod` root ignores) and
+an order between tests (a descriptor a fork inherits, a file two tests
+share) have no lexical mark. They are held by runs: every test binary as
+root and as an unprivileged user (`setpriv --reuid=65534 --regid=65534
+--clear-groups`), twice, at the default `--test-threads` and at 1, in the
+executor's checks of each change to a test. CI's `host` job runs the tests
+once, unprivileged (the runner's user), at the default thread count.
 
 ## Terminal-site registry
 
