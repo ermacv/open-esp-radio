@@ -19,7 +19,10 @@ const FIXTURE: [(&str, &str); 7] = [
         include_str!("chip_render/fixture/evidence.toml"),
     ),
     ("chip.toml", include_str!("chip_render/fixture/chip.toml")),
-    ("policy.toml", include_str!("chip_render/fixture/policy.toml")),
+    (
+        "policy.toml",
+        include_str!("chip_render/fixture/policy.toml"),
+    ),
     (
         "types/radio.toml",
         include_str!("chip_render/fixture/types/radio.toml"),
@@ -195,4 +198,47 @@ pub fn pending_bytes() -> Vec<(&'static str, String, String)> {
         .map(|(path, from, to)| (path, from.to_owned(), to.to_owned())),
     );
     edits
+}
+
+#[cfg(test)]
+mod tests {
+    use oer_tools_os_durable::FileSystem as _;
+
+    use super::*;
+
+    #[test]
+    fn an_edit_of_text_its_file_lacks_is_refused() {
+        let Err(error) = edited(&[("chip.toml", "no such text", "x")]) else {
+            panic!("an edit of absent text is applied");
+        };
+        assert!(
+            matches!(&error, Error::Edit { path, from } if path == "chip.toml" && from == "no such text"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_edit_replaces_its_first_occurrence_and_a_new_file_is_written_whole() {
+        let fs = edited(&[
+            ("chip.toml", "chip = \"testchip\"", "chip = \"edited\""),
+            ("platform.toml", "", "[interrupts]\n"),
+        ])
+        .unwrap();
+        let chip = String::from_utf8(fs.read(&at("chip.toml")).unwrap()).unwrap();
+        assert!(chip.contains("chip = \"edited\""), "{chip}");
+        assert!(!chip.contains("chip = \"testchip\""), "{chip}");
+        assert_eq!(fs.read(&at("platform.toml")).unwrap(), b"[interrupts]\n");
+        // The other files are the fixture's.
+        assert_eq!(
+            fs.read(&at("policy.toml")).unwrap(),
+            FIXTURE[2].1.as_bytes()
+        );
+    }
+
+    #[test]
+    fn an_edit_from_nothing_of_a_fixture_file_prefixes_it() {
+        let fs = edited(&[("policy.toml", "", "# first\n")]).unwrap();
+        let policy = String::from_utf8(fs.read(&at("policy.toml")).unwrap()).unwrap();
+        assert_eq!(policy, format!("# first\n{}", FIXTURE[2].1));
+    }
 }
