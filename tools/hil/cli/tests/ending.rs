@@ -5,7 +5,9 @@
 //! with [`oer_tools_hil_cli::owned`] and the grace `cargo hil run` gives
 //! it, as the binary does once it has found its checkout and the scenario;
 //! the scenario leaves a descendant. Both mark themselves on a pipe the
-//! case made and park until a signal ends them.
+//! case made and park until a signal ends them. The tool, the one process
+//! a case starts itself, is killed when the case's thread ends, so a
+//! runner that is killed leaves none: its stub then ends the scenario.
 //!
 //! No wait has a deadline: a wait for a mark is a blocking read, a wait for
 //! a process's end its pidfd, opened while the process parks. A fault
@@ -36,7 +38,7 @@ fn main() -> Role<ExitCode> {
 fn tool(parent: Parent) -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
     match arguments.next() {
-        Some(first) if first == "--role" => role(parent, arguments.next()),
+        Some(first) if first == "--role" => role(parent, arguments.next(), arguments.next()),
         first => cases(first.into_iter().chain(arguments).collect()),
     }
 }
@@ -84,10 +86,14 @@ fn cases(arguments: Vec<OsString>) -> ExitCode {
     }
 }
 
-/// This binary as `name`: `tool`, `scenario` or `descendant`.
-fn role(parent: Parent, name: Option<OsString>) -> ExitCode {
+/// This binary as `name`: `tool`, which `starter` started, `scenario` or
+/// `descendant`.
+fn role(parent: Parent, name: Option<OsString>, starter: Option<OsString>) -> ExitCode {
     let played = match name.as_ref().and_then(|name| name.to_str()) {
-        Some("tool") => return the_tool(parent),
+        Some("tool") => match dies_with(starter) {
+            Ok(()) => return the_tool(parent),
+            Err(why) => Err(why),
+        },
         Some("scenario") => scenario(),
         Some("descendant") => mark(&format!("descendant {}", std::process::id()))
             .and_then(|()| -> Checked { parks() }),
@@ -96,6 +102,21 @@ fn role(parent: Parent, name: Option<OsString>) -> ExitCode {
     match played {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,
+    }
+}
+
+/// Be killed when the thread of `starter` that started this process ends;
+/// a starter that had gone before the ask is a failure.
+fn dies_with(starter: Option<OsString>) -> Checked {
+    let starter = starter
+        .as_ref()
+        .and_then(|starter| starter.to_str()?.parse::<i32>().ok())
+        .ok_or("no starter")?;
+    rustix::process::set_parent_process_death_signal(Some(Signal::KILL))
+        .map_err(|error| error.to_string())?;
+    match Pid::as_raw(rustix::process::getppid()) == starter {
+        true => Ok(()),
+        false => Err("the starter had gone".to_owned()),
     }
 }
 
@@ -186,7 +207,7 @@ fn ending_the_tool_ends_its_scenario(signal: Signal) -> Checked {
     let (marks, writes) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)
         .map_err(|error| format!("pipe: {error}"))?;
     let mut tool = std::process::Command::new(this_binary()?)
-        .args(["--role", "tool"])
+        .args(["--role", "tool", &std::process::id().to_string()])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(writes))
         .stderr(std::process::Stdio::null())

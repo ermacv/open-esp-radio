@@ -68,6 +68,7 @@ fn tool(parent: Parent) -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
     match arguments.next() {
         Some(first) if first == "--piped-role" => piped_role(parent, arguments.collect()),
+        Some(first) if first == "--direct-role" => direct_role(parent, arguments.collect()),
         first => cases(parent, first.into_iter().chain(arguments).collect()),
     }
 }
@@ -387,7 +388,7 @@ fn foreign_channel(_: Parent) -> Checked {
     )
     .map_err(|error| error.to_string())?;
     let (starter_marks, starter_writes) = pipe()?;
-    let mut command = piped_command("starts-a-stub")?;
+    let mut command = direct_command("starts-a-stub")?;
     command
         .stdin(std::process::Stdio::from(theirs))
         .stdout(std::process::Stdio::from(starter_writes));
@@ -433,7 +434,7 @@ fn foreign_channel(_: Parent) -> Checked {
 /// with the spawn's grace.
 fn owner_after_handshake(_: Parent) -> Checked {
     let (marks, writes) = pipe()?;
-    let mut command = piped_command("owner-after-handshake")?;
+    let mut command = direct_command("owner-after-handshake")?;
     command.stdout(std::process::Stdio::from(writes));
     let mut owner = command.spawn().map_err(|error| format!("owner: {error}"))?;
     drop(command);
@@ -470,7 +471,7 @@ fn owner_during_grace(_: Parent) -> Checked {
     let (leader_marks, leader_writes) = pipe()?;
     let (descendant_marks, descendant_writes) = pipe()?;
     let (released, release) = pipe()?;
-    let mut command = piped_command("owner-during-grace")?;
+    let mut command = direct_command("owner-during-grace")?;
     command
         .stdin(std::process::Stdio::from(released))
         .stdout(std::process::Stdio::from(leader_writes))
@@ -952,6 +953,38 @@ fn piped_command(role: &str) -> Result<std::process::Command, String> {
     Ok(command)
 }
 
+/// [`piped_command`] for a process this process starts itself and that
+/// waits or parks until it is ended: it is killed when the thread that
+/// started it ends, so a case that fails, or a runner that is killed,
+/// leaves none of them. A group's leader or descendant does not take it: a
+/// stub or a leader is its parent, and its end is what a case checks.
+fn direct_command(role: &str) -> Result<std::process::Command, String> {
+    let mut command = std::process::Command::new(this_binary()?);
+    command
+        .args(["--direct-role", &std::process::id().to_string(), role])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    Ok(command)
+}
+
+/// A role [`direct_command`] started: ask to be killed when the thread that
+/// started it ends, then play it; a parent that had gone before the ask
+/// ends it at once.
+fn direct_role(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
+    let mut arguments = arguments.into_iter();
+    let starter = arguments
+        .next()
+        .and_then(|starter| starter.to_str()?.parse::<i32>().ok());
+    let asked = rustix::process::set_parent_process_death_signal(Some(Signal::KILL)).is_ok();
+    match (starter, asked) {
+        (Some(starter), true) if Pid::as_raw(rustix::process::getppid()) == starter => {
+            piped_role(parent, arguments.collect())
+        }
+        _ => ExitCode::FAILURE,
+    }
+}
+
 /// Write `text` as a mark on `output`, in one write.
 fn mark_on(mut output: impl Write, text: &str) -> Checked {
     output
@@ -1415,7 +1448,7 @@ fn owner_before_handshake_role(parent: Parent) -> Checked {
 fn reaps_a_killed_owner_role() -> Checked {
     rustix::process::set_child_subreaper(rustix::process::getpid().into())
         .map_err(|error| format!("subreaper: {error}"))?;
-    let mut command = piped_command("owner-before-handshake")?;
+    let mut command = direct_command("owner-before-handshake")?;
     command.stdout(std::process::Stdio::inherit());
     let mut owner = command.spawn().map_err(|error| format!("owner: {error}"))?;
     let owner_pid = Pid::from_child(&owner);
@@ -1538,7 +1571,7 @@ fn starts_out_of_descriptors_role() -> Checked {
 /// the owner's death). Either way nothing is left running.
 fn owner_before_handshake(_: Parent) -> Checked {
     let (marks, writes) = pipe()?;
-    let mut command = piped_command("reaps-a-killed-owner")?;
+    let mut command = direct_command("reaps-a-killed-owner")?;
     command.stdout(std::process::Stdio::from(writes));
     let mut reaper = command
         .spawn()
@@ -1678,7 +1711,7 @@ fn reader_ends(parent: Parent) -> Checked {
 
 fn start_fails_before_handshake(_: Parent) -> Checked {
     let (marks, writes) = pipe()?;
-    let mut command = piped_command("start-fails-before-handshake")?;
+    let mut command = direct_command("start-fails-before-handshake")?;
     command.stdout(std::process::Stdio::from(writes));
     let mut owner = command.spawn().map_err(|error| format!("owner: {error}"))?;
     drop(command);
@@ -1772,7 +1805,7 @@ fn stop_after_exit(parent: Parent) -> Checked {
 fn owner_after_exit(_: Parent) -> Checked {
     let (owner_marks, owner_writes) = pipe()?;
     let (descendant_marks, descendant_writes) = pipe()?;
-    let mut command = piped_command("owner-after-exit")?;
+    let mut command = direct_command("owner-after-exit")?;
     command
         .stdout(std::process::Stdio::from(owner_writes))
         .stderr(std::process::Stdio::from(descendant_writes));
@@ -2015,7 +2048,7 @@ fn grace_of_no_form(_: Parent) -> Checked {
 
 fn out_of_descriptors(_: Parent) -> Checked {
     let (marks, writes) = pipe()?;
-    let mut command = piped_command("starts-out-of-descriptors")?;
+    let mut command = direct_command("starts-out-of-descriptors")?;
     command.stdout(std::process::Stdio::from(writes));
     let mut sender = command
         .spawn()
@@ -2230,7 +2263,7 @@ fn exit_sent_before_stub_died(parent: Parent) -> Checked {
             &format!("a stop after the {name} {again}"),
         )?;
     }
-    let mut tool = piped_command("cancelled-after-a-sent-exit")?
+    let mut tool = direct_command("cancelled-after-a-sent-exit")?
         .spawn()
         .map_err(|error| format!("tool: {error}"))?;
     let answer = Marks::new(tool.stdout.take().ok_or("the tool has no stdout")?).next();

@@ -3,7 +3,11 @@
 //! plays every process: `role` is a test that does nothing unless [`ROLE`]
 //! names a part, in the environment the child is spawned with. A role marks
 //! on a pipe the test made; a role that must be ended parks until a signal
-//! ends it. A wait for a mark is a blocking read, a wait for a process's end
+//! ends it, and a role this test process started itself is killed when the
+//! thread that started it ends ([`DIES_WITH`]): a test that fails leaves no
+//! parked child of its own. A descendant a role leaves is not: its leader's
+//! end is what the test checks, and a failed test may leave it. A wait for
+//! a mark is a blocking read, a wait for a process's end
 //! its pidfd, opened while the mark says the process runs. No wait has a
 //! deadline: a fault hangs the test, and no assertion depends on how long
 //! anything took. A grace that must pass is spent at once, one that must
@@ -25,6 +29,12 @@ use std::{
 };
 
 const ROLE: &str = "OER_TOOLS_OS_PROCESS_TEST_ROLE";
+
+/// The pid of the process that started a role itself: the role asks to be
+/// killed when the thread that started it ends, and fails at once where
+/// that process had gone before it asked. A descendant a role leaves does
+/// not carry it.
+const DIES_WITH: &str = "OER_TOOLS_OS_PROCESS_TEST_DIES_WITH";
 
 /// What a role that ends by itself panics with: libtest then exits with
 /// [`FAILED`].
@@ -50,6 +60,7 @@ fn this_program(role: &str) -> Program {
     program
         .args(ROLE_ONLY)
         .env(ROLE, role)
+        .env(DIES_WITH, std::process::id().to_string())
         .stdin(Stream::null())
         .stdout(Stream::null())
         .stderr(Stream::null());
@@ -84,6 +95,7 @@ fn this_role(role: &str) -> Command {
     command
         .args(ROLE_ONLY)
         .env(ROLE, role)
+        .env(DIES_WITH, std::process::id().to_string())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -96,6 +108,7 @@ fn this_role_program(role: &str) -> Program {
     program
         .args(ROLE_ONLY)
         .env(ROLE, role)
+        .env(DIES_WITH, std::process::id().to_string())
         .stdin(Stream::null())
         .stdout(Stream::piped())
         .stderr(Stream::null());
@@ -103,10 +116,13 @@ fn this_role_program(role: &str) -> Program {
 }
 
 /// This binary as `role`, its streams this process's: a descendant marks
-/// on its leader's pipes.
+/// on its leader's pipes, and outlives its leader.
 fn descendant_role(role: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args(ROLE_ONLY).env(ROLE, role);
+    command
+        .args(ROLE_ONLY)
+        .env(ROLE, role)
+        .env_remove(DIES_WITH);
     command
 }
 
@@ -319,8 +335,22 @@ fn play(role: &str) {
 #[test]
 fn role() {
     if let Some(role) = std::env::var_os(ROLE) {
+        if let Some(parent) = std::env::var_os(DIES_WITH) {
+            dies_with(parent.to_str().unwrap().parse().unwrap());
+        }
         play(role.to_str().unwrap());
     }
+}
+
+/// Be killed when the thread of `parent` that started this process ends;
+/// a parent that had gone before the ask is this process's end too.
+fn dies_with(parent: i32) {
+    rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL)).unwrap();
+    assert_eq!(
+        rustix::process::Pid::as_raw(rustix::process::getppid()),
+        parent,
+        "the parent had gone"
+    );
 }
 
 #[test]
