@@ -119,6 +119,8 @@ struct Fake {
     go: Steps,
     /// Why the attached boards could not be read, when they could not.
     unread: Mutex<Option<String>>,
+    /// The `wait` operations that ended on their stop.
+    stopped: AtomicU64,
 }
 
 impl Fake {
@@ -135,6 +137,7 @@ impl Fake {
             written: Steps::default(),
             go: Steps::default(),
             unread: Mutex::new(None),
+            stopped: AtomicU64::new(0),
         })
     }
 }
@@ -204,6 +207,7 @@ impl Drivers for Fake {
                 // that end, then reads the stop it came with.
                 while io.input.recv().is_ok() {}
                 if io.stop.load(Ordering::SeqCst) {
+                    self.stopped.fetch_add(1, Ordering::SeqCst);
                     Ok(serde_json::json!("stopped"))
                 } else {
                     Err("the input closed without a stop".to_owned())
@@ -690,6 +694,11 @@ fn a_lease_at_the_hard_limit_is_revoked_and_its_work_stopped() {
     now.fetch_add(HARD_LIMIT.as_millis() as u64, Ordering::SeqCst);
     service.tick();
     holder.ended().unwrap();
+    assert_eq!(
+        fake.stopped.load(Ordering::SeqCst),
+        1,
+        "its work ended on its stop"
+    );
     assert!(holder.revoked().unwrap().contains("hard limit"));
     assert!(history(&fs).contains("\"hard-limit\""));
 }

@@ -246,6 +246,12 @@ mod tests {
                 .unwrap(),
             Some(Owner::new("wifi").unwrap())
         );
+        // And one that leaves the checkout through `..` is outside it.
+        fs.put(Path::new("/src/other/file"), b"").unwrap();
+        assert_eq!(
+            owners.of(Path::new("/src/checkout/../other")).unwrap(),
+            None
+        );
         assert_eq!(owners.of(Path::new("/src")).unwrap(), None);
         assert_eq!(owners.checkouts().unwrap(), [checkout]);
     }
