@@ -124,6 +124,7 @@ pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf) -> Result<()> 
         drivers,
         Box::new(clock),
         Arc::new(oer_tools_os_clock::HostClock::new()),
+        crate::service::AfterConfirmation::Returns,
     )?;
     eprintln!("lab-service: serving {}", socket.display());
     // A stop (SIGTERM from systemd) ends the service at once: its state is

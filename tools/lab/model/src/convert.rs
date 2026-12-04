@@ -149,11 +149,5 @@ fn single(value: i64) -> Value {
     Value::Array(array)
 }
 
-/// The keys of `table`, for a test that compares sections.
-#[cfg(test)]
-fn keys(table: &toml_edit::Table) -> Vec<&str> {
-    table.iter().map(|(key, _)| key).collect()
-}
-
 #[cfg(test)]
 mod tests;
