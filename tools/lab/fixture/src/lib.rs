@@ -61,6 +61,7 @@ pub mod hostapd;
 pub mod launcher;
 mod model;
 pub mod network_client;
+pub mod operator;
 mod prepare;
 #[cfg(target_os = "linux")]
 pub mod probe;

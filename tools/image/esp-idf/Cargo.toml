@@ -19,7 +19,12 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
+rustix = { workspace = true, features = ["process"] }
 tempfile = { workspace = true }
+
+[[test]]
+name = "starts"
+harness = false
 
 [lints]
 workspace = true

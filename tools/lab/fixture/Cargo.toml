@@ -28,5 +28,9 @@ oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-portable-time = { path = "../../../portable/time" }
 oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 
+[[test]]
+name = "starts"
+harness = false
+
 [lints]
 workspace = true
