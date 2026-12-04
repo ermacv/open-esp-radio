@@ -127,16 +127,11 @@ impl Ssh {
             ),
             Err(failed) => (failed.exited(), Err(format!("ssh failed: {failed}"))),
         };
-        let error = diagnostics
-            .error
-            .as_deref()
-            .or_else(|| waited.as_ref().err().map(String::as_str))
-            .or_else(|| stderr.stopped.as_ref().map(|_| "cannot read router stderr"))
-            .or_else(|| stdout.stopped.as_ref().map(|_| "cannot read router stdout"));
+        let error = failure(diagnostics.error.as_deref(), &waited, &stdout, &stderr);
         self.observe(script)
-            .finish(status, &diagnostics.text, error);
+            .finish(status, &diagnostics.text, error.as_deref());
         if let Some(error) = error {
-            return Err(error.to_owned());
+            return Err(error);
         }
         Ok(std::process::Output {
             status: waited?,
@@ -177,6 +172,28 @@ impl Ssh {
             return Err(error);
         }
         Ok(child)
+    }
+}
+
+/// Why a run of `ssh` is no output: what its stderr diagnosed, else its
+/// failed wait, else a stream not read to its end after the exit, which
+/// keeps the exit's status beside the reader's error; none for an output.
+fn failure(
+    diagnosed: Option<&str>,
+    waited: &Result<std::process::ExitStatus>,
+    stdout: &oer_tools_os_process::StreamRead,
+    stderr: &oer_tools_os_process::StreamRead,
+) -> Option<String> {
+    let unread = [("stderr", stderr), ("stdout", stdout)]
+        .into_iter()
+        .find_map(|(name, read)| read.stopped.as_ref().map(|stopped| (name, stopped)));
+    match (diagnosed, waited, unread) {
+        (Some(diagnosed), _, _) => Some(diagnosed.to_owned()),
+        (None, Err(waited), _) => Some(waited.clone()),
+        (None, Ok(status), Some((name, stopped))) => Some(format!(
+            "cannot read router {name} to its end ({stopped}); ssh exited with {status}"
+        )),
+        (None, Ok(_), None) => None,
     }
 }
 
@@ -236,6 +253,33 @@ mod tests {
     use super::*;
 
     const TARGET: &str = "made-up-router.lab";
+
+    #[test]
+    fn a_stream_not_read_to_its_end_after_the_exit_keeps_the_status_in_the_failure() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let read = |stopped: Option<std::io::Error>| oer_tools_os_process::StreamRead {
+            bytes: b"half".to_vec(),
+            stopped,
+        };
+        let exited = Ok(std::process::ExitStatus::from_raw(0));
+        let cut = failure(
+            None,
+            &exited,
+            &read(None),
+            &read(Some(std::io::Error::other("a read failed"))),
+        )
+        .unwrap();
+        assert!(
+            cut.contains("stderr") && cut.contains("a read failed"),
+            "{cut}"
+        );
+        assert!(cut.contains("exit status: 0"), "{cut}");
+        assert_eq!(failure(None, &exited, &read(None), &read(None)), None);
+        assert_eq!(
+            failure(Some("refused"), &exited, &read(None), &read(None)).as_deref(),
+            Some("refused")
+        );
+    }
 
     #[test]
     fn the_argument_list_holds_the_target_and_no_other_value() {

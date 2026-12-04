@@ -112,14 +112,19 @@ cancellation `Cancelled`, and a failed end the boxed `ending::EndFailed`
 (from `wait`, `wait_until` and `run`), which the caller downcasts to read
 `EndFailed::exited`. A capture (`wait_with_output_until`, `capture`,
 `output`, `supervised_output`) answers a failed end as `CaptureFailed`: the
-`EndFailed`, and the output its readers had read when they were abandoned.
-A passed deadline or a cancellation is answered without the output.
+`EndFailed`, and what each reader had read when it was abandoned
+(`StreamRead`: the bytes, and why the reader stopped where its stream had
+not ended). An answered exit whose stream was not read to its end is
+`OutputCut`: the status, beside both streams' `StreamRead`. A passed
+deadline or a cancellation is answered without the output.
 `Child::wait_with_output_or_end` answers the wait's own `Outcome` or
 `EndFailed` beside what was read of both streams (`Captured`), whatever
 the wait answered. A wait that did not answer the child's exit abandons the
-readers, which read without waiting what their pipes still hold (at most a
-pipe's capacity) and answer at once; after an answered exit the readers
-read the streams to their ends.
+readers, which read without waiting what their pipes still hold, in a
+bounded number of reads, and answer at once: where those end before the
+stream's end (a pipe a privileged holder made larger, a writer that still
+runs), `stopped` says so. After an answered exit the readers read the
+streams to their ends.
 
 A spawn takes a `Parent`, the proof that the process routes the stub. The
 call that routes it is the first of a `main` that spawns:

@@ -192,9 +192,14 @@ type Reader = std::thread::JoinHandle<StreamRead>;
 const CHUNK: usize = 1 << 16;
 
 /// How many reads a reader still makes, without waiting, of what its pipe
-/// holds once the capture is abandoned. SOURCE: pipe(7): an unprivileged
-/// pipe's capacity is at most `/proc/sys/fs/pipe-max-size`, 1 MiB by
-/// default: 16 reads of [`CHUNK`].
+/// holds once the capture is abandoned. SOURCE: pipe(7): a holder of the
+/// pipe without `CAP_SYS_RESOURCE` can raise its capacity (`F_SETPIPE_SZ`)
+/// to `/proc/sys/fs/pipe-max-size`, 1 MiB by default, which 16 reads of
+/// [`CHUNK`] take; a holder with `CAP_SYS_RESOURCE` can raise it beyond, and
+/// a writer that still runs refills it while it is read. The reads stay
+/// bounded either way: where they end before the stream's end, the
+/// reader's [`StreamRead::stopped`] says so, and its bytes are what was
+/// read.
 const LEFT_IN_PIPE_READS: usize = 16;
 
 /// Read `input` to its end on a thread of its own, unless the capture is
@@ -306,13 +311,13 @@ fn joined(reader: Option<Reader>) -> StreamRead {
 
 /// A capture whose child could not be ended: the end's failure, which keeps
 /// the leader's status where its exit by itself was read
-/// ([`ending::EndFailed::exited`]), and the output the readers had read
-/// when they were abandoned.
+/// ([`ending::EndFailed::exited`]), and what each reader had read when it
+/// was abandoned, with why it stopped where its stream had not ended.
 #[derive(Debug)]
 pub struct CaptureFailed {
     failed: ending::EndFailed,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
+    stdout: StreamRead,
+    stderr: StreamRead,
 }
 
 impl CaptureFailed {
@@ -321,13 +326,13 @@ impl CaptureFailed {
         &self.failed
     }
 
-    /// The standard output read before the readers were abandoned.
-    pub fn stdout(&self) -> &[u8] {
+    /// What was read of standard output before the reader was abandoned.
+    pub fn stdout(&self) -> &StreamRead {
         &self.stdout
     }
 
-    /// The standard error read before the readers were abandoned.
-    pub fn stderr(&self) -> &[u8] {
+    /// What was read of standard error before the reader was abandoned.
+    pub fn stderr(&self) -> &StreamRead {
         &self.stderr
     }
 }
@@ -338,8 +343,8 @@ impl std::fmt::Display for CaptureFailed {
             f,
             "{}; the output read before it is kept ({} bytes of stdout, {} of stderr)",
             self.failed,
-            self.stdout.len(),
-            self.stderr.len()
+            self.stdout.bytes.len(),
+            self.stderr.bytes.len()
         )
     }
 }
@@ -347,6 +352,62 @@ impl std::fmt::Display for CaptureFailed {
 impl std::error::Error for CaptureFailed {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.failed)
+    }
+}
+
+/// A capture whose child's exit was answered and one of whose streams was
+/// not read to its end: the leader's status, and what each reader read,
+/// with why it stopped.
+#[derive(Debug)]
+pub struct OutputCut {
+    status: std::process::ExitStatus,
+    stdout: StreamRead,
+    stderr: StreamRead,
+}
+
+impl OutputCut {
+    /// The leader's status, which the wait answered.
+    pub fn status(&self) -> std::process::ExitStatus {
+        self.status
+    }
+
+    /// What was read of standard output.
+    pub fn stdout(&self) -> &StreamRead {
+        &self.stdout
+    }
+
+    /// What was read of standard error.
+    pub fn stderr(&self) -> &StreamRead {
+        &self.stderr
+    }
+
+    /// Why the first stream that was not read to its end stopped.
+    fn stopped(&self) -> Option<&std::io::Error> {
+        self.stdout
+            .stopped
+            .as_ref()
+            .or(self.stderr.stopped.as_ref())
+    }
+}
+
+impl std::fmt::Display for OutputCut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the child exited with {}, and its output was not read to its end",
+            self.status
+        )?;
+        match self.stopped() {
+            Some(stopped) => write!(f, ": {stopped}"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for OutputCut {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.stopped()
+            .map(|stopped| stopped as &(dyn std::error::Error + 'static))
     }
 }
 
@@ -440,18 +501,25 @@ pub(crate) fn capture_until(
     })
 }
 
-/// [`capture_until`] as an output: the child's status and both streams
-/// whole. A passed deadline is [`owned::DeadlineExceeded`], a cancellation
-/// [`Cancelled`], an end that failed [`CaptureFailed`] with what was read.
+/// [`capture_until`] as an output: [`output_of`] its capture.
 pub(crate) fn collect_output(
     child: owned::Child,
     until: impl FnOnce() -> deadline::Deadline,
 ) -> Result<Output> {
+    output_of(capture_until(child, until)?)
+}
+
+/// A capture as an output: the child's status and both streams whole. A
+/// passed deadline is [`owned::DeadlineExceeded`], a cancellation
+/// [`Cancelled`], an end that failed [`CaptureFailed`] with what was read,
+/// and an answered exit whose stream was not read to its end [`OutputCut`]
+/// with the status.
+fn output_of(captured: Captured) -> Result<Output> {
     let Captured {
         answer,
         stdout,
         stderr,
-    } = capture_until(child, until)?;
+    } = captured;
     let status = match answer {
         Ok(ending::Outcome::Exited(status)) => status,
         Ok(ending::Outcome::EndedBefore(ending)) => ending.status(),
@@ -460,14 +528,19 @@ pub(crate) fn collect_output(
         Err(failed) => {
             return Err(CaptureFailed {
                 failed,
-                stdout: stdout.bytes,
-                stderr: stderr.bytes,
+                stdout,
+                stderr,
             }
             .into());
         }
     };
-    if let Some(stopped) = stdout.stopped.or(stderr.stopped) {
-        return Err(stopped.into());
+    if stdout.stopped.is_some() || stderr.stopped.is_some() {
+        return Err(OutputCut {
+            status,
+            stdout,
+            stderr,
+        }
+        .into());
     }
     Ok(Output {
         status,
@@ -482,5 +555,62 @@ impl Program {
     /// timeout.
     pub fn supervised_output(&mut self, parent: Parent) -> Result<Output> {
         output(parent, self, std::time::Duration::from_secs(120))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt as _;
+
+    /// A capture of a leader that exited with `code`, its stdout read to
+    /// its end and its stderr stopped by `stopped`.
+    fn exited_with_stderr_stopped(code: i32, stopped: std::io::Error) -> Captured {
+        Captured {
+            answer: Ok(ending::Outcome::Exited(std::process::ExitStatus::from_raw(
+                code << 8,
+            ))),
+            stdout: StreamRead {
+                bytes: b"out\n".to_vec(),
+                stopped: None,
+            },
+            stderr: StreamRead {
+                bytes: b"half".to_vec(),
+                stopped: Some(stopped),
+            },
+        }
+    }
+
+    #[test]
+    fn a_stream_not_read_to_its_end_after_the_exit_keeps_the_status_beside_it() {
+        let error = output_of(exited_with_stderr_stopped(
+            3,
+            std::io::Error::from_raw_os_error(libc::EIO),
+        ))
+        .err()
+        .unwrap();
+        let cut = error.downcast_ref::<OutputCut>().unwrap();
+        assert_eq!(cut.status().code(), Some(3));
+        assert_eq!(cut.stdout().bytes, b"out\n");
+        assert!(cut.stdout().stopped.is_none());
+        assert_eq!(cut.stderr().bytes, b"half");
+        assert_eq!(
+            cut.stderr()
+                .stopped
+                .as_ref()
+                .and_then(std::io::Error::raw_os_error),
+            Some(libc::EIO)
+        );
+        assert!(std::error::Error::source(cut).is_some());
+    }
+
+    #[test]
+    fn streams_read_to_their_ends_after_the_exit_are_the_output() {
+        let mut captured = exited_with_stderr_stopped(0, std::io::Error::other("unused"));
+        captured.stderr.stopped = None;
+        let output = output_of(captured).unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"out\n");
+        assert_eq!(output.stderr, b"half");
     }
 }

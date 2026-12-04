@@ -578,40 +578,53 @@ fn ignoring(mask: &str) -> crate::proc::IgnoredSignals {
 
 #[test]
 fn a_process_that_ignores_sigchld_starts_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let sigchld = ignoring("0000000000010000");
-    // A program that is not there: a start that was tried answers
-    // `NotFound`, so `SigchldIgnored` shows none was.
-    let absent = || Program::new(directory.path().join("absent"));
-    let refused = Child::spawn_ignoring(Parent::test_owner(), &mut absent(), LONG, sigchld)
-        .err()
-        .unwrap();
-    assert!(refused.is::<super::SigchldIgnored>(), "{refused}");
-    let tried = Child::spawn_ignoring(
+    use std::io::Read as _;
+    // This test binary listing no test: it prints its count on `stdout`,
+    // the write end of a pipe, and exits.
+    let lister = |stdout: std::os::fd::OwnedFd| {
+        let mut program = Program::new(std::env::current_exe().unwrap());
+        program
+            .args(["--list", "--exact", "no test has this name"])
+            .stdin(Stream::null())
+            .stdout(Stream::Descriptor(stdout))
+            .stderr(Stream::null());
+        program
+    };
+    // What the read end gets to its end, the pipe's every writer gone.
+    let printed = |read: std::os::fd::OwnedFd| {
+        let mut bytes = Vec::new();
+        std::fs::File::from(read).read_to_end(&mut bytes).unwrap();
+        bytes
+    };
+    let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).unwrap();
+    let mut program = lister(write);
+    let refused = Child::spawn_ignoring(
         Parent::test_owner(),
-        &mut absent(),
+        &mut program,
         LONG,
-        ignoring("0000000000000000"),
+        ignoring("0000000000010000"),
     )
     .err()
     .unwrap();
-    assert_eq!(
-        tried
-            .downcast_ref::<std::io::Error>()
-            .map(std::io::Error::kind),
-        Some(std::io::ErrorKind::NotFound),
-        "{tried}"
-    );
-    // Other signals ignored (SIGHUP, SIGPIPE) start the program.
+    drop(program);
+    assert!(refused.is::<super::SigchldIgnored>(), "{refused}");
+    assert_eq!(printed(read), b"", "the refused program ran");
+    // Other signals ignored (SIGHUP, SIGPIPE) start it.
+    let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).unwrap();
+    let mut program = lister(write);
     let mut child = Child::spawn_ignoring(
         Parent::test_owner(),
-        &mut this_program("sleeps", directory.path()),
+        &mut program,
         LONG,
         ignoring("0000000000001001"),
     )
     .unwrap();
-    published_pid(directory.path().join("sleeper"));
-    assert!(matches!(child.stop().unwrap(), Ending::WithinGrace(_)));
+    drop(program);
+    assert!(
+        !printed(read).is_empty(),
+        "the started program printed nothing"
+    );
+    assert!(child.wait().unwrap().success());
 }
 
 #[test]

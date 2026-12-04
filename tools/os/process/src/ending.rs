@@ -77,10 +77,15 @@ pub enum Outcome {
     /// group was then ended.
     Exited(ExitStatus),
     /// The deadline passed before the leader exited, and we ended the
-    /// group: within its grace, or killed.
+    /// group: within its grace ([`Ending::WithinGrace`]), killed after it
+    /// ([`Ending::Killed`]), or killed after a grace whose last listing
+    /// failed ([`Ending::Unseen`] with `exited_before: false`). The type
+    /// admits [`Ending::ExitedBefore`] and an `Unseen` with
+    /// `exited_before: true` here too; the wait answers both as
+    /// [`Outcome::Exited`].
     DeadlinePassed(Ending),
     /// The tool was cancelled before the leader exited, and we ended the
-    /// group: within its grace, or killed.
+    /// group, with the endings [`Outcome::DeadlinePassed`] names.
     Cancelled(Ending),
     /// An earlier end of this owner had ended the child; this is its
     /// answer.
