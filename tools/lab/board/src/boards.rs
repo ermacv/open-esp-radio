@@ -118,7 +118,7 @@ mod tests {
     enum Part {
         /// As a board has it.
         Kept,
-        /// Not there.
+        /// Not there; for the tty, its interface is there without one.
         Absent,
         /// The other kind: a directory where a file is read, a file where
         /// a directory is.
@@ -150,7 +150,13 @@ mod tests {
                 _ => Part::Kept,
             };
             match (part, text) {
-                (Part::Absent, _) => {}
+                (Part::Absent, Some(_)) => {}
+                // The interface is there, its driver not yet bound: no tty.
+                (Part::Absent, None) => {
+                    if let Some(interface) = path.parent() {
+                        fs.create_dir(interface).unwrap();
+                    }
+                }
                 (Part::Kept, Some(text)) => fs.put(&path, text.as_bytes()).unwrap(),
                 (Part::Kept, None) => {
                     if let Some(tty) = tty {
