@@ -250,6 +250,15 @@ fn released(ending: Ending) -> Result<()> {
             grace.duration().as_secs()
         )
         .into()),
+        Ending::Unseen {
+            grace, unlisted, ..
+        } => Err(format!(
+            "udhcpc's group could not be listed ({}) and was killed at the end of its grace \
+             of {} s: its DHCP release is not known to have been sent",
+            unlisted.error(),
+            grace.duration().as_secs()
+        )
+        .into()),
         Ending::ExitedBefore(_) | Ending::WithinGrace(_) => Ok(()),
     }
 }
@@ -530,6 +539,20 @@ mod tests {
         assert!(
             killed.contains("5 s") && killed.contains("DHCP release"),
             "{killed}"
+        );
+        let unseen = released(Ending::Unseen {
+            status,
+            exited_before: true,
+            grace: grace::RELEASES_ON_SIGTERM,
+            unlisted: oer_tools_os_process::ending::Unlisted::of(&std::io::Error::other(
+                "the members cannot be listed",
+            )),
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            unseen.contains("5 s") && unseen.contains("DHCP release"),
+            "{unseen}"
         );
     }
 }

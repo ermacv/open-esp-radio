@@ -14,6 +14,17 @@ pub enum Ending {
     WithinGrace(ExitStatus),
     /// The grace passed and the group was killed.
     Killed { status: ExitStatus, grace: Grace },
+    /// The group's members could not be listed when the grace reached its
+    /// bound (`unlisted`, the last listing's failure): the grace was kept
+    /// on the leader alone, to its bound, and the group was then killed,
+    /// unseen. `exited_before` says whether the leader had exited by itself
+    /// before the stop began.
+    Unseen {
+        status: ExitStatus,
+        exited_before: bool,
+        grace: Grace,
+        unlisted: Unlisted,
+    },
 }
 
 impl Ending {
@@ -22,8 +33,40 @@ impl Ending {
         match self {
             Self::ExitedBefore(status)
             | Self::WithinGrace(status)
-            | Self::Killed { status, .. } => status,
+            | Self::Killed { status, .. }
+            | Self::Unseen { status, .. } => status,
         }
+    }
+}
+
+/// A listing of a group's members that failed: the operating system's
+/// error, or `EIO` for an error it did not name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unlisted(i32);
+
+impl Unlisted {
+    /// The failure of a listing that failed with `error`.
+    pub fn of(error: &std::io::Error) -> Self {
+        Self(
+            error
+                .raw_os_error()
+                .unwrap_or_else(|| rustix::io::Errno::IO.raw_os_error()),
+        )
+    }
+
+    /// The failure a stub told of.
+    pub(crate) fn told(errno: i32) -> Self {
+        Self(errno)
+    }
+
+    /// The operating system's error number.
+    pub(crate) fn errno(self) -> i32 {
+        self.0
+    }
+
+    /// The listing's error.
+    pub fn error(self) -> std::io::Error {
+        std::io::Error::from_raw_os_error(self.0)
     }
 }
 
@@ -33,9 +76,16 @@ pub enum Outcome {
     /// The leader exited by itself, with this status; what was left of its
     /// group was then ended.
     Exited(ExitStatus),
-    /// The deadline passed and we ended the group.
+    /// The deadline passed before the leader exited, and we ended the
+    /// group: within its grace ([`Ending::WithinGrace`]), killed after it
+    /// ([`Ending::Killed`]), or killed after a grace whose last listing
+    /// failed ([`Ending::Unseen`] with `exited_before: false`). The type
+    /// admits [`Ending::ExitedBefore`] and an `Unseen` with
+    /// `exited_before: true` here too; the wait answers both as
+    /// [`Outcome::Exited`].
     DeadlinePassed(Ending),
-    /// The tool was cancelled and we ended the group.
+    /// The tool was cancelled before the leader exited, and we ended the
+    /// group, with the endings [`Outcome::DeadlinePassed`] names.
     Cancelled(Ending),
     /// An earlier end of this owner had ended the child; this is its
     /// answer.
@@ -74,12 +124,15 @@ pub enum Left {
     Process,
 }
 
-/// An end that could not be done: the operating system's error and what
-/// is known to be left.
+/// An end that could not be done: the operating system's error, what is
+/// known to be left and, where it was read before the end failed, the
+/// leader's status: its exit by itself is a confirmed result, and the
+/// failure of the end beside it does not take it away.
 #[derive(Debug)]
 pub struct EndFailed {
     error: std::io::Error,
     left: Left,
+    exited: Option<ExitStatus>,
 }
 
 impl EndFailed {
@@ -87,6 +140,7 @@ impl EndFailed {
         Self {
             error: error.into(),
             left: Left::Group,
+            exited: None,
         }
     }
 
@@ -94,12 +148,28 @@ impl EndFailed {
         Self {
             error: error.into(),
             left: Left::Process,
+            exited: None,
         }
+    }
+
+    /// This failure, of an end of a leader that had exited by itself with
+    /// `status` where it is known.
+    pub(crate) fn after_exit(mut self, status: Option<ExitStatus>) -> Self {
+        if let Some(status) = status {
+            self.exited = Some(status);
+        }
+        self
     }
 
     /// What is known to be left.
     pub fn left(&self) -> Left {
         self.left
+    }
+
+    /// The leader's status, where it had exited by itself and its exit was
+    /// read before the end failed.
+    pub fn exited(&self) -> Option<ExitStatus> {
+        self.exited
     }
 
     /// The operating system's error number, or `EIO` for an error it did
@@ -111,10 +181,11 @@ impl EndFailed {
     }
 
     /// The failure a stub told of.
-    pub(crate) fn told(errno: i32, left: Left) -> Self {
+    pub(crate) fn told(errno: i32, left: Left, exited: Option<ExitStatus>) -> Self {
         Self {
             error: std::io::Error::from_raw_os_error(errno),
             left,
+            exited,
         }
     }
 }
@@ -125,7 +196,11 @@ impl std::fmt::Display for EndFailed {
             Left::Group => "its leader is unreaped and its process group may still be alive",
             Left::Process => "the process is unreaped and may still be alive",
         };
-        write!(f, "the child could not be ended ({}): {left}", self.error)
+        write!(f, "the child could not be ended ({}): {left}", self.error)?;
+        match self.exited {
+            Some(status) => write!(f, "; its leader had exited by itself with {status}"),
+            None => Ok(()),
+        }
     }
 }
 

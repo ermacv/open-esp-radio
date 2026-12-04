@@ -5,8 +5,11 @@ through; nothing else parses `llvm-nm` or `llvm-objdump` output or walks
 `object` for symbols, sections or relocations.
 
 - `Elf::parse` (any ELF), `Elf::executable` (a static little-endian RV32
-  image), `objects(bytes)` (each ELF member of an archive, or the one file)
-  and `is_binary`.
+  image), `objects(bytes)` and `is_binary`. `objects` yields every member
+  of an archive, or the one file with an empty name, in order: an `Object`,
+  or a `NotObject` naming its `Reason` (`NotElf`, `Bitcode`, `Thin`,
+  `Malformed`, `Unreadable`); no member is dropped, and each caller decides
+  what each reason means to it. An unreadable member ends the archive.
 - `SymbolKind::of_type` and `SectionKind::of` classify raw symbol and section
   types into the same types the parsed views use. Symbol classification
   matches `object`, including common data and GNU indirect functions.

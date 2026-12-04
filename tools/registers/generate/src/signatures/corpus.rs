@@ -80,7 +80,10 @@ pub(super) fn capture(
             role: pin.id,
             sha256: oer_tools_os_durable::sha256_bytes(&bytes),
         });
-        for (_, elf) in oer_tools_analysis_elf::objects(&bytes)? {
+        for object in oer_tools_analysis_elf::objects(&bytes)? {
+            let elf = object
+                .map_err(|not| format!("{}: {not}", pin.path.display()))?
+                .elf;
             let executable: BTreeMap<_, _> = elf
                 .sections()
                 .filter(|s| s.executable && !s.data.is_empty())

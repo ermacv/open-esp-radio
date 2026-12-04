@@ -3,11 +3,7 @@
 //! goes over stdin, so no value of the stand file but the target itself is
 //! ever in an argument list (local or remote `ps`).
 
-use std::{
-    fmt,
-    io::{Read as _, Write as _},
-    time::Duration,
-};
+use std::{fmt, io::Write as _, time::Duration};
 
 mod record;
 pub use record::{CommandLog, CommandObservation, CommandRecord, Stderr, read_stderr};
@@ -94,52 +90,52 @@ impl Ssh {
 
     /// `script`'s run on the host within `timeout`, whatever its exit
     /// status: what a caller that reads the status or the error output
-    /// itself takes.
+    /// itself takes. The crate's capture reads both streams: a wait that
+    /// ends `ssh` (a timeout, a cancellation) or fails to keeps what was
+    /// read, and no reader outlives the answer.
     pub fn output(&self, script: &str, timeout: Duration) -> Result<std::process::Output> {
-        let mut child = self.start(script)?;
-        let mut stdout = child.take_stdout().ok_or("ssh has no stdout")?;
-        let stderr = child.take_stderr().ok_or("ssh has no stderr")?;
-        let diagnostics = std::thread::spawn(move || read_stderr(stderr, |_| {}));
-        let output = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            stdout.read_to_end(&mut bytes).map(|_| bytes)
-        });
-        let waited = child
-            .wait_until(oer_tools_os_process::deadline::Deadline::after(
+        use oer_tools_os_process::ending::Outcome;
+        let captured = self
+            .start(script)?
+            .wait_with_output_or_end(oer_tools_os_process::deadline::Deadline::after(
                 std::time::Instant::now(),
                 timeout,
             ))
-            .map_err(|error| {
-                if error.to_string().contains("deadline") {
-                    format!("no answer within {} s", timeout.as_secs())
-                } else {
-                    format!("ssh failed: {error}")
-                }
-            });
-        // wait_timeout stops the owned process on error; both readers still
-        // drain their pipes, retaining diagnostics from a timeout/cancellation.
-        let status = child.try_wait().ok().flatten();
-        let diagnostics = diagnostics.join().unwrap_or_else(|_| Stderr {
-            text: String::new(),
-            error: Some("router stderr reader panicked".into()),
-        });
-        let output = output
-            .join()
-            .map_err(|_| "router stdout reader panicked".to_owned())
-            .and_then(|result| result.map_err(|_| "cannot read router stdout".to_owned()));
-        let error = diagnostics
-            .error
-            .as_deref()
-            .or_else(|| waited.as_ref().err().map(String::as_str))
-            .or_else(|| output.as_ref().err().map(String::as_str));
+            .map_err(|error| format!("cannot read ssh's output: {error}"));
+        let oer_tools_os_process::Captured {
+            answer,
+            stdout,
+            stderr,
+        } = match captured {
+            Ok(captured) => captured,
+            Err(error) => {
+                self.observe(script).finish(None, "", Some(&error));
+                return Err(error);
+            }
+        };
+        let diagnostics = read_stderr(stderr.bytes.as_slice(), |_| {});
+        let (status, waited) = match answer {
+            Ok(Outcome::Exited(status)) => (Some(status), Ok(status)),
+            Ok(Outcome::EndedBefore(ending)) => (Some(ending.status()), Ok(ending.status())),
+            Ok(Outcome::DeadlinePassed(ending)) => (
+                Some(ending.status()),
+                Err(format!("no answer within {} s", timeout.as_secs())),
+            ),
+            Ok(Outcome::Cancelled(ending)) => (
+                Some(ending.status()),
+                Err(format!("ssh failed: {}", oer_tools_os_process::Cancelled)),
+            ),
+            Err(failed) => (failed.exited(), Err(format!("ssh failed: {failed}"))),
+        };
+        let error = failure(diagnostics.error.as_deref(), &waited, &stdout, &stderr);
         self.observe(script)
-            .finish(status, &diagnostics.text, error);
+            .finish(status, &diagnostics.text, error.as_deref());
         if let Some(error) = error {
-            return Err(error.to_owned());
+            return Err(error);
         }
         Ok(std::process::Output {
             status: waited?,
-            stdout: output?,
+            stdout: stdout.bytes,
             stderr: diagnostics.text.into_bytes(),
         })
     }
@@ -176,6 +172,28 @@ impl Ssh {
             return Err(error);
         }
         Ok(child)
+    }
+}
+
+/// Why a run of `ssh` is no output: what its stderr diagnosed, else its
+/// failed wait, else a stream not read to its end after the exit, which
+/// keeps the exit's status beside the reader's error; none for an output.
+fn failure(
+    diagnosed: Option<&str>,
+    waited: &Result<std::process::ExitStatus>,
+    stdout: &oer_tools_os_process::StreamRead,
+    stderr: &oer_tools_os_process::StreamRead,
+) -> Option<String> {
+    let unread = [("stderr", stderr), ("stdout", stdout)]
+        .into_iter()
+        .find_map(|(name, read)| read.stopped.as_ref().map(|stopped| (name, stopped)));
+    match (diagnosed, waited, unread) {
+        (Some(diagnosed), _, _) => Some(diagnosed.to_owned()),
+        (None, Err(waited), _) => Some(waited.clone()),
+        (None, Ok(status), Some((name, stopped))) => Some(format!(
+            "cannot read router {name} to its end ({stopped}); ssh exited with {status}"
+        )),
+        (None, Ok(_), None) => None,
     }
 }
 
@@ -235,6 +253,33 @@ mod tests {
     use super::*;
 
     const TARGET: &str = "made-up-router.lab";
+
+    #[test]
+    fn a_stream_not_read_to_its_end_after_the_exit_keeps_the_status_in_the_failure() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let read = |stopped: Option<std::io::Error>| oer_tools_os_process::StreamRead {
+            bytes: b"half".to_vec(),
+            stopped,
+        };
+        let exited = Ok(std::process::ExitStatus::from_raw(0));
+        let cut = failure(
+            None,
+            &exited,
+            &read(None),
+            &read(Some(std::io::Error::other("a read failed"))),
+        )
+        .unwrap();
+        assert!(
+            cut.contains("stderr") && cut.contains("a read failed"),
+            "{cut}"
+        );
+        assert!(cut.contains("exit status: 0"), "{cut}");
+        assert_eq!(failure(None, &exited, &read(None), &read(None)), None);
+        assert_eq!(
+            failure(Some("refused"), &exited, &read(None), &read(None)).as_deref(),
+            Some("refused")
+        );
+    }
 
     #[test]
     fn the_argument_list_holds_the_target_and_no_other_value() {

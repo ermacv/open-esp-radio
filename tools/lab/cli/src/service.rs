@@ -124,11 +124,20 @@ fn supervise(child: &mut Child, mut revoked: impl FnMut() -> Option<String>) -> 
         }
     };
     let ending = child.stop();
-    if let Ok(Ending::Killed { grace, .. }) = ending {
-        eprintln!(
+    match ending {
+        Ok(Ending::Killed { grace, .. }) => eprintln!(
             "stand: the command did not end within its grace of {} s and was killed",
             grace.duration().as_secs()
-        );
+        ),
+        Ok(Ending::Unseen {
+            grace, unlisted, ..
+        }) => eprintln!(
+            "stand: the command's group could not be listed ({}) and was killed at the end \
+             of its grace of {} s",
+            unlisted.error(),
+            grace.duration().as_secs()
+        ),
+        Ok(Ending::ExitedBefore(_) | Ending::WithinGrace(_)) | Err(_) => {}
     }
     answer(why, ending)
 }

@@ -154,7 +154,8 @@ pub fn functions_and_symbols(
 ) -> oer_tools_analysis_elf::Result<(Vec<Function>, BTreeSet<String>)> {
     let mut functions = vec![];
     let mut symbols = BTreeSet::new();
-    for (member, elf) in oer_tools_analysis_elf::objects(bytes)? {
+    for object in oer_tools_analysis_elf::objects(bytes)? {
+        let oer_tools_analysis_elf::Object { member, elf, .. } = object?;
         functions.extend(elf.code(&member)?.iter().map(Function::of));
         symbols.extend(
             elf.symbols()

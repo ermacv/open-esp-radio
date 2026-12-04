@@ -28,7 +28,7 @@
 
 use object::read::archive::ArchiveFile;
 use object::{
-    Object, ObjectSection, ObjectSegment, ObjectSymbol, RelocationFlags, RelocationTarget,
+    Object as _, ObjectSection, ObjectSegment, ObjectSymbol, RelocationFlags, RelocationTarget,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -439,32 +439,168 @@ pub fn is_binary(bytes: &[u8]) -> bool {
     bytes.starts_with(b"!<arch>\n") || bytes.starts_with(b"\x7fELF")
 }
 
-/// Every member of the static archive `bytes`, by name, in archive order.
-/// A thin archive, whose members live elsewhere, is refused.
-pub fn members(bytes: &[u8]) -> Result<Vec<(String, &[u8])>> {
-    let archive = ArchiveFile::parse(bytes).map_err(parse_error)?;
-    if archive.is_thin() {
-        return Err(Error::new("thin archives hold no members"));
-    }
-    let mut members = Vec::new();
-    for member in archive.members() {
-        let member = member.map_err(parse_error)?;
-        let name = String::from_utf8_lossy(member.name()).into_owned();
-        members.push((name, member.data(bytes).map_err(parse_error)?));
-    }
-    Ok(members)
+/// One member of [`objects`] that is an ELF file: its place in the
+/// archive, its member name (empty for a single file) and the parsed file.
+pub struct Object<'data> {
+    pub index: usize,
+    pub member: String,
+    pub elf: Elf<'data>,
 }
 
-/// The ELF objects of `bytes`: each member of a static archive that parses
-/// as one, by member name, or the single ELF file with an empty name.
-pub fn objects(bytes: &[u8]) -> Result<Vec<(String, Elf<'_>)>> {
-    if bytes.starts_with(b"!<arch>\n") {
-        return Ok(members(bytes)?
-            .into_iter()
-            .filter_map(|(name, data)| Elf::parse(data).ok().map(|elf| (name, elf)))
-            .collect());
+/// One member of [`objects`] that is no ELF object, by name, with why.
+#[derive(Debug, Eq, PartialEq)]
+pub struct NotObject<'data> {
+    pub index: usize,
+    pub member: String,
+    pub reason: Reason<'data>,
+}
+
+/// Why a member is no ELF object.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Reason<'data> {
+    /// Neither ELF nor LLVM bitcode: a linker script, metadata, text or
+    /// another format.
+    NotElf,
+    /// LLVM bitcode (raw or in its wrapper), with its bytes.
+    Bitcode(&'data [u8]),
+    /// A member of a thin archive, whose bytes live outside the archive.
+    Thin,
+    /// ELF magic, but the file does not parse.
+    Malformed(Error),
+    /// The archive's member header or data cannot be read; no member after
+    /// it is read.
+    Unreadable(Error),
+}
+
+impl fmt::Display for Reason<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotElf => f.write_str("not an ELF object"),
+            Self::Bitcode(_) => f.write_str("LLVM bitcode"),
+            Self::Thin => f.write_str("a thin archive's member, whose bytes live elsewhere"),
+            Self::Malformed(error) => write!(f, "malformed ELF: {error}"),
+            Self::Unreadable(error) => write!(f, "unreadable member: {error}"),
+        }
     }
-    Ok(vec![(String::new(), Elf::parse(bytes)?)])
+}
+
+impl fmt::Display for NotObject<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.member.is_empty() {
+            write!(f, "member {}: {}", self.index, self.reason)
+        } else {
+            write!(f, "{}: {}", self.member, self.reason)
+        }
+    }
+}
+
+impl From<NotObject<'_>> for Error {
+    fn from(not: NotObject<'_>) -> Self {
+        Self(not.to_string())
+    }
+}
+
+/// Whether `bytes` are LLVM bitcode: its raw magic or its wrapper's.
+pub fn is_bitcode(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"BC\xc0\xde") || bytes.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
+}
+
+/// Every member of `bytes`, in archive order, as an [`Object`] or as the
+/// [`NotObject`] that names why it is none: each member of a static or thin
+/// archive, or the single file `bytes` with an empty name. An archive whose
+/// header cannot be read is refused.
+pub fn objects(bytes: &[u8]) -> Result<Objects<'_>> {
+    if bytes.starts_with(b"!<arch>\n") || bytes.starts_with(b"!<thin>\n") {
+        let archive = ArchiveFile::parse(bytes).map_err(parse_error)?;
+        return Ok(Objects(Members::Archive {
+            bytes,
+            members: archive.members(),
+            index: 0,
+        }));
+    }
+    Ok(Objects(Members::Single(Some(bytes))))
+}
+
+/// The members [`objects`] reads, one at a time.
+pub struct Objects<'data>(Members<'data>);
+
+enum Members<'data> {
+    Single(Option<&'data [u8]>),
+    Archive {
+        bytes: &'data [u8],
+        members: object::read::archive::ArchiveMemberIterator<'data>,
+        index: usize,
+    },
+    /// After an unreadable member header: nothing after it can be found.
+    Ended,
+}
+
+impl<'data> Iterator for Objects<'data> {
+    type Item = std::result::Result<Object<'data>, NotObject<'data>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.0 {
+            Members::Single(bytes) => bytes.take().map(|bytes| classify(0, String::new(), bytes)),
+            Members::Archive {
+                bytes,
+                members,
+                index,
+            } => {
+                let at = *index;
+                *index = at.saturating_add(1);
+                let member = match members.next()? {
+                    Ok(member) => member,
+                    Err(error) => {
+                        self.0 = Members::Ended;
+                        return Some(Err(NotObject {
+                            index: at,
+                            member: String::new(),
+                            reason: Reason::Unreadable(parse_error(error)),
+                        }));
+                    }
+                };
+                let name = String::from_utf8_lossy(member.name()).into_owned();
+                if member.is_thin() {
+                    return Some(Err(NotObject {
+                        index: at,
+                        member: name,
+                        reason: Reason::Thin,
+                    }));
+                }
+                Some(match member.data(*bytes) {
+                    Ok(data) => classify(at, name, data),
+                    Err(error) => Err(NotObject {
+                        index: at,
+                        member: name,
+                        reason: Reason::Unreadable(parse_error(error)),
+                    }),
+                })
+            }
+            Members::Ended => None,
+        }
+    }
+}
+
+fn classify<'data>(
+    index: usize,
+    member: String,
+    bytes: &'data [u8],
+) -> std::result::Result<Object<'data>, NotObject<'data>> {
+    let reason = if bytes.starts_with(b"\x7fELF") {
+        match Elf::parse(bytes) {
+            Ok(elf) => return Ok(Object { index, member, elf }),
+            Err(error) => Reason::Malformed(error),
+        }
+    } else if is_bitcode(bytes) {
+        Reason::Bitcode(bytes)
+    } else {
+        Reason::NotElf
+    };
+    Err(NotObject {
+        index,
+        member,
+        reason,
+    })
 }
 
 impl<'data> Elf<'data> {
