@@ -501,6 +501,13 @@ fn admit(fs: &Memory) -> crate::Result<Committed> {
         .map(|(_, committed)| committed)
 }
 
+/// Whether no entry is at `path` itself, a link that names nothing being
+/// one.
+fn absent(fs: &Memory, path: &Path) -> bool {
+    fs.symlink_metadata(path)
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
 fn current(fs: &Memory) -> PathBuf {
     fs.read_link(&state("current")).unwrap()
 }
@@ -1344,12 +1351,9 @@ fn the_broken_bundle_applied_again_after_its_cut_rolls_back_as_without_the_cut()
             None => {
                 assert_eq!(fs.kind(&state("current")).unwrap(), None);
                 for spec in Provider::LinuxNet.artifact_specs() {
-                    assert_eq!(fs.kind(Path::new(spec.target)).unwrap(), None);
+                    assert!(absent(&fs, Path::new(spec.target)), "{}", spec.target);
                 }
-                assert_eq!(
-                    fs.kind(Path::new("/etc/sudoers.d/open-radio-net")).unwrap(),
-                    None
-                );
+                assert!(absent(&fs, Path::new("/etc/sudoers.d/open-radio-net")));
             }
         }
         // The good bundle installs with no person.
@@ -1362,6 +1366,43 @@ fn the_broken_bundle_applied_again_after_its_cut_rolls_back_as_without_the_cut()
         );
         assert_eq!(installed.generation, fixed.generation);
         assert!(admit(&fs).is_ok(), "upgrade {upgrade}");
+    }
+}
+
+#[test]
+fn a_foreign_link_that_names_nothing_stops_a_back_out_and_is_left() {
+    for upgrade in [false, true] {
+        let (fs, earlier, _, mut effects) = cut_broken(upgrade);
+        let launcher = Path::new(target(ArtifactRole::NetworkLauncher));
+        fs.remove_file(launcher).unwrap();
+        fs.create_symlink(Path::new("/opt/someone/else"), launcher)
+            .unwrap();
+        let (fixed_bundle, _) = make_bundle(&fs, Provider::LinuxNet, "fixed");
+        let refused = try_apply(&fs, &fixed_bundle, OPERATOR, &mut effects)
+            .unwrap_err()
+            .to_string();
+        let remedy = if upgrade {
+            format!(
+                "installed launcher {} is not a regular file: remove it and copy \
+                 {STATE}/generations/{}/open-radio-net-launcher to its place",
+                launcher.display(),
+                earlier
+                    .as_ref()
+                    .map(|earlier| earlier.generation.as_str())
+                    .unwrap_or_default()
+            )
+        } else {
+            format!("unmanaged fixture file {}: remove it", launcher.display())
+        };
+        assert!(
+            remedies(&refused).contains(&remedy.as_str()),
+            "upgrade {upgrade}: {refused}"
+        );
+        assert_eq!(
+            fs.read_link(launcher).unwrap(),
+            Path::new("/opt/someone/else"),
+            "upgrade {upgrade}"
+        );
     }
 }
 

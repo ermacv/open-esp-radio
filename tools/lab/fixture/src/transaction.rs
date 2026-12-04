@@ -819,8 +819,12 @@ pub(crate) mod linux {
             let target = Path::new(spec.target);
             let parent = target.parent().ok_or("stable target has no parent")?;
             require_existing_secure_parent(fs, layout, parent)?;
-            if fs.kind(target)?.is_none() {
-                continue;
+            // The entry itself, not what a link there names: a link that
+            // names nothing is an entry, as the install's own check reads it.
+            match fs.symlink_metadata(target) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
             }
             let of = |artifacts: &[Artifact]| {
                 artifacts
@@ -1706,17 +1710,23 @@ pub(crate) mod linux {
                 ));
                 continue;
             };
-            if spec.role.is_launcher() {
+            let installed_copy = layout.generations().join(generation).join(spec.name);
+            if spec.role.is_launcher() && metadata.kind != Kind::File {
+                // A link (one that names nothing too) or another entry where
+                // the launcher was: never followed, never replaced.
+                unproven.push(format!(
+                    "installed launcher {} is not a regular file: remove it and copy {} to its \
+                     place",
+                    target.display(),
+                    installed_copy.display()
+                ));
+            } else if spec.role.is_launcher() {
                 require_secure_file(fs, layout, &target, spec.mode)?;
                 if oer_tools_os_durable::sha256_bytes(&fs.read(&target)?) != artifact.sha256 {
                     unproven.push(format!(
                         "installed launcher identity mismatch at {}: copy {} over it",
                         target.display(),
-                        layout
-                            .generations()
-                            .join(generation)
-                            .join(spec.name)
-                            .display()
+                        installed_copy.display()
                     ));
                 }
             } else if metadata.kind != Kind::Link
