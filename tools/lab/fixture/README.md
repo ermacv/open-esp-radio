@@ -24,9 +24,17 @@ newly introduced paths.
 The installer writes its files plainly and keeps no log of a run. Each
 generation keeps its own manifest (`bundle.json`) beside its artifacts and
 policy. A run that is cut after its commit leaves `current` on its
-generation, perhaps without the receipt: admission refuses it, and the next
-apply of any bundle first verifies what is installed as that generation and
-writes its receipt again from its manifest, then installs as usual. A run
+generation, perhaps without the receipt: admission and the dry run refuse
+it, naming the apply, and the next apply of any bundle first verifies what
+is installed as that generation (by its manifest, or by the bundle itself
+when it is the same) and writes its receipt again, then installs as usual. A
+generation that does not verify is backed out as the in-run rollback does:
+`current` is switched back to the generation the receipt proves, or removed
+when there is none, the generation is removed, and the stable entries and
+policy its manifest proves the installer's are the selected bundle's to
+replace. A generation an earlier installer wrote has no manifest: applying
+its own bundle verifies it, and any other apply backs it out, after which
+what it cannot prove is refused with its remedies. A run
 cut before its commit leaves stable paths or a policy the installer cannot
 prove it wrote, beside the selected generation's receipt; it never
 overwrites such a system file, so admission and the next apply refuse,

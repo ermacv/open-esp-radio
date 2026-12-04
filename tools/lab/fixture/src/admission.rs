@@ -239,8 +239,8 @@ pub(crate) mod linux {
         }
         // A run cut before its commit leaves the receipt's generation
         // selected beside stable paths or a policy of another: each is
-        // named with its remedy. The layout's `visudo` is not used here.
-        let layout = Layout::of(provider, PathBuf::new(), expected_uid, expected_gid);
+        // named with its remedy.
+        let layout = Layout::of(provider, expected_uid, expected_gid);
         unproven(fs, &layout, provider, Some((&generation_name, &receipt)))
             .and_then(|unproven| refuse_unproven(provider, unproven))
             .map_err(|error| format!("recovery-required: {error}"))?;

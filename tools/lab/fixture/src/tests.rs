@@ -129,12 +129,7 @@ fn owners(fs: &Memory, path: &Path) -> Vec<(PathBuf, (u32, u32))> {
 
 /// The system's layout, owned by [`INSTALLER`].
 fn layout() -> Layout {
-    Layout::of(
-        Provider::LinuxNet,
-        PathBuf::from("/usr/sbin/visudo"),
-        INSTALLER.0,
-        INSTALLER.1,
-    )
+    Layout::of(Provider::LinuxNet, INSTALLER.0, INSTALLER.1)
 }
 
 /// The installation's transaction directories: none is left once an
@@ -167,6 +162,8 @@ struct TestEffects {
     reject_candidate: bool,
     /// Refuse the receipt's creation (`EACCES`) from `Stage::Receipt` on.
     refuse_receipt: bool,
+    /// The generation whose helper's capabilities are refused.
+    refuse_capabilities: Option<String>,
     /// The lock files another holds.
     busy: Vec<PathBuf>,
     /// Each lock asked, with the file it must be.
@@ -182,6 +179,7 @@ impl TestEffects {
             panic: None,
             reject_candidate: false,
             refuse_receipt: false,
+            refuse_capabilities: None,
             busy: Vec::new(),
             locked: Vec::new(),
             calls: Vec::new(),
@@ -227,6 +225,11 @@ impl Effects for TestEffects {
 
     fn verify_capabilities(&mut self, helper: &Path, expected: &str) -> crate::Result<()> {
         self.calls.push("capabilities");
+        if let Some(generation) = &self.refuse_capabilities
+            && helper.starts_with(state("generations").join(generation))
+        {
+            return Err("capabilities mismatch (refused)".into());
+        }
         let imported = String::from_utf8(self.fs.read(helper)?)?;
         if !imported.contains(expected) {
             return Err("capabilities mismatch".into());
@@ -1217,6 +1220,17 @@ fn a_run_cut_past_its_commit_is_finished_by_any_apply_which_writes_its_receipt_a
                     ),
                     "{case}: {admitted}"
                 );
+                // The dry run says what the apply will do.
+                let previewed = inspect_existing(&fs, &layout(), Provider::LinuxNet)
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    previewed.contains(
+                        "run `cargo stand fixture install --provider linux-net`, whose apply \
+                         writes its receipt again first"
+                    ),
+                    "{case}: {previewed}"
+                );
                 let (next, expected) = if same {
                     (bundle, cut.clone())
                 } else {
@@ -1254,6 +1268,70 @@ fn a_run_cut_past_its_commit_is_finished_by_any_apply_which_writes_its_receipt_a
 }
 
 #[test]
+fn a_generation_cut_past_its_commit_that_does_not_verify_is_backed_out_for_the_next() {
+    for upgrade in [false, true] {
+        let (fs, earlier) = if upgrade {
+            let (fs, old) = six_artifact_installation();
+            (fs, Some(old.generation))
+        } else {
+            (system(), None)
+        };
+        let (broken_bundle, broken) = make_bundle(&fs, Provider::LinuxNet, "broken");
+        cut_at(&fs, &broken_bundle, Stage::Activated);
+        // Its helper's capabilities are refused from now on.
+        let (fixed_bundle, fixed) = make_bundle(&fs, Provider::LinuxNet, "fixed");
+        let mut effects = TestEffects::passing(&fs);
+        effects.refuse_capabilities = Some(broken.generation.clone());
+        let installed = test_apply(&fs, &fixed_bundle, &mut effects);
+        assert_eq!(
+            installed.state,
+            InstallState::SoftwareVerified,
+            "upgrade {upgrade}: {:?}",
+            installed.primary_error
+        );
+        assert_eq!(installed.generation, fixed.generation);
+        assert_eq!(installed.previous_generation, earlier, "upgrade {upgrade}");
+        assert_eq!(
+            current(&fs),
+            PathBuf::from("generations").join(&fixed.generation)
+        );
+        assert_eq!(
+            fs.kind(&state("generations").join(&broken.generation))
+                .unwrap(),
+            None
+        );
+        assert!(transactions(&fs).is_empty());
+        assert!(admit(&fs).is_ok(), "upgrade {upgrade}");
+    }
+}
+
+#[test]
+fn the_installed_bundle_applied_again_names_what_a_cut_run_left() {
+    let fs = system();
+    let (first_bundle, first) = make_bundle(&fs, Provider::LinuxNet, "first");
+    passing_apply(&fs, &first_bundle);
+    let (second_bundle, _) = make_bundle(&fs, Provider::LinuxNet, "second");
+    cut_at(&fs, &second_bundle, Stage::LinksPrepared);
+    let refused = try_apply(&fs, &first_bundle, OPERATOR, &mut TestEffects::passing(&fs))
+        .unwrap_err()
+        .to_string();
+    let launchers: Vec<String> = first
+        .artifacts
+        .iter()
+        .filter(|artifact| artifact.role.is_launcher())
+        .map(|artifact| {
+            format!(
+                "installed launcher identity mismatch at {}: copy {STATE}/generations/{}/{} over it",
+                artifact.target.display(),
+                first.generation,
+                artifact.file_name
+            )
+        })
+        .collect();
+    assert_eq!(remedies(&refused), launchers, "{refused}");
+}
+
+#[test]
 fn an_apply_removes_the_temporaries_a_cut_run_left_and_only_those() {
     let fs = system();
     let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "temporaries");
@@ -1274,6 +1352,18 @@ fn an_apply_removes_the_temporaries_a_cut_run_left_and_only_those() {
     let kept = Path::new("/usr/local/libexec/.another-tool");
     fs.put(kept, b"not ours").unwrap();
     installer_owns(&fs, Path::new("/"));
+    // A directory of the temporaries' name is refused, for a person.
+    let directory = Path::new("/usr/local/sbin/.open-radio-directory");
+    fs.create_dir(directory).unwrap();
+    let refused = try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs))
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        refused,
+        "/usr/local/sbin/.open-radio-directory is a directory named as the fixture \
+         installer's temporaries: remove it"
+    );
+    fs.remove_dir(directory).unwrap();
     assert_eq!(
         passing_apply(&fs, &bundle).state,
         InstallState::SoftwareVerified
