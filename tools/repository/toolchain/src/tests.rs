@@ -24,6 +24,7 @@ fn a_non_empty_override_names_the_program() {
             tool,
             environment(&[(tool.variable(), "/opt/x")]),
             no_sysroot,
+            |_| false,
         );
         assert_eq!(program.unwrap(), OsString::from("/opt/x"));
     }
@@ -34,7 +35,7 @@ fn without_an_override_path_tools_are_their_names() {
     let env = environment(&[("CARGO", "")]);
     for tool in [Tool::Cargo, Tool::Rustc] {
         assert_eq!(
-            program_in(tool, &env, no_sysroot).unwrap(),
+            program_in(tool, &env, no_sysroot, |_| false).unwrap(),
             OsString::from(tool.name())
         );
     }
@@ -42,27 +43,29 @@ fn without_an_override_path_tools_are_their_names() {
 
 #[test]
 fn llvm_tools_come_from_the_sysroot_of_the_selected_rustc() {
-    let directory = tempfile::tempdir().unwrap();
-    let nm = directory
-        .path()
-        .join(format!("llvm-nm{}", std::env::consts::EXE_SUFFIX));
-    std::fs::write(&nm, "").unwrap();
+    let directory = Path::new("/sysroot/lib/rustlib/host/bin");
+    let nm = directory.join(format!("llvm-nm{}", std::env::consts::EXE_SUFFIX));
+    let is_file = |path: &Path| path == nm;
     let seen = std::cell::RefCell::new(None);
     let program = program_in(
         Tool::LlvmNm,
         environment(&[("LLVM_NM", ""), ("RUSTC", "/pinned/rustc")]),
         |rustc| {
             *seen.borrow_mut() = Some(rustc.to_owned());
-            Ok(directory.path().to_owned())
+            Ok(directory.to_owned())
         },
+        is_file,
     )
     .unwrap();
-    assert_eq!(program, nm.into_os_string());
+    assert_eq!(program, nm.clone().into_os_string());
     assert_eq!(seen.into_inner(), Some(OsString::from("/pinned/rustc")));
     // A missing component is an error naming the override, not PATH's tool.
-    let error = program_in(Tool::LlvmObjdump, environment(&[]), |_| {
-        Ok(directory.path().to_owned())
-    })
+    let error = program_in(
+        Tool::LlvmObjdump,
+        environment(&[]),
+        |_| Ok(directory.to_owned()),
+        is_file,
+    )
     .unwrap_err()
     .to_string();
     assert!(

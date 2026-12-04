@@ -3083,7 +3083,6 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-tools-os-process",
- "tempfile",
 ]
 
 [[package]]
@@ -3109,7 +3108,6 @@ name = "oer-tools-repository-toolchain"
 version = "0.1.0"
 dependencies = [
  "oer-tools-os-process",
- "tempfile",
 ]
 
 [[package]]
