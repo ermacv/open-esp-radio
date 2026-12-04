@@ -110,7 +110,7 @@ fn the_tool(parent: Parent) -> ExitCode {
         return ExitCode::FAILURE;
     };
     oer_tools_hil_cli::owned(parent, &mut scenario, grace::ENDS_A_STAND_SESSION)
-        .unwrap_or(ExitCode::FAILURE)
+        .map_or(ExitCode::FAILURE, |ran| ran.code)
 }
 
 /// The scenario: a descendant of its own, both marked, then it parks.

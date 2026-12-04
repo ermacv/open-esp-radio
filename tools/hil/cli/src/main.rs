@@ -102,11 +102,15 @@ fn run(parent: Parent, cli: Cli) -> scenarios::Result<ExitCode> {
                 .args(arguments);
             // A stopped scenario finishes its session: it ends its
             // operations, brings the board back and releases its lease.
-            oer_tools_hil_cli::owned(
+            let ran = oer_tools_hil_cli::owned(
                 parent,
                 &mut command,
                 oer_tools_os_process::grace::ENDS_A_STAND_SESSION,
-            )
+            )?;
+            if let Some(note) = &ran.note {
+                eprintln!("{note}");
+            }
+            Ok(ran.code)
         }
     }
 }
