@@ -139,7 +139,9 @@ pub(crate) fn download(parent: Parent, url: &str, destination: &Path) -> Result<
     ])
     .arg(&partial)
     .arg(url);
-    let status = Child::spawn(parent, &mut curl)?.wait()?;
+    let status = Child::spawn(parent, &mut curl)
+        .map_err(|error| format!("curl: {error}"))?
+        .wait()?;
     if !status.success() {
         return Err(after_cleanup(
             format!("download failed: {url}"),
@@ -220,7 +222,9 @@ fn fetch(
                 .arg("-C")
                 .arg(&directory)
                 .arg(&artifact.path);
-            let status = Child::spawn(parent, &mut tar)?.wait()?;
+            let status = Child::spawn(parent, &mut tar)
+                .map_err(|error| format!("tar: {error}"))?
+                .wait()?;
             if !status.success() {
                 return Err(format!("{asset} lacks member {}", artifact.path).into());
             }

@@ -22,6 +22,8 @@ use std::{
 const DIRECTORY: &str = "OER_REGISTERS_GENERATE_STARTS_DIRECTORY";
 /// A file in a case's directory: the stand-in answers `--version`.
 const ANSWERS_VERSION: &str = "answers-version";
+/// The file of a case's directory that takes the tool's standard error.
+const TOOL_STDERR: &str = "tool.stderr";
 /// The bound on a wait for a process to publish something or to be gone.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How long the stand-in sleeps at most.
@@ -48,7 +50,14 @@ fn tool(parent: Parent) -> ExitCode {
     };
     match verdict {
         Ok(()) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::FAILURE,
+        // What failed is the case's diagnosis; a failed write of it is
+        // still the failure.
+        Err(why) => match std::io::stderr()
+            .lock()
+            .write_all(format!("{why}\n").as_bytes())
+        {
+            Ok(()) | Err(_) => ExitCode::FAILURE,
+        },
     }
 }
 
@@ -154,11 +163,16 @@ fn killed_tool_leaves_no_clang(directory: &Path, answers: bool, marker: &str) ->
         std::fs::write(directory.join(ANSWERS_VERSION), "").map_err(|error| error.to_string())?;
     }
     let mut tool = std::process::Command::new(this_binary()?)
+        .env_clear()
+        .envs(case_environment(directory)?)
         .arg("--tool")
         .env(DIRECTORY, directory)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(
+            std::fs::File::create(directory.join(TOOL_STDERR))
+                .map_err(|error| error.to_string())?,
+        )
         .spawn()
         .map_err(|error| error.to_string())?;
     let tool_pid = pid(&tool.id().to_string())?;
@@ -166,8 +180,9 @@ fn killed_tool_leaves_no_clang(directory: &Path, answers: bool, marker: &str) ->
     if !within(|| published.exists()) {
         let killed = kill_process(tool_pid, Signal::KILL);
         let waited = tool.wait();
+        let said = tool_said(directory);
         return Err(format!(
-            "the stand-in did not publish (the tool's kill: {killed:?}, its wait: {waited:?})"
+            "the stand-in did not publish (the tool's kill: {killed:?}, its wait: {waited:?}); it said: {said}"
         ));
     }
     let facts = std::fs::read_to_string(&published).map_err(|error| error.to_string())?;
@@ -206,6 +221,35 @@ fn killed_tool_leaves_no_clang(directory: &Path, answers: bool, marker: &str) ->
 
 fn this_binary() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|error| format!("no current exe: {error}"))
+}
+
+/// The whole environment of the tool a case starts, nothing inherited:
+/// `PATH` is the case's `bin/` of stand-ins alone, so a program the case
+/// does not stand in is not found, and every directory a tool may use lies
+/// below the case's directory.
+fn case_environment(directory: &Path) -> Result<Vec<(&'static str, PathBuf)>, String> {
+    let bin = directory.join("bin");
+    std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+    let mut environment = vec![("PATH", bin)];
+    for (name, relative) in [
+        ("HOME", "home"),
+        ("TMPDIR", "tmp"),
+        ("XDG_CACHE_HOME", "xdg/cache"),
+        ("XDG_CONFIG_HOME", "xdg/config"),
+        ("XDG_DATA_HOME", "xdg/data"),
+        ("XDG_STATE_HOME", "xdg/state"),
+        ("XDG_RUNTIME_DIR", "xdg/runtime"),
+    ] {
+        let path = directory.join(relative);
+        std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+        environment.push((name, path));
+    }
+    Ok(environment)
+}
+
+/// What the tool a case started wrote to its standard error.
+fn tool_said(directory: &Path) -> String {
+    std::fs::read_to_string(directory.join(TOOL_STDERR)).unwrap_or_default()
 }
 
 /// `condition` within [`PATIENCE`].

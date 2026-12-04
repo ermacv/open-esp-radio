@@ -28,6 +28,8 @@ const CURL_WRITES: &str = "curl-writes";
 const TARBALL: &[u8] = b"a tarball";
 /// The revision the cases pin.
 const REVISION: &str = "0123";
+/// The file of a case's directory that takes the tool's standard error.
+const TOOL_STDERR: &str = "tool.stderr";
 /// The bound on a wait for a process to publish something or to be gone.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How long a stand-in sleeps at most.
@@ -106,7 +108,14 @@ fn tool(parent: Parent) -> ExitCode {
     };
     match verdict {
         Ok(()) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::FAILURE,
+        // What failed is the case's diagnosis; a failed write of it is
+        // still the failure.
+        Err(why) => match std::io::stderr()
+            .lock()
+            .write_all(format!("{why}\n").as_bytes())
+        {
+            Ok(()) | Err(_) => ExitCode::FAILURE,
+        },
     }
 }
 
@@ -272,22 +281,21 @@ fn prepared(directory: &Path, case: Case) -> Checked {
 /// not the tool (the stub is), kill the tool and require that the stand-in
 /// is gone.
 fn killed_tool_leaves_no_stand_in(directory: &Path, case: Case) -> Checked {
-    let mut path = OsString::from(directory.join("bin"));
-    if let Some(inherited) = std::env::var_os("PATH") {
-        path.push(":");
-        path.push(inherited);
-    }
     let mut tool = std::process::Command::new(this_binary()?)
+        .env_clear()
+        .envs(case_environment(directory)?)
         .args(["--tool", case.name()])
         .env(DIRECTORY, directory)
-        .env("PATH", path)
         .env(
             oer_tools_pins_artifacts::artifacts::STORE_ENV,
             directory.join("store"),
         )
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(
+            std::fs::File::create(directory.join(TOOL_STDERR))
+                .map_err(|error| error.to_string())?,
+        )
         .spawn()
         .map_err(|error| error.to_string())?;
     let tool_pid = pid(&tool.id().to_string())?;
@@ -295,8 +303,9 @@ fn killed_tool_leaves_no_stand_in(directory: &Path, case: Case) -> Checked {
     if !within(|| published.exists()) {
         let killed = kill_process(tool_pid, Signal::KILL);
         let waited = tool.wait();
+        let said = tool_said(directory);
         return Err(format!(
-            "no stand-in published (the tool's kill: {killed:?}, its wait: {waited:?})"
+            "no stand-in published (the tool's kill: {killed:?}, its wait: {waited:?}); it said: {said}"
         ));
     }
     let facts = std::fs::read_to_string(&published).map_err(|error| error.to_string())?;
@@ -333,6 +342,35 @@ fn killed_tool_leaves_no_stand_in(directory: &Path, case: Case) -> Checked {
 
 fn this_binary() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|error| format!("no current exe: {error}"))
+}
+
+/// The whole environment of the tool a case starts, nothing inherited:
+/// `PATH` is the case's `bin/` of stand-ins alone, so a program the case
+/// does not stand in is not found, and every directory a tool may use lies
+/// below the case's directory.
+fn case_environment(directory: &Path) -> Result<Vec<(&'static str, PathBuf)>, String> {
+    let bin = directory.join("bin");
+    std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+    let mut environment = vec![("PATH", bin)];
+    for (name, relative) in [
+        ("HOME", "home"),
+        ("TMPDIR", "tmp"),
+        ("XDG_CACHE_HOME", "xdg/cache"),
+        ("XDG_CONFIG_HOME", "xdg/config"),
+        ("XDG_DATA_HOME", "xdg/data"),
+        ("XDG_STATE_HOME", "xdg/state"),
+        ("XDG_RUNTIME_DIR", "xdg/runtime"),
+    ] {
+        let path = directory.join(relative);
+        std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+        environment.push((name, path));
+    }
+    Ok(environment)
+}
+
+/// What the tool a case started wrote to its standard error.
+fn tool_said(directory: &Path) -> String {
+    std::fs::read_to_string(directory.join(TOOL_STDERR)).unwrap_or_default()
 }
 
 /// `condition` within [`PATIENCE`].

@@ -10,13 +10,15 @@ use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use std::{
     ffi::OsString,
     io::Write as _,
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
     time::{Duration, Instant},
 };
 
 /// The directory of a case: set, this binary is the linker's `rust-lld`.
 const DIRECTORY: &str = "OER_IMAGE_LINKER_ENDING_DIRECTORY";
+/// The file of a case's directory that takes the tool's standard error.
+const TOOL_STDERR: &str = "tool.stderr";
 /// The bound on a wait for a process to publish something or to be gone.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How long the fake `rust-lld` sleeps at most.
@@ -75,6 +77,35 @@ fn rust_lld(directory: &Path) -> Checked {
     Ok(())
 }
 
+/// The whole environment of the tool a case starts, nothing inherited:
+/// `PATH` is the case's `bin/` of stand-ins alone, so a program the case
+/// does not stand in is not found, and every directory a tool may use lies
+/// below the case's directory.
+fn case_environment(directory: &Path) -> Result<Vec<(&'static str, PathBuf)>, String> {
+    let bin = directory.join("bin");
+    std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+    let mut environment = vec![("PATH", bin)];
+    for (name, relative) in [
+        ("HOME", "home"),
+        ("TMPDIR", "tmp"),
+        ("XDG_CACHE_HOME", "xdg/cache"),
+        ("XDG_CONFIG_HOME", "xdg/config"),
+        ("XDG_DATA_HOME", "xdg/data"),
+        ("XDG_STATE_HOME", "xdg/state"),
+        ("XDG_RUNTIME_DIR", "xdg/runtime"),
+    ] {
+        let path = directory.join(relative);
+        std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+        environment.push((name, path));
+    }
+    Ok(environment)
+}
+
+/// What the tool a case started wrote to its standard error.
+fn tool_said(directory: &Path) -> String {
+    std::fs::read_to_string(directory.join(TOOL_STDERR)).unwrap_or_default()
+}
+
 /// `condition` within [`PATIENCE`].
 fn within(mut condition: impl FnMut() -> bool) -> bool {
     let bound = Bound::after(Instant::now(), PATIENCE);
@@ -102,21 +133,18 @@ fn killing_the_linker_ends_its_rust_lld(directory: &Path) -> Checked {
     std::fs::create_dir(&bin).map_err(|error| error.to_string())?;
     let this = std::env::current_exe().map_err(|error| format!("no current exe: {error}"))?;
     std::os::unix::fs::symlink(&this, bin.join("rust-lld")).map_err(|error| error.to_string())?;
-    let mut path = OsString::from(&bin);
-    if let Some(inherited) = std::env::var_os("PATH") {
-        path.push(":");
-        path.push(inherited);
-    }
     let mut linker = std::process::Command::new(env!("CARGO_BIN_EXE_oer-image-linker"))
+        .env_clear()
+        .envs(case_environment(directory)?)
         .arg("-o")
         .arg(directory.join("image.elf"))
-        .env("PATH", path)
         .env(DIRECTORY, directory)
-        .env_remove(oer_tools_image_checks::linker::RUNTIME_LINK_ENV)
-        .env_remove(oer_tools_image_checks::linker::strict::SPEC_ENV)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(
+            std::fs::File::create(directory.join(TOOL_STDERR))
+                .map_err(|error| error.to_string())?,
+        )
         .spawn()
         .map_err(|error| error.to_string())?;
     let published = directory.join("pid");
@@ -124,9 +152,10 @@ fn killing_the_linker_ends_its_rust_lld(directory: &Path) -> Checked {
     if !within(|| published.exists()) {
         let killed = kill_process(linker_pid, Signal::KILL);
         let waited = linker.wait();
+        let said = tool_said(directory);
         return Err(format!(
             "the linker's rust-lld did not publish its pid (the linker's kill: {killed:?}, its \
-             wait: {waited:?})"
+             wait: {waited:?}); it said: {said}"
         ));
     }
     let rust_lld = pid(&std::fs::read_to_string(&published).map_err(|error| error.to_string())?)?;

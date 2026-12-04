@@ -24,7 +24,7 @@ where
     command.args(arguments);
     oer_tools_os_process::capture(parent, &mut command)
         .map(|output| output.stdout)
-        .map_err(|error| format!("in {}: {error}", directory.display()).into())
+        .map_err(|error| format!("git -C {}: {error}", directory.display()).into())
 }
 
 /// [`output`] as UTF-8 text without surrounding white space.

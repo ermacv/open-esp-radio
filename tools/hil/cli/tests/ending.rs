@@ -21,6 +21,8 @@ use std::{
 const DIRECTORY: &str = "OER_HIL_CLI_ENDING_DIRECTORY";
 /// A file in a case's directory: `metadata` publishes its pid and sleeps.
 const HANG: &str = "hang";
+/// The file of a case's directory that takes the tool's standard error.
+const TOOL_STDERR: &str = "tool.stderr";
 /// The bound on a wait for a process to publish something or to be gone.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How long the scenario and its descendant sleep at most.
@@ -156,6 +158,35 @@ fn this_binary() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|error| format!("no current exe: {error}"))
 }
 
+/// The whole environment of the tool a case starts, nothing inherited:
+/// `PATH` is the case's `bin/` of stand-ins alone, so a program the case
+/// does not stand in is not found, and every directory a tool may use lies
+/// below the case's directory.
+fn case_environment(directory: &Path) -> Result<Vec<(&'static str, PathBuf)>, String> {
+    let bin = directory.join("bin");
+    std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+    let mut environment = vec![("PATH", bin)];
+    for (name, relative) in [
+        ("HOME", "home"),
+        ("TMPDIR", "tmp"),
+        ("XDG_CACHE_HOME", "xdg/cache"),
+        ("XDG_CONFIG_HOME", "xdg/config"),
+        ("XDG_DATA_HOME", "xdg/data"),
+        ("XDG_STATE_HOME", "xdg/state"),
+        ("XDG_RUNTIME_DIR", "xdg/runtime"),
+    ] {
+        let path = directory.join(relative);
+        std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+        environment.push((name, path));
+    }
+    Ok(environment)
+}
+
+/// What the tool a case started wrote to its standard error.
+fn tool_said(directory: &Path) -> String {
+    std::fs::read_to_string(directory.join(TOOL_STDERR)).unwrap_or_default()
+}
+
 /// `condition` within [`PATIENCE`].
 fn within(mut condition: impl FnMut() -> bool) -> bool {
     let bound = Bound::after(Instant::now(), PATIENCE);
@@ -197,20 +228,26 @@ fn ending_the_tool_ends_what_it_published(
     signal: Signal,
 ) -> Checked {
     let mut tool = std::process::Command::new(env!("CARGO_BIN_EXE_oer-tools-hil-cli"))
+        .env_clear()
+        .envs(case_environment(directory)?)
         .args(arguments)
         .env("CARGO", this_binary()?)
         .env(DIRECTORY, directory)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(
+            std::fs::File::create(directory.join(TOOL_STDERR))
+                .map_err(|error| error.to_string())?,
+        )
         .spawn()
         .map_err(|error| error.to_string())?;
     let published = directory.join("pids");
     if !within(|| published.exists()) {
         let killed = kill_process(pid(&tool.id().to_string())?, Signal::KILL);
         let waited = tool.wait();
+        let said = tool_said(directory);
         return Err(format!(
             "the tool's cargo did not publish its pids (the tool's kill: {killed:?}, its wait: \
-             {waited:?})"
+             {waited:?}); it said: {said}"
         ));
     }
     let pids = std::fs::read_to_string(&published)

@@ -12,7 +12,7 @@ use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use std::{
     ffi::OsString,
     io::Write as _,
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
     time::{Duration, Instant},
 };
@@ -21,6 +21,8 @@ use std::{
 const DIRECTORY: &str = "OER_REGULATORY_GENERATE_ENDING_DIRECTORY";
 /// The first argument of the fake `rustfmt`'s own descendant.
 const DESCENDANT: &str = "descendant";
+/// The file of a case's directory that takes the tool's standard error.
+const TOOL_STDERR: &str = "tool.stderr";
 /// The bound on a wait for a process to publish something or to be gone.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How long the fake `rustfmt` and its descendant sleep at most.
@@ -99,6 +101,35 @@ fn this_binary() -> Result<std::path::PathBuf, String> {
     std::env::current_exe().map_err(|error| format!("no current exe: {error}"))
 }
 
+/// The whole environment of the tool a case starts, nothing inherited:
+/// `PATH` is the case's `bin/` of stand-ins alone, so a program the case
+/// does not stand in is not found, and every directory a tool may use lies
+/// below the case's directory.
+fn case_environment(directory: &Path) -> Result<Vec<(&'static str, PathBuf)>, String> {
+    let bin = directory.join("bin");
+    std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+    let mut environment = vec![("PATH", bin)];
+    for (name, relative) in [
+        ("HOME", "home"),
+        ("TMPDIR", "tmp"),
+        ("XDG_CACHE_HOME", "xdg/cache"),
+        ("XDG_CONFIG_HOME", "xdg/config"),
+        ("XDG_DATA_HOME", "xdg/data"),
+        ("XDG_STATE_HOME", "xdg/state"),
+        ("XDG_RUNTIME_DIR", "xdg/runtime"),
+    ] {
+        let path = directory.join(relative);
+        std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+        environment.push((name, path));
+    }
+    Ok(environment)
+}
+
+/// What the tool a case started wrote to its standard error.
+fn tool_said(directory: &Path) -> String {
+    std::fs::read_to_string(directory.join(TOOL_STDERR)).unwrap_or_default()
+}
+
 /// `condition` within [`PATIENCE`].
 fn within(mut condition: impl FnMut() -> bool) -> bool {
     let bound = Bound::after(Instant::now(), PATIENCE);
@@ -128,20 +159,19 @@ fn killing_the_generator_ends_its_rustfmt(directory: &Path) -> Checked {
         .map_err(|error| error.to_string())?;
     let db = directory.join("db.txt");
     std::fs::write(&db, DB).map_err(|error| error.to_string())?;
-    let mut path = OsString::from(&bin);
-    if let Some(inherited) = std::env::var_os("PATH") {
-        path.push(":");
-        path.push(inherited);
-    }
     let mut generator = std::process::Command::new(env!("CARGO_BIN_EXE_regulatory-generate"))
+        .env_clear()
+        .envs(case_environment(directory)?)
         .arg(&db)
         .arg("ending")
         .arg(directory.join("out.rs"))
-        .env("PATH", path)
         .env(DIRECTORY, directory)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(
+            std::fs::File::create(directory.join(TOOL_STDERR))
+                .map_err(|error| error.to_string())?,
+        )
         .spawn()
         .map_err(|error| error.to_string())?;
     let generator_pid = pid(&generator.id().to_string())?;
@@ -149,9 +179,10 @@ fn killing_the_generator_ends_its_rustfmt(directory: &Path) -> Checked {
     if !within(|| published.exists()) {
         let killed = kill_process(generator_pid, Signal::KILL);
         let waited = generator.wait();
+        let said = tool_said(directory);
         return Err(format!(
             "the generator's rustfmt did not publish its pids (the generator's kill: \
-             {killed:?}, its wait: {waited:?})"
+             {killed:?}, its wait: {waited:?}); it said: {said}"
         ));
     }
     let pids = std::fs::read_to_string(&published)
