@@ -319,8 +319,8 @@ pub(crate) fn readable(
 /// The owner's side of a stub: the stub's process and the owner's end of
 /// the channel.
 pub(crate) struct Link {
-    stub: std::process::Child,
-    channel: OwnedFd,
+    pub(crate) stub: std::process::Child,
+    pub(crate) channel: OwnedFd,
 }
 
 /// A started child: its stub and the owner's ends of its pipes.
@@ -641,27 +641,10 @@ fn serve(arguments: Vec<OsString>) -> ExitCode {
         }
     };
     let _ = send_answer(channel.as_fd(), Answer::Started(group.pid()));
-    let mut leader = Leader::Running;
-    let request = loop {
-        match next_event(&channel, &group, leader) {
-            Event::LeaderExited => {
-                leader = match group.leader_exit() {
-                    Ok(Some(status)) => {
-                        let _ = send_answer(channel.as_fd(), Answer::Exited(status));
-                        Leader::Exited(status)
-                    }
-                    // The pidfd answers once the leader is a zombie, but its
-                    // parent cannot read the exit while a tracer holds it
-                    // (`ptrace`): read it again after a while.
-                    Ok(None) => Leader::Held,
-                    // The pidfd answered without an exit to read: the end
-                    // reads it again.
-                    Err(_) => Leader::Unread,
-                }
-            }
-            Event::Request(request) => break request,
-        }
-    };
+    let (request, leader) = watch(&mut Served {
+        channel: &channel,
+        group: &group,
+    });
     let exited = match leader {
         Leader::Exited(status) => Some(status),
         Leader::Running | Leader::Held | Leader::Unread => None,
@@ -684,8 +667,89 @@ fn serve(arguments: Vec<OsString>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// What the stub's loop asks of its leader and its owner.
+trait Watched {
+    /// The next event, waiting as `wake` says.
+    fn next_event(&mut self, wake: Wake) -> Event;
+    /// The leader's exit, read without reaping it.
+    fn leader_exit(&mut self) -> std::io::Result<Option<ExitStatus>>;
+    /// Tell the owner the leader exited by itself.
+    fn exited(&mut self, status: ExitStatus);
+}
+
+/// The stub's loop until the owner's request: the leader's exit is read
+/// each time its parent is woken for it and told the owner once; the
+/// request, and what is then known of the leader.
+fn watch(watched: &mut impl Watched) -> (Request, Leader) {
+    let mut leader = Leader::Running;
+    loop {
+        match watched.next_event(wake(leader)) {
+            Event::LeaderExited => {
+                leader = match watched.leader_exit() {
+                    Ok(Some(status)) => {
+                        watched.exited(status);
+                        Leader::Exited(status)
+                    }
+                    // SOURCE: pidfd_open(2): the pidfd is readable once the
+                    // task is a zombie; ptrace(2), "Real parent": its exit is
+                    // reported to the real parent only after the tracer
+                    // consumed it. So a pidfd that answers while `waitid`
+                    // reads no exit is a leader a tracer holds: read it again
+                    // after a while instead of waiting on the pidfd.
+                    Ok(None) => Leader::Held,
+                    // The pidfd answered without an exit to read: the end
+                    // reads it again.
+                    Err(_) => Leader::Unread,
+                }
+            }
+            Event::Request(request) => return (request, leader),
+        }
+    }
+}
+
+/// The stub's side of its channel and its group, as its loop asks them.
+struct Served<'a> {
+    channel: &'a OwnedFd,
+    group: &'a Group,
+}
+
+impl Watched for Served<'_> {
+    fn next_event(&mut self, wake: Wake) -> Event {
+        next_event(self.channel, self.group, wake)
+    }
+
+    fn leader_exit(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        self.group.leader_exit()
+    }
+
+    fn exited(&mut self, status: ExitStatus) {
+        let _ = send_answer(self.channel.as_fd(), Answer::Exited(status));
+    }
+}
+
+/// What the stub's loop waits on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wake {
+    /// The owner's message or the leader's pidfd.
+    ChannelOrLeader,
+    /// The owner's message, or [`HELD`] passed: then the leader is read
+    /// again. Its pidfd is not watched: it stays readable.
+    ChannelOrHeld,
+    /// The owner's message alone.
+    Channel,
+}
+
+/// What the loop waits on with the leader in `leader`.
+fn wake(leader: Leader) -> Wake {
+    match leader {
+        Leader::Running => Wake::ChannelOrLeader,
+        Leader::Held => Wake::ChannelOrHeld,
+        Leader::Exited(_) | Leader::Unread => Wake::Channel,
+    }
+}
+
 /// What the stub knows of the leader's exit.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Leader {
     /// Watched: its pidfd wakes the stub.
     Running,
@@ -707,11 +771,13 @@ const HELD: rustix::time::Timespec = rustix::time::Timespec {
 };
 
 /// What the stub's loop waits for.
+#[derive(Debug, PartialEq, Eq)]
 enum Event {
     LeaderExited,
     Request(Request),
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum Request {
     End,
     Kill,
@@ -732,14 +798,13 @@ fn wait_for(
     }
 }
 
-/// The next event: the leader's exit (watched until it was seen) or the
-/// owner's message, woken by either descriptor; for a leader a tracer
-/// holds, the end of [`HELD`]. The owner's message is read first: an end
-/// reads the leader's exit before it signals.
-fn next_event(channel: &OwnedFd, group: &Group, leader: Leader) -> Event {
+/// The next event, waiting as `wake` says: the owner's message, the
+/// leader's pidfd, or the end of [`HELD`]. The owner's message is read
+/// first: an end reads the leader's exit before it signals.
+fn next_event(channel: &OwnedFd, group: &Group, wake: Wake) -> Event {
     loop {
-        let (channel_ready, leader_ready) = match leader {
-            Leader::Running => {
+        let (channel_ready, leader_ready) = match wake {
+            Wake::ChannelOrLeader => {
                 let mut fds = [
                     PollFd::new(channel, PollFlags::IN),
                     PollFd::from_borrowed_fd(group.pidfd(), PollFlags::IN),
@@ -750,10 +815,10 @@ fn next_event(channel: &OwnedFd, group: &Group, leader: Leader) -> Event {
                 let [channel_ready, leader_ready] = fds.map(|fd| !fd.revents().is_empty());
                 (channel_ready, leader_ready)
             }
-            Leader::Held | Leader::Exited(_) | Leader::Unread => {
-                let timeout = match leader {
-                    Leader::Held => Some(&HELD),
-                    Leader::Running | Leader::Exited(_) | Leader::Unread => None,
+            Wake::ChannelOrHeld | Wake::Channel => {
+                let timeout = match wake {
+                    Wake::ChannelOrHeld => Some(&HELD),
+                    Wake::ChannelOrLeader | Wake::Channel => None,
                 };
                 let mut fds = [PollFd::new(channel, PollFlags::IN)];
                 if wait_for(&mut fds, timeout).is_err() {
@@ -761,7 +826,7 @@ fn next_event(channel: &OwnedFd, group: &Group, leader: Leader) -> Event {
                 }
                 let [channel_ready] = fds.map(|fd| !fd.revents().is_empty());
                 // A held leader is read again once the wait has passed.
-                (channel_ready, matches!(leader, Leader::Held))
+                (channel_ready, wake == Wake::ChannelOrHeld)
             }
         };
         if channel_ready {
@@ -903,6 +968,87 @@ mod tests {
             let (bytes, length) = encode_answer(answer);
             assert_eq!(decode_answer(&bytes[..length]), Some(answer));
         }
+    }
+
+    /// A leader a tracer holds for `held` reads, then exits with
+    /// `status`; the owner asks the end once it was told.
+    struct Traced {
+        held: usize,
+        status: ExitStatus,
+        reads: usize,
+        wakes: Vec<Wake>,
+        told: Vec<ExitStatus>,
+    }
+
+    impl Watched for Traced {
+        fn next_event(&mut self, wake: Wake) -> Event {
+            self.wakes.push(wake);
+            match wake {
+                // The pidfd answers at once, and so does every held wait.
+                Wake::ChannelOrLeader | Wake::ChannelOrHeld => Event::LeaderExited,
+                Wake::Channel => Event::Request(Request::End),
+            }
+        }
+
+        fn leader_exit(&mut self) -> std::io::Result<Option<ExitStatus>> {
+            self.reads += 1;
+            Ok((self.reads > self.held).then_some(self.status))
+        }
+
+        fn exited(&mut self, status: ExitStatus) {
+            self.told.push(status);
+        }
+    }
+
+    #[test]
+    fn a_leader_a_tracer_holds_is_read_again_until_its_exit() {
+        let status = ExitStatus::from_raw(5 << 8);
+        let mut traced = Traced {
+            held: 3,
+            status,
+            reads: 0,
+            wakes: Vec::new(),
+            told: Vec::new(),
+        };
+        let (request, leader) = watch(&mut traced);
+        assert_eq!((request, leader), (Request::End, Leader::Exited(status)));
+        assert_eq!(traced.reads, 4, "one read a wake, three held and the exit");
+        assert_eq!(traced.told, [status], "told once, of the exit");
+        // Woken by the pidfd once; after a held read, never by it again
+        // (it stays readable), only by the channel or the held wait.
+        assert_eq!(
+            traced.wakes,
+            [
+                Wake::ChannelOrLeader,
+                Wake::ChannelOrHeld,
+                Wake::ChannelOrHeld,
+                Wake::ChannelOrHeld,
+                Wake::Channel,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_leader_whose_exit_cannot_be_read_is_left_to_the_end() {
+        struct Unreadable(Vec<Wake>);
+        impl Watched for Unreadable {
+            fn next_event(&mut self, wake: Wake) -> Event {
+                self.0.push(wake);
+                match wake {
+                    Wake::ChannelOrLeader | Wake::ChannelOrHeld => Event::LeaderExited,
+                    Wake::Channel => Event::Request(Request::Kill),
+                }
+            }
+            fn leader_exit(&mut self) -> std::io::Result<Option<ExitStatus>> {
+                Err(std::io::Error::from_raw_os_error(libc::ECHILD))
+            }
+            fn exited(&mut self, _: ExitStatus) {
+                panic!("an unread exit was told");
+            }
+        }
+        let mut unreadable = Unreadable(Vec::new());
+        assert_eq!(watch(&mut unreadable), (Request::Kill, Leader::Unread));
+        assert_eq!(unreadable.0, [Wake::ChannelOrLeader, Wake::Channel]);
     }
 
     #[test]

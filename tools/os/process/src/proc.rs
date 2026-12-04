@@ -53,36 +53,42 @@ pub(crate) fn group_has_others(leader: u32) -> std::io::Result<bool> {
     Ok(false)
 }
 
-/// Whether this process ignores `signal`: the `SigIgn` mask of
-/// `/proc/self/status`. A signal ignored stays ignored across `exec`, so
-/// this is also what a program this process starts inherits.
-pub(crate) fn ignores(signal: rustix::process::Signal) -> std::io::Result<bool> {
-    ignored_in(
-        &std::fs::read_to_string("/proc/self/status")?,
-        signal.as_raw(),
-    )
-}
+/// The signals a process ignores: the `SigIgn` mask of its status in
+/// `/proc`, bit `signal - 1` for each (`proc(5)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct IgnoredSignals(u64);
 
-/// Whether the `SigIgn` mask of a `status` text holds `signal` (bit
-/// `signal - 1`, as `proc(5)` gives it in hexadecimal).
-fn ignored_in(status: &str, signal: i32) -> std::io::Result<bool> {
-    let unreadable = || {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "/proc/self/status holds no SigIgn mask",
-        )
-    };
-    let mask = status
-        .lines()
-        .find_map(|line| line.strip_prefix("SigIgn:"))
-        .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
-        .ok_or_else(unreadable)?;
-    let bit = signal
-        .checked_sub(1)
-        .and_then(|bit| u32::try_from(bit).ok())
-        .and_then(|bit| 1_u64.checked_shl(bit))
-        .ok_or_else(unreadable)?;
-    Ok(mask & bit != 0)
+impl IgnoredSignals {
+    /// The signals this process ignores.
+    pub(crate) fn of_this_process() -> std::io::Result<Self> {
+        Self::read(&std::fs::read_to_string("/proc/self/status")?)
+    }
+
+    /// The `SigIgn` mask of a `status` text, which `proc(5)` gives in
+    /// hexadecimal.
+    pub(crate) fn read(status: &str) -> std::io::Result<Self> {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("SigIgn:"))
+            .and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok())
+            .map(Self)
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "the process status holds no SigIgn mask",
+                )
+            })
+    }
+
+    /// Whether `signal` is among them.
+    pub(crate) fn holds(self, signal: rustix::process::Signal) -> bool {
+        signal
+            .as_raw()
+            .checked_sub(1)
+            .and_then(|bit| u32::try_from(bit).ok())
+            .and_then(|bit| 1_u64.checked_shl(bit))
+            .is_some_and(|bit| self.0 & bit != 0)
+    }
 }
 
 /// Whether process `pid` runs: it exists and has not exited.
@@ -113,17 +119,18 @@ mod tests {
 
     #[test]
     fn an_ignored_signal_is_read_from_its_bit_of_sigign() {
+        use rustix::process::Signal;
         let status = |mask: &str| format!("Name:\tx\nSigBlk:\tffff\nSigIgn:\t{mask}\nSigCgt:\t0\n");
+        let read = |mask: &str| IgnoredSignals::read(&status(mask)).unwrap();
         // SIGCHLD is 17: bit 16.
-        assert!(ignored_in(&status("0000000000010000"), libc::SIGCHLD).unwrap());
-        assert!(ignored_in(&status("0000000000011001"), libc::SIGCHLD).unwrap());
-        assert!(!ignored_in(&status("0000000000001000"), libc::SIGCHLD).unwrap());
-        assert!(!ignored_in(&status("0000000000000000"), libc::SIGCHLD).unwrap());
-        assert!(ignored_in(&status("8000000000000000"), 64).unwrap());
-        assert!(ignored_in(&status("0000000000010000"), 0).is_err());
-        assert!(ignored_in(&status("0000000000010000"), 65).is_err());
-        assert!(ignored_in("SigBlk:\t0\n", libc::SIGCHLD).is_err());
-        assert!(ignored_in(&status("not hex"), libc::SIGCHLD).is_err());
+        assert!(read("0000000000010000").holds(Signal::CHILD));
+        assert!(read("0000000000011001").holds(Signal::CHILD));
+        assert!(!read("0000000000001000").holds(Signal::CHILD));
+        assert!(!read("0000000000000000").holds(Signal::CHILD));
+        assert!(read("0000000000000001").holds(Signal::HUP));
+        assert!(!read("0000000000000001").holds(Signal::CHILD));
+        assert!(IgnoredSignals::read("SigBlk:\t0\n").is_err());
+        assert!(IgnoredSignals::read(&status("not hex")).is_err());
     }
 
     #[test]

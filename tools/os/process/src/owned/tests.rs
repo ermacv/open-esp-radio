@@ -146,6 +146,7 @@ fn role() {
             std::thread::sleep(Duration::from_secs(120));
             let _ = descendant.wait();
         }
+        "exits" => {}
         "ignores-sigterm-alone" => {
             ignore_sigterm();
             publish(&directory, "descendant", &me);
@@ -373,4 +374,99 @@ fn a_tool_cancelled_after_its_child_exited_by_itself_is_answered_the_exit() {
         std::fs::read_to_string(directory.path().join("answer")).unwrap(),
         format!("exited with {:?}", Some(FAILED))
     );
+}
+
+/// The signals a process ignores, as its `/proc` status gives them.
+fn ignoring(mask: &str) -> crate::proc::IgnoredSignals {
+    crate::proc::IgnoredSignals::read(&format!("SigBlk:\t0\nSigIgn:\t{mask}\nSigCgt:\t0\n"))
+        .unwrap()
+}
+
+#[test]
+fn a_process_that_ignores_sigchld_starts_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let sigchld = ignoring("0000000000010000");
+    // A program that is not there: a start that was tried answers
+    // `NotFound`, so `SigchldIgnored` shows none was.
+    let absent = || Program::new(directory.path().join("absent"));
+    let refused = Child::spawn_ignoring(Parent::test_owner(), &mut absent(), LONG, sigchld)
+        .err()
+        .unwrap();
+    assert!(refused.is::<super::SigchldIgnored>(), "{refused}");
+    let tried = Child::spawn_ignoring(
+        Parent::test_owner(),
+        &mut absent(),
+        LONG,
+        ignoring("0000000000000000"),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(
+        tried
+            .downcast_ref::<std::io::Error>()
+            .map(std::io::Error::kind),
+        Some(std::io::ErrorKind::NotFound),
+        "{tried}"
+    );
+    // Other signals ignored (SIGHUP, SIGPIPE) start the program.
+    let mut child = Child::spawn_ignoring(
+        Parent::test_owner(),
+        &mut this_program("sleeps", directory.path()),
+        LONG,
+        ignoring("0000000000001001"),
+    )
+    .unwrap();
+    published_pid(directory.path().join("sleeper"));
+    assert!(matches!(child.stop().unwrap(), Ending::WithinGrace(_)));
+}
+
+#[test]
+fn an_end_the_stub_answered_stands_when_its_reap_fails() {
+    use rustix::net::{RecvFlags, SendFlags};
+    let directory = tempfile::tempdir().unwrap();
+    // A stub that another wait has already reaped: its reap fails (ECHILD).
+    let stub = this_binary("exits", directory.path()).spawn().unwrap();
+    rustix::process::waitpid(
+        Some(rustix::process::Pid::from_child(&stub)),
+        rustix::process::WaitOptions::empty(),
+    )
+    .unwrap();
+    let (ours, theirs) = rustix::net::socketpair(
+        rustix::net::AddressFamily::UNIX,
+        rustix::net::SocketType::SEQPACKET,
+        rustix::net::SocketFlags::CLOEXEC,
+        None,
+    )
+    .unwrap();
+    // Its answer, ended within the grace, is already in the channel.
+    let status = std::process::ExitStatus::from_raw(libc::SIGTERM);
+    let mut answer = vec![b'D', 1];
+    answer.extend_from_slice(&status.into_raw().to_le_bytes());
+    rustix::net::send(&theirs, &answer, SendFlags::NOSIGNAL).unwrap();
+    let mut child = Child {
+        stdin: None,
+        stdout: None,
+        stderr: None,
+        interruptible: true,
+        deadline: Deadline::never(),
+        parent: super::Parentage::Stub(crate::stub::Link {
+            stub,
+            channel: ours,
+        }),
+        life: super::Life::Running,
+        grace: LONG,
+    };
+    assert_eq!(child.stop().unwrap(), Ending::WithinGrace(status));
+    assert_eq!(child.try_wait().unwrap(), Some(status));
+    drop(child);
+    // The stub was asked the end, and nothing after it: the destructor of
+    // an ended child writes no kill.
+    let mut byte = [0_u8; 4];
+    let read = |byte: &mut [u8; 4]| {
+        rustix::net::recv(&theirs, byte, RecvFlags::DONTWAIT)
+            .unwrap()
+            .1
+    };
+    assert_eq!((read(&mut byte), byte[0]), (1, b'E'));
+    assert_eq!(read(&mut byte), 0, "a write after the end");
 }

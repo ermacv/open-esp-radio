@@ -83,8 +83,29 @@ impl Child {
     /// nothing: [`SigchldIgnored`].
     pub fn spawn_with_grace(parent: Parent, program: &mut Program, grace: Grace) -> Result<Self> {
         super::check_cancelled()?;
-        // The child's parent inherits this process's disposition of SIGCHLD.
-        if crate::proc::ignores(rustix::process::Signal::CHILD)? {
+        Self::spawn_ignoring(
+            parent,
+            program,
+            grace,
+            crate::proc::IgnoredSignals::of_this_process()?,
+        )
+    }
+
+    /// [`Self::spawn_with_grace`] in a process that ignores `ignored`.
+    fn spawn_ignoring(
+        parent: Parent,
+        program: &mut Program,
+        grace: Grace,
+        ignored: crate::proc::IgnoredSignals,
+    ) -> Result<Self> {
+        // SOURCE: signal(7): a child created by fork inherits its parent's
+        // dispositions, and execve leaves an ignored signal ignored; so the
+        // stub, and the test owner's leader's parent (this process), ignore
+        // SIGCHLD where this process does. wait(2), NOTES: with SIGCHLD
+        // ignored, a child that ends is not left a zombie, and a wait for it
+        // fails with ECHILD: its parent could neither read its exit nor keep
+        // its group's identifier while it ends the group.
+        if ignored.holds(rustix::process::Signal::CHILD) {
             return Err(SigchldIgnored.into());
         }
         let (parent, stdin, stdout, stderr) = match parent.kind() {
