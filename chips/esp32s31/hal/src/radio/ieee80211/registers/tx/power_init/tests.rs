@@ -20,8 +20,9 @@ fn table_retains_both_bytes_and_vendor_rate_remap() {
         })
     );
     assert_eq!(table.pair(43), None);
-    assert_eq!(table.primary_byte(25), 25);
-    assert_eq!(table.primary_byte(26), 16);
+    assert_eq!(table.primary::<25>(), 25);
+    assert_eq!(table.primary::<26>(), 16);
+    assert_eq!(table.primary::<52>(), 42);
 }
 
 #[test]
