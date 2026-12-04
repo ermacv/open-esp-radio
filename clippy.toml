@@ -446,6 +446,24 @@ disallowed-macros = [
     "core::debug_assert_ne",
 ]
 
+# A level is a guard (CLAUDE.md): a guard is never forgotten, and
+# `ManuallyDrop` is forgetting's other spelling. One owner: a `RefCell` is a
+# state several hands enter. A site the rules allow expects the lint at its
+# unsafe home (`expect(clippy::disallowed_types, reason = …)`), as a method's
+# home does; a site of debt expects it at the site, naming the step that
+# removes it.
+disallowed-types = [
+    { path = "core::mem::ManuallyDrop", reason = "A level is a guard: a guard is never forgotten" },
+    { path = "core::cell::RefCell", reason = "One owner: a state has one owner, which holds it by `&mut`" },
+]
+
+# Execution (CLAUDE.md): a critical section raises the threshold and masks
+# interrupts, and no wait lies inside it.
+await-holding-invalid-types = [
+    { path = "critical_section::CriticalSection", reason = "Execution: no wait in a critical section" },
+    { path = "critical_section::RestoreState", reason = "Execution: no wait in a critical section" },
+]
+
 # A state is a sum (CLAUDE.md): more than one `bool` field is a state kept
 # as flags; a `bool` parameter selects behaviour.
 max-struct-bools = 1

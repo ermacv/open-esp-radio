@@ -415,6 +415,10 @@ debug_assert_with_mut_call = "deny"
 # `clippy.toml` lists methods radio code must not call, such as busy waiting
 # instead of yielding; an intentional use carries a local `allow` with a reason.
 disallowed_methods = "deny"
+# `clippy.toml` lists the types product code does not name: `ManuallyDrop`
+# (a guard is never forgotten) and `RefCell` (one owner); a site the rules
+# allow expects the lint with its reason at its unsafe home.
+disallowed_types = "deny"
 # A state is a sum (CLAUDE.md): flags in a struct and a `bool` parameter
 # that selects behaviour are errors. The root `clippy.toml` sets the
 # thresholds for every product crate (the tools' file sets none that fire);
@@ -521,6 +525,8 @@ mutex_atomic = "deny"
 rc_buffer = "deny"
 await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
+# Execution: no wait in a critical section (`clippy.toml` names its guards).
+await_holding_invalid_type = "deny"
 
 [profile.release]
 opt-level = 3

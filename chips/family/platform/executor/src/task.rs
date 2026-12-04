@@ -41,7 +41,7 @@ use core::{
     cell::UnsafeCell,
     future::Future,
     marker::PhantomData,
-    mem::{ManuallyDrop, MaybeUninit},
+    mem::MaybeUninit,
     pin::Pin,
     sync::atomic::{AtomicU8, AtomicU32, Ordering},
     task::{Context, Poll, RawWaker, RawWakerVTable, Waker},
@@ -265,9 +265,13 @@ const DONE: u8 = 5;
 
 /// What a task's slot holds: its start until its first poll, its future
 /// from then on, in the same place.
+#[expect(
+    clippy::disallowed_types,
+    reason = "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written"
+)]
 union Stage<M: MakeFuture> {
-    start: ManuallyDrop<M>,
-    future: ManuallyDrop<M::Future>,
+    start: core::mem::ManuallyDrop<M>,
+    future: core::mem::ManuallyDrop<M::Future>,
 }
 
 /// One task's static slot: its start, written once by the starter, then its
@@ -367,6 +371,10 @@ struct Claim<M: MakeFuture + 'static, T: 'static> {
 
 impl<M: MakeFuture, T> Claim<M, T> {
     /// Write the start in place and publish it.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written"
+    )]
     fn publish(self, start: M) {
         // SAFETY: the claim is the only access to the slot, so this
         // reference to its `MaybeUninit` is the only one.
@@ -375,7 +383,7 @@ impl<M: MakeFuture, T> Claim<M, T> {
         // reads nothing.
         unsafe {
             slot.as_mut_ptr().write(Stage {
-                start: ManuallyDrop::new(start),
+                start: core::mem::ManuallyDrop::new(start),
             });
         }
         // ORDERING: Release: the start written above is seen by the first
@@ -446,6 +454,10 @@ unsafe fn poll_task<M: MakeFuture>(
 /// # Safety
 /// `stage` holds the start, and the caller has the only access to it.
 #[inline(never)]
+#[expect(
+    clippy::disallowed_types,
+    reason = "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written"
+)]
 unsafe fn make_in_place<M: MakeFuture>(stage: *mut Stage<M>) {
     // SAFETY: the caller's contract: the stage is valid and the caller has
     // the only access to it.
@@ -455,10 +467,10 @@ unsafe fn make_in_place<M: MakeFuture>(stage: *mut Stage<M>) {
     let start = unsafe { &mut held.start };
     // SAFETY: the start is read once here and never read again: the stage
     // is overwritten by the future below.
-    let start = unsafe { ManuallyDrop::take(start) };
+    let start = unsafe { core::mem::ManuallyDrop::take(start) };
     // SAFETY: the field's place is valid for a write, and writing it drops
     // nothing: the start was taken out.
-    unsafe { (&raw mut held.future).write(ManuallyDrop::new(start.make())) };
+    unsafe { (&raw mut held.future).write(core::mem::ManuallyDrop::new(start.make())) };
 }
 
 /// The bits of a task's index in its waker's word.

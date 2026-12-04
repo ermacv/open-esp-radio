@@ -96,6 +96,10 @@ impl<'a, T> Placed<'a, T> {
     pub fn __check(&self, _: impl FnOnce(T)) {}
 
     #[doc(hidden)]
+    #[expect(
+        clippy::disallowed_types,
+        reason = "the loan passes the value's destruction to its caller with the pointer: nothing is forgotten"
+    )]
     pub fn __into_raw_parts(self) -> (NonNull<T>, PlaceLoan<'a>) {
         // The value's destruction passes with the pointer to the caller: the
         // loan does not drop it.

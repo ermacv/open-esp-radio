@@ -11,7 +11,7 @@
 
 use crate::system::memory::dma_address::PlacedRegion;
 use crate::system::memory::dma_static::{Placed, PlacedBacking};
-use core::{marker::PhantomPinned, mem::ManuallyDrop, pin::Pin};
+use core::{marker::PhantomPinned, pin::Pin};
 
 use crate::radio::ieee80211::tx_frame::TxFrame;
 use crate::types::MacTxQueueDetached;
@@ -154,7 +154,8 @@ unsafe impl HardwareOwnedTxDma<DmaRef<WifiTxDmaDescriptor>> for TxDmaStart<'_> {
 
 /// An attached buffer lease and the DMA region its placement proved.
 struct Attached<L> {
-    lease: ManuallyDrop<L>,
+    #[expect(clippy::disallowed_types, reason = "leaked lease: removed by step 12")]
+    lease: core::mem::ManuallyDrop<L>,
     region: PlacedRegion,
 }
 
@@ -226,13 +227,14 @@ impl<L> PinnedTxDmaStorage<L> {
 
     /// Take the attached lease back while the descriptor is free; `None`
     /// otherwise, or when none is attached.
+    #[expect(clippy::disallowed_types, reason = "leaked lease: removed by step 12")]
     pub fn detach(&mut self) -> Option<L> {
         if self.state() != TxDmaState::Free {
             return None;
         }
         self.backing
             .take()
-            .map(|attached| ManuallyDrop::into_inner(attached.lease))
+            .map(|attached| core::mem::ManuallyDrop::into_inner(attached.lease))
     }
 
     /// Borrow the prepare-phase capability for one reserved descriptor.
@@ -299,6 +301,7 @@ impl<L: PlacedBacking> PinnedTxDmaStorage<L> {
     /// Attach the buffer the descriptor publishes, while the descriptor is
     /// free and holds none. A lease without a proved, nonempty DMA region
     /// is refused unchanged.
+    #[expect(clippy::disallowed_types, reason = "leaked lease: removed by step 12")]
     pub fn attach(&mut self, backing: L) -> Result<(), L> {
         if self.state() != TxDmaState::Free || self.backing.is_some() {
             return Err(backing);
@@ -306,7 +309,7 @@ impl<L: PlacedBacking> PinnedTxDmaStorage<L> {
         match backing.dma_region() {
             Ok(region) if !region.is_empty() => {
                 self.backing = Some(Attached {
-                    lease: ManuallyDrop::new(backing),
+                    lease: core::mem::ManuallyDrop::new(backing),
                     region,
                 });
                 Ok(())
@@ -342,6 +345,7 @@ impl<L: PlacedBacking> PinnedTxDmaStorage<L> {
 }
 
 impl<L> Drop for PinnedTxDmaStorage<L> {
+    #[expect(clippy::disallowed_types, reason = "leaked lease: removed by step 12")]
     fn drop(&mut self) {
         let Some(attached) = self.backing.take() else {
             return;
@@ -349,7 +353,7 @@ impl<L> Drop for PinnedTxDmaStorage<L> {
         match self.state() {
             // No queue holds the descriptor: the lease returns.
             TxDmaState::Free | TxDmaState::Reserved => {
-                drop(ManuallyDrop::into_inner(attached.lease));
+                drop(core::mem::ManuallyDrop::into_inner(attached.lease));
             }
             // The hardware may still read the buffer: the lease is leaked,
             // its allocation never reused.

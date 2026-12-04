@@ -661,6 +661,130 @@ fn a_local_clippy_configuration_is_the_exception_and_names_its_step() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// The lists of a `clippy.toml` whose entries are bans.
+const BAN_LISTS: [&str; 4] = [
+    "disallowed-methods",
+    "disallowed-macros",
+    "disallowed-types",
+    "await-holding-invalid-types",
+];
+
+/// The bans a configuration holds, each as `list: path`.
+fn bans(config: &toml::Value) -> BTreeSet<String> {
+    BAN_LISTS
+        .iter()
+        .flat_map(|list| {
+            lint_paths(config, list)
+                .into_iter()
+                .map(move |path| std::format!("{list}: {path}"))
+        })
+        .collect()
+}
+
+/// The paths a local file's first line names as its debt, each written in
+/// backticks. The first line is the file's leading comment, continued over
+/// its `#` lines up to the first line that is not a comment.
+fn named_debts(text: &str) -> BTreeSet<String> {
+    let first = text
+        .lines()
+        .take_while(|line| line.starts_with('#'))
+        .map(|line| line.trim_start_matches('#'))
+        .collect::<Vec<_>>()
+        .join(" ");
+    first
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The root's bans a local file lacks and its first line does not name as
+/// its debt.
+fn unnamed_lost_bans(local: &str, root: &toml::Value) -> BTreeSet<String> {
+    let config: toml::Value = toml::from_str(local).expect("valid clippy.toml");
+    let debts = named_debts(local);
+    bans(root)
+        .difference(&bans(&config))
+        .filter(|ban| {
+            let path = ban.split_once(": ").map_or(ban.as_str(), |(_, path)| path);
+            !debts.contains(path)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Clippy reads the nearest `clippy.toml` and never merges two, so a local
+/// file of a product package carries every ban of the root's: a ban it
+/// lacks is named in its first line as its debt, with the step that removes
+/// it. The tools read `tools/clippy.toml`, which is outside this rule.
+#[test]
+fn every_local_clippy_config_carries_every_root_ban_or_names_it_as_debt() {
+    let root = root();
+    let common = read_toml(&root.join("clippy.toml"));
+    let mut configs = Vec::new();
+    clippy_configs(&root, &mut configs);
+    let lost = configs
+        .into_iter()
+        .filter(|path| *path != root.join("clippy.toml") && !path.starts_with(root.join("tools")))
+        .filter_map(|path| {
+            let text = std::fs::read_to_string(&path).expect("read clippy.toml");
+            let lost = unnamed_lost_bans(&text, &common);
+            (!lost.is_empty()).then(|| std::format!("{}: {lost:?}", path.display()))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        lost.is_empty(),
+        "root bans a local clippy.toml lacks without naming them as debt:\n{}",
+        lost.join("\n")
+    );
+}
+
+#[test]
+fn a_lost_root_ban_fails_unless_the_first_line_names_it() {
+    let root: toml::Value = toml::from_str(
+        "disallowed-macros = ['core::assert']\n\
+         disallowed-types = [{ path = 'core::cell::RefCell', reason = 'one owner' }]\n\
+         await-holding-invalid-types = [\n\
+             { path = 'critical_section::CriticalSection', reason = 'no wait' },\n\
+         ]",
+    )
+    .expect("root config");
+    let body = "await-holding-invalid-types = ['critical_section::CriticalSection']";
+    let lacking = std::format!("# Removed by step 9.\n{body}");
+    assert_eq!(
+        unnamed_lost_bans(&lacking, &root),
+        BTreeSet::from([
+            "disallowed-macros: core::assert".to_owned(),
+            "disallowed-types: core::cell::RefCell".to_owned(),
+        ]),
+        "a ban the file lacks and does not name"
+    );
+    let named = std::format!(
+        "# Removed by step 9: its `core::assert`s and its\n# `core::cell::RefCell`.\n{body}"
+    );
+    assert!(
+        unnamed_lost_bans(&named, &root).is_empty(),
+        "the first line, over two comment lines, names both as debt"
+    );
+    let later =
+        std::format!("# Removed by step 9.\n\n# `core::assert` `core::cell::RefCell`\n{body}");
+    assert_eq!(
+        unnamed_lost_bans(&later, &root).len(),
+        2,
+        "a comment after the first line names no debt"
+    );
+    let complete = std::format!(
+        "# Removed by step 9.\n\
+         disallowed-macros = ['core::assert']\n\
+         disallowed-types = ['core::cell::RefCell']\n{body}"
+    );
+    assert!(
+        unnamed_lost_bans(&complete, &root).is_empty(),
+        "a file with every ban, written as plain strings, lacks none"
+    );
+}
+
 #[test]
 fn lint_catalogue_comparison_accepts_tables_and_strings_and_rejects_missing_paths() {
     let common: toml::Value = toml::from_str(
@@ -4636,7 +4760,7 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 382, WIFI_DMA),
     ("radio/ieee80211/dma/receive.rs", 842, RX_RING_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
-    ("radio/ieee80211/dma/tx_storage.rs", 537, WIFI_DMA),
+    ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
     ("radio/phy/i2c.rs", 537, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 528, PHY_DRIVER),
     ("radio/phy/restore.rs", 298, PHY_DRIVER),
@@ -6587,12 +6711,12 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 const KEPT_OUT: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
-        5,
+        4,
         BY_TRANSMIT,
     ),
     ("chips/family/platform/executor/src/executor.rs", 2, BY_PUMP),
-    ("chips/family/platform/executor/src/fault.rs", 5, BY_PUMP),
-    ("chips/family/platform/executor/src/task.rs", 6, BY_PUMP),
+    ("chips/family/platform/executor/src/fault.rs", 4, BY_PUMP),
+    ("chips/family/platform/executor/src/task.rs", 5, BY_PUMP),
     (
         "chips/family/platform/executor/src/time_driver.rs",
         4,
@@ -6600,7 +6724,7 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/family/platform/interrupt-table/src/binding.rs",
-        10,
+        9,
         BY_PUMP,
     ),
     (
@@ -6630,7 +6754,6 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
     ),
     ("portable/memory/src/init_in_place.rs", 1, IN_ITS_HOME),
     ("portable/memory/src/placed.rs", 1, IN_ITS_HOME),
-    ("portable/waker/src/lib.rs", 4, IN_ITS_HOME),
 ];
 /// S7: compatibility layers (`#[serde(default)]`, `#[serde(alias)]`,
 /// `#[deprecated]`, a renamed re-export `pub use … as …`), by file with
@@ -8694,6 +8817,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
+        "clippy::disallowed_types",
+        4,
+        "leaked lease: removed by step 12",
+    ),
+    (
+        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
         "unsafe_code",
         2,
         "publication token retains the initialized software-owned descriptor / start token is exposed only after the owner records hardware ownership",
@@ -9035,6 +9164,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "board linker owns this exported executor core-state section / the executor's signal context contract / zero wake flags are zero bytes",
     ),
     (
+        "chips/family/platform/executor/src/fault.rs",
+        "clippy::disallowed_types",
+        3,
+        "kept owners: removed by step 17",
+    ),
+    (
         "chips/family/platform/executor/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
@@ -9066,6 +9201,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/family/platform/executor/src/task.rs",
+        "clippy::disallowed_types",
+        3,
+        "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written",
+    ),
+    (
+        "chips/family/platform/executor/src/task.rs",
         "unsafe_code",
         1,
         "task slots hold their futures in static storage polled in place, and the executor's one waker vtable",
@@ -9081,6 +9222,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "an atomic pointer is the lock-free form of a static reference",
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/binding.rs",
+        "clippy::disallowed_types",
+        4,
+        "kept binding: removed by step 17",
     ),
     (
         "chips/family/platform/layout/src/build.rs",
@@ -9183,6 +9330,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::panic",
         1,
         "fail-stop: an interrupt without a handler is an image defect; the panic handler records it",
+    ),
+    (
+        "chips/family/platform/runtime/src/interrupts.rs",
+        "clippy::disallowed_types",
+        1,
+        "kept binding: removed by step 17",
     ),
     (
         "chips/family/platform/runtime/src/layout.rs",
@@ -9612,6 +9765,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "portable/memory/src/placed.rs",
+        "clippy::disallowed_types",
+        1,
+        "the loan passes the value's destruction to its caller with the pointer: nothing is forgotten",
+    ),
+    (
+        "portable/memory/src/placed.rs",
         "clippy::expect_used",
         1,
         "internal invariant: the placement macros project fields of a live parent, whose pointers are non-null",
@@ -9721,8 +9880,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/waker/src/lib.rs",
         "unsafe_code",
-        6,
-        "the caller holds the cell / the destructor holds the cell exclusively / the waker is reached only under the state word / the winning exchange holds the waker / the winning fetch holds the waker",
+        5,
+        "the caller holds the cell / the waker is reached only under the state word / the winning exchange holds the waker / the winning fetch holds the waker",
     ),
     (
         "portable/wire/src/lib.rs",

@@ -1,6 +1,6 @@
 //! Executor failures retain their observations and quarantine every owner.
 
-use core::{marker::PhantomData, mem::ManuallyDrop};
+use core::marker::PhantomData;
 use oer_chips_family_platform_interrupt_table::Error;
 use oer_chips_family_platform_runtime::panic::FaultReason;
 
@@ -158,21 +158,27 @@ impl Fault {
 /// `P` is the platform whose fatal path [`Failure::reset`] takes.
 pub struct Failure<P, T> {
     pub fault: Fault,
-    owners: ManuallyDrop<T>,
+    #[expect(clippy::disallowed_types, reason = "kept owners: removed by step 17")]
+    owners: core::mem::ManuallyDrop<T>,
     platform: PhantomData<fn() -> P>,
 }
 
 impl<P, T> Failure<P, T> {
+    #[expect(clippy::disallowed_types, reason = "kept owners: removed by step 17")]
     pub(crate) fn new(fault: Fault, owners: T) -> Self {
         Self {
             fault,
-            owners: ManuallyDrop::new(owners),
+            owners: core::mem::ManuallyDrop::new(owners),
             platform: PhantomData,
         }
     }
 
+    #[expect(clippy::disallowed_types, reason = "kept owners: removed by step 17")]
     pub(crate) fn map_owners<U>(self, map: impl FnOnce(T) -> U) -> Failure<P, U> {
-        Failure::new(self.fault, map(ManuallyDrop::into_inner(self.owners)))
+        Failure::new(
+            self.fault,
+            map(core::mem::ManuallyDrop::into_inner(self.owners)),
+        )
     }
 }
 

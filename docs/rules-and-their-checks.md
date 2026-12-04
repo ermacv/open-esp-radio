@@ -46,6 +46,7 @@ fails it, and so does a stale entry.
 | One owner | `sync_impls.rs`: `unsafe impl Sync`/`Send` only in `oer-portable-memory` and its listed exceptions; `wakes.rs`: raw atomic wakers within the reviewed inventory | build |
 | | `layers.rs` `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
 | | Lints: `mutex_atomic`, `rc_buffer`, `await_holding_lock`, `await_holding_refcell_ref` | build |
+| | `clippy.toml` bans `core::cell::RefCell` (`disallowed_types`); tests take it by their test line, and the network testing model's local file leaves it out for good | build |
 | | `// ORDERING:` at an atomic operation of product code ordered weaker than `SeqCst` | review |
 | A machine stays on its task | The hand-over queue's `T: Send` bound on what crosses | build |
 | | That a machine's handle, proof or view does not cross a task, and that no operation's future is dropped | review |
@@ -57,13 +58,14 @@ fails it, and so does a stale entry.
 | Set up, take down | `hil/scenarios/radio-pair`'s level restarts (`level_restart.rs`): ten restarts of each board's task, each judged | stand |
 | | That a stop leaves the state its start begins from, and every split has its reunion | review |
 | A level is a guard | Lints: `mem_forget`, which holds the spelling, not the property (a guard can be leaked another way); `let_underscore_drop`, a guard dropped at once | build |
+| | `clippy.toml` bans `core::mem::ManuallyDrop` (`disallowed_types`): the executor's task stage (a union's fields) and `portable/memory`'s placement loan expect it at their unsafe home with their reason; each quarantine kept until its step expects it at its site, naming the step | build |
 | | That a level's set-up has its guard | review |
 | | A stop without a wait answers through its scope: the PHY's `scope::within` tests (the four outcomes in their order, a set-up failed in its middle taken down once, nested scopes taken down in reverse, a take-down's writes after its failed wait) and the receive leaves' journal tests of each level on either arm | build |
 | | That such a level is run by its scope and held by no procedure | review |
 | Runtime panics | The panic lints of the workspace's table, `get_unwrap`, `string_slice`, `arithmetic_side_effects` | build |
 | | The image's panic budgets (`runtime-panics.txt`, `bootstrap-panics.txt`) | report |
 | Sans-IO crates | `layers.rs`: `every_crate_above_the_unsafe_boundary_forbids_unsafe_code`, `root_policy_is_an_unconditional_inner_attribute`, `sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners`, `protocol_cores_never_wait_outside_their_tests`, `no_protocol_names_a_critical_section_or_a_blocking_mutex` | build |
-| Panic lints | The workspace's lint table; `layers.rs`: `every_package_inherits_the_workspace_lints_and_no_more`, `every_clippy_config_retains_all_common_method_bans`, `a_local_clippy_configuration_is_the_exception_and_names_its_step`, `no_clippy_configuration_hides_and_no_cargo_configuration_lowers_a_lint`, `attributes_that_silence_a_lint_are_listed_and_only_shrink` (`SILENCED`) | build |
+| Panic lints | The workspace's lint table; `layers.rs`: `every_package_inherits_the_workspace_lints_and_no_more`, `every_clippy_config_retains_all_common_method_bans`, `every_local_clippy_config_carries_every_root_ban_or_names_it_as_debt`, `a_local_clippy_configuration_is_the_exception_and_names_its_step`, `no_clippy_configuration_hides_and_no_cargo_configuration_lowers_a_lint`, `attributes_that_silence_a_lint_are_listed_and_only_shrink` (`SILENCED`) | build |
 | | Every warning of the compiler and of Clippy, in every package, `tools/` included: `warnings` denied in the workspace's table. The chip target's step fails by its exit code; it forces `large_futures` alone to a warning, which the denial does not raise | build |
 | | `allow_attributes`, `allow_attributes_without_reason`: an outer `allow` is an `expect` with its reason | build |
 | | What `allow_attributes` does not see: an inner attribute, an attribute written inside a macro's invocation, and a macro's body expanded in another crate | review |
@@ -79,6 +81,7 @@ fails it, and so does a stale entry.
 | | That a moved site raises no crate's count, and what new `unsafe` replaces | review |
 | Execution | `interrupt_table!`'s compile-time refusals: two executors on one level and core, a hardware entry on its executor's level, an exemption without its executor | build |
 | | The image's interrupt check (`cargo fw build`): each entry's class, strict code without a task poll or a waker call, placement in SRAM or ROM; the critical-section gate (`critical-section.txt`) | build |
+| | Lint `await_holding_invalid_type`: `clippy.toml` names the critical section's guards (`critical_section::CriticalSection`, `critical_section::RestoreState`), and no `.await` holds one | build |
 | | `clippy.toml` bans `core::hint::spin_loop`; `layers.rs`: `only_hardware_code_settles`, `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`, `hal_production_code_gains_no_waits_or_sequences` | build |
 | | The instructions that mask interrupts or raise the threshold (`interrupt-masks.txt`) | report |
 | | A declared longest length of each stretch that holds a level off | nothing |
@@ -88,6 +91,7 @@ fails it, and so does a stale entry.
 | | A stretch counted against the deadline of each live source of each level it holds off, and not against a source of which it holds the proof that it is off | nothing |
 | | A stretch at a raised threshold: its reason, the lowest level it names and its plain body (no such stretch exists) | nothing |
 | Static call graph | Lints: `dbg_macro`, `use_debug`, `print_stdout`, `print_stderr`: no `Debug` formatting and no printing | build |
+| | Whether an image reaches `core::fmt`, read from its symbols: the image's reachability reports (`runtime-reachability.txt`, `interrupt-reachability.txt`, `bootstrap-reachability.txt`), whose roots reach the linked `core::fmt` functions the family's `observed-functions` select by name. An uncalled `Debug` derive is allowed, and no lint bans the type `core::fmt::Formatter` | report |
 | | `layers.rs` `library_code_holds_no_trait_object`: a `dyn` in a package an image reaches, listed in `TRAIT_OBJECTS`, which only shrinks | build |
 | | The image's stack analysis: an indirect call it cannot resolve and a call that reaches `core::fmt` (a `Display` with `write!` in a library crate included) leave a task stack unbounded, which fails an image that declares `task-stack = "proven"`, and every interrupt stack of an image built by `cargo fw build` | build |
 | | Recursion: the stack analysis refuses mutual and indirect recursion, and bounds a direct self-call only where it proves that the call's own call cannot recur. That holds an image with a proven stack; the image reports do not name the functions it bounds so | build |

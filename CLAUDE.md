@@ -217,9 +217,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   expects with the reason "host tool"; a change adds no expectation to a
   clean package. Tests may panic: a crate root carries one `cfg_attr(test,
   allow(…))` line for what Clippy's in-tests options do not cover.
-  `disallowed_methods` is never allowed or expected at a crate root or for a
-  module: tests take it by the one test line, and a production site allows
-  it only at the method's own home, with its reason. The root `clippy.toml`
+  `disallowed_methods` and `disallowed_types` are never allowed or expected
+  at a crate root or for a module: tests take them by the one test line, a
+  production site allows one only at the method's or the type's own home,
+  with its reason, and a site of debt expects it at the site, naming the
+  step that removes it. The root `clippy.toml`
   holds the bans for every product crate; a local file exists only where a
   crate cannot yet pass it, names the step that removes it and retains
   every common ban; a sans-IO crate has none.
