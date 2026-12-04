@@ -19,7 +19,7 @@ use oer_tools_image_build::images;
 use oer_tools_image_bundle::ImageBundle;
 use oer_tools_lab_client::{
     client::Client,
-    protocol::{FlashVia, LeaseRequest, Operation},
+    protocol::{LeaseRequest, Operation},
 };
 use oer_tools_lab_model::{BoardRole, Stand};
 use oer_tools_lab_records::{
@@ -288,7 +288,6 @@ impl StandBoard {
                 origin: std::env::args().collect::<Vec<_>>().join(" "),
             },
             owner: self.owner.clone(),
-            via: FlashVia::Usb,
             skip_carried: true,
         })?;
         if written.get("written") == Some(&serde_json::Value::Bool(false)) {

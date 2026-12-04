@@ -42,7 +42,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_tools_os_durable::{FileSystem, Kind, NEW_FILE_MODE, jsonl::Durability};
+use oer_tools_os_durable::{FileSystem, Kind, jsonl::Durability};
 use serde::{Deserialize, Serialize};
 
 pub use oer_chips_family_facts::{Boot, FlashMap};
@@ -229,30 +229,6 @@ pub struct Snapshot {
     pub start: oer_chips_family_facts::Start,
     /// Every segment in write order.
     pub segments: Vec<SnapshotSegment>,
-}
-
-impl Snapshot {
-    /// Write each segment into the private, fresh directory `directory` of
-    /// `fs` as a new file of its own (one already there is refused); the
-    /// offset and file of each, in write order: what a writer that programs
-    /// files (OpenOCD) reads.
-    pub fn materialize(
-        &self,
-        fs: &dyn FileSystem,
-        directory: &Path,
-    ) -> Result<Vec<(u32, PathBuf)>> {
-        self.segments
-            .iter()
-            .enumerate()
-            .map(|(index, segment)| {
-                let file = directory.join(format!("{index}-{:#x}.bin", segment.offset));
-                fs.create_new(&file, NEW_FILE_MODE)
-                    .and_then(|mut handle| handle.write_all(&segment.data))
-                    .map_err(|error| format!("{}: {error}", file.display()))?;
-                Ok((segment.offset, file))
-            })
-            .collect()
-    }
 }
 
 /// The staging directory a build of the bundle in `output` fills before

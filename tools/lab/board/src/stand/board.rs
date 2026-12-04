@@ -44,16 +44,6 @@ const REATTACH: Duration = Duration::from_secs(10);
 /// How long a returned port may take until the stand's user may open it.
 const PORT_ACCESS: Duration = Duration::from_secs(3);
 
-/// How a write reaches the board's flash.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Via {
-    /// espflash and the USB Serial/JTAG reset lines.
-    Usb,
-    /// OpenOCD and the chip's debug module, which works over any running
-    /// image; it resets into the written image.
-    Jtag,
-}
-
 /// A board of the stand file: what it is, where it was last seen, its reset
 /// ladder and its hub power; the operations that need no chip profile, whose
 /// programs (`uhubctl`, OpenOCD) start under `parent`.
@@ -365,11 +355,10 @@ impl Board {
 }
 
 impl ProfiledBoard {
-    /// Write `bundle`, known as `image`, into the board's flash through
-    /// `via` by the one write operation (`crate::image`, which publishes
-    /// the receipt into `store`), start it and confirm the start; `by` is
-    /// the run or command that writes. A USB write starts the image as the
-    /// bundle's start policy says; OpenOCD's program resets into it. A board
+    /// Write `bundle`, known as `image`, into the board's flash over USB by
+    /// the one write operation (`crate::image`, which publishes the receipt
+    /// into `store`), start it as the bundle's start policy says and confirm
+    /// the start; `by` is the run or command that writes. A board
     /// that is not on USB, because its image switched its USB Serial/JTAG
     /// off, is put into its ROM's download mode first through its hub
     /// port's power.
@@ -378,7 +367,6 @@ impl ProfiledBoard {
         store: &Store,
         bundle: &oer_tools_image_bundle::ImageBundle,
         image: &str,
-        via: Via,
         by: &str,
     ) -> crate::stand::Result<Receipt> {
         let reference = &self.reference;
@@ -389,33 +377,19 @@ impl ProfiledBoard {
             )
             .into());
         }
-        let written = match via {
-            Via::Usb => {
-                let port = self.flashable_port()?;
-                crate::image::write(
-                    self.parent,
-                    store,
-                    self.mac(),
-                    bundle,
-                    image,
-                    Transport::Usb {
-                        port: &port,
-                        espflash_chip: &self.espflash_chip,
-                        hold: false,
-                    },
-                    by,
-                )?
-            }
-            Via::Jtag => crate::image::write(
-                self.parent,
-                store,
-                self.mac(),
-                bundle,
-                image,
-                Transport::Jtag { chip: self.chip() },
-                by,
-            )?,
-        };
+        let port = self.flashable_port()?;
+        let written = crate::image::write(
+            store,
+            self.mac(),
+            bundle,
+            image,
+            Transport {
+                port: &port,
+                espflash_chip: &self.espflash_chip,
+                hold: false,
+            },
+            by,
+        )?;
         self.start(written.pending_start())?;
         written.started()
     }
@@ -441,12 +415,11 @@ impl ProfiledBoard {
         }
         let port = self.flashable_port()?;
         let written = crate::image::write(
-            self.parent,
             store,
             self.mac(),
             bundle,
             image,
-            Transport::Usb {
+            Transport {
                 port: &port,
                 espflash_chip: &self.espflash_chip,
                 hold: true,

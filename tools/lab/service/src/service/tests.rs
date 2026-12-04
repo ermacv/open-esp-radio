@@ -124,6 +124,8 @@ struct Fake {
     stopped: AtomicU64,
     /// Its recoveries panic: their driver ends without a confirmation.
     panics: AtomicBool,
+    /// The flash requests its drivers were asked to run, as they came.
+    flashes: Mutex<Vec<Operation>>,
 }
 
 impl Fake {
@@ -142,6 +144,7 @@ impl Fake {
             unread: Mutex::new(None),
             stopped: AtomicU64::new(0),
             panics: AtomicBool::new(false),
+            flashes: Mutex::new(Vec::new()),
         })
     }
 }
@@ -200,9 +203,15 @@ impl Drivers for Fake {
         io: OperationIo,
     ) -> Result<serde_json::Value, String> {
         lock(&self.claims).push(claims.to_vec());
-        // The fake's operations are consoles whose board names what they do.
+        // A flash is recorded and answered as written.
+        if let Operation::Flash { .. } = operation {
+            lock(&self.flashes).push(operation.clone());
+            return Ok(serde_json::json!({ "written": true }));
+        }
+        // The fake's other operations are consoles whose board names what
+        // they do.
         let Operation::Console { board, .. } = operation else {
-            return Err("the fake runs consoles only".to_owned());
+            return Err("the fake runs flashes and consoles only".to_owned());
         };
         match board.as_str() {
             "hold" => {
@@ -361,12 +370,12 @@ fn a_client_of_another_protocol_is_refused_with_the_reason() {
 }
 
 #[test]
-fn a_client_of_protocol_4_is_refused_at_its_hello_before_any_operation() {
-    // A client built before the queue files' cut rows greets with protocol 4
-    // and sends
-    // its requests at once: the service refuses the hello and ends the
-    // connection, so nothing after it is served.
-    assert_eq!(PROTOCOL, 5);
+fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
+    // A client built while a flash request still named its way to the board
+    // greets with protocol 5 and sends its requests at once: the service
+    // refuses the hello and ends the connection, so nothing after it is
+    // served.
+    assert_eq!(PROTOCOL, 6);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);
@@ -376,7 +385,7 @@ fn a_client_of_protocol_4_is_refused_at_its_hello_before_any_operation() {
     let (mut stream, served) = std::os::unix::net::UnixStream::pair().unwrap();
     for request in [
         Request::Hello {
-            protocol: 4,
+            protocol: 5,
             client: "beacon-stamp".to_owned(),
         },
         Request::Start {
@@ -397,7 +406,7 @@ fn a_client_of_protocol_4_is_refused_at_its_hello_before_any_operation() {
         panic!("not refused");
     };
     assert!(
-        reason.contains("protocol 4") && reason.contains("service 5"),
+        reason.contains("protocol 5") && reason.contains("service 6"),
         "{reason}"
     );
     // The connection ends: its end, or a reset for the request the
@@ -407,6 +416,40 @@ fn a_client_of_protocol_4_is_refused_at_its_hello_before_any_operation() {
         "a reply after the refusal"
     );
     assert!(service.status().holders.is_empty());
+}
+
+#[test]
+fn a_flash_of_this_protocol_reaches_the_drivers_as_its_client_sent_it() {
+    // A flash names no way to the board: the service hands the request of a
+    // client of this protocol to its drivers unchanged, which write over
+    // USB, and answers what they answered.
+    assert_eq!(PROTOCOL, 6);
+    let fs = Arc::new(Memory::new());
+    let fake = Fake::new();
+    let service = open(&fs, &fake);
+    service.wait_until(ready);
+    let mut holder = client(&service);
+    holder.acquire(request("ann"), &mut |_| {}).unwrap();
+    let flash = Operation::Flash {
+        board: A.to_owned(),
+        bundle: "/bundles/probe".to_owned(),
+        image: oer_tools_lab_records::journal::ImageIdentity {
+            name: "probe".to_owned(),
+            sha256: String::new(),
+            commit: None,
+            dirty: None,
+            origin: "test".to_owned(),
+        },
+        owner: "ann".to_owned(),
+        skip_carried: false,
+    };
+    assert_eq!(
+        holder
+            .run(flash.clone(), &mut std::io::sink(), None)
+            .unwrap(),
+        serde_json::json!({ "written": true })
+    );
+    assert_eq!(*lock(&fake.flashes), [flash]);
 }
 
 #[test]
