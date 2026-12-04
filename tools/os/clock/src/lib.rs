@@ -1,18 +1,38 @@
-//! The time a link's waits are bounded by: the host's monotonic time in
-//! production ([`HostClock`]), a virtual clock in tests (the
-//! `test-support` feature's `VirtualTime`).
+//! Host waits bounded by a clock the caller passes ([`WaitClock`]): the
+//! host's monotonic time in production ([`HostClock`]), virtual time in a
+//! test (`VirtualTime`, feature `test-support`), which moves only when the
+//! test says a wait goes unanswered.
 //!
-//! A caller's wait for a frame blocks on the link's own notification; the
-//! clock says how long it may block before it looks at the time again, and
-//! wakes it when its deadline comes on a clock whose time the host does not
-//! move.
+//! A wait blocks on its owner's own notification; the clock says how long
+//! it may block before it looks at the time again, and wakes it when its
+//! deadline comes on a clock whose time the host does not move. A
+//! [`Mailbox`] is such a wait for the messages of one sender.
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 use std::task::Waker;
 
 use oer_portable_time::Instant;
 
-/// The time a link's waits are bounded by.
-pub trait LinkClock: oer_portable_clock::Clock + Send + Sync {
+mod mailbox;
+#[cfg(any(test, feature = "test-support"))]
+mod virtual_time;
+
+pub use mailbox::{Mailbox, Received, Sender, Unread, mailbox};
+#[cfg(any(test, feature = "test-support"))]
+pub use virtual_time::{PATIENCE, VirtualTime};
+
+/// The time a host wait is bounded by.
+pub trait WaitClock: oer_portable_clock::Clock + Send + Sync {
     /// A wait until `deadline` is about to block: `waker` is woken when
     /// `deadline` comes. The answer is how long the wait may block before
     /// it looks at the clock again.
@@ -53,7 +73,7 @@ impl oer_portable_clock::Clock for HostClock {
     }
 }
 
-impl LinkClock for HostClock {
+impl WaitClock for HostClock {
     /// The host's time passes by itself: the wait blocks until its deadline
     /// and needs no waking.
     fn wake_at(&self, deadline: Instant, _: &Waker) -> std::time::Duration {
@@ -66,6 +86,9 @@ impl LinkClock for HostClock {
 
 /// `timeout` as a span of the time contract, saturated at its end: such a
 /// deadline never comes.
-pub(crate) fn span(timeout: std::time::Duration) -> oer_portable_time::Duration {
+pub fn span(timeout: std::time::Duration) -> oer_portable_time::Duration {
     oer_portable_time::Duration::from_micros(u64::try_from(timeout.as_micros()).unwrap_or(u64::MAX))
 }
+
+#[cfg(test)]
+mod tests;

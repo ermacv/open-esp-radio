@@ -97,7 +97,10 @@ fn a_missed_hello_is_asked_again_and_names_the_running_boot() {
     let boot = link.boot(TIMEOUT).unwrap();
     assert_eq!(boot.boot_id, 9);
     let (_device, asked) = server.join().unwrap();
-    assert_eq!(asked, START.saturating_add(crate::clock::span(TIMEOUT / 2)));
+    assert_eq!(
+        asked,
+        START.saturating_add(oer_tools_os_clock::span(TIMEOUT / 2))
+    );
 }
 
 #[test]
@@ -117,7 +120,7 @@ fn no_response_leaves_the_request_unconfirmed_and_a_late_one_answers_nothing_els
     assert_eq!(late.request_id, request_id);
     assert_eq!(
         device.now(),
-        START.saturating_add(crate::clock::span(TIMEOUT))
+        START.saturating_add(oer_tools_os_clock::span(TIMEOUT))
     );
     device.send(request_id, Pong(100));
     let server = thread::spawn(move || {

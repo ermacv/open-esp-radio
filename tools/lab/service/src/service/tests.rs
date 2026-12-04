@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicU64;
 
 use super::*;
 use oer_tools_lab_client::client::{Client, Event, ROUTE_BUDGET};
+use oer_tools_os_clock::VirtualTime;
 use oer_tools_os_durable::{Errno, Fault, FileSystem as _, Memory};
 
 const A: &str = "02:00:00:00:00:0a";
@@ -259,11 +260,23 @@ fn open(fs: &Arc<Memory>, fake: &Arc<Fake>) -> Service {
 
 /// A service whose clock reads `now`.
 fn open_at(fs: &Arc<Memory>, fake: &Arc<Fake>, now: Arc<AtomicU64>) -> Service {
+    open_on(fs, fake, now, VirtualTime::new())
+}
+
+/// A service whose clock reads `now` and whose waits for recoveries end
+/// only when `time` declares them unanswered.
+fn open_on(
+    fs: &Arc<Memory>,
+    fake: &Arc<Fake>,
+    now: Arc<AtomicU64>,
+    time: Arc<VirtualTime>,
+) -> Service {
     Service::open(
         oer_tools_lab_arbiter::Arbiter::at(fs.clone(), ARBITER).unwrap(),
         vec![board(A)],
         fake.clone(),
         Box::new(move || now.load(Ordering::SeqCst)),
+        time,
     )
     .unwrap()
 }
@@ -329,12 +342,11 @@ fn a_client_of_another_protocol_is_refused_with_the_reason() {
 }
 
 #[test]
-fn a_client_of_protocol_4_is_refused_at_its_hello_before_any_operation() {
-    // A client built before the queue files' cut rows greets with protocol 4
-    // and sends
-    // its requests at once: the service refuses the hello and ends the
-    // connection, so nothing after it is served.
-    assert_eq!(PROTOCOL, 5);
+fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
+    // A client built before the drain's report greets with protocol 5 and
+    // sends its requests at once: the service refuses the hello and ends
+    // the connection, so nothing after it is served.
+    assert_eq!(PROTOCOL, 6);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);
@@ -344,7 +356,7 @@ fn a_client_of_protocol_4_is_refused_at_its_hello_before_any_operation() {
     let (mut stream, served) = std::os::unix::net::UnixStream::pair().unwrap();
     for request in [
         Request::Hello {
-            protocol: 4,
+            protocol: 5,
             client: "beacon-stamp".to_owned(),
         },
         Request::Start {
@@ -365,7 +377,7 @@ fn a_client_of_protocol_4_is_refused_at_its_hello_before_any_operation() {
         panic!("not refused");
     };
     assert!(
-        reason.contains("protocol 4") && reason.contains("service 5"),
+        reason.contains("protocol 5") && reason.contains("service 6"),
         "{reason}"
     );
     // The connection ends: its end, or a reset for the request the
@@ -784,15 +796,17 @@ fn a_recovery_past_its_deadline_leaves_the_board_unavailable_and_untouched() {
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     fake.recovery.close();
-    let now = Arc::new(AtomicU64::new(START_MS));
-    let service = Service::open_with(
-        oer_tools_lab_arbiter::Arbiter::at(fs.clone(), ARBITER).unwrap(),
-        vec![board(A)],
-        fake.clone(),
-        Box::new(move || now.load(Ordering::SeqCst)),
-        std::time::Duration::from_millis(1),
-    )
-    .unwrap();
+    let time = VirtualTime::new();
+    let start = (&*time as &dyn WaitClock).now();
+    let service = open_on(
+        &fs,
+        &fake,
+        Arc::new(AtomicU64::new(START_MS)),
+        Arc::clone(&time),
+    );
+    // The driver never answers: the wait for its confirmation reaches its
+    // deadline, on the service's wait clock.
+    time.unanswered();
     service.wait_until(|status| {
         status.resources.iter().any(|(_, readiness)| {
             matches!(
@@ -802,6 +816,10 @@ fn a_recovery_past_its_deadline_leaves_the_board_unavailable_and_untouched() {
             )
         })
     });
+    assert_eq!(
+        (&*time as &dyn WaitClock).now(),
+        start.saturating_add(oer_tools_os_clock::span(RECOVERY_DEADLINE))
+    );
     let mut person = client(&service);
     let refused = person.return_resource(&board(A)).unwrap_err();
     assert!(refused.contains("still runs"), "{refused}");
@@ -1121,22 +1139,38 @@ fn an_unread_operation_never_holds_the_replies_behind_it() {
 fn a_drain_answers_only_once_every_recovery_returned() {
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
-    let service = open(&fs, &fake);
+    let time = VirtualTime::new();
+    let start = (&*time as &dyn WaitClock).now();
+    let service = open_on(
+        &fs,
+        &fake,
+        Arc::new(AtomicU64::new(START_MS)),
+        Arc::clone(&time),
+    );
     service.wait_until(ready);
     let mut holder = client(&service);
     holder.acquire(request("ann"), &mut |_| {}).unwrap();
     fake.recovery.close();
     drop(holder);
     service.wait_until(|status| status.holders.is_empty() && !status.recovering.is_empty());
+    assert!(!service.status().draining);
     let (drained, done) = std::sync::mpsc::channel();
     let draining = service.clone();
     std::thread::spawn(move || {
         let result = client(&draining).administer(Request::Drain);
         let _ = drained.send(result.is_ok());
     });
+    // The drain was taken while the board's recovery runs. The look that
+    // follows sees an early answer only when it came before it: it can miss
+    // a wrong one, and never fails a right one, which cannot answer before
+    // the recovery returns.
+    service.wait_until(|status| status.draining && !status.recovering.is_empty());
+    // The status was seen before any wait of the service gave up: the
+    // drain's own report woke it.
+    assert_eq!((&*time as &dyn WaitClock).now(), start);
     assert_eq!(
-        done.recv_timeout(std::time::Duration::from_millis(200)),
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout),
+        done.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty),
         "drained while the board's recovery ran"
     );
     fake.recovery.open();
@@ -1154,6 +1188,7 @@ fn a_board_alone_is_granted_and_used_while_the_router_is_unreachable() {
         vec![board(A), ROUTER.to_owned()],
         fake.clone(),
         Box::new(|| START_MS),
+        VirtualTime::new(),
     )
     .unwrap();
     service.wait_until(|status| {

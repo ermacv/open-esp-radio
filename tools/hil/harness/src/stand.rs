@@ -308,7 +308,7 @@ impl StandBoard {
             oer_tools_lab_client::line::bridge(console).map_err(|error| error.to_string())?;
         Link::start(
             Box::new(line),
-            std::sync::Arc::new(oer_tools_hil_link::HostClock::new()),
+            std::sync::Arc::new(oer_tools_os_clock::HostClock::new()),
         )
         .map_err(|error| error.to_string())
     }

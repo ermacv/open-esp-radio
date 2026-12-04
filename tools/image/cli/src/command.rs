@@ -310,7 +310,7 @@ fn hil_run(
     let line = oer_tools_lab_client::line::bridge(console)?;
     let link = oer_tools_hil_link::Link::start(
         Box::new(line),
-        std::sync::Arc::new(oer_tools_hil_link::HostClock::new()),
+        std::sync::Arc::new(oer_tools_os_clock::HostClock::new()),
     )?;
     eprintln!(
         "fw: {} reset into {image}, which speaks the HIL protocol: waiting {}s for its Hello; \

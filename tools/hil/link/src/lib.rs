@@ -61,10 +61,10 @@ use oer_protocols_hil_protocol::{
     DecodeCounters, Endpoint, Envelope, Frame, FrameEncoder, Key, Message,
     base::{GetHello, Hello, Rejected},
 };
+use oer_tools_os_clock::{WaitClock, span};
 use state::State;
 use zeroize::Zeroizing;
 
-mod clock;
 mod error;
 mod notes;
 mod state;
@@ -72,7 +72,6 @@ mod target;
 mod transport;
 mod worker;
 
-pub use clock::{HostClock, LinkClock};
 pub use error::{CallError, LinkError, NotSent};
 pub use state::{MAX_PENDING, NOTES_CAPACITY, PAST_BOOTS};
 pub use target::SerialLine;
@@ -193,7 +192,7 @@ impl Wake for Shared {
 
 /// A caller's wait on the link's clock: the clock wakes it until it ends.
 struct Waiting<'a> {
-    clock: &'a dyn LinkClock,
+    clock: &'a dyn WaitClock,
     waker: &'a Waker,
 }
 
@@ -221,7 +220,7 @@ impl<E: Endpoint> Posted<E> {
 pub struct Link {
     shared: Arc<Shared>,
     /// The time every wait of a caller is bounded by.
-    clock: Arc<dyn LinkClock>,
+    clock: Arc<dyn WaitClock>,
     /// Wakes a caller that waits on [`Self::clock`].
     waker: Waker,
     outbound: mpsc::SyncSender<Zeroizing<Vec<u8>>>,
@@ -237,7 +236,7 @@ impl Link {
     /// Start reading and writing `line`, bounding every wait of a caller by
     /// `clock`. A line the caller opened with a reset shows the boot from
     /// its first byte.
-    pub fn start(line: Box<dyn SerialLine>, clock: Arc<dyn LinkClock>) -> Result<Self, LinkError> {
+    pub fn start(line: Box<dyn SerialLine>, clock: Arc<dyn WaitClock>) -> Result<Self, LinkError> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
@@ -276,8 +275,8 @@ impl Link {
     pub fn boot(&self, timeout: Duration) -> Result<Boot, LinkError> {
         let waiting = self.waiting();
         let start = waiting.clock.now();
-        let deadline = start.saturating_add(clock::span(timeout));
-        let ask_at = start.saturating_add(clock::span(timeout / 2));
+        let deadline = start.saturating_add(span(timeout));
+        let ask_at = start.saturating_add(span(timeout / 2));
         let mut asked = false;
         let mut state = self.shared.lock();
         loop {
@@ -372,7 +371,7 @@ impl Link {
         timeout: Duration,
     ) -> Result<E::Response, CallError> {
         let waiting = self.waiting();
-        let deadline = waiting.clock.now().saturating_add(clock::span(timeout));
+        let deadline = waiting.clock.now().saturating_add(span(timeout));
         let mut state = self.shared.lock();
         loop {
             if let Some(message) = state.response(request_id) {

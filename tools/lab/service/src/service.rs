@@ -35,6 +35,7 @@ use oer_tools_lab_records::{
     history::LeaseOutcome,
 };
 
+use oer_tools_os_clock::{Received, WaitClock};
 use oer_tools_os_process::lock::Released;
 
 use oer_tools_lab_client::protocol::{
@@ -320,7 +321,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The service's time, in Unix milliseconds.
+/// The service's wall time, in Unix milliseconds: the times its records
+/// name and its leases' slices are measured in, which a person reads beside
+/// the host's other records.
 pub type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 
 /// The wall-clock time `clock` reads, for the names of the records it keeps.
@@ -345,7 +348,10 @@ struct Shared {
     history_path: PathBuf,
     /// The directory of the stand's records, and its stand file.
     arbiter: oer_tools_lab_arbiter::Arbiter,
-    recovery_deadline: std::time::Duration,
+    /// The time a recovery's wait for its confirmation is bounded by: a
+    /// monotonic span, which a change of the wall clock neither cuts nor
+    /// stretches, and which a test moves itself.
+    wait_clock: Arc<dyn WaitClock>,
     /// A step a recovery worker takes once it published its confirmation,
     /// before it returns: the tests order other threads against it.
     #[cfg(test)]
@@ -418,22 +424,14 @@ impl Service {
     /// Resume the service whose state lives in `arbiter`'s directory, for
     /// the stand's stateful resources `stand`: leases it held end as
     /// abandoned, and every resource left without a confirmed end state is
-    /// recovered before it is granted.
+    /// recovered before it is granted. `clock` is its wall time, which its
+    /// records name; `wait_clock` bounds its waits for recoveries.
     pub fn open(
         arbiter: oer_tools_lab_arbiter::Arbiter,
         stand: Vec<String>,
         drivers: Arc<dyn Drivers>,
         clock: Clock,
-    ) -> oer_tools_lab_arbiter::Result<Self> {
-        Self::open_with(arbiter, stand, drivers, clock, RECOVERY_DEADLINE)
-    }
-
-    fn open_with(
-        arbiter: oer_tools_lab_arbiter::Arbiter,
-        stand: Vec<String>,
-        drivers: Arc<dyn Drivers>,
-        clock: Clock,
-        recovery_deadline: std::time::Duration,
+        wait_clock: Arc<dyn WaitClock>,
     ) -> oer_tools_lab_arbiter::Result<Self> {
         let state_path = arbiter.state_path();
         let history_path = arbiter.history_path();
@@ -467,7 +465,7 @@ impl Service {
                 state_path,
                 history_path,
                 arbiter,
-                recovery_deadline,
+                wait_clock,
                 #[cfg(test)]
                 published: Mutex::new(None),
             }),
@@ -659,6 +657,8 @@ impl Service {
             },
             Request::Drain => {
                 lock(&self.shared.inner).draining = true;
+                // The status reports the drain: its waiters look again.
+                self.shared.changed.notify_all();
                 let service = self.clone();
                 let outbox = outbox_of(&self.shared, connection);
                 // Drained once no lease is held and no driver works: a
@@ -1195,7 +1195,7 @@ impl Service {
             }
             return;
         }
-        let (done, confirmed) = mpsc::channel();
+        let (done, confirmed) = oer_tools_os_clock::mailbox();
         let driver = self.clone();
         let running = recovery.clone();
         std::thread::spawn(move || {
@@ -1213,17 +1213,22 @@ impl Service {
         });
         let service = self.clone();
         std::thread::spawn(move || {
-            let confirmation = confirmed
-                .recv_timeout(service.shared.recovery_deadline)
-                .unwrap_or_else(|_| Confirmation::Unavailable {
+            let clock = &*service.shared.wait_clock;
+            let deadline = clock
+                .now()
+                .saturating_add(oer_tools_os_clock::span(RECOVERY_DEADLINE));
+            let confirmation = match confirmed.receive(clock, deadline) {
+                Received::Message(confirmation) => confirmation,
+                // Closed: the driver's thread ended without a confirmation;
+                // its recovery did not finish either.
+                Received::Deadline | Received::Closed => Confirmation::Unavailable {
                     reason: format!(
                         "its recovery did not finish within {}",
-                        oer_tools_lab_records::status::format_duration(
-                            service.shared.recovery_deadline
-                        )
+                        oer_tools_lab_records::status::format_duration(RECOVERY_DEADLINE)
                     ),
                     emission: oer_tools_lab_records::readiness::Emission::Unknown,
-                });
+                },
+            };
             let unavailable = match &confirmation {
                 Confirmation::Ready => None,
                 Confirmation::Unavailable { reason, .. } => Some(reason.clone()),
@@ -1527,6 +1532,7 @@ fn status(inner: &Inner) -> Status {
         waiting: inner.tickets.keys().copied().collect(),
         recovering: inner.recovering.iter().cloned().collect(),
         resources: inner.scheduler.resources(),
+        draining: inner.draining,
     }
 }
 

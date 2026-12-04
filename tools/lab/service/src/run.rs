@@ -115,7 +115,15 @@ pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf) -> Result<()> 
     // A service whose wall clock names no time does not start: the cause
     // leaves through `main` as every other start failure does.
     oer_tools_os_durable::unix_millis()?;
-    let service = Service::open(arbiter, resources, drivers, Box::new(clock))?;
+    // Records name the wall time; a recovery's deadline is a span of the
+    // host's monotonic time.
+    let service = Service::open(
+        arbiter,
+        resources,
+        drivers,
+        Box::new(clock),
+        Arc::new(oer_tools_os_clock::HostClock::new()),
+    )?;
     eprintln!("lab-service: serving {}", socket.display());
     // A stop (SIGTERM from systemd) ends the service at once: its state is
     // persisted with every change, and the unit stops what it started.
