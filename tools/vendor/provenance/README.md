@@ -23,13 +23,13 @@ them:
   `registered` and `update`;
 - `diff`: function-by-function classification of two archive revisions,
   paired by the correspondence of `oer-tools-analysis-function-identity`
-  over symbol names. A pair is `unchanged`, `references-renamed` (the same
+  over symbol names, the statics of one name each by its member. A pair is `unchanged`, `references-renamed` (the same
   code, other external target names), `renamed` (the same code under
   another name), `changed` (its name, other code, with the body similarity)
   or `renamed-changed`. A function no pair holds is `removed` or `added`
   where the other revision has no candidate for it, and `ambiguous` or
-  `added-ambiguous` with its candidates (`member::name`) where it has: apart
-  from the similarity prefilter's cut, a tie is never settled by choice. With `--baseline`, each pinned archive or ELF
+  `added-ambiguous` with its candidates (`member::name`) where it has: a tie
+  is never settled by choice or by place. With `--baseline`, each pinned archive or ELF
   is compared with its namesake there; one the baseline lacks prints
   `# <id>: absent from the baseline`, and an artifact or namesake that
   cannot be read fails the run, naming it.

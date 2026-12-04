@@ -76,21 +76,21 @@ fn candidates(functions: &[(&str, &str)]) -> Vec<Candidate> {
 }
 
 #[test]
-fn a_changed_function_among_several_of_its_name_is_ambiguous() {
-    let old = [member("a.o", "f", "c0", &[1, 2, 3, 4])];
+fn a_changed_function_among_several_of_its_name_in_other_members_is_ambiguous() {
+    let old = [member("z.o", "f", "c0", &[1, 2, 3, 4])];
     let new = [
         member("a.o", "f", "c1", &[1, 2, 9, 9]),
         member("b.o", "f", "c2", &[1, 2, 3, 9]),
         member("c.o", "f", "c3", &[9, 9, 9, 9]),
     ];
     let back = Status::AddedAmbiguous {
-        candidates: candidates(&[("a.o", "f")]),
+        candidates: candidates(&[("z.o", "f")]),
     };
     assert_eq!(
         statuses(&compare(&old, &new)),
         [
             (
-                "a.o",
+                "z.o",
                 "f",
                 &Status::Ambiguous {
                     candidates: candidates(&[("a.o", "f"), ("b.o", "f"), ("c.o", "f")])
@@ -100,6 +100,43 @@ fn a_changed_function_among_several_of_its_name_is_ambiguous() {
             ("b.o", "f", &back),
             ("c.o", "f", &back),
         ]
+    );
+}
+
+#[test]
+fn a_function_among_several_of_its_name_pairs_with_the_one_of_its_member() {
+    // The namesake in its own member pairs, though another member's is
+    // more alike: the member is the name's scope.
+    let old = [member("a.o", "f", "c0", &[1, 2, 3, 4])];
+    let new = [
+        member("a.o", "f", "c1", &[1, 2, 9, 9]),
+        member("b.o", "f", "c2", &[1, 2, 3, 9]),
+    ];
+    assert_eq!(
+        statuses(&compare(&old, &new)),
+        [
+            ("a.o", "f", &Status::Changed { similarity: 0.5 }),
+            ("b.o", "f", &Status::Added),
+        ]
+    );
+}
+
+#[test]
+fn two_same_named_statics_in_two_members_pair_by_member_and_stay_two() {
+    // Every old one is as alike every new one: only the member tells them
+    // apart.
+    let old = [
+        member("a.o", "s", "c0", &[1, 2, 3, 4]),
+        member("b.o", "s", "c1", &[1, 2, 3, 5]),
+    ];
+    let new = [
+        member("a.o", "s", "c2", &[1, 2, 3, 6]),
+        member("b.o", "s", "c3", &[1, 2, 3, 7]),
+    ];
+    let changed = Status::Changed { similarity: 0.75 };
+    assert_eq!(
+        statuses(&compare(&old, &new)),
+        [("a.o", "s", &changed), ("b.o", "s", &changed)]
     );
 }
 
@@ -382,7 +419,7 @@ fn a_tie_of_code_is_never_settled_by_choice() {
 fn the_report_renders_every_status_with_its_candidates() {
     let old = [
         member("a.o", "same", "c0", &[1, 2]),
-        member("a.o", "f", "c1", &[3, 4, 5, 6]),
+        member("z.o", "f", "c1", &[3, 4, 5, 6]),
     ];
     let new = [
         member("a.o", "same", "c0", &[1, 2]),
@@ -392,9 +429,9 @@ fn the_report_renders_every_status_with_its_candidates() {
     let entries = compare(&old, &new);
     assert_eq!(
         render(&entries, false),
-        "a.o\tf\tambiguous\tcandidates a.o::f b.o::f\n\
-         a.o\tf\tadded-ambiguous\tcandidates a.o::f\n\
-         b.o\tf\tadded-ambiguous\tcandidates a.o::f\n"
+        "z.o\tf\tambiguous\tcandidates a.o::f b.o::f\n\
+         a.o\tf\tadded-ambiguous\tcandidates z.o::f\n\
+         b.o\tf\tadded-ambiguous\tcandidates z.o::f\n"
     );
     assert!(render(&entries, true).starts_with("a.o\tsame\tunchanged\n"));
 }

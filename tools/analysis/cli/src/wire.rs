@@ -225,7 +225,7 @@ pub struct CallArgumentsDocument {
 }
 
 /// Schema of the `mmio-diff` document.
-pub const MMIO_DIFF_SCHEMA: u32 = 7;
+pub const MMIO_DIFF_SCHEMA: u32 = 8;
 
 /// The MMIO difference of two builds.
 #[derive(Clone, Debug, Serialize, Deserialize)]

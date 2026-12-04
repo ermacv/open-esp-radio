@@ -109,7 +109,7 @@ fn evidence(evidence: Evidence) -> Option<String> {
     // Parts per million as a fraction of two decimals, truncated.
     let ppm = |ppm: u32| format!("{}.{:02}", ppm / 1_000_000, ppm % 1_000_000 / 10_000);
     match evidence {
-        Evidence::SameName => None,
+        Evidence::SameName | Evidence::SameMemberName => None,
         Evidence::SameDemangledName => Some("same demangled name".to_owned()),
         Evidence::ExactBody => Some("same body".to_owned()),
         Evidence::CallGraph => Some("call graph".to_owned()),

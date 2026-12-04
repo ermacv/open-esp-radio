@@ -9,14 +9,14 @@
 //! A function is its place in its build: the input, the object and the
 //! symbol that define it. The functions of the two builds are paired by the
 //! correspondence of `oer-tools-analysis-function-identity` (the symbol
-//! name, then the demangled name, the body, the call graph, similarity and
-//! the neighbourhood), and a function it leaves unpaired with candidates is
+//! name, then the symbol name in its object, the demangled name, the body,
+//! the call graph, similarity and the neighbourhood), and a function it leaves unpaired with candidates is
 //! ambiguous, compared with none of them.
 use crate::in_process::Executable;
 use crate::*;
 use oer_tools_analysis_elf::{SymbolKind, classify as elf};
 use oer_tools_analysis_function_identity::correspond::{
-    Answer, Correspondence, Fingerprinted, Member, Names, Outcome as CorrespondenceOutcome, Policy,
+    Correspondence, Cost, Fingerprinted, Member, Names, Outcome as CorrespondenceOutcome, Policy,
     correlate,
 };
 use oer_tools_analysis_function_identity::fingerprint::Function;
@@ -808,14 +808,14 @@ const TABLE_ENTRY: usize = 48;
 ///   a pair of words with their tables' entries;
 /// - per call, the relation in both directions of the call tables;
 /// - its place in each of the tables that key or hold it: the unique
-///   names, the pairs, the paired places, the best scores in both
-///   directions, the neighbourhood's three tables and the candidate sets,
-///   each an entry of a place and a pair at most.
+///   names, the unique names in their members, the pairs, the paired
+///   places, the best scores in both directions and the neighbourhood's
+///   three tables, each an entry of a place and a pair at most.
 ///
-/// The candidates found are as many as the result lists, and counted with
-/// it ([`result_bytes`]).
+/// The candidate sets and the answers are admitted by the correspondence
+/// itself as they grow (`Cost::Bytes`).
 fn correspondence_bytes(functions: &[Identified]) -> usize {
-    const PLACES: usize = 10;
+    const PLACES: usize = 9;
     let entry = |held: usize| held.saturating_add(TABLE_ENTRY);
     functions
         .iter()
@@ -842,29 +842,31 @@ fn correspondence_bytes(functions: &[Identified]) -> usize {
         .fold(0, usize::saturating_add)
 }
 
-/// The bytes the correspondence holds once it returns, and held as its
-/// candidate sets just before: an answer a function, and each candidate a
-/// member in the answer and an entry in each direction's set.
-fn result_bytes(correspondence: &Correspondence<'_, Identified>) -> usize {
-    let candidate = size_of::<Member<'_, Identified>>().saturating_add(
-        size_of::<[usize; 2]>()
-            .saturating_add(TABLE_ENTRY)
-            .saturating_mul(2),
-    );
-    let answers = |answers: &[Answer<'_, Identified>]| {
-        answers
-            .iter()
-            .map(|answer| {
-                let candidates = match &answer.outcome {
-                    CorrespondenceOutcome::Paired(_) => 0,
-                    CorrespondenceOutcome::Unpaired { candidates } => candidates.len(),
-                };
-                size_of::<Answer<'_, Identified>>()
-                    .saturating_add(candidates.saturating_mul(candidate))
-            })
-            .fold(0, usize::saturating_add)
-    };
-    answers(correspondence.left()).saturating_add(answers(correspondence.right()))
+/// The correspondence of the two builds' functions, with the reservation
+/// of what it holds once it returns: the candidate sets and the answers it
+/// admits as they grow. Its tables are admitted only while it runs.
+fn correspond<'f, 'm>(
+    before: &'f [Identified],
+    after: &'f [Identified],
+    memory: &'m WorkingMemory,
+    control: &mut dyn RunControl,
+) -> Result<(Correspondence<'f, Identified>, MemoryReservation<'m>)> {
+    let mut answers = memory.reserve(0, control.position())?;
+    let _running = memory.reserve(
+        correspondence_bytes(before).saturating_add(correspondence_bytes(after)) as u64,
+        control.position(),
+    )?;
+    let correspondence = correlate(
+        before,
+        after,
+        Names::SymbolsThenDemangled,
+        Policy::default(),
+        &mut |cost| match cost {
+            Cost::Units(units) => control.checkpoint(units),
+            Cost::Bytes(bytes) => answers.grow(bytes, control.position()),
+        },
+    )?;
+    Ok((correspondence, answers))
 }
 
 /// The functions of `candidates`.
@@ -953,25 +955,8 @@ pub fn mmio_diff(
             .count() as u64
     };
     let functions = [with_accesses(&before), with_accesses(&after)];
-    let correspondence = {
-        let _running = memory.reserve(
-            correspondence_bytes(&before).saturating_add(correspondence_bytes(&after)) as u64,
-            control.position(),
-        )?;
-        correlate(
-            &before,
-            &after,
-            Names::SymbolsThenDemangled,
-            Policy::default(),
-            &mut |units| control.checkpoint(units),
-        )?
-    };
-    admit(
-        memory,
-        &mut admitted,
-        result_bytes(&correspondence),
-        control,
-    )?;
+    let (correspondence, answers) = correspond(&before, &after, memory, control)?;
+    admitted.push(answers);
     let absent = Accesses::default();
     let mut changes = Vec::new();
     let mut uncertain = Vec::new();
@@ -1341,8 +1326,9 @@ mod tests {
         use object::SymbolScope::Compilation as Static;
         let idle = || ("idle", Static, vec![RET]);
         // Each member's own `init` writes its own word; the new build's
-        // `a.o` writes both, and `b.o` keeps none. Both old ones are alike
-        // the new one: the three stay apart, each with its candidates.
+        // `a.o` writes both, and `b.o` keeps none. Each `init` pairs by its
+        // member: `a.o`'s adds a word, `b.o`'s is gone, and neither is
+        // merged into the other.
         let old = archive(&[
             ("a.o", object(&[("init", Static, stores(&[(0, 1)]))])),
             (
@@ -1358,27 +1344,20 @@ mod tests {
             ("b.o", object(&[idle()])),
         ]);
         let merged = diff(old, new);
-        assert!(merged.changes.is_empty(), "{:?}", merged.changes);
-        let ambiguous: Vec<_> = merged
-            .ambiguous
-            .iter()
-            .map(|entry| {
-                let candidates: Vec<_> = entry.candidates.iter().map(place).collect();
-                (entry.build, place(&entry.function), candidates)
-            })
-            .collect();
+        let [paired, gone] = merged.changes.as_slice() else {
+            panic!("{:?}", merged.changes);
+        };
         assert_eq!(
-            ambiguous,
-            [
-                (MmioBuild::Old, ("a.o", "init"), vec![("a.o", "init")]),
-                (MmioBuild::Old, ("b.o", "init"), vec![("a.o", "init")]),
-                (
-                    MmioBuild::New,
-                    ("a.o", "init"),
-                    vec![("a.o", "init"), ("b.o", "init")]
-                ),
-            ]
+            counterparts(paired),
+            (("a.o", "init"), ("a.o", "init"), Evidence::SameMemberName)
         );
+        assert_eq!((paired.removed.len(), paired.added.len()), (0, 1));
+        let MmioCounterparts::Old { function } = &gone.counterparts else {
+            panic!("{gone:?}");
+        };
+        assert_eq!(place(function), ("b.o", "init"));
+        assert_eq!((gone.removed.len(), gone.added.len()), (1, 0));
+        assert!(merged.ambiguous.is_empty(), "{:?}", merged.ambiguous);
         // One of the two changes its value: that one is the change, under
         // its own member, and the other is not merged into it.
         let old = archive(&[
@@ -1482,14 +1461,136 @@ mod tests {
     }
 
     #[test]
+    fn statics_of_one_name_in_two_members_pair_by_member() {
+        use object::SymbolScope::Compilation as Static;
+        // Both `init`s change their value: each pairs by its member, and
+        // they stay two changes.
+        let old = archive(&[
+            ("a.o", object(&[("init", Static, stores(&[(0, 1)]))])),
+            ("b.o", object(&[("init", Static, stores(&[(4, 2)]))])),
+        ]);
+        let new = archive(&[
+            ("a.o", object(&[("init", Static, stores(&[(0, 3)]))])),
+            ("b.o", object(&[("init", Static, stores(&[(4, 5)]))])),
+        ]);
+        let report = diff(old, new);
+        let pairs: Vec<_> = report.changes.iter().map(counterparts).collect();
+        assert_eq!(
+            pairs,
+            [
+                (("a.o", "init"), ("a.o", "init"), Evidence::SameMemberName),
+                (("b.o", "init"), ("b.o", "init"), Evidence::SameMemberName),
+            ]
+        );
+        for change in &report.changes {
+            assert_eq!((change.removed.len(), change.added.len()), (1, 1));
+        }
+        assert!(report.ambiguous.is_empty(), "{:?}", report.ambiguous);
+    }
+
+    /// A function of `member` and `name`, one instruction per token, as
+    /// the correspondence sees it.
+    fn identified(member: &str, index: u64, name: &str, tokens: &[u32]) -> Identified {
+        let bytes: Vec<u8> = tokens
+            .iter()
+            .flat_map(|token| ((token << 7) | 0x13).to_le_bytes())
+            .collect();
+        Identified {
+            found: Found {
+                function: MmioFunction {
+                    input: 0,
+                    member: member.to_owned(),
+                    symbol: SymbolId {
+                        object: ObjectId {
+                            artifact: ArtifactId::of_bytes(member.as_bytes()),
+                            location: ObjectLocation::Standalone,
+                        },
+                        table: SymbolTableKind::Static,
+                        table_section: 1,
+                        index,
+                    },
+                    name: name.to_owned(),
+                },
+                accesses: Accesses::default(),
+            },
+            fingerprint: Function::of(&oer_tools_analysis_elf::Code {
+                member: member.into(),
+                symbol: index as usize,
+                name,
+                bytes: &bytes,
+                sites: vec![],
+            }),
+        }
+    }
+
+    /// A control that counts the units it is charged.
+    struct Spent(u64);
+    impl RunControl for Spent {
+        fn checkpoint(&mut self, units: u64) -> Result<()> {
+            self.0 = self.0.saturating_add(units);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_correspondence_admits_its_candidate_sets_before_they_grow() {
+        // Six old and six new functions all alike and tied: each lists the
+        // six of the other build.
+        let old: Vec<u32> = (1..=10).collect();
+        let new: Vec<u32> = (1..=7).chain(50..53).collect();
+        let before: Vec<_> = (0..6)
+            .map(|n| identified("a.o", n, &format!("old{n}"), &old))
+            .collect();
+        let after: Vec<_> = (0..6)
+            .map(|n| identified("a.o", n, &format!("new{n}"), &new))
+            .collect();
+        let attempt = |limit: u64| {
+            let memory = WorkingMemory::new(limit).unwrap();
+            let mut spent = Spent(0);
+            let held =
+                correspond(&before, &after, &memory, &mut spent).map(|(correspondence, held)| {
+                    let listed = correspondence
+                        .left()
+                        .iter()
+                        .map(|answer| match &answer.outcome {
+                            CorrespondenceOutcome::Paired(_) => 0,
+                            CorrespondenceOutcome::Unpaired { candidates } => candidates.len(),
+                        })
+                        .sum::<usize>();
+                    (listed, held.bytes())
+                });
+            (held, memory.peak(), spent.0)
+        };
+        let (held, need, work) = attempt(1 << 30);
+        let (listed, held) = held.unwrap();
+        assert_eq!(listed, 36);
+        // Each candidate an entry of a place in each direction's set.
+        let entry = size_of::<[usize; 2]>() as u64 + 48;
+        assert!(held >= 2 * 36 * entry, "{held}");
+        let running = (correspondence_bytes(&before) + correspondence_bytes(&after)) as u64;
+        assert_eq!(need, running + held);
+        // Just below the need fails inside the correspondence.
+        let (failed, ..) = attempt(need - 1);
+        assert_eq!(failed.unwrap_err().code, ErrorCode::ResourceLimited);
+        // Room for the tables alone fails at the first candidate set,
+        // before the correspondence has done its work.
+        let (failed, _, spent) = attempt(running);
+        assert_eq!(failed.unwrap_err().code, ErrorCode::ResourceLimited);
+        assert!(spent < work, "{spent} of {work}");
+        // Enough succeeds.
+        let (held, ..) = attempt(need);
+        assert!(held.is_ok());
+    }
+
+    #[test]
     fn an_ambiguous_function_without_accesses_is_listed_where_one_candidate_has_some() {
         use object::SymbolScope::Compilation as Static;
         const NOP: u32 = 0x0000_0013;
         // The old `init` accesses nothing and is like neither new one; of
-        // its two new namesakes one stores a word, the other accesses
-        // nothing either.
+        // its two new namesakes, in other members, one stores a word, the
+        // other accesses nothing either.
         let old = archive(&[(
-            "a.o",
+            "c.o",
             object(&[("init", Static, vec![NOP, NOP, NOP, NOP, NOP, RET])]),
         )]);
         let new = archive(&[
@@ -1511,10 +1612,10 @@ mod tests {
             [
                 (
                     MmioBuild::Old,
-                    ("a.o", "init"),
+                    ("c.o", "init"),
                     vec![("a.o", "init"), ("b.o", "init")]
                 ),
-                (MmioBuild::New, ("a.o", "init"), vec![("a.o", "init")]),
+                (MmioBuild::New, ("a.o", "init"), vec![("c.o", "init")]),
             ]
         );
     }
