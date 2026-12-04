@@ -11,6 +11,9 @@ readme = "README.md"
 
 [dev-dependencies]
 cargo-platform = { workspace = true }
+# The image pipeline's own facts and catalog reader, for the image rules
+# (`image_critical_section`, `catalog_shared_files`).
+oer-tools-image-build = { path = "../../image/build" }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 syn = { workspace = true, features = ["full", "visit"] }

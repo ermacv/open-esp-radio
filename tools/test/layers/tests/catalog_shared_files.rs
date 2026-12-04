@@ -5,8 +5,11 @@
 //! build recipe (`tools/image/build`, `esp_idf::catalog`).
 //!
 //! The set of the catalog's projects and the files they read is the
-//! subject: the test walks the checkout through `Host`; the synthetic
-//! cases walk a `Memory` tree the same way.
+//! subject: the catalog is the build's own reader
+//! (`oer_tools_image_build::esp_idf::catalog::entries`), so every tracked
+//! manifest is one the build accepts, each image named once. The test
+//! walks the checkout through `Host`; the synthetic cases walk a `Memory`
+//! tree the same way.
 #![allow(clippy::expect_used, reason = "test code: a test may panic")]
 
 use std::{
@@ -14,10 +17,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use oer_tools_image_build::esp_idf::catalog;
 use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
-
-/// A catalog manifest's name.
-const MANIFEST: &str = "firmware.toml";
 
 /// `path` with its `.` and `..` resolved by its names alone.
 fn normal(path: &Path) -> PathBuf {
@@ -142,23 +143,6 @@ fn unnamed_outside_files(
     problems
 }
 
-/// The directories in `directory` of the tree `fs` holds, sorted.
-fn subdirectories(fs: &dyn FileSystem, directory: &Path) -> Vec<PathBuf> {
-    let Ok(names) = fs.read_dir(directory) else {
-        return Vec::new();
-    };
-    let mut directories = names
-        .into_iter()
-        .map(|name| directory.join(name))
-        .filter(|path| {
-            fs.kind(path)
-                .is_ok_and(|kind| kind == Some(Kind::Directory))
-        })
-        .collect::<Vec<_>>();
-    directories.sort();
-    directories
-}
-
 /// Every file below `directory` of the tree `fs` holds, by its path, with
 /// its text where it is UTF-8 (empty otherwise).
 fn files_below(fs: &dyn FileSystem, directory: &Path, files: &mut BTreeMap<PathBuf, String>) {
@@ -182,23 +166,6 @@ fn files_below(fs: &dyn FileSystem, directory: &Path, files: &mut BTreeMap<PathB
     }
 }
 
-/// The catalog's projects below the repository `root` of the tree `fs`
-/// holds: the directories of the peers and of each chip's references that
-/// hold a manifest.
-fn projects(fs: &dyn FileSystem, root: &Path) -> Vec<PathBuf> {
-    let mut projects = subdirectories(fs, &root.join("tools/lab/peers"));
-    for chip in subdirectories(fs, &root.join("tools/vendor/references")) {
-        projects.extend(subdirectories(fs, &chip));
-    }
-    projects
-        .into_iter()
-        .filter(|project| {
-            fs.kind(&project.join(MANIFEST))
-                .is_ok_and(|kind| kind == Some(Kind::File))
-        })
-        .collect()
-}
-
 /// What a project reads, from the trees of the peers, the references and
 /// the chips' facts below `root` of the tree `fs` holds.
 fn readable(fs: &dyn FileSystem, root: &Path) -> BTreeMap<PathBuf, String> {
@@ -214,23 +181,44 @@ fn every_tracked_entry_names_the_outside_files_its_build_reads() {
     let root = Host
         .canonicalize(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
         .expect("repository root");
-    let projects = projects(&Host, &root);
-    assert!(!projects.is_empty());
+    let entries = catalog::entries(&Host, &root).expect("the build accepts the catalog");
+    assert!(!entries.is_empty());
     let files = readable(&Host, &root);
-    for project in projects {
-        let manifest: toml::Value =
-            toml::from_str(files.get(&project.join(MANIFEST)).expect("a manifest"))
-                .expect("a valid manifest");
-        let shared = manifest
-            .get("shared")
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|file| PathBuf::from(file.as_str().expect("a shared path")))
-            .collect::<Vec<_>>();
-        let problems = unnamed_outside_files(&files, &project, &shared);
+    for entry in entries {
+        let project = root.join(&entry.directory);
+        let problems = unnamed_outside_files(&files, &project, &entry.shared);
         assert!(problems.is_empty(), "{}: {problems:#?}", project.display());
     }
+}
+
+/// The entries and the problems of the tree that `files` (path and text)
+/// lay out below `root`, with the one project `project` whose manifest
+/// names `shared`.
+fn checked(
+    root: &Path,
+    project: &Path,
+    shared: &[&str],
+    files: &[(PathBuf, String)],
+) -> Vec<String> {
+    let fs = Memory::new();
+    let shared = shared
+        .iter()
+        .map(|path| format!("{path:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let manifest = format!(
+        "image = \"peer\"\nchip = \"esp32s31\"\npins = \"esp32s31\"\nshared = [{shared}]\n"
+    );
+    fs.put(&project.join("firmware.toml"), manifest.as_bytes())
+        .expect("the manifest");
+    for (path, text) in files {
+        fs.put(path, text.as_bytes()).expect("a file of the tree");
+    }
+    let entries = catalog::entries(&fs, root).expect("the build accepts the catalog");
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let entry = entries.first().expect("one entry");
+    assert_eq!(root.join(&entry.directory), project);
+    unnamed_outside_files(&readable(&fs, root), project, &entry.shared)
 }
 
 #[test]
@@ -240,28 +228,27 @@ fn the_outside_check_follows_sources_and_sdkconfig_references() {
     let table = "/r/chips/chip-a/facts/partitions/applications.csv";
     let reference = "../../../../chips/chip-a/facts/partitions/applications.csv";
     let check = |shared: &[&str], cmake: &str, main: &str, extra: &[(&str, &str)]| {
-        let fs = Memory::new();
-        let defaults = format!("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"{reference}\"\n");
         let files = [
             (
                 PathBuf::from(table),
                 "ota_0, app, ota_0, 0x20000, 0x400000,\n",
             ),
-            (project.join(MANIFEST), ""),
             (project.join("CMakeLists.txt"), cmake),
             (project.join("main/CMakeLists.txt"), main),
-            (project.join("sdkconfig.defaults"), defaults.as_str()),
-        ];
-        let extra = extra
-            .iter()
-            .map(|(path, text)| (PathBuf::from(path), *text));
-        for (path, text) in files.into_iter().chain(extra) {
-            fs.put(&path, text.as_bytes()).expect("a file of the tree");
-        }
-        // The one project is the directory with a manifest.
-        assert_eq!(projects(&fs, root), [project]);
-        let shared = shared.iter().map(PathBuf::from).collect::<Vec<_>>();
-        unnamed_outside_files(&readable(&fs, root), project, &shared)
+        ]
+        .into_iter()
+        .chain(
+            extra
+                .iter()
+                .map(|(path, text)| (PathBuf::from(path), *text)),
+        )
+        .map(|(path, text)| (path, text.to_owned()))
+        .chain([(
+            project.join("sdkconfig.defaults"),
+            format!("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"{reference}\"\n"),
+        )])
+        .collect::<Vec<_>>();
+        checked(root, project, shared, &files)
     };
     let problems = check(&[], "", "", &[]);
     assert_eq!(problems.len(), 1, "{problems:?}");
@@ -314,4 +301,37 @@ fn the_outside_check_follows_sources_and_sdkconfig_references() {
             .iter()
             .any(|problem| problem.contains("gone.c"))
     );
+}
+
+#[test]
+fn a_manifest_the_build_refuses_fails_the_catalog() {
+    let root = Path::new("/r");
+    let fs = Memory::new();
+    let valid = "image = \"peer\"\nchip = \"esp32s31\"\npins = \"esp32s31\"\n";
+    fs.put(
+        &root.join("tools/lab/peers/a/firmware.toml"),
+        valid.as_bytes(),
+    )
+    .expect("a manifest");
+    assert!(catalog::entries(&fs, root).is_ok());
+    // A key the build does not know (a typo of `hold`).
+    let unknown = format!("{valid}holds = \"x\"\n");
+    fs.put(
+        &root.join("tools/lab/peers/a/firmware.toml"),
+        unknown.as_bytes(),
+    )
+    .expect("a manifest");
+    assert!(catalog::entries(&fs, root).is_err());
+    // An image named twice.
+    fs.put(
+        &root.join("tools/lab/peers/a/firmware.toml"),
+        valid.as_bytes(),
+    )
+    .expect("a manifest");
+    fs.put(
+        &root.join("tools/vendor/references/esp32s31/b/firmware.toml"),
+        valid.as_bytes(),
+    )
+    .expect("a manifest");
+    assert!(catalog::entries(&fs, root).is_err());
 }

@@ -14,10 +14,6 @@ use std::{
 
 use oer_tools_os_durable::{FileSystem, Host, Memory};
 
-/// The directories of image packages (`oer_tools_image_build::images`'s
-/// `DIRECTORIES`), and the chips' bootstraps.
-const IMAGE_DIRECTORIES: [&str; 3] = ["examples", "hil/images", "hil/probes"];
-
 /// The package whose dependents are runtime images.
 const RUNTIME: &str = "oer-chips-family-platform-runtime";
 
@@ -61,9 +57,11 @@ fn runtime_images(
                     .to_owned()
             })
             .collect();
-        let firmware = IMAGE_DIRECTORIES
+        // An image package lies in a directory of the pipeline's images; a
+        // chip's bootstrap is firmware too.
+        let firmware = oer_tools_image_build::images::DIRECTORIES
             .iter()
-            .any(|images| Path::new(member).starts_with(images))
+            .any(|(images, _)| Path::new(member).starts_with(images))
             || Path::new(member).ends_with("bootstrap");
         let package = manifest.get("package").expect("a package table");
         packages.insert(

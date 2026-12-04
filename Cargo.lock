@@ -3109,6 +3109,7 @@ name = "oer-tools-test-layers"
 version = "0.1.0"
 dependencies = [
  "cargo-platform",
+ "oer-tools-image-build",
  "oer-tools-os-durable",
  "proc-macro2",
  "syn 2.0.119",
