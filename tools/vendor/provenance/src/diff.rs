@@ -7,15 +7,16 @@
 //! releases do), changed under its name, or renamed and changed. A function
 //! no pair holds is removed or added when the other revision has no
 //! candidate for it, and ambiguous, with its candidates, when it has: apart
-//! from the similarity prefilter's cut, a tie is never settled by choice. A
-//! correspondence that neither pairs nor lists a function, or names a
-//! candidate the other revision lacks, is an [`Integrity`] error.
+//! from the similarity prefilter's cut, a tie is never settled by choice.
+//! The correspondence answers every function of each revision, and a
+//! candidate is a function of the other revision: an entry exists for every
+//! function by the correspondence's type.
 use crate::Result;
 use oer_tools_analysis_function_identity::correspond::{
-    Correspondence, Names, Pair, Policy, Unpaired, correlate,
+    Answer, Correspondence, Member, Names, Outcome, Paired, Policy, correlate,
 };
 use oer_tools_analysis_function_identity::fingerprint::{Function, functions};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 
@@ -51,49 +52,6 @@ pub enum Status {
     },
 }
 
-/// A revision of the comparison.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Revision {
-    Old,
-    New,
-}
-
-/// A correspondence that does not account for the revisions it was given:
-/// a breach of its contract, which no input causes.
-#[derive(Debug, Eq, PartialEq)]
-pub enum Integrity {
-    /// A function no pair holds that the correspondence does not list as
-    /// unpaired either.
-    Unaccounted { revision: Revision, place: usize },
-    /// A candidate of an unpaired function of `revision` at a place the
-    /// other revision does not have.
-    CandidateOutside { revision: Revision, place: usize },
-}
-
-impl std::fmt::Display for Integrity {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let side = |revision: &Revision| match revision {
-            Revision::Old => "old",
-            Revision::New => "new",
-        };
-        match self {
-            Self::Unaccounted { revision, place } => write!(
-                f,
-                "the correspondence neither pairs nor lists the {} function at place {place}",
-                side(revision)
-            ),
-            Self::CandidateOutside { revision, place } => write!(
-                f,
-                "the correspondence names a candidate at place {place} for a {} function, \
-                 outside the other revision",
-                side(revision)
-            ),
-        }
-    }
-}
-
-impl std::error::Error for Integrity {}
-
 /// A function of the other revision by its member and name.
 #[derive(Debug, PartialEq)]
 pub struct Candidate {
@@ -114,7 +72,7 @@ fn fraction(ppm: u32) -> f64 {
 }
 
 /// The status of an old function paired with `new`.
-fn paired(old: &Function, new: &Function, pair: &Pair) -> Status {
+fn paired(old: &Function, new: &Function, pair: &Paired<'_, Function>) -> Status {
     let renamed = old.name != new.name;
     match (pair.identical, renamed) {
         (true, false) if old.named == new.named => Status::Unchanged,
@@ -132,103 +90,60 @@ fn paired(old: &Function, new: &Function, pair: &Pair) -> Status {
     }
 }
 
-/// The candidates of an unpaired function of `revision` among `others`,
-/// by their places.
-fn candidates(
-    revision: Revision,
-    others: &[Function],
-    places: &[usize],
-) -> std::result::Result<Vec<Candidate>, Integrity> {
-    places
+/// The candidates of an unpaired function.
+fn candidates(candidates: &[Member<'_, Function>]) -> Vec<Candidate> {
+    candidates
         .iter()
-        .map(|place| {
-            let function = others.get(*place).ok_or(Integrity::CandidateOutside {
-                revision,
-                place: *place,
-            })?;
-            Ok(Candidate {
-                member: function.member.clone(),
-                name: function.name.clone(),
-            })
+        .map(|candidate| Candidate {
+            member: candidate.function().member.clone(),
+            name: candidate.function().name.clone(),
         })
-        .collect()
-}
-
-/// Every unpaired function of one side by its place.
-fn by_place(unpaired: &[Unpaired]) -> BTreeMap<usize, &[usize]> {
-    unpaired
-        .iter()
-        .map(|function| (function.place, function.candidates.as_slice()))
         .collect()
 }
 
 /// Classify every function of `old` against `new`, then list every function
 /// of `new` no pair holds.
-pub fn compare(old: &[Function], new: &[Function]) -> std::result::Result<Vec<Entry>, Integrity> {
+pub fn compare(old: &[Function], new: &[Function]) -> Vec<Entry> {
     // Archive revisions keep their symbol names: no demangled step, and no
     // budget but the caller's patience.
     let Ok(correspondence) =
-        correlate::<Infallible>(old, new, Names::Symbols, Policy::default(), &mut |_| Ok(()));
-    entries(old, new, &correspondence)
+        correlate::<Infallible, _>(old, new, Names::Symbols, Policy::default(), &mut |_| Ok(()));
+    entries(&correspondence)
 }
 
-/// The entries `correspondence` gives of `old` and `new`: every function of
-/// `old` classified, then every function of `new` no pair holds.
-fn entries(
-    old: &[Function],
-    new: &[Function],
-    Correspondence { pairs, left, right }: &Correspondence,
-) -> std::result::Result<Vec<Entry>, Integrity> {
-    let by_right: BTreeMap<usize, &Pair> = pairs.iter().map(|pair| (pair.right, pair)).collect();
-    // Every paired old function's counterpart, found from the new side.
-    let counterpart: BTreeMap<usize, (&Function, &Pair)> = new
-        .iter()
-        .enumerate()
-        .filter_map(|(place, function)| {
-            let pair = by_right.get(&place)?;
-            Some((pair.left, (function, *pair)))
-        })
-        .collect();
-    let (old_unpaired, new_unpaired) = (by_place(left), by_place(right));
-    let entry = |function: &Function, status| Entry {
-        name: function.name.clone(),
-        member: function.member.clone(),
+/// The entries `correspondence` gives: every function of the old revision
+/// classified, then every function of the new one no pair holds.
+fn entries(correspondence: &Correspondence<'_, Function>) -> Vec<Entry> {
+    let entry = |answer: &Answer<'_, Function>, status| Entry {
+        name: answer.function.function().name.clone(),
+        member: answer.function.function().member.clone(),
         status,
     };
-    let mut entries = Vec::new();
-    for (place, function) in old.iter().enumerate() {
-        let status = match (counterpart.get(&place), old_unpaired.get(&place)) {
-            (Some((new_function, pair)), _) => paired(function, new_function, pair),
-            (None, Some([])) => Status::Removed,
-            (None, Some(places)) => Status::Ambiguous {
-                candidates: candidates(Revision::Old, new, places)?,
+    let olds = correspondence.left().iter().map(|answer| {
+        let status = match &answer.outcome {
+            Outcome::Paired(pair) => paired(
+                answer.function.function(),
+                pair.counterpart.function(),
+                pair,
+            ),
+            Outcome::Unpaired { candidates: found } if found.is_empty() => Status::Removed,
+            Outcome::Unpaired { candidates: found } => Status::Ambiguous {
+                candidates: candidates(found),
             },
-            (None, None) => {
-                return Err(Integrity::Unaccounted {
-                    revision: Revision::Old,
-                    place,
-                });
-            }
         };
-        entries.push(entry(function, status));
-    }
-    for (place, function) in new.iter().enumerate() {
-        let status = match (by_right.contains_key(&place), new_unpaired.get(&place)) {
-            (true, _) => continue,
-            (false, Some([])) => Status::Added,
-            (false, Some(places)) => Status::AddedAmbiguous {
-                candidates: candidates(Revision::New, old, places)?,
+        entry(answer, status)
+    });
+    let news = correspondence.right().iter().filter_map(|answer| {
+        let status = match &answer.outcome {
+            Outcome::Paired(_) => return None,
+            Outcome::Unpaired { candidates: found } if found.is_empty() => Status::Added,
+            Outcome::Unpaired { candidates: found } => Status::AddedAmbiguous {
+                candidates: candidates(found),
             },
-            (false, None) => {
-                return Err(Integrity::Unaccounted {
-                    revision: Revision::New,
-                    place,
-                });
-            }
         };
-        entries.push(entry(function, status));
-    }
-    Ok(entries)
+        Some(entry(answer, status))
+    });
+    olds.chain(news).collect()
 }
 
 /// The candidates as `member::name` words.
@@ -299,7 +214,7 @@ fn summary(entries: &[Entry]) -> String {
 pub fn report(id: &str, old: &[u8], new: &[u8], all: bool) -> Result<String> {
     let old = functions(old).map_err(|e| format!("{id}: the old revision: {e}"))?;
     let new = functions(new).map_err(|e| format!("{id}: {e}"))?;
-    let entries = compare(&old, &new).map_err(|e| format!("{id}: {e}"))?;
+    let entries = compare(&old, &new);
     Ok(format!(
         "# {id}: {}\n{}",
         summary(&entries),

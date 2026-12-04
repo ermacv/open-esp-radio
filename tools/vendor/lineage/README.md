@@ -62,7 +62,8 @@ not. Similarity is the longest common subsequence of its per-instruction
 tokens relative to both lengths.
 
 Apart from the similarity prefilter's cut, which among equal shingle
-overlaps keeps the higher places
+overlaps keeps the higher places, so that a place can decide the pair and
+the function that matches better can stay unpaired with no candidate
 ([correspondence](../../analysis/function-identity/README.md#correspondence)),
 ambiguity is never resolved by choice. Duplicate names or bodies stay
 unpaired unless their neighbourhoods tell them apart, and competing votes or

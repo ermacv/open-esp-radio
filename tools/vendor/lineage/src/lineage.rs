@@ -6,7 +6,10 @@ use std::convert::Infallible;
 use serde::Serialize;
 
 use crate::archive::Revision;
-use oer_tools_analysis_function_identity::correspond::{Evidence, Names, Pair, Policy, correlate};
+use oer_tools_analysis_function_identity::correspond::{
+    Evidence, Names, Outcome, Paired, Policy, correlate,
+};
+use oer_tools_analysis_function_identity::fingerprint::Function;
 
 /// Whether `name` carries a generated obfuscation token instead of a source
 /// name. A token is a final `_`-separated component, before any compiler
@@ -121,26 +124,36 @@ pub fn trace(revisions: &[Revision], policy: Policy, class: &NameClass) -> Linea
     let mut steps = Vec::new();
     for [left, right] in revisions.array_windows() {
         // Archive revisions keep their symbol names: no demangled step.
-        let Ok(correspondence) = correlate::<Infallible>(
+        let Ok(correspondence) = correlate::<Infallible, _>(
             &left.functions,
             &right.functions,
             Names::Symbols,
             policy,
             &mut |_| Ok(()),
         );
-        let pairs = correspondence.pairs;
-        let by_left: BTreeMap<usize, &Pair> = pairs.iter().map(|pair| (pair.left, pair)).collect();
+        // The pair of every paired function of the older revision, by its
+        // place.
+        let by_left: BTreeMap<usize, &Paired<'_, Function>> = correspondence
+            .left()
+            .iter()
+            .filter_map(|answer| match &answer.outcome {
+                Outcome::Paired(paired) => Some((answer.function.place(), paired)),
+                Outcome::Unpaired { .. } => None,
+            })
+            .collect();
         // What every paired function of the older revision brings to its
         // place in the newer one.
-        let carried: BTreeMap<usize, (&Recovered, &Pair)> = current
+        let carried: BTreeMap<usize, (&Recovered, &Paired<'_, Function>)> = current
             .iter()
             .enumerate()
             .filter_map(|(place, previous)| {
                 let pair = by_left.get(&place)?;
-                Some((pair.right, (previous, *pair)))
+                Some((pair.counterpart.place(), (previous, *pair)))
             })
             .collect();
-        let count = |counted: fn(&Pair) -> bool| pairs.iter().filter(|pair| counted(pair)).count();
+        let count = |counted: fn(&Paired<'_, Function>) -> bool| {
+            by_left.values().filter(|pair| counted(pair)).count()
+        };
         let mut next = seed(right, class);
         steps.push(StepSummary {
             from: left.label.clone(),
@@ -202,7 +215,7 @@ pub fn trace(revisions: &[Revision], policy: Policy, class: &NameClass) -> Linea
     }
 }
 
-fn step(right: &Revision, previous: &Recovered, pair: &Pair) -> Step {
+fn step(right: &Revision, previous: &Recovered, pair: &Paired<'_, Function>) -> Step {
     Step {
         to: right.label.clone(),
         previous_name: previous.name.clone(),

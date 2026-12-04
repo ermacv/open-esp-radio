@@ -36,8 +36,13 @@ relocation table: changing either changes the fingerprints registered by
 
 ## Correspondence
 
-`correlate` pairs the functions of two revisions, each a slice of
-`Function`s whose places are their indices. Evidence is applied from
+`correlate` pairs the functions of two revisions, each a slice of the
+caller's records that give their `Function` (`Fingerprinted`). It answers
+every function of each side once, in the order of its slice: an `Answer`
+holds the function as a `Member` (the record by reference and its place,
+issued by the correspondence alone) and its `Outcome`, `Paired` with its
+counterpart, the evidence and the body similarity, or `Unpaired` with its
+candidates, members of the other side. A pair is answered on both sides. Evidence is applied from
 strongest to weakest, and every step pairs only functions that are still
 unpaired on both sides:
 
@@ -57,8 +62,9 @@ unpaired on both sides:
    unpaired functions of a comparable size (within twice and sixteen bytes)
    whose four-instruction shingles best overlap its own, at most six.
    Among equal overlaps at that cut the higher places are kept, so a place
-   can decide which of them is compared; a function under four
-   instructions has no shingle and overlaps every other equally;
+   can decide the pair: the function that matches better can be cut away,
+   stay unpaired with no candidate, which a reader shows as added; a function
+   under four instructions has no shingle and overlaps every other equally;
 5. the neighbourhood: the unique, mutual best among the callees of paired
    callers' counterparts and the callers of paired callees' counterparts.
 
@@ -77,7 +83,9 @@ similarity a similarity step accepts (the smaller of the minimum and the
 dominance floor). The candidates are not prefiltered: every unpaired pair
 of bodies is compared whatever their sizes, unless the tokens both hold
 already bound their similarity below that floor. A function without
-candidates has no unpaired counterpart of any kind on the other side.
+candidates has no unpaired counterpart of any kind on the other side; it
+can still match a function better than the counterpart the prefilter's cut
+gave that function.
 
 The caller charges the work: every step calls the caller's `charge` with
 the units it is about to spend (a body comparison the product of the two

@@ -19,7 +19,7 @@ use object::{
 };
 use oer_tools_analysis_elf::{Code, Reference, Site};
 use oer_tools_analysis_function_identity::{
-    correspond::{self, Evidence, Names, Pair, Policy},
+    correspond::{self, Evidence, Names, Outcome, Policy},
     fingerprint::Function,
 };
 use oer_tools_vendor_lineage::{
@@ -58,16 +58,43 @@ fn function(name: &str, bytes: &[u8], callees: &[&str]) -> Function {
     })
 }
 
-/// The pairs of two archive revisions, by symbol name as lineage pairs them.
+/// One pair by the places of its functions. Its `Debug` text is the one
+/// the digest of the space of revisions holds.
+#[derive(Clone, Copy, Debug)]
+struct Pair {
+    left: usize,
+    right: usize,
+    evidence: Evidence,
+    identical: bool,
+    similarity_ppm: u32,
+}
+
+/// The pairs of two archive revisions, by symbol name as lineage pairs them,
+/// in the order of their right places.
 fn correlate(left: &Revision, right: &Revision, policy: Policy) -> Vec<Pair> {
-    let Ok(correspondence) = correspond::correlate::<Infallible>(
+    let Ok(correspondence) = correspond::correlate::<Infallible, _>(
         &left.functions,
         &right.functions,
         Names::Symbols,
         policy,
         &mut |_| Ok(()),
     );
-    correspondence.pairs
+    let mut pairs: Vec<Pair> = correspondence
+        .left()
+        .iter()
+        .filter_map(|answer| match &answer.outcome {
+            Outcome::Paired(paired) => Some(Pair {
+                left: answer.function.place(),
+                right: paired.counterpart.place(),
+                evidence: paired.evidence,
+                identical: paired.identical,
+                similarity_ppm: paired.similarity_ppm,
+            }),
+            Outcome::Unpaired { .. } => None,
+        })
+        .collect();
+    pairs.sort_by_key(|pair| pair.right);
+    pairs
 }
 
 fn revision(label: &str, functions: Vec<Function>) -> Revision {

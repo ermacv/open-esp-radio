@@ -23,8 +23,10 @@
 //!    functions (sizes within twice and sixteen bytes) whose shingles best
 //!    overlap its own, at most six. Where several
 //!    overlap equally at that cut, the higher places are kept, so a place
-//!    can decide which of them is compared; a function under four
-//!    instructions has no shingle and overlaps every other equally;
+//!    can decide the pair: the function that matches better can be cut
+//!    away and stay unpaired with no candidate, which a reader shows as
+//!    added; a function under four instructions has no shingle and
+//!    overlaps every other equally;
 //! 5. the neighbourhood: the functions a paired caller's counterpart calls,
 //!    and the callers of a paired callee's counterpart, are where an unpaired
 //!    function is expected. Each such relation supports a candidate; the
@@ -37,7 +39,7 @@
 //!
 //! Apart from the prefilter's cut, ambiguity is never resolved by choice:
 //! an unpaired function stays unpaired, and the correspondence names its
-//! candidates, every unpaired function of the other side that shares its
+//! candidates (functions of the other side, never a free place), every unpaired function of the other side that shares its
 //! name, its demangled name where `names` pairs by it, or its body, or
 //! whose body reaches the lowest similarity a similarity step accepts.
 //! Candidates are not prefiltered: every unpaired pair of bodies is
@@ -102,11 +104,50 @@ pub enum Names {
     SymbolsThenDemangled,
 }
 
-/// One function pair between the left and right revisions.
-#[derive(Clone, Copy, Debug)]
-pub struct Pair {
-    pub left: usize,
-    pub right: usize,
+/// What the correspondence needs of a function of a side: its fingerprint.
+/// A reader passes its own records, and every answer refers to them.
+pub trait Fingerprinted {
+    fn fingerprint(&self) -> &Function;
+}
+
+impl Fingerprinted for Function {
+    fn fingerprint(&self) -> &Function {
+        self
+    }
+}
+
+/// A function of one side, as only the correspondence issues it: the
+/// reader's record and its place among its side's functions.
+#[derive(Debug)]
+pub struct Member<'a, T> {
+    place: usize,
+    function: &'a T,
+}
+
+impl<T> Clone for Member<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Member<'_, T> {}
+
+impl<'a, T> Member<'a, T> {
+    /// Its place among its side's functions.
+    pub fn place(&self) -> usize {
+        self.place
+    }
+
+    /// The reader's record of it.
+    pub fn function(&self) -> &'a T {
+        self.function
+    }
+}
+
+/// The counterpart of a paired function, and how the pair was established.
+#[derive(Debug)]
+pub struct Paired<'a, T> {
+    pub counterpart: Member<'a, T>,
     pub evidence: Evidence,
     /// Whether the normalized bodies are identical.
     pub identical: bool,
@@ -114,24 +155,45 @@ pub struct Pair {
     pub similarity_ppm: u32,
 }
 
-/// A function no pair holds, by its place, with the places of its
-/// candidates: every unpaired function of the other side that shares its
-/// name, its demangled name where the correspondence pairs by it, or its
-/// body, or whose body reaches the lowest similarity a similarity step
-/// accepts. None where no unpaired function of the other side is one.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Unpaired {
-    pub place: usize,
-    pub candidates: Vec<usize>,
+/// What the correspondence answers of one function.
+#[derive(Debug)]
+pub enum Outcome<'a, T> {
+    Paired(Paired<'a, T>),
+    /// No pair holds it. Its candidates: every unpaired function of the
+    /// other side that shares its name, its demangled name where the
+    /// correspondence pairs by it, or its body, or whose body reaches the
+    /// lowest similarity a similarity step accepts, by place. None where
+    /// no unpaired function of the other side is one.
+    Unpaired {
+        candidates: Vec<Member<'a, T>>,
+    },
 }
 
-/// The pairs of two revisions, by right place, and every function of each
-/// side no pair holds, by place.
-#[derive(Clone, Debug)]
-pub struct Correspondence {
-    pub pairs: Vec<Pair>,
-    pub left: Vec<Unpaired>,
-    pub right: Vec<Unpaired>,
+/// One function of a side with what the correspondence answers of it.
+#[derive(Debug)]
+pub struct Answer<'a, T> {
+    pub function: Member<'a, T>,
+    pub outcome: Outcome<'a, T>,
+}
+
+/// The answer for every function of each side, in the order of its side:
+/// made by [`correlate`] alone, so no function lacks one.
+#[derive(Debug)]
+pub struct Correspondence<'a, T> {
+    left: Vec<Answer<'a, T>>,
+    right: Vec<Answer<'a, T>>,
+}
+
+impl<'a, T> Correspondence<'a, T> {
+    /// The answer for every left function, by place.
+    pub fn left(&self) -> &[Answer<'a, T>] {
+        &self.left
+    }
+
+    /// The answer for every right function, by place.
+    pub fn right(&self) -> &[Answer<'a, T>] {
+        &self.right
+    }
 }
 
 /// Similarity acceptance policy.
@@ -165,13 +227,13 @@ impl Default for Policy {
 }
 
 /// Pair the functions of `left` and `right`, charging the work to `charge`.
-pub fn correlate<E>(
-    left: &[Function],
-    right: &[Function],
+pub fn correlate<'a, E, T: Fingerprinted>(
+    left: &'a [T],
+    right: &'a [T],
     names: Names,
     policy: Policy,
     charge: &mut Charge<'_, E>,
-) -> Result<Correspondence, E> {
+) -> Result<Correspondence<'a, T>, E> {
     charge(units(left.len()).saturating_add(units(right.len())))?;
     let mut state = State::new(left, right);
     state.pair_same_names(charge)?;
@@ -190,24 +252,7 @@ pub fn correlate<E>(
             break;
         }
     }
-    let [left_unpaired, right_unpaired] = state.unpaired(names, policy, charge)?;
-    let mut pairs: Vec<Pair> = state
-        .pairs
-        .into_iter()
-        .map(|(left, found)| Pair {
-            left: left.place,
-            right: found.right.place,
-            evidence: found.evidence,
-            identical: found.identical,
-            similarity_ppm: found.similarity_ppm,
-        })
-        .collect();
-    pairs.sort_by_key(|pair| pair.right);
-    Ok(Correspondence {
-        pairs,
-        left: left_unpaired,
-        right: right_unpaired,
-    })
+    state.answers(names, policy, charge)
 }
 
 /// A count as work units.
@@ -230,76 +275,96 @@ fn reading(left: &Function, right: &Function) -> u64 {
 /// functions. The two come from the revision's own enumeration and stay
 /// together; a node is told from the others of its revision, and ordered
 /// among them, by its place.
-#[derive(Clone, Copy)]
-struct Node<'a> {
+struct Node<'a, T> {
     place: usize,
-    function: &'a Function,
+    item: &'a T,
 }
 
-impl PartialEq for Node<'_> {
+impl<T> Clone for Node<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Node<'_, T> {}
+
+impl<'a, T: Fingerprinted> Node<'a, T> {
+    fn function(self) -> &'a Function {
+        self.item.fingerprint()
+    }
+
+    fn member(self) -> Member<'a, T> {
+        Member {
+            place: self.place,
+            function: self.item,
+        }
+    }
+}
+
+impl<T> PartialEq for Node<'_, T> {
     fn eq(&self, other: &Self) -> bool {
         self.place == other.place
     }
 }
 
-impl Eq for Node<'_> {}
+impl<T> Eq for Node<'_, T> {}
 
-impl PartialOrd for Node<'_> {
+impl<T> PartialOrd for Node<'_, T> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for Node<'_> {
+impl<T> Ord for Node<'_, T> {
     fn cmp(&self, other: &Self) -> Ordering {
         self.place.cmp(&other.place)
     }
 }
 
-impl Hash for Node<'_> {
+impl<T> Hash for Node<'_, T> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.place.hash(state);
     }
 }
 
 /// Whether a node has a name to pair by: an unnamed function has none.
-fn named(node: &Node<'_>) -> bool {
-    !node.function.name.is_empty()
+fn named<T: Fingerprinted>(node: &Node<'_, T>) -> bool {
+    !node.function().name.is_empty()
 }
 
 /// Whether a node has a body to compare: bytes of code.
-fn bodied(node: &Node<'_>) -> bool {
-    node.function.size != 0
+fn bodied<T: Fingerprinted>(node: &Node<'_, T>) -> bool {
+    node.function().size != 0
 }
 
 /// Every function of `functions` as a node.
-fn nodes(functions: &[Function]) -> impl Iterator<Item = Node<'_>> {
+fn nodes<T>(functions: &[T]) -> impl Iterator<Item = Node<'_, T>> {
     functions
         .iter()
         .enumerate()
-        .map(|(place, function)| Node { place, function })
+        .map(|(place, item)| Node { place, item })
 }
 
 /// What a left function is paired with, and how.
-struct Found<'a> {
-    right: Node<'a>,
+struct Found<'a, T> {
+    right: Node<'a, T>,
     evidence: Evidence,
     identical: bool,
     similarity_ppm: u32,
 }
 
-struct State<'a> {
-    left: &'a [Function],
-    right: &'a [Function],
-    left_names: HashMap<&'a str, Node<'a>>,
-    right_names: HashMap<&'a str, Node<'a>>,
+struct State<'a, T> {
+    left: &'a [T],
+    right: &'a [T],
+    left_names: HashMap<&'a str, Node<'a, T>>,
+    right_names: HashMap<&'a str, Node<'a, T>>,
     /// The pair of every paired left function.
-    pairs: BTreeMap<Node<'a>, Found<'a>>,
-    right_paired: HashSet<Node<'a>>,
+    pairs: BTreeMap<Node<'a, T>, Found<'a, T>>,
+    right_paired: HashSet<Node<'a, T>>,
 }
 
-impl<'a> State<'a> {
-    fn new(left: &'a [Function], right: &'a [Function]) -> Self {
+impl<'a, T: Fingerprinted> State<'a, T> {
+    fn new(left: &'a [T], right: &'a [T]) -> Self {
         Self {
             left,
             right,
@@ -312,20 +377,20 @@ impl<'a> State<'a> {
 
     fn insert<E>(
         &mut self,
-        left: Node<'a>,
-        right: Node<'a>,
+        left: Node<'a, T>,
+        right: Node<'a, T>,
         evidence: Evidence,
         charge: &mut Charge<'_, E>,
     ) -> Result<(), E> {
-        let identical = left.function.code == right.function.code;
+        let identical = left.function().code == right.function().code;
         let similarity_ppm = match evidence {
             Evidence::Similar { ppm }
             | Evidence::Dominant { ppm, .. }
             | Evidence::Neighbourhood { ppm, .. } => ppm,
             _ if identical => 1_000_000,
             _ => {
-                charge(comparison(left.function, right.function))?;
-                similarity_ppm(&left.function.tokens, &right.function.tokens)
+                charge(comparison(left.function(), right.function()))?;
+                similarity_ppm(&left.function().tokens, &right.function().tokens)
             }
         };
         self.pairs.insert(
@@ -341,16 +406,16 @@ impl<'a> State<'a> {
         Ok(())
     }
 
-    fn unpaired_left(&self) -> impl Iterator<Item = Node<'a>> + '_ {
+    fn unpaired_left(&self) -> impl Iterator<Item = Node<'a, T>> + '_ {
         nodes(self.left).filter(|node| !self.pairs.contains_key(node))
     }
 
-    fn unpaired_right(&self) -> impl Iterator<Item = Node<'a>> + '_ {
+    fn unpaired_right(&self) -> impl Iterator<Item = Node<'a, T>> + '_ {
         nodes(self.right).filter(|node| !self.right_paired.contains(node))
     }
 
     fn pair_same_names<E>(&mut self, charge: &mut Charge<'_, E>) -> Result<(), E> {
-        let matches: Vec<(Node<'a>, Node<'a>)> = self
+        let matches: Vec<(Node<'a, T>, Node<'a, T>)> = self
             .left_names
             .iter()
             .filter_map(|(name, left)| self.right_names.get(name).map(|right| (*left, *right)))
@@ -365,22 +430,22 @@ impl<'a> State<'a> {
     /// the functions of both sides: no function is paired because its
     /// namesakes were paired before it.
     fn pair_same_demangled_names<E>(&mut self, charge: &mut Charge<'_, E>) -> Result<(), E> {
-        let unique = |nodes: Vec<Node<'a>>| {
-            let mut seen: BTreeMap<String, Option<Node<'a>>> = BTreeMap::new();
+        let unique = |nodes: Vec<Node<'a, T>>| {
+            let mut seen: BTreeMap<String, Option<Node<'a, T>>> = BTreeMap::new();
             for node in nodes {
-                seen.entry(oer_tools_analysis_elf::demangle(&node.function.name))
+                seen.entry(oer_tools_analysis_elf::demangle(&node.function().name))
                     .and_modify(|slot| *slot = None)
                     .or_insert(Some(node));
             }
             seen.into_iter()
                 .filter_map(|(name, node)| node.map(|node| (name, node)))
-                .collect::<BTreeMap<String, Node<'a>>>()
+                .collect::<BTreeMap<String, Node<'a, T>>>()
         };
-        let lefts: Vec<Node<'a>> = nodes(self.left).filter(named).collect();
-        let rights: Vec<Node<'a>> = nodes(self.right).filter(named).collect();
+        let lefts: Vec<Node<'a, T>> = nodes(self.left).filter(named).collect();
+        let rights: Vec<Node<'a, T>> = nodes(self.right).filter(named).collect();
         charge(units(lefts.len()).saturating_add(units(rights.len())))?;
         let rights = unique(rights);
-        let matches: Vec<(Node<'a>, Node<'a>)> = unique(lefts)
+        let matches: Vec<(Node<'a, T>, Node<'a, T>)> = unique(lefts)
             .iter()
             .filter_map(|(name, left)| rights.get(name).map(|right| (*left, *right)))
             .filter(|(left, right)| {
@@ -394,17 +459,17 @@ impl<'a> State<'a> {
     }
 
     fn pair_exact_bodies<E>(&mut self, charge: &mut Charge<'_, E>) -> Result<(), E> {
-        let mut left_bodies: HashMap<&str, Vec<Node<'a>>> = HashMap::new();
+        let mut left_bodies: HashMap<&str, Vec<Node<'a, T>>> = HashMap::new();
         for node in self.unpaired_left().filter(bodied) {
             left_bodies
-                .entry(node.function.code.as_str())
+                .entry(node.function().code.as_str())
                 .or_default()
                 .push(node);
         }
-        let mut right_bodies: HashMap<&str, Vec<Node<'a>>> = HashMap::new();
+        let mut right_bodies: HashMap<&str, Vec<Node<'a, T>>> = HashMap::new();
         for node in self.unpaired_right().filter(bodied) {
             right_bodies
-                .entry(node.function.code.as_str())
+                .entry(node.function().code.as_str())
                 .or_default()
                 .push(node);
         }
@@ -422,13 +487,13 @@ impl<'a> State<'a> {
 
     fn pair_call_graph<E>(&mut self, policy: Policy, charge: &mut Charge<'_, E>) -> Result<(), E> {
         // Rejected pairs are not voted for again.
-        let mut rejected: BTreeSet<(Node<'a>, Node<'a>)> = BTreeSet::new();
+        let mut rejected: BTreeSet<(Node<'a, T>, Node<'a, T>)> = BTreeSet::new();
         loop {
-            let mut votes: BTreeMap<Node<'a>, BTreeSet<Node<'a>>> = BTreeMap::new();
-            let mut voters: BTreeMap<Node<'a>, BTreeSet<Node<'a>>> = BTreeMap::new();
+            let mut votes: BTreeMap<Node<'a, T>, BTreeSet<Node<'a, T>>> = BTreeMap::new();
+            let mut voters: BTreeMap<Node<'a, T>, BTreeSet<Node<'a, T>>> = BTreeMap::new();
             for (caller, found) in &self.pairs {
                 let (left_calls, right_calls) =
-                    (&caller.function.calls, &found.right.function.calls);
+                    (&caller.function().calls, &found.right.function().calls);
                 // The alignment compares every left call with every right one.
                 charge(
                     units(left_calls.len())
@@ -455,19 +520,19 @@ impl<'a> State<'a> {
             }
             // A vote stands where its left function has no other candidate
             // and its right function no other voter.
-            let sole_candidates: BTreeSet<(Node<'a>, Node<'a>)> = votes
+            let sole_candidates: BTreeSet<(Node<'a, T>, Node<'a, T>)> = votes
                 .iter()
                 .filter_map(|(left, rights)| Some((*left, single(rights)?)))
                 .collect();
-            let accepted: Vec<(Node<'a>, Node<'a>)> = voters
+            let accepted: Vec<(Node<'a, T>, Node<'a, T>)> = voters
                 .iter()
                 .filter_map(|(right, lefts)| Some((single(lefts)?, *right)))
                 .filter(|vote| sole_candidates.contains(vote))
                 .collect();
             let mut progressed = false;
             for (left, right) in accepted {
-                charge(comparison(left.function, right.function))?;
-                let score = similarity_ppm(&left.function.tokens, &right.function.tokens);
+                charge(comparison(left.function(), right.function()))?;
+                let score = similarity_ppm(&left.function().tokens, &right.function().tokens);
                 if score < policy.call_graph_minimum_ppm {
                     rejected.insert((left, right));
                 } else {
@@ -536,25 +601,28 @@ impl<'a> State<'a> {
         policy: Policy,
         charge: &mut Charge<'_, E>,
     ) -> Result<(), E> {
-        let calls = |functions: &[Function]| {
-            units(functions.iter().map(|function| function.calls.len()).sum())
+        let calls = |functions: &[T]| {
+            functions
+                .iter()
+                .map(|function| units(function.fingerprint().calls.len()))
+                .fold(0, u64::saturating_add)
         };
         charge(calls(self.left).saturating_add(calls(self.right)))?;
         let left_calls = Calls::new(self.left, &self.left_names);
         let right_calls = Calls::new(self.right, &self.right_names);
-        let left_to_right: HashMap<Node<'a>, Node<'a>> = self
+        let left_to_right: HashMap<Node<'a, T>, Node<'a, T>> = self
             .pairs
             .iter()
             .map(|(left, found)| (*left, found.right))
             .collect();
-        let right_to_left: HashMap<Node<'a>, Node<'a>> = self
+        let right_to_left: HashMap<Node<'a, T>, Node<'a, T>> = self
             .pairs
             .iter()
             .map(|(left, found)| (found.right, *left))
             .collect();
-        let left_paired: HashSet<Node<'a>> = self.pairs.keys().copied().collect();
-        let mut accepted: Vec<(Node<'a>, Node<'a>, Evidence)> = Vec::new();
-        let lefts: Vec<Node<'a>> = self.unpaired_left().collect();
+        let left_paired: HashSet<Node<'a, T>> = self.pairs.keys().copied().collect();
+        let mut accepted: Vec<(Node<'a, T>, Node<'a, T>, Evidence)> = Vec::new();
+        let lefts: Vec<Node<'a, T>> = self.unpaired_left().collect();
         for left in lefts {
             let candidates = expected(
                 left,
@@ -590,15 +658,15 @@ impl<'a> State<'a> {
     /// The comparable unpaired right functions whose shingles best overlap
     /// `left`'s, at most [`PREFILTER_CANDIDATES`], the best first.
     fn prefiltered<E>(
-        left: Node<'a>,
-        rights: &[(Node<'a>, HashSet<u64>)],
+        left: Node<'a, T>,
+        rights: &[(Node<'a, T>, HashSet<u64>)],
         charge: &mut Charge<'_, E>,
-    ) -> Result<Vec<Node<'a>>, E> {
-        let shingles = left.function.shingles();
-        charge(units(left.function.tokens.len()))?;
-        let mut candidates: Vec<(u64, Node<'a>)> = Vec::new();
+    ) -> Result<Vec<Node<'a, T>>, E> {
+        let shingles = left.function().shingles();
+        charge(units(left.function().tokens.len()))?;
+        let mut candidates: Vec<(u64, Node<'a, T>)> = Vec::new();
         for (right, other) in rights {
-            if !comparable(left.function.size, right.function.size) {
+            if !comparable(left.function().size, right.function().size) {
                 continue;
             }
             charge(units(shingles.len()).saturating_add(units(other.len())))?;
@@ -613,11 +681,11 @@ impl<'a> State<'a> {
     fn right_shingles<E>(
         &self,
         charge: &mut Charge<'_, E>,
-    ) -> Result<Vec<(Node<'a>, HashSet<u64>)>, E> {
+    ) -> Result<Vec<(Node<'a, T>, HashSet<u64>)>, E> {
         let mut rights = Vec::new();
         for node in self.unpaired_right().filter(bodied) {
-            charge(units(node.function.tokens.len()))?;
-            rights.push((node, node.function.shingles()));
+            charge(units(node.function().tokens.len()))?;
+            rights.push((node, node.function().shingles()));
         }
         Ok(rights)
     }
@@ -625,18 +693,18 @@ impl<'a> State<'a> {
     fn pair_similar<E>(&mut self, policy: Policy, charge: &mut Charge<'_, E>) -> Result<(), E> {
         let rights = self.right_shingles(charge)?;
         // Best and second-best score per function, in both directions.
-        let mut best_right: HashMap<Node<'a>, (Node<'a>, u32, u32)> = HashMap::new();
-        let mut best_left: HashMap<Node<'a>, (Node<'a>, u32, u32)> = HashMap::new();
-        let lefts: Vec<Node<'a>> = self.unpaired_left().filter(bodied).collect();
+        let mut best_right: HashMap<Node<'a, T>, (Node<'a, T>, u32, u32)> = HashMap::new();
+        let mut best_left: HashMap<Node<'a, T>, (Node<'a, T>, u32, u32)> = HashMap::new();
+        let lefts: Vec<Node<'a, T>> = self.unpaired_left().filter(bodied).collect();
         for left in lefts {
             for right in Self::prefiltered(left, &rights, charge)? {
-                charge(comparison(left.function, right.function))?;
-                let score = similarity_ppm(&left.function.tokens, &right.function.tokens);
+                charge(comparison(left.function(), right.function()))?;
+                let score = similarity_ppm(&left.function().tokens, &right.function().tokens);
                 record(&mut best_right, left, right, score);
                 record(&mut best_left, right, left, score);
             }
         }
-        let accepted: Vec<(Node<'a>, Node<'a>, Evidence)> = best_right
+        let accepted: Vec<(Node<'a, T>, Node<'a, T>, Evidence)> = best_right
             .iter()
             .filter_map(|(left, (right, score, second))| {
                 let (back, _, back_second) = best_left.get(right)?;
@@ -678,95 +746,124 @@ impl<'a> State<'a> {
         Ok(())
     }
 
-    /// Every unpaired function of each side with its candidates: every
+    /// The answer for every function of each side: its pair, or its
+    /// candidates, every
     /// unpaired function of the other side that shares its symbol name, its
     /// demangled name where `names` pairs by it, or its body, or whose body
     /// reaches the lowest similarity a similarity step accepts (the smaller
     /// of the minimum and the dominance floor). Every unpaired pair of
     /// bodies is compared, unless the tokens they have in common bound
     /// their similarity below that floor.
-    fn unpaired<E>(
+    fn answers<E>(
         &self,
         names: Names,
         policy: Policy,
         charge: &mut Charge<'_, E>,
-    ) -> Result<[Vec<Unpaired>; 2], E> {
-        let lefts: Vec<Node<'a>> = self.unpaired_left().collect();
-        let rights: Vec<Node<'a>> = self.unpaired_right().collect();
+    ) -> Result<Correspondence<'a, T>, E> {
+        let lefts: Vec<Node<'a, T>> = self.unpaired_left().collect();
+        let rights: Vec<Node<'a, T>> = self.unpaired_right().collect();
         charge(units(lefts.len()).saturating_add(units(rights.len())))?;
         // The keys a candidate may share: the name, the demangled name, the
         // body.
-        let keys = |node: Node<'a>| {
+        let keys = |node: Node<'a, T>| {
             let mut keys = Vec::new();
             if named(&node) {
-                keys.push((0_u8, node.function.name.clone()));
+                keys.push((0_u8, node.function().name.clone()));
             }
             if bodied(&node) {
-                keys.push((2, node.function.code.clone()));
+                keys.push((2, node.function().code.clone()));
             }
             if named(&node) && names == Names::SymbolsThenDemangled {
-                keys.push((1, oer_tools_analysis_elf::demangle(&node.function.name)));
+                keys.push((1, oer_tools_analysis_elf::demangle(&node.function().name)));
             }
             keys
         };
-        let mut by_key: BTreeMap<(u8, String), Vec<usize>> = BTreeMap::new();
+        let mut by_key: BTreeMap<(u8, String), Vec<Node<'a, T>>> = BTreeMap::new();
         for right in &rights {
             for key in keys(*right) {
-                by_key.entry(key).or_default().push(right.place);
+                by_key.entry(key).or_default().push(*right);
             }
         }
-        let mut candidates: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-        let mut back: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+        let mut candidates: BTreeMap<Node<'a, T>, BTreeSet<Node<'a, T>>> = BTreeMap::new();
+        let mut back: BTreeMap<Node<'a, T>, BTreeSet<Node<'a, T>>> = BTreeMap::new();
         let floor = policy.minimum_ppm.min(policy.dominant_minimum_ppm);
-        let bodies: Vec<(Node<'a>, Tokens)> = rights
-            .iter()
-            .filter(|node| bodied(node))
-            .map(|node| (*node, Tokens::of(node.function)))
-            .collect();
         charge(
             rights
                 .iter()
-                .map(|node| units(node.function.tokens.len()))
+                .map(|node| units(node.function().tokens.len()))
                 .fold(0, u64::saturating_add),
         )?;
+        let bodies: Vec<(Node<'a, T>, Tokens)> = rights
+            .iter()
+            .filter(|node| bodied(node))
+            .map(|node| (*node, Tokens::of(node.function())))
+            .collect();
         for left in &lefts {
-            let mut found: BTreeSet<usize> = BTreeSet::new();
+            let mut found: BTreeSet<Node<'a, T>> = BTreeSet::new();
             for key in keys(*left) {
                 found.extend(by_key.get(&key).into_iter().flatten());
             }
             if bodied(left) {
-                let tokens = Tokens::of(left.function);
-                charge(units(left.function.tokens.len()))?;
+                let tokens = Tokens::of(left.function());
+                charge(units(left.function().tokens.len()))?;
                 for (right, other) in &bodies {
-                    charge(reading(left.function, right.function))?;
+                    charge(reading(left.function(), right.function()))?;
                     if !tokens.may_reach(other, floor) {
                         continue;
                     }
-                    charge(comparison(left.function, right.function))?;
-                    if similarity_ppm(&left.function.tokens, &right.function.tokens) >= floor {
-                        found.insert(right.place);
+                    charge(comparison(left.function(), right.function()))?;
+                    if similarity_ppm(&left.function().tokens, &right.function().tokens) >= floor {
+                        found.insert(*right);
                     }
                 }
             }
             for right in &found {
-                back.entry(*right).or_default().insert(left.place);
+                back.entry(*right).or_default().insert(*left);
             }
-            candidates.insert(left.place, found);
+            candidates.insert(*left, found);
         }
-        let listed = |nodes: &[Node<'a>], table: &mut BTreeMap<usize, BTreeSet<usize>>| {
-            nodes
-                .iter()
-                .map(|node| Unpaired {
-                    place: node.place,
-                    candidates: table
-                        .remove(&node.place)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .collect(),
-                })
-                .collect()
-        };
-        Ok([listed(&lefts, &mut candidates), listed(&rights, &mut back)])
+        // The answer of every function of a side, from its pair or from
+        // the candidates the listing above found for it.
+        let answered =
+            |side: &'a [T],
+             paired: &BTreeMap<Node<'a, T>, (Node<'a, T>, &Found<'a, T>)>,
+             listed: &mut BTreeMap<Node<'a, T>, BTreeSet<Node<'a, T>>>| {
+                nodes(side)
+                    .map(|node| Answer {
+                        function: node.member(),
+                        outcome: match paired.get(&node) {
+                            Some((counterpart, found)) => Outcome::Paired(Paired {
+                                counterpart: counterpart.member(),
+                                evidence: found.evidence,
+                                identical: found.identical,
+                                similarity_ppm: found.similarity_ppm,
+                            }),
+                            None => Outcome::Unpaired {
+                                candidates: listed
+                                    .remove(&node)
+                                    .into_iter()
+                                    .flatten()
+                                    .map(Node::member)
+                                    .collect(),
+                            },
+                        },
+                    })
+                    .collect()
+            };
+        let left_pairs: BTreeMap<Node<'a, T>, (Node<'a, T>, &Found<'a, T>)> = self
+            .pairs
+            .iter()
+            .map(|(left, found)| (*left, (found.right, found)))
+            .collect();
+        let right_pairs: BTreeMap<Node<'a, T>, (Node<'a, T>, &Found<'a, T>)> = self
+            .pairs
+            .iter()
+            .map(|(left, found)| (found.right, (*left, found)))
+            .collect();
+        Ok(Correspondence {
+            left: answered(self.left, &left_pairs, &mut candidates),
+            right: answered(self.right, &right_pairs, &mut back),
+        })
     }
 }
 
@@ -910,10 +1007,10 @@ fn anchors<L, R>(
     anchors
 }
 
-fn unique_names(functions: &[Function]) -> HashMap<&str, Node<'_>> {
-    let mut seen: HashMap<&str, Option<Node<'_>>> = HashMap::new();
+fn unique_names<T: Fingerprinted>(functions: &[T]) -> HashMap<&str, Node<'_, T>> {
+    let mut seen: HashMap<&str, Option<Node<'_, T>>> = HashMap::new();
     for node in nodes(functions).filter(named) {
-        seen.entry(node.function.name.as_str())
+        seen.entry(node.function().name.as_str())
             .and_modify(|slot| *slot = None)
             .or_insert(Some(node));
     }
@@ -922,7 +1019,7 @@ fn unique_names(functions: &[Function]) -> HashMap<&str, Node<'_>> {
         .collect()
 }
 
-fn single<'a>(set: &BTreeSet<Node<'a>>) -> Option<Node<'a>> {
+fn single<'a, T>(set: &BTreeSet<Node<'a, T>>) -> Option<Node<'a, T>> {
     let mut iter = set.iter();
     match (iter.next(), iter.next()) {
         (Some(value), None) => Some(*value),
@@ -958,10 +1055,10 @@ fn jaccard_ppm(left: &HashSet<u64>, right: &HashSet<u64>) -> u64 {
 }
 
 /// Keep the best candidate and the best score among the others.
-fn record<'a>(
-    table: &mut HashMap<Node<'a>, (Node<'a>, u32, u32)>,
-    key: Node<'a>,
-    candidate: Node<'a>,
+fn record<'a, T>(
+    table: &mut HashMap<Node<'a, T>, (Node<'a, T>, u32, u32)>,
+    key: Node<'a, T>,
+    candidate: Node<'a, T>,
     score: u32,
 ) {
     let entry = table.entry(key).or_insert((candidate, score, 0));
@@ -977,17 +1074,17 @@ fn record<'a>(
 /// Call relations between the uniquely named functions of one revision. A
 /// function that calls none of them, or that none of them calls, has no
 /// entry.
-struct Calls<'a> {
-    callees: HashMap<Node<'a>, BTreeSet<Node<'a>>>,
-    callers: HashMap<Node<'a>, BTreeSet<Node<'a>>>,
+struct Calls<'a, T> {
+    callees: HashMap<Node<'a, T>, BTreeSet<Node<'a, T>>>,
+    callers: HashMap<Node<'a, T>, BTreeSet<Node<'a, T>>>,
 }
 
-impl<'a> Calls<'a> {
-    fn new(functions: &'a [Function], names: &HashMap<&str, Node<'a>>) -> Self {
-        let mut callees: HashMap<Node<'a>, BTreeSet<Node<'a>>> = HashMap::new();
-        let mut callers: HashMap<Node<'a>, BTreeSet<Node<'a>>> = HashMap::new();
+impl<'a, T: Fingerprinted> Calls<'a, T> {
+    fn new(functions: &'a [T], names: &HashMap<&str, Node<'a, T>>) -> Self {
+        let mut callees: HashMap<Node<'a, T>, BTreeSet<Node<'a, T>>> = HashMap::new();
+        let mut callers: HashMap<Node<'a, T>, BTreeSet<Node<'a, T>>> = HashMap::new();
         for caller in nodes(functions) {
-            for callee in &caller.function.calls {
+            for callee in &caller.function().calls {
                 if let Some(&callee) = names.get(callee.as_str()) {
                     callees.entry(caller).or_default().insert(callee);
                     callers.entry(callee).or_default().insert(caller);
@@ -1001,16 +1098,16 @@ impl<'a> Calls<'a> {
 /// Unpaired functions of the other revision where `node` is expected, with
 /// the number of relations that support each: the callees of each paired
 /// caller's counterpart and the callers of each paired callee's counterpart.
-fn expected<'a>(
-    node: Node<'a>,
-    this: &Calls<'a>,
-    other: &Calls<'a>,
-    counterpart: &HashMap<Node<'a>, Node<'a>>,
-    other_paired: &HashSet<Node<'a>>,
-) -> Vec<(Node<'a>, usize)> {
+fn expected<'a, T>(
+    node: Node<'a, T>,
+    this: &Calls<'a, T>,
+    other: &Calls<'a, T>,
+    counterpart: &HashMap<Node<'a, T>, Node<'a, T>>,
+    other_paired: &HashSet<Node<'a, T>>,
+) -> Vec<(Node<'a, T>, usize)> {
     // Every candidate with the counterparts that expect it, one for each
     // relation it is expected through.
-    let mut expecting: BTreeMap<Node<'a>, Vec<Node<'a>>> = BTreeMap::new();
+    let mut expecting: BTreeMap<Node<'a, T>, Vec<Node<'a, T>>> = BTreeMap::new();
     let related = [
         (&this.callers, &other.callees),
         (&this.callees, &other.callers),
@@ -1041,23 +1138,23 @@ fn expected<'a>(
 /// The unique best expected candidate above the similarity floor, as
 /// (candidate, support, similarity): the most support, then the most similar
 /// body. A tie within the similarity margin leaves `node` unpaired.
-fn best_expected<'a, E>(
-    node: Node<'_>,
-    candidates: Vec<(Node<'a>, usize)>,
+fn best_expected<'a, T: Fingerprinted, E>(
+    node: Node<'_, T>,
+    candidates: Vec<(Node<'a, T>, usize)>,
     policy: Policy,
     charge: &mut Charge<'_, E>,
-) -> Result<Option<(Node<'a>, usize, u32)>, E> {
-    let body = node.function;
-    let mut scored: Vec<(usize, u32, Node<'a>)> = Vec::new();
+) -> Result<Option<(Node<'a, T>, usize, u32)>, E> {
+    let body = node.function();
+    let mut scored: Vec<(usize, u32, Node<'a, T>)> = Vec::new();
     if !bodied(&node) {
         return Ok(None);
     }
     for (candidate, support) in candidates {
-        if !bodied(&candidate) || !comparable(body.size, candidate.function.size) {
+        if !bodied(&candidate) || !comparable(body.size, candidate.function().size) {
             continue;
         }
-        charge(comparison(body, candidate.function))?;
-        let ppm = similarity_ppm(&body.tokens, &candidate.function.tokens);
+        charge(comparison(body, candidate.function()))?;
+        let ppm = similarity_ppm(&body.tokens, &candidate.function().tokens);
         if ppm >= policy.neighbourhood_minimum_ppm {
             scored.push((support, ppm, candidate));
         }
@@ -1078,7 +1175,7 @@ fn best_expected<'a, E>(
 #[cfg(test)]
 mod tests {
     use super::{
-        Correspondence, Evidence, Names, Policy, Unpaired, anchors, comparable, correlate,
+        Correspondence, Evidence, Names, Outcome, Policy, anchors, comparable, correlate,
         jaccard_ppm, rows,
     };
     use crate::fingerprint::Function;
@@ -1102,10 +1199,66 @@ mod tests {
         })
     }
 
-    fn correspond(left: &[Function], right: &[Function], names: Names) -> Correspondence {
+    /// A pair by the places of its functions.
+    #[derive(Debug)]
+    struct Placed {
+        left: usize,
+        right: usize,
+        evidence: Evidence,
+    }
+
+    /// A function no pair holds, by its place, with its candidates' places.
+    #[derive(Debug, Eq, PartialEq)]
+    struct Unpaired {
+        place: usize,
+        candidates: Vec<usize>,
+    }
+
+    /// What a correspondence answers, by places: its pairs from the left,
+    /// by right place, and the unpaired functions of each side.
+    struct Seen {
+        pairs: Vec<Placed>,
+        left: Vec<Unpaired>,
+        right: Vec<Unpaired>,
+    }
+
+    fn seen(correspondence: &Correspondence<'_, Function>) -> Seen {
+        let unpaired = |answers: &[super::Answer<'_, Function>]| {
+            answers
+                .iter()
+                .filter_map(|answer| match &answer.outcome {
+                    Outcome::Paired(_) => None,
+                    Outcome::Unpaired { candidates } => Some(Unpaired {
+                        place: answer.function.place(),
+                        candidates: candidates.iter().map(|c| c.place()).collect(),
+                    }),
+                })
+                .collect()
+        };
+        let mut pairs: Vec<Placed> = correspondence
+            .left()
+            .iter()
+            .filter_map(|answer| match &answer.outcome {
+                Outcome::Paired(paired) => Some(Placed {
+                    left: answer.function.place(),
+                    right: paired.counterpart.place(),
+                    evidence: paired.evidence,
+                }),
+                Outcome::Unpaired { .. } => None,
+            })
+            .collect();
+        pairs.sort_by_key(|pair| pair.right);
+        Seen {
+            pairs,
+            left: unpaired(correspondence.left()),
+            right: unpaired(correspondence.right()),
+        }
+    }
+
+    fn correspond(left: &[Function], right: &[Function], names: Names) -> Seen {
         let Ok(correspondence) =
-            correlate::<Infallible>(left, right, names, Policy::default(), &mut |_| Ok(()));
-        correspondence
+            correlate::<Infallible, _>(left, right, names, Policy::default(), &mut |_| Ok(()));
+        seen(&correspondence)
     }
 
     fn unpaired(place: usize, candidates: &[usize]) -> Unpaired {
@@ -1113,6 +1266,72 @@ mod tests {
             place,
             candidates: candidates.to_vec(),
         }
+    }
+
+    #[test]
+    fn every_function_of_each_side_has_one_answer_and_the_answers_agree() {
+        let left = [
+            function("a.o", 1, "kept", &[1, 2, 3, 4]),
+            function("a.o", 2, "f", &[5, 6, 7, 8]),
+            function("a.o", 3, "gone", &[20, 21, 22, 23]),
+        ];
+        let right = [
+            function("b.o", 1, "f", &[5, 6, 7, 9]),
+            function("b.o", 2, "f", &[5, 6, 7, 10]),
+            function("b.o", 3, "kept", &[1, 2, 3, 4]),
+        ];
+        let Ok(correspondence) = correlate::<Infallible, _>(
+            &left,
+            &right,
+            Names::Symbols,
+            Policy::default(),
+            &mut |_| Ok(()),
+        );
+        for (side, other, answers, others) in [
+            (&left, &right, correspondence.left(), correspondence.right()),
+            (&right, &left, correspondence.right(), correspondence.left()),
+        ] {
+            // One answer a function, in its side's order, for that function.
+            assert_eq!(answers.len(), side.len());
+            for (place, answer) in answers.iter().enumerate() {
+                assert_eq!(answer.function.place(), place);
+                assert!(std::ptr::eq(answer.function.function(), &side[place]));
+                match &answer.outcome {
+                    // A pair is answered from both sides.
+                    Outcome::Paired(paired) => {
+                        let counterpart = paired.counterpart.place();
+                        assert!(std::ptr::eq(
+                            paired.counterpart.function(),
+                            &other[counterpart]
+                        ));
+                        let Outcome::Paired(back) = &others[counterpart].outcome else {
+                            panic!("{:?}", others[counterpart]);
+                        };
+                        assert_eq!(back.counterpart.place(), place);
+                        assert_eq!(back.evidence, paired.evidence);
+                    }
+                    // A candidate is unpaired and names this one back.
+                    Outcome::Unpaired { candidates } => {
+                        for candidate in candidates {
+                            assert!(std::ptr::eq(
+                                candidate.function(),
+                                &other[candidate.place()]
+                            ));
+                            let Outcome::Unpaired { candidates: back } =
+                                &others[candidate.place()].outcome
+                            else {
+                                panic!("{:?}", others[candidate.place()]);
+                            };
+                            assert!(back.iter().any(|back| back.place() == place));
+                        }
+                    }
+                }
+            }
+        }
+        let seen = seen(&correspondence);
+        assert_eq!(seen.pairs.len(), 1);
+        assert_eq!(seen.left, [unpaired(1, &[0, 1]), unpaired(2, &[])]);
+        assert_eq!(seen.right, [unpaired(0, &[1]), unpaired(1, &[1])]);
     }
 
     const OLD_HASH: &str = "_ZN3foo4init17h0123456789abcdefE";
@@ -1282,7 +1501,7 @@ mod tests {
         let left = [function("a.o", 1, "f", &tokens)];
         let right = [function("a.o", 1, "g", &changed)];
         let mut spent = 0_u64;
-        let Ok(correspondence) = correlate::<Infallible>(
+        let Ok(correspondence) = correlate::<Infallible, _>(
             &left,
             &right,
             Names::Symbols,
@@ -1292,7 +1511,7 @@ mod tests {
                 Ok(())
             },
         );
-        assert_eq!(correspondence.pairs.len(), 1);
+        assert_eq!(seen(&correspondence).pairs.len(), 1);
         // At least the one body comparison of the pair, every token of one
         // against every token of the other.
         assert!(spent >= 30 * 30, "{spent}");
@@ -1368,7 +1587,8 @@ mod tests {
     /// The prefilter's cut among equal overlaps falls by place: of seven
     /// right functions that overlap the left one equally (none has a
     /// shingle), the six highest places are compared, and the most similar
-    /// one, at the lowest place, is not. Whether the cut keeps every tie is
+    /// one, at the lowest place, is not: the cut decides the pair, and the
+    /// better match stays unpaired with no candidate. Whether the cut keeps every tie is
     /// the owner's question: it changes the pairs of lineage's space of
     /// revisions. Kept here so that the change shows.
     #[test]

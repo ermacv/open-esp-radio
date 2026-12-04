@@ -332,7 +332,9 @@ functions of both builds, the same relocation-normalized body, the call
 graph, body similarity and the neighbourhood. Each pair carries how it was
 established (`evidence`). Apart from the similarity step's prefilter, which
 keeps six candidates by shingle overlap and among equal overlaps the
-higher places, a tie is never settled by choice: a function left unpaired
+higher places, so that a place can decide the pair and the function that
+matches better can stay unpaired with no candidate, its accesses all
+added, a tie is never settled by choice: a function left unpaired
 whose other build has candidates for it (functions of its name, its
 demangled name or its body, or alike enough to be paired) is `ambiguous`,
 listed with its candidates where it or a candidate has MMIO accesses or is
