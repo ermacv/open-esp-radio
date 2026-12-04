@@ -13,7 +13,6 @@ oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-tools-analysis-elf = { path = "../../../tools/analysis/elf" }
 oer-tools-hil-harness = { path = "../../../tools/hil/harness" }
 oer-tools-image-build = { path = "../../../tools/image/build" }
-oer-tools-os-durable = { path = "../../../tools/os/durable" }
 oer-tools-image-checks = { path = "../../../tools/image/checks" }
 oer-tools-image-esp-idf = { path = "../../../tools/image/esp-idf" }
 oer-tools-repository-checkout = { path = "../../../tools/repository/checkout" }

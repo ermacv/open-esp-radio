@@ -284,13 +284,10 @@ fn run(
 fn bundle(root: &std::path::Path, image: &str) -> Result<std::path::PathBuf, String> {
     use oer_tools_image_build::esp_idf::catalog;
     let build = catalog::current(root, image).map_err(text)?;
-    // The tree and the bundle are the host's.
-    let fs = &oer_tools_os_durable::Host;
-    let entries = catalog::entries(fs, root).map_err(text)?;
+    let entries = catalog::entries(root).map_err(text)?;
     let entry = catalog::entry(&entries, image).map_err(text)?;
     let output = oer_tools_image_esp_idf::output(root, &entry.project(root)).join("bundle");
-    let lease = oer_tools_image_build::exclusion::lease(&output).map_err(text)?;
-    let bundle = catalog::bundle(fs, lease, root, entry, &build).map_err(text)?;
+    let bundle = catalog::bundle(root, entry, &build, &output).map_err(text)?;
     eprintln!(
         "vendor: {image} {} ({})",
         build.application_sha256,
