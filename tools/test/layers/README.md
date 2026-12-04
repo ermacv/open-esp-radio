@@ -5,7 +5,10 @@
 [repository layout](../../../docs/repository-layout.md) from the workspace
 manifests and sources: package names, the unsafe boundary, the sans-IO lint
 catalogue, layer roles and their dependencies, protocol isolation, and the
-HAL's atoms. Every rule has synthetic cases beside it. Dependency rules read
+HAL's atoms. Every rule has synthetic cases beside it. A rule whose cases
+are trees of files reads through the tree its caller passes, an
+`oer-tools-os-durable` `FileSystem`: the checkout through `Host`, a synthetic
+tree through `Memory`, so no case writes a file. Dependency rules read
 normal dependencies, including optional, target-specific, aliased and
 inherited entries; development dependencies are outside them, and build
 dependencies count only where a rule says so.
