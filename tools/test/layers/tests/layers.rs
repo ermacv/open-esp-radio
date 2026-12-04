@@ -164,7 +164,7 @@ fn the_boundary_is_named_by_package_or_domain() {
         "tools/hil/link",
         "examples/wifi-station",
         "hil/images/aes",
-        "tools/lab/fixture-install",
+        "tools/lab/fixture-helpers",
     ] {
         assert!(!below_the_boundary(package), "{package}");
     }
@@ -11174,12 +11174,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/lab/cli/src/main.rs",
-        "clippy::exit",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/cli/src/main.rs",
         "clippy::let_underscore_must_use",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11293,25 +11287,13 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-install/src/bin/open-radio-fixture-install.rs",
+        "tools/lab/fixture-helpers/src/bin/open-radio-net-client.rs",
         "clippy::print_stderr",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-install/src/bin/open-radio-fixture-install.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/fixture-install/src/bin/open-radio-net-client.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/fixture-install/src/bin/open-radio-net-client.rs",
+        "tools/lab/fixture-helpers/src/bin/open-radio-net-client.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11324,25 +11306,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/lab/fixture/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/fixture/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/fixture/src/lib.rs",
         "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/lab/fixture/src/lib.rs",
-        "clippy::expect_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
@@ -11355,18 +11319,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/lab/fixture/src/lib.rs",
         "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/fixture/src/lib.rs",
-        "clippy::string_slice",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/fixture/src/lib.rs",
-        "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),

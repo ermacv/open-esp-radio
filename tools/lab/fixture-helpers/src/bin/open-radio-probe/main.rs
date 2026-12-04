@@ -1,4 +1,6 @@
-//! Privileged, finite probe generator. It never reconfigures the managed peer.
+//! Finite probe generator. It never reconfigures the managed peer. Its
+//! packet socket needs `CAP_NET_RAW`: it runs through the `linux-net`
+//! launcher (`tools/lab/linux-net/README.md`).
 #![expect(
     clippy::print_stdout,
     reason = "host tool: the rule covers the code an image reaches"
@@ -36,16 +38,6 @@ fn main() -> oer_tools_os_process::stub::Role<std::process::ExitCode> {
 }
 
 fn probe(parent: oer_tools_os_process::Parent) -> std::process::ExitCode {
-    #[cfg(target_os = "linux")]
-    let _software = match oer_tools_lab_fixture::launcher::enter(
-        oer_tools_lab_fixture::launcher::LaunchTarget::Probe,
-    ) {
-        Ok(lease) => lease,
-        Err(error) => {
-            eprintln!("probe software lease: {error}");
-            return std::process::ExitCode::FAILURE;
-        }
-    };
     #[cfg(target_os = "linux")]
     let result = linux::run(parent);
     #[cfg(not(target_os = "linux"))]

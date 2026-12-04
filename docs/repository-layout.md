@@ -30,8 +30,8 @@ tools/chip/profile/
 tools/hil/{cli, harness, link}/
 tools/image/{build, bundle, checks, cli, esp-idf, large-values, linker,
     stack}/
-tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers,
-    fixture-install, model, records, router, service}/
+tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers, model,
+    records, router, service}/
 tools/os/{clock, durable, process, serial}/
 tools/pins/{artifacts, cli}/
 tools/registers/{cli, contracts, generate, model}/

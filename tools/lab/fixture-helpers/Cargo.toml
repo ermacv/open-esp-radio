@@ -6,13 +6,14 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The finite Linux fixture helpers of the stand: the probe load"
+description = "The finite Linux fixture helpers of the stand: the station client of the network helper and the probe load"
 
 [dependencies]
-rustix = { workspace = true, features = ["event", "fs", "net", "process"] }
+rustix = { workspace = true, features = ["event", "fs", "net", "process", "time"] }
 oer-tools-lab-fixture = { path = "../fixture" }
 libc = { workspace = true }
 oer-tools-os-process = { path = "../../os/process", features = ["linux-socket"] }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [lints]

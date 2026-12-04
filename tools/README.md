@@ -21,9 +21,8 @@ tools/
   lab/        the stand: board/ the boards (their USB place, hub port, power, consoles,
               writes), router/ the lab router and its SSH, leases, fixtures, records/ the
               records the stand's programs exchange and store; cli/ is `cargo stand`,
-              fixture/ the Linux fixture contract (a library), fixture-install/ the
-              privileged installer and launchers, fixture-helpers/ the Linux helper
-              programs, linux-net/ their provider
+              fixture/ the Linux fixture contract (a library), fixture-helpers/ the
+              Linux helper programs, linux-net/ their provider
   hil/        link/ the host end of the HIL core, harness/ a scenario program's run,
               cli/ is `cargo hil` (scenarios: hil/scenarios/)
   vendor/     the ROM and library copies, lineage, provenance and the PHY archive audit; cli/ is
@@ -41,8 +40,7 @@ write-ahead log, no temporary file renamed over the old one, no sync of a
 file or a directory, and no repair of a torn last line. A file lock or a
 lease coordinates processes and stays. What a run killed midway leaves, the
 next run writes again or refuses with what a person must do. A rename stays
-only where a reader must never see a part: a live system file read by
-`sudo`, a running executable, a link a running launcher resolves. An existing
+only where a reader must never see a part: a running executable. An existing
 durability mechanism in a tool is debt to remove, never a precedent to
 repeat.
 

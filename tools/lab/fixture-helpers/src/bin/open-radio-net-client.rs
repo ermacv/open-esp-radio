@@ -1,4 +1,7 @@
-//! Finite root-owned client profile, DHCP hook and bounded DHCP/ping session.
+//! Finite client profile, DHCP hook and bounded DHCP/ping session of the
+//! `linux-net` helper, run by it under the operator with its ambient
+//! capabilities; its state is the helper's, in the operator's runtime
+//! directory (`oer_tools_lab_fixture::linux_net`).
 #![expect(
     clippy::print_stdout,
     reason = "host tool: the rule covers the code an image reaches"
@@ -33,17 +36,25 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::fs::MetadataExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::mpsc,
     time::{Duration, Instant},
 };
 
 type Result<T> = oer_tools_lab_fixture::Result<T>;
-const STATE: &str = "/run/open-radio-net";
-const LEASE: &str = "/run/open-radio-net/client-lease.json";
-const PID: &str = "/run/open-radio-net/client-session.json";
+
+/// The helper's state directory, which the helper made before it started
+/// this tool.
+fn state() -> Result<PathBuf> {
+    oer_tools_lab_fixture::linux_net::state_dir()
+}
+fn lease_path() -> Result<PathBuf> {
+    Ok(state()?.join("client-lease.json"))
+}
+fn session_path() -> Result<PathBuf> {
+    Ok(state()?.join("client-session.json"))
+}
 
 fn main() -> process::stub::Role<ExitCode> {
     process::route(helper)
@@ -67,13 +78,6 @@ fn run(parent: Parent) -> Result<()> {
         println!("{}", oer_tools_lab_fixture::network_client::CONTRACT);
         return Ok(());
     }
-    if !rustix::process::geteuid().is_root() {
-        return Err("station helper requires its finite root launcher".into());
-    }
-    let meta = fs::symlink_metadata(STATE)?;
-    if !meta.is_dir() || meta.uid() != 0 || meta.gid() != 0 || meta.mode() & 0o777 != 0o700 {
-        return Err("unsafe station state directory".into());
-    }
     match operation.as_str() {
         "profile" => profile(),
         "dhcp" => session(parent),
@@ -88,9 +92,9 @@ fn now() -> Result<u64> {
         rustix::time::clock_gettime(rustix::time::ClockId::Boottime).tv_sec,
     )?)
 }
-/// Write `bytes` to `path` plainly, a file of root alone (mode 0600). A
-/// reader that reads it while it is written may see a part, which does not
-/// parse and fails that read.
+/// Write `bytes` to `path` plainly, a file of the operator alone (mode
+/// 0600). A reader that reads it while it is written may see a part, which
+/// does not parse and fails that read.
 fn write_private(path: impl AsRef<Path>, bytes: &[u8]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt as _;
     let mut file = fs::OpenOptions::new()
@@ -121,7 +125,7 @@ fn ip(parent: Parent, arguments: &[&str]) -> Result<()> {
     Ok(())
 }
 fn deconfig(parent: Parent) -> Result<()> {
-    remove(LEASE)?;
+    remove(lease_path()?)?;
     ip(parent, &["-4", "address", "flush", "dev", "wlan0"])
 }
 fn profile() -> Result<()> {
@@ -129,11 +133,12 @@ fn profile() -> Result<()> {
     std::io::stdin().take(2049).read_to_string(&mut input)?;
     let p = Profile::parse(&input)?;
     write_private(
-        Path::new(STATE).join("client-pending.conf"),
-        p.supplicant()?.as_bytes(),
+        state()?.join("client-pending.conf"),
+        p.supplicant(&oer_tools_lab_fixture::linux_net::supplicant_dir()?)?
+            .as_bytes(),
     )?;
     write_private(
-        Path::new(STATE).join("client-pending.json"),
+        state()?.join("client-pending.json"),
         &serde_json::to_vec(&p.ipv4)?,
     )?;
     print!("{}", p.setup());
@@ -154,14 +159,14 @@ fn hook(parent: Parent, event: &str) -> Result<()> {
                     return Err(e);
                 }
             };
-            let previous = previous_lease(fs::read(LEASE))?;
+            let previous = previous_lease(fs::read(lease_path()?))?;
             if previous.is_none_or(|old| (old.address, old.prefix) != (lease.address, lease.prefix))
             {
                 deconfig(parent)?;
             }
             let cidr = format!("{}/{}", lease.address, lease.prefix);
             ip(parent, &["-4", "address", "replace", &cidr, "dev", "wlan0"])?;
-            write_private(LEASE, &serde_json::to_vec(&lease)?)?;
+            write_private(lease_path()?, &serde_json::to_vec(&lease)?)?;
             Ok(())
         }
     }
@@ -177,7 +182,7 @@ fn previous_lease(read: std::io::Result<Vec<u8>>) -> Result<Option<Lease>> {
     }
 }
 fn lease() -> Result<Lease> {
-    let bytes = fs::read(LEASE)?;
+    let bytes = fs::read(lease_path()?)?;
     if bytes.len() > 1024 {
         return Err("oversized station lease".into());
     }
@@ -212,14 +217,13 @@ impl Session {
     /// until after the close.
     fn start(parent: Parent) -> Result<Self> {
         let config: Ipv4 =
-            serde_json::from_slice(&fs::read(Path::new(STATE).join("client-network.json"))?)?;
+            serde_json::from_slice(&fs::read(state()?.join("client-network.json"))?)?;
         if !matches!(config, Ipv4::Dhcp {}) {
             return Err("station profile does not request DHCP".into());
         }
         deconfig(parent)?;
         let exe = std::env::current_exe()?;
-        let generation = exe.parent().ok_or("station helper has no generation")?;
-        let mut cmd = Program::new(generation.join("udhcpc"));
+        let mut cmd = Program::new(oer_tools_lab_fixture::linux_net::UDHCPC);
         cmd.args([
             "-f", "-R", "-n", "-t", "5", "-T", "3", "-A", "1", "-i", "wlan0", "-s",
         ])
@@ -244,7 +248,7 @@ impl Session {
         self.closed = true;
         let child = self.child.stop();
         let address = deconfig(self.parent);
-        let marker = remove(PID);
+        let marker = session_path().and_then(remove);
         let disconnect = disconnect(self.parent);
         released(child?)?;
         address?;
@@ -321,13 +325,10 @@ fn ended<T>(body: Result<T>, close: Result<()>) -> Result<T> {
 fn disconnect(parent: Parent) -> Result<()> {
     let result = process::output(
         parent,
-        Program::new("/usr/bin/wpa_cli").args([
-            "-p",
-            "/run/open-radio-wpa-control",
-            "-i",
-            "wlan0",
-            "disconnect",
-        ]),
+        Program::new("/usr/bin/wpa_cli")
+            .arg("-p")
+            .arg(oer_tools_lab_fixture::linux_net::supplicant_dir()?)
+            .args(["-i", "wlan0", "disconnect"]),
         Duration::from_secs(5),
     )?;
     if !result.status.success() || String::from_utf8_lossy(&result.stdout).trim() != "OK" {
@@ -352,7 +353,7 @@ fn session(parent: Parent) -> Result<()> {
     // Declared before the session, so that a panic's unwinding closes the
     // session before the lock's destructor gives the lock back.
     let lock = process::lock::FileLock::try_acquire(
-        &Path::new(STATE).join("client-session.lock"),
+        &state()?.join("client-session.lock"),
         process::lock::Mode::Exclusive,
         process::lock::Moved::Fixed,
     )?
@@ -374,7 +375,7 @@ fn serve(session: &mut Session) -> Result<Leave> {
         start_ticks: process::proc::start_ticks(std::process::id())
             .ok_or("cannot identify station session")?,
     };
-    write_private(PID, &serde_json::to_vec(&owner)?)?;
+    write_private(session_path()?, &serde_json::to_vec(&owner)?)?;
     let deadline = Deadline::after(Instant::now(), Duration::from_secs(30));
     loop {
         process::check_cancelled()?;
@@ -455,7 +456,7 @@ fn serve(session: &mut Session) -> Result<Leave> {
 }
 
 fn stop(parent: Parent) -> Result<()> {
-    let record = match fs::read(PID) {
+    let record = match fs::read(session_path()?) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
@@ -496,7 +497,7 @@ fn stop(parent: Parent) -> Result<()> {
         }
     }
     deconfig(parent)?;
-    remove(PID)?;
+    remove(session_path()?)?;
     Ok(())
 }
 

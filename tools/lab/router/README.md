@@ -314,22 +314,12 @@ unmanaged-devices=interface-name:wlan0
 ```
 
 `nmcli -t -f DEVICE,STATE device` then shows `wlan0` as `unmanaged` (or
-not at all). For a run only, a fixture writes
-`/run/NetworkManager/conf.d/90-open-radio-hil.conf`, ran
-`nmcli general reload conf` and `nmcli device set wlan0 managed no`, and
-removes the file (and sets `managed yes`) on release:
-
-```ini
-[device-open-radio-hil]
-match-device=interface-name:wlan0
-managed=0
-```
-
-`nmcli device set … managed no` alone is not enough: it binds one netdev,
-and every recreated `wlan0` is a new device that NetworkManager took back
-and reconnected mid-handshake. A reconnect between `ip link set down` and
-the nl80211 type or channel change gives `EBUSY` and leaves a monitor
-interface without a channel.
+not at all); `cargo stand doctor` checks both. The setting cannot be
+overruled: it holds for every netdev named `wlan0`, also one a fixture
+recreates, so NetworkManager neither claims nor reconnects it and a fixture
+changes nothing of NetworkManager's. A reconnect between `ip link set down`
+and the nl80211 type or channel change would give `EBUSY` and leave a
+monitor interface without a channel.
 
 ### hostapd (Linux access point fixture)
 

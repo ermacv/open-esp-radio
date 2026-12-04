@@ -27,7 +27,8 @@ pub(crate) enum StandCli {
         verify_power: Option<String>,
     },
     /// Check the host around the stand file: the file itself, `uhubctl`
-    /// without sudo and NetworkManager leaving `wlan0` alone.
+    /// without sudo, NetworkManager leaving `wlan0` alone and the
+    /// `linux-net` helper's one-time setup.
     Doctor,
 }
 

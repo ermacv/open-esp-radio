@@ -1,9 +1,12 @@
 //! Whether the host is set up for the stand: the stand file and its chip
 //! profiles, the repository's udev rule that lets the stand's user switch
-//! hub ports, `uhubctl` reaching every stand hub without sudo, and
-//! NetworkManager leaving `wlan0` to the fixtures.
+//! hub ports, `uhubctl` reaching every stand hub without sudo,
+//! NetworkManager leaving `wlan0` to the fixtures, and the one-time root
+//! setup of the `linux-net` helper (`linux_net`).
 
 use std::{path::Path, time::Duration};
+
+mod linux_net;
 
 use oer_tools_lab_model::Stand;
 
@@ -62,6 +65,7 @@ pub fn doctor(parent: oer_tools_os_process::Parent, root: &Path, path: &Path) ->
         .map_err(|error| format!("{error}; install it with sudo and reload NetworkManager").into()),
     ));
     checks.push(check("wlan0 unmanaged", wlan0_unmanaged(parent)));
+    checks.extend(linux_net::checks(root));
     checks
 }
 

@@ -744,12 +744,11 @@ invalid header.
 ## The host's operating-system bindings
 
 `oer-tools-os-process` holds the host's raw system calls that rustix does not
-make safe: `launch_handoff` for the descriptor a fixed launcher passes its
-helper across `exec` (the LAB service adopts the socket systemd hands it the
-same way), and, behind the `linux-socket` feature, `linux_socket` for the
-link-layer address. `oer-tools-os-serial`
-takes an open serial port's descriptor; it is its own crate so that the root
-fixture installer, which links `oer-tools-os-process`, does not link `serialport`.
+make safe: `launch_handoff` for the descriptor passed across `exec` (the LAB
+service adopts the socket systemd hands it), and, behind the `linux-socket`
+feature, `linux_socket` for the link-layer address. `oer-tools-os-serial`
+takes an open serial port's descriptor; it is its own crate so that the
+fixture helpers, which link `oer-tools-os-process`, do not link `serialport`.
 
 ## Firmware and platform code below the boundary
 

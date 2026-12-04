@@ -1,6 +1,6 @@
 //! `cargo stand`: the shared stand's own commands — the queue and leases,
 //! boards and their service, owners, preemption, the stand file against the
-//! host, the host fixtures and their software installation. HIL test
+//! host, the host fixtures and the pinned builds of their daemons. HIL test
 //! commands are `cargo hil`, which builds on the stand's libraries; this
 //! binary links none of HIL.
 #![expect(
@@ -21,10 +21,6 @@
 )]
 #![expect(
     let_underscore_drop,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::exit,
     reason = "host tool: the rule covers the code an image reaches"
 )]
 #![expect(
@@ -61,7 +57,6 @@
 mod board;
 mod command;
 mod discover;
-mod fixture_install;
 mod init;
 mod install;
 mod local_fixtures;
@@ -146,19 +141,10 @@ enum StandFileCli {
     },
 }
 
-/// `cargo stand fixture install|build-hostapd|build-udhcpc`.
+/// `cargo stand fixture build-hostapd|build-udhcpc`.
 #[derive(clap::Parser)]
 #[command(name = "cargo stand fixture", no_binary_name = true)]
 enum FixtureCli {
-    /// Prepare and install one versioned Linux fixture software bundle.
-    Install {
-        /// Finite Linux fixture provider to provision.
-        #[arg(long, value_enum)]
-        provider: oer_tools_lab_fixture::Provider,
-        /// Print the offline plan without executing any installer step.
-        #[arg(long)]
-        dry_run: bool,
-    },
     /// Build the pinned hostapd with explicit HIL coexistence policy support.
     BuildHostapd,
     /// Build the pinned DHCP client without root or radio access.
@@ -229,10 +215,6 @@ fn run(parent: oer_tools_os_process::Parent) -> Result<ExitCode> {
             print!("{}", oer_tools_lab_model::equipment::describe(&remote));
             println!("Host fixtures:");
             print!("{}", oer_tools_lab_model::equipment::describe(&local));
-            Ok(ExitCode::SUCCESS)
-        }
-        Some(StandCommand::Fixture(FixtureCli::Install { provider, dry_run })) => {
-            fixture_install::run(parent, &ctx.root, provider, dry_run)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(StandCommand::StandFile(StandFileCli::Convert { output, in_place })) => {

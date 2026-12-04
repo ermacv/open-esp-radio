@@ -131,6 +131,16 @@ pub struct Scenario {
     /// alone), shared when they turn a radio on, exclusive when they
     /// measure it.
     pub(crate) air: Option<oer_tools_lab_records::claims::Mode>,
+    /// Whether its cases drive the stand's Linux station.
+    pub(crate) station: Station,
+}
+
+/// Whether a scenario's cases drive the stand host's Linux station, the
+/// `linux-net` helper's `wlan0`, which a run then claims exclusively.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Station {
+    Unused,
+    LinuxNet,
 }
 
 impl Scenario {
@@ -146,6 +156,7 @@ impl Scenario {
             name,
             devices: Devices::One(Role::new("dut", image, services)),
             air: None,
+            station: Station::Unused,
         }
     }
 
@@ -156,6 +167,7 @@ impl Scenario {
             name,
             devices: Devices::Roles(roles),
             air: None,
+            station: Station::Unused,
         }
     }
 
@@ -180,6 +192,15 @@ impl Scenario {
     pub const fn using_air_exclusively(self) -> Self {
         Self {
             air: Some(oer_tools_lab_records::claims::Mode::Exclusive),
+            ..self
+        }
+    }
+
+    /// This scenario, whose cases drive the stand's Linux station: a run
+    /// claims it exclusively, so no other run drives it meanwhile.
+    pub const fn using_linux_net_station(self) -> Self {
+        Self {
+            station: Station::LinuxNet,
             ..self
         }
     }

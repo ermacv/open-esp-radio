@@ -11,6 +11,7 @@ description = "The HIL Wi-Fi access-point scenario: the image's access point ser
 [dependencies]
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-tools-hil-harness = { path = "../../../tools/hil/harness" }
+oer-tools-lab-fixture = { path = "../../../tools/lab/fixture" }
 oer-tools-lab-model = { path = "../../../tools/lab/model" }
 oer-hil-services-wifi-access-point = { path = "../../services/wifi-access-point" }
 heapless = "0.9.3"
