@@ -3,10 +3,9 @@
 `oer-tools-analysis-blobray-application` owns the operations Blobray performs over executables
 its caller gives as bytes, inside the caller's process. Its internal
 dependencies are [domain](../blobray-domain/README.md),
-[artifacts](../blobray-artifacts/README.md), [analysis](../blobray-analysis/README.md) and
-[verification](../blobray-verification/README.md), and
-[ELF classification](../elf/src/classify.rs). It does not depend on a concrete
-ISA backend or linker adapter: both are injected.
+[artifacts](../blobray-artifacts/README.md), [analysis](../blobray-analysis/README.md)
+and [ELF classification](../elf/src/classify.rs). It does not depend on a
+concrete ISA decoder: it is injected.
 
 Every operation takes `in_process::Executable` values, a `WorkingMemory` and a
 `RunControl`, and returns or streams its result; nothing is retained after it
@@ -24,7 +23,7 @@ each object once: `inventory` returns the `ArtifactInventory`, and the other
 operations visit members through the same cursor. A thin archive member and a
 malformed member payload are members with a diagnostic; broken framing ends
 enumeration and marks the membership incomplete. See
-[inventory](../cli/reference/inventory-linking/README.md#inventory).
+[inventory](../cli/reference/inventory/README.md#inventory).
 
 ## Library analysis and register accesses
 
@@ -66,82 +65,9 @@ symbol, section, flag and header classification comes from
 queries and parsed ELF views use the same type and flag classifications;
 `classify::is_riscv32_little_endian` owns their shared machine/header profile.
 
-## Linking and ROM companions
-
-`linking` owns the synthetic image policy and the `LinkerHost` port. `link`
-materializes the request's selected objects in a private `LinkWorkspace`, passes
-layout, exact ordered members, roots and companion definitions to an identified
-`static-analysis-elf-link-v1` adapter, and validates every linker claim:
-normalized placement and extraction evidence must prove the exact entry and root
-occurrences, and the ELF must pass structural validation. `LinkOutputSink`
-receives raw output, normalized observations and the reaped seekable ELF.
-Application never parses linker-specific map text. `companions` validates exact
-ROM function and data definitions; `proposal` trial-links a request and proposes
-them from ordered candidate executables. See
-[linked images](../cli/reference/inventory-linking/README.md#synthetic-linked-images)
-and [ROM companions](../cli/reference/analysis/README.md#explicit-rom-companions).
-
 ## Data export
 
 `data::export` resolves one exact object and borrows every selected range from
 one prepared object; it returns the bytes with per-span provenance and
 relocation counts and never applies a relocation. See
 [captured data](../cli/reference/registers-data/README.md#captured-data-tables-and-coefficients).
-
-## Concrete execution
-
-Concrete execution runs only inside the calling process, over caller-supplied
-executable bytes. `in_process` exposes it:
-`verify` for a request, `vendor` for its vendor side alone, whose results a
-later `verify` of the same vendor side reuses, and `coverage` over the results.
-`execution` loads the executables and runs a resolved request;
-`execution_memory` owns mutable session regions, initialization state and
-bounded events. `Executor` is injected from domain; application has no concrete
-ISA dependency. The pure verification crate owns comparison and the
-independent record validation `verify` and `vendor` apply to every run. See
-[execution and comparison](../cli/reference/execution/README.md#concrete-execution-and-comparison)
-for stateful lifetimes, resource obligations and claim limits.
-
-`execution_coverage` accumulates the code one side reaches over all its
-sessions; `code_coverage` compares that with the static closure of the vendor
-roots for `in_process::coverage`. With
-dependence requested, `execution_steps` records each replacement session's
-step log and `dependence` derives which executed instructions the compared
-observations depend on. Image patches replace replacement bytes in every
-session without a rebuild. See
-[in-process verification](../cli/reference/execution/README.md#in-process-verification).
-
-Concrete invocation setup owns the aligned stack argument area and its knownness.
-Explicit unknown words invalidate seeded bytes before execution. Domain validates
-physical ABI word capacity/placement; the backend receives optional a0–a7 words.
-All setup and phase resets share the execution budget and request.
-
-Each concrete session owns one exact four-byte LR reservation. SC always clears
-it and checks write permissions; overlapping successful writes invalidate it.
-AMO updates validate/admit before invoking backend arithmetic once. The environment
-executes one hart in program order; reservations reset between phases and atomic
-MMIO is unsupported.
-
-Execution cold phases recreate captured mappings; warm phases retain writable ELF
-and session RAM. Phase RAM and stack release after comparison.
-An incomplete phase blocks warm successors; a cold phase starts another independent
-chain within the same budget. Live RAM lifetime changes conflict.
-
-All execution goals resolve in the executable their symbol names by content
-before sessions are allocated. Early goals close
-a phase without claiming return or callee-body execution; warm successors start
-their own entry with only session-owned memory retained.
-
-`devices` owns admitted configuration/state, exact sorted ports and phase/session closure. Session snapshots model participation before releasing closed instances; verification sees both code outcomes and due model obligations. Warm continuation cannot redeclare a live id. All models use the shared execution/replay path and budget.
-
-`external_calls` owns immutable response copies, admitted instances and cursors. `execution_memory::execution_calls` validates complete effects, writes only checked normal memory, and owns bounded allocations. Phase/session closure and call evidence share the execution budget and capacity.
-
-`execution_memory::execution_observation` admits and captures exact selected normal
-memory at the phase stop before releasing phase owners. It preserves unchanged,
-unknown and unavailable bytes in bounded chunks, without device reads. Snapshot
-capacity lives through comparison and is released on recycle. Each
-comparison case supplies its own relation to verification; no frontend composes it.
-
-Effect contracts and layout projections are reviewed outside Blobray and reach
-a comparison by content through `in_process::verify`, which validates each
-selected contract against the request.

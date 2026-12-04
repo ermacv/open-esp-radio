@@ -31,11 +31,7 @@ pub struct LocalBudgetExceeded {
 pub enum RunPhase {
     PrepareObject,
     PrepareSection,
-    Execute,
-    Compare,
     Materialize,
-    Link,
-    ValidateImage,
     AnalyzeFunction,
     AnalyzeValues,
     #[default]

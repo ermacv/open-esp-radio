@@ -495,11 +495,6 @@ impl<'data> Elf<'data> {
         Ok(elf)
     }
 
-    /// Whether the file is an executable.
-    pub fn is_executable(&self) -> bool {
-        self.file.kind() == object::ObjectKind::Executable
-    }
-
     /// Whether the file is a relocatable object.
     pub fn is_relocatable(&self) -> bool {
         self.file.kind() == object::ObjectKind::Relocatable

@@ -2464,7 +2464,6 @@ dependencies = [
  "oer-tools-analysis-blobray-analysis",
  "oer-tools-analysis-blobray-artifacts",
  "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-blobray-verification",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-analysis",
  "oer-tools-analysis-riscv-lift",
@@ -2493,25 +2492,6 @@ version = "0.1.0"
 dependencies = [
  "oer-tools-analysis-riscv-model",
  "serde",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "oer-tools-analysis-blobray-riscv"
-version = "0.1.0"
-dependencies = [
- "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-riscv-decode",
- "oer-tools-analysis-riscv-lift",
- "oer-tools-analysis-riscv-model",
-]
-
-[[package]]
-name = "oer-tools-analysis-blobray-verification"
-version = "0.1.0"
-dependencies = [
- "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-riscv-model",
 ]
 
 [[package]]
@@ -2523,7 +2503,6 @@ dependencies = [
  "oer-chips-family-facts",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-blobray-riscv",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-pins-artifacts",

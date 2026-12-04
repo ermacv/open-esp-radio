@@ -1,4 +1,4 @@
-//! The code and data regions of an image layout. No tool discovery or I/O.
+//! A bounded RV32 address region. No tool discovery or I/O.
 use crate::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -19,32 +19,5 @@ impl ImageRegion {
                 .checked_add(length)
                 .zip(self.end())
                 .is_some_and(|(end, limit)| end <= limit)
-    }
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ImageLayout {
-    pub code: ImageRegion,
-    pub data: ImageRegion,
-}
-impl ImageLayout {
-    pub fn validate(&self) -> Result<()> {
-        for region in [self.code, self.data] {
-            if region.length == 0 || region.start % 4096 != 0 || region.end().is_none() {
-                return Err(Error::new(
-                    ErrorCode::InvalidRequest,
-                    "image regions must be nonempty, page-aligned and within RV32",
-                ));
-            }
-        }
-        if u64::from(self.code.start) < self.data.end().unwrap()
-            && u64::from(self.data.start) < self.code.end().unwrap()
-        {
-            return Err(Error::new(
-                ErrorCode::InvalidRequest,
-                "image regions overlap",
-            ));
-        }
-        Ok(())
     }
 }

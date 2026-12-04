@@ -11,12 +11,11 @@ Decoding belongs to [`oer-tools-analysis-riscv-decode`](../riscv-decode/README.m
 selected with every extension it decodes: ESP-IDF builds the ESP32-S31 for
 `rv32imafc_zba_zbb_zbs_zcb_zcmp_zcmt` with Zicsr, and only the Zcmt table
 jumps stay undecoded. Integer and Zcb memory forms lift to single operations;
-`IntegerOp::evaluate` in the model is the one concrete definition that
-analysis and execution share. The Zcmp forms move several registers and lift
-to `Unsupported`, so abstract analysis keeps a gap for them while concrete
-execution runs them: pushes store the listed registers from `s11` down to `ra`
-below `sp`, pops load them back, and the returning forms return through `ra`,
-as the decoded flow states.
+`IntegerOp::evaluate` in the model is the one concrete definition the
+analyses share. The Zcmp forms move several registers and lift to
+`Unsupported`, so abstract analysis keeps a gap for them: pushes store the
+listed registers from `s11` down to `ra` below `sp`, pops load them back, and
+the returning forms return through `ra`, as the decoded flow states.
 
 The FP register file is not modeled: single-precision loads and stores lift to
 `FloatLoad`/`FloatStore` accesses through their integer base, a form with an
@@ -31,8 +30,7 @@ register.
 
 The decoder and semantic identities (`policy-7` and `values-10`, each over
 rv-asm 0.2.1) cover every behavior below; any change to decoding or lifting
-changes its identity. `decode_instruction` is the decoding Blobray's executor
-shares.
+changes its identity.
 
 `is_base_instruction` shares the provenance consumers' classification of
 `Instruction::Base`, including expanded compressed RV32IMAC forms. It

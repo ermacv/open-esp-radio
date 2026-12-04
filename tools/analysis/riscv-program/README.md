@@ -5,9 +5,8 @@
 [`oer-tools-analysis-riscv-model`](../riscv-model/README.md): its ELF
 floating-point ABI (`abi`), the `ProgramView` of its memory and the file-backed
 constants it serves as `ImageMemory` to the
-[analysis](../riscv-analysis/README.md), its code symbols
-(`code_symbols`, `code_symbol_at`) and its executable sections. It performs
-no loading, relocation or execution, and has no filesystem access.
+[analysis](../riscv-analysis/README.md) and its executable sections. It
+performs no loading, relocation or execution, and has no filesystem access.
 
 `facts::ImageFacts` reads, in one parse under the caller's `WorkingMemory`
 and `RunControl`, the facts of a static executable that more than one
@@ -63,12 +62,6 @@ static image over its `ImageFacts`: a labelled `.LJTI*` table is the run of
 words the link kept relocated from its label, with or without a bound; a
 sized read-only data object is its words; with a bound, the bound's count
 of read-only words.
-
-`execution_segments` lends validated static RV32 ELF segment bytes to a caller's
-admitted loader. Execution loads the segments themselves, so its profile stays
-over them: overlapping mappings, writable code, dynamic loading, thread-local
-storage and runtime relocations are refused, and input capacity is admitted. Borrowed bytes expire after the callback; application owns any copied
-mutable memory. This port performs no relocation, model selection or execution.
 
 Function analysis uses shared mapping-symbol validation and
 admitted interval storage. Only local zero-sized `$d`/`$x` markers authorize data

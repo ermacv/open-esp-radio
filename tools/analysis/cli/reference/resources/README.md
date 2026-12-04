@@ -26,9 +26,7 @@ checkpoint. Charges are admission costs before work, not CPU instruction counts.
 Repeated execution with the same inputs and policy has the same work cost. ELF
 string scans, explicit table loops and hashing have cooperative checkpoints.
 Opaque third-party calls, allocator operations and filesystem calls are not
-interruptible inside the call. A wait on the linker process polls it with
-checkpoints, so an expired deadline stops the link and the linker is killed and
-reaped.
+interruptible inside the call.
 
 The run position records the phase and the physical input/member/table/entry
 ordinals and artifact digest reached. The phases include starting,

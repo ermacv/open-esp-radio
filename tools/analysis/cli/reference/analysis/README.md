@@ -135,7 +135,7 @@ or conditional branch) relocation's own offset; a site never takes another
 transfer's state, so a jump the analysis kept no state for has no arguments.
 Both `call-arguments` and `callers` select transfer records against exact
 addresses of named `STT_FUNC` or absolute (`SHN_ABS`, including `PROVIDE`)
-symbols from every executable input, including ROM companions. Function
+symbols from every executable input, a ROM image included. Function
 symbols need not have a size. A matching image-address transfer is `transfer`;
 a matching address in a finite target set is `transfer-may`, with
 `alternatives` giving the full number of possible targets. Tail transfers are
@@ -290,7 +290,7 @@ is no execution or equivalence claim, no interprocedural engine and no
 computation reused between calls.
 
 Domain owns values and the ISA port; artifacts lends captured code and
-structural ELF facts; `oer-tools-analysis-blobray-riscv` interprets instructions and
+structural ELF facts; `oer-tools-analysis-riscv-lift` interprets instructions and
 relocations; `oer-tools-analysis-blobray-analysis` builds local graphs and coverage. Application
 enumerates objects, prepares each object once for all its functions and owns
 the visit. No analysis or backend module opens a path. Graph allocations
@@ -309,8 +309,7 @@ neither writable nor executable, and from writable sections only inside the
 caller's [read-only windows](#read-only-windows), an assertion about the
 chip's memory map that no section flag makes. Single-precision
 instructions are decoded and lifted for their integer and memory effects only;
-the FP register file is not modeled. Concrete execution uses the separate
-[execution contract](../execution/README.md#concrete-execution-and-comparison).
+the FP register file is not modeled.
 
 ### Structural decoding
 
@@ -493,50 +492,3 @@ signed metadata offsets use checked i64 arithmetic. An overflowing metadata
 expression becomes unknown. Both linked calls and relocation-identified tail
 calls are opaque effects at the transfer instruction; their AUIPC upper alone
 is not a resolved address or an unknown relocation diagnostic.
-
-## Explicit ROM companions
-
-Synthetic linking does not treat a linked ROM ET_EXEC as a relocatable input.
-Instead a `LinkRequest` selects exact ROM functions or data objects as
-external definitions in `companions`, by `SymbolId` in a companion executable
-given beside the link inputs.
-
-`LinkRequest.absent` names at most 64 undefined symbols no given input
-defines, such as a C library routine only a never-reached diagnostic path
-calls. Each resolves to the unmapped `ABSENT_SYMBOL_ADDRESS`, so executing or
-accessing it stops with an execution gap; an absent name that is also a
-companion fails.
-
-At most 64 companion definitions are allowed; undefined symbols, symbols that
-are neither functions nor data objects, duplicate names, collisions with link
-input definitions and addresses inside the synthetic placements fail.
-Definitions are validated against captured executable bytes; no stub
-implementation is emitted. This address-only acquisition checks the exact
-physical symbol table, declared nonzero function extent, allocated code section
-and unique executable file-backed load mapping. Non-executable data sharing the
-virtual address, TLS/dynamic metadata and executable mappings elsewhere in the
-carrier do not become a runtime dependency. A definition neither loads that
-carrier nor proves its code can execute under the static-image profile.
-A data object (`STT_OBJECT`) needs a nonzero extent inside one non-executable,
-non-TLS `PROGBITS`/`NOBITS` section with a nonzero address. ROM interface
-storage is often declared without `SHF_ALLOC` or a load mapping, so neither is
-required: the definition grants the address only, never the data bytes.
-Code placement uses ELF allocation/execution flags, including vendor sections
-whose names are not `.text`. Other unresolved symbols remain linker failures.
-
-`linking::propose_companions` finds the definitions a request needs instead of
-a hand-kept list. It trial-links the request, with its explicit companions
-applied and unresolved names permitted, reads every name the closure leaves
-undefined from the trial image, and resolves each one in the candidate
-executables in the given order. A name resolves to the first candidate that
-defines it. Within that candidate a single global or weak function or data
-object is taken, or a single local one when no global or weak one exists.
-Several definitions of the chosen binding, or none in any candidate, leave the
-name unresolved. Candidates must be distinct executables outside the link
-inputs. The proposal grants nothing: the caller copies the exact selections
-into its link request. A hidden undefined name cannot be left for a companion
-and fails the trial link.
-
-Definitions do not map ROM into writable memory or authorize execution.
-Concrete comparison uses the separate
-[execution contract](../execution/README.md#concrete-execution-and-comparison).

@@ -10,10 +10,8 @@ Reference application owners, content identities, result assessment and native f
 | --- | --- |
 | [domain](../../../blobray-domain/README.md) | Identities, records, limits and portable control/stream ports |
 | [artifacts](../../../blobray-artifacts/README.md) | ELF/AR inventory over borrowed captured bytes |
-| [verification](../../../blobray-verification/README.md) | Concrete observation comparison and verdicts |
 | [analysis](../../../blobray-analysis/README.md) | Code closure and register navigation over the shared function analysis |
-| [riscv](../../../blobray-riscv/README.md) | Concrete RV32 execution over the shared decoder and lifter |
-| [application](../../../blobray-application/README.md) | Operations over given executables: inventory, library analysis, linking, data and in-process comparison |
+| [application](../../../blobray-application/README.md) | Operations over given executables: inventory, library analysis and data |
 | [cli](../../src/main.rs) | CLI rendering and host composition |
 
 Which crate may depend on which, the `oer-riscv-*` crates of the
@@ -24,8 +22,7 @@ Every operation is a function call over `oer_tools_analysis_blobray_application:
 values, a `WorkingMemory` and a `RunControl`; the
 [contracts](../../../blobray-docs/design/contracts.md#operations-in-process) list them.
 Libraries do not discover executables, install signal handlers or change
-process-global state. The host supplies the decoder/executor and the linker
-adapter.
+process-global state. The host supplies the decoder.
 
 ## Identity and schema 1
 
@@ -40,7 +37,7 @@ Inventory retains sections, static/dynamic symbols including null/local/weak/
 common/undefined entries, raw metadata and REL/RELA references. Malformed names,
 invalid references, unreadable members and unknown remaining membership are
 explicit diagnostics. Packed RELR decoding and nested archive expansion are
-unsupported. Inventory never chooses linker definitions or proves equivalence.
+unsupported. Inventory never chooses linker definitions.
 The initial interpretation target is `riscv32-ilp32`; structural ELF32/64 reading
 is independent of target execution support.
 
@@ -63,8 +60,6 @@ schema.
 | `call-arguments` | `CALL_ARGUMENTS_SCHEMA` 7 | `{schema, analysis_resources, inputs, abi, call_summaries, pointer_chains?, read_only, symbols, callers, blocked, partial, partial_causes, gaps}`; each site carries `kind`, `destination` and `alternatives` alongside `offset`, `target`, `arguments` |
 | `symbols` | `SYMBOLS_SCHEMA` 2 | `{schema, analysis_resources, inputs, symbols}` |
 | `strings` | `STRINGS_SCHEMA` 2 | `{schema, analysis_resources, inputs, strings}` |
-| Linked image manifest | 4 | `ImageManifest` |
-| Execution request | `EXECUTION_SCHEMA` 25 | `ExecutionRequest` |
 | Errors | 1 | `{schema:1, error:{code, message, memory}}` on stderr |
 
 `partial_causes` is `{decoding, control_flow, references, opaque_calls,
