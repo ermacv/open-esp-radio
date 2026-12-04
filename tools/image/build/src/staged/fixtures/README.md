@@ -18,7 +18,9 @@ image segment header, and the product's
 in `../../../tests/toolchain.rs` makes that link and compares it with
 `bootstrap-loader.elf`, byte for byte. It hands lld the object and the
 scripts as memfds of the test process, and lld starts at the checkout's
-root, so `rust-toolchain.toml` pins it as it pins Cargo. Its build,
+root. lld's path comes from the sysroot the pinned rustc prints when the
+test asks it in its own working directory, so it is the pinned
+toolchain's when the test runs under Cargo, and only then. Its build,
 `<target>/tmp/toolchain-loader-mappings-<pid>/` (`<target>` the Cargo
 target directory, `target` unless `CARGO_TARGET_DIR` moves it), holds
 lld's output alone, `split-true/loader.elf` and `split-false/loader.elf`.

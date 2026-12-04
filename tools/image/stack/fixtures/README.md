@@ -88,8 +88,11 @@ with the rest.
 `../tests/fixtures.rs` rebuilds every fixture from its sources, each into
 its own directory of the build `stack-fixtures-<pid>` of the test process,
 and compares the result with `fixture.elf`, byte for byte. Every program
-starts at the checkout's root, so `rust-toolchain.toml` pins rustc and its
-tools as it pins Cargo's. rustc and llc read their sources on standard
+starts at the checkout's root, so `rust-toolchain.toml` pins rustc as it
+pins Cargo's. The paths of lld, llvm-objcopy and llc come from the sysroot
+rustc prints when the test asks it in its own working directory, so they
+are the pinned toolchain's when the test runs under Cargo, and only then.
+rustc and llc read their sources on standard
 input; each program writes only its output, which a later program of the
 same fixture's build may read (the rlib, the object, the linked ELF). A
 change to a source, to the build or to the kept sections fails that test.

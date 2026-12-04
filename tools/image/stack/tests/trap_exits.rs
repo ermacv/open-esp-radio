@@ -9,9 +9,11 @@
 //! by the pinned `rustc` as images assemble them: every entry passes the
 //! entry and exit checks, and each way of losing the interrupted state
 //! fails them. The program reaches rustc on its standard input; the
-//! generated files and the (mutated) `vectors.s` it includes are memfds of
-//! this process, and rustc writes only the linked program, into a build
-//! directory of the test's own under `CARGO_TARGET_TMPDIR`.
+//! product's sources it compiles (taken by `include_str!`), the generated
+//! files and the (mutated) `vectors.s` it includes are memfds of this
+//! process, which it names by `#[path]`, `include!` and `include_str!`.
+//! rustc writes only the linked program, into the process's build
+//! `trap-exits-<n>-<pid>` under `CARGO_TARGET_TMPDIR`.
 
 use std::io::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -72,10 +74,39 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     let markers = held("vector-markers.rs", chip.vector_markers().as_bytes());
     let symbols = held("stack-symbols.rs", chip.stack_symbols().as_bytes());
     let vectors = held("vectors.s", vectors.as_bytes());
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let riscv = root.join("portable/riscv/src/lib.rs");
-    let volatile = root.join("portable/mmio/src/volatile.rs");
-    let tcontrol = root.join("chips/family/platform/runtime/src/stacks/tcontrol.rs");
+    // The product's modules, compiled in and held: `oer-portable-riscv`'s
+    // crate root names its three file modules by their memfds.
+    let clic = held(
+        "clic.rs",
+        include_str!("../../../../portable/riscv/src/clic.rs").as_bytes(),
+    );
+    let hart = held(
+        "hart.rs",
+        include_str!("../../../../portable/riscv/src/hart.rs").as_bytes(),
+    );
+    let instructions = held(
+        "instructions.rs",
+        include_str!("../../../../portable/riscv/src/instructions.rs").as_bytes(),
+    );
+    let mut architecture = include_str!("../../../../portable/riscv/src/lib.rs").to_owned();
+    for (module, held) in [
+        ("pub mod clic;\n", &clic),
+        ("mod hart;\n", &hart),
+        ("mod instructions;\n", &instructions),
+    ] {
+        assert_eq!(architecture.matches(module).count(), 1, "{module}");
+        architecture = architecture.replace(module, &format!("#[path = {:?}]\n{module}", held.1));
+    }
+    let riscv = held("riscv.rs", architecture.as_bytes());
+    let volatile = held(
+        "volatile.rs",
+        include_str!("../../../../portable/mmio/src/volatile.rs").as_bytes(),
+    );
+    let tcontrol = held(
+        "tcontrol.rs",
+        include_str!("../../../../chips/family/platform/runtime/src/stacks/tcontrol.rs").as_bytes(),
+    );
+    let (riscv, volatile, tcontrol) = (&riscv.1, &volatile.1, &tcontrol.1);
     // Compile the runtime's frame declaration and assembly invocation verbatim:
     // adding or changing an operand must affect this fixture as well. Only the
     // includes change, to this test's generated files and mutations.

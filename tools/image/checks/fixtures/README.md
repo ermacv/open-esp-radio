@@ -34,7 +34,10 @@ rebuilds the three, each into its own directory of the process's build
 `<target>/tmp/checks-fixtures-<pid>/` (`<target>` is the Cargo target
 directory, `target` unless `CARGO_TARGET_DIR` moves it), and compares each
 with `fixture.elf`, byte for byte. Every program starts at the checkout's
-root, so `rust-toolchain.toml` pins it as it pins Cargo. Its programs read
+root, so `rust-toolchain.toml` pins rustc as it pins Cargo. The paths of
+lld and llvm-objcopy come from the sysroot rustc prints when the test asks
+it in its own working directory, so they are the pinned toolchain's when
+the test runs under Cargo, and only then. Its programs read
 their sources on standard input and the objects and the script the test
 makes for lld as memfds of the test process. Each program writes only its
 output into the fixture's directory, and a later program of the same
