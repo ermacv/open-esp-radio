@@ -46,8 +46,8 @@ umask of 0o022; `..` is resolved by name, and it has no links or owners.
   `xdg::path` or, where a tool has its own override variable,
   `xdg::overridable`.
 
-It depends only on `serde`, `serde_json` and `sha2`, and with
-`test-support` on `rustix` for the error numbers of `Memory`.
+It depends only on `serde`, `serde_json`, `sha2` and `rustix`, whose error
+numbers `Memory` answers with.
 
 ```console
 cargo test -p oer-tools-os-durable

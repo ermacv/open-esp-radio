@@ -10,16 +10,13 @@ description = "Durable host files: atomic replacement, content digests, timestam
 
 [features]
 # The file system in memory (`Memory`) other packages' tests pass.
-test-support = ["dep:rustix"]
+test-support = []
 
 [dependencies]
-rustix = { workspace = true, optional = true, features = ["std"] }
+rustix = { workspace = true, features = ["std"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-
-[dev-dependencies]
-rustix = { workspace = true, features = ["std"] }
 
 [lints]
 workspace = true
