@@ -898,10 +898,10 @@ fn a_grant_the_service_cannot_record_is_refused() {
     let fake = Fake::new();
     let service = open(&fs, &fake);
     service.wait_until(ready);
-    // The state's directory refuses a new file, as the kernel refuses one
-    // in a directory the service may not write.
+    // The state's file refuses its write, as the kernel refuses a file the
+    // service may not write.
     fs.fail(
-        oer_tools_os_durable::Operation::CreateNew,
+        oer_tools_os_durable::Operation::Create,
         Fault::Refuse(Errno::ACCESS),
     );
     let refused = client(&service).acquire(request("ann"), &mut |_| {});

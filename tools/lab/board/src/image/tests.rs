@@ -123,6 +123,33 @@ fn a_write_replaces_a_receipt_of_another_schema() {
 }
 
 #[test]
+fn a_receipt_cut_short_carries_nothing_and_the_next_write_replaces_it() {
+    use oer_tools_os_durable::{Errno, Fault, Operation};
+    let access = device();
+    let fs = Memory::new();
+    let store = Store::at(Arc::new(fs.clone()), RECEIPTS);
+    written(&store, &access, "image").started().unwrap();
+    fs.fail(
+        Operation::Write,
+        Fault::Short {
+            written: 7,
+            error: Errno::NOSPC,
+        },
+    );
+    let error = store.begin(&access, "test", at()).unwrap_err().to_string();
+    assert!(error.starts_with("write /data/oer/devices/"), "{error}");
+    fs.heal();
+    // The part left is no receipt: never "unknown, so carried".
+    let error = store.started(&access).unwrap_err().to_string();
+    assert!(error.contains("unreadable image receipt"), "{error}");
+    assert_eq!(store.begin(&access, "test", at()).unwrap(), 1);
+    assert!(matches!(
+        store.state(&access).unwrap(),
+        Some(State::Writing { .. })
+    ));
+}
+
+#[test]
 fn a_write_past_the_store_voids_what_the_board_is_said_to_carry() {
     let store = Store::at(Arc::new(Memory::new()), RECEIPTS);
     let access = device();

@@ -100,13 +100,28 @@ service's flash and for `cargo stand lease --flashed`; `Journal::record_by`
 records every other change and refuses a flash. The board image store's
 receipts decide what a board currently carries. The JSON-lines files keep
 their newest 2000 records once they exceed 1 MiB. A record is committed by
-its newline: a write cut short leaves a torn tail, which the next append,
-trim or rename of an owner cuts off and keeps beside the file as
+its newline. In the board journal a write cut short leaves a torn tail,
+which its next append or trim cuts off and keeps beside the file as
 `<file>.torn-at-<offset>-<unix ms>`; the service reports each cut on its
-standard error. The board journal's appends are
-synced, under its lock `board.lock`; the history's are not, and its one
-writer is the service. The newest flash is read strictly, a committed
-line that does not parse failing it; history views skip such lines.
+standard error. The board journal's appends are synced, under its lock
+`board.lock`. The history is written plainly by its one writer, the
+service: a line cut short is glued to the next record, and history views
+skip the line that does not parse. Its trim and an owner's rename rewrite
+it in place, so a kill during either can lose the history; it is
+telemetry. The newest flash is read strictly, a
+committed line that does not parse failing it.
+
+`service.json` and `owners.json` are written plainly, in place. A
+`service.json` cut short, by a kill or by a save refused midway while the
+service runs (a full disk), does not parse and refuses the service's next
+start, never read as a new state: removing it starts the service with no
+holders, balances, maintenance or readiness. An import cut short has not
+renamed the earlier arbiter's directory, and `cargo stand install` imports
+it again over the part. `owners.json` is written under `owners.lock`
+and read without it. A registry that does not parse is refused with its
+remedy: if a `cargo stand owner set` is running, run again; otherwise remove
+it and register each checkout again. It is the registry's only copy, so a
+cut one is never rewritten.
 
 ## Limitations
 

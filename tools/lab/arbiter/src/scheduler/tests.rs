@@ -243,6 +243,7 @@ fn the_whole_stand_waits_for_every_resource() {
 fn a_restart_ends_held_leases_and_recovers_their_resources_first() {
     let fs = oer_tools_os_durable::Memory::new();
     let path = std::path::Path::new("/arbiter/state.json");
+    fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     let mut scheduler = ready();
     let held = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
     grant(&mut scheduler);
@@ -271,6 +272,7 @@ fn a_restart_ends_held_leases_and_recovers_their_resources_first() {
 fn a_restart_runs_an_unfinished_recovery_again_under_a_new_generation() {
     let fs = oer_tools_os_durable::Memory::new();
     let path = std::path::Path::new("/arbiter/state.json");
+    fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     let mut scheduler = ready();
     let first = scheduler.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
     grant(&mut scheduler);
@@ -299,35 +301,68 @@ fn a_restart_runs_an_unfinished_recovery_again_under_a_new_generation() {
 fn a_state_of_another_schema_is_refused() {
     let fs = oer_tools_os_durable::Memory::new();
     let path = std::path::Path::new("/arbiter/state.json");
+    fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     fs.put(path, br#"{"schema": 1}"#).unwrap();
     let error = Scheduler::open(&fs, path, stand(), NOW).unwrap_err();
     assert!(error.to_string().contains("schema 1"), "{error}");
 }
 
 #[test]
-fn a_state_that_cannot_be_read_or_saved_is_an_error_and_the_saved_one_stays() {
+fn a_state_that_cannot_be_read_or_saved_is_an_error_never_a_new_one() {
     use oer_tools_os_durable::{Errno, Fault, Operation};
     let fs = oer_tools_os_durable::Memory::new();
     let path = std::path::Path::new("/arbiter/state.json");
+    fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     let (scheduler, _) = Scheduler::open(&fs, path, stand(), NOW).unwrap();
     scheduler.save(&fs, path).unwrap();
-    let saved = fs.read(path).unwrap();
     // A state that cannot be read is never taken for a new one.
     fs.fail(Operation::Read, Fault::Refuse(Errno::ACCESS));
     let error = Scheduler::open(&fs, path, stand(), NOW).unwrap_err();
     let error = error.downcast_ref::<std::io::Error>().unwrap();
     assert_eq!(error.raw_os_error(), Some(Errno::ACCESS.raw_os_error()));
     fs.heal();
-    // A save refused before its rename leaves the saved state.
+    // A save that cannot open the file is an error.
     let (mut changed, _) = Scheduler::open(&fs, path, stand(), NOW).unwrap();
     changed.enqueue(queued("ann", vec![Claim::board(&A[6..])]), 1);
-    fs.fail(Operation::Rename, Fault::Refuse(Errno::NOSPC));
-    assert!(changed.save(&fs, path).is_err());
-    assert_eq!(fs.read(path).unwrap(), saved);
+    fs.fail(Operation::Create, Fault::Refuse(Errno::ACCESS));
+    let error = changed.save(&fs, path).unwrap_err().to_string();
+    assert!(
+        error.starts_with("write /arbiter/state.json: Permission denied"),
+        "{error}"
+    );
     fs.heal();
+    // A save cut short, or cut before its first byte, leaves a part that
+    // the next start refuses, never reads as a new state.
+    for written in [0, 9] {
+        fs.fail(
+            Operation::Write,
+            Fault::Short {
+                written,
+                error: Errno::NOSPC,
+            },
+        );
+        assert!(changed.save(&fs, path).is_err());
+        fs.heal();
+        assert_eq!(fs.read(path).unwrap().len(), written);
+        let refused = Scheduler::open(&fs, path, stand(), NOW)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.starts_with("/arbiter/state.json does not parse")
+                && refused.ends_with(
+                    "remove it and the service starts with no holders, balances, maintenance \
+                     or readiness"
+                ),
+            "{refused}"
+        );
+    }
+    // The next save writes it whole.
     changed.save(&fs, path).unwrap();
-    fs.crash();
-    assert_ne!(fs.read(path).unwrap(), saved);
+    assert_eq!(
+        fs.read(path).unwrap(),
+        serde_json::to_vec_pretty(&changed.state).unwrap()
+    );
+    assert!(Scheduler::open(&fs, path, stand(), NOW).is_ok());
 }
 
 #[test]
@@ -369,6 +404,7 @@ fn a_merged_owner_keeps_one_balance() {
 fn a_restart_confirms_ready_resources_again_and_leaves_unavailable_ones() {
     let fs = oer_tools_os_durable::Memory::new();
     let path = std::path::Path::new("/arbiter/state.json");
+    fs.create_dir(std::path::Path::new("/arbiter")).unwrap();
     let mut scheduler = ready();
     let b = scheduler.release(B);
     assert!(b.is_none());

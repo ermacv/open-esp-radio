@@ -158,7 +158,7 @@ fn host_name() -> String {
         .unwrap_or_else(|| "stand".to_owned())
 }
 
-/// Write `text` to `path`, readable by its owner only.
+/// Write `text` to `path` plainly, readable by its owner only.
 pub(crate) fn write_private(path: &Path, text: &str) -> Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -174,6 +174,5 @@ pub(crate) fn write_private(path: &Path, text: &str) -> Result<()> {
     // A replaced file keeps the mode it had: hold it to 0600 too.
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     file.write_all(text.as_bytes())?;
-    file.sync_all()?;
     Ok(())
 }

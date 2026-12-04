@@ -1,59 +1,82 @@
 //! Completed leases, the input of duration estimates and the status report.
+//!
+//! The history is telemetry, written plainly: a line cut short is glued to
+//! the next record, and the readers skip the one line that does not parse.
+//! Its one writer is the LAB service (its instance lock, `service.lock`),
+//! which writes under its state's mutex.
 
-use std::{path::Path, time::SystemTime};
+use std::path::Path;
 
 use oer_tools_lab_records::history::LeaseRecord;
-use oer_tools_os_durable::{
-    FileSystem,
-    jsonl::{Durability, Repair},
-};
+use oer_tools_os_durable::{Creation, FileSystem};
 
 /// A history larger than this keeps only its newest records.
 const MAX_BYTES: u64 = 1 << 20;
 const RETAINED_RECORDS: usize = 2000;
 
-/// Append `record` to the history at `path` of `fs`, keeping it bounded,
-/// and answer what a torn tail's cut kept, under `now`. The history is
-/// telemetry: the append is not synced. Its one writer is the LAB service (its instance
-/// lock, `service.lock`), which appends under its state's mutex; that also
-/// serializes the rewrite that bounds the file.
-pub fn append(
-    fs: &dyn FileSystem,
-    path: &Path,
-    record: &LeaseRecord,
-    now: SystemTime,
-) -> crate::Result<Repair> {
-    let appended = oer_tools_os_durable::jsonl::append(fs, path, record, Durability::Cached, now)?;
+/// Append `record` as one line of the history at `path` of `fs`, in a
+/// directory that exists, keeping it bounded: past [`MAX_BYTES`] the
+/// history is written again with its newest [`RETAINED_RECORDS`] readable
+/// records.
+pub fn append(fs: &dyn FileSystem, path: &Path, record: &LeaseRecord) -> crate::Result<()> {
+    let mut line = serde_json::to_vec(record)?;
+    line.push(b'\n');
+    let opened = match fs.open_append(path, Creation::New) {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            fs.open_append(path, Creation::Existing)
+        }
+        opened => opened,
+    };
+    opened
+        .map_err(|error| format!("open {}: {error}", path.display()))?
+        .write_all(&line)
+        .map_err(|error| format!("append to {}: {error}", path.display()))?;
     if fs.metadata(path)?.len <= MAX_BYTES {
-        return Ok(appended);
+        return Ok(());
     }
-    let trimmed =
-        oer_tools_os_durable::jsonl::retain_newest::<LeaseRecord>(fs, path, RETAINED_RECORDS, now)?;
-    Ok(crate::journal::first_cut(appended, trimmed))
+    let records = read(fs, path)?;
+    // Fewer records than retained are all kept: nothing is older than them.
+    let older = records.len().saturating_sub(RETAINED_RECORDS);
+    let mut text = Vec::new();
+    for record in records.iter().skip(older) {
+        text.extend(serde_json::to_vec(record)?);
+        text.push(b'\n');
+    }
+    write(fs, path, &text)
 }
 
-/// Name `new` wherever the history at `path` of `fs` names `old`, and
-/// answer what a torn tail's cut kept, under `now`. Lines this build cannot read are kept as they
-/// are. Its writer is the history's one writer, under the state's mutex
-/// (see [`append`]).
-pub fn rename_owner(
-    fs: &dyn FileSystem,
-    path: &Path,
-    old: &str,
-    new: &str,
-    now: SystemTime,
-) -> crate::Result<Repair> {
-    oer_tools_os_durable::jsonl::rewrite(
-        fs,
-        path,
-        |mut record: LeaseRecord| {
-            (record.owner == old).then(|| {
+/// Name `new` wherever the history at `path` of `fs` names `old`; a
+/// history that does not exist is not made. A line this build cannot read
+/// stays byte for byte, and blank lines, which are no records, are
+/// dropped. Its writer is the history's one writer, under the state's
+/// mutex (see [`append`]).
+pub fn rename_owner(fs: &dyn FileSystem, path: &Path, old: &str, new: &str) -> crate::Result<()> {
+    let bytes = match fs.read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut text = Vec::with_capacity(bytes.len());
+    for line in bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+    {
+        match serde_json::from_slice::<LeaseRecord>(line) {
+            Ok(mut record) if record.owner == old => {
                 new.clone_into(&mut record.owner);
-                record
-            })
-        },
-        now,
-    )
+                text.extend(serde_json::to_vec(&record)?);
+            }
+            Ok(_) | Err(_) => text.extend_from_slice(line),
+        }
+        text.push(b'\n');
+    }
+    write(fs, path, &text)
+}
+
+/// Write the history at `path` of `fs` again as `text`, plainly.
+fn write(fs: &dyn FileSystem, path: &Path, text: &[u8]) -> crate::Result<()> {
+    oer_tools_os_durable::write(fs, path, text, oer_tools_os_durable::NEW_FILE_MODE)
+        .map_err(|error| format!("write {}: {error}", path.display()).into())
 }
 
 /// The lease history, a telemetry view (estimates, status): lines another
@@ -68,10 +91,14 @@ mod tests {
     use super::*;
     use oer_tools_lab_records::history::LeaseOutcome;
     use oer_tools_os_durable::Memory;
-    use std::sync::Arc;
 
-    fn at() -> SystemTime {
-        std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_000_000)
+    const HISTORY: &str = "/arbiter/history.jsonl";
+
+    /// A file system with the arbiter's directory, and the history's path.
+    fn arbiter() -> (Memory, &'static Path) {
+        let fs = Memory::new();
+        fs.create_dir(Path::new("/arbiter")).unwrap();
+        (fs, Path::new(HISTORY))
     }
 
     fn record(owner: &str, outcome: LeaseOutcome) -> LeaseRecord {
@@ -92,8 +119,8 @@ mod tests {
         }
     }
 
-    /// `bytes` added at the end of `path`, as another writer or a crash
-    /// left them.
+    /// `bytes` added at the end of `path`, as another writer or a write
+    /// cut short left them.
     fn add(fs: &Memory, path: &Path, bytes: &[u8]) {
         let mut all = fs.read(path).unwrap();
         all.extend_from_slice(bytes);
@@ -102,50 +129,45 @@ mod tests {
 
     #[test]
     fn history_skips_unreadable_lines_and_stays_bounded() {
-        let fs = Memory::new();
-        let path = Path::new("/arbiter/history.jsonl");
+        let (fs, path) = arbiter();
         assert!(read(&fs, path).unwrap().is_empty());
         let record = record("phy", LeaseOutcome::Released);
-        append(&fs, path, &record, at()).unwrap();
+        append(&fs, path, &record).unwrap();
         add(&fs, path, b"{\"future\":true}\n");
-        append(&fs, path, &record, at()).unwrap();
+        append(&fs, path, &record).unwrap();
         assert_eq!(read(&fs, path).unwrap(), [record.clone(), record.clone()]);
         // Past its size the history keeps its newest records.
+        let mut line = serde_json::to_vec(&record).unwrap();
+        line.push(b'\n');
         while fs.metadata(path).unwrap().len <= MAX_BYTES {
-            oer_tools_os_durable::jsonl::append(&fs, path, &record, Durability::Cached, at())
-                .unwrap();
+            add(&fs, path, &line);
         }
         assert!(read(&fs, path).unwrap().len() > RETAINED_RECORDS);
-        append(&fs, path, &record, at()).unwrap();
+        append(&fs, path, &record).unwrap();
         assert_eq!(read(&fs, path).unwrap().len(), RETAINED_RECORDS);
     }
 
     #[test]
-    fn the_service_appends_to_a_history_with_a_torn_tail_without_loss() {
-        let fs = Arc::new(Memory::new());
-        let path = crate::Arbiter::at(fs.clone(), "/arbiter")
-            .unwrap()
-            .history_path();
-        let record = record("phy", LeaseOutcome::Abandoned);
-        assert_eq!(append(&*fs, &path, &record, at()).unwrap(), Repair::Clean);
-        add(&fs, &path, b"{\"id\":2,\"own");
-        assert_eq!(read(&*fs, &path).unwrap(), std::slice::from_ref(&record));
-        let Repair::Cut(kept) = append(&*fs, &path, &record, at()).unwrap() else {
-            panic!("the torn tail was not cut");
-        };
-        assert_eq!(fs.read(&kept.path).unwrap(), b"{\"id\":2,\"own");
-        assert_eq!(read(&*fs, &path).unwrap(), [record.clone(), record]);
+    fn a_line_cut_short_costs_the_record_glued_to_it_alone() {
+        let (fs, path) = arbiter();
+        let first = record("phy", LeaseOutcome::Abandoned);
+        let glued = record("mac", LeaseOutcome::Released);
+        let last = record("radio", LeaseOutcome::Released);
+        append(&fs, path, &first).unwrap();
+        add(&fs, path, b"{\"id\":2,\"own");
+        append(&fs, path, &glued).unwrap();
+        append(&fs, path, &last).unwrap();
+        assert_eq!(read(&fs, path).unwrap(), [first, last]);
     }
 
     #[test]
     fn a_history_that_cannot_be_appended_to_is_refused() {
-        let fs = Memory::new();
-        let path = Path::new("/arbiter/history.jsonl");
+        let (fs, path) = arbiter();
         fs.fail(
             oer_tools_os_durable::Operation::OpenAppend,
             oer_tools_os_durable::Fault::Refuse(oer_tools_os_durable::Errno::ACCESS),
         );
-        let error = append(&fs, path, &record("phy", LeaseOutcome::Released), at())
+        let error = append(&fs, path, &record("phy", LeaseOutcome::Released))
             .unwrap_err()
             .to_string();
         assert!(
@@ -155,26 +177,16 @@ mod tests {
     }
 
     #[test]
-    fn a_rename_renames_the_records_keeps_an_unreadable_line_and_cuts_a_torn_tail() {
+    fn a_rename_renames_the_records_and_keeps_an_unreadable_or_cut_line() {
         let record = |owner: &str| record(owner, LeaseOutcome::Released);
         let unreadable = b"\xff{\"owner\":\"phy\"}\n";
         for tail in [&b"{\"id\":2,\"own"[..], b"{\"owner\":\"ph\xc3"] {
-            let fs = Memory::new();
-            let path = Path::new("/arbiter/history.jsonl");
-            assert_eq!(
-                append(&fs, path, &record("phy"), at()).unwrap(),
-                Repair::Clean
-            );
+            let (fs, path) = arbiter();
+            append(&fs, path, &record("phy")).unwrap();
             add(&fs, path, unreadable);
-            assert_eq!(
-                append(&fs, path, &record("mac"), at()).unwrap(),
-                Repair::Clean
-            );
+            append(&fs, path, &record("mac")).unwrap();
             add(&fs, path, tail);
-            let Repair::Cut(kept) = rename_owner(&fs, path, "phy", "radio", at()).unwrap() else {
-                panic!("the torn tail was not cut");
-            };
-            assert_eq!(fs.read(&kept.path).unwrap(), tail);
+            rename_owner(&fs, path, "phy", "radio").unwrap();
             assert_eq!(read(&fs, path).unwrap(), [record("radio"), record("mac")]);
             let bytes = fs.read(path).unwrap();
             assert!(
@@ -183,8 +195,17 @@ mod tests {
                     .any(|line| line == unreadable),
                 "the unreadable line is not kept byte for byte"
             );
-            assert!(bytes.ends_with(b"\n"));
-            assert!(!bytes.windows(tail.len()).any(|part| part == tail));
+            // The cut line stays, a line of its own now.
+            let mut kept = tail.to_vec();
+            kept.push(b'\n');
+            assert!(bytes.ends_with(&kept));
         }
+    }
+
+    #[test]
+    fn a_rename_of_no_history_makes_none() {
+        let (fs, path) = arbiter();
+        rename_owner(&fs, path, "phy", "radio").unwrap();
+        assert_eq!(fs.kind(path).unwrap(), None);
     }
 }
