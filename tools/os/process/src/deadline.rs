@@ -1,7 +1,9 @@
 //! Until when a wait lasts and until when an end may take: a [`Deadline`]
 //! and a [`Bound`]. Each is made from a start its caller reads (the
 //! caller's `Instant::now()` at the call) and a span, and is asked at an
-//! instant it is given; no caller adds or subtracts instants itself. Both
+//! instant it is given; no caller adds or subtracts instants itself. A
+//! deadline that has already passed ([`Deadline::passed`]) and one that
+//! never passes ([`Deadline::never`]) need no start. Both
 //! are generic over the [`Moment`] they count in, [`Instant`] unless named,
 //! so that their tests count in instants of their own and read no clock.
 
@@ -24,7 +26,8 @@ impl Moment for Instant {
     }
 }
 
-/// The end of a wait: at an instant, or never. A wait the clock cannot
+/// The end of a wait: at an instant, already passed, or never. A wait the
+/// clock cannot
 /// end is never: where `start + wait` is beyond what the clock can name,
 /// [`Deadline::after`] answers never, as the standard library's
 /// `recv_timeout` waits without a limit for a timeout it cannot add.
@@ -34,6 +37,8 @@ pub struct Deadline<M = Instant>(Limit<M>);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Limit<M> {
     At(M),
+    /// Passed at every instant.
+    Passed,
     Never,
 }
 
@@ -59,10 +64,19 @@ impl<M: Moment> Deadline<M> {
         Self(Limit::Never)
     }
 
+    /// A deadline that has already passed, whatever the clock reads: a wait
+    /// given it answers at once as at a passed deadline (a child's owner
+    /// ends its group now and answers that end's outcome). It is the
+    /// deadline of a caller whose own time is spent.
+    pub const fn passed() -> Self {
+        Self(Limit::Passed)
+    }
+
     /// Whether the deadline has passed at `now`: at its instant or later.
     pub fn has_passed(&self, now: M) -> bool {
         match self.0 {
             Limit::At(at) => now >= at,
+            Limit::Passed => true,
             Limit::Never => false,
         }
     }
@@ -74,13 +88,16 @@ impl<M: Moment> Deadline<M> {
                 Some(left) if !left.is_zero() => Remaining::For(left),
                 Some(_) | None => Remaining::Spent,
             },
+            Limit::Passed => Remaining::Spent,
             Limit::Never => Remaining::NoLimit,
         }
     }
 
-    /// The sooner of `self` and `other`; never only when both are.
+    /// The sooner of `self` and `other`; never only when both are, passed
+    /// when either is.
     pub fn sooner(self, other: Self) -> Self {
         match (self.0, other.0) {
+            (Limit::Passed, _) | (_, Limit::Passed) => Self(Limit::Passed),
             (Limit::At(one), Limit::At(two)) => Self(Limit::At(one.min(two))),
             (Limit::At(at), Limit::Never) | (Limit::Never, Limit::At(at)) => Self(Limit::At(at)),
             (Limit::Never, Limit::Never) => Self(Limit::Never),
@@ -197,6 +214,28 @@ mod tests {
         let deadline = Deadline::after(start, Duration::ZERO);
         assert!(deadline.has_passed(start));
         assert_eq!(deadline.remaining(start), Remaining::Spent);
+    }
+
+    #[test]
+    fn a_passed_deadline_has_passed_at_every_instant() {
+        let passed = Deadline::<Tick>::passed();
+        for now in [Tick(0), start(), Tick(u64::MAX)] {
+            assert!(passed.has_passed(now));
+            assert_eq!(passed.remaining(now), Remaining::Spent);
+        }
+    }
+
+    #[test]
+    fn a_passed_deadline_is_the_sooner_of_any_two() {
+        let start = start();
+        let passed = Deadline::<Tick>::passed();
+        let one = Deadline::after(start, SECOND);
+        let spent = Deadline::after(start, Duration::ZERO);
+        let never = Deadline::<Tick>::never();
+        for other in [one, spent, never, passed] {
+            assert_eq!(passed.sooner(other), passed);
+            assert_eq!(other.sooner(passed), passed);
+        }
     }
 
     #[test]

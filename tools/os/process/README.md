@@ -62,7 +62,9 @@ ends:
 - **The answering end**, an explicit call that answers what happened.
   `wait_or_end(deadline)` waits for the child's own exit, woken by the
   stub's channel, and answers an `ending::Outcome`: it exited by itself,
-  with its status; the deadline passed and the group was ended; the tool
+  with its status; the deadline passed and the group was ended (a
+  deadline that has already passed, `Deadline::passed()`, ends it now and
+  answers as a passed deadline does); the tool
   was cancelled and the group was ended. An exit that happened is the
   outcome: a leader that had exited by itself before the deadline's or the
   cancellation's end found it (however late its owner first looked) is
@@ -231,7 +233,11 @@ Two more jobs have their one owner here:
   (`fstat`'s link count, `lstat` of the path) is taken again from the path,
   three starts at most, or refused for a file the caller opened. The
   refusals are `LockError`'s. Every advisory file lock of the host tools
-  goes through it.
+  goes through it. The lock asks the names of the file system (a path's
+  file, and whether a file still holds its path's name) through a private
+  seam: the host's file system is its one line held by no test, and the
+  tests pass a model of names whose files are memfds of the test, so the
+  locks and their conflicts are the kernel's.
 - `proc`: a live process's start time (`start_ticks`) from Linux `/proc`,
   which tells a recycled PID from the process that held it; the crate also
   reads there whether a process other than a leader still runs in its
@@ -244,8 +250,15 @@ that is not found.
 
 The implementation supports Unix process groups. Processes that create
 another group or session, and processes on a remote SSH host, need their own
-lifecycle owner. Integration tests use real processes to exercise signals,
-pipe capacity, deadlines and daemon cleanup.
+lifecycle owner. The tests use real processes, this crate's own test
+binaries in roles, to exercise signals, pipe capacity, deadlines and
+daemon cleanup. They create no file: a role marks what it does on pipes
+the test made, a test waits for a process's end on its pidfd and for a
+mark by a blocking read, and no wait has a deadline, so a fault hangs a
+test instead of failing it. No verdict depends on how long anything took:
+a grace that must pass is spent at once, one that must not is long, and
+the owner's own polls and settles while it ends a group are the code under
+test, not a test's measure.
 
 ```console
 cargo test -p oer-tools-os-process

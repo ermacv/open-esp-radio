@@ -195,19 +195,52 @@ enum Name {
     Lost,
 }
 
-/// `file`'s link count (`fstat`) and the device and inode `path` itself
-/// names now (`lstat`, which does not follow a final symbolic link): a file
-/// without a link, or a path that names another file, a link or nothing,
-/// lost its name.
-fn name(file: &File, path: &Path) -> Result<Name, LockError> {
-    let held = rustix::fs::fstat(file).map_err(|error| LockError::os("fstat", path, error))?;
-    if held.st_nlink == 0 {
-        return Ok(Name::Lost);
+/// What a lock asks of the names of the file system: the file a path names,
+/// and whether a file still holds its path's name. The lock itself (its
+/// file system's type, its requests, its unlocks) is the kernel's on the
+/// file it is given.
+trait Names {
+    /// Open, creating it and its directory, the file `path` names.
+    fn open(&self, path: &Path) -> Result<File, LockError>;
+
+    /// Whether `file` is still the file `path` names.
+    fn name(&self, file: &File, path: &Path) -> Result<Name, LockError>;
+}
+
+/// The host's file system: the names every lock of the crate's interface
+/// asks.
+struct Host;
+
+impl Names for Host {
+    fn open(&self, path: &Path) -> Result<File, LockError> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|error| LockError::os("create", parent, error))?;
+        }
+        OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(|error| LockError::os("open", path, error))
     }
-    match rustix::fs::lstat(path) {
-        Ok(named) if (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino) => Ok(Name::Held),
-        Ok(_) | Err(rustix::io::Errno::NOENT) => Ok(Name::Lost),
-        Err(error) => Err(LockError::os("lstat", path, error)),
+
+    /// `file`'s link count (`fstat`) and the device and inode `path` itself
+    /// names now (`lstat`, which does not follow a final symbolic link): a
+    /// file without a link, or a path that names another file, a link or
+    /// nothing, lost its name.
+    fn name(&self, file: &File, path: &Path) -> Result<Name, LockError> {
+        let held = rustix::fs::fstat(file).map_err(|error| LockError::os("fstat", path, error))?;
+        if held.st_nlink == 0 {
+            return Ok(Name::Lost);
+        }
+        match rustix::fs::lstat(path) {
+            Ok(named) if (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino) => {
+                Ok(Name::Held)
+            }
+            Ok(_) | Err(rustix::io::Errno::NOENT) => Ok(Name::Lost),
+            Err(error) => Err(LockError::os("lstat", path, error)),
+        }
     }
 }
 
@@ -326,52 +359,36 @@ pub struct FileLock {
 }
 
 impl FileLock {
-    /// Open (creating it and its directory) the lock file at `path`.
-    fn open(path: &Path) -> Result<File, LockError> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|error| LockError::os("create", parent, error))?;
-        }
-        OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)
-            .map_err(|error| LockError::os("open", path, error))
-    }
-
     /// The lock of `path` in `mode`, or `None` while a conflicting lock is
     /// held; `moved` names what moves its directory.
     pub fn try_acquire(path: &Path, mode: Mode, moved: Moved) -> Result<Option<Self>, LockError> {
-        Self::by_path(path, mode, moved, |_| {})
+        Self::by_path(&Host, path, mode, moved)
     }
 
     /// The lock of `path` in `mode`, blocking until conflicting holders
     /// release it. The wait is not cancellable; [`Self::wait`] is.
     pub fn acquire(path: &Path, mode: Mode, moved: Moved) -> Result<Self, LockError> {
-        Self::by_path(path, mode, moved, |_| {})
+        Self::by_path(&Host, path, mode, moved)
     }
 
-    /// The acquisition by path: open the path's file, refuse a network file
-    /// system, lock it, and start again with the path's current file while
-    /// the locked one lost its name, at most [`STARTS`] times.
-    /// `before_request` runs between the open and the request: the seam
-    /// through which a test removes the file there.
+    /// The acquisition by path in `names`: open the path's file, refuse a
+    /// network file system, lock it, and start again with the path's
+    /// current file while the locked one lost its name, at most [`STARTS`]
+    /// times.
     fn by_path<A: Answer>(
+        names: &impl Names,
         path: &Path,
         mode: Mode,
         moved: Moved,
-        mut before_request: impl FnMut(&Path),
     ) -> Result<A, LockError> {
         for _ in 0..STARTS {
-            let file = Self::open(path)?;
+            let file = names.open(path)?;
             local(&file, path, moved)?;
-            before_request(path);
             let answer = A::request(file, path, mode)?;
             let Some(lock) = answer.lock() else {
                 return Ok(answer);
             };
-            match name(&lock.file, path)? {
+            match names.name(&lock.file, path)? {
                 Name::Held => return Ok(answer),
                 // The destructor unlocks the file that lost its name.
                 Name::Lost => drop(answer),
@@ -392,16 +409,19 @@ impl FileLock {
         mode: Mode,
         moved: Moved,
     ) -> Result<Option<Self>, LockError> {
-        Self::caller_opened(file, path, mode, moved)
+        Self::caller_opened(&Host, file, path, mode, moved)
     }
 
     /// Lock `file` as [`Self::try_lock`], blocking until conflicting
     /// holders release it.
     pub fn lock(file: File, path: &Path, mode: Mode, moved: Moved) -> Result<Self, LockError> {
-        Self::caller_opened(file, path, mode, moved)
+        Self::caller_opened(&Host, file, path, mode, moved)
     }
 
+    /// The lock of `file`, the caller's, as the file `path` names in
+    /// `names`.
     fn caller_opened<A: Answer>(
+        names: &impl Names,
         file: File,
         path: &Path,
         mode: Mode,
@@ -412,7 +432,7 @@ impl FileLock {
         let Some(lock) = answer.lock() else {
             return Ok(answer);
         };
-        match name(&lock.file, path)? {
+        match names.name(&lock.file, path)? {
             Name::Held => Ok(answer),
             // The destructor unlocks the file the caller opened.
             Name::Lost => Err(LockError::LostName {
@@ -439,7 +459,18 @@ impl FileLock {
         moved: Moved,
         announce: impl FnOnce(),
     ) -> crate::Result<Self> {
-        if let Some(lock) = Self::first_free(paths, mode, moved)? {
+        Self::wait_any_in(&Host, paths, mode, moved, announce)
+    }
+
+    /// [`Self::wait_any`] for the files `paths` name in `names`.
+    fn wait_any_in(
+        names: &impl Names,
+        paths: &[PathBuf],
+        mode: Mode,
+        moved: Moved,
+        announce: impl FnOnce(),
+    ) -> crate::Result<Self> {
+        if let Some(lock) = Self::first_free(names, paths, mode, moved)? {
             return Ok(lock);
         }
         announce();
@@ -447,15 +478,20 @@ impl FileLock {
         // wait's.
         loop {
             crate::sleep(Duration::from_millis(200))?;
-            if let Some(lock) = Self::first_free(paths, mode, moved)? {
+            if let Some(lock) = Self::first_free(names, paths, mode, moved)? {
                 return Ok(lock);
             }
         }
     }
 
-    fn first_free(paths: &[PathBuf], mode: Mode, moved: Moved) -> Result<Option<Self>, LockError> {
+    fn first_free(
+        names: &impl Names,
+        paths: &[PathBuf],
+        mode: Mode,
+        moved: Moved,
+    ) -> Result<Option<Self>, LockError> {
         for path in paths {
-            if let Some(lock) = Self::try_acquire(path, mode, moved)? {
+            if let Some(lock) = Self::by_path(names, path, mode, moved)? {
                 return Ok(Some(lock));
             }
         }
