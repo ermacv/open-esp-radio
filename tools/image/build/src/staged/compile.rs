@@ -155,18 +155,21 @@ pub(crate) fn cargo(
             None => &prerequisites,
         };
         let outcome = gates
-            .runtime(&crate::CheckInput {
-                root,
-                profile,
-                policy,
-                elf: &runtime_elf,
-                flat: Some(&runtime_bin),
-                output,
-                task_stack_proven,
-                critical_section_hart,
-                stage_two_elf: None,
-                panics: Some(panics),
-            })
+            .runtime(
+                parent,
+                &crate::CheckInput {
+                    root,
+                    profile,
+                    policy,
+                    elf: &runtime_elf,
+                    flat: Some(&runtime_bin),
+                    output,
+                    task_stack_proven,
+                    critical_section_hart,
+                    stage_two_elf: None,
+                    panics: Some(panics),
+                },
+            )
             .map_err(|error| log.failed("runtime checks", error))?;
         if let Some(measured) = &outcome.sizes {
             sizes.elfs.insert("runtime".into(), measured.clone());

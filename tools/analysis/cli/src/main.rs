@@ -380,7 +380,12 @@ impl InProcessOptions {
     }
 }
 
-fn main() -> ExitCode {
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(blobray)
+}
+
+/// The tool, with the parent of the programs it starts.
+fn blobray(parent: oer_tools_os_process::Parent) -> ExitCode {
     let args: Vec<_> = std::env::args_os().collect();
     if args.len() == 2 && args[1] == command_tree::REQUEST {
         print!("{}", command_tree::json());
@@ -397,7 +402,7 @@ fn main() -> ExitCode {
             return ExitCode::from(error.exit_code() as u8);
         }
     };
-    match run(cli.command, cli.format) {
+    match run(parent, cli.command, cli.format) {
         Ok(status) => status,
         Err(error) => {
             match cli.format {
@@ -420,7 +425,9 @@ fn parse_error_json(args: &[OsString], error: &clap::Error) -> Option<String> {
         .then(|| serde_json::json!({"schema": 1, "error": invalid(&error.to_string())}).to_string())
 }
 
-fn run(command: Command, format: Format) -> Result<ExitCode> {
+/// The command's body; a pinned input the store lacks is fetched under
+/// `parent`.
+fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -> Result<ExitCode> {
     match command {
         Command::RegisterAccesses {
             inputs,
@@ -449,7 +456,7 @@ fn run(command: Command, format: Format) -> Result<ExitCode> {
                 .collect::<Result<Vec<_>>>()?;
             let filter = app::access_groups::AccessFilter { words, functions };
             register_accesses(
-                inputs,
+                parse_inputs(parent, inputs)?,
                 ranges,
                 filter,
                 group_by.map(GroupKey::by),
@@ -468,7 +475,13 @@ fn run(command: Command, format: Format) -> Result<ExitCode> {
             functions,
             assumptions,
             limits,
-        } => function_records(inputs, functions, assumptions.analysis(), limits, format),
+        } => function_records(
+            parse_inputs(parent, inputs)?,
+            functions,
+            assumptions.analysis(),
+            limits,
+            format,
+        ),
         Command::FieldAccesses {
             inputs,
             offset,
@@ -476,7 +489,7 @@ fn run(command: Command, format: Format) -> Result<ExitCode> {
             assumptions,
             limits,
         } => field_accesses(
-            inputs,
+            parse_inputs(parent, inputs)?,
             offset,
             width,
             assumptions.analysis(),
@@ -488,48 +501,69 @@ fn run(command: Command, format: Format) -> Result<ExitCode> {
             symbols,
             assumptions,
             limits,
-        } => callers(inputs, symbols, assumptions.analysis(), limits, format),
+        } => callers(
+            parse_inputs(parent, inputs)?,
+            symbols,
+            assumptions.analysis(),
+            limits,
+            format,
+        ),
         Command::CallArguments {
             inputs,
             symbols,
             assumptions,
             limits,
-        } => call_arguments(inputs, symbols, assumptions.analysis(), limits, format),
+        } => call_arguments(
+            parse_inputs(parent, inputs)?,
+            symbols,
+            assumptions.analysis(),
+            limits,
+            format,
+        ),
         Command::MmioDiff {
             old,
             new,
             ranges,
             assumptions,
             limits,
-        } => mmio_diff(old, new, ranges, assumptions.analysis(), limits, format),
+        } => mmio_diff(
+            parse_inputs(parent, old)?,
+            parse_inputs(parent, new)?,
+            ranges,
+            assumptions.analysis(),
+            limits,
+            format,
+        ),
         Command::Symbols {
             inputs,
             pattern,
             limits,
-        } => symbols(inputs, pattern, limits, format),
+        } => symbols(parse_inputs(parent, inputs)?, pattern, limits, format),
         Command::Strings {
             inputs,
             object,
             min_length,
             limits,
-        } => strings(inputs, object, min_length, limits, format),
+        } => strings(
+            parse_inputs(parent, inputs)?,
+            object,
+            min_length,
+            limits,
+            format,
+        ),
     }
 }
 
 /// Analyze the libraries `inputs` name in this process and print every
 /// access of the field at `offset` (of `width` bytes, when given).
 fn field_accesses(
-    inputs: Vec<OsString>,
+    inputs: Vec<Input>,
     offset: i64,
     width: Option<u8>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     format: Format,
 ) -> Result<ExitCode> {
-    let inputs = inputs
-        .into_iter()
-        .map(parse_input)
-        .collect::<Result<Vec<_>>>()?;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -650,16 +684,12 @@ fn field_accesses(
 /// Analyze the libraries `inputs` name in this process and print the complete
 /// records of the functions `names` names.
 fn function_records(
-    inputs: Vec<OsString>,
+    inputs: Vec<Input>,
     names: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     format: Format,
 ) -> Result<ExitCode> {
-    let inputs = inputs
-        .into_iter()
-        .map(parse_input)
-        .collect::<Result<Vec<_>>>()?;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -837,18 +867,14 @@ fn function_records(
 
 /// Compare the MMIO behavior of the builds `old` and `new` names.
 fn mmio_diff(
-    old: Vec<OsString>,
-    new: Vec<OsString>,
+    old: Vec<Input>,
+    new: Vec<Input>,
     ranges: Vec<oer_tools_analysis_blobray_domain::ImageRegion>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     format: Format,
 ) -> Result<ExitCode> {
-    let read = |inputs: Vec<OsString>| -> Result<(Vec<Input>, Vec<app::in_process::Executable>)> {
-        let inputs = inputs
-            .into_iter()
-            .map(parse_input)
-            .collect::<Result<Vec<_>>>()?;
+    let read = |inputs: Vec<Input>| -> Result<(Vec<Input>, Vec<app::in_process::Executable>)> {
         let executables = inputs
             .iter()
             .map(|input| {
@@ -900,15 +926,11 @@ fn mmio_diff(
 
 /// List the symbols of `inputs`, optionally those `pattern` selects.
 fn symbols(
-    inputs: Vec<OsString>,
+    inputs: Vec<Input>,
     pattern: Option<String>,
     limits: InProcessOptions,
     format: Format,
 ) -> Result<ExitCode> {
-    let inputs = inputs
-        .into_iter()
-        .map(parse_input)
-        .collect::<Result<Vec<_>>>()?;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -967,16 +989,12 @@ fn symbols(
 
 /// List the strings of the read-only data sections of `inputs`.
 fn strings(
-    inputs: Vec<OsString>,
+    inputs: Vec<Input>,
     member: Option<String>,
     minimum: usize,
     limits: InProcessOptions,
     format: Format,
 ) -> Result<ExitCode> {
-    let inputs = inputs
-        .into_iter()
-        .map(parse_input)
-        .collect::<Result<Vec<_>>>()?;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -1068,10 +1086,19 @@ fn root() -> Result<PathBuf> {
         .map_err(io_error)
 }
 
+/// The inputs `values` name, each as [`parse_input`] reads it; a pin the
+/// store lacks is fetched under `parent`.
+fn parse_inputs(parent: oer_tools_os_process::Parent, values: Vec<OsString>) -> Result<Vec<Input>> {
+    values
+        .into_iter()
+        .map(|value| parse_input(parent, value))
+        .collect()
+}
+
 /// `ROLE=PATH`, or `ROLE=pin:CHIP/ID` for the pinned vendor artifact `ID`
 /// of `CHIP`, fetched and verified against its SHA-256. A vendor artifact
 /// is read only by its pin: a path into the vendor store is refused.
-fn parse_input(value: OsString) -> Result<Input> {
+fn parse_input(parent: oer_tools_os_process::Parent, value: OsString) -> Result<Input> {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     let bytes = value.as_os_str().as_bytes();
     let split = bytes
@@ -1092,7 +1119,7 @@ fn parse_input(value: OsString) -> Result<Input> {
             .ok_or_else(|| invalid("expected pin:CHIP/ID"))?;
         let root = root()?;
         chip_facts::check(&root, chip)?;
-        let path = oer_tools_pins_artifacts::artifacts::ensure(&root, chip, id)
+        let path = oer_tools_pins_artifacts::artifacts::ensure(parent, &root, chip, id)
             .map_err(|error| invalid(&format!("pin {pin}: {error}")))?;
         return Ok(Input { role, path });
     }
@@ -1162,7 +1189,7 @@ fn json_error(e: serde_json::Error) -> Error {
 }
 
 fn register_accesses(
-    inputs: Vec<OsString>,
+    inputs: Vec<Input>,
     ranges: Vec<oer_tools_analysis_blobray_domain::ImageRegion>,
     filter: app::access_groups::AccessFilter,
     group_by: Option<app::access_groups::GroupBy>,
@@ -1170,10 +1197,6 @@ fn register_accesses(
     limits: InProcessOptions,
     format: Format,
 ) -> Result<ExitCode> {
-    let inputs = inputs
-        .into_iter()
-        .map(parse_input)
-        .collect::<Result<Vec<_>>>()?;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -1381,16 +1404,12 @@ fn register_accesses(
 /// Analyze the inputs in this process and print the argument registers at
 /// every call site of a function `symbols` names.
 fn call_arguments(
-    inputs: Vec<OsString>,
+    inputs: Vec<Input>,
     symbols: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     format: Format,
 ) -> Result<ExitCode> {
-    let inputs = inputs
-        .into_iter()
-        .map(parse_input)
-        .collect::<Result<Vec<_>>>()?;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -1512,16 +1531,12 @@ fn call_arguments(
 /// Analyze the libraries `inputs` name in this process and print every
 /// reference their functions make to a symbol `symbols` names.
 fn callers(
-    inputs: Vec<OsString>,
+    inputs: Vec<Input>,
     symbols: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
     format: Format,
 ) -> Result<ExitCode> {
-    let inputs = inputs
-        .into_iter()
-        .map(parse_input)
-        .collect::<Result<Vec<_>>>()?;
     let executables = inputs
         .iter()
         .map(|input| {
@@ -1694,11 +1709,19 @@ mod input_tests {
 
     #[test]
     fn a_pin_names_its_chip_and_id() {
-        let error = parse_input("lib=pin:libphy".into()).err().unwrap();
+        let error = parse_input(
+            oer_tools_os_process::Parent::test_owner(),
+            "lib=pin:libphy".into(),
+        )
+        .err()
+        .unwrap();
         assert!(error.to_string().contains("pin:CHIP/ID"), "{error}");
-        let error = parse_input("lib=pin:esp32s31/no-such-artifact".into())
-            .err()
-            .unwrap();
+        let error = parse_input(
+            oer_tools_os_process::Parent::test_owner(),
+            "lib=pin:esp32s31/no-such-artifact".into(),
+        )
+        .err()
+        .unwrap();
         assert!(error.to_string().contains("no-such-artifact"), "{error}");
     }
 }

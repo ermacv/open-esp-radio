@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 oer-tools-image-checks = { path = "../checks" }
+oer-tools-os-process = { path = "../../os/process" }
 
 [lints]
 workspace = true

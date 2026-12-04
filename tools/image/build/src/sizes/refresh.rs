@@ -155,7 +155,14 @@ fn one(
         };
         elfs.insert(
             name.clone(),
-            Measurements::remeasure(root, &profile, &policy, &input.join(file), bootstrap)?,
+            Measurements::remeasure(
+                parent,
+                root,
+                &profile,
+                &policy,
+                &input.join(file),
+                bootstrap,
+            )?,
         );
     }
     if elfs.is_empty() {

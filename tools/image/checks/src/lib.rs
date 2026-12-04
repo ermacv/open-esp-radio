@@ -274,12 +274,18 @@ const PANICS: &str = "panics";
 const AUDIT: &str = "audit";
 
 /// The code sections of the mask ROM, from `profile`'s pinned `[rom]` ELF at
-/// `root`; none for a chip without one.
-fn rom_code(root: &Path, profile: &Profile) -> Result<Vec<oer_chips_family_facts::Region>> {
+/// `root`, fetched under `parent` when the store lacks it; none for a chip
+/// without one.
+fn rom_code(
+    parent: oer_tools_os_process::Parent,
+    root: &Path,
+    profile: &Profile,
+) -> Result<Vec<oer_chips_family_facts::Region>> {
     let Some(rom) = &profile.facts.rom else {
         return Ok(Vec::new());
     };
     let bytes = std::fs::read(oer_tools_pins_artifacts::artifacts::ensure(
+        parent,
         root,
         &profile.facts.id,
         &rom.elf,
@@ -337,7 +343,11 @@ impl Gates {
     /// Every requested check gets a result: an analysis that runs passes or
     /// fails; one whose chip data or policy is absent is a missing
     /// contract, never "not applicable".
-    pub fn runtime(&self, input: &CheckInput<'_>) -> Result<CheckOutcome> {
+    pub fn runtime(
+        &self,
+        parent: oer_tools_os_process::Parent,
+        input: &CheckInput<'_>,
+    ) -> Result<CheckOutcome> {
         let mut outcome = CheckOutcome::default();
         let mut image_profile = input.policy.runtime_profile(input.profile)?;
         // The image linker sized a proven task stack; its range is exactly
@@ -392,10 +402,12 @@ impl Gates {
         }
         {
             // One analysis serves the frame, task-stack and interrupt checks.
-            match crate::stack::Image::read(input.root, profile, input.elf).and_then(|mut image| {
-                image.hold_irq_stacks_to(input.policy)?;
-                Ok(image)
-            }) {
+            match crate::stack::Image::read(parent, input.root, profile, input.elf).and_then(
+                |mut image| {
+                    image.hold_irq_stacks_to(input.policy)?;
+                    Ok(image)
+                },
+            ) {
                 Ok(image) => {
                     // These are memory-safety prerequisites, independent of optional
                     // product/diagnostic checks and their reporting policy.
@@ -662,7 +674,7 @@ impl Gates {
                         .iter()
                         .any(|region| region == crate::placement::ROM)
                     {
-                        rom_code(input.root, profile)?
+                        rom_code(parent, input.root, profile)?
                     } else {
                         Vec::new()
                     };
@@ -693,7 +705,11 @@ impl Gates {
     }
 
     /// Check a staged boot's bootstrap ELF.
-    pub fn bootstrap(&self, input: &CheckInput<'_>) -> Result<CheckOutcome> {
+    pub fn bootstrap(
+        &self,
+        parent: oer_tools_os_process::Parent,
+        input: &CheckInput<'_>,
+    ) -> Result<CheckOutcome> {
         let mut outcome = CheckOutcome::default();
         if !self.stack && !self.frames && !self.panics {
             return Ok(outcome);
@@ -708,7 +724,7 @@ impl Gates {
             }
             return Ok(outcome);
         }
-        let image = match crate::stack::Image::read(input.root, input.profile, input.elf) {
+        let image = match crate::stack::Image::read(parent, input.root, input.profile, input.elf) {
             Ok(image) => image,
             Err(error) => {
                 for name in self.requested(CheckedElf::Bootstrap) {

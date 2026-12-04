@@ -73,7 +73,7 @@ fn hil(parent: Parent) -> ExitCode {
 fn run(parent: Parent, cli: Cli) -> scenarios::Result<ExitCode> {
     let _signals = oer_tools_os_process::install_signal_handlers()?;
     let root = oer_tools_repository_checkout::Checkout::discover("cargo hil")?.root;
-    let found = scenarios::discover(&scenarios::metadata(&root)?)?;
+    let found = scenarios::discover(&scenarios::metadata(parent, &root)?)?;
     match cli.command {
         Command::List => {
             for scenario in &found {

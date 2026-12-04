@@ -40,7 +40,12 @@ struct Cli {
 /// requests.
 const COUNTRIES: &[&str] = &["DE"];
 
-fn main() -> ExitCode {
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(regdb)
+}
+
+/// The tool's body; `rustfmt` starts under `parent`.
+fn regdb(parent: oer_tools_os_process::Parent) -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
@@ -52,7 +57,7 @@ fn main() -> ExitCode {
             };
         }
     };
-    match run(&cli.db, &cli.revision, &cli.out) {
+    match run(parent, &cli.db, &cli.revision, &cli.out) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("error: {message}");
@@ -61,7 +66,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(db: &str, revision: &str, out: &str) -> Result<(), String> {
+fn run(
+    parent: oer_tools_os_process::Parent,
+    db: &str,
+    revision: &str,
+    out: &str,
+) -> Result<(), String> {
     let text = std::fs::read_to_string(db).map_err(|error| format!("{db}: {error}"))?;
     let countries = regdb::parse(&text, COUNTRIES)?;
     let mut selected = Vec::new();
@@ -73,9 +83,10 @@ fn run(db: &str, revision: &str, out: &str) -> Result<(), String> {
     }
     let source = render::render(revision, &selected)?;
     std::fs::write(out, source).map_err(|error| format!("{out}: {error}"))?;
-    let status = std::process::Command::new("rustfmt")
-        .args(["--edition", "2024", out])
-        .status()
+    let mut rustfmt = oer_tools_os_process::Program::new("rustfmt");
+    rustfmt.args(["--edition", "2024", out]);
+    let status = oer_tools_os_process::owned::Child::spawn(parent, &mut rustfmt)
+        .and_then(|mut child| child.wait())
         .map_err(|error| format!("rustfmt: {error}"))?;
     if status.success() {
         Ok(())
