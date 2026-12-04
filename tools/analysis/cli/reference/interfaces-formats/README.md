@@ -10,7 +10,7 @@ Reference application owners, content identities, result assessment and native f
 | --- | --- |
 | [domain](../../../blobray-domain/README.md) | Identities, records, limits and portable control/stream ports |
 | [artifacts](../../../blobray-artifacts/README.md) | ELF/AR inventory over borrowed captured bytes |
-| [analysis](../../../blobray-analysis/README.md) | Code closure and register navigation over the shared function analysis |
+| [analysis](../../../blobray-analysis/README.md) | Register-access recognition and navigation over the shared function analysis |
 | [application](../../../blobray-application/README.md) | Operations over given executables: inventory, library analysis and data |
 | [cli](../../src/main.rs) | CLI rendering and host composition |
 

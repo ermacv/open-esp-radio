@@ -40,8 +40,6 @@ mod mmio;
 pub use mmio::*;
 mod registers;
 pub use registers::*;
-mod code_coverage;
-pub use code_coverage::*;
 mod image;
 pub use image::*;
 mod stream;
