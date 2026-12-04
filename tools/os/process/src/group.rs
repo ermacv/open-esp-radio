@@ -8,7 +8,10 @@
 //! child's while what is left of the group is signalled, and reaps the
 //! leader last.
 
-use crate::{deadline::Bound, ending::EndFailed};
+use crate::{
+    deadline::Bound,
+    ending::{EndFailed, Unlisted},
+};
 use rustix::{
     fd::{AsFd, BorrowedFd, OwnedFd},
     process::{Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, WaitIdStatus},
@@ -36,6 +39,13 @@ pub(crate) enum Ended {
     WithinGrace(ExitStatus),
     /// The grace passed and the group was killed.
     Killed(ExitStatus),
+    /// The last listing of the group's members failed with `unlisted`: the
+    /// grace was kept to its bound and the group was killed.
+    Unseen {
+        status: ExitStatus,
+        exited_before: bool,
+        unlisted: Unlisted,
+    },
 }
 
 /// A running group: its leader, the parent's child, and the leader's
@@ -105,19 +115,54 @@ impl Group {
         }
     }
 
-    /// Whether the leader has exited and no other process runs in its
-    /// group, `others` answering for the group's other members.
-    fn gone(
+    /// What a look at the group sees, `others` answering for the group's
+    /// other members; an error where the leader's exit cannot be read.
+    fn look(
         &self,
         exited: Option<ExitStatus>,
         others: &impl Fn(u32) -> std::io::Result<bool>,
-    ) -> Result<bool, Unseen> {
+    ) -> std::io::Result<Look> {
         let leader = match exited {
             Some(_) => true,
-            None => self.leader_exit().map_err(Unseen::Leader)?.is_some(),
+            None => self.leader_exit()?.is_some(),
         };
+        if !leader {
+            return Ok(Look::Leader);
+        }
         let leader_raw = self.pid.as_raw_nonzero().get().unsigned_abs();
-        Ok(leader && !others(leader_raw).map_err(Unseen::Members)?)
+        Ok(match others(leader_raw) {
+            Ok(false) => Look::Gone,
+            Ok(true) => Look::Members,
+            Err(error) => Look::Unlisted(Unlisted::of(&error)),
+        })
+    }
+
+    /// Look at the group until it is gone or `bound` has passed; whether it
+    /// went. A listing that fails is no end of the wait: the leader is
+    /// still watched and the bound is time. `unlisted` is the failure of
+    /// the last listing, none once one succeeds.
+    fn wait_gone(
+        &self,
+        exited: Option<ExitStatus>,
+        others: &impl Fn(u32) -> std::io::Result<bool>,
+        bound: Bound,
+        unlisted: &mut Option<Unlisted>,
+    ) -> std::io::Result<bool> {
+        loop {
+            match self.look(exited, others)? {
+                Look::Gone => {
+                    *unlisted = None;
+                    return Ok(true);
+                }
+                Look::Leader => {}
+                Look::Members => *unlisted = None,
+                Look::Unlisted(failed) => *unlisted = Some(failed),
+            }
+            if bound.has_passed(Instant::now()) {
+                return Ok(false);
+            }
+            std::thread::sleep(POLL);
+        }
     }
 
     /// End what is left of the group, the leader unreaped: SIGTERM, `grace`,
@@ -157,19 +202,15 @@ impl Group {
         others: &impl Fn(u32) -> std::io::Result<bool>,
     ) -> std::io::Result<Ended> {
         self.signal(Signal::TERM)?;
-        let bound = Bound::after(Instant::now(), grace);
-        let within = loop {
-            match self.gone(exited, others) {
-                Ok(true) => break Ok(true),
-                Ok(false) if bound.has_passed(Instant::now()) => break Ok(false),
-                Ok(false) => std::thread::sleep(POLL),
-                // The leader is unreaped: the kill below needs no listing.
-                Err(Unseen::Members(error)) => break Err(error),
-                // Whether the group's identifier is still ours is not known:
-                // nothing more is signalled.
-                Err(Unseen::Leader(error)) => return Err(error),
-            }
-        };
+        let mut unlisted = None;
+        // A leader whose exit cannot be read: whether the group's identifier
+        // is still ours is not known, and nothing more is signalled.
+        let within = self.wait_gone(
+            exited,
+            others,
+            Bound::after(Instant::now(), grace),
+            &mut unlisted,
+        )?;
         // SIGKILL on every path that knows the leader unreaped, while the
         // group's identifier is still ours. After "gone" it reaches nobody,
         // unless the listing of `/proc` missed a member: the listing is not
@@ -177,25 +218,28 @@ impl Group {
         // leave a child it never sees. `within` decides only the answer and
         // the settle.
         self.signal(Signal::KILL)?;
-        // A listing that failed during the grace: the group has had its
-        // SIGKILL, and the leader is left unreaped, as the failure says.
-        let within = within?;
         if !within {
-            let settle = Bound::after(Instant::now(), KILLED_SETTLE);
-            loop {
-                match self.gone(exited, others) {
-                    Ok(true) => break,
-                    Ok(false) if settle.has_passed(Instant::now()) => break,
-                    Ok(false) => std::thread::sleep(POLL),
-                    Err(Unseen::Members(error) | Unseen::Leader(error)) => return Err(error),
-                }
-            }
+            // What the grace's last listing could not see stays the answer's;
+            // the settle's own failure is named where the grace had none.
+            let mut settled = None;
+            self.wait_gone(
+                exited,
+                others,
+                Bound::after(Instant::now(), KILLED_SETTLE),
+                &mut settled,
+            )?;
+            unlisted = unlisted.or(settled);
         }
         let status = self.leader.wait()?;
-        Ok(match (exited, within) {
-            (Some(_), _) => Ended::ExitedBefore(status),
-            (None, true) => Ended::WithinGrace(status),
-            (None, false) => Ended::Killed(status),
+        Ok(match (exited, within, unlisted) {
+            (Some(_), true, _) | (Some(_), false, None) => Ended::ExitedBefore(status),
+            (None, true, _) => Ended::WithinGrace(status),
+            (None, false, None) => Ended::Killed(status),
+            (exited, false, Some(unlisted)) => Ended::Unseen {
+                status,
+                exited_before: exited.is_some(),
+                unlisted,
+            },
         })
     }
 
@@ -207,13 +251,16 @@ impl Group {
     }
 }
 
-/// What a look at the group could not read.
-enum Unseen {
-    /// The leader's exit: whether its identifier is still the group's is
-    /// not known.
-    Leader(std::io::Error),
-    /// The group's other members; the leader is unreaped.
-    Members(std::io::Error),
+/// What a look at the group saw.
+enum Look {
+    /// The leader has exited and no other member runs.
+    Gone,
+    /// The leader runs; the members were not listed.
+    Leader,
+    /// The leader has exited and another member runs.
+    Members,
+    /// The leader has exited and the members could not be listed.
+    Unlisted(Unlisted),
 }
 
 /// The status of an exit `waitid` reported, in the form `waitpid` gives it.

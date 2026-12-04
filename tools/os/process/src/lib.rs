@@ -167,8 +167,37 @@ pub fn run(parent: Parent, command: &mut Program) -> Result<()> {
     }
     Ok(())
 }
-/// What a reader of a child's output answers.
-type Reader = std::thread::JoinHandle<std::io::Result<Vec<u8>>>;
+/// What a capture read of one of the child's streams: its bytes, and why
+/// the reader stopped where it stopped before the stream's end.
+#[derive(Debug, Default)]
+pub struct StreamRead {
+    pub bytes: Vec<u8>,
+    /// A read that failed, or the capture abandoned with the stream still
+    /// open ([`std::io::ErrorKind::Interrupted`]); none where the reader
+    /// read the stream to its end, or the child had no such stream.
+    pub stopped: Option<std::io::Error>,
+}
+
+/// A capture's answer: the wait's own, and what was read of both streams
+/// whatever it was.
+#[derive(Debug)]
+pub struct Captured {
+    pub answer: std::result::Result<ending::Outcome, ending::EndFailed>,
+    pub stdout: StreamRead,
+    pub stderr: StreamRead,
+}
+
+/// A reader of a child's output.
+type Reader = std::thread::JoinHandle<StreamRead>;
+
+/// The bytes a reader reads at once.
+const CHUNK: usize = 1 << 16;
+
+/// How many reads a reader still makes, without waiting, of what its pipe
+/// holds once the capture is abandoned. SOURCE: pipe(7): an unprivileged
+/// pipe's capacity is at most `/proc/sys/fs/pipe-max-size`, 1 MiB by
+/// default: 16 reads of [`CHUNK`].
+const LEFT_IN_PIPE_READS: usize = 16;
 
 /// Read `input` to its end on a thread of its own, unless the capture is
 /// abandoned first: `abandoned` is readable once the capture's owner let
@@ -183,14 +212,15 @@ fn drain(
         .spawn(move || read_unless_abandoned(input, &abandoned))
 }
 
-/// The bytes of `input` to its end; an error once `abandoned` is readable.
+/// The bytes of `input` to its end; once `abandoned` is readable, the bytes
+/// read until then and what the pipe still holds.
 fn read_unless_abandoned(
     mut input: impl Read + std::os::fd::AsFd,
     abandoned: &std::os::fd::OwnedFd,
-) -> std::io::Result<Vec<u8>> {
+) -> StreamRead {
     use rustix::event::{PollFd, PollFlags};
     let mut bytes = Vec::new();
-    let mut chunk = vec![0_u8; 1 << 16];
+    let mut chunk = vec![0_u8; CHUNK];
     loop {
         let mut fds = [
             PollFd::new(&input, PollFlags::IN),
@@ -198,31 +228,130 @@ fn read_unless_abandoned(
         ];
         match rustix::event::poll(&mut fds, None) {
             Ok(_) | Err(rustix::io::Errno::INTR) => {}
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                return StreamRead {
+                    bytes,
+                    stopped: Some(error.into()),
+                };
+            }
         }
         let [data, abandon] = fds.map(|fd| !fd.revents().is_empty());
         if abandon {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Interrupted,
-                "the capture was abandoned",
-            ));
+            let stopped = read_what_is_left(&mut input, &mut bytes, &mut chunk);
+            return StreamRead { bytes, stopped };
         }
         if data {
             match input.read(&mut chunk) {
-                Ok(0) => return Ok(bytes),
+                Ok(0) => {
+                    return StreamRead {
+                        bytes,
+                        stopped: None,
+                    };
+                }
                 Ok(length) => bytes.extend(chunk.iter().take(length)),
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(error) => return Err(error),
+                Err(error) => {
+                    return StreamRead {
+                        bytes,
+                        stopped: Some(error),
+                    };
+                }
             }
         }
     }
 }
 
-fn collect(handle: Reader) -> Result<Vec<u8>> {
-    Ok(handle
-        .join()
-        .map_err(|_| "subprocess output reader panicked")??)
+/// Read into `bytes` what `input`'s pipe holds now, without waiting, in at
+/// most [`LEFT_IN_PIPE_READS`] reads: none where that reached the stream's
+/// end, otherwise why the reader stopped before it.
+fn read_what_is_left(
+    input: &mut (impl Read + std::os::fd::AsFd),
+    bytes: &mut Vec<u8>,
+    chunk: &mut [u8],
+) -> Option<std::io::Error> {
+    use rustix::event::{PollFd, PollFlags};
+    let now = rustix::time::Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    for _ in 0..LEFT_IN_PIPE_READS {
+        let mut fds = [PollFd::new(&*input, PollFlags::IN)];
+        match rustix::event::poll(&mut fds, Some(&now)) {
+            Ok(0) => break,
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Some(error.into()),
+        }
+        match input.read(chunk) {
+            Ok(0) => return None,
+            Ok(length) => bytes.extend(chunk.iter().take(length)),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Some(error),
+        }
+    }
+    Some(std::io::Error::new(
+        std::io::ErrorKind::Interrupted,
+        "the capture was abandoned with the stream open",
+    ))
 }
+
+/// What `reader` read; nothing for a stream the child does not have.
+fn joined(reader: Option<Reader>) -> StreamRead {
+    match reader.map(std::thread::JoinHandle::join) {
+        Some(Ok(read)) => read,
+        Some(Err(_)) => StreamRead {
+            bytes: Vec::new(),
+            stopped: Some(std::io::Error::other("the output reader panicked")),
+        },
+        None => StreamRead::default(),
+    }
+}
+
+/// A capture whose child could not be ended: the end's failure, which keeps
+/// the leader's status where its exit by itself was read
+/// ([`ending::EndFailed::exited`]), and the output the readers had read
+/// when they were abandoned.
+#[derive(Debug)]
+pub struct CaptureFailed {
+    failed: ending::EndFailed,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+impl CaptureFailed {
+    /// The end's failure.
+    pub fn end_failed(&self) -> &ending::EndFailed {
+        &self.failed
+    }
+
+    /// The standard output read before the readers were abandoned.
+    pub fn stdout(&self) -> &[u8] {
+        &self.stdout
+    }
+
+    /// The standard error read before the readers were abandoned.
+    pub fn stderr(&self) -> &[u8] {
+        &self.stderr
+    }
+}
+
+impl std::fmt::Display for CaptureFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}; the output read before it is kept ({} bytes of stdout, {} of stderr)",
+            self.failed,
+            self.stdout.len(),
+            self.stderr.len()
+        )
+    }
+}
+
+impl std::error::Error for CaptureFailed {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.failed)
+    }
+}
+
 /// Capture noninteractive probes: close stdin and drain both output streams.
 pub fn capture(parent: Parent, command: &mut Program) -> Result<Output> {
     command
@@ -258,13 +387,15 @@ pub fn output(parent: Parent, command: &mut Program, wait: std::time::Duration) 
 }
 
 /// Close `child`'s stdin, drain both its output streams and wait until the
-/// deadline `until` answers once the readers run. A wait that fails
-/// abandons the readers, which answer at once: the group's members may
+/// deadline `until` answers once the readers run; an error only where a
+/// reader could not start. A wait that did not answer the child's exit (a
+/// deadline, a cancellation, a failed end) abandons the readers, which
+/// read what their pipes hold and answer at once: the group's members may
 /// still hold the pipes.
-pub(crate) fn collect_output(
+pub(crate) fn capture_until(
     mut child: owned::Child,
     until: impl FnOnce() -> deadline::Deadline,
-) -> Result<Output> {
+) -> Result<Captured> {
     drop(child.stdin.take());
     // The readers' copies of the read end become readable when `abandon`
     // goes.
@@ -288,29 +419,62 @@ pub(crate) fn collect_output(
         (Err(error), _) => return Err(error.into()),
         (Ok(stdout), Err(error)) => {
             drop(abandon);
-            if let Some(reader) = stdout {
-                let _ = reader.join();
-            }
+            drop(joined(stdout));
             return Err(error.into());
         }
     };
-    let status = match child.wait_until(until()) {
-        Ok(status) => status,
-        Err(error) => {
+    let answer = child.wait_or_end(until());
+    let (stdout, stderr) = match answer {
+        Ok(ending::Outcome::Exited(_) | ending::Outcome::EndedBefore(_)) => {
+            let read = (joined(stdout), joined(stderr));
             drop(abandon);
-            for reader in [stdout, stderr].into_iter().flatten() {
-                let _ = reader.join();
-            }
-            return Err(error);
+            read
+        }
+        Ok(ending::Outcome::DeadlinePassed(_) | ending::Outcome::Cancelled(_)) | Err(_) => {
+            drop(abandon);
+            (joined(stdout), joined(stderr))
         }
     };
-    let stdout = stdout.map(collect).transpose();
-    let stderr = stderr.map(collect).transpose();
-    drop(abandon);
+    Ok(Captured {
+        answer,
+        stdout,
+        stderr,
+    })
+}
+
+/// [`capture_until`] as an output: the child's status and both streams
+/// whole. A passed deadline is [`owned::DeadlineExceeded`], a cancellation
+/// [`Cancelled`], an end that failed [`CaptureFailed`] with what was read.
+pub(crate) fn collect_output(
+    child: owned::Child,
+    until: impl FnOnce() -> deadline::Deadline,
+) -> Result<Output> {
+    let Captured {
+        answer,
+        stdout,
+        stderr,
+    } = capture_until(child, until)?;
+    let status = match answer {
+        Ok(ending::Outcome::Exited(status)) => status,
+        Ok(ending::Outcome::EndedBefore(ending)) => ending.status(),
+        Ok(ending::Outcome::DeadlinePassed(_)) => return Err(owned::DeadlineExceeded.into()),
+        Ok(ending::Outcome::Cancelled(_)) => return Err(Cancelled.into()),
+        Err(failed) => {
+            return Err(CaptureFailed {
+                failed,
+                stdout: stdout.bytes,
+                stderr: stderr.bytes,
+            }
+            .into());
+        }
+    };
+    if let Some(stopped) = stdout.stopped.or(stderr.stopped) {
+        return Err(stopped.into());
+    }
     Ok(Output {
         status,
-        stdout: stdout?.unwrap_or_default(),
-        stderr: stderr?.unwrap_or_default(),
+        stdout: stdout.bytes,
+        stderr: stderr.bytes,
     })
 }
 

@@ -14,6 +14,17 @@ pub enum Ending {
     WithinGrace(ExitStatus),
     /// The grace passed and the group was killed.
     Killed { status: ExitStatus, grace: Grace },
+    /// The group's members could not be listed when the grace reached its
+    /// bound (`unlisted`, the last listing's failure): the grace was kept
+    /// on the leader alone, to its bound, and the group was then killed,
+    /// unseen. `exited_before` says whether the leader had exited by itself
+    /// before the stop began.
+    Unseen {
+        status: ExitStatus,
+        exited_before: bool,
+        grace: Grace,
+        unlisted: Unlisted,
+    },
 }
 
 impl Ending {
@@ -22,8 +33,40 @@ impl Ending {
         match self {
             Self::ExitedBefore(status)
             | Self::WithinGrace(status)
-            | Self::Killed { status, .. } => status,
+            | Self::Killed { status, .. }
+            | Self::Unseen { status, .. } => status,
         }
+    }
+}
+
+/// A listing of a group's members that failed: the operating system's
+/// error, or `EIO` for an error it did not name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unlisted(i32);
+
+impl Unlisted {
+    /// The failure of a listing that failed with `error`.
+    pub fn of(error: &std::io::Error) -> Self {
+        Self(
+            error
+                .raw_os_error()
+                .unwrap_or_else(|| rustix::io::Errno::IO.raw_os_error()),
+        )
+    }
+
+    /// The failure a stub told of.
+    pub(crate) fn told(errno: i32) -> Self {
+        Self(errno)
+    }
+
+    /// The operating system's error number.
+    pub(crate) fn errno(self) -> i32 {
+        self.0
+    }
+
+    /// The listing's error.
+    pub fn error(self) -> std::io::Error {
+        std::io::Error::from_raw_os_error(self.0)
     }
 }
 

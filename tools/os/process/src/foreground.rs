@@ -52,8 +52,30 @@ impl Child {
     /// Spawn `program` as a child that `terminate` gives `grace` between
     /// SIGTERM and SIGKILL. Its parent is this process; a piped stream's
     /// end is closed at the spawn, since nothing here reads it.
+    /// A process that ignores SIGCHLD starts nothing:
+    /// [`crate::owned::SigchldIgnored`].
     pub fn spawn(program: &mut Program, grace: Grace) -> Result<Self> {
         super::check_cancelled()?;
+        Self::spawn_ignoring(
+            program,
+            grace,
+            crate::proc::IgnoredSignals::of_this_process()?,
+        )
+    }
+
+    /// [`Self::spawn`] in a process that ignores `ignored`.
+    fn spawn_ignoring(
+        program: &mut Program,
+        grace: Grace,
+        ignored: crate::proc::IgnoredSignals,
+    ) -> Result<Self> {
+        // SOURCE: wait(2), NOTES: with SIGCHLD ignored, a child that ends
+        // is not left a zombie: the kernel reaps it at once, and a
+        // `terminate` after it would signal a pid that may be another
+        // process's by then.
+        if ignored.holds(rustix::process::Signal::CHILD) {
+            return Err(crate::owned::SigchldIgnored.into());
+        }
         let mut command = program.std_command()?;
         RUNNING.fetch_add(1, Ordering::Relaxed);
         match command.spawn() {
@@ -157,4 +179,52 @@ mod tests {
         assert!(!cancels(SIGINT, 1), "Ctrl-C belongs to the child");
         assert!(cancels(SIGTERM, 1) && cancels(SIGHUP, 1));
     }
+
+    #[test]
+    fn a_process_that_ignores_sigchld_starts_no_foreground_child() {
+        use std::io::Read as _;
+        let ignoring = |mask: &str| {
+            crate::proc::IgnoredSignals::read(&format!("SigBlk:\t0\nSigIgn:\t{mask}\nSigCgt:\t0\n"))
+                .unwrap()
+        };
+        // This test binary listing no test: it prints its count on
+        // `stdout`, the write end of a pipe, and exits.
+        let lister = |stdout: std::os::fd::OwnedFd| {
+            let mut program = Program::new(std::env::current_exe().unwrap());
+            program
+                .args(["--list", "--exact", "no test has this name"])
+                .stdin(crate::Stream::null())
+                .stdout(crate::Stream::Descriptor(stdout))
+                .stderr(crate::Stream::null());
+            program
+        };
+        // What the read end gets to its end, the pipe's every writer gone.
+        let printed = |read: std::os::fd::OwnedFd| {
+            let mut bytes = Vec::new();
+            std::fs::File::from(read).read_to_end(&mut bytes).unwrap();
+            bytes
+        };
+        let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).unwrap();
+        let mut program = lister(write);
+        let refused = Child::spawn_ignoring(&mut program, LONG, ignoring("0000000000010000"))
+            .err()
+            .unwrap();
+        drop(program);
+        assert!(refused.is::<crate::owned::SigchldIgnored>(), "{refused}");
+        assert_eq!(printed(read), b"", "the refused program ran");
+        // Other signals ignored (SIGHUP, SIGPIPE) start it.
+        let (read, write) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).unwrap();
+        let mut program = lister(write);
+        let mut child =
+            Child::spawn_ignoring(&mut program, LONG, ignoring("0000000000001001")).unwrap();
+        drop(program);
+        assert!(
+            !printed(read).is_empty(),
+            "the started program printed nothing"
+        );
+        assert!(child.terminate().is_ok());
+    }
+
+    /// A grace that must not pass in a test.
+    const LONG: Grace = crate::grace::ENDS_A_STAND_SESSION;
 }

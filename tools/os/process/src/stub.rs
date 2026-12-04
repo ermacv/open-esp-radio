@@ -32,7 +32,7 @@
 //! child; its own standard output and error are `/dev/null`.
 
 use crate::{
-    ending::Left,
+    ending::{Left, Unlisted},
     group::{Ended, Group},
     program::{Program, Stream},
 };
@@ -166,14 +166,23 @@ fn encode_answer(answer: Answer) -> ([u8; ANSWER_SPACE], usize) {
             put.i32(status.into_raw());
         }
         Answer::Ended(ended) => {
-            let (kind, status) = match ended {
-                Ended::ExitedBefore(status) => (0, status),
-                Ended::WithinGrace(status) => (1, status),
-                Ended::Killed(status) => (2, status),
+            let (kind, status, unseen) = match ended {
+                Ended::ExitedBefore(status) => (0, status, None),
+                Ended::WithinGrace(status) => (1, status, None),
+                Ended::Killed(status) => (2, status, None),
+                Ended::Unseen {
+                    status,
+                    exited_before,
+                    unlisted,
+                } => (3, status, Some((exited_before, unlisted))),
             };
             put.u8(ENDED);
             put.u8(kind);
             put.i32(status.into_raw());
+            if let Some((exited_before, unlisted)) = unseen {
+                put.u8(u8::from(exited_before));
+                put.i32(unlisted.errno());
+            }
         }
         Answer::EndFailed(errno, left, exited) => {
             put.u8(END_FAILED);
@@ -208,6 +217,15 @@ fn decode_answer(bytes: &[u8]) -> Option<Answer> {
                 0 => Ended::ExitedBefore(status),
                 1 => Ended::WithinGrace(status),
                 2 => Ended::Killed(status),
+                3 => Ended::Unseen {
+                    status,
+                    exited_before: match take.u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => return None,
+                    },
+                    unlisted: Unlisted::told(take.i32()?),
+                },
                 _ => return None,
             })
         }
@@ -363,7 +381,10 @@ fn send_stream<Own: From<OwnedFd>>(
 /// Start `program` through a stub of this binary that ends it with `grace`
 /// on its owner's death: the stub's answer "started" is the acceptance
 /// point. Before it, a refusal with the operating system's error of the
-/// failed step, the stub reaped and no child left running.
+/// failed step, the stub reaped and no child left running; the one
+/// exception is a stub another process killed before it answered, a
+/// [`std::io::ErrorKind::BrokenPipe`] refusal after which the program may
+/// have started, its group with no owner.
 pub(crate) fn start(program: &Program, grace: Duration) -> std::io::Result<Started> {
     let (ours, theirs) = rustix::net::socketpair(
         AddressFamily::UNIX,
@@ -597,7 +618,26 @@ fn made_by_parent(channel: BorrowedFd<'_>) -> bool {
     let Ok(peer) = rustix::net::sockopt::socket_peercred(channel) else {
         return false;
     };
-    rustix::process::getppid() == Some(peer.pid) && rustix::process::geteuid() == peer.uid
+    serves(
+        Ours {
+            parent: rustix::process::getppid(),
+            user: rustix::process::geteuid(),
+        },
+        &peer,
+    )
+}
+
+/// This process's parent and effective user, as [`serves`] weighs them.
+#[derive(Clone, Copy)]
+struct Ours {
+    parent: Option<Pid>,
+    user: rustix::process::Uid,
+}
+
+/// Whether a stub that is `ours` serves the channel `peer` made: its maker
+/// is this process's parent, and made it as this process's effective user.
+fn serves(ours: Ours, peer: &rustix::net::UCred) -> bool {
+    ours.parent == Some(peer.pid) && ours.user == peer.uid
 }
 
 /// The stub: read the start, start the child, answer, then serve the
@@ -944,6 +984,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_stub_serves_only_a_channel_its_parent_made_as_its_user() {
+        use rustix::process::{Gid, Uid};
+        let parent = Pid::from_raw(4242).unwrap();
+        let other = Pid::from_raw(4243).unwrap();
+        let user = Uid::from_raw(1000);
+        let peer = |pid, uid| rustix::net::UCred {
+            pid,
+            uid,
+            gid: Gid::from_raw(1000),
+        };
+        let ours = Ours {
+            parent: Some(parent),
+            user,
+        };
+        assert!(serves(ours, &peer(parent, user)));
+        // Made by another process, as this user.
+        assert!(!serves(ours, &peer(other, user)));
+        // Made by the parent, as another user: a privilege between them.
+        assert!(!serves(ours, &peer(parent, Uid::ROOT)));
+        assert!(!serves(ours, &peer(parent, Uid::from_raw(65_534))));
+        // A stub with no parent left serves no one.
+        let orphan = Ours { parent: None, user };
+        assert!(!serves(orphan, &peer(parent, user)));
+    }
+
+    #[test]
     fn a_started_answer_names_a_positive_pid() {
         for raw in [-1_i32, 0, i32::MIN] {
             let mut bytes = vec![STARTED];
@@ -968,6 +1034,28 @@ mod tests {
             let (bytes, length) = encode_answer(answer);
             assert_eq!(decode_answer(&bytes[..length]), Some(answer));
         }
+    }
+
+    #[test]
+    fn an_unseen_end_carries_the_listings_error_and_the_leaders_exit() {
+        let killed = ExitStatus::from_raw(libc::SIGKILL);
+        for exited_before in [false, true] {
+            let answer = Answer::Ended(Ended::Unseen {
+                status: killed,
+                exited_before,
+                unlisted: Unlisted::told(libc::EMFILE),
+            });
+            let (bytes, length) = encode_answer(answer);
+            assert_eq!(decode_answer(&bytes[..length]), Some(answer));
+        }
+        // A flag of no known form.
+        let (mut bytes, length) = encode_answer(Answer::Ended(Ended::Unseen {
+            status: killed,
+            exited_before: true,
+            unlisted: Unlisted::told(libc::EMFILE),
+        }));
+        bytes[6] = 2;
+        assert_eq!(decode_answer(&bytes[..length]), None);
     }
 
     /// A leader a tracer holds for `held` reads, then exits with
