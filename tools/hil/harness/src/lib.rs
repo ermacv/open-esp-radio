@@ -38,13 +38,6 @@
 #![cfg_attr(
     test,
     expect(
-        clippy::else_if_without_else,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
         clippy::cast_possible_truncation,
         reason = "test code: a cast or a dropped result in a test loses no product's value"
     )
@@ -583,6 +576,7 @@ fn scenario_main(
                             device.board(),
                             device.image_crc32(),
                             device.built().clone(),
+                            dut::RECONNECT,
                         )
                     })
                     .collect::<Vec<_>>();

@@ -1,5 +1,6 @@
 use super::{Cleanup, Ending, finish};
-use crate::fakes::{Behavior, IMAGE, WAITS, device};
+use crate::fakes::{Behavior, IMAGE, device};
+use crate::stand::WAITS;
 use crate::{Outcome, Scenario, Verdict, run};
 
 #[test]

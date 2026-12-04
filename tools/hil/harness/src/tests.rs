@@ -19,7 +19,12 @@ use oer_protocols_hil_protocol::{
 use oer_tools_hil_link::test_support::{Device, HELLO};
 use serde::{Deserialize, Serialize};
 
+use crate::dut::RECONNECT;
 use crate::{Case, Cleanup, Cx, Failure, Outcome, Scenario, Verdict, check, run};
+
+/// The timeout of a case's request: virtual, the link's clock moves only
+/// when its device lets a request go unanswered.
+const TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
 struct Ask(u8);
@@ -43,7 +48,13 @@ const SCENARIO: Scenario = Scenario::new("test", "test-image", &[SERVICE]);
 /// Run `cases` on the device behind `link`.
 fn run_cases(link: oer_tools_hil_link::Link, cases: &[&Case]) -> Vec<Outcome> {
     let board = crate::fakes::FakeBoard::new(Vec::new());
-    let mut dut = [crate::dut::Dut::new(Some(link), &board, IMAGE, defaults())];
+    let mut dut = [crate::dut::Dut::new(
+        Some(link),
+        &board,
+        IMAGE,
+        defaults(),
+        RECONNECT,
+    )];
     run::cases(&mut dut, &SCENARIO, cases, &mut Vec::new(), &mut Vec::new()).outcomes
 }
 
@@ -69,7 +80,8 @@ fn serve(mut device: Device) {
 }
 
 /// Serve the image's key pages, then answer `Ask(n)` with `Told(n + 1)`,
-/// refuse `Ask(0)`, leave `Ask(1)` unanswered and reboot on `Ask(2)`. Before
+/// refuse `Ask(0)`, leave `Ask(1)` and any other request unanswered and
+/// reboot on `Ask(2)`. Before
 /// its answer, `Ask(UNASKED)` sends a message nobody asked for, `Ask(GAP)`
 /// skips two numbers of its sequence, `Ask(TORN)` writes a torn frame and
 /// `Ask(NOTE)` a line of text.
@@ -103,7 +115,7 @@ fn answer(mut device: Device) {
         } else if let Some(Ask(value)) = request.decode() {
             match value {
                 0 => device.send(request.request_id, Rejected(RejectReason::Busy)),
-                1 => {}
+                1 => device.unanswered(),
                 2 => device.reboot(device.boot_id + 1, hello()),
                 _ => {
                     match value {
@@ -116,6 +128,8 @@ fn answer(mut device: Device) {
                     device.send(request.request_id, Told(value + 1));
                 }
             }
+        } else {
+            device.unanswered();
         }
     }
 }
@@ -128,7 +142,7 @@ const NOTE: u8 = 103;
 
 fn ask(value: u8) -> impl Fn(&mut Cx<'_>) -> Result<(), Failure> {
     move |cx| {
-        let Told(answer) = cx.call(Ask(value), Duration::from_millis(300))?;
+        let Told(answer) = cx.call(Ask(value), TIMEOUT)?;
         check(answer == value + 1, "the answer is one more")
     }
 }
@@ -190,7 +204,13 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
     }];
     let selected = cases.iter().collect::<Vec<_>>();
     let board = crate::fakes::FakeBoard::new(Vec::new());
-    let mut dut = [crate::dut::Dut::new(Some(link), &board, IMAGE, defaults())];
+    let mut dut = [crate::dut::Dut::new(
+        Some(link),
+        &board,
+        IMAGE,
+        defaults(),
+        RECONNECT,
+    )];
     let mut out = Vec::new();
     run::cases(&mut dut, &SCENARIO, &selected, &mut out, &mut Vec::new());
     let out = String::from_utf8(out).unwrap();
@@ -233,9 +253,9 @@ fn a_console_that_answers_is_told_from_a_silent_one_after_a_lost_response() {
     use oer_protocols_hil_protocol::base::{GetLinkHealth, LinkHealth};
 
     let probe = |link: &oer_tools_hil_link::Link| {
-        let boot = link.boot(Duration::from_secs(5)).unwrap();
+        let boot = link.boot(TIMEOUT).unwrap();
         let mut out = Vec::new();
-        print_link_probe(link, &boot, 25, Duration::from_millis(100), &mut out);
+        print_link_probe(link, &boot, 25, TIMEOUT, &mut out);
         String::from_utf8(out).unwrap()
     };
 
@@ -264,6 +284,8 @@ fn a_console_that_answers_is_told_from_a_silent_one_after_a_lost_response() {
                         notes_dropped: 0,
                     },
                 );
+            } else {
+                answering.unanswered();
             }
         }
     });
@@ -287,7 +309,9 @@ fn another_image_than_the_built_one_runs_no_case() {
                 ..hello()
             },
         );
-        while device.request().is_some() {}
+        while device.request().is_some() {
+            device.unanswered();
+        }
     });
     let cases = [Case {
         name: "answers",
@@ -323,7 +347,9 @@ fn an_image_without_the_scenarios_service_runs_no_case() {
                 ..HELLO
             },
         );
-        while device.request().is_some() {}
+        while device.request().is_some() {
+            device.unanswered();
+        }
     });
     let cases = [Case {
         name: "answers",
@@ -386,11 +412,13 @@ fn key_pages_other_than_the_announced_set_run_no_case() {
             let mut asked = false;
             while let Some(request) = device.request() {
                 if request.decode::<GetImageKeys>().is_some() {
-                    if let Some(page) = pages.next() {
-                        device.send(request.request_id, page);
+                    match pages.next() {
+                        Some(page) => device.send(request.request_id, page),
+                        None => device.unanswered(),
                     }
                 } else {
                     asked = true;
+                    device.unanswered();
                 }
             }
             asked
@@ -523,6 +551,7 @@ fn a_case_s_measurements_reach_the_results_with_its_name_and_never_decide_it() {
         &board,
         IMAGE,
         built.clone(),
+        RECONNECT,
     )];
     let case = Case {
         name: "load",
@@ -598,12 +627,8 @@ fn a_case_reaches_each_device_by_its_role_and_an_unknown_or_unnamed_one_is_incom
     ];
     const PAIR: Scenario = Scenario::with_roles("pair", ROLES);
     fn both(cx: &mut Cx<'_>) -> Result<(), Failure> {
-        let Told(receiver) = cx
-            .device("receiver")?
-            .call(Ask(4), Duration::from_millis(300))?;
-        let Told(sender) = cx
-            .device("sender")?
-            .call(Ask(6), Duration::from_millis(300))?;
+        let Told(receiver) = cx.device("receiver")?.call(Ask(4), TIMEOUT)?;
+        let Told(sender) = cx.device("sender")?.call(Ask(6), TIMEOUT)?;
         check((receiver, sender) == (5, 7), "each device answers its own")?;
         let boots = (
             cx.device("receiver")?.boot().boot_id,
@@ -615,7 +640,7 @@ fn a_case_reaches_each_device_by_its_role_and_an_unknown_or_unnamed_one_is_incom
         cx.device("observer").map(drop)
     }
     fn unnamed(cx: &mut Cx<'_>) -> Result<(), Failure> {
-        match cx.call(Ask(1), Duration::from_millis(300)) {
+        match cx.call(Ask(1), TIMEOUT) {
             Err(Failure::Incomplete(reason)) if reason.contains("Cx::device") => {
                 cx.boot().map(drop)
             }
@@ -628,8 +653,8 @@ fn a_case_reaches_each_device_by_its_role_and_an_unknown_or_unnamed_one_is_incom
     thread::spawn(move || serve(sender));
     let board = crate::fakes::FakeBoard::new(Vec::new());
     let mut duts = [
-        crate::dut::Dut::new(Some(receiver_link), &board, IMAGE, defaults()),
-        crate::dut::Dut::new(Some(sender_link), &board, IMAGE, defaults()),
+        crate::dut::Dut::new(Some(receiver_link), &board, IMAGE, defaults(), RECONNECT),
+        crate::dut::Dut::new(Some(sender_link), &board, IMAGE, defaults(), RECONNECT),
     ];
     let cases = [
         Case {
@@ -675,7 +700,13 @@ fn a_stand_that_gives_another_count_of_devices_runs_no_case() {
     let (device, link) = Device::new(40);
     thread::spawn(move || serve(device));
     let board = crate::fakes::FakeBoard::new(Vec::new());
-    let mut duts = [crate::dut::Dut::new(Some(link), &board, IMAGE, defaults())];
+    let mut duts = [crate::dut::Dut::new(
+        Some(link),
+        &board,
+        IMAGE,
+        defaults(),
+        RECONNECT,
+    )];
     let case = Case {
         name: "never",
         run: |cx| ask(4)(cx),
@@ -699,7 +730,13 @@ fn run_one(boot_id: u64, value: u8) -> (Vec<(Option<&'static str>, u8)>, String)
         },
     };
     let board = crate::fakes::FakeBoard::new(Vec::new());
-    let mut dut = [crate::dut::Dut::new(Some(link), &board, IMAGE, defaults())];
+    let mut dut = [crate::dut::Dut::new(
+        Some(link),
+        &board,
+        IMAGE,
+        defaults(),
+        RECONNECT,
+    )];
     let mut out = Vec::new();
     let outcomes = run::cases(&mut dut, &SCENARIO, &[&case], &mut out, &mut Vec::new()).outcomes;
     drop(dut);
@@ -806,9 +843,13 @@ fn run_resetting(case: Case) -> (Vec<(Option<&'static str>, u8)>, String, String
     board.image_up.set(true);
     board.hello = hello;
     board.serve = answer;
-    let mut dut =
-        [crate::dut::Dut::new(Some(link), &board, IMAGE, defaults())
-            .with_hello(crate::fakes::HELLO)];
+    let mut dut = [crate::dut::Dut::new(
+        Some(link),
+        &board,
+        IMAGE,
+        defaults(),
+        RECONNECT,
+    )];
     let (mut out, mut notes) = (Vec::new(), Vec::new());
     let outcomes = run::cases(&mut dut, &SCENARIO, &[&case], &mut out, &mut notes).outcomes;
     drop(dut);
