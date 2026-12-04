@@ -88,8 +88,11 @@ ends:
   failed (`EndFailed::exited`), an exit the stub sent before it died among
   them: the end takes what the channel holds before it asks.
 - **The last resort**, the destructor: one write telling the stub "kill",
-  and no wait. The stub sends SIGKILL to the group and reaps. When the stub
-  has died, the write finds the channel closed and the destructor does
+  and no wait. The stub sends SIGKILL to the group and reaps, the leader's
+  exit it sent and the owner never read among the cases: the channel's
+  reset that closing over an unread answer causes is reported once, and
+  the stub reads the kill after it (the owner reads an exit the stub sent
+  past the same reset). When the stub has died, the write finds the channel closed and the destructor does
   nothing else. Nothing reaps a stub after the last resort or after it
   died: it stays a zombie until the tool exits. A tool that lives long
   holds one such zombie against its user's process limit for each child

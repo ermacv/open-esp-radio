@@ -494,13 +494,7 @@ impl Link {
             return Ok(None);
         }
         let mut bytes = [0_u8; ANSWER_SPACE];
-        let length = loop {
-            match rustix::net::recv(&self.channel, &mut bytes, RecvFlags::TRUNC) {
-                Ok((_, length)) => break length,
-                Err(rustix::io::Errno::INTR) => {}
-                Err(error) => return Err(error.into()),
-            }
-        };
+        let length = receive_packet(self.channel.as_fd(), &mut bytes)?;
         if length == 0 {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
@@ -882,15 +876,41 @@ fn next_event(channel: &OwnedFd, group: &Group, wake: Wake) -> Event {
 /// packet's whole length).
 fn request(channel: &OwnedFd) -> Request {
     let mut byte = [0_u8; 1];
-    loop {
-        return match rustix::net::recv(channel, &mut byte, RecvFlags::TRUNC) {
-            Ok((_, 1)) if byte == [END] => Request::End,
-            Ok((_, 1)) if byte == [KILL] => Request::Kill,
-            Err(rustix::io::Errno::INTR) => continue,
-            // The end of the channel, or what no owner sends.
-            Ok(_) | Err(_) => Request::OwnerGone,
-        };
+    match receive_packet(channel.as_fd(), &mut byte) {
+        Ok(1) if byte == [END] => Request::End,
+        Ok(1) if byte == [KILL] => Request::Kill,
+        // The end of the channel, or what no owner sends.
+        Ok(_) | Err(_) => Request::OwnerGone,
     }
+}
+
+/// The next packet on `channel`, into `bytes`: its whole length
+/// (`MSG_TRUNC`), 0 at the channel's end. SOURCE: Linux
+/// `net/unix/af_unix.c` `unix_release_sock`: a peer that closes its end
+/// with a packet of ours unread (the leader's exit before a destructor's
+/// kill; a request the stub never read) sets `ECONNRESET` on this end, and
+/// `net/core/datagram.c` `__skb_try_recv_datagram` reports it before the
+/// queue, once (`sock_error` clears it). What the peer sent before it
+/// closed is read after the reset.
+fn receive_packet(channel: BorrowedFd<'_>, bytes: &mut [u8]) -> rustix::io::Result<usize> {
+    let mut reset = Reset::Unreported;
+    loop {
+        match rustix::net::recv(channel, &mut *bytes, RecvFlags::TRUNC) {
+            Ok((_, length)) => return Ok(length),
+            Err(rustix::io::Errno::INTR) => {}
+            Err(rustix::io::Errno::CONNRESET) if reset == Reset::Unreported => {
+                reset = Reset::Reported;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Whether [`receive_packet`] was told of the channel's reset.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reset {
+    Unreported,
+    Reported,
 }
 
 fn send_answer(channel: BorrowedFd<'_>, answer: Answer) -> std::io::Result<()> {
@@ -982,6 +1002,47 @@ fn launch(program: &OsStr, args: &[OsString], start: Start) -> std::io::Result<G
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kill_the_owner_sent_before_it_closed_with_an_answer_unread_is_read() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let (owner, stub) = rustix::net::socketpair(
+            AddressFamily::UNIX,
+            SocketType::SEQPACKET,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap();
+        // The leader's exit, which the owner never reads.
+        send_answer(stub.as_fd(), Answer::Exited(ExitStatus::from_raw(0))).unwrap();
+        rustix::net::send(&owner, &[KILL], SendFlags::NOSIGNAL).unwrap();
+        drop(owner);
+        assert_eq!(request(&stub), Request::Kill);
+        assert_eq!(request(&stub), Request::OwnerGone);
+    }
+
+    #[test]
+    fn an_exit_the_stub_sent_before_it_died_with_a_request_unread_is_read() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let (owner, stub) = rustix::net::socketpair(
+            AddressFamily::UNIX,
+            SocketType::SEQPACKET,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap();
+        send_answer(stub.as_fd(), Answer::Exited(ExitStatus::from_raw(0))).unwrap();
+        // The end the stub never reads.
+        rustix::net::send(&owner, &[END], SendFlags::NOSIGNAL).unwrap();
+        drop(stub);
+        let mut bytes = [0_u8; ANSWER_SPACE];
+        let length = receive_packet(owner.as_fd(), &mut bytes).unwrap();
+        assert_eq!(
+            decode_answer(&bytes[..length]),
+            Some(Answer::Exited(ExitStatus::from_raw(0)))
+        );
+        assert_eq!(receive_packet(owner.as_fd(), &mut bytes), Ok(0));
+    }
 
     #[test]
     fn a_stub_serves_only_a_channel_its_parent_made_as_its_user() {
