@@ -370,18 +370,30 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   module (`#[cfg(test)]`) or in the crate's `tests/`. Tests check behavior and
   ownership, never generated register addresses, masks, shifts or layout
   constants; time comes from `oer-portable-time-virtual`. A test is hermetic
-  and safe in parallel: its own memory and its own temporary directory
-  (`tempfile`); no external program, process-wide state, fixed path, network
-  port or real time. A test starts only a program of the pinned toolchain
-  (`rust-toolchain.toml`), into its own build directory, and only
-  where that program's behavior on our code is what is checked: a
-  compile failure, a link, a reference disassembly. The package's own
-  built binary is not an external program. What any other program
-  prints is given to a test as data; the call that obtains it stays a
-  thin line without a test. The one exception is the vendor UDP
-  receiver's link host test, which builds with a host C11 compiler as
+  and safe in parallel: it lives in its own memory. It creates no file,
+  regular or temporary; it depends on no external program and replaces
+  none; it starts nothing from outside; it touches no process-wide state,
+  fixed path, network port or real time. A pipe or a socket pair the test
+  makes for itself is its own memory. A test reads committed files of the
+  checkout only where the repository itself is the subject (the layer
+  tests); any other input is in its source (`include_str!`,
+  `include_bytes!`). Code that reads or writes files reaches the file
+  system in a thin line without a test and is tested on bytes; where the
+  order of its file operations is the subject (a write and its rename, the
+  recovery after a failure), it reaches the file system through a value
+  its caller passes, and the test passes one held in memory. What another
+  program prints is given to a test as data; the call that obtains it
+  stays a thin line without a test. The package's own built binary is not
+  an external program: a test may start it in a role, without files. Two
+  exceptions start a program and write its output: a test may run a
+  program of the pinned toolchain (`rust-toolchain.toml`) into a build
+  directory of its own, only where that program's behavior on our code is
+  what is checked (a compile failure, a link, a reference disassembly);
+  and the vendor UDP receiver's link host test builds with a host C11
+  compiler as
   [hil/scenarios/wifi-load/README.md](hil/scenarios/wifi-load/README.md)
-  describes.
+  describes. An existing test that creates a file or starts a program
+  outside these exceptions is debt to remove, never a precedent to repeat.
 - **Generated files.** `chips/*/pac/src/generated.rs` and
   `chips/*/vendor/facts/**/*.toml` (including TOML files directly in
   `facts/`) are never read whole or edited by hand: grep them by path,
