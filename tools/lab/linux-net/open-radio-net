@@ -57,7 +57,7 @@ need() {
 }
 
 usage() {
-    echo "usage: open-radio-net {capabilities|identity|ap|client|client-dhcp|monitor|monitor-1|monitor-6|monitor-11|observer|managed|stop|status|usb-reset|kernel-log}" >&2
+    echo "usage: open-radio-net {capabilities|identity|ap|client|client-dhcp|monitor|monitor-1|monitor-6|monitor-11|observer|managed|stop|status|kernel-log}" >&2
     exit 64
 }
 
@@ -449,9 +449,6 @@ case "$1" in
         /usr/bin/iw dev
         /usr/bin/ip -brief address show wlan0 2>/dev/null || true
         /usr/bin/ip -brief address show mon0 2>/dev/null || true
-        ;;
-    usb-reset)
-        /usr/bin/usbreset 303a:1001
         ;;
     kernel-log)
         /usr/bin/journalctl --dmesg --no-pager --lines=300
