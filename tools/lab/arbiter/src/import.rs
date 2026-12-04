@@ -64,10 +64,13 @@ struct PreviousEntry {
 /// before its service first starts, then rename `previous` to [`IMPORTED`]
 /// beside it, both in the arbiter's file system. `None` when there is
 /// nothing to import: no such directory, or a service state already in
-/// `arbiter`. A path that cannot be looked at is an error, never absent.
+/// `arbiter` that parses. A state that does not parse while `previous` is
+/// not yet renamed is the part of an import cut short, which never
+/// committed: it is imported again over it. A path that cannot be looked at
+/// is an error, never absent.
 pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Imported>> {
     let fs = arbiter.fs();
-    if fs.kind(previous)? != Some(Kind::Directory) || fs.kind(&arbiter.state_path())?.is_some() {
+    if fs.kind(previous)? != Some(Kind::Directory) || whole(fs, &arbiter.state_path())? {
         return Ok(None);
     }
     let mut state = State::default();
@@ -172,6 +175,16 @@ pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Impo
         .ok_or("the previous arbiter directory has no parent")?;
     fs.rename(previous, &parent.join(IMPORTED))?;
     Ok(Some(imported))
+}
+
+/// Whether a service state at `path` of `fs` parses; `false` when there is
+/// none.
+fn whole(fs: &dyn FileSystem, path: &Path) -> crate::Result<bool> {
+    match fs.read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice::<serde_json::Value>(&bytes).is_ok()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// The JSON at `path` of `fs`, `None` when there is no such file.

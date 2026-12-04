@@ -106,15 +106,22 @@ which its next append or trim cuts off and keeps beside the file as
 standard error. The board journal's appends are synced, under its lock
 `board.lock`. The history is written plainly by its one writer, the
 service: a line cut short is glued to the next record, and history views
-skip the line that does not parse. The newest flash is read strictly, a
+skip the line that does not parse. Its trim and an owner's rename rewrite
+it in place, so a kill during either can lose the history; it is
+telemetry. The newest flash is read strictly, a
 committed line that does not parse failing it.
 
 `service.json` and `owners.json` are written plainly, in place. A
-`service.json` cut short does not parse and refuses the service's start,
-never read as a new state. `owners.json` is written under `owners.lock`
-and read without it: a lookup that reads it while it is written fails and
-is run again; one cut short is refused with its remedy, to remove it and
-register each checkout again, since it is the registry's only copy.
+`service.json` cut short, by a kill or by a save refused midway while the
+service runs (a full disk), does not parse and refuses the service's next
+start, never read as a new state: removing it starts the service with no
+holders, balances, maintenance or readiness. An import cut short has not
+renamed the earlier arbiter's directory, and `cargo stand install` imports
+it again over the part. `owners.json` is written under `owners.lock`
+and read without it. A registry that does not parse is refused with its
+remedy: if a `cargo stand owner set` is running, run again; otherwise remove
+it and register each checkout again. It is the registry's only copy, so a
+cut one is never rewritten.
 
 ## Limitations
 

@@ -143,13 +143,16 @@ impl Scheduler {
     ) -> crate::Result<(Self, Resumed)> {
         let state = match fs.read(path) {
             Ok(bytes) => {
-                // A save cut short leaves a part: the state's only copy, so
-                // its start is refused and a person decides.
+                // A save cut short (a kill, a full disk) leaves a part: the
+                // state's only copy, so its start is refused and a person
+                // decides.
                 let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
                     format!(
-                        "{} does not parse ({error}); it is the service's only state: \
-                             repair it, or remove it to start with no balances, maintenance \
-                             or readiness",
+                        "{} does not parse ({error}); it is the service's only state. While \
+                         the earlier arbiter's directory is not yet imported, `cargo stand \
+                         install` imports it again over this file; otherwise repair it, or \
+                         remove it and the service starts with no holders, balances, \
+                         maintenance or readiness",
                         path.display()
                     )
                 })?;
@@ -166,8 +169,9 @@ impl Scheduler {
     }
 
     /// Persist the state at `path` of `fs`, in a directory that exists,
-    /// written plainly: a save cut short leaves a part, which
-    /// [`Scheduler::open`] refuses.
+    /// written plainly: a save cut short, by a kill or by a write refused
+    /// midway (a full disk), leaves a part, which [`Scheduler::open`]
+    /// refuses at the next start.
     pub fn save(&self, fs: &dyn FileSystem, path: &Path) -> crate::Result<()> {
         oer_tools_os_durable::write(
             fs,

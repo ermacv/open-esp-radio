@@ -80,13 +80,15 @@ impl<'a> Owners<'a> {
     }
 
     /// The registry; none when there is no file. One that does not parse
-    /// (a write cut short) is refused with its remedy.
+    /// (a write in progress, or one cut short) is refused with both
+    /// remedies: a read during a write is run again, a cut file is removed.
     fn registry(&self) -> Result<Registry> {
         match self.fs.read(&self.path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
                 format!(
-                    "{} does not parse ({error}); remove it and register each checkout again \
-                     with `cargo stand owner set NAME`",
+                    "{} does not parse ({error}); if a `cargo stand owner set` is running, \
+                     run again; otherwise remove it and register each checkout again with \
+                     `cargo stand owner set NAME`",
                     self.path.display()
                 )
                 .into()
@@ -269,6 +271,7 @@ mod tests {
         ] {
             assert!(
                 refused.starts_with("/state/arbiter/owners.json does not parse")
+                    && refused.contains("if a `cargo stand owner set` is running, run again;")
                     && refused.ends_with("with `cargo stand owner set NAME`"),
                 "{refused}"
             );

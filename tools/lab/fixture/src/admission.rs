@@ -10,7 +10,10 @@ pub(crate) mod linux {
 
     use oer_tools_os_durable::{FileSystem, Host, Kind, Metadata};
 
-    use crate::{ArtifactRole, InstallResult, InstallState, Provider, RECEIPT_SCHEMA, Result};
+    use crate::{
+        ArtifactRole, InstallResult, InstallState, Provider, RECEIPT_SCHEMA, Result,
+        transaction::linux::{Layout, refuse_unproven, unproven},
+    };
 
     pub struct OperationalLease {
         /// The installation lease's shared lock, released when the lease
@@ -209,14 +212,14 @@ pub(crate) mod linux {
 
         let receipt_path = state_root.join("receipt.json");
         // A run cut after its commit leaves the receipt missing or of
-        // another generation: applying the bundle again writes it.
+        // another generation: an apply of any bundle writes it again.
         require_file(fs, &receipt_path, 0o444, expected_uid, expected_gid)
-            .map_err(|error| format!("{error}; {}", apply_again(provider)))?;
+            .map_err(|error| format!("{error}; {}", apply_any(provider)))?;
         let receipt: InstallResult =
             serde_json::from_slice(&fs.read(&receipt_path)?).map_err(|error| {
                 format!(
                     "recovery-required: invalid provider receipt: {error}; {}",
-                    apply_again(provider)
+                    apply_any(provider)
                 )
             })?;
         if receipt.schema != RECEIPT_SCHEMA
@@ -230,10 +233,17 @@ pub(crate) mod linux {
         {
             return Err(format!(
                 "recovery-required: provider {provider} receipt does not prove the selected committed generation; {}",
-                apply_again(provider)
+                apply_any(provider)
             )
             .into());
         }
+        // A run cut before its commit leaves the receipt's generation
+        // selected beside stable paths or a policy of another: each is
+        // named with its remedy. The layout's `visudo` is not used here.
+        let layout = Layout::of(provider, PathBuf::new(), expected_uid, expected_gid);
+        unproven(fs, &layout, provider, Some((&generation_name, &receipt)))
+            .and_then(|unproven| refuse_unproven(provider, unproven))
+            .map_err(|error| format!("recovery-required: {error}"))?;
 
         Ok((
             lock,
@@ -247,17 +257,21 @@ pub(crate) mod linux {
     }
 
     /// What admission's refusal of an installation a run left cut says to
-    /// do: apply it again, which names what a person must remove first.
-    fn apply_again(provider: Provider) -> String {
-        format!("run `cargo stand fixture install --provider {provider}` again")
+    /// do: an apply, which writes the receipt of the generation `current`
+    /// names again first, or names what a person must remove.
+    fn apply_any(provider: Provider) -> String {
+        format!(
+            "apply a bundle with `cargo stand fixture install --provider {provider}`, which \
+             writes the installed generation's receipt again first"
+        )
     }
 
     fn read_current(fs: &dyn FileSystem, path: &Path, provider: Provider) -> Result<String> {
         let metadata = fs.symlink_metadata(path).map_err(|error| {
             format!(
-                "recovery-required: provider generation selector is unavailable at {}: {error}; {}",
-                path.display(),
-                apply_again(provider)
+                "recovery-required: provider generation selector is unavailable at {}: {error}; \
+                 run `cargo stand fixture install --provider {provider}`",
+                path.display()
             )
         })?;
         if metadata.kind != Kind::Link {

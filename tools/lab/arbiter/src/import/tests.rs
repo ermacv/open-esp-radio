@@ -113,15 +113,34 @@ fn an_import_that_cannot_write_its_state_leaves_the_previous_directory() {
 }
 
 #[test]
+fn an_import_killed_while_writing_its_state_is_imported_again_over_its_part() {
+    let fs = Arc::new(Memory::new());
+    let old = Path::new("/root/cache/arbiter");
+    previous(&fs, old, "");
+    let arbiter = Arbiter::at(fs.clone(), "/root/state/arbiter").unwrap();
+    // A kill between the state's creation and the end of its write.
+    fs.put(&arbiter.state_path(), b"{\n  \"sche").unwrap();
+    let imported = super::previous(old, &arbiter).unwrap().unwrap();
+    assert_eq!(imported.balances, 1);
+    assert_eq!(fs.kind(old).unwrap(), None);
+    let (scheduler, _) =
+        Scheduler::open(&*fs, &arbiter.state_path(), vec![format!("board:{A}")], 1).unwrap();
+    assert_eq!(scheduler.maintenance()[0].reason, "rewiring");
+}
+
+#[test]
 fn a_previous_directory_that_cannot_be_looked_at_is_refused_not_absent() {
     let fs = Arc::new(Memory::new());
     let old = Path::new("/root/cache/arbiter");
     previous(&fs, old, "");
     let arbiter = Arbiter::at(fs.clone(), "/root/state/arbiter").unwrap();
-    // The previous directory, then the service's state: the refused look
-    // is the last one.
-    for (looked, refused) in [(0, old.to_owned()), (1, arbiter.state_path())] {
-        fs.fail_after(Operation::Metadata, looked, Fault::Refuse(Errno::ACCESS));
+    // The previous directory, then the service's state, which is read: the
+    // refused look is the last one.
+    for (operation, refused) in [
+        (Operation::Metadata, old.to_owned()),
+        (Operation::Read, arbiter.state_path()),
+    ] {
+        fs.fail_after(operation, 0, Fault::Refuse(Errno::ACCESS));
         let error = super::previous(old, &arbiter).unwrap_err();
         assert_eq!(
             error
@@ -130,7 +149,7 @@ fn a_previous_directory_that_cannot_be_looked_at_is_refused_not_absent() {
             Some(Errno::ACCESS.raw_os_error()),
             "{error}"
         );
-        assert_eq!(fs.asked(Operation::Metadata).last(), Some(&refused));
+        assert_eq!(fs.asked(operation).last(), Some(&refused));
         fs.heal();
     }
     // Nothing was written or moved.
@@ -144,10 +163,10 @@ fn a_record_that_cannot_be_looked_at_is_refused_not_skipped() {
     let old = Path::new("/root/cache/arbiter");
     previous(&fs, old, "");
     let arbiter = Arbiter::at(fs.clone(), "/root/state/arbiter").unwrap();
-    // Past the two looks of the guard, the first record, then where it
-    // goes: the refused look is the last one.
+    // Past the guard's look at the previous directory, the first record,
+    // then where it goes: the refused look is the last one.
     let to = arbiter.directory().join("history.jsonl");
-    for (looked, refused) in [(2, old.join("history.jsonl")), (3, to)] {
+    for (looked, refused) in [(1, old.join("history.jsonl")), (2, to)] {
         fs.fail_after(Operation::Metadata, looked, Fault::Refuse(Errno::ACCESS));
         let error = super::previous(old, &arbiter).unwrap_err();
         assert_eq!(

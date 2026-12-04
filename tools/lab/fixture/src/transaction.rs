@@ -17,11 +17,13 @@ pub enum ExistingInstallation {
 // written plainly. An error within a run restores the previous entries and
 // policy before the commit; after it the run verifies the new generation or
 // rolls back. A run cut after its commit leaves `current` on its generation,
-// perhaps without its receipt: applying the same bundle again verifies what is
-// installed and writes the receipt. A run cut before its commit leaves stable
-// entries the installer cannot prove it wrote: the next apply refuses them,
-// naming each, until a person removes or restores them. A generation `current`
-// does not name is written again; the previous generation is not removed.
+// perhaps without its receipt: any next apply verifies what is installed and
+// writes the receipt again from the generation's own manifest. A run cut
+// before its commit leaves stable entries or a policy the installer cannot
+// prove it wrote: admission and the next apply refuse them, naming each,
+// until a person removes or restores them. A generation `current` does not
+// name is written again, and a cut run's transaction directory and
+// temporaries are removed; the previous generation is not removed.
 #[cfg(target_os = "linux")]
 pub(crate) mod linux {
     use std::{
@@ -44,6 +46,9 @@ pub(crate) mod linux {
     };
 
     const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+    /// The prefix of every temporary the installer makes beside a path it
+    /// renames over; the next run removes those a cut run left.
+    const TEMPORARY: &str = ".open-radio-";
 
     /// One run's installation, as its rollback reads it: what it installs
     /// and what it replaced.
@@ -466,65 +471,44 @@ pub(crate) mod linux {
 
         let bundle = load_bundle(source, provider, operator, operator_uid)?;
         let transaction = format!("{}-{:08x}", &bundle.generation[..16], std::process::id());
-        // A run cut after its commit left `current` on this bundle's
-        // generation, perhaps without its receipt: the repeat below verifies
-        // what is installed and writes the receipt again.
-        let existing = if read_current(fs, layout)?.as_deref() == Some(bundle.generation.as_str()) {
-            ExistingInstallation::Versioned(bundle.generation.clone())
-        } else {
-            classify_existing(fs, layout, provider)?
-        };
-        let previous_current = match &existing {
-            ExistingInstallation::Versioned(generation) => Some(generation.clone()),
-            ExistingInstallation::Fresh => None,
-        };
-        let previous_generation = previous_current.clone();
+        remove_leftovers(fs, layout, provider)?;
         let policy = policy_bytes(&bundle)?;
-        let policy_sha256 = oer_tools_os_durable::sha256_bytes(&policy);
-        let mut base = InstallResult {
-            schema: RECEIPT_SCHEMA,
-            provider,
-            transaction: transaction.clone(),
-            generation: bundle.generation.clone(),
-            source: bundle.source.clone(),
-            artifacts: bundle.artifacts.clone(),
-            runtime_contract: bundle.runtime_contract.clone(),
-            policy_sha256,
-            previous_generation: previous_generation.clone(),
-            checks: vec![
-                "imported-artifact-identity".to_owned(),
-                "candidate-effective-policy".to_owned(),
-                "published-owner-mode".to_owned(),
-                "effective-policy".to_owned(),
-                "finite-helper-capabilities".to_owned(),
-            ],
-            state: InstallState::Prepared,
-            changed: previous_generation.as_deref() != Some(&bundle.generation),
-            activation_committed: false,
-            software_verified: false,
-            hardware_acceptance_performed: false,
-            primary_error: None,
-            recovery_error: None,
-        };
-
-        if previous_current.as_deref() == Some(&bundle.generation) {
+        let current = read_current(fs, layout)?;
+        // A run cut after its commit left `current` on its generation,
+        // perhaps without its receipt. The same bundle verifies what is
+        // installed and writes the receipt again; another first writes the
+        // receipt of the generation `current` names from that generation's
+        // own manifest, then installs as usual.
+        if current.as_deref() == Some(bundle.generation.as_str()) {
+            let mut base = receipt_of(&bundle, &policy, &transaction, current.clone());
             verify_installation(fs, layout, &bundle, &policy, effects)?;
-            base.state = InstallState::SoftwareVerified;
+            verified(&mut base);
             base.changed = false;
-            base.activation_committed = true;
-            base.software_verified = true;
             if let Err(error) = write_receipt(fs, layout, &base) {
                 base.state = InstallState::RecoveryRequired;
                 base.primary_error = Some(error.to_string());
             }
             return Ok(base);
         }
-
-        // Under the installation lock, a transaction directory there is a
-        // cut run's: its backups and candidate are of no later use.
-        for leftover in fs.read_dir(&layout.transactions())? {
-            fs.remove_dir_all(&layout.transactions().join(leftover))?;
+        if let Some(generation) = &current
+            && !receipt_names(fs, layout, generation)?
+        {
+            receipt_again(fs, layout, provider, generation, &transaction, effects).map_err(
+                |error| {
+                    format!(
+                        "the installed generation {generation} has no receipt, and it could not \
+                         be written again from what is installed: {error}"
+                    )
+                },
+            )?;
         }
+        let existing = classify_existing(fs, layout, provider)?;
+        let previous_current = match &existing {
+            ExistingInstallation::Versioned(generation) => Some(generation.clone()),
+            ExistingInstallation::Fresh => None,
+        };
+        let mut base = receipt_of(&bundle, &policy, &transaction, previous_current.clone());
+
         let transaction_directory = layout.transactions().join(&transaction);
         fs.create_dir(&transaction_directory)?;
         set_owner_mode(
@@ -632,6 +616,131 @@ pub(crate) mod linux {
             }
         }
         result
+    }
+
+    /// The receipt of installing `bundle`, whose policy is `policy`, in
+    /// the run `transaction`, after `previous_generation`: prepared, not
+    /// yet committed.
+    fn receipt_of(
+        bundle: &Bundle,
+        policy: &[u8],
+        transaction: &str,
+        previous_generation: Option<String>,
+    ) -> InstallResult {
+        InstallResult {
+            schema: RECEIPT_SCHEMA,
+            provider: bundle.provider,
+            transaction: transaction.to_owned(),
+            generation: bundle.generation.clone(),
+            source: bundle.source.clone(),
+            artifacts: bundle.artifacts.clone(),
+            runtime_contract: bundle.runtime_contract.clone(),
+            policy_sha256: oer_tools_os_durable::sha256_bytes(policy),
+            changed: previous_generation.as_deref() != Some(&bundle.generation),
+            previous_generation,
+            checks: vec![
+                "imported-artifact-identity".to_owned(),
+                "candidate-effective-policy".to_owned(),
+                "published-owner-mode".to_owned(),
+                "effective-policy".to_owned(),
+                "finite-helper-capabilities".to_owned(),
+            ],
+            state: InstallState::Prepared,
+            activation_committed: false,
+            software_verified: false,
+            hardware_acceptance_performed: false,
+            primary_error: None,
+            recovery_error: None,
+        }
+    }
+
+    /// `receipt`, of the generation `current` names, once what is
+    /// installed verified as it.
+    fn verified(receipt: &mut InstallResult) {
+        receipt.state = InstallState::SoftwareVerified;
+        receipt.activation_committed = true;
+        receipt.software_verified = true;
+    }
+
+    /// Whether the installed receipt names `generation`: none, one that
+    /// does not parse (a write cut short) and one of another generation do
+    /// not. Whether it proves it is [`installed_receipt`]'s to decide.
+    fn receipt_names(fs: &dyn FileSystem, layout: &Layout, generation: &str) -> Result<bool> {
+        match fs.read(&layout.state_root.join("receipt.json")) {
+            Ok(bytes) => Ok(serde_json::from_slice::<InstallResult>(&bytes)
+                .is_ok_and(|receipt| receipt.generation == generation)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Write again the receipt of `generation`, which `current` names,
+    /// from the manifest the generation keeps, once what is installed
+    /// verifies as it: a run cut after its commit left the receipt missing
+    /// or of another generation.
+    fn receipt_again(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        provider: Provider,
+        generation: &str,
+        transaction: &str,
+        effects: &mut impl Effects,
+    ) -> Result<()> {
+        let path = layout.generations().join(generation).join("bundle.json");
+        require_secure_file(fs, layout, &path, 0o444)?;
+        if fs.metadata(&path)?.len > MAX_MANIFEST_BYTES {
+            return Err("installed generation manifest is too large".into());
+        }
+        let bundle: Bundle = serde_json::from_slice(&fs.read(&path)?)?;
+        validate_bundle(&bundle, provider, &bundle.operator)?;
+        if bundle.generation != generation {
+            return Err("installed generation manifest names another generation".into());
+        }
+        let policy = policy_bytes(&bundle)?;
+        let mut receipt = receipt_of(&bundle, &policy, transaction, Some(generation.to_owned()));
+        verify_installation(fs, layout, &bundle, &policy, effects)?;
+        verified(&mut receipt);
+        receipt.changed = false;
+        write_receipt(fs, layout, &receipt)
+    }
+
+    /// Remove what runs cut short left under the installation lock: their
+    /// transaction directories (backups and candidates of no later use)
+    /// and their temporaries, named `.open-radio-*`, beside the stable
+    /// paths, the policy and `current`.
+    fn remove_leftovers(fs: &dyn FileSystem, layout: &Layout, provider: Provider) -> Result<()> {
+        for leftover in fs.read_dir(&layout.transactions())? {
+            fs.remove_dir_all(&layout.transactions().join(leftover))?;
+        }
+        let policy = layout.policy(provider);
+        let mut directories = vec![layout.state_root.clone()];
+        for target in provider
+            .artifact_specs()
+            .iter()
+            .map(|spec| Path::new(spec.target))
+            .chain([policy.as_path()])
+        {
+            let parent = target.parent().ok_or("stable target has no parent")?;
+            if !directories.iter().any(|directory| directory == parent) {
+                directories.push(parent.to_owned());
+            }
+        }
+        for directory in directories {
+            match fs.symlink_metadata(&directory) {
+                Ok(_) => require_existing_secure_parent(fs, layout, &directory)?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            }
+            for name in fs.read_dir(&directory)? {
+                if name
+                    .to_str()
+                    .is_some_and(|name| name.starts_with(TEMPORARY))
+                {
+                    fs.remove_file(&directory.join(name))?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn initialize_layout(fs: &dyn FileSystem, layout: &Layout, provider: Provider) -> Result<()> {
@@ -930,7 +1039,8 @@ pub(crate) mod linux {
     /// Write the generation of `bundle` from `source` into its directory,
     /// at 0700 while it is written, then read-only (0555). One there, which
     /// `current` does not name, is an earlier run's, whole or cut: it is
-    /// removed and written again. An error removes the part this run wrote.
+    /// removed and written again. An error, in its writing or in its checks
+    /// after, removes what this run wrote.
     fn import_generation(
         fs: &dyn FileSystem,
         layout: &Layout,
@@ -946,7 +1056,7 @@ pub(crate) mod linux {
             Err(error) => return Err(error.into()),
         }
         fs.create_dir(&final_path)?;
-        if let Err(error) = write_generation(
+        let written = write_generation(
             fs,
             layout,
             &final_path,
@@ -954,7 +1064,11 @@ pub(crate) mod linux {
             bundle,
             policy,
             operator_uid,
-        ) {
+        )
+        .and_then(|()| verify_generation(fs, layout, &final_path, &bundle.artifacts))
+        .and_then(|()| require_secure_file(fs, layout, &final_path.join("sudoers.policy"), 0o440))
+        .and_then(|()| require_secure_file(fs, layout, &final_path.join("bundle.json"), 0o444));
+        if let Err(error) = written {
             return Err(match fs.remove_dir_all(&final_path) {
                 Ok(()) => error,
                 Err(removal) => format!(
@@ -964,13 +1078,12 @@ pub(crate) mod linux {
                 .into(),
             });
         }
-        verify_generation(fs, layout, &final_path, &bundle.artifacts)?;
-        require_secure_file(fs, layout, &final_path.join("sudoers.policy"), 0o440)?;
         Ok(final_path)
     }
 
-    /// The generation's files in its new directory `generation`, which is
-    /// made read-only last.
+    /// The generation's files in its new directory `generation`: its
+    /// artifacts, its policy and its manifest, the directory made
+    /// read-only last.
     fn write_generation(
         fs: &dyn FileSystem,
         layout: &Layout,
@@ -1043,6 +1156,16 @@ pub(crate) mod linux {
             layout.expected_uid,
             layout.expected_gid,
         )?;
+        // Its own manifest, from which an apply after a run cut past its
+        // commit writes its receipt again.
+        write_json(
+            fs,
+            &generation.join("bundle.json"),
+            bundle,
+            0o444,
+            layout.expected_uid,
+            layout.expected_gid,
+        )?;
         fs.set_mode(generation, 0o555)?;
         Ok(())
     }
@@ -1076,6 +1199,35 @@ pub(crate) mod linux {
         layout: &Layout,
         provider: Provider,
     ) -> Result<ExistingInstallation> {
+        let installed = installed_state(fs, layout, provider)?;
+        refuse_unproven(
+            provider,
+            unproven_stable(fs, layout, provider, borrowed(&installed))?,
+        )?;
+        Ok(existing_of(installed))
+    }
+
+    /// [`inspect_existing`], the policy included: as root.
+    fn classify_existing(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        provider: Provider,
+    ) -> Result<ExistingInstallation> {
+        let installed = installed_state(fs, layout, provider)?;
+        refuse_unproven(
+            provider,
+            unproven(fs, layout, provider, borrowed(&installed))?,
+        )?;
+        Ok(existing_of(installed))
+    }
+
+    /// The generation `current` names with the receipt that proves it,
+    /// once the directories above it are safe; none before a first commit.
+    fn installed_state(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        provider: Provider,
+    ) -> Result<Option<(String, InstallResult)>> {
         for directory in [&layout.state_root, &layout.generations()] {
             match fs.symlink_metadata(directory) {
                 Ok(_) => {
@@ -1086,17 +1238,96 @@ pub(crate) mod linux {
                 Err(error) => return Err(error.into()),
             }
         }
-        let current = read_current(fs, layout)?;
-        let receipt = current
-            .as_deref()
-            .map(|generation| installed_receipt(fs, layout, provider, generation))
-            .transpose()?;
-        // What a run cut before its commit leaves: stable paths this
-        // installation cannot prove it wrote, each with its remedy. The
-        // installer replaces none of them.
+        read_current(fs, layout)?
+            .map(|generation| {
+                let receipt = installed_receipt(fs, layout, provider, &generation)?;
+                Ok((generation, receipt))
+            })
+            .transpose()
+    }
+
+    fn borrowed(installed: &Option<(String, InstallResult)>) -> Option<(&str, &InstallResult)> {
+        installed
+            .as_ref()
+            .map(|(generation, receipt)| (generation.as_str(), receipt))
+    }
+
+    fn existing_of(installed: Option<(String, InstallResult)>) -> ExistingInstallation {
+        match installed {
+            Some((generation, _)) => ExistingInstallation::Versioned(generation),
+            None => ExistingInstallation::Fresh,
+        }
+    }
+
+    /// Every stable path and the policy that `installed`, the generation
+    /// `current` names and its receipt, does not prove the installer's,
+    /// each with its remedy: what a run cut before its commit leaves.
+    /// Reads the policy, so it runs as root.
+    pub(crate) fn unproven(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        provider: Provider,
+        installed: Option<(&str, &InstallResult)>,
+    ) -> Result<Vec<String>> {
+        let mut unproven = unproven_stable(fs, layout, provider, installed)?;
+        let policy = layout.policy(provider);
+        require_existing_secure_parent(
+            fs,
+            layout,
+            policy.parent().ok_or("policy target has no parent")?,
+        )?;
+        match fs.symlink_metadata(&policy) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if installed.is_some() {
+                    return Err(format!(
+                        "partial or inconsistent fixture installation: the installed policy {} \
+                         is missing",
+                        policy.display()
+                    )
+                    .into());
+                }
+            }
+            Err(error) => return Err(error.into()),
+            Ok(metadata) if metadata.kind == Kind::File => {
+                require_secure_file(fs, layout, &policy, 0o440)?;
+                match installed {
+                    None => unproven.push(format!(
+                        "unmanaged fixture policy {}: remove it",
+                        policy.display()
+                    )),
+                    Some((generation, receipt)) => {
+                        if oer_tools_os_durable::sha256_bytes(&fs.read(&policy)?)
+                            != receipt.policy_sha256
+                        {
+                            unproven.push(format!(
+                                "installed fixture policy {} is not the installed generation's: \
+                                 copy {} over it",
+                                policy.display(),
+                                layout
+                                    .generations()
+                                    .join(generation)
+                                    .join("sudoers.policy")
+                                    .display()
+                            ));
+                        }
+                    }
+                }
+            }
+            Ok(_) => return Err("fixture sudoers policy is not a regular file".into()),
+        }
+        Ok(unproven)
+    }
+
+    /// Every stable path that `installed` does not prove the installer's,
+    /// each with its remedy, without accessing sudoers.
+    fn unproven_stable(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        provider: Provider,
+        installed: Option<(&str, &InstallResult)>,
+    ) -> Result<Vec<String>> {
         let mut unproven = Vec::new();
-        let specs = provider.artifact_specs();
-        for spec in specs {
+        for spec in provider.artifact_specs() {
             let target = PathBuf::from(spec.target);
             let parent = target.parent().ok_or("stable target has no parent")?;
             match fs.symlink_metadata(parent) {
@@ -1104,7 +1335,7 @@ pub(crate) mod linux {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
-            let installed = receipt.as_ref().and_then(|receipt| {
+            let artifact = installed.and_then(|(_, receipt)| {
                 receipt
                     .artifacts
                     .iter()
@@ -1112,7 +1343,7 @@ pub(crate) mod linux {
             });
             let metadata = match fs.symlink_metadata(&target) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    if installed.is_some() {
+                    if artifact.is_some() {
                         return Err(format!(
                             "partial or inconsistent fixture installation: installed artifact is missing: {}",
                             target.display()
@@ -1123,7 +1354,7 @@ pub(crate) mod linux {
                 Err(error) => return Err(error.into()),
                 Ok(metadata) => metadata,
             };
-            let (Some(installed), Some(generation)) = (installed, current.as_deref()) else {
+            let (Some(artifact), Some((generation, _))) = (artifact, installed) else {
                 unproven.push(format!(
                     "unmanaged fixture file {}: remove it",
                     target.display()
@@ -1132,7 +1363,7 @@ pub(crate) mod linux {
             };
             if spec.role.is_launcher() {
                 require_secure_file(fs, layout, &target, spec.mode)?;
-                if oer_tools_os_durable::sha256_bytes(&fs.read(&target)?) != installed.sha256 {
+                if oer_tools_os_durable::sha256_bytes(&fs.read(&target)?) != artifact.sha256 {
                     unproven.push(format!(
                         "installed launcher identity mismatch at {}: copy {} over it",
                         target.display(),
@@ -1154,60 +1385,21 @@ pub(crate) mod linux {
                 ));
             }
         }
-        if !unproven.is_empty() {
-            return Err(format!(
-                "the installation of provider {provider} holds files it cannot prove it wrote, \
-                 as a run cut short leaves them: {}; then run `cargo stand fixture install \
-                 --provider {provider}` again",
-                unproven.join("; ")
-            )
-            .into());
-        }
-        Ok(match current {
-            Some(generation) => ExistingInstallation::Versioned(generation),
-            None => ExistingInstallation::Fresh,
-        })
+        Ok(unproven)
     }
 
-    fn classify_existing(
-        fs: &dyn FileSystem,
-        layout: &Layout,
-        provider: Provider,
-    ) -> Result<ExistingInstallation> {
-        let existing = inspect_existing(fs, layout, provider)?;
-        let policy = layout.policy(provider);
-        require_existing_secure_parent(
-            fs,
-            layout,
-            policy.parent().ok_or("policy target has no parent")?,
-        )?;
-        let policy_exists = match fs.symlink_metadata(&policy) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-            Err(error) => return Err(error.into()),
-            Ok(metadata) if metadata.kind == Kind::File => {
-                require_secure_file(fs, layout, &layout.policy(provider), 0o440)?;
-                true
-            }
-            Ok(_) => return Err("fixture sudoers policy is not a regular file".into()),
-        };
-        match (&existing, policy_exists) {
-            (ExistingInstallation::Versioned(_), true) | (ExistingInstallation::Fresh, false) => {
-                Ok(existing)
-            }
-            (ExistingInstallation::Fresh, true) => Err(format!(
-                "the installation of provider {provider} holds files it cannot prove it wrote, \
-                 as a run cut short leaves them: unmanaged fixture policy {}: remove it; then \
-                 run `cargo stand fixture install --provider {provider}` again",
-                policy.display()
-            )
-            .into()),
-            (ExistingInstallation::Versioned(_), false) => Err(format!(
-                "partial or inconsistent fixture installation: the installed policy {} is \
-                 missing",
-                policy.display()
-            )
-            .into()),
+    /// The refusal of an installation that holds `unproven` paths.
+    pub(crate) fn refuse_unproven(provider: Provider, unproven: Vec<String>) -> Result<()> {
+        if unproven.is_empty() {
+            return Ok(());
         }
+        Err(format!(
+            "the installation of provider {provider} holds files it cannot prove it wrote, as a \
+             run cut short leaves them: {}; then run `cargo stand fixture install --provider \
+             {provider}` again",
+            unproven.join("; ")
+        )
+        .into())
     }
 
     fn installed_receipt(
@@ -1342,7 +1534,7 @@ pub(crate) mod linux {
                         .join(&artifact.file_name),
                 )?;
                 let temporary = parent.join(format!(
-                    ".open-radio-launcher-{}.{}",
+                    "{TEMPORARY}launcher-{}.{}",
                     plan.provider, plan.transaction
                 ));
                 write_file(
@@ -1371,10 +1563,7 @@ pub(crate) mod linux {
         let policy = layout.policy(plan.provider);
         let parent = policy.parent().ok_or("policy path has no parent")?;
         require_existing_secure_parent(fs, layout, parent)?;
-        let temporary = parent.join(format!(
-            ".open-radio-{}.{}",
-            plan.provider, plan.transaction
-        ));
+        let temporary = parent.join(format!("{TEMPORARY}{}.{}", plan.provider, plan.transaction));
         let bytes = fs.read(candidate)?;
         write_file(
             fs,
@@ -1495,7 +1684,7 @@ pub(crate) mod linux {
         temporary_name: &str,
     ) -> Result<()> {
         let parent = target.parent().ok_or("restore target has no parent")?;
-        let temporary = parent.join(format!(".{temporary_name}"));
+        let temporary = parent.join(format!("{TEMPORARY}{temporary_name}"));
         let _ = fs.remove_file(&temporary);
         match backup {
             FileBackup::Absent => {
@@ -1665,7 +1854,7 @@ pub(crate) mod linux {
     ) -> Result<()> {
         let parent = path.parent().ok_or("symlink path has no parent")?;
         let temporary = parent.join(format!(
-            ".open-radio-{}",
+            "{TEMPORARY}{}",
             &identity[..identity.len().min(24)]
         ));
         let _ = fs.remove_file(&temporary);

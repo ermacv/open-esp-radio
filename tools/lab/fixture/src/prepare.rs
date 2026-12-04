@@ -364,7 +364,9 @@ fn copy_and_hash(source: &Path, destination: &Path) -> Result<(u64, String)> {
         }
         destination.write_all(&buffer[..count])?;
         digest.update(&buffer[..count]);
-        size += count as u64;
+        // OVERFLOW: a file's size fits a u64; a sum past it saturates and
+        // then differs from the planned size, which refuses the bundle.
+        size = size.saturating_add(count as u64);
     }
     Ok((size, format!("{:x}", digest.finalize())))
 }

@@ -21,16 +21,21 @@ artifact already listed in the installed receipt must still be intact. An
 update that fails within its run restores the previous generation and removes
 newly introduced paths.
 
-The installer writes its files plainly and keeps no log of a run. A run that
-is cut after its commit leaves `current` on its generation, perhaps without
-the receipt: admission refuses it, and applying the same bundle again
-verifies what is installed and writes the receipt. A run cut before its
-commit leaves stable paths the installer cannot prove it wrote; it never
-overwrites such a system file, so the next apply refuses, naming each path
-and what to do with it (remove it, or copy the installed generation's file
-over it), and runs once they are gone. A generation directory `current`
-does not name, and a transaction directory, are a cut run's and are written
-again or removed. `cargo stand fixture install` prepares its bundle in
+The installer writes its files plainly and keeps no log of a run. Each
+generation keeps its own manifest (`bundle.json`) beside its artifacts and
+policy. A run that is cut after its commit leaves `current` on its
+generation, perhaps without the receipt: admission refuses it, and the next
+apply of any bundle first verifies what is installed as that generation and
+writes its receipt again from its manifest, then installs as usual. A run
+cut before its commit leaves stable paths or a policy the installer cannot
+prove it wrote, beside the selected generation's receipt; it never
+overwrites such a system file, so admission and the next apply refuse,
+naming in one refusal each path and what to do with it (remove it, copy
+the installed generation's file over it, or link it to `current`), and the
+apply runs once that is done. A generation directory `current` does not
+name, a transaction directory and a temporary named `.open-radio-*` beside
+a stable path, the policy or `current` are a cut run's: the next apply
+writes the generation again and removes the others. `cargo stand fixture install` prepares its bundle in
 place under `target/lab/fixture-install`; one cut short is written again by
 the next preparation, and the pinned `hostapd` and `udhcpc` builds download an
 archive again when it is absent or fails its digest.

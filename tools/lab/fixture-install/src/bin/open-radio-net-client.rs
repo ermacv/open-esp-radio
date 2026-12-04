@@ -154,11 +154,7 @@ fn hook(parent: Parent, event: &str) -> Result<()> {
                     return Err(e);
                 }
             };
-            let previous = match fs::read(LEASE) {
-                Ok(bytes) => Some(serde_json::from_slice::<Lease>(&bytes)?),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(e) => return Err(e.into()),
-            };
+            let previous = previous_lease(fs::read(LEASE))?;
             if previous.is_none_or(|old| (old.address, old.prefix) != (lease.address, lease.prefix))
             {
                 deconfig(parent)?;
@@ -168,6 +164,16 @@ fn hook(parent: Parent, event: &str) -> Result<()> {
             write_private(LEASE, &serde_json::to_vec(&lease)?)?;
             Ok(())
         }
+    }
+}
+/// The lease a bound or renew hook replaces: none when there is no file,
+/// and none when it does not parse (a hook killed while it wrote it), so
+/// that this hook deconfigures and writes it again.
+fn previous_lease(read: std::io::Result<Vec<u8>>) -> Result<Option<Lease>> {
+    match read {
+        Ok(bytes) => Ok(serde_json::from_slice::<Lease>(&bytes).ok()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
     }
 }
 fn lease() -> Result<Lease> {
@@ -530,6 +536,28 @@ mod tests {
         );
         let both = both.downcast::<BodyAndClose>().unwrap();
         assert_eq!(both.close.to_string(), "udhcpc was killed");
+    }
+
+    #[test]
+    fn a_previous_lease_cut_short_is_absent_and_a_failed_read_an_error() {
+        let whole = Lease {
+            address: std::net::Ipv4Addr::new(192, 0, 2, 10),
+            prefix: 24,
+            router: std::net::Ipv4Addr::new(192, 0, 2, 1),
+            server: std::net::Ipv4Addr::new(192, 0, 2, 1),
+            obtained_at: 5,
+            expires_at: 65,
+        };
+        let bytes = serde_json::to_vec(&whole).unwrap();
+        let read = previous_lease(Ok(bytes.clone())).unwrap().unwrap();
+        assert_eq!((read.address, read.prefix), (whole.address, whole.prefix));
+        for cut in [0, 1, bytes.len() - 1] {
+            assert!(previous_lease(Ok(bytes[..cut].to_vec())).unwrap().is_none());
+        }
+        let absent = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(previous_lease(Err(absent)).unwrap().is_none());
+        let refused = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(previous_lease(Err(refused)).is_err());
     }
 
     #[test]

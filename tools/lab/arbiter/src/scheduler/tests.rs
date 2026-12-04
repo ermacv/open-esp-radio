@@ -348,7 +348,11 @@ fn a_state_that_cannot_be_read_or_saved_is_an_error_never_a_new_one() {
             .unwrap_err()
             .to_string();
         assert!(
-            refused.starts_with("/arbiter/state.json does not parse"),
+            refused.starts_with("/arbiter/state.json does not parse")
+                && refused.ends_with(
+                    "remove it and the service starts with no holders, balances, maintenance \
+                     or readiness"
+                ),
             "{refused}"
         );
     }
