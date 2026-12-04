@@ -10,14 +10,14 @@
     clippy::float_arithmetic,
     reason = "host tool: the rule covers the code an image reaches"
 )]
-#![allow(
-    dead_code,
-    clippy::unwrap_used,
-    clippy::disallowed_methods,
-    clippy::disallowed_macros,
-    reason = "test code: a test may panic; the parser beside the renderer is not under test here"
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::panic,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
 )]
-
 #[path = "../src/regdb.rs"]
 mod regdb;
 #[path = "../src/render.rs"]
@@ -32,23 +32,45 @@ use std::{
 use regdb::Rule;
 use render::render;
 
-/// The build directory of the case `name`, empty: its own, below the
-/// directory Cargo gives this package's integration tests.
-fn build_directory(name: &str) -> PathBuf {
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("generated-checks")
-        .join(name);
-    if let Err(error) = std::fs::remove_dir_all(&directory) {
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+/// This process's own directory below the one Cargo gives this package's
+/// integration tests, which its drop removes, passed or not.
+struct Build(PathBuf);
+
+impl Build {
+    /// `generated-checks-<pid>`, emptied first: a directory of this name is
+    /// left by an ended process whose process number this one has now.
+    fn new() -> Self {
+        let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("generated-checks-{}", std::process::id()));
+        if let Err(error) = std::fs::remove_dir_all(&directory) {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+        }
+        Self(directory)
     }
-    std::fs::create_dir_all(&directory).unwrap();
-    directory
+
+    /// The build directory of the case `name`, made.
+    fn case(&self, name: &str) -> PathBuf {
+        let directory = self.0.join(name);
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+}
+
+impl Drop for Build {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.0)
+            && error.kind() != std::io::ErrorKind::NotFound
+            && !std::thread::panicking()
+        {
+            panic!("remove {}: {error}", self.0.display());
+        }
+    }
 }
 
 /// rustc's metadata check of the regulatory crate with `countries`
 /// rendered as its generated module, in the build directory of the case
-/// `name`. The pinned rustc is found from this package's directory.
-fn compile_generated(name: &str, countries: &[(&str, &[Rule])]) -> Output {
+/// `name` of `build`. The pinned rustc is found from this package's directory.
+fn compile_generated(build: &Build, name: &str, countries: &[(&str, &[Rule])]) -> Output {
     let crate_root = include_str!("../../../../protocols/radio/regulatory/src/lib.rs");
     let declaration = "pub mod generated;\n";
     assert_eq!(crate_root.matches(declaration).count(), 1);
@@ -60,7 +82,7 @@ fn compile_generated(name: &str, countries: &[(&str, &[Rule])]) -> Output {
         ),
         1,
     );
-    let directory = build_directory(name);
+    let directory = build.case(name);
     let mut rustc = Command::new("rustc")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args([
@@ -98,7 +120,8 @@ fn generated_checks_accept_valid_tables_and_reject_invalid_constants() {
         dfs: false,
         no_outdoor: false,
     };
-    let valid = compile_generated("valid", &[("DE", std::slice::from_ref(&rule))]);
+    let build = Build::new();
+    let valid = compile_generated(&build, "valid", &[("DE", std::slice::from_ref(&rule))]);
     assert!(
         valid.status.success(),
         "{}",
@@ -117,7 +140,7 @@ fn generated_checks_accept_valid_tables_and_reject_invalid_constants() {
         ),
         ("DE", vec![rule.clone(), rule], "generated rules overlap"),
     ] {
-        let rejected = compile_generated(&message.replace(" ", "-"), &[(code, &rules)]);
+        let rejected = compile_generated(&build, &message.replace(" ", "-"), &[(code, &rules)]);
         let error = String::from_utf8_lossy(&rejected.stderr);
         assert!(!rejected.status.success(), "{code}: {message}");
         assert!(

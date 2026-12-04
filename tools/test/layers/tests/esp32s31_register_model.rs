@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, reason = "test code: a test may panic")]
 //! The ESP32-S31 chip root and its block types (`chips/esp32s31/registers/
 //! {chip.toml,types/,layouts/}`) load through the block-type loader with
 //! every evidence catalog beside them: the vendor blocks the import spec
@@ -9,6 +8,13 @@
 //! The committed model is the subject: the test reads the checkout through
 //! `Host`, as `oer_tools_registers_model::Chip::load` reads it for the
 //! generator.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 use std::path::{Path, PathBuf};
 
