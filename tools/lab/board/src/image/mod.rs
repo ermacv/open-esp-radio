@@ -435,8 +435,9 @@ pub fn write<'a>(
     transport: Transport<'_>,
     by: &str,
 ) -> Result<Written<'a>> {
-    // The bytes the receipt names are the bytes written: one read.
-    let snapshot = bundle.snapshot()?;
+    // The bytes the receipt names are the bytes written: one read, of the
+    // bundle the host's file system holds.
+    let snapshot = bundle.snapshot(&oer_tools_os_durable::Host)?;
     // The write's one read of the wall clock, for its receipt and its
     // `Writing` state: a clock that names no time refuses before either.
     let now = SystemTime::now();
@@ -458,7 +459,7 @@ pub fn write<'a>(
             // OpenOCD programs files: the snapshot's, in a directory only
             // this write uses.
             let staging = tempfile::tempdir()?;
-            let files = snapshot.materialize(staging.path())?;
+            let files = snapshot.materialize(&oer_tools_os_durable::Host, staging.path())?;
             crate::openocd::Openocd::locate(parent)?.program(chip, device, &files)?;
             Start::Reset
         }
@@ -484,7 +485,7 @@ pub fn write<'a>(
 /// `Started` with the digest of the whole bundle, read once. The only basis
 /// for skipping a flash.
 pub fn carries(store: &Store, device: &DeviceId, bundle: &ImageBundle) -> Result<Option<Receipt>> {
-    let snapshot = bundle.snapshot()?;
+    let snapshot = bundle.snapshot(&oer_tools_os_durable::Host)?;
     let wanted_digest = digest_of(&snapshot.chip, &segments_of(&snapshot));
     // A receipt of another schema (an older tool's) claims nothing this
     // store can compare: the board carries no known image, and the next

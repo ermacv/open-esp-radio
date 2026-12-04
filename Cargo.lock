@@ -2680,7 +2680,6 @@ dependencies = [
  "oer-tools-os-durable",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
