@@ -549,24 +549,19 @@ mod endings {
                     Some(true),
                     "{variant:?} {name}: {end:?}"
                 );
-                // The loopback's enable, the Loopback form's first analog
-                // read and write, fails before its level stands: the tone
-                // word is not read yet, and PBUS stays in the debug mode
-                // the loopback's set-up entered, the environment that
-                // leaves it never entered. Every other fault gives the tone
-                // word back and leaves PBUS in its work mode.
-                let at_loopback_enable = variant == PhyTxIqCalibrationVariant::Loopback
-                    && matches!(name.as_str(), "analog 0" | "analog 1");
-                let (work_mode, tone) = if at_loopback_enable {
-                    (Some(false), None)
-                } else {
-                    (Some(true), Some(true))
-                };
+                // PBUS is back in its work mode and the tone word is given
+                // back at every fault, the loopback's enable included: the
+                // Loopback form's one level is taken down whole.
                 assert_eq!(
-                    end.pbus.work_mode_after_last_command, work_mode,
+                    end.pbus.work_mode_after_last_command,
+                    Some(true),
                     "{variant:?} {name}: {end:?}"
                 );
-                assert_eq!(end.tone_written_back, tone, "{variant:?} {name}: {end:?}");
+                assert_eq!(
+                    end.tone_written_back,
+                    Some(true),
+                    "{variant:?} {name}: {end:?}"
+                );
             }
         }
     }
@@ -675,37 +670,22 @@ mod endings {
                 Some(true),
                 "{name}: {end:?}"
             );
-            if rx_on(&name) {
-                // The receive path's set-up fails before the loopback and
-                // the correction stand: the root's status bits, set before
-                // the levels and cleared by the loopback's disable alone,
-                // leave the RX clock pair forced on.
-                assert_eq!(
-                    end.clocks,
-                    Some(ClockPairs {
-                        rx: Some(PhyClockPair::Enabled),
-                        tx: Some(PhyClockPair::Disabled),
-                    }),
-                    "{name}: {end:?}"
-                );
-                assert_eq!(
-                    end.modes,
-                    IqCorrectionModes { rx: None, tx: None },
-                    "{name}: {end:?}"
-                );
-            } else if loopback_enable(&name) {
-                // The loopback's enable fails: its take-down turns its
-                // clocks off, the correction inside it never began.
-                assert_eq!(end.clocks, clean_end.clocks, "{name}: {end:?}");
+            // Every fault ends with both clock pairs off, as the clean run
+            // does: the one level of the root's status, the receive path
+            // and the loopback is taken down whole, the loopback's disable
+            // first, even when its set-up failed at an RX-on force or at
+            // the loopback's enable.
+            assert_eq!(end.clocks, clean_end.clocks, "{name}: {end:?}");
+            if rx_on(&name) || loopback_enable(&name) {
+                // The correction inside the level never began.
                 assert_eq!(
                     end.modes,
                     IqCorrectionModes { rx: None, tx: None },
                     "{name}: {end:?}"
                 );
             } else {
-                // Every later fault ends as the clean run does: the
-                // loopback's clocks off and the correction mode left.
-                assert_eq!(end.clocks, clean_end.clocks, "{name}: {end:?}");
+                // Every later fault leaves the correction mode as the clean
+                // run does.
                 assert_eq!(end.modes, clean_end.modes, "{name}: {end:?}");
             }
         }

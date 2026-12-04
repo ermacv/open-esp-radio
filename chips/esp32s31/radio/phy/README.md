@@ -334,12 +334,16 @@ mismatch powers, its cover, its loopback, its calibration in both forms and
 its root ([`tx::iq`](src/tx/iq/procedure.rs)), and the RX IQ's estimates, its
 adjusted TX coefficient, its cover, its RF calibration, its data, its gain
 search and its root ([`rx::iq`](src/rx/iq/procedure.rs)). Their levels are
-run by [`scope::within`](src/scope.rs): the TX IQ's correction mode, the
-loopback (the Loopback form), the first tone path's control word and the
-environment (the TX calibration's in the Initial form, the loopback's gain in
-the Loopback form); the RX IQ's receive path, the loopback, the correction
-mode and the wide calibration tone. The tone word's level reads the word
-when it is made and writes it back at its take-down, so no calibration
+run by [`scope::within`](src/scope.rs): the TX IQ's correction mode and,
+inside it, in the Initial form the first tone path's control word and the TX
+calibration's environment, in the Loopback form one level that holds the word
+and sets up PBUS's debug mode, the loopback and its seven gain forces in the
+vendor's order, and takes down the calibration's exit, the word and the
+loopback in the vendor's order; the RX IQ's one level of the root's status,
+the receive path and the loopback, the correction mode inside it, and the wide
+calibration tone. A level whose set-up fails in its middle is taken down
+whole, so no fault leaves a level up. Both forms read the tone word where
+their level is made and write it back at its take-down, so no calibration
 leaves the word owed to the PHY's take-down. That value read for its
 take-down is debt: what removes it is the table of the word's fields'
 readers after the write-back and a stand reading of the word in the

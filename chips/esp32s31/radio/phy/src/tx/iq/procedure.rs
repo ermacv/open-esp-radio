@@ -3,12 +3,13 @@
 //! `phy_loopback_mode_en`, `phy_rfcal_txiq` and `phy_txiq_cal_init`, each
 //! whole, each with its declared longest run.
 //!
-//! `phy_rfcal_txiq` runs as four levels through [`within`], nested from
-//! the outside in: the correction mode, the loopback (its Loopback form
-//! only), the first tone path's control word, and the environment (its
-//! Initial form the TX calibration's, its Loopback form the loopback's
-//! seven gain forces). Every level is taken down on every way out, in the
-//! reverse of its set-up.
+//! `phy_rfcal_txiq` runs in levels through [`within`], nested from the
+//! outside in: the correction mode, then in the Initial form the first
+//! tone path's control word and the TX calibration's environment, in the
+//! Loopback form one level that holds the word and runs the debug mode,
+//! the loopback and its gain forces in the vendor's order both ways.
+//! Every level is taken down on every way out, in the reverse of its
+//! set-up.
 
 use oer_chips_esp32s31_hal::{
     radio::phy::baseband::TxIqToneControlFields,
@@ -407,24 +408,112 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
     }
 }
 
-/// The loopback of the calibration's Loopback form, a level run by
-/// [`within`]: PBUS in its debug mode and the loopback enabled its set-up,
-/// the loopback disabled its take-down. PBUS leaves its debug mode in the
-/// environment's take-down inside it, as the vendor's `phy_txcal_work_mode`
-/// does before `phy_loopback_mode_en(0)`.
-struct Loopback<'a, K: ?Sized, R> {
-    counter: &'a K,
-    registers: &'a mut R,
-    record: &'a mut PhyRecord,
+/// The first tone path's control word as a calibration read it, written
+/// back whole at the calibration's end; both forms' levels hold it.
+///
+/// DEBT ("Set up, take down": a value kept from before a set-up for its
+/// take-down). The vendor reads the word after its environment's entry and
+/// stores it back after the exit; here the read comes first, where the
+/// level that holds it is made. What removes the read: the table of the
+/// word's readers after the write-back, and a stand read of the word in
+/// the calibration area, which together name the known value the
+/// take-down writes.
+#[derive(Clone, Copy)]
+struct ToneWord(TxIqToneControlFields);
+
+impl ToneWord {
+    /// One read of the whole word, no write.
+    fn read(registers: &impl SharedPhyAccess) -> Self {
+        Self(oer_chips_esp32s31_hal::radio::phy::baseband::read_txiq_tone_control(registers))
+    }
+
+    /// One write of the whole word as it was read.
+    fn write_back(self, registers: &mut impl SharedPhyAccess) {
+        oer_chips_esp32s31_hal::radio::phy::baseband::write_back_txiq_tone_control(
+            registers, self.0,
+        );
+    }
 }
 
-impl<K: ?Sized, R> Loopback<'_, K, R> {
+/// The Initial form's tone word, a level run by [`within`]: made by the
+/// word's read, which it holds; its set-up writes nothing; its take-down
+/// writes the word back.
+struct ToneWordLevel<'a, R> {
+    registers: &'a mut R,
+    record: &'a mut PhyRecord,
+    word: ToneWord,
+}
+
+impl<'a, R: SharedPhyAccess> ToneWordLevel<'a, R> {
+    fn read(registers: &'a mut R, record: &'a mut PhyRecord) -> Self {
+        let word = ToneWord::read(registers);
+        Self {
+            registers,
+            record,
+            word,
+        }
+    }
+
     fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
         (self.registers, self.record)
     }
 }
 
-impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Loopback<'_, K, R> {
+impl<R: SharedPhyAccess> Level for ToneWordLevel<'_, R> {
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
+        self.word.write_back(self.registers);
+        None
+    }
+}
+
+/// The Loopback form's environment, one level run by [`within`], made by
+/// the tone word's read, which it holds. Its set-up is the vendor's in
+/// order: PBUS in its debug mode, `phy_loopback_mode_en(1)`, the
+/// loopback's seven gain forces (`phy_set_loopback_gain`). Its take-down
+/// is the vendor's in order too: the TX calibration's exit
+/// (`phy_txcal_work_mode`) whole, the tone word written back,
+/// `phy_loopback_mode_en(0)`; every write runs and the first fault
+/// answers. A set-up that fails in its middle is taken down whole, so
+/// every way out ends in the work mode with the loopback off.
+struct LoopbackForm<'a, D, K: ?Sized, R> {
+    counter: &'a K,
+    registers: &'a mut R,
+    record: &'a mut PhyRecord,
+    parameters: PhyTxCalibrationParameters,
+    word: ToneWord,
+    delay: core::marker::PhantomData<D>,
+}
+
+impl<'a, D, K: ?Sized, R: SharedPhyAccess> LoopbackForm<'a, D, K, R> {
+    fn read(
+        counter: &'a K,
+        registers: &'a mut R,
+        record: &'a mut PhyRecord,
+        parameters: PhyTxCalibrationParameters,
+    ) -> Self {
+        let word = ToneWord::read(registers);
+        Self {
+            counter,
+            registers,
+            record,
+            parameters,
+            word,
+            delay: core::marker::PhantomData,
+        }
+    }
+
+    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
+    for LoopbackForm<'_, D, K, R>
+{
     fn set_up(&mut self) -> Result<(), PhyFault> {
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
@@ -435,88 +524,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Loopb
             PhyClockPair::Enabled,
             self.record,
             WaitSite::TxIqField,
-        )
-    }
-
-    fn take_down(&mut self) -> Option<PhyFault> {
-        tx_iq_loopback(
-            self.counter,
-            self.registers,
-            PhyClockPair::Disabled,
-            self.record,
-            WaitSite::TxIqField,
-        )
-        .err()
-    }
-}
-
-/// The first tone path's control word, a level run by [`within`]: read
-/// whole when the level is made, written back whole at its take-down; its
-/// set-up writes nothing.
-///
-/// DEBT ("Set up, take down": a value kept from before a set-up for its
-/// take-down). The vendor reads the word after its environment's entry and
-/// stores it back after the exit; here the read comes before the entry,
-/// so the levels nest. What removes the read: the table of the word's
-/// readers after the write-back, and a stand read of the word in the
-/// calibration area, which together name the known value the take-down
-/// writes.
-struct ToneWord<'a, R> {
-    registers: &'a mut R,
-    record: &'a mut PhyRecord,
-    saved: TxIqToneControlFields,
-}
-
-impl<'a, R: SharedPhyAccess> ToneWord<'a, R> {
-    fn read(registers: &'a mut R, record: &'a mut PhyRecord) -> Self {
-        let saved = oer_chips_esp32s31_hal::radio::phy::baseband::read_txiq_tone_control(registers);
-        Self {
-            registers,
-            record,
-            saved,
-        }
-    }
-
-    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
-        (self.registers, self.record)
-    }
-}
-
-impl<R: SharedPhyAccess> Level for ToneWord<'_, R> {
-    fn set_up(&mut self) -> Result<(), PhyFault> {
-        Ok(())
-    }
-
-    fn take_down(&mut self) -> Option<PhyFault> {
-        oer_chips_esp32s31_hal::radio::phy::baseband::write_back_txiq_tone_control(
-            self.registers,
-            self.saved,
-        );
-        None
-    }
-}
-
-/// The Loopback form's environment, a level run by [`within`]: the
-/// loopback's seven gain forces (`phy_set_loopback_gain`) its set-up, the
-/// TX calibration's exit (`phy_txcal_work_mode`) its take-down.
-struct LoopbackGain<'a, D, K: ?Sized, R> {
-    counter: &'a K,
-    registers: &'a mut R,
-    record: &'a mut PhyRecord,
-    parameters: PhyTxCalibrationParameters,
-    delay: core::marker::PhantomData<D>,
-}
-
-impl<D, K: ?Sized, R> LoopbackGain<'_, D, K, R> {
-    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
-        (self.registers, self.record)
-    }
-}
-
-impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
-    for LoopbackGain<'_, D, K, R>
-{
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+        )?;
         for index in 0..LOOPBACK_GAIN_FORCES {
             crate::analog::pbus::force(
                 self.counter,
@@ -530,13 +538,22 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
     }
 
     fn take_down(&mut self) -> Option<PhyFault> {
-        crate::tx::calibration::exit_tx_calibration::<D, K>(
+        let exit = crate::tx::calibration::exit_tx_calibration::<D, K>(
             self.counter,
             self.registers,
             self.parameters,
             self.record,
             WaitSite::TxCalibrationEnvironment,
-        )
+        );
+        self.word.write_back(self.registers);
+        let loopback = tx_iq_loopback(
+            self.counter,
+            self.registers,
+            PhyClockPair::Disabled,
+            self.record,
+            WaitSite::TxIqField,
+        );
+        exit.or(loopback.err())
     }
 }
 
@@ -588,50 +605,47 @@ fn measure<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
     })
 }
 
-/// The tone word's level and, inside it, the environment of the
-/// request's form around [`measure`].
+/// The environment of the request's form around [`measure`]: in the
+/// Initial form the tone word's level and, inside it, the TX
+/// calibration's; in the Loopback form its one level.
 fn in_environment<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
     registers: &mut R,
     request: PhyTxIqCalibrationRequest,
     record: &mut PhyRecord,
 ) -> Result<PhyTxIqCalibrationOutcome, PhyFault> {
-    within(ToneWord::read(registers, record), |tone| {
-        let (registers, record) = tone.parts();
-        match request.variant {
-            PhyTxIqCalibrationVariant::Initial => within(
-                crate::tx::calibration::TxCalibration::<D, K, _>::new(
-                    counter,
-                    registers,
-                    record,
-                    request.environment,
-                ),
-                |environment| {
-                    let (registers, record) = environment.parts();
-                    measure::<D, K>(counter, registers, request, record)
-                },
-            ),
-            PhyTxIqCalibrationVariant::Loopback => within(
-                LoopbackGain::<D, K, _> {
-                    counter,
-                    registers,
-                    record,
-                    parameters: request.environment,
-                    delay: core::marker::PhantomData,
-                },
-                |environment| {
-                    let (registers, record) = environment.parts();
-                    measure::<D, K>(counter, registers, request, record)
-                },
-            ),
+    match request.variant {
+        PhyTxIqCalibrationVariant::Initial => {
+            within(ToneWordLevel::read(registers, record), |tone| {
+                let (registers, record) = tone.parts();
+                within(
+                    crate::tx::calibration::TxCalibration::<D, K, _>::new(
+                        counter,
+                        registers,
+                        record,
+                        request.environment,
+                    ),
+                    |environment| {
+                        let (registers, record) = environment.parts();
+                        measure::<D, K>(counter, registers, request, record)
+                    },
+                )
+            })
         }
-    })
+        PhyTxIqCalibrationVariant::Loopback => within(
+            LoopbackForm::<D, K, _>::read(counter, registers, record, request.environment),
+            |environment| {
+                let (registers, record) = environment.parts();
+                measure::<D, K>(counter, registers, request, record)
+            },
+        ),
+    }
 }
 
-/// `phy_rfcal_txiq`, whole, in its four levels (the module's head): the
-/// correction mode; the loopback in the Loopback form; the tone word; the
-/// environment; inside them the attenuation's search at target 0x40 and
-/// the cover. The outcome is the bounded coefficients, packed.
+/// `phy_rfcal_txiq`, whole, in its levels (the module's head): the
+/// correction mode; the tone word and the environment of the request's
+/// form; inside them the attenuation's search at target 0x40 and the
+/// cover. The outcome is the bounded coefficients, packed.
 ///
 /// # Errors
 ///
@@ -657,22 +671,7 @@ pub(crate) fn tx_iq_calibration<
 ) -> Result<PhyTxIqCalibrationOutcome, PhyFault> {
     within(Correction { registers, record }, |correction| {
         let (registers, record) = correction.parts();
-        match request.variant {
-            PhyTxIqCalibrationVariant::Initial => {
-                in_environment::<D, K, R>(counter, registers, request, record)
-            }
-            PhyTxIqCalibrationVariant::Loopback => within(
-                Loopback {
-                    counter,
-                    registers,
-                    record,
-                },
-                |loopback| {
-                    let (registers, record) = loopback.parts();
-                    in_environment::<D, K, R>(counter, registers, request, record)
-                },
-            ),
-        }
+        in_environment::<D, K, R>(counter, registers, request, record)
     })
 }
 

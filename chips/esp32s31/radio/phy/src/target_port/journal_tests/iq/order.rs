@@ -547,11 +547,11 @@ mod transmit {
         })
     }
 
-    /// `phy_rfcal_txiq` in its Loopback form: the correction mode, PBUS's
-    /// debug mode, the loopback (its field, its clocks), the tone word
-    /// read, the loopback's seven gain forces; the measurement; the exit,
-    /// the tone word written back, the loopback disabled, the correction
-    /// mode left with the coefficients.
+    /// `phy_rfcal_txiq` in its Loopback form: the correction mode, the tone
+    /// word read, PBUS's debug mode, the loopback (its field, its clocks),
+    /// the loopback's seven gain forces; the measurement; the exit, the
+    /// tone word written back, the loopback disabled, the correction mode
+    /// left with the coefficients.
     #[test]
     fn the_loopback_form_nests_its_levels_in_the_vendor_s_order() {
         let (result, record, steps) = traced(
@@ -608,10 +608,10 @@ mod transmit {
         };
         let mut expected = std::vec![
             correction(true, 0, 0),
+            Step::ToneRead,
             Step::Tx(TransmitEvent::PbusMode { work: false }),
         ];
         expected.extend(loopback(true));
-        expected.push(Step::ToneRead);
         expected.extend(
             [
                 at(Selector::RftxA, PbusPath::Second, 1),
@@ -691,6 +691,82 @@ mod transmit {
         expected.push(correction(false, outcome.gain, outcome.phase));
         assert_eq!(outline(&steps), expected);
         written_back_between(&steps);
+    }
+
+    /// Section 11's difference 1: the word's one read comes before every
+    /// write of the calibration's levels, where the vendor reads it at the
+    /// end of its environment's set-up (the Loopback form: after the debug
+    /// mode, the loopback's enable and the seven gain forces; the Initial
+    /// form: after the TX calibration's entry). No write of the word lies
+    /// between the two, so the read reads what the vendor's would.
+    #[test]
+    fn the_tone_word_is_read_first_and_nothing_writes_it_before_the_vendor_s_read() {
+        let (_, _, entered) = traced(sampled(|_| 0), |counter, registers, record| {
+            crate::tx::calibration::enter_tx_calibration(
+                counter,
+                registers,
+                ENVIRONMENT,
+                record,
+                WaitSite::TxCalibrationEnvironment,
+            )
+        });
+        for variant in [
+            PhyTxIqCalibrationVariant::Initial,
+            PhyTxIqCalibrationVariant::Loopback,
+        ] {
+            let (result, _, steps) = traced(
+                sampled(|conversion| sample_of_signal(40 + (conversion % 7) as u16)),
+                |counter, registers, record| {
+                    tx_iq_calibration::<RomShortDelay, _, _>(
+                        counter,
+                        registers,
+                        calibration(variant),
+                        record,
+                    )
+                },
+            );
+            assert!(result.is_ok(), "{variant:?}");
+            let read = steps
+                .iter()
+                .position(|step| *step == Step::ToneRead)
+                .expect("the tone word is read");
+            // Before the read only the correction mode's begin.
+            assert_eq!(
+                outline(&steps[..read]),
+                std::vec![correction(true, 0, 0)],
+                "{variant:?}"
+            );
+            let vendor_s_read = match variant {
+                PhyTxIqCalibrationVariant::Initial => {
+                    let end = read + 1 + entered.len();
+                    assert_eq!(
+                        steps[read + 1..end],
+                        entered[..],
+                        "the entry follows the read"
+                    );
+                    end
+                }
+                PhyTxIqCalibrationVariant::Loopback => {
+                    let debug = steps
+                        .iter()
+                        .position(|step| *step == Step::Tx(TransmitEvent::PbusMode { work: false }))
+                        .expect("PBUS enters its debug mode");
+                    assert!(read < debug, "the read comes before the debug mode");
+                    let last_gain = Step::Force(at(Selector::Bb, PbusPath::Second, 0));
+                    read + steps[read..]
+                        .iter()
+                        .position(|step| *step == last_gain)
+                        .expect("the seventh gain force")
+                        + 1
+                }
+            };
+            assert!(
+                !steps[read..vendor_s_read]
+                    .iter()
+                    .any(|step| matches!(step, Step::Tx(TransmitEvent::TonePath0 { .. }))),
+                "{variant:?}: a write of the tone word before the vendor's read"
+            );
+        }
     }
 
     fn parameters(initial_attenuation: i8, channel_6_dcode: [u8; 2]) -> PhyTxIqInitParameters {

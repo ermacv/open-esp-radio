@@ -5,10 +5,10 @@
 //! `phy_set_rx_gain_cal_iq` and `phy_rxiq_cal_init`, each whole, each with
 //! its declared longest run.
 //!
-//! The calibration tone and the root's three set-ups (PBUS in its debug
-//! mode with the receive path forced on, the loopback, the correction
-//! mode) are levels run by [`within`]: every one is taken down on every
-//! way out, in the reverse of its set-up.
+//! The calibration tone and the root's two set-ups (its status, PBUS in
+//! its debug mode with the receive path forced on and the loopback, as
+//! one level; the correction mode) are levels run by [`within`]: every
+//! one is taken down on every way out, in the reverse of its set-up.
 
 use oer_chips_esp32s31_hal::{
     system::owner::{SharedPhyAccess, SharedPhyContext},
@@ -576,11 +576,15 @@ pub(crate) fn rx_iq_gain<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
     })
 }
 
-/// The root's receive path, a level run by [`within`]: PBUS in its debug
-/// mode and the seven forces that turn the receive path on its set-up;
-/// the five forces that turn the transmit path off (each runs past a
-/// timeout, as the vendor's does, and the first fault answers) and PBUS
-/// in its work mode its take-down.
+/// The root's receive path and loopback, one level run by [`within`].
+/// Its set-up in the vendor's order: the root's status (which forces the
+/// RX clock pair on), PBUS in its debug mode, the seven forces that turn
+/// the receive path on, the loopback enabled. Its take-down in the
+/// vendor's order: the loopback disabled (which turns both clock pairs
+/// off), the five forces that turn the transmit path off, PBUS in its work
+/// mode; every write runs past a fault, as the vendor's TX-off forces do,
+/// and the first fault answers. A set-up that fails in its middle is taken
+/// down whole, so every way out ends with the pairs off in the work mode.
 struct ReceivePath<'a, D, K: ?Sized, R> {
     counter: &'a K,
     registers: &'a mut R,
@@ -599,6 +603,7 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
     for ReceivePath<'_, D, K, R>
 {
     fn set_up(&mut self) -> Result<(), PhyFault> {
+        oer_chips_esp32s31_hal::radio::phy::baseband::configure_rxiq_root_status(self.registers);
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
         );
@@ -611,11 +616,24 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
                 WaitSite::RxIqInit,
             )?;
         }
-        Ok(())
+        tx_iq_loopback(
+            self.counter,
+            self.registers,
+            PhyClockPair::Enabled,
+            self.record,
+            WaitSite::TxIqField,
+        )
     }
 
     fn take_down(&mut self) -> Option<PhyFault> {
-        let mut fault = None;
+        let mut fault = tx_iq_loopback(
+            self.counter,
+            self.registers,
+            PhyClockPair::Disabled,
+            self.record,
+            WaitSite::TxIqField,
+        )
+        .err();
         for index in 0..TX_OFF_FORCES {
             // SOURCE: libphy `phy_rxiq_cal_init` goes on past a force that
             // ran out; every force runs, the first fault is the answer.
@@ -630,43 +648,6 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
         }
         crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
         fault
-    }
-}
-
-/// The root's loopback, a level run by [`within`]: enabled its set-up,
-/// disabled its take-down.
-struct Loopback<'a, K: ?Sized, R> {
-    counter: &'a K,
-    registers: &'a mut R,
-    record: &'a mut PhyRecord,
-}
-
-impl<K: ?Sized, R> Loopback<'_, K, R> {
-    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
-        (self.registers, self.record)
-    }
-}
-
-impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyAccess> Level for Loopback<'_, K, R> {
-    fn set_up(&mut self) -> Result<(), PhyFault> {
-        tx_iq_loopback(
-            self.counter,
-            self.registers,
-            PhyClockPair::Enabled,
-            self.record,
-            WaitSite::TxIqField,
-        )
-    }
-
-    fn take_down(&mut self) -> Option<PhyFault> {
-        tx_iq_loopback(
-            self.counter,
-            self.registers,
-            PhyClockPair::Disabled,
-            self.record,
-            WaitSite::TxIqField,
-        )
-        .err()
     }
 }
 
@@ -696,8 +677,8 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
 }
 
 /// `phy_rxiq_cal_init(0, …, 0)`, whole: the direct frequency 0x985, the TX
-/// capacitance, the root's status; then its three levels (the receive
-/// path, the loopback, the correction mode, from the outside in) around
+/// capacitance; then its two levels (the receive path with the root's
+/// status and the loopback, the correction mode, from the outside in) around
 /// the gain search with channel six published; the four coefficients,
 /// the first the search's, converted.
 ///
@@ -737,7 +718,6 @@ pub(crate) fn rx_iq_init<
         record,
         WaitSite::RxIqInit,
     )?;
-    oer_chips_esp32s31_hal::radio::phy::baseband::configure_rxiq_root_status(registers);
     let receive_path = ReceivePath::<D, K, R> {
         counter,
         registers,
@@ -747,31 +727,21 @@ pub(crate) fn rx_iq_init<
     };
     let gain = within(receive_path, |receive_path| {
         let (registers, record) = receive_path.parts();
-        within(
-            Loopback {
+        within(Correction { registers, record }, |correction| {
+            let (registers, record) = correction.parts();
+            let mut adjusted_tx = parameters.adjusted_tx;
+            adjusted_tx.current_channel = CALIBRATION_CHANNEL;
+            rx_iq_gain::<D, K>(
                 counter,
                 registers,
+                PhyRxIqGainParameters {
+                    pbus_rx_path_value: parameters.pbus_rx_path_value,
+                    channel_6_dcode: parameters.channel_6_dcode,
+                    adjusted_tx,
+                },
                 record,
-            },
-            |loopback| {
-                let (registers, record) = loopback.parts();
-                within(Correction { registers, record }, |correction| {
-                    let (registers, record) = correction.parts();
-                    let mut adjusted_tx = parameters.adjusted_tx;
-                    adjusted_tx.current_channel = CALIBRATION_CHANNEL;
-                    rx_iq_gain::<D, K>(
-                        counter,
-                        registers,
-                        PhyRxIqGainParameters {
-                            pbus_rx_path_value: parameters.pbus_rx_path_value,
-                            channel_6_dcode: parameters.channel_6_dcode,
-                            adjusted_tx,
-                        },
-                        record,
-                    )
-                })
-            },
-        )
+            )
+        })
     })?;
     let mut coefficients = parameters.coefficients;
     if let Some(first) = coefficients.first_mut() {
