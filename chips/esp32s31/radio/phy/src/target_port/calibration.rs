@@ -23,14 +23,19 @@ fn short_settle<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized
 }
 
 /// The TX DC through the power detector, whole, between the restore
-/// slot's two fields prepared and restored: the slot is the HAL's, and
-/// the procedure's answer is kept over the restore's.
+/// slot's two fields prepared and restored: the slot is the HAL's. The
+/// slot's capture holds `POWER_DETECTOR_TABLE_1` 7:0 and
+/// `POWER_DETECTOR_CONTROL` 11:4, the preparation writes 0xf0 and 0x78
+/// there, and the restore writes back what it captured. A refusal of the
+/// restore is the answer over the procedure's: the restore refuses only
+/// with no preparation pending, and this wrapper's own preparation is.
 ///
 /// # Errors
 ///
 /// [`PhyTargetPortError::HardwareInvariant`]: the slot refused its
-/// preparation (the sensor not held, or another field kept) or its
-/// restore; the procedure's own fault is the inner answer.
+/// preparation (the sensor not held, or another field kept), before any
+/// write, or its restore, after the procedure, whose answer it replaces;
+/// the procedure's own fault is the inner answer.
 pub(crate) fn tx_dc_pwdet<
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,

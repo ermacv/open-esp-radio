@@ -62,6 +62,8 @@ enum Step {
     Analog(AnalogCommand),
     /// A write of the TX clock pair.
     TxClock(Option<oer_chips_esp32s31_hal::types::PhyClockPair>),
+    /// A channel switch to the frequency table's index: MHz above 2 400.
+    Channel(u8),
     /// An access of the transmit calibration's words.
     Tx(TransmitEvent),
     /// A settle, a hold or a poll's bound, of these microseconds.
@@ -85,6 +87,11 @@ fn timeline(accesses: &[Access], marks: &[Mark]) -> std::vec::Vec<Step> {
                 .map(|pairs| Step::TxClock(pairs.tx)),
         );
         steps.extend(TransmitEvent::of(one).into_iter().map(Step::Tx));
+        steps.extend(
+            oer_chips_esp32s31_hal::radio::phy::registers::journal::channel_switches(one)
+                .into_iter()
+                .map(Step::Channel),
+        );
     }
     steps.extend(marks.map(|mark| Step::Settle(mark.micros)));
     steps
@@ -180,13 +187,39 @@ fn ran_out(site: WaitSite, selector: Selector, path: PbusPath, value: u16) -> Ex
     }
 }
 
+/// A write of the tone's first path: armed or not, at `step`, its
+/// selector's upper byte `selector`'s over four.
+fn path_0(armed: bool, selector: u16, step: u8) -> Step {
+    Step::Tx(TransmitEvent::TonePath0 {
+        armed,
+        step,
+        selector_high: (selector / 4) as u8,
+    })
+}
+
+/// The two writes of the tone selectors' word: the first path's lower two
+/// bits `selector`'s, the second path's 0.
+fn selectors(selector: u16) -> [Step; 2] {
+    let event = Step::Tx(TransmitEvent::ToneSelectors {
+        path_0: (selector % 4) as u8,
+        path_1: 0,
+    });
+    [event, event]
+}
+
 /// One tone conversion whose poll read `reads` times, the tone's first
-/// path at `step`: the arm, 1 µs, the trigger's pulse, 2 µs, the reads with
-/// a hold of 1 µs between, then when ready the arm cleared if `cleared`
-/// and the result read.
-fn conversion(step: u8, reads: u16, ready: bool, cleared: bool) -> std::vec::Vec<Step> {
+/// path at `step` with `selector`: the arm, 1 µs, the trigger's pulse,
+/// 2 µs, the reads with a hold of 1 µs between, then when ready the arm
+/// cleared if `cleared` and the result read.
+fn conversion(
+    selector: u16,
+    step: u8,
+    reads: u16,
+    ready: bool,
+    cleared: bool,
+) -> std::vec::Vec<Step> {
     let mut steps = std::vec![
-        Step::Tx(TransmitEvent::TonePath0 { armed: true, step }),
+        path_0(true, selector, step),
         Step::Settle(1),
         Step::Tx(TransmitEvent::SarTrigger(false)),
         Step::Tx(TransmitEvent::SarTrigger(true)),
@@ -200,7 +233,7 @@ fn conversion(step: u8, reads: u16, ready: bool, cleared: bool) -> std::vec::Vec
     }
     if ready {
         if cleared {
-            steps.push(Step::Tx(TransmitEvent::TonePath0 { armed: false, step }));
+            steps.push(path_0(false, selector, step));
         }
         steps.push(Step::Tx(TransmitEvent::SarSample));
     }
@@ -240,7 +273,7 @@ mod sar {
                     });
                 assert_eq!(
                     steps,
-                    conversion(0, reads.unwrap_or(40), reads.is_some(), cleared),
+                    conversion(0, 0, reads.unwrap_or(40), reads.is_some(), cleared),
                     "{ready:?} {arm:?}"
                 );
                 match reads {
@@ -321,7 +354,7 @@ mod sar {
                     WaitSite::TxPowerDetector,
                 )
             });
-            let mut expected = conversion(0, 0, false, false);
+            let mut expected = conversion(0, 0, 0, false, false);
             expected.push(Step::Settle(20));
             expected.extend((0..reads.unwrap_or(0)).map(|_| Step::Tx(TransmitEvent::SarReady)));
             expected.push(Step::Tx(TransmitEvent::SarSample));
@@ -345,10 +378,7 @@ mod sar {
         assert_eq!(result, Err(PhyFault::SarReady));
         assert_eq!(record.count(), 1);
         assert!(!steps.contains(&Step::Tx(TransmitEvent::SarSample)));
-        assert!(!steps.contains(&Step::Tx(TransmitEvent::TonePath0 {
-            armed: false,
-            step: 0
-        })));
+        assert!(!steps.contains(&path_0(false, 0, 0)));
     }
 
     /// `phy_get_tone_sar_dout_`: the sum of its conversions over their
@@ -373,7 +403,7 @@ mod sar {
                 },
             );
             assert_eq!(result, Ok(average), "{count}");
-            let one = conversion(0, 1, true, false);
+            let one = conversion(0, 0, 1, true, false);
             assert_eq!(steps, one.repeat(usize::from(count)), "{count}");
         }
         let (result, _, steps) = traced(
@@ -391,7 +421,7 @@ mod sar {
             },
         );
         assert_eq!(result, Err(PhyFault::SarReady));
-        assert_eq!(steps, conversion(0, 40, false, false));
+        assert_eq!(steps, conversion(0, 0, 40, false, false));
     }
 }
 
@@ -443,7 +473,7 @@ fn work_forces(rx_path_value: u8) -> [PbusCommand; 7] {
 /// The HAL's `configure_enabled` (`phy_en_pwdet`) as the timeline reads
 /// it: three writes of the power detector's control with the trigger
 /// clear, two reads of its status, and its reference 0x16a.
-fn power_detector_enabled() -> [Step; 6] {
+fn power_detector_enabled() -> [Step; 7] {
     [
         Step::Tx(TransmitEvent::SarTrigger(false)),
         Step::Tx(TransmitEvent::SarTrigger(false)),
@@ -451,11 +481,13 @@ fn power_detector_enabled() -> [Step; 6] {
         Step::Tx(TransmitEvent::SarReady),
         Step::Tx(TransmitEvent::SarReady),
         Step::Tx(TransmitEvent::Reference(0x16a)),
+        Step::Tx(TransmitEvent::PowerDetectorCircuit(4)),
     ]
 }
 
 /// The environment's entry: PBUS in its debug mode, its force tests, the
-/// TX clock on and the power detector on.
+/// TX clock on, the power detector on and its circuit in the calibration
+/// mode (2).
 fn entry(environment: PhyTxCalibrationParameters) -> std::vec::Vec<Step> {
     let mut steps = std::vec![Step::Tx(TransmitEvent::PbusMode { work: false })];
     steps.extend(debug_forces(environment).into_iter().flat_map(forced));
@@ -463,22 +495,23 @@ fn entry(environment: PhyTxCalibrationParameters) -> std::vec::Vec<Step> {
         oer_chips_esp32s31_hal::types::PhyClockPair::Enabled,
     )));
     steps.extend(power_detector_enabled());
+    steps.push(Step::Tx(TransmitEvent::PowerDetectorCircuit(2)));
     steps
 }
 
-/// The tone stopped, its first path left at `step`.
-fn tone_stopped(step: u8) -> [Step; 2] {
+/// The tone stopped, its first path left at `step` with `selector`.
+fn tone_stopped(selector: u16, step: u8) -> [Step; 2] {
     [
-        Step::Tx(TransmitEvent::TonePath0 { armed: false, step }),
+        path_0(false, selector, step),
         Step::Tx(TransmitEvent::ToneStop(3)),
     ]
 }
 
-/// The environment's exit, the tone's first path left at `step`: the tone
-/// stopped, the TX clock off, its force tests and PBUS back in its work
-/// mode.
-fn exit(environment: PhyTxCalibrationParameters, step: u8) -> std::vec::Vec<Step> {
-    let mut steps = tone_stopped(step).to_vec();
+/// The environment's exit, the tone's first path left at `step` with
+/// `selector`: the tone stopped, the TX clock off, its force tests and
+/// PBUS back in its work mode.
+fn exit(environment: PhyTxCalibrationParameters, selector: u16, step: u8) -> std::vec::Vec<Step> {
+    let mut steps = tone_stopped(selector, step).to_vec();
     steps.push(Step::TxClock(Some(
         oer_chips_esp32s31_hal::types::PhyClockPair::Disabled,
     )));
@@ -517,7 +550,7 @@ mod environment {
         assert_eq!(result, (Ok(()), None));
         assert_eq!(record, PhyRecord::Clean);
         let mut expected = entry(ENVIRONMENT);
-        expected.extend(exit(ENVIRONMENT, 0));
+        expected.extend(exit(ENVIRONMENT, 0, 0));
         assert_eq!(steps, expected);
     }
 
@@ -591,11 +624,14 @@ mod environment {
 
 /// The tone at an attenuation as the power control's tone sets it
 /// (`phy_start_tx_tone_step`'s original leaf): its stop field cleared,
-/// then its first path armed at the step.
-fn tone_at(step: u8) -> [Step; 2] {
+/// its selectors, then its first path armed at the step.
+fn tone_at(selector: u16, step: u8) -> [Step; 4] {
+    let [first, second] = selectors(selector);
     [
         Step::Tx(TransmitEvent::ToneStop(0)),
-        Step::Tx(TransmitEvent::TonePath0 { armed: true, step }),
+        first,
+        second,
+        path_0(true, selector, step),
     ]
 }
 
@@ -652,15 +688,19 @@ mod power_attenuation {
         // Each iteration: the tone at its attenuation, then two
         // conversions with the arm kept.
         let tones: std::vec::Vec<u8> = steps
-            .chunks(2 + 2 * conversion(0, 1, true, false).len())
+            .chunks(4 + 2 * conversion(0x80, 0, 1, true, false).len())
             .map(|iteration| match iteration {
                 [
                     Step::Tx(TransmitEvent::ToneStop(0)),
-                    Step::Tx(TransmitEvent::TonePath0 { armed: true, step }),
+                    _,
+                    _,
+                    Step::Tx(TransmitEvent::TonePath0 {
+                        armed: true, step, ..
+                    }),
                     ..,
                 ] => {
-                    let mut expected = tone_at(*step).to_vec();
-                    expected.extend(conversion(*step, 1, true, false).repeat(2));
+                    let mut expected = tone_at(0x80, *step).to_vec();
+                    expected.extend(conversion(0x80, *step, 1, true, false).repeat(2));
                     assert_eq!(iteration, expected);
                     *step
                 }
@@ -759,8 +799,8 @@ mod power_attenuation {
         );
         assert_eq!(result, Err(PhyFault::SarReady));
         assert_eq!(record.count(), 1);
-        let mut expected = tone_at(40).to_vec();
-        expected.extend(conversion(40, 40, false, false));
+        let mut expected = tone_at(0x80, 40).to_vec();
+        expected.extend(conversion(0x80, 40, 40, false, false));
         assert_eq!(steps, expected);
     }
 }
@@ -815,6 +855,23 @@ fn channel(code: u16) -> std::vec::Vec<Step> {
     })
 }
 
+/// A table frequency switches to its own index: channels 1, 6 and 11 are
+/// 2 412, 2 437 and 2 462 MHz.
+#[test]
+fn a_table_frequency_switches_to_its_own_index() {
+    for (code, index) in [(1, 12), (6, 37), (11, 62)] {
+        let steps = channel(code);
+        assert_eq!(
+            steps
+                .iter()
+                .filter(|step| matches!(step, Step::Channel(_)))
+                .collect::<std::vec::Vec<_>>(),
+            [&Step::Channel(index)],
+            "{code}"
+        );
+    }
+}
+
 /// The answers of the transmit path over the analog master `host`.
 fn over_host<H: Answers>(
     ready: ReadyAfter,
@@ -853,15 +910,15 @@ mod tx_cap {
     /// to 0, each written and measured by one conversion; its best written;
     /// then the tone stopped.
     fn searched(step: u8, cleared: bool, best: [u8; 2]) -> std::vec::Vec<Step> {
-        let mut steps = tone_at(step).to_vec();
+        let mut steps = tone_at(0x80, step).to_vec();
         for (bank, largest) in [(0, 7), (1, 13)] {
             for value in (0..=largest).rev() {
                 steps.extend(field(capacitance(bank, value)));
-                steps.extend(conversion(step, 1, true, cleared));
+                steps.extend(conversion(0x80, step, 1, true, cleared));
             }
             steps.extend(field(capacitance(bank, best[usize::from(bank)])));
         }
-        steps.extend(tone_stopped(step));
+        steps.extend(tone_stopped(0x80, step));
         steps
     }
 
@@ -941,9 +998,9 @@ mod tx_cap {
         );
         assert_eq!(result, Err(PhyFault::SarReady));
         assert_eq!(record.count(), 1);
-        let mut expected = tone_at(ATTENUATION).to_vec();
+        let mut expected = tone_at(0x80, ATTENUATION).to_vec();
         expected.extend(field(capacitance(0, 7)));
-        expected.extend(conversion(ATTENUATION, 40, false, true));
+        expected.extend(conversion(0x80, ATTENUATION, 40, false, true));
         assert_eq!(steps, expected);
         for stuck in [0, 1, 2, 15, 16, 17] {
             let (result, record, steps) = traced(
@@ -1032,14 +1089,97 @@ mod tx_cap {
                 expected.extend(field(capacitance(0, 7)));
                 expected.extend(field(capacitance(1, 13)));
                 if index == 0 {
-                    expected.extend(tone_at(40));
-                    expected.extend(conversion(40, 1, true, false).repeat(2));
+                    expected.extend(tone_at(0x80, 40));
+                    expected.extend(conversion(0x80, 40, 1, true, false).repeat(2));
                 }
                 expected.extend(searched(40, clear, [7, 13]));
             }
-            expected.extend(exit(ENVIRONMENT, 40));
+            expected.extend(exit(ENVIRONMENT, 0x80, 40));
             assert_eq!(steps, expected, "{clear}");
         }
+    }
+
+    /// The capacitance over a power alike at every attenuation: its
+    /// outcome and the steps of its searches' tone.
+    fn at_power(power: i16) -> (Result<PhyTxCapOutcome, PhyFault>, std::vec::Vec<u8>) {
+        let sample = sample_of(power);
+        let (result, _, steps) = traced(
+            sampled(ReadyAfter::After(0), IDLE, move |_| sample),
+            |counter, registers, record| {
+                crate::tx::calibration::tx_cap::<RomShortDelay, _>(
+                    counter,
+                    registers,
+                    parameters(true),
+                    record,
+                    WaitSite::TxCap,
+                )
+            },
+        );
+        let tones = steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Tx(TransmitEvent::TonePath0 {
+                    armed: true, step, ..
+                }) => Some(*step),
+                _ => None,
+            })
+            .collect();
+        (result, tones)
+    }
+
+    /// `phy_tx_cap_init`'s attenuation aims at 0x28: a power three from
+    /// it on either side ends the attenuation at once, four below moves
+    /// it.
+    #[test]
+    fn the_attenuation_aims_at_forty() {
+        for power in [0x25, 0x2b] {
+            let (result, _) = at_power(power);
+            assert_eq!(result.map(|outcome| outcome.attenuation), Ok(40), "{power}");
+        }
+        let (result, _) = at_power(0x24);
+        assert_ne!(result.map(|outcome| outcome.attenuation), Ok(40));
+    }
+
+    /// The attenuation found is every search's: each tone after the
+    /// attenuation's own is at it.
+    #[test]
+    fn the_searches_run_at_the_attenuation_found() {
+        let (result, tones) = at_power(0x10);
+        let attenuation = result.expect("the capacitance ends").attenuation;
+        assert_ne!(attenuation, 40);
+        // Each search's tone: armed at its first conversion, at the end.
+        let searches = &tones[tones.len() - 3..];
+        assert_eq!(searches, [attenuation; 3]);
+    }
+
+    /// A frequency never ready is the capacitance's fault at its frequency
+    /// site.
+    #[test]
+    fn a_frequency_never_ready_is_the_fault_at_its_site() {
+        let (result, record, _) = traced(
+            oer_chips_esp32s31_hal::radio::phy::registers::journal::FrequencyAnswers {
+                ready:
+                    oer_chips_esp32s31_hal::radio::phy::registers::journal::FrequencyReady::Never,
+                rest: answers(ReadyAfter::After(0), IDLE),
+            },
+            |counter, registers, record| {
+                crate::tx::calibration::tx_cap::<RomShortDelay, _>(
+                    counter,
+                    registers,
+                    parameters(true),
+                    record,
+                    WaitSite::TxCap,
+                )
+            },
+        );
+        assert_eq!(result, Err(PhyFault::FrequencyReady));
+        assert_eq!(
+            record.last(),
+            Some(ExhaustedWait {
+                site: WaitSite::TxCapFrequency,
+                transaction: Transaction::FrequencyReady,
+            })
+        );
     }
 
     /// The environment is left on every way out: a force test of its
@@ -1090,7 +1230,7 @@ mod tx_cap {
         );
         assert_eq!(result, Err(PhyFault::SarReady));
         assert_eq!(record.count(), 1);
-        let tail = exit(ENVIRONMENT, 40);
+        let tail = exit(ENVIRONMENT, 0x80, 40);
         assert_eq!(steps[steps.len() - tail.len()..], tail);
     }
 }
@@ -1161,21 +1301,24 @@ mod power_control_point {
             assert_eq!(record, PhyRecord::Clean);
             // Each iteration: the tone at its attenuation and two
             // measurements of two conversions; then the tone stopped.
-            let iteration = 2 + 4 * conversion(0, 1, true, clear).len();
+            let iteration = 4 + 4 * conversion(0x80, 0, 1, true, clear).len();
             let (body, stop) = steps.split_at(steps.len() - 2);
             let these: std::vec::Vec<u8> = body
                 .chunks(iteration)
                 .map(|chunk| match chunk {
-                    [_, Step::Tx(TransmitEvent::TonePath0 { step, .. }), ..] => {
-                        let mut expected = tone_at(*step).to_vec();
-                        expected.extend(conversion(*step, 1, true, clear).repeat(4));
+                    [_, _, _, Step::Tx(TransmitEvent::TonePath0 { step, .. }), ..] => {
+                        let mut expected = tone_at(0x80, *step).to_vec();
+                        expected.extend(conversion(0x80, *step, 1, true, clear).repeat(4));
                         assert_eq!(chunk, expected);
                         *step
                     }
                     other => panic!("an iteration: {other:?}"),
                 })
                 .collect();
-            assert_eq!(stop, tone_stopped(*these.last().expect("an iteration")));
+            assert_eq!(
+                stop,
+                tone_stopped(0x80, *these.last().expect("an iteration"))
+            );
             assert!(outcome.is_none_or(|outcome| outcome == result));
             outcome = Some(result);
             tones = these;
@@ -1289,8 +1432,8 @@ mod power_control_point {
         );
         assert_eq!(result, Err(PhyFault::SarReady));
         assert_eq!(record.count(), 1);
-        let mut expected = tone_at(24).to_vec();
-        expected.extend(conversion(24, 40, false, true));
+        let mut expected = tone_at(0x80, 24).to_vec();
+        expected.extend(conversion(0x80, 24, 40, false, true));
         assert_eq!(steps, expected);
     }
 }
@@ -1370,15 +1513,53 @@ mod tx_power {
         )
     }
 
+    /// A frequency never ready is the TX power's fault at its frequency
+    /// site, in either mode.
+    #[test]
+    fn a_frequency_never_ready_is_the_fault_at_its_site() {
+        for mode in [
+            PhyTxPowerMode::Wifi,
+            PhyTxPowerMode::Bluetooth {
+                tone_selector: 0x40,
+            },
+        ] {
+            let (result, record, _) = traced(
+                oer_chips_esp32s31_hal::radio::phy::registers::journal::FrequencyAnswers {
+                    ready: oer_chips_esp32s31_hal::radio::phy::registers::journal::FrequencyReady::Never,
+                    rest: answers(ReadyAfter::After(0), IDLE),
+                },
+                |counter, registers, record| {
+                    crate::tx::power::tx_power::<RomShortDelay, _>(
+                        counter,
+                        registers,
+                        parameters(false, true),
+                        mode,
+                        record,
+                        WaitSite::TxPower,
+                    )
+                },
+            );
+            assert_eq!(result, Err(PhyFault::FrequencyReady), "{mode:?}");
+            assert_eq!(
+                record.last(),
+                Some(ExhaustedWait {
+                    site: WaitSite::TxPowerFrequency,
+                    transaction: Transaction::FrequencyReady,
+                }),
+                "{mode:?}"
+            );
+        }
+    }
+
     /// A point that converges at its second iteration at `attenuation`,
     /// its tone at `selector`.
-    fn converged(attenuation: u8) -> std::vec::Vec<Step> {
+    fn converged(selector: u16, attenuation: u8) -> std::vec::Vec<Step> {
         let mut steps = std::vec::Vec::new();
         for _ in 0..2 {
-            steps.extend(tone_at(attenuation));
-            steps.extend(conversion(attenuation, 1, true, true).repeat(4));
+            steps.extend(tone_at(selector, attenuation));
+            steps.extend(conversion(selector, attenuation, 1, true, true).repeat(4));
         }
-        steps.extend(tone_stopped(attenuation));
+        steps.extend(tone_stopped(selector, attenuation));
         steps
     }
 
@@ -1422,16 +1603,16 @@ mod tx_power {
                 expected.extend(channel(code));
                 expected.extend(capacitance_byte(byte));
                 if index == 0 {
-                    expected.extend(tone_at(0x50));
+                    expected.extend(tone_at(0x80, 0x50));
                     for control in [0, 0x5555] {
                         expected.push(Step::Tx(TransmitEvent::Reference(control)));
-                        expected.extend(conversion(0x50, 1, true, clear).repeat(4));
+                        expected.extend(conversion(0x80, 0x50, 1, true, clear).repeat(4));
                     }
                     expected.push(Step::Tx(TransmitEvent::Reference(0xaaaa)));
                 }
-                expected.extend(converged(attenuation));
+                expected.extend(converged(0x80, attenuation));
             }
-            expected.extend(exit(ENVIRONMENT, 42));
+            expected.extend(exit(ENVIRONMENT, 0x80, 42));
             assert_eq!(steps, expected, "{clear}");
         }
     }
@@ -1464,7 +1645,7 @@ mod tx_power {
         let mut expected = capacitance_byte(0xd2);
         for (code, attenuation) in [(1, 40), (6, 40), (11, 42)] {
             expected.extend(channel(code));
-            expected.extend(converged(attenuation));
+            expected.extend(converged(0x40, attenuation));
         }
         assert_eq!(steps, expected);
     }
@@ -1567,12 +1748,12 @@ mod tx_power {
 /// A reference conversion ready at its `reads`th read: the tone's arm,
 /// trigger and settles, the one observation settle, the reads, the arm
 /// cleared as asked and the result read.
-fn reference_conversion(step: u8, reads: u16, cleared: bool) -> std::vec::Vec<Step> {
-    let mut steps = conversion(step, 0, false, false);
+fn reference_conversion(selector: u16, step: u8, reads: u16, cleared: bool) -> std::vec::Vec<Step> {
+    let mut steps = conversion(selector, step, 0, false, false);
     steps.push(Step::Settle(20));
     steps.extend((0..reads).map(|_| Step::Tx(TransmitEvent::SarReady)));
     if cleared {
-        steps.push(Step::Tx(TransmitEvent::TonePath0 { armed: false, step }));
+        steps.push(path_0(false, selector, step));
     }
     steps.push(Step::Tx(TransmitEvent::SarSample));
     steps
@@ -1642,15 +1823,15 @@ mod pwdet {
                 );
                 assert_eq!(record, PhyRecord::Clean);
                 let mut expected = entry(ENVIRONMENT);
-                expected.extend(tone_at(0x50));
+                expected.extend(tone_at(0x80, 0x50));
                 for control in [0, 0x5555] {
                     expected.push(Step::Tx(TransmitEvent::Reference(control)));
                     for _ in 0..4 {
-                        expected.extend(reference_conversion(0x50, reads, clear));
+                        expected.extend(reference_conversion(0x80, 0x50, reads, clear));
                     }
                 }
                 expected.push(Step::Tx(TransmitEvent::Reference(0xaaaa)));
-                expected.extend(exit(ENVIRONMENT, 0x50));
+                expected.extend(exit(ENVIRONMENT, 0x80, 0x50));
                 assert_eq!(steps, expected, "{clear} {ready}");
             }
         }
@@ -1725,12 +1906,12 @@ mod pwdet {
         assert_eq!(result, Err(PhyFault::SarReady));
         assert_eq!(record.count(), 1);
         let mut expected = entry(ENVIRONMENT);
-        expected.extend(tone_at(0x50));
+        expected.extend(tone_at(0x80, 0x50));
         expected.push(Step::Tx(TransmitEvent::Reference(0)));
-        let mut first = conversion(0x50, 0, false, false);
+        let mut first = conversion(0x80, 0x50, 0, false, false);
         first.push(Step::Settle(20));
         expected.extend(first);
-        let tail = exit(ENVIRONMENT, 0x50);
+        let tail = exit(ENVIRONMENT, 0x80, 0x50);
         assert_eq!(steps[..expected.len()], expected);
         assert_eq!(steps[steps.len() - tail.len()..], tail);
         assert!(!steps.contains(&Step::Tx(TransmitEvent::SarSample)));
@@ -1817,7 +1998,7 @@ mod tx_dc {
         steps.extend(forced(at(DcoA, Second, 0x100)));
         steps.extend(forced(at(DcoB, Second, 0x100)));
         steps.push(Step::TxClock(Some(PhyClockPair::Enabled)));
-        steps.extend(tone_at(120));
+        steps.extend(tone_at(600, 120));
         let [i, q] = codes;
         for k in 0..12 {
             steps.extend(iteration(k == 0, q[k], i[k]));
@@ -1832,8 +2013,9 @@ mod tx_dc {
             }));
         }
         steps.push(Step::Tx(TransmitEvent::ToneStop(0)));
-        steps.extend(tone_stopped(120));
-        steps.extend(tone_stopped(120));
+        steps.extend(selectors(600));
+        steps.extend(tone_stopped(600, 120));
+        steps.extend(tone_stopped(600, 120));
         steps.push(Step::Settle(5));
         steps
     }
@@ -2027,8 +2209,9 @@ mod tx_dc {
             })
         );
         let mut tail = std::vec![Step::Tx(TransmitEvent::ToneStop(0))];
-        tail.extend(tone_stopped(120));
-        tail.extend(tone_stopped(120));
+        tail.extend(selectors(600));
+        tail.extend(tone_stopped(600, 120));
+        tail.extend(tone_stopped(600, 120));
         tail.push(Step::Settle(5));
         tail.extend(exit_steps());
         assert_eq!(steps[steps.len() - tail.len()..], tail);
@@ -2076,11 +2259,12 @@ mod tx_dc_pwdet {
     }
 
     /// One measurement of `word`: its force tests, 10 µs, two tone
-    /// conversions with the arm cleared, the tone at `step`.
-    fn measurement(word: [u16; 4], step: u8) -> std::vec::Vec<Step> {
+    /// conversions with the arm cleared, the tone at `step` with
+    /// `selector`.
+    fn measurement(word: [u16; 4], selector: u16, step: u8) -> std::vec::Vec<Step> {
         let mut steps = dco(word);
         steps.push(Step::Settle(10));
-        steps.extend(conversion(step, 1, true, true).repeat(2));
+        steps.extend(conversion(selector, step, 1, true, true).repeat(2));
         steps
     }
 
@@ -2092,14 +2276,14 @@ mod tx_dc_pwdet {
         found: u16,
         second: &[u16],
         end: u16,
-        step: u8,
+        (selector, step): (u16, u8),
     ) -> std::vec::Vec<Step> {
         let mut steps = std::vec::Vec::new();
         for &code in first {
-            steps.extend(measurement([0x100, 0x100, code, 0x100], step));
+            steps.extend(measurement([0x100, 0x100, code, 0x100], selector, step));
         }
         for &code in second {
-            steps.extend(measurement([0x100, 0x100, found, code], step));
+            steps.extend(measurement([0x100, 0x100, found, code], selector, step));
         }
         steps.extend(dco([0x100, 0x100, found, end]));
         steps
@@ -2182,7 +2366,10 @@ mod tx_dc_pwdet {
         let mut second = std::vec![0x10a, 0xf6, 0x105, 0xf6];
         second.extend(0x100..=0x108);
         second.extend((0xee..=0xf6).rev());
-        same(&steps, &alone_of(searched(&first, 0x108, &second, 0xf9, 0)));
+        same(
+            &steps,
+            &alone_of(searched(&first, 0x108, &second, 0xf9, (0, 0))),
+        );
     }
 
     /// A flat power: the first precheck ends the prechecks, each scan
@@ -2201,7 +2388,7 @@ mod tx_dc_pwdet {
                 measurements: 204,
             })
         );
-        same(&steps, &alone_of(flat(0)));
+        same(&steps, &alone_of(flat((0, 0))));
     }
 
     /// A precheck narrows a step only past 15: a power 15 above on the
@@ -2221,6 +2408,42 @@ mod tx_dc_pwdet {
                 measurements: 204,
             })
         );
+    }
+
+    /// A precheck difference of 16 narrows its side's step: above on the
+    /// upper side of the first component, or on the lower side of the
+    /// second, a second precheck follows at the step of five.
+    #[test]
+    fn a_precheck_difference_of_sixteen_narrows_its_side() {
+        let upper = |[a, _]: [u16; 2]| 100 + 16 * u16::from(a == 0x10a);
+        let lower = |[_, b]: [u16; 2]| 100 + 16 * u16::from(b == 0xf6);
+        for (side, sample) in [("upper", upper as fn([u16; 2]) -> u16), ("lower", lower)] {
+            let (result, _, steps) = search(DcoSamples {
+                sample,
+                rest: answers(ReadyAfter::After(0), IDLE),
+            });
+            // One precheck more than a flat power's 204 measurements.
+            assert_eq!(
+                result.map(|outcome| outcome.measurements),
+                Ok(206),
+                "{side}"
+            );
+            let narrowed = match side {
+                "upper" => [0x100, 0x100, 0x105, 0x100],
+                _ => [0x100, 0x100, 0x100, 0xfb],
+            };
+            // Alone, the search's force tests are out of the debug mode.
+            let values = |commands: std::vec::Vec<PbusCommand>| -> std::vec::Vec<u16> {
+                commands.into_iter().map(|command| command.value).collect()
+            };
+            let forced = values(forces(&dco(narrowed)));
+            assert!(
+                values(forces(&steps))
+                    .windows(forced.len())
+                    .any(|window| window == forced.as_slice()),
+                "{side}"
+            );
+        }
     }
 
     /// A scan ends at a power more than 30 above its least, from its
@@ -2252,12 +2475,13 @@ mod tx_dc_pwdet {
         );
     }
 
-    /// The steps of a search over a flat power, the tone at `step`.
-    fn flat(step: u8) -> std::vec::Vec<Step> {
+    /// The steps of a search over a flat power, the tone with the
+    /// selector and at the step of `tone`.
+    fn flat(tone: (u16, u8)) -> std::vec::Vec<Step> {
         let mut codes = std::vec![0x10a, 0xf6];
         codes.extend(0x10a..0x10a + 50);
         codes.extend((0xf6 - 49..=0xf6).rev());
-        searched(&codes, 0x100, &codes, 0x100, step)
+        searched(&codes, 0x100, &codes, 0x100, tone)
     }
 
     /// A fault ends the search where it happened: no force test or
@@ -2269,7 +2493,7 @@ mod tx_dc_pwdet {
         assert_eq!(record.count(), 1);
         let mut expected = dco([0x100, 0x100, 0x10a, 0x100]);
         expected.push(Step::Settle(10));
-        expected.extend(conversion(0, 40, false, true));
+        expected.extend(conversion(0, 0, 40, false, true));
         same(&steps, &alone_of(expected));
         for stuck in [0, 3, 4] {
             let (result, record, steps) =
@@ -2310,7 +2534,8 @@ mod tx_dc_pwdet {
         let mut steps = dco(INITIAL);
         steps.extend(tx_off().into_iter().flat_map(forced));
         steps.push(Step::Tx(TransmitEvent::ToneStop(0)));
-        steps.extend(tone_stopped(120));
+        steps.extend(selectors(0x80));
+        steps.extend(tone_stopped(0x80, 120));
         steps.push(Step::Tx(TransmitEvent::PbusMode { work: true }));
         steps.push(Step::TxClock(Some(PhyClockPair::Disabled)));
         steps
@@ -2323,10 +2548,8 @@ mod tx_dc_pwdet {
         forces.extend([at(Rfrx, First, 0), at(Bb, First, 0), at(Bb, Second, 0)]);
         let mut steps: std::vec::Vec<Step> = forces.into_iter().flat_map(forced).collect();
         steps.push(Step::Tx(TransmitEvent::ToneStop(0)));
-        steps.push(Step::Tx(TransmitEvent::TonePath0 {
-            armed: true,
-            step: 120,
-        }));
+        steps.extend(selectors(0x200));
+        steps.push(path_0(true, 0x200, 120));
         steps.push(Step::Settle(1));
         steps.extend(
             [
@@ -2408,11 +2631,50 @@ mod tx_dc_pwdet {
             for (path, gain) in [(0x1ef, 0), (0x1ef, 0x80), (0x1e7, 0x100)] {
                 expected.extend(forced(at(RftxB, First, path)));
                 expected.extend(forced(at(Bb, Second, gain)));
-                expected.extend(self::flat(120));
+                expected.extend(self::flat((0x200, 120)));
             }
             expected.extend(path_down());
             same(&steps, &expected);
         }
+    }
+
+    /// Each row's search starts from the row's own word: over a flat
+    /// power every row keeps it.
+    #[test]
+    fn each_row_is_searched_from_its_own_word() {
+        let rows = [
+            [0x100; 4],
+            [0x101, 0x0ff, 0x102, 0x0fe],
+            [0x0f8, 0x108, 0x0f9, 0x107],
+        ];
+        let (result, record, _) = traced(
+            DcoSamples {
+                sample: |_| 100,
+                rest: answers(ReadyAfter::After(0), IDLE),
+            },
+            |counter, registers, record| {
+                crate::tx::dc_power_detector::tx_dc_pwdet::<RomShortDelay, _, _>(
+                    counter,
+                    registers,
+                    PhyTxDcPwdetParameters {
+                        dco: rows,
+                        clear_tone_after_ready: true,
+                    },
+                    PhyTxDcPwdetMode::Wifi,
+                    &mut crate::tx::sar::Unwatched,
+                    record,
+                    WaitSite::TxDcPowerDetector,
+                )
+            },
+        );
+        assert_eq!(record, PhyRecord::Clean);
+        assert_eq!(
+            result,
+            Ok(PhyTxDcPwdetOutcome {
+                dco: rows,
+                total_measurements: 612,
+            })
+        );
     }
 
     /// A force test of the body that runs out ends it; the take-down tries
@@ -2463,7 +2725,7 @@ mod tx_dc_pwdet {
         expected.extend(forced(at(Bb, Second, 0)));
         expected.extend(dco([0x100, 0x100, 0x10a, 0x100]));
         expected.push(Step::Settle(10));
-        expected.extend(conversion(120, 40, false, true));
+        expected.extend(conversion(0x200, 120, 40, false, true));
         expected.extend(path_down());
         same(&steps, &expected);
     }

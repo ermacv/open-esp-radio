@@ -540,6 +540,26 @@ pub fn rx_dco_controls(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u
         .collect()
 }
 
+/// The power detector's first table's low byte at each write of its word
+/// in `accesses`, in their order.
+pub fn power_detector_table_lows(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u8> {
+    use pac::fe::power_detector_table_1 as table;
+    let mask = table::BITS_0_7_OPAQUE_MASK;
+    written(accesses, "fe", table::OFFSET)
+        .map(|value| ((value & mask) >> mask.trailing_zeros()) as u8)
+        .collect()
+}
+
+/// The power detector control's calibration field (11:4) at each write of
+/// its word in `accesses`, in their order.
+pub fn power_detector_calibrations(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<u8> {
+    use pac::fe::power_detector_control as control;
+    let mask = control::BITS_4_11_OPAQUE_MASK;
+    written(accesses, "fe", control::OFFSET)
+        .map(|value| ((value & mask) >> mask.trailing_zeros()) as u8)
+        .collect()
+}
+
 /// One write of the PHY's clock-force word, read from its journal: the
 /// RX and the TX clock pair it leaves, each none when its two bits differ.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1796,14 +1816,26 @@ impl<A: Answers, S: Fn([u16; 2]) -> u16> Answers for DcoSamples<A, S> {
 /// word and PBUS's mode word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TransmitEvent {
-    /// A write of the first tone path's control: its arm and the step its
-    /// negated field holds, negated back.
+    /// A write of the first tone path's control: its arm, the step its
+    /// negated field holds, negated back, and the selector's upper byte.
     TonePath0 {
         /// The arm.
         armed: bool,
         /// The step.
         step: u8,
+        /// The selector's upper byte: the selector over four.
+        selector_high: u8,
     },
+    /// A write of the tone selectors' word: each path's selector's lower
+    /// two bits.
+    ToneSelectors {
+        /// The first path's.
+        path_0: u8,
+        /// The second path's.
+        path_1: u8,
+    },
+    /// A write of the power detector's circuit mode (`LP_AON`).
+    PowerDetectorCircuit(u8),
     /// A write of the tone's stop field.
     ToneStop(u8),
     /// A write of the power detector's control: its SAR trigger.
@@ -1839,19 +1871,37 @@ impl TransmitEvent {
             front_end_and_tone_stop_control as stop, mode, power_detector_control as control,
             power_detector_reference as reference, power_detector_sar_control_status as status,
             power_detector_sar_result as result, tone_path_0_control as path,
-            tx_dc_measurement_control_status as tx_dc,
+            tone_selector_control as selectors, tx_dc_measurement_control_status as tx_dc,
         };
+        use pac::lp_aonclkrst::rtc_sar2_pwdet_cct as circuit;
         let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
         accesses
             .iter()
-            .filter(|access| access.block == "fe")
             .filter_map(|access| {
                 let value = access.value;
+                if access.block == "lp_aon_clkrst" {
+                    return (access.direction == Direction::Write
+                        && access.offset == circuit::OFFSET)
+                        .then(|| {
+                            Self::PowerDetectorCircuit(field(
+                                value,
+                                circuit::RTC_SAR2_PWDET_CCT_MASK,
+                            ) as u8)
+                        });
+                }
+                if access.block != "fe" {
+                    return None;
+                }
                 Some(match (access.direction, access.offset) {
                     (Direction::Write, path::OFFSET) => Self::TonePath0 {
                         armed: value & path::TONE_ENABLE_OR_ARM_MASK != 0,
                         step: (field(value, path::NEGATED_STEP_OR_ATTENUATION_MASK) as u8)
                             .wrapping_neg(),
+                        selector_high: field(value, path::SELECTOR_HIGH_MASK) as u8,
+                    },
+                    (Direction::Write, selectors::OFFSET) => Self::ToneSelectors {
+                        path_0: field(value, selectors::PATH_0_SELECTOR_LOW_MASK) as u8,
+                        path_1: field(value, selectors::PATH_1_SELECTOR_LOW_MASK) as u8,
                     },
                     (Direction::Write, stop::OFFSET) => {
                         Self::ToneStop(field(value, stop::BITS_0_1_OPAQUE_MASK) as u8)

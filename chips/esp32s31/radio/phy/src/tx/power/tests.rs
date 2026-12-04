@@ -122,3 +122,33 @@ fn point_power_average_matches_rom_zero_floor() {
     assert_eq!(average_measured_power(-20, -20), 0);
     assert_eq!(average_measured_power(20, 24), 6);
 }
+
+/// `phy_tx_pwctrl_init_cal_new`'s accepted first point: Wi-Fi's 0 to 16
+/// and Bluetooth's 0 to 22 shift nothing; past either end the shift is
+/// the distance from the mode's centre (12, 10).
+#[test]
+fn a_first_point_within_its_mode_s_range_shifts_nothing() {
+    let bluetooth = PhyTxPowerMode::Bluetooth {
+        tone_selector: 0x40,
+    };
+    for (mode, first, shift) in [
+        (PhyTxPowerMode::Wifi, -1, -13),
+        (PhyTxPowerMode::Wifi, 0, 0),
+        (PhyTxPowerMode::Wifi, 16, 0),
+        (PhyTxPowerMode::Wifi, 17, 5),
+        (bluetooth, -1, -11),
+        (bluetooth, 0, 0),
+        (bluetooth, 22, 0),
+        (bluetooth, 23, 13),
+    ] {
+        assert_eq!(shift_of(mode, first), shift, "{mode:?} {first}");
+    }
+}
+
+/// The shift is held within ±40.
+#[test]
+fn the_shift_is_held_within_forty() {
+    for (first, shift) in [(52, 40), (53, 40), (-28, -40), (-29, -40)] {
+        assert_eq!(shift_of(PhyTxPowerMode::Wifi, first), shift, "{first}");
+    }
+}

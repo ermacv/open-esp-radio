@@ -579,4 +579,21 @@ mod tests {
             256
         );
     }
+
+    /// The band is at least 20 above the lesser head: a point 21 above,
+    /// heads alike, lies outside it.
+    #[test]
+    fn the_band_is_at_least_twenty() {
+        let mut samples = [0_u16; super::MEASUREMENT_CAPACITY];
+        // Up from 266: 100, 100, 121, 121; down from 246: 100, 100, 100.
+        for (place, sample) in samples.iter_mut().zip([100, 100, 121, 121, 100, 100, 100]) {
+            *place = sample;
+        }
+        // The band up to 120 reaches 267 up and 244 down: their middle,
+        // rounded up, 256.
+        assert_eq!(
+            super::component_result(&mut samples, 7, 3, 256, 10, 10),
+            256
+        );
+    }
 }
