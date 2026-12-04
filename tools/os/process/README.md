@@ -255,10 +255,17 @@ binaries in roles, to exercise signals, pipe capacity, deadlines and
 daemon cleanup. They create no file: a role marks what it does on pipes
 the test made, a test waits for a process's end on its pidfd and for a
 mark by a blocking read, and no wait has a deadline, so a fault hangs a
-test instead of failing it. No verdict depends on how long anything took:
-a grace that must pass is spent at once, one that must not is long, and
-the owner's own polls and settles while it ends a group are the code under
-test, not a test's measure.
+test instead of failing it. A role that must be ended parks until a
+signal ends it; one the test process started itself is also killed when
+the thread that started it ends (`PR_SET_PDEATHSIG`), so a test that fails
+leaves none, while a descendant a role leaves, whose end the test checks,
+may be left by a failed test. No test measures time: a grace that must
+pass is spent at once, one that must not is long, and the owner's own
+polls and settles while it ends a group are the code under test. One
+answer rests on them: a group whose every listing fails, with a grace
+spent at once, is answered `Unseen` only where the leader's exit is seen
+within the 1 s settle after the kill, and `Killed` on a host too loaded
+for that.
 
 ```console
 cargo test -p oer-tools-os-process
