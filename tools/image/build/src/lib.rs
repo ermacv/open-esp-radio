@@ -58,7 +58,6 @@
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
-    clippy::unreachable,
     reason = "host tool: the ban covers the code an image reaches"
 )]
 
@@ -171,8 +170,13 @@ pub fn build(
     let irq_stacks = irq_stack::declared(parent, &spec.root, &spec.application.package, &profile)?;
     let panics = panic_budget::declared(parent, &spec.root, &spec.application.package)?;
     let hot = hot::declared(parent, &spec.root, &spec.application.package)?;
+    // The bundle's output is this build's alone; the host's file system
+    // holds it.
+    let lease = exclusion::lease(&spec.output)?;
     staged::build(
         parent,
+        &oer_tools_os_durable::Host,
+        lease,
         spec,
         &profile,
         staged::Declared {
@@ -371,12 +375,6 @@ pub(crate) fn zeroed_inputs(
 /// The host's directory of the image build slots
 /// ([`crate::compiler::host_build_root`]).
 pub fn host_build_root() -> Result<PathBuf> {
-    // Unit tests build into the workspace's disposable target directory,
-    // never into the host's shared build root.
-    #[cfg(test)]
-    if std::env::var_os(crate::compiler::BUILD_ROOT_ENV).is_none_or(|root| root.is_empty()) {
-        return Ok(oer_tools_repository_checkout::built_root().join("target/test-build-root"));
-    }
     crate::compiler::host_build_root()
 }
 
@@ -412,19 +410,71 @@ pub(crate) fn output(
         .wait_with_output_until(oer_tools_os_process::deadline::Deadline::never())
 }
 
-/// Copy `source` to `target` unless `target` already holds the same bytes, so
-/// that an unchanged file keeps the timestamp Cargo compares.
-fn replace_if_changed(source: &Path, target: &Path) -> Result<()> {
-    let bytes = std::fs::read(source)?;
-    if std::fs::read(target).is_ok_and(|existing| existing == bytes) {
+/// The mode of a replaced file of the compile cache: its owner's alone.
+const REPLACED_FILE_MODE: u32 = 0o600;
+
+/// Copy `source` to `target` in `fs` unless `target` already holds the same
+/// bytes, so that an unchanged file keeps the timestamp Cargo compares. A
+/// changed one is replaced atomically and durably, a file created at
+/// [`REPLACED_FILE_MODE`].
+fn replace_if_changed(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    source: &Path,
+    target: &Path,
+) -> Result<()> {
+    let bytes = fs.read(source)?;
+    if fs.read(target).is_ok_and(|existing| existing == bytes) {
         return Ok(());
     }
-    let parent = target.parent().ok_or("target has no parent")?;
-    std::fs::create_dir_all(parent)?;
-    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    std::io::Write::write_all(&mut staged, &bytes)?;
-    staged.persist(target)?;
-    Ok(())
+    Ok(oer_tools_os_durable::atomic_write(
+        fs,
+        target,
+        &bytes,
+        REPLACED_FILE_MODE,
+    )?)
+}
+
+/// What `path` itself names, without following a link: `None` when nothing
+/// is there (`ENOENT`, such as an entry removed since it was listed); any
+/// other error stays the error, as [`oer_tools_os_durable::FileSystem::kind`]
+/// answers for what a link names.
+pub(crate) fn entry_kind(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: &Path,
+) -> std::io::Result<Option<oer_tools_os_durable::Kind>> {
+    match fs.symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata.kind)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Write `bytes` as the new file `path` in `fs`: a file of a fresh staging
+/// directory, so one already there is refused.
+pub(crate) fn write_new(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<()> {
+    fs.create_new(path, oer_tools_os_durable::NEW_FILE_MODE)?
+        .write_all(bytes)
+        .map_err(|error| format!("{}: {error}", path.display()).into())
+}
+
+/// Write `bytes` as the file `path` in `fs`, in place of one already there
+/// (as `std::fs::write`, with a new file for the old one's name).
+pub(crate) fn write_over(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<()> {
+    match fs.remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("{}: {error}", path.display()).into());
+        }
+        _ => {}
+    }
+    write_new(fs, path, bytes)
 }
 
 /// Copy the compiled `source` out of the compile cache, which a later build
@@ -446,10 +496,11 @@ mod tests;
 /// warnings beside it. A requested check without a result, or with one that
 /// does not pass, fails the build if it is enforced (a warning otherwise),
 /// after the results are written to
-/// [`files::CHECKS`](oer_tools_image_bundle::files::CHECKS) in its directory. An image
+/// [`files::CHECKS`](oer_tools_image_bundle::files::CHECKS) in its directory in `fs`. An image
 /// that declares its task stacks proven (`enforce_stack`) is also held to its
 /// stack check.
 pub(crate) fn apply_outcome(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     checks: &Gates,
     elf: CheckedElf,
     outcome: CheckOutcome,
@@ -494,7 +545,7 @@ pub(crate) fn apply_outcome(
         return Ok(());
     }
     oer_tools_os_durable::atomic_json(
-        &oer_tools_os_durable::Host,
+        fs,
         &bundle.path(oer_tools_image_bundle::files::CHECKS),
         &bundle.checks,
     )

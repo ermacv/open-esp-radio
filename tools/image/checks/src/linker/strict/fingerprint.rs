@@ -1,7 +1,7 @@
 //! Bind the placement record to the final ELF and every byte of its analysis.
 
 use crate::Result;
-use oer_tools_os_durable::{Host, inputs::Inputs, sha256_file};
+use oer_tools_os_durable::{FileSystem, Host, inputs::Inputs, sha256_file};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -27,7 +27,14 @@ impl Fingerprint {
 
     /// A record from another specification cannot validate this build even
     /// when its own files are unchanged. Missing files invalidate the record.
-    pub fn matches(&self, elf: &Path, specification: &Path, linker: &Path) -> Result<bool> {
+    /// The files are read in `fs`.
+    pub fn matches(
+        &self,
+        fs: &dyn FileSystem,
+        elf: &Path,
+        specification: &Path,
+        linker: &Path,
+    ) -> Result<bool> {
         if !self
             .inputs
             .contains_key(&std::path::absolute(specification)?)
@@ -42,7 +49,7 @@ impl Fingerprint {
                     .map(|(path, digest)| (path.as_path(), digest)),
             )
         {
-            match sha256_file(&Host, path) {
+            match sha256_file(fs, path) {
                 Ok(digest) if &digest == expected => {}
                 Ok(_) => return Ok(false),
                 Err(error)
@@ -88,7 +95,11 @@ mod tests {
             inputs.read(&Host, path).unwrap();
         }
         let record = Fingerprint::capture(&paths[0], &paths[1], inputs).unwrap();
-        let matches = || record.matches(&paths[0], &paths[2], &paths[1]).unwrap();
+        let matches = || {
+            record
+                .matches(&Host, &paths[0], &paths[2], &paths[1])
+                .unwrap()
+        };
         assert!(matches());
         // mtime alone does not invalidate content-based reuse.
         std::fs::write(&paths[3], b"original").unwrap();
@@ -103,9 +114,17 @@ mod tests {
         }
         let other_spec = directory.path().join("other-specification");
         std::fs::write(&other_spec, b"original").unwrap();
-        assert!(!record.matches(&paths[0], &other_spec, &paths[1]).unwrap());
+        assert!(
+            !record
+                .matches(&Host, &paths[0], &other_spec, &paths[1])
+                .unwrap()
+        );
         let text = toml::to_string(&record).unwrap();
         let record: Fingerprint = toml::from_str(&text).unwrap();
-        assert!(record.matches(&paths[0], &paths[2], &paths[1]).unwrap());
+        assert!(
+            record
+                .matches(&Host, &paths[0], &paths[2], &paths[1])
+                .unwrap()
+        );
     }
 }

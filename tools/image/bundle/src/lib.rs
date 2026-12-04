@@ -29,6 +29,9 @@
 //! [`Purpose::Analysis`] bundles remain readable for inspection, but cannot
 //! supply a flash snapshot.
 //!
+//! Every function that touches a file takes the file system as a value
+//! ([`FileSystem`]): `Host` in production, `Memory` in a test.
+//!
 //! The crate holds only the format: building a bundle is `oer-tools-image-build`,
 //! checking its ELF files is `oer-tools-image-checks`, and a flash writer
 //! (`oer-tools-lab-board`) reads a bundle without either.
@@ -39,6 +42,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::{FileSystem, Kind, NEW_FILE_MODE, jsonl::Durability};
 use serde::{Deserialize, Serialize};
 
 pub use oer_chips_family_facts::{Boot, FlashMap};
@@ -228,16 +232,23 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// Write each segment into the private directory `directory` as its own
-    /// file; the offset and file of each, in write order: what a writer that
-    /// programs files (OpenOCD) reads.
-    pub fn materialize(&self, directory: &Path) -> Result<Vec<(u32, PathBuf)>> {
+    /// Write each segment into the private, fresh directory `directory` of
+    /// `fs` as a new file of its own (one already there is refused); the
+    /// offset and file of each, in write order: what a writer that programs
+    /// files (OpenOCD) reads.
+    pub fn materialize(
+        &self,
+        fs: &dyn FileSystem,
+        directory: &Path,
+    ) -> Result<Vec<(u32, PathBuf)>> {
         self.segments
             .iter()
             .enumerate()
             .map(|(index, segment)| {
                 let file = directory.join(format!("{index}-{:#x}.bin", segment.offset));
-                std::fs::write(&file, &segment.data)?;
+                fs.create_new(&file, NEW_FILE_MODE)
+                    .and_then(|mut handle| handle.write_all(&segment.data))
+                    .map_err(|error| format!("{}: {error}", file.display()))?;
                 Ok((segment.offset, file))
             })
             .collect()
@@ -332,12 +343,13 @@ impl ImageBundle {
         }
     }
 
-    /// The bundle published in `directory`, every flash file verified
-    /// against the digest its manifest recorded.
-    pub fn load(directory: &Path) -> Result<Self> {
+    /// The bundle published in `directory` of `fs`, every flash file
+    /// verified against the digest its manifest recorded.
+    pub fn load(fs: &dyn FileSystem, directory: &Path) -> Result<Self> {
         let path = directory.join(MANIFEST);
         let value: serde_json::Value = serde_json::from_slice(
-            &std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?,
+            &fs.read(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?,
         )
         .map_err(|error| format!("{}: {error}", path.display()))?;
         let schema = value.get("schema").ok_or_else(|| {
@@ -357,7 +369,7 @@ impl ImageBundle {
             .map_err(|error| format!("{}: {error}", path.display()))?;
         bundle.directory = directory.to_owned();
         for segment in bundle.segments() {
-            if !segment.file.is_file() {
+            if fs.kind(&segment.file).ok().flatten() != Some(Kind::File) {
                 return Err(format!(
                     "the bundle in {} lacks its {}",
                     directory.display(),
@@ -366,9 +378,7 @@ impl ImageBundle {
                 .into());
             }
             let recorded = bundle.recorded(&segment)?;
-            if oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &segment.file)?
-                != recorded.sha256
-            {
+            if oer_tools_os_durable::sha256_file(fs, &segment.file)? != recorded.sha256 {
                 return Err(bundle.changed(&segment).into());
             }
         }
@@ -407,7 +417,7 @@ impl ImageBundle {
     /// verified against the manifest's digest: the one source of what a
     /// write hashes and writes. This is the shared loading boundary for
     /// every flash writer; analysis bundles cannot supply a flash snapshot.
-    pub fn snapshot(&self) -> Result<Snapshot> {
+    pub fn snapshot(&self, fs: &dyn FileSystem) -> Result<Snapshot> {
         if self.purpose == Purpose::Analysis {
             return Err(format!(
                 "the bundle in {} has purpose Analysis and cannot be flashed",
@@ -419,7 +429,8 @@ impl ImageBundle {
             .segments()
             .into_iter()
             .map(|segment| {
-                let data = std::fs::read(&segment.file)
+                let data = fs
+                    .read(&segment.file)
                     .map_err(|error| format!("{}: {error}", segment.file.display()))?;
                 let sha256 = oer_tools_os_durable::sha256_bytes(&data);
                 let recorded = self.recorded(&segment)?;
@@ -446,8 +457,8 @@ impl ImageBundle {
     /// record every flash file's digest and the manifest in the staging
     /// directory, then move it into place by rename, replacing the bundle
     /// published there before. A caller that fails before this leaves the
-    /// published bundle as it was.
-    pub fn publish(mut self, output: &Path) -> Result<Self> {
+    /// published bundle as it was. Every file operation is `fs`'s.
+    pub fn publish(mut self, fs: &dyn FileSystem, output: &Path) -> Result<Self> {
         if self.directory != staging_directory(output)? {
             return Err(format!(
                 "the bundle in {} is not staged for {}",
@@ -467,36 +478,30 @@ impl ImageBundle {
                         .ok_or("a flash file has no name")?
                         .to_string_lossy()
                         .into_owned(),
-                    sha256: oer_tools_os_durable::sha256_file(
-                        &oer_tools_os_durable::Host,
-                        &segment.file,
-                    )?,
-                    bytes: std::fs::metadata(&segment.file)?.len(),
+                    sha256: oer_tools_os_durable::sha256_file(fs, &segment.file)?,
+                    bytes: fs.metadata(&segment.file)?.len,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        oer_tools_os_durable::atomic_json(
-            &oer_tools_os_durable::Host,
-            &self.directory.join(MANIFEST),
-            &self,
-        )
-        .map_err(|error| match error {
-            // Not replaced, or replaced and not known to be durable: either
-            // fails this call.
-            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
-            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
-                Box::<dyn std::error::Error + Send + Sync>::from(error)
-            }
-        })?;
+        oer_tools_os_durable::atomic_json(fs, &self.directory.join(MANIFEST), &self).map_err(
+            |error| match error {
+                // Not replaced, or replaced and not known to be durable: either
+                // fails this call.
+                error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+                | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+                    Box::<dyn std::error::Error + Send + Sync>::from(error)
+                }
+            },
+        )?;
         // The replaced bundle moves aside first: a rename does not replace a
         // non-empty directory.
         let replaced = sibling(output, "replaced")?;
-        remove_directory(&replaced)?;
-        if output.exists() {
-            std::fs::rename(output, &replaced)?;
+        remove_directory(fs, &replaced)?;
+        if fs.kind(output)?.is_some() {
+            fs.rename(output, &replaced)?;
         }
-        std::fs::rename(&self.directory, output)?;
-        remove_directory(&replaced)?;
+        fs.rename(&self.directory, output)?;
+        remove_directory(fs, &replaced)?;
         self.directory = output.to_owned();
         Ok(self)
     }
@@ -551,8 +556,13 @@ impl ImageBundle {
     /// application: what a run flashes, so it writes exactly the bytes it
     /// archived even when a later build replaces this bundle. The ELF files,
     /// and reports stay here.
-    pub fn with_application(&self, application: &Path, output: &Path) -> Result<Self> {
-        if std::fs::read(application)? != std::fs::read(self.application())? {
+    pub fn with_application(
+        &self,
+        fs: &dyn FileSystem,
+        application: &Path,
+        output: &Path,
+    ) -> Result<Self> {
+        if fs.read(application)? != fs.read(&self.application())? {
             return Err(format!(
                 "{} is not the application of the bundle in {}",
                 application.display(),
@@ -561,10 +571,10 @@ impl ImageBundle {
             .into());
         }
         let staging = staging_directory(output)?;
-        remove_directory(&staging)?;
-        std::fs::create_dir_all(&staging)?;
+        remove_directory(fs, &staging)?;
+        oer_tools_os_durable::create_directories(fs, &staging, Durability::Cached)?;
         let mut bundle = Self::new_like(self, &staging);
-        std::fs::copy(application, bundle.application())?;
+        fs.copy(application, &bundle.application())?;
         for file in [
             Some(files::BOOTLOADER),
             Some(files::PARTITIONS),
@@ -573,10 +583,10 @@ impl ImageBundle {
         .into_iter()
         .flatten()
         {
-            std::fs::copy(self.path(file), staging.join(file))?;
+            fs.copy(&self.path(file), &staging.join(file))?;
         }
         bundle.otadata = self.otadata;
-        bundle.publish(output)
+        bundle.publish(fs, output)
     }
 
     fn new_like(other: &Self, directory: &Path) -> Self {
@@ -634,9 +644,9 @@ impl ImageBundle {
     }
 }
 
-/// Remove the directory `path` and everything in it, if it exists.
-pub fn remove_directory(path: &Path) -> Result<()> {
-    match std::fs::remove_dir_all(path) {
+/// Remove the directory `path` of `fs` and everything in it, if it exists.
+pub fn remove_directory(fs: &dyn FileSystem, path: &Path) -> Result<()> {
+    match fs.remove_dir_all(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
     }

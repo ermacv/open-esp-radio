@@ -158,15 +158,20 @@ impl Scheduler {
 
     /// Persist the state at `path` of `fs`, atomically.
     pub fn save(&self, fs: &dyn FileSystem, path: &Path) -> crate::Result<()> {
-        oer_tools_os_durable::atomic_write(fs, path, &serde_json::to_vec_pretty(&self.state)?)
-            .map_err(|error| match error {
-                // Not replaced, or replaced and not known to be durable: either
-                // fails this call.
-                error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
-                | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
-                    Box::<dyn std::error::Error + Send + Sync>::from(error)
-                }
-            })?;
+        oer_tools_os_durable::atomic_write(
+            fs,
+            path,
+            &serde_json::to_vec_pretty(&self.state)?,
+            oer_tools_os_durable::NEW_FILE_MODE,
+        )
+        .map_err(|error| match error {
+            // Not replaced, or replaced and not known to be durable: either
+            // fails this call.
+            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+                Box::<dyn std::error::Error + Send + Sync>::from(error)
+            }
+        })?;
         Ok(())
     }
 

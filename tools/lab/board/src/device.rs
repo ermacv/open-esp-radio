@@ -106,7 +106,12 @@ pub fn remember_chip(fs: &dyn FileSystem, mac: &DeviceId, chip: &str) -> crate::
 /// Replace the record at `record` of `fs` by `chip`, durable once this
 /// returns: a reader sees the old record or the new one, never a part.
 fn remember_in(fs: &dyn FileSystem, record: &Path, chip: &str) -> crate::Result<()> {
-    oer_tools_os_durable::atomic_write(fs, record, chip.as_bytes())?;
+    oer_tools_os_durable::atomic_write(
+        fs,
+        record,
+        chip.as_bytes(),
+        oer_tools_os_durable::NEW_FILE_MODE,
+    )?;
     Ok(())
 }
 

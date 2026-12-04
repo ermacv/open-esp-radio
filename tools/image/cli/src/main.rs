@@ -256,7 +256,11 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
                 additional,
             } => {
                 let result = if additional.is_empty() {
-                    oer_tools_image_build::sizes::compare_directories(&base, &head)?
+                    oer_tools_image_build::sizes::compare_directories(
+                        &oer_tools_os_durable::Host,
+                        &base,
+                        &head,
+                    )?
                 } else {
                     oer_tools_image_build::sizes::compare_composition(&base, &additional, &head)?
                 };

@@ -139,9 +139,12 @@ pub struct Placement {
 
 impl Placement {
     /// No selection metadata means this image did not use automatic placement.
-    pub fn read(directory: &Path) -> Result<Self> {
-        match std::fs::read_to_string(directory.join(PLACEMENT)) {
-            Ok(text) => Ok(toml::from_str(&text)?),
+    /// The record is read in `fs`.
+    pub fn read(fs: &dyn oer_tools_os_durable::FileSystem, directory: &Path) -> Result<Self> {
+        match fs.read(&directory.join(PLACEMENT)) {
+            Ok(bytes) => Ok(toml::from_str(&String::from_utf8(bytes).map_err(
+                |error| std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+            )?)?),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error.into()),
         }

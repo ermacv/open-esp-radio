@@ -15,9 +15,14 @@ use crate::encode;
 use crate::encode::Encoding;
 use oer_tools_chip_profile::policy::StackPolicy;
 use oer_tools_image_bundle::{ImageBundle, Staged, files};
+use oer_tools_os_durable::FileSystem;
 
 use crate::{
-    ImageSpec, Result, build_log::BuildLog, exclusion::Staging, instrumentation::Instrumentation,
+    ImageSpec, Result,
+    build_log::BuildLog,
+    exclusion::{Hold, Lease, Staging},
+    instrumentation::Instrumentation,
+    write_new,
 };
 
 mod compile;
@@ -67,8 +72,11 @@ pub(crate) struct Declared<'a> {
     pub(crate) hot: Option<oer_tools_image_checks::linker::hot::Level>,
 }
 
-pub(crate) fn build(
+/// Build `spec` in `fs` into the output `lease` holds.
+pub(crate) fn build<H: Hold>(
     parent: oer_tools_os_process::Parent,
+    fs: &dyn FileSystem,
+    lease: Lease<H>,
     spec: &ImageSpec,
     profile: &oer_tools_chip_profile::Profile,
     declared: Declared<'_>,
@@ -88,7 +96,7 @@ pub(crate) fn build(
     let flash = profile.facts.flash.clone().ok_or("no flash map")?;
     // Every file goes into the staging directory; the bundle is published
     // only once the whole build succeeded.
-    let staging = Staging::begin(&spec.output)?;
+    let staging = Staging::begin(fs, lease)?;
     let output = staging.directory().to_owned();
     let build = oer_tools_image_bundle::Build::Package(oer_tools_image_bundle::BuildChoice {
         features: spec.application.features.clone(),
@@ -149,9 +157,10 @@ pub(crate) fn build(
     let placement =
         oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &bootstrap_elf)
             .map_err(|error| log.failed("bootstrap cache-off placement", error))?;
-    std::fs::write(
-        output.join(oer_tools_image_checks::placement::BOOTSTRAP_REPORT),
-        placement,
+    write_new(
+        fs,
+        &output.join(oer_tools_image_checks::placement::BOOTSTRAP_REPORT),
+        placement.as_bytes(),
     )?;
     bundle
         .reports
@@ -186,6 +195,7 @@ pub(crate) fn build(
             sizes.elfs.insert("bootstrap".into(), measured.clone());
         }
         crate::apply_outcome(
+            fs,
             checks,
             crate::CheckedElf::Bootstrap,
             outcome,
@@ -194,35 +204,41 @@ pub(crate) fn build(
         )?;
     }
 
-    let elf = std::fs::read(&bootstrap_elf)?;
-    let (application, loader_report) = encode_application(root, profile, &elf, &bundle)
+    let elf = fs.read(&bootstrap_elf)?;
+    let (application, loader_report) = encode_application(fs, root, profile, &elf, &bundle)
         .map_err(|error| log.failed("encode the ESP application image", error))?;
     if let Some(report) = loader_report {
-        std::fs::write(output.join(LOADER_REPORT), report)?;
+        write_new(fs, &output.join(LOADER_REPORT), report.as_bytes())?;
         bundle.reports.push(LOADER_REPORT.into());
     }
-    std::fs::write(bundle.application(), application)?;
-    encode_boot_files(root, profile, &elf, &mut bundle)
+    write_new(fs, &bundle.application(), &application)?;
+    encode_boot_files(fs, root, profile, &elf, &mut bundle)
         .map_err(|error| log.failed("encode the boot files", error))?;
     bundle.staged = Some(Staged {
         bootstrap_package: bootstrap_package.clone(),
         runtime_crc32,
     });
 
-    sizes.publish(&output)?;
+    sizes.publish(fs, &output)?;
     bundle.reports.push(crate::sizes::FILE.into());
-    staging.publish(bundle)
+    staging.publish(fs, bundle)
 }
 
 /// The QIO application image of the bootstrap ELF `elf` for the partition
-/// at the flash map's application offset, audited against that partition.
-fn encode_application(
+/// at the flash map's application offset of the tree at `root` in `fs`,
+/// audited against that partition.
+///
+/// Public as the pipeline's encoder of an image's application: what the
+/// shared bootstrap script links encodes as the loader requires, checked
+/// with the pinned linker (`tests/toolchain.rs`).
+pub fn encode_application(
+    fs: &dyn FileSystem,
     root: &Path,
     profile: &oer_tools_chip_profile::Profile,
     elf: &[u8],
     bundle: &ImageBundle,
 ) -> Result<(Vec<u8>, Option<String>)> {
-    let table = partitions(root, &bundle.flash)?;
+    let table = partitions(fs, root, &bundle.flash)?;
     let partition = table
         .iter()
         .find(|partition| partition.application && partition.offset == bundle.flash.application)
@@ -275,15 +291,17 @@ fn audit_loader_mappings(
 
 /// Encode the staged boot's bootloader (in the mode the ROM reads it in,
 /// from any ELF of the application), the partition tables and the OTA
-/// selection of the first slot into `bundle`.
+/// selection of the first slot into `bundle`, with the partition table of
+/// the tree at `root` in `fs`.
 pub(crate) fn encode_boot_files(
+    fs: &dyn FileSystem,
     root: &Path,
     profile: &oer_tools_chip_profile::Profile,
     elf: &[u8],
     bundle: &mut ImageBundle,
 ) -> Result<()> {
     let flash = bundle.flash.clone();
-    let table = partitions(root, &flash)?;
+    let table = partitions(fs, root, &flash)?;
     let otadata = table
         .iter()
         .find(|partition| partition.otadata)
@@ -304,19 +322,29 @@ pub(crate) fn encode_boot_files(
         flash.partition_table,
         None,
     )?;
-    std::fs::write(
-        bundle.bootloader(),
+    write_new(
+        fs,
+        &bundle.bootloader(),
         encode::rom_bootloader(&rom.bootloader)?,
     )?;
-    std::fs::write(bundle.partitions(), &rom.partition_table)?;
-    std::fs::write(bundle.path(files::OTADATA), encode::ota_selector_image(0))?;
+    write_new(fs, &bundle.partitions(), &rom.partition_table)?;
+    write_new(
+        fs,
+        &bundle.path(files::OTADATA),
+        &encode::ota_selector_image(0),
+    )?;
     bundle.otadata = true;
     Ok(())
 }
 
-/// The partitions of the flash map's partition table at `root`.
-pub fn partitions(root: &Path, flash: &crate::FlashMap) -> Result<Vec<encode::Partition>> {
-    encode::partitions(&root.join(&flash.partitions))
+/// The partitions of the flash map's partition table in the tree at `root`
+/// in `fs`.
+pub fn partitions(
+    fs: &dyn FileSystem,
+    root: &Path,
+    flash: &crate::FlashMap,
+) -> Result<Vec<encode::Partition>> {
+    encode::partitions(fs, &root.join(&flash.partitions))
 }
 
 /// Audit an encoded application image: its ESP-IDF app descriptor and the

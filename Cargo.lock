@@ -2667,8 +2667,8 @@ dependencies = [
  "oer-tools-image-esp-idf",
  "oer-tools-os-durable",
  "oer-tools-os-process",
- "oer-tools-repository-checkout",
  "oer-tools-repository-toolchain",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2685,7 +2685,6 @@ dependencies = [
  "oer-tools-os-durable",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -2721,7 +2720,6 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "jiff",
- "oer-chips-family-facts",
  "oer-portable-diagnostics",
  "oer-portable-trace",
  "oer-tools-chip-profile",
@@ -2739,7 +2737,6 @@ dependencies = [
  "oer-tools-repository-checkout",
  "oer-tools-repository-command-tree",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -3120,6 +3117,7 @@ name = "oer-tools-test-layers"
 version = "0.1.0"
 dependencies = [
  "cargo-platform",
+ "oer-tools-image-build",
  "oer-tools-os-durable",
  "proc-macro2",
  "syn 2.0.119",

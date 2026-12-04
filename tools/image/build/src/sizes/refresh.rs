@@ -178,7 +178,7 @@ fn one(
         image_files: BTreeMap::new(),
         embedded_payloads: Vec::new(),
     };
-    summary.contents(input)?;
+    summary.contents(&oer_tools_os_durable::Host, input)?;
     std::fs::create_dir_all(output)?;
     oer_tools_os_durable::atomic_json(&oer_tools_os_durable::Host, &output.join(FILE), &summary)
         .map_err(|error| match error {

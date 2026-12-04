@@ -9,7 +9,7 @@ use oer_tools_image_esp_idf as idf;
 
 /// `cargo fw idf list`: image, chip, project and last build.
 pub fn list(root: &Path) -> Result<()> {
-    for entry in entries(root)? {
+    for entry in entries(&oer_tools_os_durable::Host, root)? {
         let built = std::fs::read(idf::output(root, &entry.project(root)).join("build.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<idf::Build>(&bytes).ok())
@@ -34,7 +34,7 @@ pub fn list(root: &Path) -> Result<()> {
 /// `cargo fw idf build IMAGE`: build against the pinned ESP-IDF and print
 /// the image, its digest and its file.
 pub fn build(parent: oer_tools_os_process::Parent, root: &Path, image: &str) -> Result<()> {
-    let entries = entries(root)?;
+    let entries = entries(&oer_tools_os_durable::Host, root)?;
     let entry = entry(&entries, image)?;
     let build = catalog::build(parent, root, image)?;
     let (path, digest) = catalog::product(&build);
