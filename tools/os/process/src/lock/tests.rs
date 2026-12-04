@@ -258,7 +258,7 @@ fn a_file_that_loses_its_name_before_the_grant_is_replaced_by_the_path_s_file() 
     let path = path("file.lock");
     let lock = acquire(&names, &path, Mode::Exclusive);
     assert_eq!(names.opens.get(), 2);
-    assert_eq!(names.name(lock.file(), &path).unwrap(), Name::Held);
+    assert_eq!(names.name(&lock.file, &path).unwrap(), Name::Held);
     assert!(!free_for_exclusive(&names, &path));
 }
 

@@ -590,7 +590,8 @@ fn decode_start(bytes: &[u8], mut descriptors: std::vec::IntoIter<OwnedFd>) -> O
 }
 
 /// Whether `channel` was made by this process's parent: the stub serves
-/// no one else.
+/// no one else, so a process that did not start it cannot drive it with a
+/// channel of its own.
 ///
 /// The peer credentials of one end of a socket pair (`SO_PEERCRED`) name
 /// the process that called `socketpair`. In this crate's use that is the

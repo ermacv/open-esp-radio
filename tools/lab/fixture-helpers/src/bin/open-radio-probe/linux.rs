@@ -126,10 +126,11 @@ pub fn run(parent: Parent) -> Result<()> {
         .mode(0o700)
         .create(&state)?;
     let path = state.join("probe.lock");
-    let lock = oer_tools_os_process::lock::FileLock::try_acquire(
+    use oer_tools_os_process::lock::{FileLock, Mode, Moved};
+    let lock = FileLock::try_acquire(
         &path,
-        oer_tools_os_process::lock::Mode::Exclusive,
-        oer_tools_os_process::lock::Moved::Fixed,
+        Mode::Exclusive,
+        Moved::Variables(&[oer_tools_lab_fixture::linux_net::RUNTIME]),
     )?
     .ok_or_else(|| format!("another probe holds {}", path.display()))?;
     let config: Config =

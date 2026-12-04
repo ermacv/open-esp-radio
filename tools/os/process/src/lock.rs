@@ -526,11 +526,6 @@ impl FileLock {
         self.mode
     }
 
-    /// The lock file, for an owner record written into it.
-    pub fn file(&self) -> &File {
-        &self.file
-    }
-
     /// The lock file's path.
     pub fn path(&self) -> &Path {
         &self.path

@@ -17,9 +17,9 @@ use rustix::io::{FdFlags, fcntl_setfd};
 
 use crate::Result;
 
-/// One launcher-to-helper handoff: the descriptor number both sides agree
-/// on, the variable whose value marks a helper entered through its launcher,
-/// and every variable of the launch environment the helper clears.
+/// One handoff across `exec`: the descriptor number both sides agree on,
+/// the variable whose value names the process the descriptor was passed to,
+/// and every variable of the launch environment the program clears.
 #[derive(Clone, Copy, Debug)]
 pub struct LaunchHandoff {
     pub descriptor: RawFd,
@@ -32,17 +32,21 @@ static ADOPTED: AtomicBool = AtomicBool::new(false);
 impl LaunchHandoff {
     /// Take the launcher marker and the descriptor the launcher passed.
     ///
-    /// Call this first in the helper's `main`, before it starts any thread.
+    /// Call this first in the program's `main`, before it starts any thread.
     pub fn adopt(&self, expected_marker: &str) -> Result<File> {
         let marker = std::env::var(self.marker).unwrap_or_default();
         if marker != expected_marker {
-            return Err("generation helper was not entered through its fixed launcher".into());
+            return Err(format!(
+                "the LAB service's socket activation: {} does not name this process",
+                self.marker
+            )
+            .into());
         }
         if ADOPTED.swap(true, Ordering::AcqRel) {
-            return Err("provider lease was already adopted".into());
+            return Err("the LAB service's activation socket was already adopted".into());
         }
         for variable in self.environment {
-            // SAFETY: the helper calls `adopt` before starting threads, so no
+            // SAFETY: the program calls `adopt` before starting threads, so no
             // other thread reads or writes the environment concurrently.
             unsafe { std::env::remove_var(variable) };
         }
@@ -53,7 +57,9 @@ impl LaunchHandoff {
 /// Own the inherited descriptor `number` and close it on any later `exec`.
 fn adopt_at(number: RawFd) -> Result<File> {
     if std::fs::symlink_metadata(format!("/proc/self/fd/{number}")).is_err() {
-        return Err("generation helper did not inherit its provider lease descriptor".into());
+        return Err(
+            format!("the LAB service's socket activation passed no descriptor {number}").into(),
+        );
     }
     // SAFETY: the descriptor is open (checked above) and was passed to this
     // process for this owner by its launcher; `adopt` admits one caller through

@@ -19,8 +19,9 @@ standard streams cross the channel with `SCM_RIGHTS`, so nothing runs between `f
 `std` does, and no descriptor is left inheritable there. The stub runs in a
 process group of its own (neither the terminal's signals nor a signal to the
 tool's group reach it), sets no signal disposition and prints nothing. It
-serves only a channel its parent made (the pair's `SO_PEERCRED`); on any
-other it starts nothing and answers nothing.
+serves only a channel its parent made (the pair's `SO_PEERCRED`), so a
+process that did not start it cannot drive it; on any other channel it
+starts nothing and answers nothing.
 
 The stub is started with the program's environment and directory, so what
 is meant for the program reaches the tool's own binary first: a variable of
