@@ -24,7 +24,10 @@ fn object(instruction: u32, size: u64) -> Executable {
 #[test]
 fn operation_work_failure_returns_no_resource_marked_report() {
     let memory = WorkingMemory::new(64 << 20).expect("working memory");
-    let mut control = crate::in_process::Limits::new(0, std::time::Duration::from_secs(60));
+    let mut control = crate::in_process::Limits::new(
+        0,
+        std::time::Instant::now() + std::time::Duration::from_secs(60),
+    );
     let mut emitted = 0;
     let error = register_accesses(
         &[object(0x0000_8067, 4)],

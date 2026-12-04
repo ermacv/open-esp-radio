@@ -141,6 +141,11 @@ pub enum MemoryKind {
     /// A floating-point register's word stored: no integer source.
     FloatStore,
 }
+
+/// The widths in bytes of an RV32IMAFC load or store: a byte, a halfword
+/// and a word. A `Memory` operation's `width` is one of them.
+pub const ACCESS_WIDTHS: [u8; 3] = [1, 2, 4];
+
 /// An instruction's bounded local effect, before abstract interpretation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SemanticOp {

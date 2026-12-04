@@ -49,8 +49,11 @@ pub struct FunctionIndex<'a, 'm> {
     transfers: AdmittedVec<'m, usize>,
 }
 
-fn integrity(s: &str) -> Error {
-    Error::new(ErrorCode::Integrity, s)
+/// INVARIANT: canonical records are the research's own output, made in one
+/// pass in offset and id order. Removed by a record buffer whose push takes
+/// only the next id and the next offset.
+fn invariant(s: &str) -> Error {
+    Error::new(ErrorCode::Invariant, s)
 }
 fn expression(records: &[FunctionRecord], record: usize) -> (u32, &Expression) {
     match &records[record] {
@@ -116,7 +119,7 @@ impl<'a, 'm> FunctionIndex<'a, 'm> {
             match r {
                 FunctionRecord::ImageContext { capture_id, extent } => {
                     if out.capture_id.is_some() && policy == RecordPolicy::Canonical {
-                        return Err(integrity("duplicate image context"));
+                        return Err(invariant("duplicate image context"));
                     }
                     out.capture_id = Some(*capture_id);
                     out.extent = Some(*extent);
@@ -127,7 +130,7 @@ impl<'a, 'm> FunctionIndex<'a, 'm> {
                 FunctionRecord::Expression { id, expression, .. } => {
                     if policy == RecordPolicy::Canonical {
                         if *id as usize != out.expressions.len() {
-                            return Err(integrity("noncanonical navigation expression IDs"));
+                            return Err(invariant("noncanonical navigation expression IDs"));
                         }
                         let earlier = |v: &AbstractValue| !matches!(v, AbstractValue::Expression { id: other } if other >= id);
                         if !match expression {
@@ -140,7 +143,7 @@ impl<'a, 'm> FunctionIndex<'a, 'm> {
                             } => earlier(address),
                             _ => true,
                         } {
-                            return Err(integrity("forward or cyclic navigation expression"));
+                            return Err(invariant("forward or cyclic navigation expression"));
                         }
                     }
                     out.expressions.push(record, c.position())?;
@@ -175,7 +178,7 @@ impl<'a, 'm> FunctionIndex<'a, 'm> {
         instructions.sort_unstable_by_key(|&r| (instruction_offset(r), r));
         if policy == RecordPolicy::Canonical {
             let conflict = |class: &str, offset: u64, a: usize, b: usize| {
-                integrity(&format!(
+                invariant(&format!(
                     "duplicate or inconsistent navigation facts: class={class} offset={offset:#x}; \
                      first record[{a}]={:?}; second record[{b}]={:?}; function extent={:?}; position={:?}",
                     records[a],

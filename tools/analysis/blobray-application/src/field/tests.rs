@@ -274,7 +274,7 @@ fn field_errors_during_folding_and_name_lookup_reach_the_caller() {
     );
     for fail_at in 0..checkpoints {
         for code in [
-            ErrorCode::Cancelled,
+            ErrorCode::Invariant,
             ErrorCode::TimedOut,
             ErrorCode::ResourceLimited,
             ErrorCode::Integrity,

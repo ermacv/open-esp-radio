@@ -67,7 +67,7 @@ impl<'m> Callees<'m> {
                 if elf.is_some_and(|elf| {
                     elf::object_kind(elf.object_type) == elf::ObjectKind::Executable
                 }) {
-                    for definition in out.definitions.get_mut(start..).ok_or_else(integrity)? {
+                    for definition in out.definitions.get_mut(start..).ok_or_else(invariant)? {
                         definition.address = u32::try_from(definition.offset).ok();
                     }
                 }
@@ -121,7 +121,7 @@ impl<'m> Callees<'m> {
         for (offset, d) in self
             .definitions
             .get(start..)
-            .ok_or_else(integrity)?
+            .ok_or_else(invariant)?
             .iter()
             .enumerate()
         {
@@ -161,9 +161,9 @@ impl<'m> Callees<'m> {
         let mut definition = None;
         let mut ambiguous = false;
         let mut same_name = true;
-        for &id in self.addresses.get(start..).ok_or_else(integrity)? {
+        for &id in self.addresses.get(start..).ok_or_else(invariant)? {
             c.checkpoint(1)?;
-            let d = self.definitions.get(id).ok_or_else(integrity)?;
+            let d = self.definitions.get(id).ok_or_else(invariant)?;
             if d.address != Some(address) {
                 break;
             }
@@ -312,8 +312,8 @@ impl<'m> Callees<'m> {
                 .is_some_and(|d| d.name.as_deref() < Some(reference.name.as_slice()))
         });
         let mut unique = None;
-        for &id in self.names.get(start..).ok_or_else(integrity)? {
-            let d = self.definitions.get(id).ok_or_else(integrity)?;
+        for &id in self.names.get(start..).ok_or_else(invariant)? {
+            let d = self.definitions.get(id).ok_or_else(invariant)?;
             if d.name.as_deref() != Some(reference.name.as_slice()) {
                 break;
             }
@@ -395,8 +395,11 @@ fn sort_work(len: usize) -> u64 {
 fn lookup_work(len: usize) -> u64 {
     u64::from(len.max(1).ilog2() + 1)
 }
-fn integrity() -> Error {
-    Error::new(ErrorCode::Integrity, "invalid read callee index")
+/// INVARIANT: the catalog's ranges and ids index its own tables, built in
+/// this module. Removed by ids the catalog issues as typed indices into
+/// tables that never shrink.
+fn invariant() -> Error {
+    Error::new(ErrorCode::Invariant, "invalid read callee index")
 }
 
 /// Per-function relocation sites point at the transfer (the second instruction

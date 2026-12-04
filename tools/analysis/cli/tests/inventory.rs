@@ -30,7 +30,10 @@ use oer_tools_analysis_riscv_model::*;
 fn inventory_of(bytes: Vec<u8>) -> (Executable, ArtifactInventory) {
     let executable = Executable::new(bytes);
     let memory = WorkingMemory::new(16 * 1024 * 1024).unwrap();
-    let mut control = Limits::new(DEFAULT_WORK_UNITS, std::time::Duration::from_secs(30));
+    let mut control = Limits::new(
+        DEFAULT_WORK_UNITS,
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+    );
     let inventory = inventory(&executable, &memory, &mut control).unwrap();
     (executable, inventory)
 }
@@ -140,11 +143,17 @@ fn thin_members_and_broken_framing_stay_visible_as_incomplete() {
 fn exhausted_budgets_fail_the_inventory() {
     let executable = Executable::new(support::archive(&[(b"a.o", &support::elf())], false));
     let memory = WorkingMemory::new(16 * 1024 * 1024).unwrap();
-    let mut control = Limits::new(1, std::time::Duration::from_secs(30));
+    let mut control = Limits::new(
+        1,
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+    );
     let error = inventory(&executable, &memory, &mut control).unwrap_err();
     assert_eq!(error.code, ErrorCode::ResourceLimited);
     let small = WorkingMemory::new(1024).unwrap();
-    let mut control = Limits::new(DEFAULT_WORK_UNITS, std::time::Duration::from_secs(30));
+    let mut control = Limits::new(
+        DEFAULT_WORK_UNITS,
+        std::time::Instant::now() + std::time::Duration::from_secs(30),
+    );
     let error = inventory(&executable, &small, &mut control).unwrap_err();
     assert_eq!(error.code, ErrorCode::ResourceLimited);
 }

@@ -270,7 +270,7 @@ mod tests {
                 let result = sets.join(Value::Constant(1), Value::Constant(2), &mut || {
                     left = left.saturating_sub(1);
                     if left == 0 {
-                        Err(Error::new(ErrorCode::Cancelled, "cancelled fixture"))
+                        Err(Error::new(ErrorCode::TimedOut, "cancelled fixture"))
                     } else {
                         Ok(())
                     }
@@ -280,7 +280,7 @@ mod tests {
                     if bytes == 1 {
                         ErrorCode::ResourceLimited
                     } else {
-                        ErrorCode::Cancelled
+                        ErrorCode::TimedOut
                     }
                 );
             }

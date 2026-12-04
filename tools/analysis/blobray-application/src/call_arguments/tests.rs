@@ -370,7 +370,7 @@ fn call_argument_lookup_errors_reach_the_caller_after_any_checkpoint() {
     );
     for fail_at in 0..checkpoints {
         for code in [
-            ErrorCode::Cancelled,
+            ErrorCode::Invariant,
             ErrorCode::TimedOut,
             ErrorCode::ResourceLimited,
             ErrorCode::Integrity,

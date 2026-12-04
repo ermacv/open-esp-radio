@@ -86,7 +86,10 @@ fn accesses(
     let profile = inventory::uses::PROFILE;
     let limits = profile.limits();
     let memory = WorkingMemory::new(limits.working_memory_bytes)?;
-    let mut control = Limits::new(limits.work_units, Duration::from_millis(limits.timeout_ms));
+    let deadline = std::time::Instant::now()
+        .checked_add(Duration::from_millis(limits.timeout_ms))
+        .ok_or("the inventory profile's deadline is beyond the clock")?;
+    let mut control = Limits::new(limits.work_units, deadline);
     let mut check =
         inventory::uses::Accumulator::new(chip, inputs, assumptions, regions, declared, arrays)?;
     let (summary, limited) = library::register_accesses(

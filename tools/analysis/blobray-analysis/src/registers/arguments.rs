@@ -170,7 +170,7 @@ impl<'m> ArgumentProgram<'m> {
                         ArgumentSource::MissingResult { site, register }
                     }
                     ReadOrigin::Load { .. } | ReadOrigin::CallResult { .. } => {
-                        return Err(read_integrity());
+                        return Err(read_invariant());
                     }
                 };
                 let mut value = ArgumentConsumption::default();
@@ -181,7 +181,7 @@ impl<'m> ArgumentProgram<'m> {
                         .domain
                         .events
                         .get(event - 1)
-                        .ok_or_else(read_integrity)?;
+                        .ok_or_else(read_invariant)?;
                     if let Some(observe) = observe.as_deref_mut() {
                         observe(origin, &entry.usage, work)?;
                     }
@@ -199,7 +199,7 @@ impl<'m> ArgumentProgram<'m> {
                 if let ArgumentSource::Entry(register) = origin {
                     *consumed
                         .get_mut(usize::from(register - 10))
-                        .ok_or_else(read_integrity)? = value;
+                        .ok_or_else(read_invariant)? = value;
                 }
             }
             let mut ledger = Ledger::new(memory, work)?;
@@ -209,7 +209,7 @@ impl<'m> ArgumentProgram<'m> {
                 let ReadOrigin::Entry(argument) = evaluator
                     .sources
                     .get(item.dependency.source)
-                    .ok_or_else(read_integrity)?
+                    .ok_or_else(read_invariant)?
                     .origin
                 else {
                     continue;
@@ -371,11 +371,11 @@ mod tests {
         assert_eq!(memory.used(), 0);
         let error = returning(&memory)
             .summarize(&|_| None, &memory, &mut || {
-                Err(Error::new(ErrorCode::Cancelled, "cancelled"))
+                Err(Error::new(ErrorCode::TimedOut, "cancelled"))
             })
             .err()
             .expect("cancellation propagates");
-        assert_eq!(error.code, ErrorCode::Cancelled);
+        assert_eq!(error.code, ErrorCode::TimedOut);
         assert_eq!(memory.used(), 0);
     }
     #[test]
@@ -422,9 +422,9 @@ mod tests {
     fn parent_failures_inside_summary_and_audit_are_unchanged() {
         for expected in [
             Error::new(ErrorCode::ResourceLimited, "work units exhausted"),
-            Error::new(ErrorCode::ResourceLimited, "deadline exceeded"),
+            Error::new(ErrorCode::TimedOut, "deadline exceeded"),
             Error::new(ErrorCode::TimedOut, "deadline fixture"),
-            Error::new(ErrorCode::Cancelled, "cancel fixture"),
+            Error::new(ErrorCode::Invariant, "invariant fixture"),
         ] {
             for audit in [false, true] {
                 let memory = WorkingMemory::new(1 << 20).expect("memory");

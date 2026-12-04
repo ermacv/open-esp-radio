@@ -41,7 +41,8 @@ archive member, section, address, size, kind, binding and citation
 `ROLE[member]::name`; with the pinned artifact's id as `ROLE` that is the form
 `cargo vendor-check check provenance` prints. `--match` selects names
 containing a substring, or matching a whole-name pattern when it contains `*`.
-Same-named archive members stay separate rows. `strings` lists every
+Same-named archive members stay separate rows; an empty `--match` answer is an
+answer. `strings --object` refuses a member no input holds, and `strings` lists every
 NUL-terminated run of at least `--min-length` (default 4) text bytes in the
 allocated, read-only, non-executable `PROGBITS` sections, with its section
 offset; text is printable ASCII, tab, newline, carriage return and bytes above
