@@ -341,7 +341,6 @@ pub enum UnaccountedLimit {
     TrapEntrySteps,
     TrapEntryPaths,
     FunctionWork,
-    ExecutionEvents,
 }
 impl UnaccountedLimit {
     pub const ALL: &[Self] = &[
@@ -376,7 +375,6 @@ impl UnaccountedLimit {
         Self::TrapEntrySteps,
         Self::TrapEntryPaths,
         Self::FunctionWork,
-        Self::ExecutionEvents,
     ];
 }
 

@@ -9,10 +9,6 @@
     )
 )]
 #![expect(
-    clippy::else_if_without_else,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     clippy::cast_possible_truncation,
     reason = "host tool: the rule covers the code an image reaches"
 )]
@@ -36,10 +32,6 @@
 )]
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_model::*;
-mod definition;
-mod image;
-pub use definition::{inspect_link_definition, undefined_names};
-pub use image::{LinkRootFacts, ValidatedImage, inspect_link_input, validate_image};
 mod cursor;
 mod meter;
 mod stream;

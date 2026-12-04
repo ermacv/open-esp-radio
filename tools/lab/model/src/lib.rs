@@ -252,7 +252,11 @@ pub struct Board {
     /// The roles a run may give it; a board without one takes none.
     #[serde(default)]
     pub roles: Vec<BoardRole>,
-    /// How the stand resets it, in the order it tries them.
+    /// How the stand resets it. The first is its reset into its image (a
+    /// harness's `Cx::reset`), which refuses, trying no other, when it
+    /// cannot be taken; `cargo stand board reset --via` takes any one.
+    /// `power` lets the stand cycle its hub port, and `usb-jtag-rts`
+    /// resets it over RTS after a lease.
     #[serde(default)]
     pub reset: Vec<ResetStep>,
     /// An image the board's startup flash holds, when it needs one.

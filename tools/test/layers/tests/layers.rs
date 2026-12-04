@@ -10037,12 +10037,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/code_coverage.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
         "tools/analysis/blobray-application/src/lib.rs",
         "clippy::allow_attributes",
         1,
@@ -10098,33 +10092,9 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-application/src/lib.rs",
-        "clippy::option_option",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-application/src/lib.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-application/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-application/src/lib.rs",
-        "clippy::unwrap_in_result",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-application/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
     ),
     (
         "tools/analysis/blobray-application/src/lib.rs",
@@ -10157,18 +10127,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unknown, to read",
     ),
     (
-        "tools/analysis/blobray-application/src/linking.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/blobray-application/src/linking/proposal.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
         "tools/analysis/blobray-application/src/mmio_diff.rs",
         "clippy::too_many_arguments",
         2,
@@ -10194,12 +10152,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-artifacts/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-artifacts/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
@@ -10224,12 +10176,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-domain/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-domain/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -10237,12 +10183,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/analysis/blobray-domain/src/lib.rs",
         "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-domain/src/lib.rs",
-        "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
@@ -10254,114 +10194,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-domain/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-domain/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-domain/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::cast_lossless",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "trivial_numeric_casts",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::cast_lossless",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -10764,12 +10596,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/riscv-program/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/riscv-program/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -11052,18 +10878,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/image/large-values/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/image/large-values/src/main.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/image/large-values/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
@@ -11226,12 +11040,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/lab/arbiter/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/arbiter/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
@@ -11239,12 +11047,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/lab/arbiter/src/lib.rs",
         "clippy::trivially_copy_pass_by_ref",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/arbiter/src/lib.rs",
-        "let_underscore_drop",
         1,
         "host tool: the rule covers the code an image reaches",
     ),

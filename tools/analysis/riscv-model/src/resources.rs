@@ -31,11 +31,7 @@ pub struct LocalBudgetExceeded {
 pub enum RunPhase {
     PrepareObject,
     PrepareSection,
-    Execute,
-    Compare,
     Materialize,
-    Link,
-    ValidateImage,
     AnalyzeFunction,
     AnalyzeValues,
     #[default]
@@ -87,18 +83,6 @@ pub trait RunControl {
 impl<F: FnMut() -> Result<()>> RunControl for F {
     fn checkpoint(&mut self, _: u64) -> Result<()> {
         self()
-    }
-}
-
-/// Bound human prose independently of lossless artifact metadata.
-pub fn truncate_message(message: &mut String) {
-    if message.len() > 1024 {
-        let mut end = 1024;
-        while !message.is_char_boundary(end) {
-            end -= 1;
-        }
-        message.truncate(end);
-        message.push_str(" [truncated]");
     }
 }
 

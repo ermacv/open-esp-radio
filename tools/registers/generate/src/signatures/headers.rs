@@ -6,13 +6,13 @@ use super::{
     types::{self, Class, Prototype},
 };
 use crate::Result;
+use oer_tools_os_process::{Stream, deadline::Deadline};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    process::Stdio,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -38,7 +38,9 @@ pub(super) struct Findings {
     pub failed_candidates: BTreeMap<String, BTreeSet<String>>,
 }
 
+/// The compiler of the header contexts; it starts under `parent`.
 struct Compiler<'a> {
+    parent: oer_tools_os_process::Parent,
     options: &'a Options,
     include: Vec<PathBuf>,
     profile: tempfile::TempDir,
@@ -74,7 +76,10 @@ fn identifier(name: &str) -> bool {
 }
 
 impl<'a> Compiler<'a> {
-    fn new(options: &'a Options) -> Result<(Self, Vec<PathBuf>)> {
+    fn new(
+        parent: oer_tools_os_process::Parent,
+        options: &'a Options,
+    ) -> Result<(Self, Vec<PathBuf>)> {
         let root = fs::canonicalize(&options.idf)?;
         let profile = tempfile::tempdir()?;
         let config = fs::read(&options.sdkconfig)?;
@@ -167,6 +172,7 @@ impl<'a> Compiler<'a> {
         }
         Ok((
             Self {
+                parent,
                 options,
                 include,
                 profile,
@@ -202,7 +208,7 @@ _Static_assert(sizeof(void *) == 4 && sizeof(int) == 4 && sizeof(long) == 4, \"R
         let source = directory.join(format!("{stage}.c"));
         fs::write(&source, self.source(header, extra)?)?;
         let ast_path = directory.join(format!("{stage}.json"));
-        let mut command = oer_tools_os_process::command(&self.options.clang);
+        let mut command = oer_tools_os_process::Program::new(&self.options.clang);
         command.args([
             "--target=riscv32-unknown-elf",
             "-march=rv32im",
@@ -219,12 +225,14 @@ _Static_assert(sizeof(void *) == 4 && sizeof(int) == 4 && sizeof(long) == 4, \"R
         for path in &self.include {
             command.arg("-I").arg(path);
         }
-        let output = command
+        command
             .args(["-Xclang", "-ast-dump=json", "-fsyntax-only"])
             .arg(&source)
+            .stdin(Stream::null())
             .stdout(fs::File::create(&ast_path)?)
-            .stderr(Stdio::piped())
-            .output()?;
+            .stderr(Stream::piped());
+        let output = oer_tools_os_process::owned::Child::spawn(self.parent, &mut command)?
+            .wait_with_output_until(Deadline::never())?;
         fs::write(directory.join(format!("{stage}.stderr")), &output.stderr)?;
         if !output.status.success() {
             return Ok(Err(refusal(&output.stderr)));
@@ -244,8 +252,11 @@ pub(super) fn refusal(stderr: &[u8]) -> String {
 /// The pinned tree's root and its headers eligible for `options`' chip,
 /// as the compiler would be given them.
 #[cfg(test)]
-pub(super) fn selection(options: &Options) -> Result<(PathBuf, Vec<PathBuf>)> {
-    let (compiler, headers) = Compiler::new(options)?;
+pub(super) fn selection(
+    parent: oer_tools_os_process::Parent,
+    options: &Options,
+) -> Result<(PathBuf, Vec<PathBuf>)> {
+    let (compiler, headers) = Compiler::new(parent, options)?;
     Ok((compiler.root, headers))
 }
 
@@ -650,12 +661,13 @@ fn size_queries(aliases: &str, accepted: &[(usize, Declaration, Prototype)]) -> 
 /// Inspect every header naming one of `names` with the compiler: the one
 /// place the compiler runs.
 pub(super) fn inspect(
+    parent: oer_tools_os_process::Parent,
     options: &Options,
     names: &BTreeSet<String>,
     revision: &str,
     output: &Path,
 ) -> Result<Findings> {
-    let (compiler, headers) = Compiler::new(options)?;
+    let (compiler, headers) = Compiler::new(parent, options)?;
     let mut inspection = Inspection::new(
         &options.chip,
         compiler.root.clone(),
@@ -754,11 +766,20 @@ fn reduce(tree: &Value, stage: &str, names: &BTreeSet<String>, root: &Path) -> R
 
 /// Record every case's compiler stages with `clang` under `directory`
 /// (`<case>/<header>.<stage>.json`): the one place a case meets a compiler.
-pub(super) fn record_cases(clang: &std::ffi::OsStr, directory: &Path) -> Result<()> {
+pub(super) fn record_cases(
+    parent: oer_tools_os_process::Parent,
+    clang: &std::ffi::OsStr,
+    directory: &Path,
+) -> Result<()> {
+    let mut command = oer_tools_os_process::Program::new(clang);
+    command
+        .arg("--version")
+        .stdin(Stream::null())
+        .stdout(Stream::piped())
+        .stderr(Stream::piped());
     let version = String::from_utf8_lossy(
-        &oer_tools_os_process::command(clang)
-            .arg("--version")
-            .output()?
+        &oer_tools_os_process::owned::Child::spawn(parent, &mut command)?
+            .wait_with_output_until(Deadline::never())?
             .stdout,
     )
     .lines()
@@ -769,7 +790,7 @@ pub(super) fn record_cases(clang: &std::ffi::OsStr, directory: &Path) -> Result<
         let scratch = tempfile::tempdir()?;
         let options = super::cases::materialize(case, scratch.path(), clang)?;
         let names: BTreeSet<String> = case.names.iter().map(|s| (*s).to_owned()).collect();
-        let (compiler, headers) = Compiler::new(&options)?;
+        let (compiler, headers) = Compiler::new(parent, &options)?;
         let output = scratch.path().join("output");
         let mut inspection = Inspection::new(
             &options.chip,

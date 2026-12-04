@@ -30,7 +30,8 @@ fn inspect(options: &Options, names: &[&str], output: &Path) -> headers::Finding
         .join("src/signatures/fixtures")
         .join(case.name);
     let names: BTreeSet<String> = names.iter().map(|s| (*s).to_owned()).collect();
-    let (root, headers) = headers::selection(options).unwrap();
+    let (root, headers) =
+        headers::selection(oer_tools_os_process::Parent::test_owner(), options).unwrap();
     let mut inspection = headers::Inspection::new(
         &options.chip,
         root.clone(),

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::test_support::{Device, HELLO};
 use crate::{CallError, LinkError, NOTES_CAPACITY, NotSent, OUTBOUND_CAPACITY};
+use oer_portable_time_virtual::START;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, postcard_schema::Schema)]
 struct Ping(u32);
@@ -42,25 +43,22 @@ impl Endpoint for Blob {
     type Response = Pong;
 }
 
-const SHORT: Duration = Duration::from_secs(5);
+/// The timeout of every wait: virtual, the link's clock moves only when
+/// its device lets a wait go unanswered.
+const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Wait up to [`SHORT`] for `condition`.
-fn until(condition: impl Fn() -> bool) {
-    let deadline = std::time::Instant::now() + SHORT;
-    while !condition() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the condition never held"
-        );
-        thread::sleep(Duration::from_millis(5));
-    }
+/// Answer the next request with a `Pong`: on the line after everything the
+/// device wrote before, so its answer is the mark that the link read it.
+fn pong(device: &mut Device) {
+    let request = device.request().unwrap();
+    device.send(request.request_id, Pong(0));
 }
 
 #[test]
 fn a_call_returns_its_typed_response_and_a_refusal_returns_its_reason() {
     let (mut device, link) = Device::new(7);
     device.send(0, HELLO);
-    let boot = link.boot(SHORT).unwrap();
+    let boot = link.boot(TIMEOUT).unwrap();
     assert_eq!((boot.boot_id, boot.hello), (7, HELLO));
     let server = thread::spawn(move || {
         let request = device.request().unwrap();
@@ -73,9 +71,9 @@ fn a_call_returns_its_typed_response_and_a_refusal_returns_its_reason() {
         device.send(request.request_id, Rejected(RejectReason::Busy));
         device
     });
-    assert_eq!(link.call(&boot, Ping(41), SHORT), Ok(Pong(42)));
+    assert_eq!(link.call(&boot, Ping(41), TIMEOUT), Ok(Pong(42)));
     assert_eq!(
-        link.call(&boot, Ping(1), SHORT),
+        link.call(&boot, Ping(1), TIMEOUT),
         Err(CallError::Rejected(RejectReason::Busy))
     );
     let _device = server.join().unwrap();
@@ -88,34 +86,46 @@ fn a_missed_hello_is_asked_again_and_names_the_running_boot() {
     // The boot's own Hello was before the link opened.
     device.sequence = 3;
     let server = thread::spawn(move || {
+        device.unanswered();
         let request = device.request().unwrap();
         assert_eq!((request.boot_id, request.key), (0, GetHello::KEY));
+        // Asked at half the timeout, once.
+        let asked = device.now();
         device.send(request.request_id, HELLO);
-        device
+        (device, asked)
     });
-    let boot = link.boot(Duration::from_millis(400)).unwrap();
+    let boot = link.boot(TIMEOUT).unwrap();
     assert_eq!(boot.boot_id, 9);
-    let _device = server.join().unwrap();
+    let (_device, asked) = server.join().unwrap();
+    assert_eq!(asked, START.saturating_add(crate::clock::span(TIMEOUT / 2)));
 }
 
 #[test]
 fn no_response_leaves_the_request_unconfirmed_and_a_late_one_answers_nothing_else() {
     let (mut device, link) = Device::new(5);
     device.send(0, HELLO);
-    let boot = link.boot(SHORT).unwrap();
-    let first = link.call(&boot, Ping(1), Duration::from_millis(50));
+    let boot = link.boot(TIMEOUT).unwrap();
+    let (first, late) = thread::scope(|scope| {
+        let call = scope.spawn(|| link.call(&boot, Ping(1), TIMEOUT));
+        let late = device.request().unwrap();
+        device.unanswered();
+        (call.join().unwrap(), late)
+    });
     let Err(CallError::Unconfirmed { request_id }) = first else {
         panic!("{first:?}");
     };
-    let late = device.request().unwrap();
     assert_eq!(late.request_id, request_id);
+    assert_eq!(
+        device.now(),
+        START.saturating_add(crate::clock::span(TIMEOUT))
+    );
     device.send(request_id, Pong(100));
     let server = thread::spawn(move || {
         let request = device.request().unwrap();
         device.send(request.request_id, Pong(2));
         device
     });
-    assert_eq!(link.call(&boot, Ping(1), SHORT), Ok(Pong(2)));
+    assert_eq!(link.call(&boot, Ping(1), TIMEOUT), Ok(Pong(2)));
     let _device = server.join().unwrap();
 }
 
@@ -123,14 +133,14 @@ fn no_response_leaves_the_request_unconfirmed_and_a_late_one_answers_nothing_els
 fn a_hello_that_answers_get_hello_reaches_its_request() {
     let (mut device, link) = Device::new(12);
     device.send(0, HELLO);
-    let boot = link.boot(SHORT).unwrap();
+    let boot = link.boot(TIMEOUT).unwrap();
     let server = thread::spawn(move || {
         let request = device.request().unwrap();
         assert_eq!(request.key, GetHello::KEY);
         device.send(request.request_id, HELLO);
         device
     });
-    assert_eq!(link.call(&boot, GetHello, SHORT), Ok(HELLO));
+    assert_eq!(link.call(&boot, GetHello, TIMEOUT), Ok(HELLO));
     let _device = server.join().unwrap();
     assert_eq!(link.health().running.unwrap().unawaited, 0);
 }
@@ -139,18 +149,18 @@ fn a_hello_that_answers_get_hello_reaches_its_request() {
 fn another_boot_ends_the_requests_of_the_earlier_one() {
     let (mut device, link) = Device::new(5);
     device.send(0, HELLO);
-    let boot = link.boot(SHORT).unwrap();
+    let boot = link.boot(TIMEOUT).unwrap();
     let server = thread::spawn(move || {
         let _request = device.request().unwrap();
         device.reboot(6, HELLO);
         device
     });
     assert_eq!(
-        link.call(&boot, Ping(1), SHORT),
+        link.call(&boot, Ping(1), TIMEOUT),
         Err(CallError::Rebooted { boot_id: 6 })
     );
     let _device = server.join().unwrap();
-    let rebooted = link.boot(SHORT).unwrap();
+    let rebooted = link.boot(TIMEOUT).unwrap();
     assert_eq!(rebooted.boot_id, 6);
     assert_eq!(link.health().boots, 2);
 }
@@ -159,19 +169,28 @@ fn another_boot_ends_the_requests_of_the_earlier_one() {
 fn a_new_boot_keeps_the_ended_boot_s_counters_and_starts_its_own() {
     let (mut device, link) = Device::new(1);
     device.send(0, HELLO);
-    link.boot(SHORT).unwrap();
+    let first = link.boot(TIMEOUT).unwrap();
     for value in 0..5 {
         device.send(0, Pong(value));
     }
-    device.reboot(2, HELLO);
-    device.send(0, Pong(50));
-    until(|| {
-        link.health()
-            .running
-            .is_some_and(|running| (running.boot_id, running.unawaited) == (2, 1))
+    let server = thread::spawn(move || {
+        // The request of boot 1 ends with it.
+        let _request = device.request().unwrap();
+        device.reboot(2, HELLO);
+        device.send(0, Pong(50));
+        pong(&mut device);
+        device
     });
-    assert_eq!(link.boot(SHORT).unwrap().boot_id, 2);
+    assert_eq!(
+        link.call(&first, Ping(0), TIMEOUT),
+        Err(CallError::Rebooted { boot_id: 2 })
+    );
+    let second = link.boot(TIMEOUT).unwrap();
+    assert_eq!(second.boot_id, 2);
+    assert_eq!(link.call(&second, Ping(1), TIMEOUT), Ok(Pong(0)));
+    let _device = server.join().unwrap();
     let health = link.health();
+    assert_eq!(health.running.map(|running| running.unawaited), Some(1));
     assert_eq!(health.past.len(), 1);
     assert_eq!((health.past[0].boot_id, health.past[0].unawaited), (1, 5));
 }
@@ -180,7 +199,7 @@ fn a_new_boot_keeps_the_ended_boot_s_counters_and_starts_its_own() {
 fn a_full_outbound_queue_refuses_a_request_before_it_leaves() {
     let (mut device, link) = Device::new(3);
     device.send(0, HELLO);
-    let boot = link.boot(SHORT).unwrap();
+    let boot = link.boot(TIMEOUT).unwrap();
     // The device reads nothing: the socket fills, then the queue.
     let mut refused = None;
     for attempt in 0..100_000 {
@@ -203,12 +222,17 @@ fn a_full_outbound_queue_refuses_a_request_before_it_leaves() {
 fn diagnostic_lines_beyond_the_ring_are_counted_as_lost() {
     let (mut device, link) = Device::new(3);
     device.send(0, HELLO);
-    link.boot(SHORT).unwrap();
-    for _ in 0..NOTES_CAPACITY + 5 {
-        device.write(b"OER-DIAG:garbled\n");
-    }
-    device.send(0, HELLO);
-    until(|| link.health().notes_lost == 5);
+    let boot = link.boot(TIMEOUT).unwrap();
+    let server = thread::spawn(move || {
+        for _ in 0..NOTES_CAPACITY + 5 {
+            device.write(b"OER-DIAG:garbled\n");
+        }
+        pong(&mut device);
+        device
+    });
+    assert_eq!(link.call(&boot, Ping(0), TIMEOUT), Ok(Pong(0)));
+    let _device = server.join().unwrap();
+    assert_eq!(link.health().notes_lost, 5);
     let notes = link.take_notes();
     assert_eq!((notes.lines.len(), notes.lost), (NOTES_CAPACITY, 5));
     assert!(
@@ -224,14 +248,29 @@ fn diagnostic_lines_beyond_the_ring_are_counted_as_lost() {
 fn missing_messages_are_counted_and_a_reordered_one_fails_the_link() {
     let (mut device, link) = Device::new(3);
     device.send(0, HELLO);
-    link.boot(SHORT).unwrap();
+    let boot = link.boot(TIMEOUT).unwrap();
     device.sequence = 4;
     device.send(0, Pong(1));
-    until(|| link.health().running.unwrap().unawaited == 1);
-    assert_eq!(link.health().running.unwrap().missing, 3);
+    let server = thread::spawn(move || {
+        pong(&mut device);
+        device
+    });
+    assert_eq!(link.call(&boot, Ping(0), TIMEOUT), Ok(Pong(0)));
+    let mut device = server.join().unwrap();
+    let running = link.health().running.unwrap();
+    assert_eq!((running.missing, running.unawaited), (3, 1));
     device.sequence = 2;
     device.send(0, Pong(2));
-    until(|| link.boot(Duration::ZERO).is_err());
+    // The call waits for an answer the reordered message's failure ends,
+    // or finds the link ended by it.
+    let failed = link.call(&boot, Ping(1), TIMEOUT);
+    assert!(
+        matches!(
+            failed,
+            Err(CallError::Link(LinkError::Protocol(_)) | CallError::NotSent(NotSent::LinkEnded))
+        ),
+        "{failed:?}"
+    );
     let failed = link.boot(Duration::ZERO);
     assert!(matches!(failed, Err(LinkError::Protocol(_))), "{failed:?}");
 }
@@ -257,27 +296,28 @@ fn a_payload_that_does_not_decode_as_its_key_is_an_error_not_a_silent_skip() {
 fn the_reserved_boot_identity_fails_the_link() {
     let (mut device, link) = Device::new(0);
     device.send(0, HELLO);
-    assert!(matches!(link.boot(SHORT), Err(LinkError::Protocol(_))));
+    assert!(matches!(link.boot(TIMEOUT), Err(LinkError::Protocol(_))));
 }
 
 #[test]
 fn a_posted_request_s_response_waits_while_other_messages_arrive() {
     let (mut device, link) = Device::new(9);
     device.send(0, HELLO);
-    let boot = link.boot(SHORT).unwrap();
-    let (answer, answered) = std::sync::mpsc::channel::<()>();
+    let boot = link.boot(TIMEOUT).unwrap();
     let server = thread::spawn(move || {
         let request = device.request().unwrap();
         let Ping(value) = postcard::from_bytes(&request.payload).unwrap();
-        // A message while the posted request runs, then its answer once told.
+        // A message while the posted request runs, then its answer, then
+        // the answer to the call made meanwhile.
         device.send(0, Progress(value));
-        answered.recv().unwrap();
         device.send(request.request_id, Pong(value + 1));
+        pong(&mut device);
         device
     });
     let posted = link.post(&boot, Ping(9)).unwrap();
-    until(|| link.health().running.unwrap().unawaited == 1);
-    answer.send(()).unwrap();
-    assert_eq!(link.wait(&boot, posted, SHORT), Ok(Pong(10)));
+    // Nobody waits for the posted request while the link serves another.
+    assert_eq!(link.call(&boot, Ping(20), TIMEOUT), Ok(Pong(0)));
+    assert_eq!(link.health().running.unwrap().unawaited, 1);
+    assert_eq!(link.wait(&boot, posted, Duration::ZERO), Ok(Pong(10)));
     drop(server.join().unwrap());
 }

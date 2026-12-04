@@ -179,6 +179,24 @@ stops the child alone (SIGTERM, then SIGKILL after the grace its spawn
 named) and answers the same `Ending`; what it started is its own to end. No
 stub covers the tool's death for it.
 
+Every program a tool of this repository starts in production code is
+started by the stub, with these exceptions, each named at its site:
+
+- `exec`, which replaces the process and makes no child: the fixture
+  launcher's two (`tools/lab/fixture/src/launcher.rs`: the installed
+  launcher, then the helper that keeps the lease) and the pass-through
+  compiler of `tools/image/large-values`;
+- a program that needs the terminal, a `foreground::Child`: `sudo` running
+  the fixture installer (`tools/lab/cli/src/fixture_install.rs`), polled to
+  its end without a bound and without reading cancellation;
+- a program whose parent is Cargo: the build script of
+  `tools/image/large-values` asks the compiler for its sysroot;
+- test code: the tests' own commands and `tools/test/ui-cases`, a harness
+  only tests reach, whose owner is the test binary;
+- the HIL scenarios outside the workspace (`hil/scenarios/wifi-access-point`,
+  `sdk-station`, `wifi-load`), which start `ip`, `ping`, `wpa_cli` and
+  `sudo` with `std`'s `Command`.
+
 `Program::supervised_output` is a bounded output probe.
 Captured stdout and stderr are drained concurrently. Background captures should
 set `Child::with_timeout` from the workload duration; waiting later does not
@@ -191,12 +209,6 @@ child's own code, or `128 + signal` for one a signal ended.
 budget is shared by nested cleanup scopes and limits subprocesses started there.
 Leaving the scope restores cancellation, including during unwinding. Arbitrary
 blocking code inside a closure is not forcibly interrupted.
-
-`command(program)` creates a `std` command with inherited operation context
-cleared, for detached std spawns; `Program::new` clears it too.
-`Context::current` parses this process's context once and rejects
-malformed input. The environment is the exec transport, rather than an
-application API for globally mutating child authority.
 
 Two more jobs have their one owner here:
 

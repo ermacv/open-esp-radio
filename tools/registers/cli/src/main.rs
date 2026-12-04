@@ -113,7 +113,7 @@ fn run(parent: oer_tools_os_process::Parent) -> oer_tools_registers_generate::Re
             )?;
         }
         Command::SignatureFixtures { clang } => {
-            oer_tools_registers_generate::signatures::record_fixtures(&clang)?;
+            oer_tools_registers_generate::signatures::record_fixtures(parent, &clang)?;
             println!("signature fixtures recorded");
         }
         Command::Check(Check::Inventory { chip, output }) => {

@@ -2464,7 +2464,6 @@ dependencies = [
  "oer-tools-analysis-blobray-analysis",
  "oer-tools-analysis-blobray-artifacts",
  "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-blobray-verification",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-analysis",
  "oer-tools-analysis-riscv-lift",
@@ -2473,7 +2472,6 @@ dependencies = [
  "rustc-demangle",
  "serde",
  "serde_json",
- "tempfile",
  "toml",
 ]
 
@@ -2494,25 +2492,6 @@ version = "0.1.0"
 dependencies = [
  "oer-tools-analysis-riscv-model",
  "serde",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "oer-tools-analysis-blobray-riscv"
-version = "0.1.0"
-dependencies = [
- "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-riscv-decode",
- "oer-tools-analysis-riscv-lift",
- "oer-tools-analysis-riscv-model",
-]
-
-[[package]]
-name = "oer-tools-analysis-blobray-verification"
-version = "0.1.0"
-dependencies = [
- "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-riscv-model",
 ]
 
 [[package]]
@@ -2524,9 +2503,9 @@ dependencies = [
  "oer-chips-family-facts",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-blobray-riscv",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
+ "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "serde",
  "serde_json",
@@ -2637,7 +2616,10 @@ name = "oer-tools-hil-link"
 version = "0.1.0"
 dependencies = [
  "mio",
+ "oer-portable-clock",
  "oer-portable-diagnostics",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
  "oer-protocols-hil-protocol",
  "oer-tools-os-process",
  "postcard",
@@ -2767,6 +2749,7 @@ name = "oer-tools-image-linker"
 version = "0.1.0"
 dependencies = [
  "oer-tools-image-checks",
+ "oer-tools-os-process",
 ]
 
 [[package]]
@@ -2774,6 +2757,7 @@ name = "oer-tools-image-stack"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "gimli",
  "object",
  "oer-chips-family-facts",
  "oer-portable-riscv",
@@ -2978,7 +2962,6 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "rustix",
- "serde_json",
  "signal-hook",
  "tempfile",
 ]
@@ -3074,6 +3057,7 @@ name = "oer-tools-regulatory-generate"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "oer-tools-os-process",
  "tempfile",
 ]
 

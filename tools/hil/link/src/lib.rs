@@ -51,10 +51,12 @@ use std::{
         atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
+    task::{Wake, Waker},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use oer_portable_time::Instant;
 use oer_protocols_hil_protocol::{
     DecodeCounters, Endpoint, Envelope, Frame, FrameEncoder, Key, Message,
     base::{GetHello, Hello, Rejected},
@@ -62,6 +64,7 @@ use oer_protocols_hil_protocol::{
 use state::State;
 use zeroize::Zeroizing;
 
+mod clock;
 mod error;
 mod notes;
 mod state;
@@ -69,6 +72,7 @@ mod target;
 mod transport;
 mod worker;
 
+pub use clock::{HostClock, LinkClock};
 pub use error::{CallError, LinkError, NotSent};
 pub use state::{MAX_PENDING, NOTES_CAPACITY, PAST_BOOTS};
 pub use target::SerialLine;
@@ -173,6 +177,32 @@ impl Shared {
     }
 }
 
+/// A clock wakes a waiting caller as a frame does: through the state's
+/// lock, so the notification cannot fall between a caller's look at the
+/// state and its block.
+impl Wake for Shared {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        let _state = self.lock();
+        self.changed.notify_all();
+    }
+}
+
+/// A caller's wait on the link's clock: the clock wakes it until it ends.
+struct Waiting<'a> {
+    clock: &'a dyn LinkClock,
+    waker: &'a Waker,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.clock.ended(self.waker);
+    }
+}
+
 /// A request [`Link::post`] sent, whose response [`Link::wait`] takes.
 #[must_use = "a posted request's response is taken by Link::wait"]
 pub struct Posted<E: Endpoint> {
@@ -190,6 +220,10 @@ impl<E: Endpoint> Posted<E> {
 /// The link to one board: a worker thread owns its serial line.
 pub struct Link {
     shared: Arc<Shared>,
+    /// The time every wait of a caller is bounded by.
+    clock: Arc<dyn LinkClock>,
+    /// Wakes a caller that waits on [`Self::clock`].
+    waker: Waker,
     outbound: mpsc::SyncSender<Zeroizing<Vec<u8>>>,
     wake: Arc<mio::Waker>,
     stop: Arc<AtomicBool>,
@@ -200,9 +234,10 @@ pub struct Link {
 }
 
 impl Link {
-    /// Start reading and writing `line`. A line the caller opened with a
-    /// reset shows the boot from its first byte.
-    pub fn start(line: Box<dyn SerialLine>) -> Result<Self, LinkError> {
+    /// Start reading and writing `line`, bounding every wait of a caller by
+    /// `clock`. A line the caller opened with a reset shows the boot from
+    /// its first byte.
+    pub fn start(line: Box<dyn SerialLine>, clock: Arc<dyn LinkClock>) -> Result<Self, LinkError> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
@@ -223,7 +258,9 @@ impl Link {
                 .map_err(|error| LinkError::Transport(format!("cannot start the link: {error}")))?
         };
         Ok(Self {
+            waker: Waker::from(Arc::clone(&shared)),
             shared,
+            clock,
             outbound,
             wake,
             stop,
@@ -237,8 +274,10 @@ impl Link {
     /// The running boot: its own Hello, or, when the link missed it, the
     /// answer to `base::GetHello`, asked once after `timeout / 2`.
     pub fn boot(&self, timeout: Duration) -> Result<Boot, LinkError> {
-        let deadline = Instant::now() + timeout;
-        let ask_at = Instant::now() + timeout / 2;
+        let waiting = self.waiting();
+        let start = waiting.clock.now();
+        let deadline = start.saturating_add(clock::span(timeout));
+        let ask_at = start.saturating_add(clock::span(timeout / 2));
         let mut asked = false;
         let mut state = self.shared.lock();
         loop {
@@ -248,7 +287,7 @@ impl Link {
             if let Some(boot) = state.hello() {
                 return Ok(boot);
             }
-            let now = Instant::now();
+            let now = waiting.clock.now();
             if now >= deadline {
                 return Err(LinkError::NoHello);
             }
@@ -263,7 +302,11 @@ impl Link {
                 state = self.shared.lock();
                 continue;
             }
-            state = self.wait_for(state, deadline.min(if asked { deadline } else { ask_at }))?;
+            state = self.wait_for(
+                &waiting,
+                state,
+                deadline.min(if asked { deadline } else { ask_at }),
+            )?;
         }
     }
 
@@ -328,7 +371,8 @@ impl Link {
         request_id: u32,
         timeout: Duration,
     ) -> Result<E::Response, CallError> {
-        let deadline = Instant::now() + timeout;
+        let waiting = self.waiting();
+        let deadline = waiting.clock.now().saturating_add(clock::span(timeout));
         let mut state = self.shared.lock();
         loop {
             if let Some(message) = state.response(request_id) {
@@ -349,10 +393,10 @@ impl Link {
             {
                 return Err(CallError::Rebooted { boot_id });
             }
-            if Instant::now() >= deadline {
+            if waiting.clock.now() >= deadline {
                 return Err(CallError::Unconfirmed { request_id });
             }
-            state = self.wait_for(state, deadline)?;
+            state = self.wait_for(&waiting, state, deadline)?;
         }
     }
 
@@ -403,17 +447,28 @@ impl Link {
         Ok(())
     }
 
-    /// Wait for a change until `deadline`, looking at cancellation.
+    /// A wait of a caller on the link's clock.
+    fn waiting(&self) -> Waiting<'_> {
+        Waiting {
+            clock: &*self.clock,
+            waker: &self.waker,
+        }
+    }
+
+    /// Wait for a change until `deadline` of `waiting`'s clock, looking at
+    /// cancellation.
     fn wait_for<'a>(
         &self,
+        waiting: &Waiting<'_>,
         state: std::sync::MutexGuard<'a, State>,
         deadline: Instant,
     ) -> Result<std::sync::MutexGuard<'a, State>, LinkError> {
         if oer_tools_os_process::cancellation_requested() {
             return Err(LinkError::Cancelled);
         }
-        let timeout = deadline
-            .saturating_duration_since(Instant::now())
+        let timeout = waiting
+            .clock
+            .wake_at(deadline, waiting.waker)
             .min(CANCEL_POLL);
         Ok(self
             .shared

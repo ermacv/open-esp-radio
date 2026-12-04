@@ -37,11 +37,11 @@
 //! Direct subprocess arguments and owned command lifetimes, without a shell;
 //! live-process facts and the one advisory file lock ([`lock::FileLock`]).
 
-pub mod context;
 pub mod deadline;
 pub mod ending;
 pub mod foreground;
 pub mod grace;
+mod group;
 #[allow(
     unsafe_code,
     reason = "adopts the inherited lease descriptor and clears its variable"
@@ -49,8 +49,6 @@ pub mod grace;
 pub mod launch_handoff;
 #[cfg(all(target_os = "linux", feature = "linux-socket"))]
 pub mod linux_socket;
-pub use context::{Context, command};
-mod group;
 #[cfg(unix)]
 pub mod lock;
 pub mod owned;

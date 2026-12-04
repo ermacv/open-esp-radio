@@ -10,10 +10,13 @@ description = "HIL host link: one board's serial line, the protocol's frames on 
 
 [features]
 # A simulated device for other packages' tests.
-test-support = []
+test-support = ["dep:oer-portable-time-virtual"]
 
 [dependencies]
+oer-portable-clock = { path = "../../../portable/clock" }
 oer-portable-diagnostics = { path = "../../../portable/diagnostics", features = ["render"] }
+oer-portable-time = { path = "../../../portable/time" }
+oer-portable-time-virtual = { path = "../../../portable/time-virtual", optional = true }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-tools-os-process = { path = "../../os/process" }
 mio = { workspace = true, features = ["os-poll", "os-ext"] }
@@ -22,6 +25,7 @@ rustix = { workspace = true, features = ["fs"] }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 postcard-schema = { workspace = true, features = ["derive"] }
 serde = { workspace = true, features = ["derive"] }
 

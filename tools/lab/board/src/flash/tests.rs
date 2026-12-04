@@ -120,3 +120,25 @@ fn connection_context_preserves_the_typed_cause_and_diagnostic() {
         std::io::ErrorKind::PermissionDenied
     )));
 }
+
+#[test]
+fn two_ports_that_resolve_to_nothing_are_not_the_same_port() {
+    let dev = tempfile::tempdir().unwrap();
+    let tty = dev.path().join("ttyACM0");
+    std::fs::write(&tty, "").unwrap();
+    let link = dev.path().join("by-id-link");
+    std::os::unix::fs::symlink(&tty, &link).unwrap();
+    assert_eq!(same_port(&tty, &tty), Ok(true));
+    assert_eq!(same_port(&tty, &link), Ok(true));
+    // Gone, both: no match, never the first port enumerated.
+    let gone = dev.path().join("ttyACM1");
+    assert_eq!(same_port(&gone, &dev.path().join("ttyACM2")), Ok(false));
+    assert_eq!(same_port(&gone, &tty), Ok(false));
+    // A link that cannot be resolved is the refusal.
+    let looping = dev.path().join("loop");
+    std::os::unix::fs::symlink(&looping, &looping).unwrap();
+    assert!(matches!(
+        same_port(&tty, &looping),
+        Err(crate::host::Unreadable::Path { path, .. }) if path == looping
+    ));
+}

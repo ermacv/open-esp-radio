@@ -17,7 +17,7 @@ use crate::{Case, Cx, DeviceCx, Failure, Role, Scenario, keys};
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long the link may take to answer after a request got no response.
-const LINK_PROBE_TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 5000 });
+const LINK_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What one case, or the stand before any case, came to.
 #[derive(Clone, Debug, Eq, PartialEq)]

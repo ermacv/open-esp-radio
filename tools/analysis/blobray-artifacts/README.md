@@ -31,15 +31,8 @@ ELF inspection reads raw section/symbol/relocation tables, including null and
 local symbols and malformed-name entries. Table kind, section and entry index
 remain part of symbol identity. The
 [implemented scope](../cli/reference/interfaces-formats/README.md#identity-and-schema-1) defines supported
-formats and coverage limits. No inference here establishes linking, target
-execution support or verification success.
-
-[Image validation](src/image.rs) checks captured link inputs and prepared RV32
-ELFs using admitted object buffers. It rejects unsupported ABI/TLS, ambiguous
-roots, invalid segment placement and unresolved allocated relocations. Application
-supplies exact map-derived root addresses; artifacts checks the output ELF against
-them and never chooses a different source definition. Successful validation proves
-the synthetic image contract, not firmware placement or execution readiness.
+formats and coverage limits. No inference here establishes linking or target
+execution support.
 
 [Function views](src/function.rs) lend one admitted captured ELF object's selected
 code range selected by physical symbol or explicit object/section/extent, physical relocation targets and ELF data/code mapping ranges to a
@@ -59,10 +52,9 @@ ELF ILP32/ILP32F/ILP32D ABI is recorded independently of ISA semantic coverage.
 Static relocation metadata is retained without reapplying edits to linked bytes.
 
 
-Static RV32 image views, `execution_segments`, code
-symbols and the `$d`/`$x` mapping-symbol validation belong to
-[`oer-tools-analysis-riscv-program`](../riscv-program/README.md); function views and
-image validation use them.
+Static RV32 image views and the `$d`/`$x` mapping-symbol validation belong to
+[`oer-tools-analysis-riscv-program`](../riscv-program/README.md); function views
+use them.
 
 `with_prepared_object` owns one captured buffer, ELF/program view and lazily prepared sections. Callback-borrowed function views share target names and section metadata; object scope releases their admitted capacity. `MemberIndex` traverses an archive once and preserves ordinal payload identity, including thin-member markers.
 
@@ -92,12 +84,3 @@ artifacts neither applies RISC-V relocations nor chooses targets.
 `PreparedObject::executable_bytes` lends a bounded 2/4-byte prefix from an executable
 loaded section. ISA consumers validate instruction meaning through their
 decoder; artifact acquisition never supplies branch semantics.
-
-`inspect_link_definition` lends no program view: it validates a standalone static
-function symbol against captured RV32 ET_EXEC bytes and returns its address.
-The extent must have one executable, file-backed load mapping agreeing with the
-allocated code section. Non-executable mappings may overlap that address; they
-do not identify the selected function bytes. TLS/dynamic metadata or unrelated
-overlapping executable mappings are outside this acquisition's authority. Execution/function analysis still
-reject unsupported whole-image profiles. Hashing and traversal consume the run
-budget; admitted carrier bytes are released before returning the address.

@@ -11,7 +11,6 @@ description = "Blobray investigation identities and immutable inventory records"
 [dependencies]
 oer-tools-analysis-riscv-model = { path = "../riscv-model" }
 serde = { workspace = true, features = ["derive", "rc"] }
-sha2 = { workspace = true }
 
 [lints]
 workspace = true
