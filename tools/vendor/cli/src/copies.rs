@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use oer_portable_clock::Clock as _;
 use oer_tools_analysis_blobray_application::in_process::{Executable, Limits};
 use oer_tools_analysis_blobray_application::library::Assumptions;
 use oer_tools_analysis_blobray_domain::{
@@ -22,6 +23,7 @@ use oer_tools_analysis_riscv_model::{
     AnalysisLimited, AnalysisProfile, AnalysisResources, AnalysisUsage, CallAbi, OperationLimits,
     ReadOnlyWindow, WorkingMemory,
 };
+use oer_tools_os_clock::HostClock;
 use serde::Serialize;
 
 use crate::Result;
@@ -774,7 +776,7 @@ impl Budget {
     fn resources(
         &self,
         memory: &WorkingMemory,
-        control: &Limits,
+        control: &Limits<HostClock>,
         limited: AnalysisLimited,
     ) -> Result<AnalysisResources> {
         Ok(AnalysisResources::new(
@@ -797,11 +799,16 @@ impl Budget {
     fn memory(&self) -> Result<WorkingMemory> {
         Ok(WorkingMemory::new(self.working_memory_mib << 20)?)
     }
-    fn control(&self) -> Result<Limits> {
-        let deadline = std::time::Instant::now()
-            .checked_add(std::time::Duration::from_secs(self.timeout_secs))
-            .ok_or("--timeout-secs: the clock cannot represent a deadline that far ahead")?;
-        Ok(Limits::new(self.max_work_units, deadline))
+    fn control(&self) -> Result<Limits<HostClock>> {
+        let clock = HostClock::new();
+        let deadline = clock
+            .deadline_after(oer_tools_os_clock::span(std::time::Duration::from_secs(
+                self.timeout_secs,
+            )))
+            .map_err(|oer_portable_clock::TimeOverflow| {
+                "--timeout-secs: the clock cannot represent a deadline that far ahead"
+            })?;
+        Ok(Limits::new(self.max_work_units, clock, deadline))
     }
 }
 
