@@ -225,11 +225,10 @@ struct Chip {
 impl Chip {
     /// `chip` of the tree at `root`: its profile when it has one, otherwise
     /// its peer flash file in `fs`. A chip with a profile and a flash file is
-    /// refused, so one chip has one source. The profiles are read from the
-    /// host (`oer_tools_chip_profile::supported`).
+    /// refused, so one chip has one source.
     fn of(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<Self> {
         let file = root.join(peer_flash_file(chip));
-        let profiled = oer_tools_chip_profile::supported(root)?
+        let profiled = oer_tools_chip_profile::supported(fs, root)?
             .iter()
             .any(|supported| supported == chip);
         if profiled {
@@ -240,7 +239,7 @@ impl Chip {
                 )
                 .into());
             }
-            let profile = crate::profile(root, chip)?;
+            let profile = crate::profile(fs, root, chip)?;
             return Ok(Self {
                 rust_target: profile.facts.rust_target,
                 espflash_chip: profile.facts.espflash_chip,
@@ -522,10 +521,11 @@ mod tests {
         }
     }
 
-    /// The catalog entry `image` of the fixture tree and a finished ESP-IDF
-    /// build of it holding the files `flasher_args.json` names.
-    fn built_peer(root: &Path, image: &str) -> (Entry, idf::Build) {
-        let entries = entries(&Host, root).unwrap();
+    /// The catalog entry `image` of the repository `fs` holds at `root` and
+    /// a finished ESP-IDF build of it there holding the files
+    /// `flasher_args.json` names.
+    fn built_peer(fs: &Memory, root: &Path, image: &str) -> (Entry, idf::Build) {
+        let entries = entries(fs, root).unwrap();
         let entry = entry(&entries, image).unwrap();
         let entry = Entry {
             image: entry.image.clone(),
@@ -536,23 +536,22 @@ mod tests {
             shared: entry.shared.clone(),
         };
         let build = idf::output(root, &entry.project(root)).join("build");
-        std::fs::create_dir_all(&build).unwrap();
         let chip = crate::encode::chip(&entry.chip).unwrap();
         let mut bootloader = vec![0; 24];
         bootloader[0] = 0xe9;
         bootloader[1] = 1;
         bootloader[12..14].copy_from_slice(&chip.id().to_le_bytes());
-        std::fs::write(build.join("bootloader.bin"), &bootloader).unwrap();
-        let table = Chip::of(&Host, root, &entry.chip).unwrap().flash.partitions;
-        std::fs::write(
-            build.join("partition-table.bin"),
-            crate::encode::partition_table(&Host, &root.join(table)).unwrap(),
+        fs.put(&build.join("bootloader.bin"), &bootloader).unwrap();
+        let table = Chip::of(fs, root, &entry.chip).unwrap().flash.partitions;
+        fs.put(
+            &build.join("partition-table.bin"),
+            &crate::encode::partition_table(fs, &root.join(table)).unwrap(),
         )
         .unwrap();
-        std::fs::write(build.join("app.bin"), b"application").unwrap();
-        std::fs::write(
-            build.join("flasher_args.json"),
-            r#"{
+        fs.put(&build.join("app.bin"), b"application").unwrap();
+        fs.put(
+            &build.join("flasher_args.json"),
+            br#"{
                 "flash_files": {"0x2000": "bootloader.bin", "0x8000": "partition-table.bin", "0x10000": "app.bin"},
                 "bootloader": {"offset": "0x2000", "file": "bootloader.bin"},
                 "partition-table": {"offset": "0x8000", "file": "partition-table.bin"},
@@ -576,18 +575,18 @@ mod tests {
 
     #[test]
     fn a_peer_chip_without_a_profile_bundles_with_its_flash_file() {
-        let repository = crate::tests::repository();
-        let root = repository.path();
+        let fs = crate::tests::memory_repository();
+        let root = Path::new(crate::tests::ROOT);
         assert!(
-            !oer_tools_chip_profile::supported(root)
+            !oer_tools_chip_profile::supported(&fs, root)
                 .unwrap()
                 .contains(&"esp32c5".to_owned())
         );
-        let (entry, build) = built_peer(root, "wifi-injector-peer");
-        let output = tempfile::tempdir().unwrap();
+        let (entry, build) = built_peer(&fs, root, "wifi-injector-peer");
+        let output = Path::new("/output/bundle");
         let bundle = bundle(
-            &Host,
-            crate::exclusion::tests::lease(&output.path().join("bundle")),
+            &fs,
+            crate::exclusion::tests::lease(output),
             root,
             &entry,
             &build,
@@ -606,32 +605,36 @@ mod tests {
             [0x2000, 0x8000, 0x1_0000]
         );
         assert_eq!(
-            oer_tools_image_bundle::ImageBundle::load(&Host, &output.path().join("bundle"))
-                .unwrap(),
+            oer_tools_image_bundle::ImageBundle::load(&fs, output).unwrap(),
             bundle
         );
     }
 
     #[test]
     fn a_chip_names_its_flash_map_once() {
-        let repository = crate::tests::repository();
-        let root = repository.path();
+        let fs = crate::tests::memory_repository();
+        let root = Path::new(crate::tests::ROOT);
         // Neither a profile nor a flash file.
-        let error = Chip::of(&Host, root, "esp32x9").err().unwrap().to_string();
+        let error = Chip::of(&fs, root, "esp32x9").err().unwrap().to_string();
         assert!(error.contains("no chip profile"), "{error}");
+        // A chip with a profile, and a peer chip with its flash file.
+        assert!(Chip::of(&fs, root, "esp32s31").is_ok());
+        assert!(Chip::of(&fs, root, "esp32c5").is_ok());
         // Both a profile and a flash file.
-        let file = root.join(peer_flash_file("esp32s31"));
-        std::fs::write(&file, "schema = 1\n").unwrap();
-        let error = Chip::of(&Host, root, "esp32s31").err().unwrap().to_string();
+        fs.put(&root.join(peer_flash_file("esp32s31")), b"schema = 1\n")
+            .unwrap();
+        let error = Chip::of(&fs, root, "esp32s31").err().unwrap().to_string();
         assert!(error.contains("names its flash map once"), "{error}");
         // A flash file with an unknown key or schema is refused.
         let file = root.join(peer_flash_file("esp32c5"));
-        let text = std::fs::read_to_string(&file).unwrap();
-        std::fs::write(&file, text.replace("schema = 1", "schema = 2")).unwrap();
-        let error = Chip::of(&Host, root, "esp32c5").err().unwrap().to_string();
+        let text = String::from_utf8(fs.read(&file).unwrap()).unwrap();
+        fs.put(&file, text.replace("schema = 1", "schema = 2").as_bytes())
+            .unwrap();
+        let error = Chip::of(&fs, root, "esp32c5").err().unwrap().to_string();
         assert!(error.contains("unsupported schema 2"), "{error}");
-        std::fs::write(&file, format!("{text}extra = 1\n")).unwrap();
-        assert!(Chip::of(&Host, root, "esp32c5").is_err());
+        fs.put(&file, format!("{text}extra = 1\n").as_bytes())
+            .unwrap();
+        assert!(Chip::of(&fs, root, "esp32c5").is_err());
     }
 
     #[test]

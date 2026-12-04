@@ -330,12 +330,11 @@ pub(crate) fn held_partition_table(
     memory
 }
 
-/// A repository in a temporary directory, for the tests that reach a
-/// reader of the host's files in another crate.
-pub(crate) fn repository() -> tempfile::TempDir {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
-    for (path, text) in oer_chips_family_facts::tracked::FILES
+/// The files of a repository whose tree a test reads whole, by their
+/// paths below its root: every tracked chip file, the peer chip's flash
+/// map, the partition tables and the catalog's manifests.
+fn repository_files() -> impl Iterator<Item = (&'static str, &'static str)> {
+    oer_chips_family_facts::tracked::FILES
         .iter()
         .copied()
         .chain([
@@ -380,7 +379,24 @@ pub(crate) fn repository() -> tempfile::TempDir {
                 ),
             ),
         ])
-    {
+}
+
+/// The repository of [`repository_files`] at [`ROOT`].
+pub(crate) fn memory_repository() -> Memory {
+    let fs = Memory::new();
+    for (path, text) in repository_files() {
+        fs.put(&Path::new(ROOT).join(path), text.as_bytes())
+            .unwrap();
+    }
+    fs
+}
+
+/// The repository of [`repository_files`] in a temporary directory, for
+/// the tests that reach a reader of the host's files in another crate.
+pub(crate) fn repository() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    for (path, text) in repository_files() {
         let path = root.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();

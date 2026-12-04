@@ -4,7 +4,8 @@
 //! signature-fixtures` records them again with a real compiler.
 use super::Options;
 use crate::Result;
-use std::{fs, path::Path};
+use oer_tools_os_durable::{FileSystem, jsonl::Durability};
+use std::path::Path;
 
 /// One case: the files beside the common ones and the names inspected.
 pub(super) struct Case {
@@ -107,18 +108,27 @@ pub(super) fn case(name: &str) -> Option<&'static Case> {
     CASES.iter().find(|case| case.name == name)
 }
 
-/// Write `case`'s synthetic tree under `root`: the common error type, the
-/// chip's sdkconfig and SoC directory, then the case's files.
-pub(super) fn materialize(case: &Case, root: &Path, clang: &std::ffi::OsStr) -> Result<Options> {
+/// Write `case`'s synthetic tree under `root` in `fs`: the common error
+/// type, the chip's sdkconfig and SoC directory, then the case's files.
+pub(super) fn materialize(
+    fs: &dyn FileSystem,
+    case: &Case,
+    root: &Path,
+    clang: &std::ffi::OsStr,
+) -> Result<Options> {
     let put = |path: &str, content: &str| -> Result<()> {
         let path = root.join(path);
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+            oer_tools_os_durable::create_directories(fs, parent, Durability::Cached)?;
         }
-        fs::write(path, content)?;
+        crate::host::write(fs, &path, content)?;
         Ok(())
     };
-    fs::create_dir_all(root.join("components/soc/esp32s31"))?;
+    oer_tools_os_durable::create_directories(
+        fs,
+        &root.join("components/soc/esp32s31"),
+        Durability::Cached,
+    )?;
     put(
         "components/common/include/esp_err.h",
         "typedef int esp_err_t;\n",

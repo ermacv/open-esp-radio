@@ -15,6 +15,12 @@ cargo-platform = { workspace = true }
 # (`image_critical_section`, `catalog_shared_files`).
 oer-tools-image-build = { path = "../../image/build" }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
+# The register generator and its model, for the committed S31 model and its
+# outputs (`esp32s31_register_model`, `committed_register_outputs`).
+oer-tools-registers-generate = { path = "../../registers/generate" }
+oer-tools-registers-contracts = { path = "../../registers/contracts" }
+oer-tools-registers-model = { path = "../../registers/model" }
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 syn = { workspace = true, features = ["full", "visit"] }
 toml = { workspace = true }

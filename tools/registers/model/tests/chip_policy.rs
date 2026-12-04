@@ -9,7 +9,12 @@
 //! The ownership policy over a chip root on synthetic fixtures: one policy
 //! that uses every construct, and one rejection per load-time rule.
 
-use std::{error::Error as StdError, fs};
+use std::{
+    error::Error as StdError,
+    path::{Path, PathBuf},
+};
+
+use oer_tools_os_durable::{FileSystem as _, Memory};
 
 use oer_tools_registers_model::{
     RegisterEvidenceSet,
@@ -580,15 +585,17 @@ field = "TIMER0.ADDR.ADDR"
 sources = ["SRC_DRIVER"]
 "#;
 
-/// One fixture chip and its policy in their own temporary directory.
+/// One fixture chip and its policy in their own file system.
 struct Fixture {
-    dir: tempfile::TempDir,
+    fs: Memory,
+    dir: PathBuf,
 }
 
 impl Fixture {
     fn new() -> TestResult<Self> {
         let fixture = Self {
-            dir: tempfile::tempdir()?,
+            fs: Memory::new(),
+            dir: Path::new("/registers").to_owned(),
         };
         for (path, text) in [
             ("evidence.toml", EVIDENCE),
@@ -606,38 +613,36 @@ impl Fixture {
     }
 
     fn write(&self, path: &str, text: &str) -> TestResult {
-        let path = self.dir.path().join(path);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, text)?;
+        self.fs.put(&self.dir.join(path), text.as_bytes())?;
         Ok(())
+    }
+
+    /// The text of the fixture's file `path`.
+    fn read(&self, path: &str) -> TestResult<String> {
+        Ok(String::from_utf8(self.fs.read(&self.dir.join(path))?)?)
     }
 
     /// Replace the first `from` in `path` with `to`; `from` must be there.
     fn edit(&self, path: &str, from: &str, to: &str) -> TestResult<&Self> {
-        let full = self.dir.path().join(path);
-        let text = fs::read_to_string(&full)?;
+        let text = self.read(path)?;
         if !text.contains(from) {
             return Err(format!("{path} has no {from:?}").into());
         }
-        fs::write(full, text.replacen(from, to, 1))?;
+        self.write(path, &text.replacen(from, to, 1))?;
         Ok(self)
     }
 
     /// Append `text` to the policy.
     fn append(&self, text: &str) -> TestResult<&Self> {
-        let path = self.dir.path().join("policy.toml");
-        let mut policy = fs::read_to_string(&path)?;
+        let mut policy = self.read("policy.toml")?;
         policy.push_str(text);
-        fs::write(path, policy)?;
+        self.write("policy.toml", &policy)?;
         Ok(self)
     }
 
     /// Remove the transaction `name` of `kind` from the policy.
     fn remove(&self, kind: &str, name: &str) -> TestResult<&Self> {
-        let path = self.dir.path().join("policy.toml");
-        let mut policy = fs::read_to_string(&path)?;
+        let mut policy = self.read("policy.toml")?;
         let marker = format!("[[{kind}]]\nname = \"{name}\"\n");
         let start = policy
             .find(&marker)
@@ -648,24 +653,30 @@ impl Fixture {
             .and_then(|tail| tail.find("\n[["))
             .map_or(policy.len(), |offset| rest + offset + 1);
         policy.replace_range(start..end, "");
-        fs::write(path, policy)?;
+        self.write("policy.toml", &policy)?;
         Ok(self)
     }
 
+    /// The fixture's evidence and model, loaded.
+    fn model(&self) -> TestResult<(RegisterEvidenceSet, ChipModel)> {
+        let evidence = RegisterEvidenceSet::load_all(&self.fs, &[self.dir.join("evidence.toml")])?;
+        let model = ChipModel::load(&self.fs, &self.dir.join("root.toml"), &evidence)?;
+        Ok((evidence, model))
+    }
+
     fn load(&self) -> TestResult<ChipPolicy> {
-        let evidence = RegisterEvidenceSet::load_all(&[self.dir.path().join("evidence.toml")])?;
-        let model = ChipModel::load(&self.dir.path().join("root.toml"), &evidence)?;
+        let (evidence, model) = self.model()?;
         Ok(ChipPolicy::load(
-            &self.dir.path().join("policy.toml"),
+            &self.fs,
+            &self.dir.join("policy.toml"),
             &model,
             &evidence,
         )?)
     }
 
     fn rejection(&self) -> TestResult<Error> {
-        let evidence = RegisterEvidenceSet::load_all(&[self.dir.path().join("evidence.toml")])?;
-        let model = ChipModel::load(&self.dir.path().join("root.toml"), &evidence)?;
-        match ChipPolicy::load(&self.dir.path().join("policy.toml"), &model, &evidence) {
+        let (evidence, model) = self.model()?;
+        match ChipPolicy::load(&self.fs, &self.dir.join("policy.toml"), &model, &evidence) {
             Ok(_) => Err("the policy loaded".into()),
             Err(error) => Ok(error),
         }

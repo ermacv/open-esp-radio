@@ -28,7 +28,7 @@ pub fn build(
     choice: &Choice,
 ) -> Result<ImageBundle> {
     // The tree and the bundle are the host's.
-    let profile = oer_tools_image_build::profile(root, CHIP)?;
+    let profile = oer_tools_image_build::profile(&oer_tools_os_durable::Host, root, CHIP)?;
     let bundle = oer_tools_image_build::build(
         parent,
         &specification(&Host, root, &profile, image, enforced, binary, choice)?,

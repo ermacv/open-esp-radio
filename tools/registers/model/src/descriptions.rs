@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use oer_tools_os_durable::{FileSystem, Kind};
+
 use crate::{Error, Result};
 
 /// The files and directories of `chip`'s register model whose descriptions
@@ -20,20 +22,24 @@ pub fn description_paths(chip: &str) -> [PathBuf; 4] {
 
 /// Every `description` string of the TOML files at or below `chip`'s
 /// [`description_paths`] that exist, in path order, with the file it is
-/// in, relative to `root`.
-pub fn descriptions(root: &Path, chip: &str) -> Result<Vec<(PathBuf, String)>> {
+/// in, relative to `root`, in `fs`.
+pub fn descriptions(
+    fs: &dyn FileSystem,
+    root: &Path,
+    chip: &str,
+) -> Result<Vec<(PathBuf, String)>> {
     let mut texts = Vec::new();
     for path in description_paths(chip) {
         let path = root.join(path);
         let mut files = Vec::new();
-        if path.is_file() {
+        if is(fs, &path, Kind::File) {
             files.push(path);
         } else {
-            toml_files(&path, &mut files)?;
+            toml_files(fs, &path, &mut files)?;
         }
         files.sort();
         for file in files {
-            let text = std::fs::read_to_string(&file)?;
+            let text = crate::read_text(fs, &file)?;
             let document = text
                 .parse::<toml_edit::DocumentMut>()
                 .map_err(|error| Error::manifest("register model file", &file, error))?;
@@ -46,11 +52,18 @@ pub fn descriptions(root: &Path, chip: &str) -> Result<Vec<(PathBuf, String)>> {
     Ok(texts)
 }
 
-fn toml_files(directory: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in std::fs::read_dir(directory)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            toml_files(&path, out)?;
+/// Whether `path` in `fs` is of `kind` through a link, as `Path::is_file`
+/// and `Path::is_dir` answer: a path that cannot be asked is not.
+fn is(fs: &dyn FileSystem, path: &Path, kind: Kind) -> bool {
+    fs.metadata(path)
+        .is_ok_and(|metadata| metadata.kind == kind)
+}
+
+fn toml_files(fs: &dyn FileSystem, directory: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    for name in fs.read_dir(directory)? {
+        let path = directory.join(name);
+        if is(fs, &path, Kind::Directory) {
+            toml_files(fs, &path, out)?;
         } else if path.extension().and_then(|e| e.to_str()) == Some("toml") {
             out.push(path);
         }
@@ -108,14 +121,12 @@ mod tests {
 
     #[test]
     fn descriptions_are_found_at_any_depth_and_names_are_not() {
-        let root = tempfile::tempdir().unwrap();
-        let model = root.path().join("chips/chip/registers/types/radio");
-        std::fs::create_dir_all(&model).unwrap();
-        std::fs::create_dir_all(root.path().join("chips/chip/registers/evidence")).unwrap();
-        std::fs::create_dir_all(root.path().join("chips/chip/registers/layouts")).unwrap();
-        std::fs::write(
-            model.join("a.toml"),
-            "[[sources]]\ndescription = \"complete bt_bb_v2_init_cmplx\"\n\
+        let fs = oer_tools_os_durable::Memory::new();
+        let root = Path::new("/repository");
+        let model = root.join("chips/chip/registers/types/radio");
+        fs.put(
+            &model.join("a.toml"),
+            b"[[sources]]\ndescription = \"complete bt_bb_v2_init_cmplx\"\n\
              [[peripherals.registers]]\n\
              [peripherals.registers.register]\nname = \"rcGetRate\"\n\
              [[peripherals.registers.register.fields]]\n\
@@ -123,21 +134,26 @@ mod tests {
              values = [{ name = \"on\", description = \"inline phy_enable\" }]\n",
         )
         .unwrap();
-        std::fs::write(
-            root.path().join("chips/chip/registers/evidence/e.toml"),
-            "[[source]]\nid = \"x\"\ndescription = \"libpp[pm.o]::pm_on\"\n",
+        // A file of another kind than TOML holds no description.
+        fs.put(&model.join("notes.txt"), b"description = \"not read\"\n")
+            .unwrap();
+        fs.create_dir(&root.join("chips/chip/registers/layouts"))
+            .unwrap();
+        fs.put(
+            &root.join("chips/chip/registers/evidence/e.toml"),
+            b"[[source]]\nid = \"x\"\ndescription = \"libpp[pm.o]::pm_on\"\n",
         )
         .unwrap();
-        std::fs::write(
-            root.path().join("chips/chip/registers/dictionaries.toml"),
-            "[[flags]]\nname = \"MAP\"\ndescription = \"BIT(PMU_HP_ICG_MODEM_CODE_SLEEP)\"\n",
+        fs.put(
+            &root.join("chips/chip/registers/dictionaries.toml"),
+            b"[[flags]]\nname = \"MAP\"\ndescription = \"BIT(PMU_HP_ICG_MODEM_CODE_SLEEP)\"\n",
         )
         .unwrap();
         let model = PathBuf::from("chips/chip/registers/types/radio/a.toml");
         let evidence = PathBuf::from("chips/chip/registers/evidence/e.toml");
         let definitions = PathBuf::from("chips/chip/registers/dictionaries.toml");
         assert_eq!(
-            descriptions(root.path(), "chip").unwrap(),
+            descriptions(&fs, root, "chip").unwrap(),
             [
                 (evidence, "libpp[pm.o]::pm_on".to_owned()),
                 (model.clone(), "complete bt_bb_v2_init_cmplx".to_owned()),

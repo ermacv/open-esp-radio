@@ -265,7 +265,7 @@ fn region_of(regions: &[Region], address: u32) -> Option<&str> {
 /// register element of the chip root (`chips/<chip>/registers/chip.toml`)
 /// and every instance's window.
 pub fn model(root: &Path, chip: &str) -> Result<(Vec<DeclaredRegister>, Vec<Region>)> {
-    let chip = oer_tools_registers_model::Chip::load(root, chip)?;
+    let chip = oer_tools_registers_model::Chip::load(&oer_tools_os_durable::Host, root, chip)?;
     let model = &chip.model;
     let regions = model
         .instances()

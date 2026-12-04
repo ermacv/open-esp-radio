@@ -5,7 +5,12 @@
 //! The block-type / chip-root model on synthetic fixtures: one chip that
 //! uses every construct, and one rejection per load-time rule.
 
-use std::{error::Error as StdError, fs};
+use std::{
+    error::Error as StdError,
+    path::{Path, PathBuf},
+};
+
+use oer_tools_os_durable::{FileSystem as _, Memory};
 
 use oer_tools_registers_contracts::{FactAccuracy, NameOrigin};
 use oer_tools_registers_model::{
@@ -377,15 +382,17 @@ const REGCLK_STRIDE: u64 = 4;
 const BBPLL_CODE: u8 = 0x66;
 const OC_DIV_INDEX: u8 = 0x02;
 
-/// One fixture chip in its own temporary directory.
+/// One fixture chip in its own file system.
 struct Fixture {
-    dir: tempfile::TempDir,
+    fs: Memory,
+    dir: PathBuf,
 }
 
 impl Fixture {
     fn new() -> TestResult<Self> {
         let fixture = Self {
-            dir: tempfile::tempdir()?,
+            fs: Memory::new(),
+            dir: Path::new("/registers").to_owned(),
         };
         for (path, text) in [
             ("evidence.toml", EVIDENCE),
@@ -414,41 +421,42 @@ sources = ["SRC_HEADER"]
     }
 
     fn write(&self, path: &str, text: &str) -> TestResult {
-        let path = self.dir.path().join(path);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, text)?;
+        self.fs.put(&self.dir.join(path), text.as_bytes())?;
         Ok(())
+    }
+
+    /// The text of the fixture's file `path`.
+    fn read(&self, path: &str) -> TestResult<String> {
+        Ok(String::from_utf8(self.fs.read(&self.dir.join(path))?)?)
     }
 
     /// Replace the first `from` in `path` with `to`; `from` must be there.
     fn edit(&self, path: &str, from: &str, to: &str) -> TestResult<&Self> {
-        let full = self.dir.path().join(path);
-        let text = fs::read_to_string(&full)?;
+        let text = self.read(path)?;
         if !text.contains(from) {
             return Err(format!("{path} has no {from:?}").into());
         }
-        fs::write(full, text.replacen(from, to, 1))?;
+        self.write(path, &text.replacen(from, to, 1))?;
         Ok(self)
     }
 
     fn evidence(&self) -> TestResult<RegisterEvidenceSet> {
-        Ok(RegisterEvidenceSet::load_all(&[self
-            .dir
-            .path()
-            .join("evidence.toml")])?)
+        Ok(RegisterEvidenceSet::load_all(
+            &self.fs,
+            &[self.dir.join("evidence.toml")],
+        )?)
     }
 
     fn load(&self) -> TestResult<ChipModel> {
         Ok(ChipModel::load(
-            &self.dir.path().join("root.toml"),
+            &self.fs,
+            &self.dir.join("root.toml"),
             &self.evidence()?,
         )?)
     }
 
     fn rejection(&self) -> TestResult<Error> {
-        match ChipModel::load(&self.dir.path().join("root.toml"), &self.evidence()?) {
+        match ChipModel::load(&self.fs, &self.dir.join("root.toml"), &self.evidence()?) {
             Ok(_) => Err("the fixture loaded".into()),
             Err(error) => Ok(error),
         }
@@ -1290,7 +1298,7 @@ fn root_checks_same_geometry_after_placement() -> TestResult {
             "root.toml",
             &format!(
                 "{}\n[[ram-regions]]\nname = \"other-ram\"\nbase = 0x40900000\nsize = 0x10000\nsources = [\"SRC_HEADER\"]\n\n[[layout-placements]]\nlayout = \"TX_DESCRIPTOR\"\nregions = [\"{region}\"]\n",
-                fs::read_to_string(fixture.dir.path().join("root.toml"))?
+                fixture.read("root.toml")?
             ),
         )?;
         if region == "dma-window" {

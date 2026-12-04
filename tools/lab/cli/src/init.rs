@@ -31,7 +31,7 @@ pub(crate) fn init(root: &Path, cli: InitCli) -> Result<std::process::ExitCode> 
         )
         .into());
     }
-    let chips = Profile::all(root)?;
+    let chips = Profile::all(&oer_tools_os_durable::Host, root)?;
     // The LAB service asks each board's ROM, under stand maintenance: it
     // owns every board, also before the stand file names one.
     let owner = oer_tools_lab_client::owner::from_environment()?.to_string();

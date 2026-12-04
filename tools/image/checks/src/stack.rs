@@ -250,6 +250,7 @@ impl Image {
         let contract = match (&profile.facts.memory, &profile.facts.interrupts) {
             (Some(_), Some(_)) => {
                 let policy = oer_tools_chip_profile::policy::StackPolicy::load_with_inputs(
+                    &oer_tools_os_durable::Host,
                     &root.join(profile.stack_policy()),
                     inputs,
                 )?;

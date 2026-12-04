@@ -11,9 +11,6 @@ description = "The host tools repository builds run: their lookup and recorded v
 [dependencies]
 oer-tools-os-process = { path = "../../os/process" }
 
-[dev-dependencies]
-tempfile = { workspace = true }
-
 [lints]
 workspace = true
 

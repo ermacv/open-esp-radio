@@ -1,45 +1,59 @@
-#![allow(clippy::expect_used, reason = "test code: a test may panic")]
 //! The ESP32-S31 chip root and its block types (`chips/esp32s31/registers/
 //! {chip.toml,types/,layouts/}`) load through the block-type loader with
 //! every evidence catalog beside them: the vendor blocks the import spec
 //! names, the curated blocks no vendor header describes, the analog-I2C
 //! space and the placed memory layouts. The ownership policy
 //! (`policy.toml`) loads over that root.
+//!
+//! The committed model is the subject: the test reads the checkout through
+//! `Host`, as `oer_tools_registers_model::Chip::load` reads it for the
+//! generator.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::expect_used,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 use std::path::{Path, PathBuf};
 
+use oer_tools_os_durable::{FileSystem as _, Host};
 use oer_tools_registers_model::{
-    RegisterEvidenceSet,
+    Chip, RegisterEvidenceSet,
     chip_model::{ChipModel, ControlKind, FieldClass, Location},
     chip_policy::{ChipPolicy, Claim, Holder},
 };
 
+/// The checkout this test is built from.
+fn root() -> PathBuf {
+    Host.canonicalize(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
+        .expect("the checkout's root")
+}
+
+/// The chip's register directory.
 fn registers() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chips/esp32s31/registers")
+    Chip::directory(&root(), "esp32s31")
+}
+
+/// The chip's evidence catalogs and root, as the generator loads them.
+fn chip() -> Chip {
+    Chip::load(&Host, &root(), "esp32s31").expect("the chip's register model loads")
 }
 
 fn evidence() -> RegisterEvidenceSet {
-    let mut catalogs = std::fs::read_dir(registers().join("evidence"))
-        .expect("the evidence directory reads")
-        .map(|entry| entry.expect("an evidence entry reads").path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "toml")
-        })
-        .collect::<Vec<_>>();
-    catalogs.sort();
-    RegisterEvidenceSet::load_all(&catalogs).expect("the evidence catalogs load")
+    chip().evidence
 }
 
 fn model() -> ChipModel {
-    ChipModel::load(&registers().join("chip.toml"), &evidence()).expect("the chip root loads")
+    chip().model
 }
 
 #[test]
 fn the_bootstrap_soc_owner_holds_filters_and_trng_configuration() {
     let evidence = evidence();
     let model = model();
-    let policy = ChipPolicy::load(&registers().join("policy.toml"), &model, &evidence)
+    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
         .expect("the SoC initialization policy loads");
     let owner = |word: &str| {
         let Some(Claim::Whole(Holder::Part(id))) = policy.claim(word) else {
@@ -285,9 +299,9 @@ fn the_esp32s31_policy_loads_over_the_root() {
     use oer_tools_registers_model::chip_model::FieldClass;
 
     let evidence = evidence();
-    let model =
-        ChipModel::load(&registers().join("chip.toml"), &evidence).expect("the chip root loads");
-    let policy = ChipPolicy::load(&registers().join("policy.toml"), &model, &evidence)
+    let model = ChipModel::load(&Host, &registers().join("chip.toml"), &evidence)
+        .expect("the chip root loads");
+    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
         .unwrap_or_else(|error| panic!("the policy loads: {error}"));
     let owner = |transaction: &str| {
         let id = policy
@@ -604,9 +618,9 @@ fn modem_power_and_coexistence_keep_pulse_resets_and_the_common_32k_mux() {
 #[test]
 fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     let evidence = evidence();
-    let model =
-        ChipModel::load(&registers().join("chip.toml"), &evidence).expect("the chip root loads");
-    let policy = ChipPolicy::load(&registers().join("policy.toml"), &model, &evidence)
+    let model = ChipModel::load(&Host, &registers().join("chip.toml"), &evidence)
+        .expect("the chip root loads");
+    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
         .unwrap_or_else(|error| panic!("the policy loads: {error}"));
     let rendered = oer_tools_registers_model::chip_render::render(&model, &policy)
         .unwrap_or_else(|error| panic!("the thin PAC renders: {error}"));

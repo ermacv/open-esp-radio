@@ -1,38 +1,231 @@
 use super::*;
+use oer_tools_os_durable::Memory;
 use std::path::Path;
 
-/// The test thread's case: the test's own name.
-fn case() -> &'static cases::Case {
-    let name = std::thread::current()
-        .name()
-        .and_then(|name| name.rsplit("::").next())
-        .expect("a test thread names its test")
-        .to_owned();
-    cases::case(&name).unwrap_or_else(|| panic!("{name} is no case"))
-}
+/// The header most cases inspect.
+const API: &str = "components/api/include/api.h";
 
-/// The test's case written under a temporary root. No test runs the
+/// The root of every case's synthetic tree, which is the records' root.
+const ROOT: &str = "/idf";
+
+/// Every recorded compiler stage: its case, its file name
+/// ([`headers::recorded_path`]) and its text.
+const RECORDED: [(&str, &str, &str); 27] = [
+    (
+        "chip_configuration_selects_the_declaration_and_other_chip_headers_are_excluded",
+        "components__api__include__api.h.declarations.json",
+        include_str!(
+            "fixtures/chip_configuration_selects_the_declaration_and_other_chip_headers_are_excluded/components__api__include__api.h.declarations.json"
+        ),
+    ),
+    (
+        "chip_configuration_selects_the_declaration_and_other_chip_headers_are_excluded",
+        "components__api__include__api.h.sizes.json",
+        include_str!(
+            "fixtures/chip_configuration_selects_the_declaration_and_other_chip_headers_are_excluded/components__api__include__api.h.sizes.json"
+        ),
+    ),
+    (
+        "chip_configuration_selects_the_declaration_and_other_chip_headers_are_excluded",
+        "components__api__include__api.h.types.json",
+        include_str!(
+            "fixtures/chip_configuration_selects_the_declaration_and_other_chip_headers_are_excluded/components__api__include__api.h.types.json"
+        ),
+    ),
+    (
+        "compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words",
+        "components__api__include__api.h.declarations.json",
+        include_str!(
+            "fixtures/compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words/components__api__include__api.h.declarations.json"
+        ),
+    ),
+    (
+        "compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words",
+        "components__api__include__api.h.sizes.json",
+        include_str!(
+            "fixtures/compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words/components__api__include__api.h.sizes.json"
+        ),
+    ),
+    (
+        "compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words",
+        "components__api__include__api.h.types.json",
+        include_str!(
+            "fixtures/compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words/components__api__include__api.h.types.json"
+        ),
+    ),
+    (
+        "conflicting_header_contracts_are_not_silently_resolved",
+        "components__api__include__api.h.declarations.json",
+        include_str!(
+            "fixtures/conflicting_header_contracts_are_not_silently_resolved/components__api__include__api.h.declarations.json"
+        ),
+    ),
+    (
+        "conflicting_header_contracts_are_not_silently_resolved",
+        "components__api__include__api.h.sizes.json",
+        include_str!(
+            "fixtures/conflicting_header_contracts_are_not_silently_resolved/components__api__include__api.h.sizes.json"
+        ),
+    ),
+    (
+        "conflicting_header_contracts_are_not_silently_resolved",
+        "components__api__include__api.h.types.json",
+        include_str!(
+            "fixtures/conflicting_header_contracts_are_not_silently_resolved/components__api__include__api.h.types.json"
+        ),
+    ),
+    (
+        "conflicting_header_contracts_are_not_silently_resolved",
+        "components__api__include__other.h.declarations.json",
+        include_str!(
+            "fixtures/conflicting_header_contracts_are_not_silently_resolved/components__api__include__other.h.declarations.json"
+        ),
+    ),
+    (
+        "conflicting_header_contracts_are_not_silently_resolved",
+        "components__api__include__other.h.sizes.json",
+        include_str!(
+            "fixtures/conflicting_header_contracts_are_not_silently_resolved/components__api__include__other.h.sizes.json"
+        ),
+    ),
+    (
+        "conflicting_header_contracts_are_not_silently_resolved",
+        "components__api__include__other.h.types.json",
+        include_str!(
+            "fixtures/conflicting_header_contracts_are_not_silently_resolved/components__api__include__other.h.types.json"
+        ),
+    ),
+    (
+        "enum_widths_come_from_the_compiler_and_unsupported_redeclarations_conflict",
+        "components__api__include__api.h.declarations.json",
+        include_str!(
+            "fixtures/enum_widths_come_from_the_compiler_and_unsupported_redeclarations_conflict/components__api__include__api.h.declarations.json"
+        ),
+    ),
+    (
+        "enum_widths_come_from_the_compiler_and_unsupported_redeclarations_conflict",
+        "components__api__include__api.h.sizes.json",
+        include_str!(
+            "fixtures/enum_widths_come_from_the_compiler_and_unsupported_redeclarations_conflict/components__api__include__api.h.sizes.json"
+        ),
+    ),
+    (
+        "enum_widths_come_from_the_compiler_and_unsupported_redeclarations_conflict",
+        "components__api__include__api.h.types.json",
+        include_str!(
+            "fixtures/enum_widths_come_from_the_compiler_and_unsupported_redeclarations_conflict/components__api__include__api.h.types.json"
+        ),
+    ),
+    (
+        "enum_widths_come_from_the_compiler_and_unsupported_redeclarations_conflict",
+        "components__api__include__other.h.declarations.json",
+        include_str!(
+            "fixtures/enum_widths_come_from_the_compiler_and_unsupported_redeclarations_conflict/components__api__include__other.h.declarations.json"
+        ),
+    ),
+    (
+        "enum_widths_come_from_the_compiler_and_unsupported_redeclarations_conflict",
+        "components__api__include__other.h.types.json",
+        include_str!(
+            "fixtures/enum_widths_come_from_the_compiler_and_unsupported_redeclarations_conflict/components__api__include__other.h.types.json"
+        ),
+    ),
+    (
+        "rejected_header_context_supplies_no_recovery_based_facts",
+        "components__api__include__api.h.declarations.json",
+        include_str!(
+            "fixtures/rejected_header_context_supplies_no_recovery_based_facts/components__api__include__api.h.declarations.json"
+        ),
+    ),
+    (
+        "source_locations_survive_includes_and_macro_expansions",
+        "components__api__include__api.h.declarations.json",
+        include_str!(
+            "fixtures/source_locations_survive_includes_and_macro_expansions/components__api__include__api.h.declarations.json"
+        ),
+    ),
+    (
+        "source_locations_survive_includes_and_macro_expansions",
+        "components__api__include__api.h.sizes.json",
+        include_str!(
+            "fixtures/source_locations_survive_includes_and_macro_expansions/components__api__include__api.h.sizes.json"
+        ),
+    ),
+    (
+        "source_locations_survive_includes_and_macro_expansions",
+        "components__api__include__api.h.types.json",
+        include_str!(
+            "fixtures/source_locations_survive_includes_and_macro_expansions/components__api__include__api.h.types.json"
+        ),
+    ),
+    (
+        "source_locations_survive_includes_and_macro_expansions",
+        "components__api__include__dependency.h.declarations.json",
+        include_str!(
+            "fixtures/source_locations_survive_includes_and_macro_expansions/components__api__include__dependency.h.declarations.json"
+        ),
+    ),
+    (
+        "source_locations_survive_includes_and_macro_expansions",
+        "components__api__include__dependency.h.sizes.json",
+        include_str!(
+            "fixtures/source_locations_survive_includes_and_macro_expansions/components__api__include__dependency.h.sizes.json"
+        ),
+    ),
+    (
+        "source_locations_survive_includes_and_macro_expansions",
+        "components__api__include__dependency.h.types.json",
+        include_str!(
+            "fixtures/source_locations_survive_includes_and_macro_expansions/components__api__include__dependency.h.types.json"
+        ),
+    ),
+    (
+        "unsupported_abis_are_reported_and_never_become_contracts",
+        "components__api__include__api.h.declarations.json",
+        include_str!(
+            "fixtures/unsupported_abis_are_reported_and_never_become_contracts/components__api__include__api.h.declarations.json"
+        ),
+    ),
+    (
+        "unsupported_abis_are_reported_and_never_become_contracts",
+        "components__api__include__api.h.sizes.json",
+        include_str!(
+            "fixtures/unsupported_abis_are_reported_and_never_become_contracts/components__api__include__api.h.sizes.json"
+        ),
+    ),
+    (
+        "unsupported_abis_are_reported_and_never_become_contracts",
+        "components__api__include__api.h.types.json",
+        include_str!(
+            "fixtures/unsupported_abis_are_reported_and_never_become_contracts/components__api__include__api.h.types.json"
+        ),
+    ),
+];
+
+/// The case named `name` written in memory at [`ROOT`]. No test runs the
 /// compiler: an inspection reads the case's recorded stages.
-fn fixture() -> (tempfile::TempDir, Options) {
-    let root = tempfile::tempdir().unwrap();
-    let options = cases::materialize(case(), root.path(), "/nonexistent/clang".as_ref()).unwrap();
-    (root, options)
+fn fixture(name: &str) -> (Memory, Options, &'static cases::Case) {
+    let case = cases::case(name).unwrap_or_else(|| panic!("{name} is no case"));
+    let fs = Memory::new();
+    let options =
+        cases::materialize(&fs, case, Path::new(ROOT), "/nonexistent/clang".as_ref()).unwrap();
+    (fs, options, case)
 }
 
-/// The inspection of the case's headers, each compiler stage answered by
-/// its recorded stage (`fixtures/<case>/<header>.<stage>.json`), whose text
-/// and header must be the request's, with the record's `/idf` at the
-/// fixture's root.
-fn inspect(options: &Options, names: &[&str], output: &Path) -> headers::Findings {
-    let case = case();
+/// The inspection of `case`'s headers in `fs`, each compiler stage answered
+/// by its recorded stage, whose text and header must be the request's.
+fn inspect(
+    fs: &Memory,
+    options: &Options,
+    case: &cases::Case,
+    names: &[&str],
+    output: &Path,
+) -> headers::Findings {
     assert_eq!(names, case.names, "the test asks for its case's names");
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/signatures/fixtures")
-        .join(case.name);
     let names: BTreeSet<String> = names.iter().map(|s| (*s).to_owned()).collect();
-    let (root, headers) =
-        headers::selection(oer_tools_os_process::Parent::test_owner(), options).unwrap();
+    let (root, headers) = headers::selection(fs, options).unwrap();
     let mut inspection = headers::Inspection::new(
+        fs,
         &options.chip,
         root.clone(),
         headers,
@@ -47,11 +240,13 @@ fn inspect(options: &Options, names: &[&str], output: &Path) -> headers::Finding
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let path = headers::recorded_path(&fixtures, &relative, request.stage);
-        let recorded: headers::RecordedStage = serde_json::from_str(
-            &fs::read_to_string(&path).unwrap_or_else(|_| panic!("no record {}", path.display())),
-        )
-        .unwrap();
+        let file = headers::recorded_path(Path::new(""), &relative, request.stage);
+        let text = RECORDED
+            .iter()
+            .find(|(name, recorded, _)| *name == case.name && Path::new(recorded) == file)
+            .map(|(_, _, text)| *text)
+            .unwrap_or_else(|| panic!("{}: no record {}", case.name, file.display()));
+        let recorded: headers::RecordedStage = serde_json::from_str(text).unwrap();
         // The record answers this request: the same unit, the same header.
         assert_eq!(
             recorded.extra, request.extra,
@@ -60,25 +255,27 @@ fn inspect(options: &Options, names: &[&str], output: &Path) -> headers::Finding
         );
         assert_eq!(
             recorded.header_sha256,
-            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &request.header)
-                .unwrap(),
+            oer_tools_os_durable::sha256_file(fs, &request.header).unwrap(),
             "{}: {relative} was recorded from another text",
             case.name
         );
         let tree = match (recorded.tree, recorded.refusal) {
-            (Some(tree), None) => Ok(ast::parse(
-                serde_json::to_string(&tree)
-                    .unwrap()
-                    .replace("/idf", &root.to_string_lossy())
-                    .as_bytes(),
-            )
-            .unwrap()),
+            (Some(tree), None) => {
+                Ok(ast::parse(serde_json::to_string(&tree).unwrap().as_bytes()).unwrap())
+            }
             (None, Some(reason)) => Err(reason),
-            _ => panic!("{}: a record holds a tree or a refusal", path.display()),
+            _ => panic!("{}: a record holds a tree or a refusal", file.display()),
         };
         inspection.advance(tree).unwrap();
     }
     inspection.finish()
+}
+
+#[test]
+fn every_record_belongs_to_a_case() {
+    for (name, file, _) in RECORDED {
+        assert!(cases::case(name).is_some(), "{name}/{file}");
+    }
 }
 
 #[test]
@@ -111,11 +308,14 @@ fn a_location_without_a_file_takes_the_last_one_named() {
 
 #[test]
 fn compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words() {
-    let (root, options) = fixture();
+    let (fs, options, case) =
+        fixture("compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words");
     let r = inspect(
+        &fs,
         &options,
+        case,
         &["empty", "scalar", "wide", "many", "callback", "adjusted"],
-        &root.path().join("output"),
+        Path::new("/output"),
     );
     assert!(r.conflicts.is_empty());
     let contracts: BTreeMap<_, _> = r
@@ -140,19 +340,17 @@ fn compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words() {
     );
     assert_eq!(
         r.signatures["wide"].sha256,
-        oer_tools_os_durable::sha256_file(
-            &oer_tools_os_durable::Host,
-            &root.path().join("components/api/include/api.h")
-        )
-        .unwrap()
+        oer_tools_os_durable::sha256_file(&fs, &Path::new(ROOT).join(API)).unwrap()
     );
 }
 
 #[test]
 fn unsupported_abis_are_reported_and_never_become_contracts() {
-    let (root, options) = fixture();
+    let (fs, options, case) = fixture("unsupported_abis_are_reported_and_never_become_contracts");
     let r = inspect(
+        &fs,
         &options,
+        case,
         &[
             "aggregate",
             "floating",
@@ -160,7 +358,7 @@ fn unsupported_abis_are_reported_and_never_become_contracts() {
             "old_style",
             "supported",
         ],
-        &root.path().join("output"),
+        Path::new("/output"),
     );
     assert_eq!(
         r.signatures.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -182,11 +380,13 @@ fn unsupported_abis_are_reported_and_never_become_contracts() {
 
 #[test]
 fn source_locations_survive_includes_and_macro_expansions() {
-    let (root, options) = fixture();
+    let (fs, options, case) = fixture("source_locations_survive_includes_and_macro_expansions");
     let r = inspect(
+        &fs,
         &options,
+        case,
         &["dependency", "expanded", "after"],
-        &root.path().join("output"),
+        Path::new("/output"),
     );
     assert_eq!(
         r.signatures["dependency"].source,
@@ -204,26 +404,29 @@ fn source_locations_survive_includes_and_macro_expansions() {
 
 #[test]
 fn chip_configuration_selects_the_declaration_and_other_chip_headers_are_excluded() {
-    let (root, options) = fixture();
-    let r = inspect(&options, &["selected"], &root.path().join("output"));
+    let (fs, options, case) =
+        fixture("chip_configuration_selects_the_declaration_and_other_chip_headers_are_excluded");
+    let r = inspect(&fs, &options, case, &["selected"], Path::new("/output"));
     assert_eq!(r.signatures["selected"].arguments, 1);
     assert!(r.conflicts.is_empty());
 }
 
 #[test]
 fn conflicting_header_contracts_are_not_silently_resolved() {
-    let (root, options) = fixture();
-    let r = inspect(&options, &["conflicting"], &root.path().join("output"));
+    let (fs, options, case) = fixture("conflicting_header_contracts_are_not_silently_resolved");
+    let r = inspect(&fs, &options, case, &["conflicting"], Path::new("/output"));
     assert_eq!(r.conflicts["conflicting"].len(), 2);
 }
 
 #[test]
 fn rejected_header_context_supplies_no_recovery_based_facts() {
-    let (root, options) = fixture();
+    let (fs, options, case) = fixture("rejected_header_context_supplies_no_recovery_based_facts");
     let r = inspect(
+        &fs,
         &options,
+        case,
         &["invalid", "apparently_valid"],
-        &root.path().join("output"),
+        Path::new("/output"),
     );
     assert!(r.signatures.is_empty());
     assert!(!r.failed_candidates["apparently_valid"].is_empty());
@@ -238,13 +441,54 @@ fn rejected_header_context_supplies_no_recovery_based_facts() {
 
 #[test]
 fn enum_widths_come_from_the_compiler_and_unsupported_redeclarations_conflict() {
-    let (root, options) = fixture();
+    let (fs, options, case) =
+        fixture("enum_widths_come_from_the_compiler_and_unsupported_redeclarations_conflict");
     let r = inspect(
+        &fs,
         &options,
+        case,
         &["enumeration", "conflicting"],
-        &root.path().join("output"),
+        Path::new("/output"),
     );
     assert_eq!(r.signatures["enumeration"].arguments, 3);
     assert_eq!(r.signatures["enumeration"].result, "u64");
     assert!(!r.conflicts["conflicting"].is_empty());
+}
+
+#[test]
+fn a_tree_configured_for_another_chip_is_refused_by_its_scan() {
+    let (fs, options, _) =
+        fixture("chip_configuration_selects_the_declaration_and_other_chip_headers_are_excluded");
+    fs.put(&options.sdkconfig, b"#define CONFIG_IDF_TARGET_ESP32 1\n")
+        .unwrap();
+    let error = headers::selection(&fs, &options).unwrap_err();
+    assert_eq!(error.to_string(), "sdkconfig does not select esp32s31");
+}
+
+#[test]
+fn the_scan_takes_the_chip_s_headers_and_follows_no_link() {
+    use oer_tools_os_durable::FileSystem as _;
+    let (fs, options, _) =
+        fixture("compiler_resolves_typedefs_pointers_and_rv32_wide_argument_words");
+    let root = Path::new(ROOT);
+    for path in [
+        "components/soc/esp32s31/include/chip.h",
+        "components/soc/esp32/include/other.h",
+        "components/api/test/include/test.h",
+        "components/api/include/notes.txt",
+    ] {
+        fs.put(&root.join(path), b"\n").unwrap();
+    }
+    fs.create_symlink(&root.join(API), &root.join("components/api/include/link.h"))
+        .unwrap();
+    let (selected_root, headers) = headers::selection(&fs, &options).unwrap();
+    assert_eq!(selected_root, root);
+    assert_eq!(
+        headers,
+        [
+            root.join(API),
+            root.join("components/common/include/esp_err.h"),
+            root.join("components/soc/esp32s31/include/chip.h"),
+        ]
+    );
 }

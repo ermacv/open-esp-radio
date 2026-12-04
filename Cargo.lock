@@ -2594,7 +2594,6 @@ dependencies = [
  "oer-chips-family-platform-layout",
  "oer-tools-os-durable",
  "serde",
- "tempfile",
  "toml",
 ]
 
@@ -3004,7 +3003,6 @@ dependencies = [
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "serde",
- "tempfile",
  "toml",
 ]
 
@@ -3023,6 +3021,7 @@ name = "oer-tools-registers-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-registers-generate",
  "oer-tools-repository-checkout",
@@ -3053,10 +3052,10 @@ dependencies = [
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
- "oer-tools-registers-contracts",
  "oer-tools-registers-model",
  "oer-tools-repository-checkout",
  "oer-tools-repository-toolchain",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -3068,12 +3067,26 @@ name = "oer-tools-registers-model"
 version = "0.1.0"
 dependencies = [
  "oer-chips-family-facts",
+ "oer-tools-os-durable",
  "oer-tools-registers-contracts",
  "serde",
  "syn 2.0.119",
- "tempfile",
  "thiserror",
  "toml_edit",
+]
+
+[[package]]
+name = "oer-tools-registers-model-rendered"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "oer-chips-family-facts",
+ "oer-portable-bounded",
+ "oer-portable-memory",
+ "oer-portable-mmio",
+ "oer-portable-riscv",
+ "oer-tools-registers-model",
+ "oer-tools-test-ui-cases",
 ]
 
 [[package]]
@@ -3082,7 +3095,6 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-tools-os-process",
- "tempfile",
 ]
 
 [[package]]
@@ -3108,7 +3120,6 @@ name = "oer-tools-repository-toolchain"
 version = "0.1.0"
 dependencies = [
  "oer-tools-os-process",
- "tempfile",
 ]
 
 [[package]]
@@ -3118,6 +3129,10 @@ dependencies = [
  "cargo-platform",
  "oer-tools-image-build",
  "oer-tools-os-durable",
+ "oer-tools-os-process",
+ "oer-tools-registers-contracts",
+ "oer-tools-registers-generate",
+ "oer-tools-registers-model",
  "proc-macro2",
  "syn 2.0.119",
  "toml",
@@ -3147,6 +3162,7 @@ dependencies = [
  "oer-tools-analysis-riscv-model",
  "oer-tools-chip-profile",
  "oer-tools-os-clock",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "oer-tools-registers-model",

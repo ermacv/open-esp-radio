@@ -2,10 +2,10 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::FileSystem;
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
@@ -57,8 +57,9 @@ pub struct RegisterEvidenceSet {
 }
 
 impl RegisterEvidenceCatalog {
-    pub fn load(path: &Path) -> Result<Self> {
-        let input = fs::read_to_string(path)?;
+    /// The catalog at `path` in `fs`, checked.
+    pub fn load(fs: &dyn FileSystem, path: &Path) -> Result<Self> {
+        let input = crate::read_text(fs, path)?;
         let catalog: Self = toml_edit::de::from_str(&input)
             .map_err(|error| Error::manifest("register evidence catalog", path, error))?;
         catalog
@@ -139,11 +140,12 @@ impl RegisterEvidenceCatalog {
 }
 
 impl RegisterEvidenceSet {
-    pub fn load_all(paths: &[PathBuf]) -> Result<Self> {
+    /// The catalogs at `paths` in `fs` as one set: an ID twice is refused.
+    pub fn load_all(fs: &dyn FileSystem, paths: &[PathBuf]) -> Result<Self> {
         let mut sources = BTreeMap::new();
         let mut ranges = BTreeMap::new();
         for path in paths {
-            let catalog = RegisterEvidenceCatalog::load(path)?;
+            let catalog = RegisterEvidenceCatalog::load(fs, path)?;
             for source in catalog.sources {
                 let id = source.id.clone();
                 if sources.insert(id.clone(), source).is_some() {

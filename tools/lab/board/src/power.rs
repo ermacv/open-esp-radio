@@ -325,7 +325,8 @@ impl ResetCauseField {
         chip: &str,
         profile: &oer_chips_family_facts::ResetCause,
     ) -> crate::power::Result<Self> {
-        let loaded = oer_tools_registers_model::Chip::load(root, chip)?;
+        let loaded =
+            oer_tools_registers_model::Chip::load(&oer_tools_os_durable::Host, root, chip)?;
         Self::of(&loaded.model, profile)
             .map_err(|error| format!("{chip}'s register model: {error}").into())
     }

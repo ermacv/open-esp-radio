@@ -1314,3 +1314,13 @@ signed stride is in bits. Every lane must fit its register and remain
 disjoint. Readers and writers take one `Index<count>` and preserve every
 other lane and unassigned bit. The bus operation remains a whole-word access.
 Constrained fields, pointers and action fields do not admit field `dim`.
+
+## Tests
+
+The renderer's tests run on a synthetic chip (`src/chip_render/fixture/`),
+held in memory and edited per case by `synthetic`, which the `test-support`
+feature exposes. The model's own tests check what renders and what is
+refused. `oer-tools-registers-model-rendered` renders each variant its tests
+need in its build script, then compiles and runs the programs over it as
+tests on host memory. Its `tests/refused.rs` hands the programs no owner
+may build to the pinned rustc, on its standard input.

@@ -6,6 +6,7 @@ use super::{
     types::{self, Class, Prototype},
 };
 use crate::Result;
+use oer_tools_os_durable::{FileSystem, Host, Kind};
 use oer_tools_os_process::{Stream, deadline::Deadline};
 use serde::Serialize;
 use serde_json::Value;
@@ -47,18 +48,134 @@ struct Compiler<'a> {
     root: PathBuf,
 }
 
-fn walk(directory: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    let mut entries = fs::read_dir(directory)?.collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|e| e.path());
-    for e in entries {
-        let kind = e.file_type()?;
-        if kind.is_dir() {
-            walk(&e.path(), out)?;
-        } else if kind.is_file() {
-            out.push(e.path());
+/// Every file below `directory` in `fs`, in path order; a link is
+/// neither followed nor taken.
+fn walk(fs: &dyn FileSystem, directory: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    let mut entries: Vec<_> = fs
+        .read_dir(directory)?
+        .into_iter()
+        .map(|name| directory.join(name))
+        .collect();
+    entries.sort();
+    for path in entries {
+        match fs.symlink_metadata(&path)?.kind {
+            Kind::Directory => walk(fs, &path, out)?,
+            Kind::File => out.push(path),
+            Kind::Link | Kind::Other => {}
         }
     }
     Ok(())
+}
+
+/// What the compiler of the header contexts is given from the pinned
+/// tree, read through `fs` before anything is written: the tree's root, the
+/// chip's sdkconfig, its eligible headers and their include directories.
+struct Tree {
+    root: PathBuf,
+    config: Vec<u8>,
+    headers: Vec<PathBuf>,
+    include: Vec<PathBuf>,
+}
+
+/// The [`Tree`] of `options` in `fs`.
+fn scan(fs: &dyn FileSystem, options: &Options) -> Result<Tree> {
+    let root = fs.canonicalize(&options.idf)?;
+    let config = fs.read(&options.sdkconfig)?;
+    let expected = format!(
+        "#define CONFIG_IDF_TARGET_{} 1",
+        options.chip.to_ascii_uppercase()
+    );
+    if !String::from_utf8_lossy(&config)
+        .lines()
+        .any(|l| l == expected)
+    {
+        return Err(format!("sdkconfig does not select {}", options.chip).into());
+    }
+    let smp = String::from_utf8_lossy(&config)
+        .lines()
+        .any(|l| l == "#define CONFIG_FREERTOS_SMP 1");
+    let excluded_kernel = if smp {
+        "FreeRTOS-Kernel"
+    } else {
+        "FreeRTOS-Kernel-SMP"
+    };
+    let chip_dirs: BTreeSet<_> = fs
+        .read_dir(&root.join("components/soc"))?
+        .into_iter()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("esp32") && name != &options.chip)
+        .collect();
+    let eligible = |p: &Path| {
+        !p.components().any(|c| {
+            let c = c.as_os_str().to_string_lossy();
+            chip_dirs.contains(c.as_ref())
+                || matches!(
+                    c.as_ref(),
+                    "test" | "test_apps" | "examples" | "mock" | "mocks" | "linux" | "xtensa"
+                )
+                || c == excluded_kernel
+        })
+    };
+    let mut files = Vec::new();
+    walk(fs, &root.join("components"), &mut files)?;
+    let headers: Vec<_> = files
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "h") && eligible(p))
+        .collect();
+    let mut directories = BTreeSet::new();
+    for header in &headers {
+        let mut parent = header.parent();
+        while let Some(p) = parent {
+            if p == root {
+                break;
+            }
+            if p.file_name().is_some_and(|n| {
+                matches!(
+                    n.to_str(),
+                    Some("include" | "private_include" | "platform_include" | "register")
+                )
+            }) || p.file_name().is_some_and(|n| n == options.chip.as_str())
+            {
+                directories.insert(p.to_owned());
+            }
+            parent = p.parent();
+        }
+    }
+    let mut include: Vec<_> = directories.into_iter().collect();
+    include.sort_by_key(|p| {
+        (
+            !p.components()
+                .any(|c| c.as_os_str() == options.chip.as_str()),
+            p.clone(),
+        )
+    });
+    for p in [
+        "components/freertos/config/include/freertos".to_owned(),
+        format!(
+            "components/freertos/{}/portable/riscv/include/freertos",
+            if smp {
+                "FreeRTOS-Kernel-SMP"
+            } else {
+                "FreeRTOS-Kernel"
+            }
+        ),
+    ] {
+        if fs
+            .metadata(&root.join(&p))
+            .is_ok_and(|metadata| metadata.kind == Kind::Directory)
+        {
+            include.push(root.join(p));
+        }
+    }
+    if let Some(libc) = &options.libc_include {
+        include.push(fs.canonicalize(libc)?);
+    }
+    Ok(Tree {
+        root,
+        config,
+        headers,
+        include,
+    })
 }
 
 fn identifiers(text: &str) -> impl Iterator<Item = &str> {
@@ -76,100 +193,22 @@ fn identifier(name: &str) -> bool {
 }
 
 impl<'a> Compiler<'a> {
+    /// The compiler of `options`' tree on the host: the tree is scanned
+    /// first, then the profile directory that holds its sdkconfig is made
+    /// and searched before every other include directory.
     fn new(
         parent: oer_tools_os_process::Parent,
         options: &'a Options,
     ) -> Result<(Self, Vec<PathBuf>)> {
-        let root = fs::canonicalize(&options.idf)?;
+        let Tree {
+            root,
+            config,
+            headers,
+            mut include,
+        } = scan(&Host, options)?;
         let profile = tempfile::tempdir()?;
-        let config = fs::read(&options.sdkconfig)?;
-        let expected = format!(
-            "#define CONFIG_IDF_TARGET_{} 1",
-            options.chip.to_ascii_uppercase()
-        );
-        if !String::from_utf8_lossy(&config)
-            .lines()
-            .any(|l| l == expected)
-        {
-            return Err(format!("sdkconfig does not select {}", options.chip).into());
-        }
         fs::write(profile.path().join("sdkconfig.h"), &config)?;
-        let smp = String::from_utf8_lossy(&config)
-            .lines()
-            .any(|l| l == "#define CONFIG_FREERTOS_SMP 1");
-        let excluded_kernel = if smp {
-            "FreeRTOS-Kernel"
-        } else {
-            "FreeRTOS-Kernel-SMP"
-        };
-        let chip_dirs: BTreeSet<_> = fs::read_dir(root.join("components/soc"))?
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with("esp32") && name != &options.chip)
-            .collect();
-        let eligible = |p: &Path| {
-            !p.components().any(|c| {
-                let c = c.as_os_str().to_string_lossy();
-                chip_dirs.contains(c.as_ref())
-                    || matches!(
-                        c.as_ref(),
-                        "test" | "test_apps" | "examples" | "mock" | "mocks" | "linux" | "xtensa"
-                    )
-                    || c == excluded_kernel
-            })
-        };
-        let mut files = Vec::new();
-        walk(&root.join("components"), &mut files)?;
-        let headers: Vec<_> = files
-            .into_iter()
-            .filter(|p| p.extension().is_some_and(|e| e == "h") && eligible(p))
-            .collect();
-        let mut directories = BTreeSet::new();
-        for header in &headers {
-            let mut parent = header.parent();
-            while let Some(p) = parent {
-                if p == root {
-                    break;
-                }
-                if p.file_name().is_some_and(|n| {
-                    matches!(
-                        n.to_str(),
-                        Some("include" | "private_include" | "platform_include" | "register")
-                    )
-                }) || p.file_name().is_some_and(|n| n == options.chip.as_str())
-                {
-                    directories.insert(p.to_owned());
-                }
-                parent = p.parent();
-            }
-        }
-        let mut include: Vec<_> = directories.into_iter().collect();
-        include.sort_by_key(|p| {
-            (
-                !p.components()
-                    .any(|c| c.as_os_str() == options.chip.as_str()),
-                p.clone(),
-            )
-        });
         include.insert(0, profile.path().to_owned());
-        for p in [
-            "components/freertos/config/include/freertos".to_owned(),
-            format!(
-                "components/freertos/{}/portable/riscv/include/freertos",
-                if smp {
-                    "FreeRTOS-Kernel-SMP"
-                } else {
-                    "FreeRTOS-Kernel"
-                }
-            ),
-        ] {
-            if root.join(&p).is_dir() {
-                include.push(root.join(p));
-            }
-        }
-        if let Some(libc) = &options.libc_include {
-            include.push(fs::canonicalize(libc)?);
-        }
         Ok((
             Self {
                 parent,
@@ -252,12 +291,9 @@ pub(super) fn refusal(stderr: &[u8]) -> String {
 /// The pinned tree's root and its headers eligible for `options`' chip,
 /// as the compiler would be given them.
 #[cfg(test)]
-pub(super) fn selection(
-    parent: oer_tools_os_process::Parent,
-    options: &Options,
-) -> Result<(PathBuf, Vec<PathBuf>)> {
-    let (compiler, headers) = Compiler::new(parent, options)?;
-    Ok((compiler.root, headers))
+pub(super) fn selection(fs: &dyn FileSystem, options: &Options) -> Result<(PathBuf, Vec<PathBuf>)> {
+    let tree = scan(fs, options)?;
+    Ok((tree.root, tree.headers))
 }
 
 struct Declaration {
@@ -274,6 +310,7 @@ fn location(node: &Value) -> &Value {
 }
 
 fn declarations(
+    fs: &dyn FileSystem,
     root: &Value,
     names: &BTreeSet<String>,
     idf: &Path,
@@ -306,7 +343,7 @@ fn declarations(
         if file.extension().is_none_or(|ext| ext != "h") {
             continue;
         }
-        let bytes = fs::read(&file)?;
+        let bytes = fs.read(&file)?;
         let offset = usize::try_from(offset)?;
         if offset >= bytes.len() {
             return Err("compiler source offset exceeds pinned header".into());
@@ -386,6 +423,7 @@ struct Current {
 /// takes its tree (or the compiler's refusal) and decides. Only
 /// [`inspect`] runs the compiler.
 pub(super) struct Inspection<'a> {
+    fs: &'a dyn FileSystem,
     names: &'a BTreeSet<String>,
     revision: &'a str,
     output: PathBuf,
@@ -398,8 +436,9 @@ pub(super) struct Inspection<'a> {
 }
 
 impl<'a> Inspection<'a> {
-    /// The inspection of `headers` below the pinned tree `root`.
+    /// The inspection of `headers` below the pinned tree `root` in `fs`.
     pub(super) fn new(
+        fs: &'a dyn FileSystem,
         chip: &'a str,
         root: PathBuf,
         headers: Vec<PathBuf>,
@@ -408,6 +447,7 @@ impl<'a> Inspection<'a> {
         output: &Path,
     ) -> Self {
         Self {
+            fs,
             names,
             revision,
             output: output.to_owned(),
@@ -427,7 +467,7 @@ impl<'a> Inspection<'a> {
                 let Some(header) = self.headers.next() else {
                     return Ok(None);
                 };
-                let text = fs::read_to_string(&header)?;
+                let text = String::from_utf8(self.fs.read(&header)?)?;
                 let hits: BTreeSet<_> = identifiers(&text)
                     .filter(|n| self.names.contains(*n))
                     .map(str::to_owned)
@@ -499,7 +539,7 @@ impl<'a> Inspection<'a> {
         };
         let next = match current.stage {
             Stage::Declarations => {
-                let declared: Vec<_> = declarations(&root, self.names, &self.root)?
+                let declared: Vec<_> = declarations(self.fs, &root, self.names, &self.root)?
                     .into_values()
                     .collect();
                 (!declared.is_empty()).then_some(Stage::Types(declared))
@@ -669,6 +709,7 @@ pub(super) fn inspect(
 ) -> Result<Findings> {
     let (compiler, headers) = Compiler::new(parent, options)?;
     let mut inspection = Inspection::new(
+        &Host,
         &options.chip,
         compiler.root.clone(),
         headers,
@@ -788,11 +829,12 @@ pub(super) fn record_cases(
     .to_owned();
     for case in &super::cases::CASES {
         let scratch = tempfile::tempdir()?;
-        let options = super::cases::materialize(case, scratch.path(), clang)?;
+        let options = super::cases::materialize(&Host, case, scratch.path(), clang)?;
         let names: BTreeSet<String> = case.names.iter().map(|s| (*s).to_owned()).collect();
         let (compiler, headers) = Compiler::new(parent, &options)?;
         let output = scratch.path().join("output");
         let mut inspection = Inspection::new(
+            &Host,
             &options.chip,
             compiler.root.clone(),
             headers,

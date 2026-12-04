@@ -397,7 +397,9 @@ fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Resu
             &mut found,
         )?;
     }
-    for (file, text) in oer_tools_registers_model::descriptions(root, chip)? {
+    for (file, text) in
+        oer_tools_registers_model::descriptions(&oer_tools_os_durable::Host, root, chip)?
+    {
         found.cite(&file.display().to_string(), &text);
     }
     let Found {

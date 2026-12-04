@@ -12,9 +12,6 @@ description = "Generates the regulatory domain tables from a pinned subset of wi
 clap = { workspace = true, features = ["derive"] }
 oer-tools-os-process = { path = "../../os/process" }
 
-[dev-dependencies]
-tempfile = { workspace = true }
-
 [lints]
 workspace = true
 

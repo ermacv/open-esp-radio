@@ -647,7 +647,8 @@ pub fn run(root: &Path, chip: &str, budget: &Budget) -> Result<()> {
     }
     let unbuilt_images = oer_tools_pins_artifacts::artifacts::unbuilt_firmware(root, chip)?;
     // The MMIO windows: every instance of the chip root.
-    let model = oer_tools_registers_model::Chip::load(root, chip)?.model;
+    let model =
+        oer_tools_registers_model::Chip::load(&oer_tools_os_durable::Host, root, chip)?.model;
     let windows = model
         .instances()
         .iter()
@@ -660,23 +661,24 @@ pub fn run(root: &Path, chip: &str, budget: &Budget) -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
     // The flash a linked image's rodata sits in is read-only at run time,
     // whatever its section flags say.
-    let read_only = match oer_tools_chip_profile::Profile::load(root, chip)?
-        .facts
-        .memory
-    {
-        Some(memory) => vec![ReadOnlyWindow {
-            start: memory.flash_xip.origin(),
-            length: u64::from(memory.flash_xip.length()),
-        }],
-        None if images.is_empty() => vec![],
-        None => {
-            return Err(format!(
-                "{chip}'s chip profile has no [memory] flash window, which the comparison \
+    let read_only =
+        match oer_tools_chip_profile::Profile::load(&oer_tools_os_durable::Host, root, chip)?
+            .facts
+            .memory
+        {
+            Some(memory) => vec![ReadOnlyWindow {
+                start: memory.flash_xip.origin(),
+                length: u64::from(memory.flash_xip.length()),
+            }],
+            None if images.is_empty() => vec![],
+            None => {
+                return Err(format!(
+                    "{chip}'s chip profile has no [memory] flash window, which the comparison \
                  with its linked vendor images needs"
-            )
-            .into());
-        }
-    };
+                )
+                .into());
+            }
+        };
     let mut cited: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for entry in oer_tools_pins_artifacts::provenance::registered(root, chip)? {
         cited.entry(entry.symbol.clone()).or_default().push(format!(

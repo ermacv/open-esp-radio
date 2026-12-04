@@ -26,11 +26,10 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 toml = { workspace = true }
 tempfile = { workspace = true }
+rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
-oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
-oer-tools-registers-contracts = { path = "../contracts" }
-tempfile = { workspace = true }
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 
 [lints]
 workspace = true

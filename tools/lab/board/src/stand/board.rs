@@ -136,7 +136,11 @@ impl Board {
     /// The board with its chip's profile from the repository at `root`;
     /// refused for a chip without one, naming what still works.
     pub fn profiled(self, root: &Path) -> crate::stand::Result<ProfiledBoard> {
-        let profile = oer_tools_chip_profile::Profile::load(root, &self.reference.chip);
+        let profile = oer_tools_chip_profile::Profile::load(
+            &oer_tools_os_durable::Host,
+            root,
+            &self.reference.chip,
+        );
         let reset_cause = match &profile {
             Ok(profile) => profile
                 .facts

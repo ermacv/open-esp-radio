@@ -1,4 +1,6 @@
-use std::{collections::BTreeMap, fs};
+use std::{collections::BTreeMap, path::Path};
+
+use oer_tools_os_durable::{FileSystem as _, Memory};
 
 use crate::{LayoutKind, MemoryLayout};
 
@@ -189,16 +191,17 @@ impl Loaded {
 
 /// Load the layouts `files` (name, text) from their own directory.
 fn load(files: &[(&str, &str)]) -> crate::Result<Loaded> {
-    let directory = tempfile::tempdir().unwrap();
-    fs::create_dir(directory.path().join("layouts")).unwrap();
+    let fs = Memory::new();
+    let directory = Path::new("/registers");
     for (name, text) in files {
-        fs::write(directory.path().join("layouts").join(name), text).unwrap();
+        fs.put(&directory.join("layouts").join(name), text.as_bytes())
+            .unwrap();
     }
     let names = files
         .iter()
         .map(|(name, _)| format!("layouts/{name}"))
         .collect::<Vec<_>>();
-    let layouts = super::parse_layouts(directory.path(), &names, &mut BTreeMap::new())?;
+    let layouts = super::parse_layouts(&fs, directory, &names, &mut BTreeMap::new())?;
     super::validate_layout_set(&layouts)?;
     Ok(Loaded(layouts))
 }
@@ -266,24 +269,35 @@ fn a_positional_review_keeps_a_field_opaque_without_claiming_its_meaning() {
 
 #[test]
 fn the_parsed_layout_files_are_listed_as_inputs() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::create_dir(directory.path().join("layouts")).unwrap();
-    fs::write(directory.path().join("layouts/node.toml"), NODE).unwrap();
+    // The layouts' directory is a link: an input is listed by its
+    // canonical path, with the text read.
+    let fs = Memory::new();
+    let directory = Path::new("/registers");
+    fs.put(&directory.join("shared/node.toml"), NODE.as_bytes())
+        .unwrap();
+    fs.create_symlink(Path::new("shared"), &directory.join("layouts"))
+        .unwrap();
     let mut inputs = BTreeMap::new();
     super::parse_layouts(
-        directory.path(),
+        &fs,
+        directory,
         &["layouts/node.toml".to_owned()],
         &mut inputs,
     )
     .unwrap();
+    assert_eq!(
+        inputs,
+        BTreeMap::from([(directory.join("shared/node.toml"), NODE.to_owned())])
+    );
+    // A file that cannot be read is an error.
     assert!(
-        inputs.contains_key(
-            &directory
-                .path()
-                .join("layouts/node.toml")
-                .canonicalize()
-                .unwrap()
+        super::parse_layouts(
+            &fs,
+            directory,
+            &["layouts/missing.toml".to_owned()],
+            &mut inputs
         )
+        .is_err()
     );
 }
 
