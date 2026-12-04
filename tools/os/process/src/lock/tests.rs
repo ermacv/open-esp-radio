@@ -156,6 +156,46 @@ fn a_refusal_names_the_directory_the_file_system_and_what_moves_it() {
 }
 
 #[test]
+fn a_file_without_a_link_lost_its_name_whatever_its_path_names() {
+    let held = Identity::of(7_u64, 42_u64);
+    for named in [
+        Ok(held),
+        Err(rustix::io::Errno::NOENT),
+        Err(rustix::io::Errno::ACCESS),
+    ] {
+        assert_eq!(name_of(0, held, named), Ok(Name::Lost), "{named:?}");
+    }
+}
+
+#[test]
+fn a_linked_file_holds_its_name_only_where_its_path_names_it() {
+    let held = Identity::of(7_u64, 42_u64);
+    assert_eq!(name_of(1, held, Ok(held)), Ok(Name::Held));
+    assert_eq!(name_of(2, held, Ok(held)), Ok(Name::Held));
+    // Another inode on the same device, the same inode on another device.
+    for other in [Identity::of(7_u64, 43_u64), Identity::of(8_u64, 42_u64)] {
+        assert_eq!(name_of(1, held, Ok(other)), Ok(Name::Lost), "{other:?}");
+    }
+    // The path names nothing.
+    assert_eq!(
+        name_of(1, held, Err(rustix::io::Errno::NOENT)),
+        Ok(Name::Lost)
+    );
+}
+
+#[test]
+fn a_look_at_the_path_that_fails_otherwise_is_that_failure() {
+    let held = Identity::of(7_u64, 42_u64);
+    for error in [
+        rustix::io::Errno::ACCESS,
+        rustix::io::Errno::LOOP,
+        rustix::io::Errno::IO,
+    ] {
+        assert_eq!(name_of(1, held, Err(error)), Err(error));
+    }
+}
+
+#[test]
 fn shared_locks_coexist_and_exclude_an_exclusive_one() {
     let names = Model::new();
     let path = path("nested/file.lock");

@@ -225,22 +225,55 @@ impl Names for Host {
             .map_err(|error| LockError::os("open", path, error))
     }
 
-    /// `file`'s link count (`fstat`) and the device and inode `path` itself
-    /// names now (`lstat`, which does not follow a final symbolic link): a
-    /// file without a link, or a path that names another file, a link or
-    /// nothing, lost its name.
+    /// `file`'s link count, device and inode (`fstat`) and the device and
+    /// inode `path` itself names now (`lstat`, which does not follow a
+    /// final symbolic link), decided by [`name_of`].
     fn name(&self, file: &File, path: &Path) -> Result<Name, LockError> {
         let held = rustix::fs::fstat(file).map_err(|error| LockError::os("fstat", path, error))?;
-        if held.st_nlink == 0 {
-            return Ok(Name::Lost);
+        let named = rustix::fs::lstat(path).map(|named| Identity::of(named.st_dev, named.st_ino));
+        name_of(
+            u128::from(held.st_nlink),
+            Identity::of(held.st_dev, held.st_ino),
+            named,
+        )
+        .map_err(|error| LockError::os("lstat", path, error))
+    }
+}
+
+/// A file as two `stat` answers name it: its device and inode, each as
+/// wide as every ABI's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Identity {
+    device: u128,
+    inode: u128,
+}
+
+impl Identity {
+    fn of(device: impl Into<u128>, inode: impl Into<u128>) -> Self {
+        Self {
+            device: device.into(),
+            inode: inode.into(),
         }
-        match rustix::fs::lstat(path) {
-            Ok(named) if (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino) => {
-                Ok(Name::Held)
-            }
-            Ok(_) | Err(rustix::io::Errno::NOENT) => Ok(Name::Lost),
-            Err(error) => Err(LockError::os("lstat", path, error)),
-        }
+    }
+}
+
+/// Whether the locked file, with `links` links (`fstat`'s `st_nlink`) and
+/// the identity `held`, still holds the name its path gives `named`
+/// (`lstat`'s answer): a file without a link, or a path that names another
+/// file, a link or nothing (`ENOENT`), lost its name; any other failure of
+/// the look at the path is that failure.
+fn name_of(
+    links: u128,
+    held: Identity,
+    named: Result<Identity, rustix::io::Errno>,
+) -> Result<Name, rustix::io::Errno> {
+    if links == 0 {
+        return Ok(Name::Lost);
+    }
+    match named {
+        Ok(named) if named == held => Ok(Name::Held),
+        Ok(_) | Err(rustix::io::Errno::NOENT) => Ok(Name::Lost),
+        Err(error) => Err(error),
     }
 }
 
