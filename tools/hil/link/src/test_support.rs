@@ -24,7 +24,7 @@ use oer_protocols_hil_protocol::{
     Envelope, FrameDecoder, FrameEncoder, Key, Message, WireKind, base::Hello,
 };
 
-use crate::{Link, LinkClock};
+use crate::{Link, LinkClock, Shared};
 
 /// How long a wait of the link blocks without its device saying it will not
 /// be answered, in the host's time, before the virtual time gives it up and
@@ -172,6 +172,11 @@ pub struct Device {
     requests: VecDeque<Request>,
     /// The time of the host's link to this device.
     time: Arc<VirtualTime>,
+    /// The state of the host's link to this device, which its worker
+    /// notifies after every read.
+    link: Arc<Shared>,
+    /// The frames [`Self::send`] wrote, on the link's count of frames.
+    written: u32,
     pub boot_id: u64,
     /// The sequence number of the next frame the device writes.
     pub sequence: u32,
@@ -208,6 +213,8 @@ impl Device {
             decoder: FrameDecoder::new(),
             requests: VecDeque::new(),
             time,
+            link: Arc::clone(&link.shared),
+            written: 0,
             boot_id,
             sequence: 0,
         };
@@ -229,6 +236,7 @@ impl Device {
             .to_vec();
         self.sequence += 1;
         self.stream.write_all(&frame).expect("the host reads");
+        self.written = self.written.saturating_add(1);
     }
 
     /// Restart as boot `boot_id`: its Hello, `hello`, first.
@@ -248,7 +256,26 @@ impl Device {
     /// The device will send nothing for what the link waits for now: a
     /// request it lets go unanswered, or a Hello lost before the link
     /// opened. The link's wait ends at its deadline ([`VirtualTime`]).
+    ///
+    /// Every frame the device wrote before is taken in by the link first:
+    /// time moves only once the link's worker has counted each frame
+    /// [`Self::send`] wrote, or the link has ended. Bytes of
+    /// [`Self::write`] are not counted.
     pub fn unanswered(&self) {
+        {
+            // The worker counts a chunk's frames and notifies under the
+            // state's lock, and records its failure there when it stops.
+            let state = self.link.lock();
+            let _taken_in = self
+                .link
+                .changed
+                .wait_while(state, |state| {
+                    state.counters.frames < self.written && state.failure().is_none()
+                })
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        // Outside the link's lock: the time wakes the link's waits, whose
+        // waker takes it.
         self.time.unanswered();
     }
 
