@@ -146,7 +146,7 @@ fn install_service(parent: oer_tools_os_process::Parent, binary: &Path, root: &P
             oer_tools_os_durable::xdg::path(oer_tools_os_durable::xdg::Base::Cache, "arbiter")?;
         if let Some(imported) = oer_tools_lab_arbiter::import::previous(
             &previous,
-            &oer_tools_lab_arbiter::Arbiter::open()?,
+            &oer_tools_lab_arbiter::Arbiter::open(std::sync::Arc::new(oer_tools_os_durable::Host))?,
         )? {
             println!(
                 "imported the stand's earlier records: {} balance(s), {} board(s) under \

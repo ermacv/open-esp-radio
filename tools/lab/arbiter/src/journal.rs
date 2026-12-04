@@ -25,13 +25,14 @@
 #![forbid(unsafe_code)]
 
 use std::{
-    fs,
     path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
 };
 
 use oer_tools_lab_records::journal::{BoardEvent, BoardEventKind, ImageIdentity};
-use oer_tools_os_durable::jsonl::Durability;
 pub use oer_tools_os_durable::jsonl::{Kept, Repair};
+use oer_tools_os_durable::{FileSystem, jsonl::Durability};
 use oer_tools_os_process::lock::{FileLock, Mode, Moved, Released};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -51,10 +52,20 @@ pub struct Appended {
     pub released: Released,
 }
 
-/// The board journal at one path.
-#[derive(Clone, Debug)]
+/// The board journal at one path of a file system.
+#[derive(Clone)]
 pub struct Journal {
+    fs: Arc<dyn FileSystem>,
     path: PathBuf,
+}
+
+impl std::fmt::Debug for Journal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Journal")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The newest flash of every board, in order of first appearance, and the
@@ -97,14 +108,18 @@ pub fn device_label(device: Option<&str>, stand: Option<&oer_tools_lab_model::St
 }
 
 impl Journal {
-    /// The journal in `path`.
-    pub fn at(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+    /// The journal in `path` of `fs`.
+    pub fn at(fs: Arc<dyn FileSystem>, path: impl Into<PathBuf>) -> Self {
+        Self {
+            fs,
+            path: path.into(),
+        }
     }
 
-    /// The stand's journal, `board.jsonl` in its state directory.
-    pub fn open() -> Result<Self> {
+    /// The stand's journal, `board.jsonl` in its state directory of `fs`.
+    pub fn open(fs: Arc<dyn FileSystem>) -> Result<Self> {
         Ok(Self::at(
+            fs,
             oer_tools_lab_model::paths::arbiter()?.join("board.jsonl"),
         ))
     }
@@ -116,14 +131,15 @@ impl Journal {
     /// Every readable event, for history views (`cargo stand board`, the
     /// lease report): lines another version cannot parse are skipped.
     pub fn events(&self) -> Result<Vec<BoardEvent>> {
-        oer_tools_os_durable::jsonl::read_lossy(&self.path)
+        oer_tools_os_durable::jsonl::read_lossy(&*self.fs, &self.path)
     }
 
     /// The newest journaled flash of the board with `mac`, read strictly: an
     /// unreadable committed line is an error, not an older flash; a torn
     /// tail is no record (the module's note).
     pub fn latest_flash(&self, mac: &str) -> Result<Option<BoardEvent>> {
-        let events = oer_tools_os_durable::jsonl::read_strict::<BoardEvent>(&self.path)?.records;
+        let events =
+            oer_tools_os_durable::jsonl::read_strict::<BoardEvent>(&*self.fs, &self.path)?.records;
         Ok(events.into_iter().rev().find(|event| {
             event.device.as_deref() == Some(mac)
                 && matches!(event.kind, BoardEventKind::Flashed { .. })
@@ -138,20 +154,8 @@ impl Journal {
         mac: &oer_tools_lab_model::device_id::DeviceId,
         image: &ImageIdentity,
     ) -> Result<Appended> {
-        if image.sha256.len() != 64 || !image.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(format!("`{}` is not a SHA-256", image.sha256).into());
-        }
-        self.append(
-            owner,
-            Some(mac.to_string()),
-            BoardEventKind::Flashed {
-                image: image.name.clone(),
-                application_sha256: image.sha256.to_ascii_lowercase(),
-                commit: image.commit.clone(),
-                dirty: image.dirty,
-                origin: image.origin.clone(),
-            },
-        )
+        let kind = flash(image)?;
+        self.append(owner, Some(mac.to_string()), kind)
     }
 
     /// Journal a change of the board with MAC `device` (the device under
@@ -163,15 +167,14 @@ impl Journal {
         device: Option<String>,
         kind: BoardEventKind,
     ) -> Result<Appended> {
-        if matches!(kind, BoardEventKind::Flashed { .. }) {
-            return Err("a flash is journaled by the flash operation (record_flash) only".into());
-        }
+        not_a_flash(&kind)?;
         self.append(owner, device, kind)
     }
 
-    /// Append `event` under the journal's lock, synced: the lock excludes
-    /// every other writer of the journal (each goes through this function)
-    /// for the cut of a torn tail, the write and the trim.
+    /// Append the event under the journal's lock: the lock excludes every
+    /// other writer of the journal (each goes through this function) for
+    /// [`Self::write`]. The event's time, its checkout and the lock are the
+    /// host's.
     fn append(
         &self,
         owner: String,
@@ -188,28 +191,64 @@ impl Journal {
             kind,
         };
         if let Some(parent) = self.path.parent() {
-            oer_tools_os_durable::create_directories(parent)?;
+            oer_tools_os_durable::create_directories(&*self.fs, parent, Durability::Synced)?;
         }
         let lock = FileLock::acquire(
             &self.path.with_extension("lock"),
             Mode::Exclusive,
             Moved::Variables(&oer_tools_lab_model::paths::ARBITER_VARIABLES),
         )?;
-        let appended = oer_tools_os_durable::jsonl::append(&self.path, &event, Durability::Synced)?;
-        let repair = if fs::metadata(&self.path)?.len() <= MAX_BYTES {
-            appended
-        } else {
-            let trimmed = oer_tools_os_durable::jsonl::retain_newest::<BoardEvent>(
-                &self.path,
-                RETAINED_RECORDS,
-            )?;
-            first_cut(appended, trimmed)
-        };
+        let repair = self.write(&event, SystemTime::now())?;
         Ok(Appended {
             repair,
             released: lock.release_beside(),
         })
     }
+
+    /// Append `event`, synced, and keep the journal bounded; a torn tail
+    /// is kept under `now`. The caller holds the journal's lock.
+    fn write(&self, event: &BoardEvent, now: SystemTime) -> Result<Repair> {
+        let appended = oer_tools_os_durable::jsonl::append(
+            &*self.fs,
+            &self.path,
+            event,
+            Durability::Synced,
+            now,
+        )?;
+        if self.fs.metadata(&self.path)?.len <= MAX_BYTES {
+            return Ok(appended);
+        }
+        let trimmed = oer_tools_os_durable::jsonl::retain_newest::<BoardEvent>(
+            &*self.fs,
+            &self.path,
+            RETAINED_RECORDS,
+            now,
+        )?;
+        Ok(first_cut(appended, trimmed))
+    }
+}
+
+/// The journal's flash event of `image`; a digest that is no SHA-256 is
+/// refused.
+fn flash(image: &ImageIdentity) -> Result<BoardEventKind> {
+    if image.sha256.len() != 64 || !image.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!("`{}` is not a SHA-256", image.sha256).into());
+    }
+    Ok(BoardEventKind::Flashed {
+        image: image.name.clone(),
+        application_sha256: image.sha256.to_ascii_lowercase(),
+        commit: image.commit.clone(),
+        dirty: image.dirty,
+        origin: image.origin.clone(),
+    })
+}
+
+/// Refuse a flash to every writer but [`Journal::record_flash`].
+fn not_a_flash(kind: &BoardEventKind) -> Result<()> {
+    if matches!(kind, BoardEventKind::Flashed { .. }) {
+        return Err("a flash is journaled by the flash operation (record_flash) only".into());
+    }
+    Ok(())
 }
 
 /// The cut of `appended`, else that of `trimmed`: the trim follows an
@@ -226,7 +265,6 @@ pub(crate) fn first_cut(appended: Repair, trimmed: Repair) -> Repair {
 mod tests {
     use super::*;
     use oer_tools_lab_records::journal::{AirtimeChange, AirtimePhase};
-    use std::io::Write;
 
     #[test]
     fn a_router_airtime_change_names_no_board_and_is_not_a_flash() {
@@ -331,108 +369,120 @@ mod tests {
         assert_eq!(device_label(None, Some(&stand)), "unidentified board");
     }
 
-    /// The cut an append found, its lock given back.
-    fn appended(appended: Appended) -> Repair {
-        assert!(matches!(appended.released, Released::Unlocked));
-        appended.repair
-    }
-
     fn sha(byte: char) -> String {
         std::iter::repeat_n(byte, 64).collect()
     }
 
-    #[test]
-    fn a_flash_is_journaled_by_record_flash_alone() {
-        let directory = tempfile::tempdir().unwrap();
-        let arbiter = Journal::at(directory.path().join("board.jsonl"));
-        let mac = oer_tools_lab_model::device_id::DeviceId::parse("02:00:00:00:25:64").unwrap();
-        let image = ImageIdentity {
-            name: "wifi-injector-peer".into(),
-            sha256: sha('a'),
-            commit: Some("c0ffee".into()),
-            dirty: Some(false),
-            origin: "test".into(),
-        };
-        assert!(arbiter.latest_flash(&mac).unwrap().is_none());
-        appended(arbiter.record_flash("peer".into(), &mac, &image).unwrap());
-        // Every other writer is refused a flash.
-        let flashed = BoardEventKind::Flashed {
-            image: "x".into(),
-            application_sha256: sha('c'),
-            commit: None,
-            dirty: None,
-            origin: String::new(),
-        };
-        let error = arbiter
-            .record_by("x".into(), Some(mac.to_string()), flashed)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("record_flash"), "{error}");
-        // A digest that is none is refused.
-        let mut bad = image.clone();
-        bad.sha256 = "zz".into();
-        assert!(arbiter.record_flash("peer".into(), &mac, &bad).is_err());
-        let latest = arbiter.latest_flash(&mac).unwrap().unwrap();
-        assert_eq!(latest.owner, "peer");
-        assert_eq!(latest.device.as_deref(), Some("02:00:00:00:25:64"));
-        // An unreadable line fails the strict reader, not the history view.
-        oer_tools_os_durable::jsonl::append(
-            &arbiter.path,
-            &serde_json::json!({"broken": true}),
-            oer_tools_os_durable::jsonl::Durability::Cached,
-        )
-        .unwrap();
-        assert!(arbiter.latest_flash(&mac).is_err());
-        assert_eq!(arbiter.events().unwrap().len(), 1);
+    fn at() -> SystemTime {
+        std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_000_000)
     }
 
-    #[test]
-    fn a_journal_with_a_torn_tail_is_read_at_the_start_and_written_again_without_loss() {
-        let directory = tempfile::tempdir().unwrap();
-        let journal = crate::Arbiter::at(directory.path()).unwrap().journal();
-        let mac = oer_tools_lab_model::device_id::DeviceId::parse("02:00:00:00:25:64").unwrap();
-        let image = |name: &str, byte| ImageIdentity {
+    /// The event `owner` journals with `kind` on the board with `mac`.
+    fn event(owner: &str, mac: &str, kind: BoardEventKind) -> BoardEvent {
+        BoardEvent {
+            unix: 7,
+            owner: owner.into(),
+            checkout: None,
+            device: Some(mac.into()),
+            kind,
+        }
+    }
+
+    fn image(name: &str, byte: char) -> ImageIdentity {
+        ImageIdentity {
             name: name.into(),
             sha256: sha(byte),
             commit: None,
             dirty: None,
             origin: "test".into(),
-        };
-        appended(
-            journal
-                .record_flash("a".into(), &mac, &image("first", 'a'))
-                .unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_flash_is_journaled_by_record_flash_alone() {
+        const MAC: &str = "02:00:00:00:25:64";
+        let fs = Arc::new(oer_tools_os_durable::Memory::new());
+        let journal = Journal::at(fs.clone(), "/arbiter/board.jsonl");
+        let mut image = image("wifi-injector-peer", 'a');
+        image.commit = Some("c0ffee".into());
+        image.dirty = Some(false);
+        assert!(journal.latest_flash(MAC).unwrap().is_none());
+        let kind = flash(&image).unwrap();
+        assert_eq!(
+            kind,
+            BoardEventKind::Flashed {
+                image: "wifi-injector-peer".into(),
+                application_sha256: sha('a'),
+                commit: Some("c0ffee".into()),
+                dirty: Some(false),
+                origin: "test".into(),
+            }
         );
-        appended(
-            journal
-                .record_flash("b".into(), &mac, &image("second", 'b'))
-                .unwrap(),
-        );
-        let committed = fs::read(journal.path()).unwrap();
+        // Every other writer is refused a flash.
+        let error = not_a_flash(&kind).unwrap_err().to_string();
+        assert!(error.contains("record_flash"), "{error}");
+        not_a_flash(&BoardEventKind::StartupArtifactUploaded {
+            path: "/a".into(),
+            sha256: sha('b'),
+        })
+        .unwrap();
+        // A digest that is none is refused; one in capitals is kept in
+        // lower case.
+        let mut bad = image.clone();
+        bad.sha256 = "zz".into();
+        assert!(flash(&bad).is_err());
+        let mut upper = image.clone();
+        upper.sha256 = sha('A');
+        assert!(matches!(
+            flash(&upper).unwrap(),
+            BoardEventKind::Flashed { application_sha256, .. } if application_sha256 == sha('a')
+        ));
+        journal.write(&event("peer", MAC, kind), at()).unwrap();
+        let latest = journal.latest_flash(MAC).unwrap().unwrap();
+        assert_eq!(latest.owner, "peer");
+        assert_eq!(latest.device.as_deref(), Some(MAC));
+        // An unreadable line fails the strict reader, not the history view.
+        oer_tools_os_durable::jsonl::append(
+            &*fs,
+            &journal.path,
+            &serde_json::json!({"broken": true}),
+            oer_tools_os_durable::jsonl::Durability::Cached,
+            at(),
+        )
+        .unwrap();
+        assert!(journal.latest_flash(MAC).is_err());
+        assert_eq!(journal.events().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_journal_with_a_torn_tail_is_read_at_the_start_and_written_again_without_loss() {
+        const MAC: &str = "02:00:00:00:25:64";
+        let fs = Arc::new(oer_tools_os_durable::Memory::new());
+        let journal = crate::Arbiter::at(fs.clone(), "/arbiter")
+            .unwrap()
+            .journal();
+        let flashed =
+            |owner: &str, name: &str, byte| event(owner, MAC, flash(&image(name, byte)).unwrap());
+        journal.write(&flashed("a", "first", 'a'), at()).unwrap();
+        journal.write(&flashed("b", "second", 'b'), at()).unwrap();
+        let committed = fs.read(journal.path()).unwrap();
         // A crash in the middle of the next append leaves a part of its line.
         let torn = b"{\"unix\":7,\"owner\":\"c\",\"dev";
-        fs::OpenOptions::new()
-            .append(true)
-            .open(journal.path())
-            .unwrap()
-            .write_all(torn)
-            .unwrap();
+        let mut bytes = committed.clone();
+        bytes.extend_from_slice(torn);
+        fs.put(journal.path(), &bytes).unwrap();
         // The service's start reads both views: the committed records only.
-        let latest = journal.latest_flash(&mac).unwrap().unwrap();
+        let latest = journal.latest_flash(MAC).unwrap().unwrap();
         assert_eq!(latest.owner, "b");
         assert_eq!(journal.events().unwrap().len(), 2);
         // Its next write cuts the tail off, keeps it beside and loses nothing.
-        let Repair::Cut(kept) = appended(
-            journal
-                .record_flash("c".into(), &mac, &image("third", 'c'))
-                .unwrap(),
-        ) else {
+        let Repair::Cut(kept) = journal.write(&flashed("c", "third", 'c'), at()).unwrap() else {
             panic!("the torn tail was not cut");
         };
         assert_eq!(kept.bytes, torn.len());
-        assert_eq!(fs::read(&kept.path).unwrap(), torn);
+        assert_eq!(fs.read(&kept.path).unwrap(), torn);
         assert_eq!(kept.path.parent(), journal.path().parent());
-        let after = fs::read(journal.path()).unwrap();
+        let after = fs.read(journal.path()).unwrap();
         assert!(after.starts_with(&committed));
         let owners: Vec<_> = journal
             .events()
@@ -441,15 +491,35 @@ mod tests {
             .map(|event| event.owner)
             .collect();
         assert_eq!(owners, ["a", "b", "c"]);
-        assert_eq!(journal.latest_flash(&mac).unwrap().unwrap().owner, "c");
+        assert_eq!(journal.latest_flash(MAC).unwrap().unwrap().owner, "c");
         // The next write finds a clean journal.
         assert_eq!(
-            appended(
-                journal
-                    .record_flash("d".into(), &mac, &image("fourth", 'd'))
-                    .unwrap()
-            ),
+            journal.write(&flashed("d", "fourth", 'd'), at()).unwrap(),
             Repair::Clean
         );
+    }
+
+    #[test]
+    fn a_journal_past_its_size_keeps_its_newest_records() {
+        const MAC: &str = "02:00:00:00:25:64";
+        let fs = Arc::new(oer_tools_os_durable::Memory::new());
+        let journal = Journal::at(fs.clone(), "/arbiter/board.jsonl");
+        let event = event("a", MAC, flash(&image("first", 'a')).unwrap());
+        while fs
+            .metadata(journal.path())
+            .map_or(0, |metadata| metadata.len)
+            <= MAX_BYTES
+        {
+            oer_tools_os_durable::jsonl::append(
+                &*fs,
+                journal.path(),
+                &event,
+                Durability::Cached,
+                at(),
+            )
+            .unwrap();
+        }
+        assert_eq!(journal.write(&event, at()).unwrap(), Repair::Clean);
+        assert_eq!(journal.events().unwrap().len(), RETAINED_RECORDS);
     }
 }

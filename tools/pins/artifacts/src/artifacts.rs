@@ -111,7 +111,8 @@ pub fn fetched(root: &Path, chip: &str, id: &str) -> Result<PathBuf> {
 
 /// Whether `path` is a file whose SHA-256 is `expected`.
 pub fn verified(path: &Path, expected: &str) -> Result<bool> {
-    Ok(path.is_file() && oer_tools_os_durable::sha256_file(path)? == expected)
+    Ok(path.is_file()
+        && oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, path)? == expected)
 }
 
 /// `https://github.com/<owner>/<repo>` as `<owner>/<repo>`.
@@ -209,7 +210,8 @@ fn fetch(
                     &format!("{repository}/releases/download/{revision}/{asset}"),
                     &tarball,
                 )?;
-                let actual = oer_tools_os_durable::sha256_file(&tarball)?;
+                let actual =
+                    oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &tarball)?;
                 if actual != expected {
                     return Err(format!("{asset}: sha256 {actual}, pinned {expected}").into());
                 }
@@ -226,7 +228,7 @@ fn fetch(
             }
         }
     }
-    let actual = oer_tools_os_durable::sha256_file(&destination)?;
+    let actual = oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &destination)?;
     if actual != pin {
         return Err(format!("{}: fetched sha256 {actual}, pinned {pin}", artifact.id).into());
     }
@@ -582,7 +584,7 @@ mod tests {
              [[artifact]]\nid = \"fetched\"\nsource = \"vendor\"\npath = \"lib.a\"\nsha256 = \"{}\"\n\
              [[artifact]]\nid = \"missing\"\nsource = \"vendor\"\npath = \"other.a\"\nsha256 = \"00\"\n\
              [[artifact]]\nid = \"unbuilt\"\nsource = \"build\"\npath = \"out.elf\"\n",
-            oer_tools_os_durable::sha256_file(&cached).unwrap()
+            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &cached).unwrap()
         );
         let manifest = Manifest::parse(&manifest).unwrap();
         let unbuilt = manifest.artifact("unbuilt").unwrap();

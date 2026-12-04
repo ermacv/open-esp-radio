@@ -73,8 +73,10 @@ board is told at once. Maintenance never stops a lease already held.
 The directory is `open-esp-radio/arbiter` in the XDG state directory
 (`$XDG_STATE_HOME`, else `~/.local/state`), or `OER_STAND_ARBITER_DIR`
 ([`Arbiter`](src/store.rs)): it holds restrictions on the stand that must
-not be lost with a cache. Only the service writes it, except the owner
-registry. `cargo stand install` imports once what the file-locked arbiter
+not be lost with a cache. It lies in the file system its opener passes
+(`oer_tools_os_durable::FileSystem`): the service and the commands pass
+the host's, a test one in memory. Only the service writes it, except the
+owner registry. `cargo stand install` imports once what the file-locked arbiter
 kept in the cache directory before the service ([`import`](src/import.rs)):
 balances, maintenance, and each quarantined board as unavailable with
 unknown emission; it moves the history, the journal and the registry, and

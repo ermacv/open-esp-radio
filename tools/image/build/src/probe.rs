@@ -486,11 +486,20 @@ mod tests {
         );
         let placement = Placement {
             fingerprint: Some(Fingerprint {
-                elf_sha256: oer_tools_os_durable::sha256_file(&runtime).unwrap(),
-                linker_sha256: oer_tools_os_durable::sha256_file(&linker).unwrap(),
+                elf_sha256: oer_tools_os_durable::sha256_file(
+                    &oer_tools_os_durable::Host,
+                    &runtime,
+                )
+                .unwrap(),
+                linker_sha256: oer_tools_os_durable::sha256_file(
+                    &oer_tools_os_durable::Host,
+                    &linker,
+                )
+                .unwrap(),
                 inputs: [(
                     specification.clone(),
-                    oer_tools_os_durable::sha256_file(&specification).unwrap(),
+                    oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &specification)
+                        .unwrap(),
                 )]
                 .into(),
             }),

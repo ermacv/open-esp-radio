@@ -86,7 +86,7 @@ pub(super) fn verify(
         pinned_bytes(
             header,
             &committed,
-            &oer_tools_os_durable::sha256_file(&path)?,
+            &oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path)?,
             expected,
         )?;
     }

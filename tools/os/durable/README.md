@@ -1,6 +1,17 @@
 # Durable host files
 
-`oer-tools-os-durable` owns the file primitives every repository tool shares:
+`oer-tools-os-durable` owns the file primitives every repository tool shares.
+Each one that touches a file takes the file system as a value its caller
+passes (`FileSystem`, object-safe, stateless, answering the kernel's
+`io::Error`): `Host`, std's and the kernel's, in production, and `Memory`
+(feature `test-support`) in a test. `Memory` is a tree of directories and
+files in the test's memory that answers each operation with the kernel's
+error numbers; a test fails a chosen operation (`fail`, `fail_after`: a
+refusal with an errno, or a write cut short), reads the paths each
+operation was asked for (`asked`) and crashes it (`crash`), which keeps a
+file's content as its handle last synced it and a directory's names as it
+was last synced. Its new files and directories take their mode less a
+umask of 0o022; `..` is resolved by name, and it has no links or owners.
 
 - `atomic_write` and `atomic_json` replace a file atomically (the missing
   directories created and each synced in the one that holds it, a
@@ -10,14 +21,15 @@
   removed, and the error names one it could not remove), the directory's
   sync failing after it is `ReplaceError::NotKnownDurable` (the new file
   is in place, not known to survive a crash);
-- `create_directories`: a directory chain created and synced link by link;
+- `create_directories`: a directory chain created, and with
+  `Durability::Synced` synced link by link;
 - `jsonl`: JSON Lines logs whose records are committed by their newline.
   `append` cuts a torn tail back to the last newline first, keeps the cut
   bytes beside the log as `<log>.torn-at-<offset>-<unix ms>` and answers
   the cut (`Repair`); it takes a `Durability`, `Synced` (the record synced,
   a new log's name and the directories made for it too; a failed sync
   fails the call, is not retried, and the record may or may not be on the
-  disk) or `Cached`. `read_strict` answers the committed records and the
+  disk) or `Cached`, and the time a cut tail is kept under. `read_strict` answers the committed records and the
   tail (`Committed`), refusing a committed line that does not parse;
   `read_lossy` skips such lines; neither reads the tail as a record.
   `retain_newest` keeps the newest records and `rewrite` replaces the
@@ -34,7 +46,8 @@
   `xdg::path` or, where a tool has its own override variable,
   `xdg::overridable`.
 
-It depends only on `serde`, `serde_json` and `sha2`.
+It depends only on `serde`, `serde_json` and `sha2`, and with
+`test-support` on `rustix` for the error numbers of `Memory`.
 
 ```console
 cargo test -p oer-tools-os-durable

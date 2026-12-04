@@ -53,7 +53,7 @@ mod tests {
             let mode = std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
-        let stand = oer_tools_lab_model::Stand::load(&path).unwrap();
+        let stand = oer_tools_lab_model::Stand::load(&oer_tools_os_durable::Host, &path).unwrap();
         assert_eq!(stand.router.unwrap().channels, [13]);
     }
 }

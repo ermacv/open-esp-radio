@@ -21,6 +21,7 @@ oer-tools-image-bundle = { path = "../bundle" }
 oer-tools-image-checks = { path = "../checks" }
 oer-tools-image-esp-idf = { path = "../esp-idf" }
 oer-tools-lab-client = { path = "../../lab/client" }
+oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
 oer-tools-hil-link = { path = "../../hil/link" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }

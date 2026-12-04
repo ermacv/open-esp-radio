@@ -1,6 +1,8 @@
 //! Durable host files shared by every repository tool: atomic replacement,
 //! content digests, JSON Lines logs ([`jsonl`]), wall-clock timestamps and
-//! the user's state directories ([`xdg`]).
+//! the user's state directories ([`xdg`]). Every function that touches a
+//! file takes the file system as a value ([`FileSystem`]): [`Host`] in
+//! production, `Memory` (feature `test-support`) in a test.
 #![forbid(unsafe_code)]
 #![cfg_attr(
     test,
@@ -14,8 +16,6 @@
 )]
 
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Write as _},
     path::Path,
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -24,8 +24,16 @@ use std::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+pub use fs::{Creation, File, FileSystem, Host, Kind, Metadata, NEW_FILE_MODE};
+use jsonl::Durability;
+#[cfg(any(test, feature = "test-support"))]
+pub use memory::{Errno, Fault, Memory, Operation, UMASK};
+
+mod fs;
 pub mod inputs;
 pub mod jsonl;
+#[cfg(any(test, feature = "test-support"))]
+mod memory;
 pub mod xdg;
 
 /// The error type of every durable file operation.
@@ -33,35 +41,6 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 
 /// Distinguishes concurrent temporary files written by one process.
 static UNIQUE_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// What the crate's writes ask of the disk: the seam its tests replace to
-/// make a write or a sync fail. [`System`] is the operating system's.
-pub(crate) trait Disk {
-    /// Write all of `bytes` to `file`.
-    fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-        file.write_all(bytes)
-    }
-
-    /// Make `file`'s data and size durable.
-    fn sync_data(&self, file: &File) -> std::io::Result<()> {
-        file.sync_data()
-    }
-
-    /// Make `file`'s data and metadata durable.
-    fn sync_all(&self, file: &File) -> std::io::Result<()> {
-        file.sync_all()
-    }
-
-    /// Make the names in `directory` durable.
-    fn sync_directory(&self, directory: &Path) -> std::io::Result<()> {
-        File::open(directory)?.sync_all()
-    }
-}
-
-/// The operating system's disk.
-pub(crate) struct System;
-
-impl Disk for System {}
 
 /// The directory that holds `path`'s name: its parent, or the current
 /// directory for a bare name, whose parent is the empty path. A path with
@@ -74,32 +53,35 @@ pub(crate) fn holder(path: &Path) -> &Path {
     }
 }
 
-/// Create `directory` and every missing ancestor, and make each link the
-/// call created durable: the directory that holds it is synced. A link
-/// another process creates meanwhile is taken as it is.
-pub fn create_directories(directory: &Path) -> Result<()> {
-    create_directories_with(&System, directory)
-}
-
-pub(crate) fn create_directories_with(disk: &impl Disk, directory: &Path) -> Result<()> {
+/// Create `directory` and every missing ancestor in `fs`. A link another
+/// process creates meanwhile is taken as it is. [`Durability::Synced`]
+/// makes each link the call created durable: the directory that holds it is
+/// synced; [`Durability::Cached`] syncs nothing.
+pub fn create_directories(
+    fs: &dyn FileSystem,
+    directory: &Path,
+    durability: Durability,
+) -> Result<()> {
     // The missing ancestors, innermost first; the root and a relative
     // path's empty start always exist.
     let missing: Vec<&Path> = directory
         .ancestors()
-        .take_while(|ancestor| !ancestor.as_os_str().is_empty() && !ancestor.is_dir())
+        .take_while(|ancestor| !ancestor.as_os_str().is_empty() && !fs.is_dir(ancestor))
         .collect();
     for created in missing.iter().rev() {
-        match fs::create_dir(created) {
+        match fs.create_dir(created) {
             Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && created.is_dir() => {
-            }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists && fs.is_dir(created) => {}
             Err(error) => return Err(format!("create {}: {error}", created.display()).into()),
         }
     }
-    for created in missing.iter().rev() {
-        let parent = holder(created);
-        disk.sync_directory(parent)
-            .map_err(|error| format!("sync {}: {error}", parent.display()))?;
+    if durability == Durability::Synced {
+        for created in missing.iter().rev() {
+            let parent = holder(created);
+            fs.sync_directory(parent)
+                .map_err(|error| format!("sync {}: {error}", parent.display()))?;
+        }
     }
     Ok(())
 }
@@ -138,11 +120,15 @@ impl std::error::Error for ReplaceError {
 }
 
 /// Replace `path` atomically with `value` as pretty JSON and a final newline.
-pub fn atomic_json(path: &Path, value: &impl Serialize) -> std::result::Result<(), ReplaceError> {
+pub fn atomic_json(
+    fs: &dyn FileSystem,
+    path: &Path,
+    value: &impl Serialize,
+) -> std::result::Result<(), ReplaceError> {
     let mut bytes = serde_json::to_vec_pretty(value)
         .map_err(|error| ReplaceError::NotReplaced(error.into()))?;
     bytes.push(b'\n');
-    atomic_write(path, &bytes)
+    atomic_write(fs, path, &bytes)
 }
 
 /// Replace `path` atomically with `bytes`: a reader sees the old or the new
@@ -150,12 +136,8 @@ pub fn atomic_json(path: &Path, value: &impl Serialize) -> std::result::Result<(
 /// returns `Ok`. Creates the parent directory and every missing ancestor,
 /// each made durable. An error is [`ReplaceError::NotReplaced`] before the
 /// rename and [`ReplaceError::NotKnownDurable`] after it.
-pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::result::Result<(), ReplaceError> {
-    atomic_write_with(&System, path, bytes)
-}
-
-pub(crate) fn atomic_write_with(
-    disk: &impl Disk,
+pub fn atomic_write(
+    fs: &dyn FileSystem,
     path: &Path,
     bytes: &[u8],
 ) -> std::result::Result<(), ReplaceError> {
@@ -166,27 +148,20 @@ pub(crate) fn atomic_write_with(
         })?
         .to_string_lossy();
     let parent = holder(path);
-    create_directories_with(disk, parent).map_err(ReplaceError::NotReplaced)?;
+    create_directories(fs, parent, Durability::Synced).map_err(ReplaceError::NotReplaced)?;
     let counter = UNIQUE_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = parent.join(format!(".{file_name}.tmp-{}-{counter}", std::process::id()));
     let staged = (|| -> Result<()> {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temporary)?;
-        disk.write(&mut file, bytes)?;
-        disk.sync_all(&file)?;
-        fs::rename(&temporary, path)?;
+        let mut file = fs.create_new(&temporary, NEW_FILE_MODE)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs.rename(&temporary, path)?;
         Ok(())
     })();
     staged.map_err(|error| {
-        ReplaceError::NotReplaced(after_cleanup(
-            error,
-            &temporary,
-            fs::remove_file(&temporary),
-        ))
+        ReplaceError::NotReplaced(after_cleanup(error, &temporary, fs.remove_file(&temporary)))
     })?;
-    disk.sync_directory(parent).map_err(|error| {
+    fs.sync_directory(parent).map_err(|error| {
         ReplaceError::NotKnownDurable(format!("sync {}: {error}", parent.display()).into())
     })
 }
@@ -210,17 +185,17 @@ fn after_cleanup(
     }
 }
 
-/// The SHA-256 of the file at `path`, as lowercase hex.
-pub fn sha256_file(path: &Path) -> Result<String> {
-    sha256_reader(&mut File::open(path)?)
+/// The SHA-256 of the file at `path` in `fs`, as lowercase hex.
+pub fn sha256_file(fs: &dyn FileSystem, path: &Path) -> Result<String> {
+    sha256_reader(fs.open(path)?.as_mut())
 }
 
 /// The SHA-256 of everything `reader` gives, as lowercase hex.
-fn sha256_reader(reader: &mut impl Read) -> Result<String> {
+fn sha256_reader(reader: &mut dyn File) -> Result<String> {
     let mut digest = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
     loop {
-        let read = reader.read(&mut buffer)?;
+        let read = File::read(reader, &mut buffer)?;
         if read == 0 {
             break;
         }
@@ -317,36 +292,67 @@ mod tests {
         assert_eq!(unix_seconds_at(late), Ok(since.as_secs()));
     }
 
+    /// The names in `directory` of `fs`, as text.
+    fn names(fs: &Memory, directory: &str) -> Vec<String> {
+        fs.names(Path::new(directory))
+            .unwrap()
+            .into_iter()
+            .map(|name| name.into_string().unwrap())
+            .collect()
+    }
+
     #[test]
     fn atomic_json_replaces_the_file_and_leaves_no_temporary() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("nested/state.json");
-        atomic_json(&path, &serde_json::json!({"a": 1})).unwrap();
-        atomic_json(&path, &serde_json::json!({"a": 2})).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "{\n  \"a\": 2\n}\n");
-        let names: Vec<_> = fs::read_dir(path.parent().unwrap())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        assert_eq!(names, ["state.json"]);
+        let fs = Memory::new();
+        let path = Path::new("/state/nested/state.json");
+        atomic_json(&fs, path, &serde_json::json!({"a": 1})).unwrap();
+        atomic_json(&fs, path, &serde_json::json!({"a": 2})).unwrap();
+        assert_eq!(fs.read(path).unwrap(), b"{\n  \"a\": 2\n}\n");
+        assert_eq!(names(&fs, "/state/nested"), ["state.json"]);
     }
 
     #[test]
     fn file_and_byte_digests_agree() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("file");
-        fs::write(&path, b"abc").unwrap();
+        let fs = Memory::new();
+        let path = Path::new("/file");
+        fs.put(path, b"abc").unwrap();
         let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         assert_eq!(sha256_bytes(b"abc"), expected);
-        assert_eq!(sha256_file(&path).unwrap(), expected);
+        assert_eq!(sha256_file(&fs, path).unwrap(), expected);
+        // A file longer than the digest's buffer is read to its end.
+        let long = vec![b'x'; 3 * 64 * 1024 + 5];
+        fs.put(path, &long).unwrap();
+        assert_eq!(sha256_file(&fs, path).unwrap(), sha256_bytes(&long));
+        fs.fail(Operation::ReadFile, Fault::Refuse(Errno::IO));
+        let error = sha256_file(&fs, path).unwrap_err();
+        let error = error.downcast_ref::<std::io::Error>().unwrap();
+        assert_eq!(error.raw_os_error(), Some(Errno::IO.raw_os_error()));
     }
 
     #[test]
     fn a_read_that_reports_more_than_it_was_lent_is_refused() {
         struct Overreport;
-        impl Read for Overreport {
+        impl File for Overreport {
+            fn size(&self) -> std::io::Result<u64> {
+                Ok(0)
+            }
             fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
                 Ok(buffer.len() + 1)
+            }
+            fn read_exact_at(&self, _: &mut [u8], _: u64) -> std::io::Result<()> {
+                unreachable!()
+            }
+            fn write_all(&mut self, _: &[u8]) -> std::io::Result<()> {
+                unreachable!()
+            }
+            fn set_len(&mut self, _: u64) -> std::io::Result<()> {
+                unreachable!()
+            }
+            fn sync_data(&self) -> std::io::Result<()> {
+                unreachable!()
+            }
+            fn sync_all(&self) -> std::io::Result<()> {
+                unreachable!()
             }
         }
         let error = sha256_reader(&mut Overreport).unwrap_err().to_string();
@@ -355,81 +361,76 @@ mod tests {
 
     #[test]
     fn a_failed_replacement_names_the_temporary_it_could_not_remove() {
-        // The file's own name fits a directory entry and its temporary's does
-        // not, so the temporary is neither made nor removable.
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("n".repeat(255));
-        let error = atomic_write(&path, b"bytes").unwrap_err().to_string();
-        let temporary = format!(".{}.tmp-{}-", "n".repeat(255), std::process::id());
+        // The temporary's name does not fit a directory entry, so it is
+        // neither made nor removable.
+        let fs = Memory::new();
+        fs.fail(Operation::CreateNew, Fault::Refuse(Errno::NAMETOOLONG));
+        fs.fail(Operation::RemoveFile, Fault::Refuse(Errno::NAMETOOLONG));
+        let path = Path::new("/state/state.json");
+        let error = atomic_write(&fs, path, b"bytes").unwrap_err().to_string();
+        let temporary = format!("/state/.state.json.tmp-{}-", std::process::id());
         assert!(
             error.contains("; its temporary ")
                 && error.contains(&temporary)
                 && error.contains(" was not removed: "),
             "{error}"
         );
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+        assert!(names(&fs, "/state").is_empty());
     }
 
     #[test]
     fn a_failed_replacement_that_leaves_nothing_reports_its_own_failure_alone() {
-        let directory = tempfile::tempdir().unwrap();
-        let blocked = directory.path().join("blocked");
-        fs::create_dir(&blocked).unwrap();
-        let ReplaceError::NotReplaced(error) = atomic_write(&blocked, b"bytes").unwrap_err() else {
+        let fs = Memory::new();
+        fs.put(Path::new("/state/blocked/inside"), b"").unwrap();
+        let ReplaceError::NotReplaced(error) =
+            atomic_write(&fs, Path::new("/state/blocked"), b"bytes").unwrap_err()
+        else {
             panic!("a refused rename is not \"not replaced\"");
         };
-        assert!(error.downcast_ref::<std::io::Error>().is_some(), "{error}");
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
-    }
-
-    /// A disk whose file writes or whose directory syncs fail, recording
-    /// every directory it is asked to sync.
-    #[derive(Default)]
-    struct Failing {
-        write_fails: bool,
-        directory_sync_fails: bool,
-        directories: std::cell::RefCell<Vec<std::path::PathBuf>>,
-    }
-
-    impl Disk for Failing {
-        fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
-            if self.write_fails {
-                return Err(std::io::Error::other("no space left"));
-            }
-            file.write_all(bytes)
-        }
-
-        fn sync_directory(&self, directory: &Path) -> std::io::Result<()> {
-            self.directories.borrow_mut().push(directory.to_owned());
-            if self.directory_sync_fails {
-                return Err(std::io::Error::other("input/output error"));
-            }
-            Ok(())
-        }
+        let error = error.downcast_ref::<std::io::Error>().unwrap();
+        assert_eq!(error.raw_os_error(), Some(Errno::ISDIR.raw_os_error()));
+        assert_eq!(names(&fs, "/state"), ["blocked"]);
+        // The temporary was made, refused its rename and removed.
+        assert_eq!(fs.asked(Operation::RemoveFile).len(), 1);
     }
 
     #[test]
     fn a_failure_before_the_rename_leaves_the_old_file_and_one_after_it_the_new() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("state.json");
-        atomic_write(&path, b"old").unwrap();
-        let before = Failing {
-            write_fails: true,
-            ..Failing::default()
-        };
+        let fs = Memory::new();
+        let path = Path::new("/state/state.json");
+        atomic_write(&fs, path, b"old").unwrap();
+        fs.fail(Operation::Write, Fault::Refuse(Errno::NOSPC));
         assert!(matches!(
-            atomic_write_with(&before, &path, b"new"),
+            atomic_write(&fs, path, b"new"),
             Err(ReplaceError::NotReplaced(_))
         ));
-        assert_eq!(fs::read(&path).unwrap(), b"old");
-        let after = Failing {
-            directory_sync_fails: true,
-            ..Failing::default()
-        };
-        let error = atomic_write_with(&after, &path, b"new").unwrap_err();
+        assert_eq!(fs.read(path).unwrap(), b"old");
+        assert_eq!(names(&fs, "/state"), ["state.json"]);
+        fs.heal();
+        fs.fail(Operation::SyncDirectory, Fault::Refuse(Errno::IO));
+        let error = atomic_write(&fs, path, b"new").unwrap_err();
         assert!(matches!(error, ReplaceError::NotKnownDurable(_)), "{error}");
-        assert_eq!(fs::read(&path).unwrap(), b"new");
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+        assert_eq!(fs.read(path).unwrap(), b"new");
+        assert_eq!(names(&fs, "/state"), ["state.json"]);
+    }
+
+    #[test]
+    fn a_replacement_survives_a_crash_once_it_answers_and_before_it_the_old_does() {
+        let fs = Memory::new();
+        let path = Path::new("/state/state.json");
+        atomic_write(&fs, path, b"old").unwrap();
+        fs.crash();
+        assert_eq!(fs.read(path).unwrap(), b"old");
+        // A crash before the directory's sync loses the rename, never the
+        // old content.
+        fs.fail(Operation::SyncDirectory, Fault::Refuse(Errno::IO));
+        assert!(atomic_write(&fs, path, b"new").is_err());
+        fs.crash();
+        assert_eq!(fs.read(path).unwrap(), b"old");
+        fs.heal();
+        atomic_write(&fs, path, b"new").unwrap();
+        fs.crash();
+        assert_eq!(fs.read(path).unwrap(), b"new");
     }
 
     #[test]
@@ -443,10 +444,11 @@ mod tests {
 
     #[test]
     fn a_path_without_a_parent_or_a_name_is_not_replaced() {
+        let fs = Memory::new();
         for path in ["", ".."] {
             assert!(
                 matches!(
-                    atomic_write(Path::new(path), b"new"),
+                    atomic_write(&fs, Path::new(path), b"new"),
                     Err(ReplaceError::NotReplaced(_))
                 ),
                 "{path:?}"
@@ -456,17 +458,34 @@ mod tests {
 
     #[test]
     fn a_replacement_syncs_each_directory_it_created_and_its_own() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("a/b/state.json");
-        let disk = Failing::default();
-        atomic_write_with(&disk, &path, b"new").unwrap();
+        let fs = Memory::new();
+        fs.put(Path::new("/state/x"), b"").unwrap();
+        atomic_write(&fs, Path::new("/state/a/b/state.json"), b"new").unwrap();
         assert_eq!(
-            *disk.directories.borrow(),
+            fs.asked(Operation::SyncDirectory),
             [
-                directory.path().to_owned(),
-                directory.path().join("a"),
-                directory.path().join("a/b"),
+                Path::new("/state"),
+                Path::new("/state/a"),
+                Path::new("/state/a/b"),
             ]
         );
+    }
+
+    #[test]
+    fn cached_directories_are_made_and_nothing_is_synced() {
+        let fs = Memory::new();
+        let directory = Path::new("/state/a/b");
+        create_directories(&fs, directory, Durability::Cached).unwrap();
+        assert!(fs.is_dir(directory));
+        assert!(fs.asked(Operation::SyncDirectory).is_empty());
+        // What exists is taken as it is.
+        create_directories(&fs, directory, Durability::Synced).unwrap();
+        assert!(fs.asked(Operation::SyncDirectory).is_empty());
+        // A name held by a file is refused.
+        fs.put(Path::new("/file"), b"").unwrap();
+        let error = create_directories(&fs, Path::new("/file/a"), Durability::Cached)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("create /file: "), "{error}");
     }
 }

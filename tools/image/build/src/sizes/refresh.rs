@@ -132,7 +132,9 @@ fn one(
     }
     let provenance: Provenance = serde_json::from_value(provenance)?;
     for (name, hash) in &provenance.stack_policy_sources {
-        if oer_tools_os_durable::sha256_file(&root.join(name))? != *hash {
+        if oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &root.join(name))?
+            != *hash
+        {
             return Err(format!("sizes-refresh: configuration {name} differs; --source-root must supply the original image configuration").into());
         }
     }
@@ -178,16 +180,15 @@ fn one(
     };
     summary.contents(input)?;
     std::fs::create_dir_all(output)?;
-    oer_tools_os_durable::atomic_json(&output.join(FILE), &summary).map_err(
-        |error| match error {
+    oer_tools_os_durable::atomic_json(&oer_tools_os_durable::Host, &output.join(FILE), &summary)
+        .map_err(|error| match error {
             // Not replaced, or replaced and not known to be durable: either
             // fails this call.
             error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
             | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
                 Box::<dyn std::error::Error + Send + Sync>::from(error)
             }
-        },
-    )?;
+        })?;
     eprintln!("sizes-refresh: {} → {}", input.display(), output.display());
     Ok(())
 }

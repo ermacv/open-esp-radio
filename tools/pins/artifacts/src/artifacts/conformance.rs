@@ -195,7 +195,7 @@ fn fetch_sail(parent: Parent, sail: &Sail, directory: &Path) -> Result<()> {
     std::fs::create_dir_all(&staging)?;
     let archive = staging.join("sail.tar.gz");
     crate::artifacts::download(parent, &sail.url, &archive)?;
-    let actual = oer_tools_os_durable::sha256_file(&archive)?;
+    let actual = oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &archive)?;
     if actual != sail.sha256 {
         return Err(format!("{}: sha256 {actual}, pinned {}", sail.url, sail.sha256).into());
     }

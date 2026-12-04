@@ -59,7 +59,9 @@ pub struct Spec {
 
 impl Spec {
     pub fn read(path: &Path, inputs: &mut Inputs) -> Result<Self> {
-        Ok(toml::from_str(&inputs.read_to_string(path)?)?)
+        Ok(toml::from_str(
+            &inputs.read_to_string(&oer_tools_os_durable::Host, path)?,
+        )?)
     }
 
     fn image(

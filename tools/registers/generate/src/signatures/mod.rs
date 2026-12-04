@@ -95,7 +95,8 @@ pub fn run(parent: oer_tools_os_process::Parent, ctx: &Checkout, options: Option
             .join(&options.chip)
     });
     fs::create_dir_all(&output)?;
-    let config_hash = oer_tools_os_durable::sha256_file(&options.sdkconfig)?;
+    let config_hash =
+        oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &options.sdkconfig)?;
     let corpus = corpus::capture(parent, ctx, &options.chip, &output)?;
     let names: BTreeSet<_> = corpus.calls.keys().cloned().collect();
     let findings = headers::inspect(parent, &options, &names, revision, &output)?;
@@ -163,7 +164,8 @@ pub fn run(parent: oer_tools_os_process::Parent, ctx: &Checkout, options: Option
             function: [signature],
         })?);
     }
-    if oer_tools_os_durable::sha256_file(&options.sdkconfig)? != config_hash
+    if oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &options.sdkconfig)?
+        != config_hash
         || oer_tools_repository_checkout::git::text(parent, &options.idf, ["rev-parse", "HEAD"])?
             != revision
     {

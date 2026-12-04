@@ -2604,6 +2604,7 @@ dependencies = [
  "oer-tools-lab-client",
  "oer-tools-lab-model",
  "oer-tools-lab-records",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-repository-checkout",
  "postcard-schema",
@@ -2712,6 +2713,7 @@ dependencies = [
  "oer-tools-lab-client",
  "oer-tools-lab-model",
  "oer-tools-lab-records",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-repository-checkout",
  "oer-tools-repository-command-tree",
@@ -2783,7 +2785,6 @@ dependencies = [
  "oer-tools-os-process",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -2838,7 +2839,6 @@ dependencies = [
  "oer-tools-repository-checkout",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -2896,7 +2896,6 @@ dependencies = [
  "oer-tools-os-durable",
  "serde",
  "serde_json",
- "tempfile",
  "toml",
  "toml_edit",
 ]
@@ -2950,10 +2949,10 @@ dependencies = [
 name = "oer-tools-os-durable"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tempfile",
 ]
 
 [[package]]

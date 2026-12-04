@@ -120,7 +120,10 @@ struct Target {
 }
 
 fn target(board: &str) -> Result<Target> {
-    let stand = oer_tools_lab_model::Stand::load(&oer_tools_lab_model::paths::stand_file()?)?;
+    let stand = oer_tools_lab_model::Stand::load(
+        &oer_tools_os_durable::Host,
+        &oer_tools_lab_model::paths::stand_file()?,
+    )?;
     let entry = stand.resolve(board)?.clone();
     Ok(Target {
         mac: entry.device_id()?,
@@ -438,7 +441,8 @@ fn check(target: &Target, lease: &mut Client, board: &str) -> Result<()> {
     );
     // What the board runs is its receipt's; the journal is history.
     println!("  image: {}", text("image"));
-    let arbiter = oer_tools_lab_arbiter::Arbiter::open()?;
+    let arbiter =
+        oer_tools_lab_arbiter::Arbiter::open(std::sync::Arc::new(oer_tools_os_durable::Host))?;
     match arbiter.journal().latest_flash(mac)? {
         Some(event) => println!("  last journaled flash: {event}"),
         None => println!("  last journaled flash: none"),

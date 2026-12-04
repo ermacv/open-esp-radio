@@ -216,7 +216,8 @@ fn validate_existing_bundle(parent: Parent, directory: &Path, expected: &Bundle)
         if !metadata.file_type().is_file()
             || metadata.len() != artifact.size_bytes
             || metadata.permissions().mode() & 0o777 != artifact.mode
-            || oer_tools_os_durable::sha256_file(&path)? != artifact.sha256
+            || oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path)?
+                != artifact.sha256
         {
             return Err(format!("existing bundle artifact mismatch: {}", path.display()).into());
         }
