@@ -151,8 +151,11 @@ fn reset(client: &mut Client, target: &Target, path: ResetPath) -> Result<Option
     )?)?)
 }
 
+/// A console's lines, each, or the error that ended its reads.
+type Lines = Mailbox<std::io::Result<Vec<u8>>>;
+
 /// `target`'s console lines, opened without a reset.
-fn console_lines(client: &mut Client, target: &Target) -> Result<(Mailbox<Vec<u8>>, Input)> {
+fn console_lines(client: &mut Client, target: &Target) -> Result<(Lines, Input)> {
     let console = client.start(Operation::Console {
         board: target.board.mac.clone(),
         reset: false,
@@ -336,48 +339,51 @@ fn soak(
 
 /// Print `lines` until the `@OK` (true) or `@ERR` (false) answer to
 /// `command` in the peers' one grammar ([`oer_tools_lab_model::peer_line::parse`]), or
-/// `None` after `duration` of `clock` or once the console ended. An answer
-/// naming another command, such as noise a peer read while it booted, is
-/// only printed.
+/// `None` after `duration` of `clock` or once the console ended; the error
+/// a read of the console failed with. An answer naming another command,
+/// such as noise a peer read while it booted, is only printed.
 fn answer(
-    lines: &Mailbox<Vec<u8>>,
+    lines: &Lines,
     clock: &dyn WaitClock,
     command: &str,
     duration: Duration,
     print: &mut dyn FnMut(&str),
-) -> Option<bool> {
+) -> std::io::Result<Option<bool>> {
     let deadline = clock.now().saturating_add(span(duration));
     while clock.now() < deadline {
         match lines.receive(clock, deadline) {
-            Received::Message(line) if line.is_empty() => {}
             Received::Message(line) => {
+                let line = line?;
+                if line.is_empty() {
+                    continue;
+                }
                 let text = String::from_utf8_lossy(&line);
                 print(&text);
                 match oer_tools_lab_model::peer_line::parse(text.trim()) {
                     Some(oer_tools_lab_model::peer_line::Line::Ok { command: about })
                         if about.eq_ignore_ascii_case(command) =>
                     {
-                        return Some(true);
+                        return Ok(Some(true));
                     }
                     Some(oer_tools_lab_model::peer_line::Line::Err { command: about, .. })
                         if about.eq_ignore_ascii_case(command) =>
                     {
-                        return Some(false);
+                        return Ok(Some(false));
                     }
                     _ => {}
                 }
             }
-            Received::Deadline | Received::Closed => return None,
+            Received::Deadline | Received::Closed => return Ok(None),
         }
     }
-    None
+    Ok(None)
 }
 
 /// Send each of `commands` through `write` once the previous one was
 /// answered `@OK`, printing what the board says; a failure on the first
 /// `@ERR` or on a command unanswered within `timeout` of `clock`.
 fn send(
-    lines: &Mailbox<Vec<u8>>,
+    lines: &Lines,
     clock: &dyn WaitClock,
     write: &mut dyn FnMut(&[u8]) -> oer_tools_lab_client::client::Result<()>,
     commands: &[String],
@@ -391,7 +397,7 @@ fn send(
             return Err(format!("the command `{command}` spans lines").into());
         }
         write(format!("{command}\n").as_bytes())?;
-        match answer(lines, clock, name, timeout, &mut |text| println!("{text}")) {
+        match answer(lines, clock, name, timeout, &mut |text| println!("{text}"))? {
             Some(true) => {}
             Some(false) => return Ok(std::process::ExitCode::FAILURE),
             None => {
@@ -405,9 +411,9 @@ fn send(
 
 /// Copy `lines` to the terminal and `log` until `duration` of `clock`
 /// passes, the console ends or a line contains `until`; returns whether one
-/// did.
+/// did, or the error a read of the console failed with.
 fn capture(
-    lines: &Mailbox<Vec<u8>>,
+    lines: &Lines,
     clock: &dyn WaitClock,
     duration: Duration,
     until: Option<&str>,
@@ -418,8 +424,11 @@ fn capture(
     let deadline = clock.now().saturating_add(span(duration));
     while clock.now() < deadline {
         match lines.receive(clock, deadline) {
-            Received::Message(line) if line.is_empty() => {}
             Received::Message(line) => {
+                let line = line?;
+                if line.is_empty() {
+                    continue;
+                }
                 file.write_all(&line)?;
                 file.write_all(b"\n")?;
                 let text = String::from_utf8_lossy(&line);
@@ -495,7 +504,7 @@ fn check(target: &Target, lease: &mut Client, board: &str) -> Result<()> {
         "SYNC",
         Duration::from_secs(2),
         &mut |text| heard.push(text.to_owned()),
-    );
+    )?;
     match answered {
         Some(true) => println!("  answers: the peer text protocol (@OK SYNC)"),
         _ if !heard.is_empty() => println!(
@@ -582,12 +591,42 @@ mod tests {
 
     /// A console that wrote `text` and is still open, and the time its
     /// readers wait on.
-    fn lines(text: &[&str]) -> (Sender<Vec<u8>>, Mailbox<Vec<u8>>, Arc<VirtualTime>) {
+    fn lines(text: &[&str]) -> (Sender<std::io::Result<Vec<u8>>>, Lines, Arc<VirtualTime>) {
         let (sender, received) = oer_tools_os_clock::mailbox();
         for line in text {
-            sender.send(line.as_bytes().to_vec()).unwrap();
+            sender.send(Ok(line.as_bytes().to_vec())).unwrap();
         }
         (sender, received, VirtualTime::new())
+    }
+
+    #[test]
+    fn a_console_that_cannot_be_read_is_an_error_not_silence() {
+        let (console, said, time) = lines(&["boot"]);
+        console
+            .send(Err(std::io::Error::from(
+                std::io::ErrorKind::ConnectionReset,
+            )))
+            .unwrap();
+        drop(console);
+        let failed = answer(&said, &*time, "SYNC", Duration::from_secs(2), &mut |_| {});
+        assert_eq!(
+            failed.map_err(|error| error.kind()),
+            Err(std::io::ErrorKind::ConnectionReset)
+        );
+        let (console, said, time) = lines(&[]);
+        console
+            .send(Err(std::io::Error::from(
+                std::io::ErrorKind::ConnectionReset,
+            )))
+            .unwrap();
+        let failed = send(
+            &said,
+            &*time,
+            &mut |_| Ok(()),
+            &["SYNC".to_owned()],
+            Duration::from_secs(1),
+        );
+        assert!(failed.is_err(), "a read error is not an unanswered command");
     }
 
     #[test]
@@ -596,18 +635,19 @@ mod tests {
         let (_console, said, time) = lines(&["@READY", "@ERR n unknown", "@OK SYNC", "later"]);
         let ok = answer(&said, &*time, "SYNC", Duration::from_secs(1), &mut |text| {
             printed.push(text.to_owned())
-        });
+        })
+        .unwrap();
         assert_eq!(ok, Some(true));
         assert_eq!(printed, ["@READY", "@ERR n unknown", "@OK SYNC"]);
         let (_console, said, time) = lines(&["@ERR BURST busy"]);
-        let err = answer(&said, &*time, "BURST", Duration::from_secs(1), &mut |_| {});
+        let err = answer(&said, &*time, "BURST", Duration::from_secs(1), &mut |_| {}).unwrap();
         assert_eq!(err, Some(false));
         // The board says nothing more: the wait ends at its deadline.
         let (_console, said, time) = lines(&["boot"]);
         time.unanswered();
         let clock: &dyn WaitClock = &*time;
         let start = clock.now();
-        let silent = answer(&said, clock, "SYNC", Duration::from_secs(2), &mut |_| {});
+        let silent = answer(&said, clock, "SYNC", Duration::from_secs(2), &mut |_| {}).unwrap();
         assert_eq!(silent, None);
         assert_eq!(
             clock.now(),
@@ -621,7 +661,7 @@ mod tests {
         drop(console);
         let clock: &dyn WaitClock = &*time;
         let start = clock.now();
-        let ended = answer(&said, clock, "SYNC", Duration::from_secs(2), &mut |_| {});
+        let ended = answer(&said, clock, "SYNC", Duration::from_secs(2), &mut |_| {}).unwrap();
         assert_eq!(ended, None);
         assert_eq!(clock.now(), start, "no deadline was waited for");
     }
@@ -629,7 +669,7 @@ mod tests {
     #[test]
     fn an_answer_past_its_deadline_is_not_read() {
         let (_console, said, time) = lines(&["@OK SYNC"]);
-        let late = answer(&said, &*time, "SYNC", Duration::ZERO, &mut |_| {});
+        let late = answer(&said, &*time, "SYNC", Duration::ZERO, &mut |_| {}).unwrap();
         assert_eq!(late, None);
     }
 
