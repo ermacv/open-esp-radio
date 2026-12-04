@@ -177,11 +177,13 @@ fn validate_prepared_contract(
             }
             require_capabilities(
                 parent,
+                Helper::Prepared,
                 &directory.join("open-radio-net-client"),
                 provider.runtime_contract(),
             )?;
             require_capabilities(
                 parent,
+                Helper::Prepared,
                 &directory.join("open-radio-net"),
                 provider.runtime_contract(),
             )
@@ -189,13 +191,28 @@ fn validate_prepared_contract(
     }
 }
 
-/// How long a prepared helper may take to answer `capabilities`.
+/// How long a helper may take to answer `capabilities`.
 const CAPABILITIES_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The prepared `helper`'s runtime contract, `expected`: the thin line of
-/// its start, whose answer [`capabilities`] decides.
-fn require_capabilities(parent: Parent, helper: &Path, expected: &str) -> Result<()> {
+/// Which helper answers `capabilities`: it names the refusal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Helper {
+    /// One in a prepared bundle, before its installation.
+    Prepared,
+    /// One of an installed generation.
+    Installed,
+}
+
+/// The `helper`'s runtime contract, `expected`: the thin line of its
+/// start, whose answer [`capabilities`] decides.
+pub(crate) fn require_capabilities(
+    parent: Parent,
+    which: Helper,
+    helper: &Path,
+    expected: &str,
+) -> Result<()> {
     capabilities(
+        which,
         helper,
         expected,
         oer_tools_os_process::output(
@@ -208,14 +225,19 @@ fn require_capabilities(parent: Parent, helper: &Path, expected: &str) -> Result
 
 /// The `helper`'s `answer` to `capabilities`: a success that prints
 /// `expected`; the start's own failure (a deadline passed) stays itself.
-fn capabilities(helper: &Path, expected: &str, answer: Result<std::process::Output>) -> Result<()> {
+fn capabilities(
+    which: Helper,
+    helper: &Path,
+    expected: &str,
+    answer: Result<std::process::Output>,
+) -> Result<()> {
     let output = answer?;
     if !output.status.success() || String::from_utf8(output.stdout)?.trim() != expected {
-        return Err(format!(
-            "prepared helper has an incompatible runtime contract: {}",
-            helper.display()
-        )
-        .into());
+        let refusal = match which {
+            Helper::Prepared => "prepared helper has an incompatible runtime contract",
+            Helper::Installed => "installed helper failed non-hardware capabilities verification",
+        };
+        return Err(format!("{refusal}: {}", helper.display()).into());
     }
     Ok(())
 }
@@ -333,20 +355,42 @@ mod tests {
             })
         };
         let helper = Path::new("/prepared/open-radio-net");
-        assert!(capabilities(helper, "schema=1", answer(0, b"schema=1\n")).is_ok());
-        for (code, stdout) in [(1, &b"schema=1\n"[..]), (0, b"schema=2\n"), (0, b"\xff")] {
-            assert!(
-                capabilities(helper, "schema=1", answer(code, stdout)).is_err(),
-                "{code} {stdout:?}"
-            );
+        for which in [Helper::Prepared, Helper::Installed] {
+            assert!(capabilities(which, helper, "schema=1", answer(0, b"schema=1\n")).is_ok());
+            for (code, stdout) in [(1, &b"schema=1\n"[..]), (0, b"schema=2\n"), (0, b"\xff")] {
+                assert!(
+                    capabilities(which, helper, "schema=1", answer(code, stdout)).is_err(),
+                    "{which:?} {code} {stdout:?}"
+                );
+            }
         }
-        let refused = capabilities(helper, "schema=1", answer(1, b"")).unwrap_err();
+        let refused =
+            capabilities(Helper::Prepared, helper, "schema=1", answer(1, b"")).unwrap_err();
         assert!(
-            refused.to_string().contains("/prepared/open-radio-net"),
+            refused.to_string()
+                == "prepared helper has an incompatible runtime contract: /prepared/open-radio-net",
+            "{refused}"
+        );
+        let installed =
+            Path::new("/var/lib/open-radio/fixture/linux-net/generations/g/open-radio-net");
+        let refused = capabilities(
+            Helper::Installed,
+            installed,
+            "schema=1",
+            answer(0, b"schema=2\n"),
+        )
+        .unwrap_err();
+        assert!(
+            refused.to_string()
+                == format!(
+                    "installed helper failed non-hardware capabilities verification: {}",
+                    installed.display()
+                ),
             "{refused}"
         );
         // A start that passed its deadline is refused as itself.
         let late = capabilities(
+            Helper::Installed,
             helper,
             "schema=1",
             Err(oer_tools_os_process::owned::DeadlineExceeded.into()),
@@ -356,10 +400,5 @@ mod tests {
             late.is::<oer_tools_os_process::owned::DeadlineExceeded>(),
             "{late}"
         );
-    }
-
-    #[test]
-    fn the_helpers_answer_within_five_seconds() {
-        assert_eq!(CAPABILITIES_DEADLINE, std::time::Duration::from_secs(5));
     }
 }

@@ -12,13 +12,14 @@
 //! Symbolic links ([`Memory::symlink`], [`FileSystem::create_symlink`]) are
 //! followed as the kernel follows them: on every component of a path, and
 //! on its last unless the operation names the link itself (`read_link`,
-//! `symlink_metadata`, `rename`, `remove_file`, `remove_dir`, a creation),
+//! `symlink_metadata`, `rename`, `remove_file`, `remove_dir`,
+//! `remove_dir_all`, a creation),
 //! with `..` taken from the directory reached, and refused (`ELOOP`) past
 //! [`MAX_LINKS`]. Where it differs from the host: a relative path starts at
 //! the root; there is one caller, who may do anything, so no mode or owner
 //! refuses an operation (a refusal is a [`Memory::fail`]), and no other
 //! process; a directory's names come sorted; and a directory is refused at
-//! its opening (`EISDIR`) where the host refuses its first read. Three
+//! its opening (`EISDIR`) where the host refuses its first read. Five
 //! more, which no caller reaches:
 //!
 //! - `.`, `..` or a trailing `/` after a file: `/d/f/..` names `/d` and
@@ -26,7 +27,11 @@
 //! - [`FileSystem::copy`] onto a dangling link replaces the link by a file,
 //!   where the kernel creates the link's target;
 //! - [`Memory::put`] and [`Memory::symlink`] refuse a link on their way
-//!   (`ENOTDIR`), where the kernel follows it.
+//!   (`ENOTDIR`), where the kernel follows it;
+//! - [`FileSystem::set_owner`] keeps the set-user and set-group bits of a
+//!   regular file, which chown(2) clears, the root's chown included;
+//! - [`FileSystem::remove_dir_all`] refuses the root (`EBUSY`) at once,
+//!   where the host empties it first.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -76,6 +81,7 @@ pub enum Operation {
     ReadLink,
     CreateDir,
     RemoveDir,
+    RemoveDirAll,
     CreateSymlink,
     SetMode,
     SetOwner,
@@ -705,8 +711,19 @@ impl FileSystem for Memory {
             return Err(refused(Errno::NOTEMPTY));
         }
         tree.unlink(directory, &name);
-        tree.nodes.remove(&node);
-        tree.owners.remove(&node);
+        Ok(())
+    }
+
+    fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
+        let mut tree = self.ask(Operation::RemoveDirAll, path)?;
+        let (directory, _, name) = tree.holder(path, Errno::BUSY)?;
+        // What lay below it is reached by no name once its own is gone,
+        // and a crash brings it back as its directories last synced it, as
+        // it would after the host's walk: unlinking its name is the whole
+        // removal.
+        tree.entry(directory, &name)?
+            .ok_or_else(|| refused(Errno::NOENT))?;
+        tree.unlink(directory, &name);
         Ok(())
     }
 
@@ -1182,6 +1199,64 @@ mod tests {
         fs.fail(Operation::RemoveDir, Fault::Refuse(Errno::IO));
         assert_eq!(errno(fs.remove_dir(Path::new("/d"))), Errno::IO);
         assert_eq!(fs.asked(Operation::RemoveDir).len(), 6);
+    }
+
+    #[test]
+    fn a_directory_removed_and_never_synced_is_back_whole_after_a_crash() {
+        let fs = Memory::new();
+        fs.put(Path::new("/d/e/f"), b"x").unwrap();
+        fs.remove_file(Path::new("/d/e/f")).unwrap();
+        fs.remove_dir(Path::new("/d/e")).unwrap();
+        fs.crash();
+        assert_eq!(fs.kind(Path::new("/d/e")).unwrap(), Some(Kind::Directory));
+        assert_eq!(fs.names(Path::new("/d")).unwrap(), ["e"]);
+        assert_eq!(fs.read(Path::new("/d/e/f")).unwrap(), b"x");
+        // Synced, the removal survives the crash.
+        fs.remove_file(Path::new("/d/e/f")).unwrap();
+        fs.remove_dir(Path::new("/d/e")).unwrap();
+        fs.sync_directory(Path::new("/d")).unwrap();
+        fs.crash();
+        assert_eq!(fs.kind(Path::new("/d/e")).unwrap(), None);
+        assert!(fs.names(Path::new("/d")).unwrap().is_empty());
+        assert_eq!(errno(fs.create_dir(Path::new("/d/e/g"))), Errno::NOENT);
+        fs.create_dir(Path::new("/d/e")).unwrap();
+    }
+
+    #[test]
+    fn a_tree_is_removed_with_each_link_in_it_as_itself() {
+        let fs = Memory::new();
+        fs.put(Path::new("/t/a/b"), b"b").unwrap();
+        fs.put(Path::new("/t/c"), b"c").unwrap();
+        fs.put(Path::new("/keep/k"), b"k").unwrap();
+        fs.symlink(Path::new("/keep"), Path::new("/t/a/link"))
+            .unwrap();
+        fs.symlink(Path::new("/keep"), Path::new("/l")).unwrap();
+        // A link at the path is removed, not what it names.
+        fs.remove_dir_all(Path::new("/l")).unwrap();
+        assert_eq!(fs.kind(Path::new("/l")).unwrap(), None);
+        assert_eq!(fs.read(Path::new("/keep/k")).unwrap(), b"k");
+        // A file at the path is removed as itself.
+        fs.remove_dir_all(Path::new("/t/c")).unwrap();
+        assert_eq!(fs.names(Path::new("/t")).unwrap(), ["a"]);
+        // A tree goes whole; a link inside it is removed as itself.
+        fs.remove_dir_all(Path::new("/t")).unwrap();
+        assert_eq!(fs.kind(Path::new("/t")).unwrap(), None);
+        assert_eq!(fs.names(Path::new("/")).unwrap(), ["keep"]);
+        assert_eq!(fs.read(Path::new("/keep/k")).unwrap(), b"k");
+        assert_eq!(errno(fs.remove_dir_all(Path::new("/t"))), Errno::NOENT);
+        assert_eq!(errno(fs.remove_dir_all(Path::new("/"))), Errno::BUSY);
+        // Never synced, the removal is undone by a crash.
+        fs.crash();
+        assert_eq!(fs.read(Path::new("/t/a/b")).unwrap(), b"b");
+        assert_eq!(fs.read(Path::new("/t/c")).unwrap(), b"c");
+        assert_eq!(
+            fs.read_link(Path::new("/t/a/link")).unwrap(),
+            Path::new("/keep")
+        );
+        fs.fail(Operation::RemoveDirAll, Fault::Refuse(Errno::IO));
+        assert_eq!(errno(fs.remove_dir_all(Path::new("/t"))), Errno::IO);
+        assert_eq!(fs.read(Path::new("/t/a/b")).unwrap(), b"b");
+        assert_eq!(fs.asked(Operation::RemoveDirAll).len(), 6);
     }
 
     #[test]

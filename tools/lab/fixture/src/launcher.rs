@@ -110,7 +110,9 @@ fn adopt_lease(target: LaunchTarget) -> crate::Result<std::fs::File> {
 /// thin line of the `fstat` and the lock, whose answer [`inherited_lease`]
 /// decides. The lock's own check holds the descriptor to `path`: the file
 /// `path` itself names, by device and inode, not through a symbolic link
-/// (`FileLock`'s, tested in `oer-tools-os-process`).
+/// (`FileLock`'s). `oer-tools-os-process` tests a removed path and a path
+/// renamed onto another file; no test holds a path that became a symbolic
+/// link to the locked file.
 #[cfg(target_os = "linux")]
 fn held_lease(
     file: std::fs::File,
@@ -136,6 +138,7 @@ fn held_lease(
 
 /// The inherited lease, whose file is `metadata`: a regular file of `uid`
 /// and `gid`, mode 0644.
+#[cfg(target_os = "linux")]
 fn inherited_lease(
     metadata: &oer_tools_os_durable::Metadata,
     uid: u32,
@@ -189,6 +192,7 @@ mod tests {
     use super::LaunchTarget;
     use crate::ArtifactRole;
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn only_a_regular_lease_of_its_owner_with_mode_0644_is_inherited() {
         use oer_tools_os_durable::{Kind, Metadata};

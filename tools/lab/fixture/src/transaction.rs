@@ -34,8 +34,9 @@ pub(crate) mod linux {
 
     use super::{ExistingInstallation, InstallResult, Provider, Result};
     use crate::{
-        Artifact, BUNDLE_SCHEMA, Bundle, InstallState, RECEIPT_SCHEMA, model::validate_adapters,
-        prepare::validate_operator,
+        Artifact, BUNDLE_SCHEMA, Bundle, InstallState, RECEIPT_SCHEMA,
+        model::validate_adapters,
+        prepare::{Helper, require_capabilities, validate_operator},
     };
 
     const JOURNAL_SCHEMA: u32 = 1;
@@ -136,8 +137,12 @@ pub(crate) mod linux {
         type Lock = oer_tools_os_process::lock::FileLock;
 
         fn lock(&mut self, path: &Path, file: LockFile) -> Result<Option<Self::Lock>> {
+            let (open, opened) = open_lock(path, file.mode)?;
+            settle_lock(&Host, path, file, opened, || {
+                Ok(Metadata::of(&open.metadata()?))
+            })?;
             Ok(oer_tools_os_process::lock::FileLock::try_lock(
-                open_lock(path, file)?,
+                open,
                 path,
                 oer_tools_os_process::lock::Mode::Exclusive,
                 oer_tools_os_process::lock::Moved::Fixed,
@@ -169,19 +174,7 @@ pub(crate) mod linux {
         }
 
         fn verify_capabilities(&mut self, helper: &Path, expected: &str) -> Result<()> {
-            let output = oer_tools_os_process::output(
-                self.parent,
-                oer_tools_os_process::Program::new(helper).arg("capabilities"),
-                std::time::Duration::from_secs(5),
-            )?;
-            if !output.status.success() || String::from_utf8(output.stdout)?.trim() != expected {
-                return Err(format!(
-                    "installed helper failed non-hardware capabilities verification: {}",
-                    helper.display()
-                )
-                .into());
-            }
-            Ok(())
+            require_capabilities(self.parent, Helper::Installed, helper, expected)
         }
 
         fn require_provider_idle(&mut self, provider: Provider) -> Result<()> {
@@ -198,19 +191,18 @@ pub(crate) mod linux {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
                 Err(error) => return Err(error.into()),
             };
-            let metadata = Metadata::of(&file.metadata()?);
-            let mut pid = Vec::new();
-            file.read_to_end(&mut pid)?;
-            let pid = hostapd_pid(&metadata, &pid)?;
+            hostapd_pid_file(&Metadata::of(&file.metadata()?))?;
+            let mut text = Vec::new();
+            file.read_to_end(&mut text)?;
+            let pid = hostapd_pid(&text)?;
             let running = PathBuf::from("/proc").join(pid.to_string()).exists();
             hostapd_idle(running)
         }
     }
 
-    /// The pid the hostapd pid file's bytes `text` name, whose file is
-    /// `metadata`: a root-owned regular file nobody else writes, holding
-    /// one number.
-    pub(crate) fn hostapd_pid(metadata: &Metadata, text: &[u8]) -> Result<u32> {
+    /// The open hostapd pid file, whose file is `metadata`, before it is
+    /// read: a root-owned regular file nobody else writes.
+    pub(crate) fn hostapd_pid_file(metadata: &Metadata) -> Result<()> {
         if metadata.kind != Kind::File
             || metadata.uid != 0
             || metadata.gid != 0
@@ -218,6 +210,12 @@ pub(crate) mod linux {
         {
             return Err("hostapd pid file has unsafe ownership or mode".into());
         }
+        Ok(())
+    }
+
+    /// The pid the hostapd pid file's bytes `text` name: one number, in
+    /// UTF-8 text.
+    pub(crate) fn hostapd_pid(text: &[u8]) -> Result<u32> {
         Ok(std::str::from_utf8(text)
             .ok()
             .and_then(|text| text.trim().parse().ok())
@@ -537,7 +535,13 @@ pub(crate) mod linux {
             .into());
         }
         fs.create_dir(&transaction_directory)?;
-        fs.set_mode(&transaction_directory, 0o700)?;
+        set_owner_mode(
+            fs,
+            &transaction_directory,
+            layout.expected_uid,
+            layout.expected_gid,
+            0o700,
+        )?;
         require_secure_directory(fs, layout, &transaction_directory, 0o700)?;
 
         import_generation(
@@ -792,35 +796,58 @@ pub(crate) mod linux {
         Ok(())
     }
 
+    /// How [`open_lock`] found its lock file.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(crate) enum Opened {
+        /// This open created it.
+        Created,
+        /// It was there.
+        Existing,
+    }
+
     /// The lock file `path`, opened without following a link and made
-    /// with `lock`'s mode where it is missing: the thin line of
-    /// [`RuntimeEffects::lock`], whose answer [`lock_file`] checks.
-    fn open_lock(path: &Path, lock: LockFile) -> Result<File> {
-        let mode = lock.mode;
-        let (file, created) = match OpenOptions::new()
-            .create_new(true)
-            .read(true)
-            .write(true)
-            .mode(mode)
-            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
-            .open(path)
-        {
-            Ok(file) => (file, true),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (
-                OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
-                    .open(path)?,
-                false,
-            ),
-            Err(error) => return Err(error.into()),
-        };
-        if created {
-            Host.set_mode(path, mode)?;
+    /// with `mode` where it is missing, and whether this open made it: the
+    /// thin line of [`RuntimeEffects::lock`], whose answer [`settle_lock`]
+    /// decides on.
+    fn open_lock(path: &Path, mode: u32) -> Result<(File, Opened)> {
+        Ok(
+            match OpenOptions::new()
+                .create_new(true)
+                .read(true)
+                .write(true)
+                .mode(mode)
+                .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                .open(path)
+            {
+                Ok(file) => (file, Opened::Created),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (
+                    OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+                        .open(path)?,
+                    Opened::Existing,
+                ),
+                Err(error) => return Err(error.into()),
+            },
+        )
+    }
+
+    /// The lock file `path` once it is open: the mode of a file this open
+    /// `Created` set to `lock`'s, which the umask may have narrowed, and
+    /// never an existing file's; then the file the open names, as its
+    /// `fstat` answers, checked ([`lock_file`]).
+    pub(crate) fn settle_lock(
+        fs: &dyn FileSystem,
+        path: &Path,
+        lock: LockFile,
+        opened: Opened,
+        fstat: impl FnOnce() -> std::io::Result<Metadata>,
+    ) -> Result<()> {
+        if opened == Opened::Created {
+            fs.set_mode(path, lock.mode)?;
         }
-        lock_file(&Metadata::of(&file.metadata()?), path, lock)?;
-        Ok(file)
+        lock_file(&fstat()?, path, lock)
     }
 
     /// The open lock file `path`, whose file is `metadata`: a regular file
@@ -945,7 +972,13 @@ pub(crate) mod linux {
         }
         let staging = transaction.join("generation");
         fs.create_dir(&staging)?;
-        fs.set_mode(&staging, 0o700)?;
+        set_owner_mode(
+            fs,
+            &staging,
+            layout.expected_uid,
+            layout.expected_gid,
+            0o700,
+        )?;
         let artifacts_directory = source.open()?.directory("artifacts")?;
         let artifacts_metadata = artifacts_directory.metadata()?;
         if artifacts_metadata.uid != operator_uid || artifacts_metadata.mode & 0o022 != 0 {
@@ -1616,7 +1649,7 @@ pub(crate) mod linux {
         }
         let transaction = layout.transactions().join(&journal.transaction);
         if fs.metadata(&transaction).is_ok() {
-            remove_tree(fs, &transaction)?;
+            fs.remove_dir_all(&transaction)?;
         }
         Ok(())
     }
@@ -1708,20 +1741,6 @@ pub(crate) mod linux {
         fs.create_symlink(target, &temporary)?;
         fs.rename(&temporary, path)?;
         sync_parent(fs, path)
-    }
-
-    /// Remove `path` and everything below it, never through a link: a link
-    /// is removed as itself.
-    fn remove_tree(fs: &dyn FileSystem, path: &Path) -> Result<()> {
-        if fs.symlink_metadata(path)?.kind != Kind::Directory {
-            fs.remove_file(path)?;
-            return Ok(());
-        }
-        for name in fs.read_dir(path)? {
-            remove_tree(fs, &path.join(name))?;
-        }
-        fs.remove_dir(path)?;
-        Ok(())
     }
 
     fn sync_parent(fs: &dyn FileSystem, path: &Path) -> Result<()> {

@@ -5,8 +5,9 @@
 //! them; what a test checks is the order of the operations and what the code
 //! does with their answers, never the host's disk.
 //!
-//! The operations are the system calls the stores make, one each, and answer
-//! the [`io::Error`] the kernel gives; a store composes them. A handle
+//! The operations are the calls the stores make, each one call of std or
+//! the kernel, and answer the [`io::Error`] the kernel gives; a store
+//! composes them. A handle
 //! ([`File`]) is the open file a call made: its reads, writes and syncs are
 //! the handle's own.
 
@@ -56,6 +57,10 @@ pub trait FileSystem: Send + Sync {
     /// Remove the empty directory `path`; a symbolic link is refused
     /// (`ENOTDIR`).
     fn remove_dir(&self, path: &Path) -> io::Result<()>;
+
+    /// Remove `path` and everything below it, never following a symbolic
+    /// link: a link, at `path` or below it, is removed as itself.
+    fn remove_dir_all(&self, path: &Path) -> io::Result<()>;
 
     /// Create the symbolic link `link`, whose parent exists, naming
     /// `target`; a name already there is refused (`EEXIST`).
@@ -187,11 +192,10 @@ impl Metadata {
     }
 }
 
-/// The operating system's file system. Each method is the one system call
-/// of std or the kernel that its name says, and nothing else: the thin line
-/// to the host's disk, which no test reaches (a test creates no file); what
-/// a caller does with its answers is tested on `Memory` (feature
-/// `test-support`).
+/// The operating system's file system: one call of std or the kernel per
+/// operation, and no decision. It is the thin line to the host's disk,
+/// which no test reaches (a test creates no file); what a caller does with
+/// its answers is tested on `Memory` (feature `test-support`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Host;
 
@@ -235,6 +239,15 @@ impl FileSystem for Host {
 
     fn remove_dir(&self, path: &Path) -> io::Result<()> {
         fs::remove_dir(path)
+    }
+
+    /// std's one call, which walks the tree through descriptors
+    /// (`openat` with `O_NOFOLLOW`, then `unlinkat` relative to the
+    /// directory opened), so a directory swapped for a link during the
+    /// walk never redirects a removal (CVE-2022-21658, std since Rust
+    /// 1.58.1). No test holds it.
+    fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
+        fs::remove_dir_all(path)
     }
 
     fn create_symlink(&self, target: &Path, link: &Path) -> io::Result<()> {

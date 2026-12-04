@@ -139,7 +139,7 @@ pub(crate) mod linux {
     }
 
     /// The refusal of a lease file that cannot be opened.
-    pub(crate) fn unopened_lease(
+    fn unopened_lease(
         provider: Provider,
         lease_path: &Path,
         error: &std::io::Error,

@@ -16,22 +16,27 @@ use crate::{
     admission::linux::{Committed, admit_at, granted, lease_file},
     model::validate_adapters,
     transaction::linux::{
-        Directory, Effects, Held, Layout, LockFile, Member, Prepared, Stage, apply, hostapd_idle,
-        hostapd_pid, inspect_existing, lock_file, policy_bytes, trusted_visudo,
+        Directory, Effects, Held, Layout, LockFile, Member, Opened, Prepared, Stage, apply,
+        hostapd_idle, hostapd_pid, hostapd_pid_file, inspect_existing, lock_file, policy_bytes,
+        settle_lock, trusted_visudo,
     },
 };
 
 const OPERATOR: &str = "fixture_test";
 /// The operator's user and group, who prepared the bundle.
 const OPERATOR_UID: u32 = 1000;
+/// The user and group the layout's files belong to: not [`Memory`]'s
+/// default owner, so every chown the installer makes shows.
+const INSTALLER: (u32, u32) = (7, 8);
 const STATE: &str = "/var/lib/open-radio/fixture/linux-net";
 const HOME: &str = "/home/fixture_test";
 const SCHEMA_15_NETWORK_CONTRACT: &str = "schema=15 station_ap=ht20,ht40,he20 legacy_ap=dsss client=ht,non-ht client_aqm=1 observer=20,40 managed=1 rfkill=restore";
 
 /// Every operation that changes the tree.
-const WRITES: [Operation; 9] = [
+const WRITES: [Operation; 10] = [
     Operation::CreateDir,
     Operation::RemoveDir,
+    Operation::RemoveDirAll,
     Operation::CreateSymlink,
     Operation::SetMode,
     Operation::SetOwner,
@@ -61,12 +66,13 @@ fn system() -> Memory {
     ] {
         directories(&fs, Path::new(directory));
     }
+    installer_owns(&fs, Path::new("/"));
     fs.set_owner(Path::new(HOME), OPERATOR_UID, OPERATOR_UID)
         .unwrap();
     fs
 }
 
-/// `path` and every missing directory above it, root's, mode 0755.
+/// `path` and every missing directory above it, mode 0755.
 fn directories(fs: &Memory, path: &Path) {
     let mut ancestors: Vec<&Path> = path.ancestors().collect();
     ancestors.reverse();
@@ -78,9 +84,63 @@ fn directories(fs: &Memory, path: &Path) {
     }
 }
 
-/// The system's layout, owned by root.
+/// Every node at and below `path`, the operator's home and links aside,
+/// given to [`INSTALLER`], as the system's files are.
+fn installer_owns(fs: &Memory, path: &Path) {
+    let mut pending = vec![path.to_owned()];
+    while let Some(path) = pending.pop() {
+        if path == Path::new(HOME) {
+            continue;
+        }
+        match fs.symlink_metadata(&path).unwrap().kind {
+            Kind::Link => continue,
+            Kind::Directory => pending.extend(
+                fs.names(&path)
+                    .unwrap()
+                    .into_iter()
+                    .map(|name| path.join(name)),
+            ),
+            Kind::File | Kind::Other => {}
+        }
+        fs.set_owner(&path, INSTALLER.0, INSTALLER.1).unwrap();
+    }
+}
+
+/// Every node at and below `path` but links, each with its owner.
+fn owners(fs: &Memory, path: &Path) -> Vec<(PathBuf, (u32, u32))> {
+    let mut found = Vec::new();
+    let mut pending = vec![path.to_owned()];
+    while let Some(path) = pending.pop() {
+        let metadata = fs.symlink_metadata(&path).unwrap();
+        match metadata.kind {
+            Kind::Link => continue,
+            Kind::Directory => pending.extend(
+                fs.names(&path)
+                    .unwrap()
+                    .into_iter()
+                    .map(|name| path.join(name)),
+            ),
+            Kind::File | Kind::Other => {}
+        }
+        found.push((path, (metadata.uid, metadata.gid)));
+    }
+    found
+}
+
+/// The system's layout, owned by [`INSTALLER`].
 fn layout() -> Layout {
-    Layout::of(Provider::LinuxNet, PathBuf::from("/usr/sbin/visudo"), 0, 0)
+    Layout::of(
+        Provider::LinuxNet,
+        PathBuf::from("/usr/sbin/visudo"),
+        INSTALLER.0,
+        INSTALLER.1,
+    )
+}
+
+/// The installation's transaction directories: none is left once an
+/// apply has decided.
+fn transactions(fs: &Memory) -> Vec<std::ffi::OsString> {
+    fs.names(&state("transactions")).unwrap()
 }
 
 /// Every path a change of the tree named since `fs` was made.
@@ -432,9 +492,10 @@ fn passing_apply(fs: &Memory, bundle: &InMemory) -> InstallResult {
     test_apply(fs, bundle, &mut TestEffects::passing(fs))
 }
 
-/// The committed generation admission finds in `fs`, root's.
+/// The committed generation admission finds in `fs`, [`INSTALLER`]'s.
 fn admit(fs: &Memory) -> crate::Result<Committed> {
-    admit_at(fs, Provider::LinuxNet, 0, 0, |_| Ok(())).map(|(_, committed)| committed)
+    admit_at(fs, Provider::LinuxNet, INSTALLER.0, INSTALLER.1, |_| Ok(()))
+        .map(|(_, committed)| committed)
 }
 
 fn current(fs: &Memory) -> PathBuf {
@@ -520,6 +581,7 @@ fn six_artifact_installation() -> (Memory, Bundle) {
     )
     .unwrap();
     fs.set_mode(&state("receipt.json"), 0o444).unwrap();
+    installer_owns(&fs, Path::new("/"));
     (fs, old)
 }
 
@@ -790,11 +852,18 @@ fn fresh_repeat_and_upgrade_use_complete_generations() {
         result.primary_error
     );
     assert!(result.changed);
+    assert!(transactions(&fs).is_empty());
     let stable = Path::new("/usr/local/sbin/open-radio-net");
     assert_eq!(
         fs.read(stable).unwrap(),
         artifact_declarations(Provider::LinuxNet, "first")[4].1
     );
+    // What the installer made it gave to the layout's owner.
+    for root in [STATE, "/usr/local", "/etc/sudoers.d"] {
+        for (path, owner) in owners(&fs, Path::new(root)) {
+            assert_eq!(owner, INSTALLER, "{}", path.display());
+        }
+    }
 
     let repeat = passing_apply(&fs, &first_path);
     assert_eq!(repeat.state, InstallState::SoftwareVerified);
@@ -839,16 +908,16 @@ fn an_installation_holds_the_installation_lock_then_the_session_lock() {
                 PathBuf::from("/var/lib/open-radio/fixture/install.lock"),
                 LockFile {
                     mode: 0o600,
-                    uid: 0,
-                    gid: 0
+                    uid: INSTALLER.0,
+                    gid: INSTALLER.1
                 }
             ),
             (
                 state("session.lock"),
                 LockFile {
                     mode: 0o644,
-                    uid: 0,
-                    gid: 0
+                    uid: INSTALLER.0,
+                    gid: INSTALLER.1
                 }
             ),
         ]
@@ -889,6 +958,7 @@ fn invalid_candidate_rolls_back_without_replacing_old_bytes_or_policy() {
     let rejected = test_apply(&fs, &second, &mut effects);
     assert_eq!(rejected.state, InstallState::RolledBack);
     assert!(rejected.primary_error.unwrap().contains("candidate policy"));
+    assert!(transactions(&fs).is_empty());
     assert_eq!(fs.read(stable).unwrap(), old_bytes);
     assert_eq!(fs.read(policy).unwrap(), old_policy);
     assert_eq!(
@@ -1273,7 +1343,7 @@ fn installed_provider_leases_survive_modeled_run_cleanup() {
     fs.remove_dir(volatile.parent().unwrap()).unwrap();
 
     let mut leases = Vec::new();
-    let (_, committed) = admit_at(&fs, Provider::LinuxNet, 0, 0, |lease| {
+    let (_, committed) = admit_at(&fs, Provider::LinuxNet, INSTALLER.0, INSTALLER.1, |lease| {
         leases.push(lease.to_owned());
         Ok(())
     })
@@ -1352,6 +1422,53 @@ fn a_lock_file_of_another_type_owner_or_mode_is_refused() {
 }
 
 #[test]
+fn only_a_lock_file_this_open_created_takes_the_locks_mode() {
+    let path = Path::new("/var/lib/open-radio/fixture/install.lock");
+    let lock = LockFile {
+        mode: 0o644,
+        uid: 0,
+        gid: 0,
+    };
+    let fstat = |fs: &Memory| {
+        let fs = fs.clone();
+        move || fs.metadata(path)
+    };
+    // Created under a narrower umask, it is given the lock's mode.
+    let fs = Memory::new();
+    fs.put(path, b"").unwrap();
+    fs.set_mode(path, 0o600).unwrap();
+    let before = fs.asked(Operation::SetMode).len();
+    settle_lock(&fs, path, lock, Opened::Created, fstat(&fs)).unwrap();
+    assert_eq!(fs.metadata(path).unwrap().mode, 0o644);
+    assert_eq!(fs.asked(Operation::SetMode)[before..], [path]);
+    // One that was there keeps its mode, and is refused for it.
+    let fs = Memory::new();
+    fs.put(path, b"").unwrap();
+    fs.set_mode(path, 0o666).unwrap();
+    let before = fs.asked(Operation::SetMode).len();
+    let error = settle_lock(&fs, path, lock, Opened::Existing, fstat(&fs))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unsafe ownership or mode"), "{error}");
+    assert_eq!(fs.metadata(path).unwrap().mode, 0o666);
+    assert_eq!(fs.asked(Operation::SetMode).len(), before);
+    // A refused chmod is the answer, and no fstat follows it.
+    let fs = Memory::new();
+    fs.put(path, b"").unwrap();
+    fs.fail(Operation::SetMode, Fault::Refuse(Errno::PERM));
+    let error = settle_lock(&fs, path, lock, Opened::Created, || {
+        panic!("no fstat after a refused chmod")
+    })
+    .unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<io::Error>()
+            .map(io::Error::raw_os_error),
+        Some(Some(Errno::PERM.raw_os_error()))
+    );
+}
+
+#[test]
 fn admission_rejects_unsafe_persistent_lease_and_parent_metadata() {
     // The open lease: a regular file of root's, mode 0644.
     assert!(lease_file(&lock_metadata(0o644), Provider::LinuxNet, 0, 0).is_ok());
@@ -1390,7 +1507,7 @@ fn admission_rejects_unsafe_persistent_lease_and_parent_metadata() {
     for directory in [STATE, "/var/lib/open-radio/fixture"] {
         fs.set_mode(Path::new(directory), 0o777).unwrap();
         let mut opened = false;
-        let error = admit_at(&fs, Provider::LinuxNet, 0, 0, |_| {
+        let error = admit_at(&fs, Provider::LinuxNet, INSTALLER.0, INSTALLER.1, |_| {
             opened = true;
             Ok(())
         })
@@ -1402,9 +1519,13 @@ fn admission_rejects_unsafe_persistent_lease_and_parent_metadata() {
         fs.set_mode(Path::new(directory), 0o755).unwrap();
     }
     // The lease's own refusal ends the admission.
-    let error = admit_at(&fs, Provider::LinuxNet, 0, 0, |_| -> crate::Result<()> {
-        Err("no lease".into())
-    })
+    let error = admit_at(
+        &fs,
+        Provider::LinuxNet,
+        INSTALLER.0,
+        INSTALLER.1,
+        |_| -> crate::Result<()> { Err("no lease".into()) },
+    )
     .err()
     .unwrap()
     .to_string();
@@ -1496,7 +1617,7 @@ fn only_a_root_owned_hostapd_pid_file_names_the_running_hostapd() {
         uid: 0,
         gid: 0,
     };
-    assert_eq!(hostapd_pid(&root, b"4242\n").unwrap(), 4242);
+    assert!(hostapd_pid_file(&root).is_ok());
     for metadata in [
         Metadata {
             mode: 0o664,
@@ -1519,11 +1640,12 @@ fn only_a_root_owned_hostapd_pid_file_names_the_running_hostapd() {
             ..root
         },
     ] {
-        let error = hostapd_pid(&metadata, b"4242\n").unwrap_err().to_string();
+        let error = hostapd_pid_file(&metadata).unwrap_err().to_string();
         assert!(error.contains("unsafe ownership or mode"), "{error}");
     }
+    assert_eq!(hostapd_pid(b"4242\n").unwrap(), 4242);
     for text in [&b""[..], b"four", b"-1", b"4242 4243", b"\xff42"] {
-        let error = hostapd_pid(&root, text).unwrap_err().to_string();
+        let error = hostapd_pid(text).unwrap_err().to_string();
         assert!(error.contains("malformed"), "{text:?}: {error}");
     }
     assert!(hostapd_idle(false).is_ok());

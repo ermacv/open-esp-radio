@@ -577,6 +577,10 @@ impl FileSystem for Reversed {
         self.0.remove_dir(path)
     }
 
+    fn remove_dir_all(&self, path: &Path) -> std::io::Result<()> {
+        self.0.remove_dir_all(path)
+    }
+
     fn create_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()> {
         self.0.create_symlink(target, link)
     }
