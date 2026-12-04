@@ -64,9 +64,12 @@ The CLI returns success for valid partial research.
 The caller owns every limit. `WorkingMemory` admits the capacity an operation
 reserves; `RunControl` charges work units and checks the deadline; the
 `in_process::Limits` control combines a work-unit limit, a wall-clock deadline
-and the run position that a working-memory failure reports. A limit that is
-reached fails the operation with `ResourceLimited`; nothing is truncated or
-returned as a partial success.
+and the run position that a working-memory failure reports. A work or memory
+limit that is reached fails the operation with `ResourceLimited`, a passed
+deadline with `TimedOut`; nothing is truncated or returned as a partial
+success. `Integrity` says an input is not what it claims; `Invariant` says a
+contract between two of the tool's own modules broke, and is never a gap of
+an input.
 
 | Resource | Owner and contract |
 | --- | --- |

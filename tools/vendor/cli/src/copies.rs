@@ -226,7 +226,7 @@ fn members(
     resources: &std::cell::RefCell<Vec<OperationResources>>,
 ) -> Result<BTreeMap<oer_tools_analysis_riscv_model::ObjectId, String>> {
     let memory = budget.memory()?;
-    let mut control = budget.control();
+    let mut control = budget.control()?;
     let inventory = oer_tools_analysis_blobray_application::captured::inventory(
         &Executable::new(input.bytes.clone()),
         &memory,
@@ -429,7 +429,7 @@ pub fn compare(
         };
     let diff = |old: &Input, new: &[&Input], read_only: &[ReadOnlyWindow]| -> Result<Compared> {
         let memory = budget.memory()?;
-        let mut control = budget.control();
+        let mut control = budget.control()?;
         let (diff, limited): (MmioDiff, _) =
             oer_tools_analysis_blobray_application::mmio_diff::mmio_diff(
                 &[Executable::new(old.bytes.clone())],
@@ -797,11 +797,11 @@ impl Budget {
     fn memory(&self) -> Result<WorkingMemory> {
         Ok(WorkingMemory::new(self.working_memory_mib << 20)?)
     }
-    fn control(&self) -> Limits {
-        Limits::new(
-            self.max_work_units,
-            std::time::Duration::from_secs(self.timeout_secs),
-        )
+    fn control(&self) -> Result<Limits> {
+        let deadline = std::time::Instant::now()
+            .checked_add(std::time::Duration::from_secs(self.timeout_secs))
+            .ok_or("--timeout-secs: the clock cannot represent a deadline that far ahead")?;
+        Ok(Limits::new(self.max_work_units, deadline))
     }
 }
 

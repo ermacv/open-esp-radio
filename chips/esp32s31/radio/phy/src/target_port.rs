@@ -2216,14 +2216,14 @@ impl<D: PhyShortDelay, T: Timer> TargetCompleter<'_, D, T> {
         started_micros: u64,
         completion: PhyPwdetCompletion,
     ) {
-        if O::OBSERVE_HEALTH {
-            if let Some(observation) = crate::tracking::observation::health::Pwdet::observed(
+        if O::OBSERVE_HEALTH
+            && let Some(observation) = crate::tracking::observation::health::Pwdet::observed(
                 started_micros,
                 self.timer.now().as_micros(),
                 completion,
-            ) {
-                observer.pwdet_completed(observation);
-            }
+            )
+        {
+            observer.pwdet_completed(observation);
         }
     }
 }

@@ -3,6 +3,9 @@
 use crate::in_process::Executable;
 use crate::*;
 
+#[cfg(test)]
+mod tests;
+
 /// One object of a captured executable, borrowed for a visit.
 pub(crate) struct Member<'a> {
     pub id: ObjectId,

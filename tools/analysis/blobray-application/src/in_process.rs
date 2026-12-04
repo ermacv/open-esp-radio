@@ -46,11 +46,14 @@ impl Limits {
         self.units
     }
 
-    pub fn new(max_work_units: u64, timeout: std::time::Duration) -> Self {
+    /// Limits of `max_work_units` and a wall-clock `deadline`, which the
+    /// caller makes from its timeout with `Instant::checked_add`, where a
+    /// timeout the clock cannot represent is refused.
+    pub fn new(max_work_units: u64, deadline: std::time::Instant) -> Self {
         Self {
             units: 0,
             limit: max_work_units,
-            deadline: std::time::Instant::now() + timeout,
+            deadline,
             checks: 0,
             position: RunPosition::default(),
         }
@@ -75,7 +78,7 @@ impl RunControl for Limits {
         if self.checks == DEADLINE_INTERVAL {
             self.checks = 0;
             if std::time::Instant::now() > self.deadline {
-                return Err(Error::new(ErrorCode::ResourceLimited, "deadline exceeded"));
+                return Err(Error::new(ErrorCode::TimedOut, "deadline exceeded"));
             }
         }
         Ok(())
@@ -90,4 +93,30 @@ pub(crate) fn find<'e>(executables: &'e [Executable], id: &ArtifactId) -> Result
             "the request names an executable that was not given",
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_passed_deadline_is_timed_out_and_a_spent_budget_resource_limited() {
+        let passed = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(1))
+            .expect("a second of uptime");
+        let mut limits = Limits::new(u64::MAX, passed);
+        let error = (0..DEADLINE_INTERVAL)
+            .find_map(|_| limits.checkpoint(1).err())
+            .expect("the deadline is checked within its interval");
+        assert_eq!(error.code, ErrorCode::TimedOut);
+        let mut limits = Limits::new(
+            1,
+            std::time::Instant::now() + std::time::Duration::from_secs(60),
+        );
+        limits.checkpoint(1).expect("within the budget");
+        assert_eq!(
+            limits.checkpoint(1).map_err(|error| error.code),
+            Err(ErrorCode::ResourceLimited)
+        );
+    }
 }

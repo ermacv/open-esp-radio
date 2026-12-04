@@ -107,7 +107,7 @@ fn canonical_conflicts_identify_class_site_and_both_original_records() {
                 Err(error) => error,
                 Ok(_) => panic!("conflicting records must fail"),
             };
-        assert_eq!(error.code, ErrorCode::Integrity);
+        assert_eq!(error.code, ErrorCode::Invariant);
         assert!(error.message.contains(&format!("class={class}")), "{error}");
         let offset = if class == "reference" { "0x0" } else { "0x4" };
         assert!(
@@ -153,7 +153,7 @@ fn canonical_graph_and_duplicate_contracts_are_preserved() {
         vec![named(b"first"), named(b"last")],
     ] {
         assert!(
-            matches!(FunctionIndex::new(&records, RecordPolicy::Canonical, &memory, &mut || Ok(())), Err(e) if e.code == ErrorCode::Integrity)
+            matches!(FunctionIndex::new(&records, RecordPolicy::Canonical, &memory, &mut || Ok(())), Err(e) if e.code == ErrorCode::Invariant)
         );
         assert_eq!(memory.used(), 0);
         // The same inputs were valid dictionary records before the move.
@@ -382,7 +382,7 @@ fn cancellation_work_and_capacity_errors_release_all_preparation() {
             .expect("navigation fixture should succeed"),
         );
         for fail_at in 0..count {
-            for code in [ErrorCode::Cancelled, ErrorCode::TimedOut] {
+            for code in [ErrorCode::Invariant, ErrorCode::TimedOut] {
                 let mut remaining = fail_at;
                 let error = FunctionIndex::new(&records, policy, &memory, &mut || {
                     if remaining == 0 {
@@ -439,7 +439,7 @@ fn lookup_and_delivery_errors_are_never_an_empty_result() {
     let index = FunctionIndex::new(&records, RecordPolicy::Canonical, &memory, &mut || Ok(()))
         .expect("navigation fixture should succeed");
     for code in [
-        ErrorCode::Cancelled,
+        ErrorCode::Invariant,
         ErrorCode::TimedOut,
         ErrorCode::ResourceLimited,
         ErrorCode::Integrity,

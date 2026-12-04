@@ -518,9 +518,12 @@ fn analyze_pass<'m>(
             continue;
         };
         let width = u64::from(decoded.length);
+        // INVARIANT: the decoder returns a length of 2 or 4 that fits in the
+        // bytes it was given. Removed by a length enum and a decoder that
+        // takes the remaining bytes as its bound.
         if !matches!(width, 2 | 4) || offset.checked_add(width).is_none_or(|e| e > end) {
             return Err(Error::new(
-                ErrorCode::Integrity,
+                ErrorCode::Invariant,
                 "decoder returned an invalid instruction width",
             ));
         }

@@ -29,12 +29,14 @@ impl ByteSource for SourceRange<'_> {
         self.length
     }
     fn read_at(&self, offset: u64, bytes: &mut [u8], control: &mut dyn RunControl) -> Result<()> {
+        // INVARIANT: every reader of a payload bounds its reads by `len`.
+        // Removed by reads that take a range this source issued.
         if offset
             .checked_add(bytes.len() as u64)
             .is_none_or(|end| end > self.length)
         {
             return Err(Error::new(
-                ErrorCode::Integrity,
+                ErrorCode::Invariant,
                 "read outside payload range",
             ));
         }

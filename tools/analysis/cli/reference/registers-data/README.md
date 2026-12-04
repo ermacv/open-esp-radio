@@ -88,7 +88,8 @@ index value is claimed to occur.
 
 `--address ADDR` (repeatable) keeps the observations in that 32-bit word and
 an indexed observation whose progression may reach it, and
-`--function NAME` (repeatable) those of that function; blocked functions it
+`--function NAME` (repeatable) those of that function, a name no input defines
+as a function being refused before the analysis; blocked functions it
 names, every gap and the summary are never filtered, so a selection cannot
 hide an incomplete analysis. `--analyze-named` (which requires `--function`)
 analyzes only the named functions, every definition of each name in every
