@@ -1196,7 +1196,8 @@ fn a_drain_answers_only_once_every_recovery_returned() {
     for stream in [&mut first, &mut second] {
         assert!(matches!(reply(stream), Reply::Done { changed: true }));
     }
-    // The confirmation was persisted before the drain was answered.
+    // The confirmation is persisted. Its order before the drain's answer
+    // lies within one lock, which this look does not see.
     assert!(matches!(
         persisted(&fs, &board(A)),
         oer_tools_lab_records::readiness::Readiness::Ready { .. }
