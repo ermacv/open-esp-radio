@@ -3,7 +3,8 @@
 //! overlap.
 //!
 //! - [`Lease`]: one build owns a bundle's output; a second build of it
-//!   fails at once. Its [`Staging`] does the build's directory work in the
+//!   is refused at once ([`OutputHeld`]) and may be run again once the
+//!   first ends. Its [`Staging`] does the build's directory work in the
 //!   file system its caller passes;
 //! - a checkout's compile cache ([`crate::compile_cache`]) is used by one
 //!   build at a time, from its Cargo run until its outputs are copied out,
@@ -123,15 +124,45 @@ impl<H: Hold> Lease<H> {
     }
 }
 
-/// Take the lease of `output`; fails at once while another build holds
-/// it. The thin line to the kernel's lock of [`lease_request`].
+/// The refusal of an output's lease: another build holds the output, and
+/// this build may be run again once that one ends. The kernel's lock keeps
+/// no holder, so the refusal names none.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OutputHeld {
+    output: PathBuf,
+}
+
+impl OutputHeld {
+    /// The refusal of `output`'s lease while another build holds it.
+    fn of(output: &Path) -> Self {
+        Self {
+            output: output.to_owned(),
+        }
+    }
+}
+
+impl std::fmt::Display for OutputHeld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "another build holds {}: run this build again once that build ends",
+            self.output.display()
+        )
+    }
+}
+
+impl std::error::Error for OutputHeld {}
+
+/// Take the lease of `output`; refuses at once with [`OutputHeld`] while
+/// another build holds it. The thin line to the kernel's lock of
+/// [`lease_request`].
 pub fn lease(output: &Path) -> Result<Lease<FileLock>> {
     let request = lease_request(output)?;
     if let Some(parent) = request.path.parent() {
         fs::create_dir_all(parent)?;
     }
     let hold = FileLock::try_acquire(&request.path, request.mode, request.moved)?
-        .ok_or_else(|| format!("another build owns {}", output.display()))?;
+        .ok_or_else(|| OutputHeld::of(output))?;
     Ok(Lease::of(output, hold))
 }
 

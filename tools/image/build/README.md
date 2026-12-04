@@ -197,7 +197,9 @@ Standalone probe bins in the same package do not run the analysis or overwrite
 the runtime's fragment and placement record.
 
 A build takes its output's lease (`.<name>.build.lease` beside it: a second
-build of the same output fails at once), fills the sibling staging directory
+build of the same output is refused at once with `another build holds
+<output>: run this build again once that build ends`, exit code 1; the
+kernel's lock keeps no holder, so the refusal names none), fills the sibling staging directory
 `.<name>.staging` and publishes it whole ([publication](../bundle/README.md#publication)).
 A build that fails publishes nothing: the staging directory keeps the failed
 build's `build.log` and `checks.json` until the next build of that output.

@@ -97,6 +97,21 @@ fn an_output_s_lease_is_exclusive_and_lies_beside_its_staging_directory() {
     assert!(lease_request(Path::new("/")).is_err());
 }
 
+#[test]
+fn a_held_output_is_refused_with_its_path_and_the_next_step() {
+    let output = Path::new("/checkout/target/fw/station");
+    let refusal = OutputHeld::of(output);
+    assert_eq!(refusal.output, output);
+    // A reader prints the boxed refusal as the refusal itself renders.
+    let boxed: Box<dyn std::error::Error + Send + Sync> = refusal.into();
+    assert_eq!(
+        boxed.to_string(),
+        "another build holds /checkout/target/fw/station: run this build again once that \
+         build ends"
+    );
+    assert_eq!(boxed.downcast_ref(), Some(&OutputHeld::of(output)));
+}
+
 /// A bundle of the first tracked chip with a flash map, in `directory` of
 /// `fs`, with a file for each of its segments.
 fn staged(fs: &Memory, directory: &Path) -> oer_tools_image_bundle::ImageBundle {
