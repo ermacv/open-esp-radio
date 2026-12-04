@@ -231,29 +231,31 @@ pub(crate) fn tx_iq_mis_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?
 /// The gain's correction from the inverted polarity's mismatch powers.
 /// SOURCE: libphy `phy_txiq_cover`, the minimum's zero read as one.
 fn gain_delta([first, second]: [i16; 2]) -> i8 {
-    let minimum = i32::from(first.min(second));
-    let minimum = if minimum == 0 { 1 } else { minimum };
     // Two 16-bit powers' difference times 0x800 lies within 28 bits.
-    (i32::from(second)
+    let delta = i32::from(second)
         .wrapping_sub(i32::from(first))
-        .wrapping_mul(0x800)
-        .wrapping_div(minimum)
-        .wrapping_add(0x10)
-        >> 5) as i8
+        .wrapping_mul(0x800);
+    // `None` is a zero minimum, which the vendor reads as one: the quotient
+    // by one is the dividend.
+    let quotient = delta
+        .checked_div(i32::from(first.min(second)))
+        .unwrap_or(delta);
+    (quotient.wrapping_add(0x10) >> 5) as i8
 }
 
 /// The phase's correction from the normal polarity's mismatch powers.
 /// SOURCE: libphy `phy_txiq_cover`, the 16-bit sum's zero read as one.
 fn phase_delta([first, second]: [i16; 2]) -> i8 {
-    let sum = first.wrapping_add(second);
-    let sum = if sum == 0 { 1 } else { sum };
     // Two 16-bit powers' difference times 0x1000 lies within 29 bits.
-    (i32::from(first)
+    let delta = i32::from(first)
         .wrapping_sub(i32::from(second))
-        .wrapping_mul(0x1000)
-        .wrapping_div(i32::from(sum))
-        .wrapping_add(8)
-        >> 4) as i8
+        .wrapping_mul(0x1000);
+    // `None` is a zero 16-bit sum, which the vendor reads as one: the
+    // quotient by one is the dividend.
+    let quotient = delta
+        .checked_div(i32::from(first.wrapping_add(second)))
+        .unwrap_or(delta);
+    (quotient.wrapping_add(8) >> 4) as i8
 }
 
 /// `phy_txiq_cover`, whole: seven iterations of the coefficients written,
