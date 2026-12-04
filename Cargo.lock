@@ -2752,6 +2752,7 @@ name = "oer-tools-image-stack"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "gimli",
  "object",
  "oer-chips-family-facts",
  "oer-portable-riscv",

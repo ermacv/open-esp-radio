@@ -1485,6 +1485,9 @@ pub(crate) mod tests {
             unresolved_registers: BTreeMap::new(),
             level_drops: Vec::new(),
             float_sites: Vec::new(),
+            holes: Vec::new(),
+            alternate_links: Vec::new(),
+            keeps_sp: false,
         };
         for entry in [
             "core::option::unwrap_failed",
