@@ -3,26 +3,37 @@ use super::{FILE, Provenance, SCHEMA, Summary};
 use crate::Result;
 use oer_tools_image_bundle::files;
 use oer_tools_image_checks::sizes::{Measurements, TYPE_MIN_BYTES};
+use oer_tools_os_durable::Kind;
 use std::{collections::BTreeMap, path::Path};
 
 /// Regenerate summaries in a separate output tree, retaining original build
 /// provenance. `root` supplies the original image configuration, not binaries.
+/// Every tree is in `fs`.
 pub fn refresh(
     parent: oer_tools_os_process::Parent,
+    fs: &dyn oer_tools_os_durable::FileSystem,
     input: &Path,
     output: &Path,
     root: &Path,
 ) -> Result<usize> {
-    let input = input.canonicalize()?;
-    let output = prospective_path(output)?;
+    let input = fs.canonicalize(input)?;
+    let output = prospective_path(fs, output)?;
     if output.starts_with(&input) || input.starts_with(&output) {
         return Err("sizes-refresh: input and output trees must be separate".into());
     }
-    let count = visit(parent, &input, &output, root)?;
+    let count = visit(parent, fs, &input, &output, root)?;
     if count == 0 {
         return Err(format!("no sizes.json in {}", input.display()).into());
     }
     Ok(count)
+}
+
+/// Write `bytes` as the file `path` in `fs`, a plain write as
+/// `std::fs::write` makes: a new file, or the one already there emptied and
+/// written.
+fn write(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path, bytes: &[u8]) -> Result<()> {
+    oer_tools_os_durable::write(fs, path, bytes, oer_tools_os_durable::NEW_FILE_MODE)
+        .map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
 /// The instrumentation classes of the build `provenance` (a summary of
@@ -73,15 +84,18 @@ fn recorded_application(provenance: &serde_json::Value) -> Result<crate::Applica
     })
 }
 
-fn prospective_path(path: &Path) -> Result<std::path::PathBuf> {
-    if path.exists() {
-        return Ok(path.canonicalize()?);
+fn prospective_path(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: &Path,
+) -> Result<std::path::PathBuf> {
+    if fs.kind(path)?.is_some() {
+        return Ok(fs.canonicalize(path)?);
     }
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    Ok(prospective_path(parent)?.join(
+    Ok(prospective_path(fs, parent)?.join(
         path.file_name()
             .ok_or("sizes-refresh: output has no name")?,
     ))
@@ -89,27 +103,32 @@ fn prospective_path(path: &Path) -> Result<std::path::PathBuf> {
 
 fn visit(
     parent: oer_tools_os_process::Parent,
+    fs: &dyn oer_tools_os_durable::FileSystem,
     input: &Path,
     output: &Path,
     root: &Path,
 ) -> Result<usize> {
-    if input.join(FILE).is_file() {
-        one(parent, input, output, root)?;
+    let is_file = |path: &Path| -> Result<bool> { Ok(fs.kind(path)? == Some(Kind::File)) };
+    if is_file(&input.join(FILE))? {
+        one(parent, fs, input, output, root)?;
         return Ok(1);
     }
-    if input.join(oer_tools_image_bundle::MANIFEST).is_file() {
+    if is_file(&input.join(oer_tools_image_bundle::MANIFEST))? {
         return Err(format!(
             "sizes-refresh: missing build provenance in {}",
             input.display()
         )
         .into());
     }
-    let mut entries = std::fs::read_dir(input)?.collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|e| e.file_name());
+    let mut names = fs.read_dir(input)?;
+    names.sort();
     let mut count = 0;
-    for entry in entries {
-        if entry.file_type()?.is_dir() && !entry.file_name().to_string_lossy().starts_with('.') {
-            count += visit(parent, &entry.path(), &output.join(entry.file_name()), root)?;
+    for name in names {
+        let path = input.join(&name);
+        if fs.symlink_metadata(&path)?.kind == Kind::Directory
+            && !name.to_string_lossy().starts_with('.')
+        {
+            count += visit(parent, fs, &path, &output.join(&name), root)?;
         }
     }
     Ok(count)
@@ -117,11 +136,12 @@ fn visit(
 
 fn one(
     parent: oer_tools_os_process::Parent,
+    fs: &dyn oer_tools_os_durable::FileSystem,
     input: &Path,
     output: &Path,
     root: &Path,
 ) -> Result<()> {
-    let old: serde_json::Value = serde_json::from_slice(&std::fs::read(input.join(FILE))?)?;
+    let old: serde_json::Value = serde_json::from_slice(&fs.read(&input.join(FILE))?)?;
     let schema = old["schema"].as_u64();
     if !matches!(schema, Some(1..=3)) || old["type_min_bytes"].as_u64() != Some(TYPE_MIN_BYTES) {
         return Err("sizes-refresh: unsupported source schema or type threshold".into());
@@ -132,18 +152,15 @@ fn one(
     }
     let provenance: Provenance = serde_json::from_value(provenance)?;
     for (name, hash) in &provenance.stack_policy_sources {
-        if oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &root.join(name))?
-            != *hash
-        {
+        if oer_tools_os_durable::sha256_file(fs, &root.join(name))? != *hash {
             return Err(format!("sizes-refresh: configuration {name} differs; --source-root must supply the original image configuration").into());
         }
     }
     let policy = oer_tools_chip_profile::policy::StackPolicy::load(
-        &oer_tools_os_durable::Host,
+        fs,
         &root.join(&provenance.stack_policy),
     )?;
-    let profile =
-        oer_tools_chip_profile::Profile::load(&oer_tools_os_durable::Host, root, &provenance.chip)?;
+    let profile = oer_tools_chip_profile::Profile::load(fs, root, &provenance.chip)?;
     if profile.facts.rust_target != provenance.target {
         return Err("sizes-refresh: configuration target differs from original build".into());
     }
@@ -162,6 +179,11 @@ fn one(
             name.clone(),
             Measurements::remeasure(
                 parent,
+                oer_tools_image_checks::stack::Environment {
+                    clock: &(std::rc::Rc::new(oer_tools_os_clock::HostClock::new())
+                        as std::rc::Rc<dyn oer_portable_clock::Clock>),
+                    fs,
+                },
                 root,
                 &profile,
                 &policy,
@@ -181,17 +203,15 @@ fn one(
         image_files: BTreeMap::new(),
         embedded_payloads: Vec::new(),
     };
-    summary.contents(&oer_tools_os_durable::Host, input)?;
-    std::fs::create_dir_all(output)?;
-    oer_tools_os_durable::atomic_json(&oer_tools_os_durable::Host, &output.join(FILE), &summary)
-        .map_err(|error| match error {
-            // Not replaced, or replaced and not known to be durable: either
-            // fails this call.
-            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
-            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
-                Box::<dyn std::error::Error + Send + Sync>::from(error)
-            }
-        })?;
+    summary.contents(fs, input)?;
+    oer_tools_os_durable::create_directories(
+        fs,
+        output,
+        oer_tools_os_durable::jsonl::Durability::Cached,
+    )?;
+    let mut bytes = serde_json::to_vec_pretty(&summary)?;
+    bytes.push(b'\n');
+    write(fs, &output.join(FILE), &bytes)?;
     eprintln!("sizes-refresh: {} → {}", input.display(), output.display());
     Ok(())
 }
@@ -199,6 +219,8 @@ fn one(
 #[cfg(test)]
 mod tests {
     use super::recorded_application;
+    use oer_tools_os_durable::{FileSystem as _, Memory};
+    use std::path::Path;
 
     #[test]
     fn an_older_summary_names_its_application_or_its_refresh_fails() {
@@ -219,5 +241,21 @@ mod tests {
             .remove("default_features");
         let error = recorded_application(&provenance).unwrap_err().to_string();
         assert!(error.contains("no default_features"), "{error}");
+    }
+
+    #[test]
+    fn a_summary_written_again_replaces_the_last_one_and_a_new_one_is_created() {
+        let fs = Memory::default();
+        let path = Path::new("/sizes/summary.json");
+        fs.put(path, b"the last refresh's summary, longer").unwrap();
+        super::write(&fs, path, b"this one").unwrap();
+        assert_eq!(fs.read(path).unwrap(), b"this one");
+        let new = Path::new("/sizes/new.json");
+        super::write(&fs, new, b"first").unwrap();
+        assert_eq!(fs.read(new).unwrap(), b"first");
+        // A directory under the name is refused and kept.
+        fs.put(Path::new("/sizes/held/inner"), b"").unwrap();
+        assert!(super::write(&fs, Path::new("/sizes/held"), b"x").is_err());
+        assert_eq!(fs.read(Path::new("/sizes/held/inner")).unwrap(), b"");
     }
 }

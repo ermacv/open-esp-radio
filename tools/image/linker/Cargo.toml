@@ -14,7 +14,10 @@ name = "oer-image-linker"
 path = "src/main.rs"
 
 [dependencies]
+oer-portable-clock = { path = "../../../portable/clock" }
 oer-tools-image-checks = { path = "../checks" }
+oer-tools-os-clock = { path = "../../os/clock" }
+oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
 
 [lints]

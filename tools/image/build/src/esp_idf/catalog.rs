@@ -149,11 +149,16 @@ pub fn build(parent: oer_tools_os_process::Parent, root: &Path, image: &str) -> 
 /// The record of the catalog entry `image`'s last build in the tree at
 /// `root` when it followed the entry's current recipe; an error naming the
 /// build command when the entry is not built or its sources or pins changed
-/// since.
+/// since. Its path signature stays for wifi-load, which reads the host.
 pub fn current(root: &Path, image: &str) -> Result<idf::Build> {
-    let entries = entries(&oer_tools_os_durable::Host, root)?;
+    current_in(&oer_tools_os_durable::Host, root, image)
+}
+
+/// [`current`] with the tree at `root` in `fs`.
+fn current_in(fs: &dyn FileSystem, root: &Path, image: &str) -> Result<idf::Build> {
+    let entries = entries(fs, root)?;
     let entry = entry(&entries, image)?;
-    idf::current(root, &entry.pins, &entry.project(root))
+    idf::current(fs, root, &entry.pins, &entry.project(root))
         .map_err(|error| format!("{error}; run `cargo fw idf build {image}`").into())
 }
 
@@ -310,7 +315,7 @@ fn only_boot_files(fs: &dyn FileSystem, build: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_os_durable::{Host, Memory};
+    use oer_tools_os_durable::Memory;
 
     #[test]
     fn a_directory_removed_since_it_was_listed_is_none_and_any_other_failure_is_kept() {
@@ -327,19 +332,11 @@ mod tests {
         assert!(subdirectories(&fs, peers).is_err());
     }
 
-    fn project(root: &Path, directory: &str, manifest: &str) {
-        let directory = root.join(directory);
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("CMakeLists.txt"), "").unwrap();
-        std::fs::write(directory.join(MANIFEST), manifest).unwrap();
-    }
-
-    /// Record a build of `entry` that followed its current recipe.
-    fn record_current_build(root: &Path, entry: &Entry) {
+    /// Record in `fs` a build of `entry` that followed its current recipe.
+    fn record_current_build(fs: &Memory, root: &Path, entry: &Entry) {
         let project = entry.project(root);
         let output = idf::output(root, &project);
-        std::fs::create_dir_all(&output).unwrap();
-        let recipe = idf::recipe(root, &entry.pins, &project).unwrap();
+        let recipe = idf::recipe(fs, root, &entry.pins, &project).unwrap();
         let build: idf::Build = serde_json::from_value(serde_json::json!({
             "chip": entry.chip,
             "project": project.name,
@@ -351,27 +348,26 @@ mod tests {
             "recipe": recipe,
         }))
         .unwrap();
-        std::fs::write(
-            output.join("build.json"),
-            serde_json::to_vec(&build).unwrap(),
+        fs.put(
+            &output.join("build.json"),
+            &serde_json::to_vec(&build).unwrap(),
         )
         .unwrap();
     }
 
     #[test]
     fn a_shared_file_makes_every_entry_that_reads_it_not_current_when_it_changes() {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path();
-        let pins = root.join("chips/chip-a/vendor/artifacts.toml");
-        std::fs::create_dir_all(pins.parent().unwrap()).unwrap();
-        std::fs::write(
-            &pins,
-            "schema = 1\nartifact = []\n\n[[source]]\nid = \"esp-idf\"\nkind = \"git\"\n\
-             repository = \"https://example.invalid/esp-idf\"\nrevision = \"aa\"\n",
+        let fs = Memory::new();
+        let root = Path::new("/repository");
+        fs.put(
+            &root.join("chips/chip-a/vendor/artifacts.toml"),
+            b"schema = 1\nartifact = []\n\n[[source]]\nid = \"esp-idf\"\nkind = \"git\"\n\
+              repository = \"https://example.invalid/esp-idf\"\nrevision = \"aa\"\n",
         )
         .unwrap();
         const TABLE: &str = "../../../../chips/chip-a/facts/partitions/applications.csv";
-        project(
+        put_project(
+            &fs,
             root,
             "tools/lab/peers/socket",
             &format!(
@@ -379,7 +375,8 @@ mod tests {
                  shared = [\"{TABLE}\"]\n"
             ),
         );
-        project(
+        put_project(
+            &fs,
             root,
             "tools/lab/peers/fast",
             &format!(
@@ -388,21 +385,21 @@ mod tests {
             ),
         );
         let socket = root.join("tools/lab/peers/socket");
-        std::fs::create_dir_all(socket.join("main")).unwrap();
-        std::fs::write(socket.join("main/peer.c"), "#define PROTOCOL_VERSION 2\n").unwrap();
-        std::fs::write(
-            socket.join("sdkconfig.defaults"),
-            format!("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"{TABLE}\"\n"),
+        fs.put(&socket.join("main/peer.c"), b"#define PROTOCOL_VERSION 2\n")
+            .unwrap();
+        fs.put(
+            &socket.join("sdkconfig.defaults"),
+            format!("CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"{TABLE}\"\n").as_bytes(),
         )
         .unwrap();
         let table = root.join("chips/chip-a/facts/partitions/applications.csv");
-        std::fs::create_dir_all(table.parent().unwrap()).unwrap();
-        std::fs::write(&table, "ota_0, app, ota_0, 0x20000, 0x400000,\n").unwrap();
-        let entries = entries(&Host, root).unwrap();
+        fs.put(&table, b"ota_0, app, ota_0, 0x20000, 0x400000,\n")
+            .unwrap();
+        let entries = entries(&fs, root).unwrap();
         for entry in &entries {
-            record_current_build(root, entry);
+            record_current_build(&fs, root, entry);
         }
-        let current = |image: &str| super::current(root, image).is_ok();
+        let current = |image: &str| current_in(&fs, root, image).is_ok();
         assert!(current("socket-peer") && current("fast-peer"));
         for (path, changed) in [
             (socket.join("main/peer.c"), "#define PROTOCOL_VERSION 3\n"),
@@ -410,20 +407,23 @@ mod tests {
             (table.clone(), "ota_0, app, ota_0, 0x20000, 0x300000,\n"),
         ] {
             let file = path.display();
-            let before = std::fs::read(&path).unwrap();
-            std::fs::write(&path, changed).unwrap();
+            let before = fs.read(&path).unwrap();
+            fs.put(&path, changed.as_bytes()).unwrap();
             assert!(!current("socket-peer"), "{file} changed: socket current");
             assert!(!current("fast-peer"), "{file} changed: fast current");
-            std::fs::write(&path, &before).unwrap();
+            fs.put(&path, &before).unwrap();
             assert!(
                 current("socket-peer") && current("fast-peer"),
                 "{file} restored"
             );
-            std::fs::remove_file(&path).unwrap();
+            fs.remove_file(&path).unwrap();
             assert!(!current("socket-peer"), "{file} removed: socket current");
-            let error = super::current(root, "fast-peer").err().unwrap().to_string();
+            let error = current_in(&fs, root, "fast-peer")
+                .err()
+                .unwrap()
+                .to_string();
             assert!(error.contains("shared file"), "{file} removed: {error}");
-            std::fs::write(&path, &before).unwrap();
+            fs.put(&path, &before).unwrap();
             assert!(
                 current("socket-peer") && current("fast-peer"),
                 "{file} restored"

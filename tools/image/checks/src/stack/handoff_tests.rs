@@ -121,24 +121,18 @@ fn a_constant_jump_names_its_target_unless_something_else_lands_on_it() {
 
 /// A stage two whose `entry` is `TEXT + 4 * words` and installs `top`
 /// (the `RODATA` label) as its stack pointer.
-fn stage_two(words: u32) -> tempfile::NamedTempFile {
+fn stage_two(words: u32) -> Vec<u8> {
     let entry = TEXT + 4 * words;
     let pages = (RODATA as i32 - entry as i32) >> 12;
     assert_eq!(pages << 12, RODATA as i32 - entry as i32, "page aligned");
     let auipc = ((pages as u32) << 12) | (2 << 7) | 0x17;
-    let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(
-        file.path(),
-        executable(
-            &[
-                code("padding", vec![NOP; words as usize]),
-                code("entry", vec![auipc, ADDI_SP_0, RET]),
-            ],
-            &[("top", 0, 0)],
-        ),
+    executable(
+        &[
+            code("padding", vec![NOP; words as usize]),
+            code("entry", vec![auipc, ADDI_SP_0, RET]),
+        ],
+        &[("top", 0, 0)],
     )
-    .unwrap();
-    file
 }
 
 fn bootstrap() -> Image {
@@ -166,7 +160,7 @@ fn a_verified_jump_to_the_declared_entry_ends_the_bootstrap_path_and_any_other_s
     // A stage two whose entry is elsewhere: nothing provably goes there.
     let elsewhere = stage_two(0x2000);
     let error = image
-        .end_path_at_stage_two("entry", elsewhere.path(), "top")
+        .end_path_at_stage_two("entry", &elsewhere, "top")
         .unwrap_err()
         .to_string();
     assert!(
@@ -176,9 +170,7 @@ fn a_verified_jump_to_the_declared_entry_ends_the_bootstrap_path_and_any_other_s
     assert_eq!(boot_bound(&image).bytes, None);
     // The entry the jump goes to.
     let file = stage_two(0x1000);
-    let handoff = image
-        .end_path_at_stage_two("entry", file.path(), "top")
-        .unwrap();
+    let handoff = image.end_path_at_stage_two("entry", &file, "top").unwrap();
     assert_eq!((handoff.entry, handoff.sites.len()), (0x5000, 1));
     let bound = boot_bound(&image);
     assert_eq!((bound.bytes, bound.unresolved.len()), (Some(0), 0));

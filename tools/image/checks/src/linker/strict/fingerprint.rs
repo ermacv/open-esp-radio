@@ -1,7 +1,7 @@
 //! Bind the placement record to the final ELF and every byte of its analysis.
 
 use crate::Result;
-use oer_tools_os_durable::{FileSystem, Host, inputs::Inputs, sha256_file};
+use oer_tools_os_durable::{FileSystem, inputs::Inputs, sha256_file};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -17,10 +17,16 @@ pub struct Fingerprint {
 }
 
 impl Fingerprint {
-    pub(super) fn capture(elf: &Path, linker: &Path, inputs: Inputs) -> Result<Self> {
+    /// The record of `elf` linked by `linker`, both in `fs`, from `inputs`.
+    pub(super) fn capture(
+        fs: &dyn FileSystem,
+        elf: &Path,
+        linker: &Path,
+        inputs: Inputs,
+    ) -> Result<Self> {
         Ok(Self {
-            elf_sha256: sha256_file(&Host, elf)?,
-            linker_sha256: sha256_file(&Host, linker)?,
+            elf_sha256: sha256_file(fs, elf)?,
+            linker_sha256: sha256_file(fs, linker)?,
             inputs: inputs.into_digests(),
         })
     }
@@ -72,7 +78,8 @@ mod tests {
 
     #[test]
     fn unchanged_bytes_match_and_each_changed_or_missing_file_invalidates() {
-        let directory = tempfile::tempdir().unwrap();
+        let fs = oer_tools_os_durable::Memory::new();
+        let directory = Path::new("/build");
         let paths: Vec<_> = [
             "final.elf",
             "linker",
@@ -85,45 +92,46 @@ mod tests {
             "pins",
         ]
         .into_iter()
-        .map(|name| directory.path().join(name))
+        .map(|name| directory.join(name))
         .collect();
         for path in &paths {
-            std::fs::write(path, b"original").unwrap();
+            fs.put(path, b"original").unwrap();
         }
         let mut inputs = Inputs::tracked();
         for path in &paths[2..] {
-            inputs.read(&Host, path).unwrap();
+            inputs.read(&fs, path).unwrap();
         }
-        let record = Fingerprint::capture(&paths[0], &paths[1], inputs).unwrap();
+        let record = Fingerprint::capture(&fs, &paths[0], &paths[1], inputs).unwrap();
         let matches = || {
             record
-                .matches(&Host, &paths[0], &paths[2], &paths[1])
+                .matches(&fs, &paths[0], &paths[2], &paths[1])
                 .unwrap()
         };
         assert!(matches());
-        // mtime alone does not invalidate content-based reuse.
-        std::fs::write(&paths[3], b"original").unwrap();
+        // A file written again with the same bytes does not invalidate
+        // content-based reuse.
+        fs.put(&paths[3], b"original").unwrap();
         assert!(matches());
         for path in &paths {
-            std::fs::write(path, b"changed").unwrap();
+            fs.put(path, b"changed").unwrap();
             assert!(!matches(), "{}", path.display());
-            std::fs::remove_file(path).unwrap();
+            fs.remove_file(path).unwrap();
             assert!(!matches(), "{}", path.display());
-            std::fs::write(path, b"original").unwrap();
+            fs.put(path, b"original").unwrap();
             assert!(matches());
         }
-        let other_spec = directory.path().join("other-specification");
-        std::fs::write(&other_spec, b"original").unwrap();
+        let other_spec = directory.join("other-specification");
+        fs.put(&other_spec, b"original").unwrap();
         assert!(
             !record
-                .matches(&Host, &paths[0], &other_spec, &paths[1])
+                .matches(&fs, &paths[0], &other_spec, &paths[1])
                 .unwrap()
         );
         let text = toml::to_string(&record).unwrap();
         let record: Fingerprint = toml::from_str(&text).unwrap();
         assert!(
             record
-                .matches(&Host, &paths[0], &paths[2], &paths[1])
+                .matches(&fs, &paths[0], &paths[2], &paths[1])
                 .unwrap()
         );
     }

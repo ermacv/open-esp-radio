@@ -373,13 +373,9 @@ pub struct GitPin {
     pub artifacts: Vec<(String, String)>,
 }
 
-/// Every pinned git source of `chip`.
-pub fn git_pins(root: &Path, chip: &str) -> Result<Vec<GitPin>> {
-    git_pins_in(&oer_tools_os_durable::Host, root, chip)
-}
-
-/// [`git_pins`] in `fs`.
-fn git_pins_in(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<Vec<GitPin>> {
+/// Every pinned git source of `chip`, read from the repository at `root` in
+/// `fs`.
+pub fn git_pins(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<Vec<GitPin>> {
     let Manifest {
         source, artifact, ..
     } = Manifest::load_in(
@@ -445,7 +441,7 @@ mod tests {
             manifest_path_in(&fs, root, "peer").unwrap(),
             super::manifest("peer")
         );
-        let pins = git_pins_in(&fs, root, "peer").unwrap();
+        let pins = git_pins(&fs, root, "peer").unwrap();
         assert_eq!(
             (pins[0].id.as_str(), pins[0].revision.as_str()),
             ("idf", "r1")

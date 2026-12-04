@@ -21,15 +21,18 @@
 
 use std::{
     ffi::{OsStr, OsString},
-    fmt, fs,
-    path::PathBuf,
+    fmt,
+    path::{Path, PathBuf},
+    rc::Rc,
 };
 
 pub mod hot;
 pub mod irq_stacks;
 pub mod strict;
 pub mod task_stack;
+use oer_portable_clock::Clock;
 use oer_tools_analysis_elf::Reason;
+use oer_tools_os_durable::{FileSystem, Kind};
 use oer_tools_os_process::{Parent, Program, owned::Child};
 use strict::InputSection;
 
@@ -67,14 +70,30 @@ impl fmt::Display for InitializedZeroSection {
 /// which such an image's own build script does not set.
 pub const RUNTIME_LINK_ENV: &str = "OER_IMAGE_RUNTIME_LINK";
 
-/// The arguments of [`RUNTIME_LINK_ENV`]'s file, after the link's own.
-fn runtime_link(arguments: &mut Vec<OsString>) -> std::result::Result<(), String> {
-    let Some(path) = std::env::var_os(RUNTIME_LINK_ENV) else {
+/// What the image pipeline hands a link in its environment, which the
+/// linker's `main` reads.
+#[derive(Clone, Debug, Default)]
+pub struct Handed {
+    /// The file [`RUNTIME_LINK_ENV`] names.
+    pub runtime_link: Option<PathBuf>,
+    /// The analysis specification [`strict::SPEC_ENV`] names.
+    pub spec: Option<PathBuf>,
+}
+
+/// The arguments of the [`Handed::runtime_link`] file at `path` in `fs`,
+/// after the link's own.
+fn runtime_link(
+    fs: &dyn FileSystem,
+    path: Option<&Path>,
+    arguments: &mut Vec<OsString>,
+) -> std::result::Result<(), String> {
+    let Some(path) = path else {
         return Ok(());
     };
-    let path = PathBuf::from(path);
-    let text =
-        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let text = fs
+        .read(path)
+        .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
+        .map_err(|error| format!("{}: {error}", path.display()))?;
     arguments.extend(
         text.lines()
             .filter(|line| !line.is_empty())
@@ -85,16 +104,24 @@ fn runtime_link(arguments: &mut Vec<OsString>) -> std::result::Result<(), String
 
 /// Run the link: check its inputs, then the real linker. Returns the exit
 /// code. `rust-lld`, and the downloads of a ROM ELF the store lacks, start
-/// under `parent`.
-pub fn run(parent: Parent, arguments: Vec<OsString>, zeroed: &[String]) -> i32 {
-    let mut arguments = match expand_response_files(arguments) {
+/// under `parent`; the files are in `fs`, the analysis is timed on `clock`,
+/// and `handed` is what the pipeline handed the link.
+pub fn run(
+    parent: Parent,
+    clock: &Rc<dyn Clock>,
+    fs: &dyn FileSystem,
+    arguments: Vec<OsString>,
+    zeroed: &[String],
+    handed: &Handed,
+) -> i32 {
+    let mut arguments = match expand_response_files(fs, arguments) {
         Ok(arguments) => arguments,
         Err(error) => {
             eprintln!("oer-image-linker: {error}");
             return 1;
         }
     };
-    if let Err(error) = runtime_link(&mut arguments) {
+    if let Err(error) = runtime_link(fs, handed.runtime_link.as_deref(), &mut arguments) {
         eprintln!("oer-image-linker: {error}");
         return 1;
     }
@@ -102,7 +129,7 @@ pub fn run(parent: Parent, arguments: Vec<OsString>, zeroed: &[String]) -> i32 {
         violations,
         sections,
         notes,
-    } = match inspect_inputs(&arguments, zeroed) {
+    } = match inspect_inputs(fs, &arguments, zeroed) {
         Ok(inspection) => inspection,
         Err(error) => {
             eprintln!("oer-image-linker: {error}");
@@ -122,12 +149,13 @@ pub fn run(parent: Parent, arguments: Vec<OsString>, zeroed: &[String]) -> i32 {
         );
         return 1;
     }
-    let spec_path = std::env::var_os(strict::SPEC_ENV).map(PathBuf::from);
     match link(
         parent,
+        clock,
+        fs,
         &mut arguments,
         &sections,
-        spec_path.as_deref(),
+        handed.spec.as_deref(),
         |arguments| run_linker(parent, arguments),
     ) {
         Ok(code) => code,
@@ -140,9 +168,11 @@ pub fn run(parent: Parent, arguments: Vec<OsString>, zeroed: &[String]) -> i32 {
 
 fn link(
     parent: Parent,
+    clock: &Rc<dyn Clock>,
+    fs: &dyn FileSystem,
     arguments: &mut Vec<OsString>,
     sections: &[InputSection],
-    spec: Option<&std::path::Path>,
+    spec: Option<&Path>,
     mut run_linker: impl FnMut(&[OsString]) -> i32,
 ) -> crate::Result<i32> {
     crate::codegen::linker_arguments(arguments)?;
@@ -163,15 +193,11 @@ fn link(
         )
     })?;
     let mut inputs = oer_tools_os_durable::inputs::Inputs::tracked();
-    let spec = strict::Spec::read(spec_path, &mut inputs)?;
+    let spec = strict::Spec::read(fs, spec_path, &mut inputs)?;
     // The analysis-only first ELF reserves the policy's placeholder without guards.
     // The final link supplies the guards the stack policy and the image chose.
-    let profile = oer_tools_chip_profile::Profile::load_with_inputs(
-        &oer_tools_os_durable::Host,
-        &spec.root,
-        &spec.chip,
-        &mut inputs,
-    )?;
+    let profile =
+        oer_tools_chip_profile::Profile::load_with_inputs(fs, &spec.root, &spec.chip, &mut inputs)?;
     if let Some(interrupts) = &profile.facts.interrupts {
         for hart in &interrupts.harts {
             arguments.push(format!("--defsym=__runtime_cpu{hart}_irq_stack_guard_bytes=0").into());
@@ -183,20 +209,28 @@ fn link(
     let output = output_file(arguments).ok_or("runtime link has no -o output ELF")?;
     // A previous build's fragments must never affect the first pass. The
     // hot levels the image takes are its choice, the same in both passes.
-    std::fs::write(directory.join(strict::FRAGMENT), "")?;
-    std::fs::write(directory.join(hot::FRAGMENT), hot::fragment(spec.hot))?;
+    crate::write_over(fs, directory.join(strict::FRAGMENT), b"")?;
+    crate::write_over(
+        fs,
+        directory.join(hot::FRAGMENT),
+        hot::fragment(spec.hot).as_bytes(),
+    )?;
     arguments.push("-L".into());
     arguments.push(directory.into());
     let code = run_linker(arguments);
     if code != 0 {
         return Ok(code);
     }
-    let placement = strict::analyze(parent, &spec, &output, sections, &mut inputs)?;
+    let placement = strict::analyze(parent, clock, fs, &spec, &output, sections, &mut inputs)?;
     if !placement.functions.is_empty()
         || !placement.irq_stacks.is_empty()
         || !placement.task_stacks.is_empty()
     {
-        std::fs::write(directory.join(strict::FRAGMENT), placement.fragment())?;
+        crate::write_over(
+            fs,
+            directory.join(strict::FRAGMENT),
+            placement.fragment().as_bytes(),
+        )?;
         for allocation in &placement.irq_stacks {
             set_defsym(
                 arguments,
@@ -229,8 +263,8 @@ fn link(
             return Ok(code);
         }
     }
-    strict::verify(parent, &spec, &output, &placement, &mut inputs)?;
-    strict::save(placement, directory, &output, inputs)?;
+    strict::verify(parent, clock, fs, &spec, &output, &placement, &mut inputs)?;
+    strict::save(fs, placement, directory, &output, inputs)?;
     Ok(0)
 }
 
@@ -297,15 +331,19 @@ fn run_linker(parent: Parent, arguments: &[OsString]) -> i32 {
     }
 }
 
-/// The arguments with every `@file` replaced by its GNU-tokenized contents,
-/// recursively.
-pub fn expand_response_files(arguments: Vec<OsString>) -> Result<Vec<OsString>, String> {
+/// The arguments with every `@file` in `fs` replaced by its GNU-tokenized
+/// contents, recursively.
+pub fn expand_response_files(
+    fs: &dyn FileSystem,
+    arguments: Vec<OsString>,
+) -> Result<Vec<OsString>, String> {
     let mut expanded = Vec::new();
-    expand_into(arguments, &mut expanded, 0)?;
+    expand_into(fs, arguments, &mut expanded, 0)?;
     Ok(expanded)
 }
 
 fn expand_into(
+    fs: &dyn FileSystem,
     arguments: Vec<OsString>,
     expanded: &mut Vec<OsString>,
     depth: u32,
@@ -319,9 +357,12 @@ fn expand_into(
             .and_then(|argument| argument.strip_prefix('@'))
         {
             Some(path) => {
-                let text = fs::read_to_string(path)
+                let text = fs
+                    .read(Path::new(path))
+                    .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
                     .map_err(|error| format!("cannot read response file {path}: {error}"))?;
                 expand_into(
+                    fs,
                     tokenize_gnu(&text)
                         .into_iter()
                         .map(OsString::from)
@@ -376,9 +417,10 @@ pub fn tokenize_gnu(text: &str) -> Vec<String> {
     tokens
 }
 
-/// Every input of the link: files named as arguments and `-l` libraries on
-/// the `-L` paths, in argument order.
-pub fn inputs(arguments: &[OsString]) -> Vec<PathBuf> {
+/// Every input of the link in `fs`: files named as arguments and `-l`
+/// libraries on the `-L` paths, in argument order.
+pub fn inputs(fs: &dyn FileSystem, arguments: &[OsString]) -> Vec<PathBuf> {
+    let is_file = |path: &Path| matches!(fs.kind(path), Ok(Some(Kind::File)));
     let mut search = Vec::new();
     let mut libraries = Vec::new();
     let mut files = Vec::new();
@@ -415,12 +457,12 @@ pub fn inputs(arguments: &[OsString]) -> Vec<PathBuf> {
         if let Some(found) = search
             .iter()
             .flat_map(|directory| names.iter().map(move |name| directory.join(name)))
-            .find(|path| path.is_file())
+            .find(|path| is_file(path))
         {
             files.push(found);
         }
     }
-    files.retain(|path| path.is_file());
+    files.retain(|path| is_file(path));
     files
 }
 
@@ -452,17 +494,18 @@ pub fn is_zeroed_input(zeroed: &[String], name: &str) -> bool {
 /// a thin archive and LLVM bitcode are refused by name; see
 /// [`inspect_inputs`].
 pub fn check_inputs(
+    fs: &dyn FileSystem,
     arguments: &[OsString],
     zeroed: &[String],
 ) -> Result<Vec<InitializedZeroSection>, String> {
-    inspect_inputs(arguments, zeroed).map(|inspection| inspection.violations)
+    inspect_inputs(fs, arguments, zeroed).map(|inspection| inspection.violations)
 }
 
 /// What the link check read from the link's inputs.
 #[derive(Default)]
-struct Inspection {
+pub(crate) struct Inspection {
     violations: Vec<InitializedZeroSection>,
-    sections: Vec<InputSection>,
+    pub(crate) sections: Vec<InputSection>,
     /// Each input that is no ELF object, named with what lld does with it.
     notes: Vec<String>,
 }
@@ -470,10 +513,15 @@ struct Inspection {
 /// Every input of the link, checked: an ELF object's sections are read, an
 /// input that is no ELF is noted (lld reads it as a linker script), and an
 /// input the check cannot read is refused by name with its reason.
-fn inspect_inputs(arguments: &[OsString], zeroed: &[String]) -> Result<Inspection, String> {
+pub(crate) fn inspect_inputs(
+    fs: &dyn FileSystem,
+    arguments: &[OsString],
+    zeroed: &[String],
+) -> Result<Inspection, String> {
     let mut inspection = Inspection::default();
-    for input in inputs(arguments) {
-        let data = fs::read(&input)
+    for input in inputs(fs, arguments) {
+        let data = fs
+            .read(&input)
             .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
         check_file(&input.display().to_string(), &data, zeroed, &mut inspection)?;
     }

@@ -146,6 +146,7 @@ impl<'a> FrameAudit<'a> {
 }
 
 pub(crate) fn audit(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     image: &Image,
     policy: &StackPolicy,
     elf: CheckedElf,
@@ -168,6 +169,6 @@ pub(crate) fn audit(
             let _ = writeln!(report_text, "failed: {error}");
         }
     }
-    std::fs::write(output.join(report), report_text)?;
+    crate::write_over(fs, output.join(report), report_text)?;
     result
 }

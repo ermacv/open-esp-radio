@@ -1,21 +1,96 @@
-#![allow(clippy::expect_used, reason = "test code: a test may panic")]
-//! Fixtures run only the pinned toolchain, in each test's own directory.
-use std::{collections::HashSet, path::Path, process::Command};
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a test may panic"
+)]
+//! The package's own driver runs the pinned compiler on each fixture. Its
+//! source is held in memory (a memfd the compiler reads by its
+//! `/proc/<pid>/fd` path). The compiler starts at the checkout's root and
+//! writes only its output, into a build directory of this process under
+//! `CARGO_TARGET_TMPDIR`, where a later compile of the same test reads it
+//! (the rlib through `--extern`).
+use std::{
+    collections::HashSet,
+    io::Write as _,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use serde_json::Value;
 
 const TARGET: &str = "riscv32imafc-unknown-none-elf";
 const DRIVER: &str = env!("CARGO_BIN_EXE_oer-tools-image-large-values");
 
+/// The build directory `large-values-<name>-<pid>` of this process, below
+/// the one Cargo gives this package's integration tests, emptied first (an
+/// ended process of this number may have left it); its drop removes it.
+struct Build(PathBuf);
+
+impl Build {
+    fn new(name: &str) -> Self {
+        let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("large-values-{name}-{}", std::process::id()));
+        if let Err(error) = std::fs::remove_dir_all(&directory) {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+        }
+        std::fs::create_dir_all(&directory).expect("the build directory is made");
+        Self(directory)
+    }
+}
+
+impl std::ops::Deref for Build {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Build {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.0)
+            && error.kind() != std::io::ErrorKind::NotFound
+            && !std::thread::panicking()
+        {
+            panic!("remove {}: {error}", self.0.display());
+        }
+    }
+}
+
+/// `bytes` held in memory, and the path another process reads them by.
+fn held(name: &str, bytes: &[u8]) -> (std::fs::File, PathBuf) {
+    use std::os::fd::AsRawFd as _;
+    let mut memory = std::fs::File::from(
+        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).expect("a memfd"),
+    );
+    memory.write_all(bytes).expect("the memfd holds the bytes");
+    let path = PathBuf::from(format!(
+        "/proc/{}/fd/{}",
+        std::process::id(),
+        memory.as_raw_fd()
+    ));
+    (memory, path)
+}
+
+/// The report of the crate `name` of `source`, compiled into `directory`.
+/// The crate stands for this package: the driver reports a crate of the
+/// workspace it is handed, named by its manifest, and the manifest is this
+/// package's own, only named.
 fn compile(directory: &Path, source: &str, name: &str, extra: &[&str]) -> Value {
-    let source_path = directory.join(format!("{name}.rs"));
-    let manifest = directory.join("Cargo.toml");
-    std::fs::write(&manifest, "[package]\nname='fixture'\nversion='0.1.0'\n")
-        .expect("compiler fixture data is valid");
-    std::fs::write(&source_path, source).expect("compiler fixture data is valid");
+    let (_source, source_path) = held(name, source.as_bytes());
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = package
+        .join("Cargo.toml")
+        .canonicalize()
+        .expect("the package has its manifest");
     let output = Command::new(DRIVER)
+        .current_dir(package.join("../../.."))
         .arg("rustc")
         .arg(&source_path)
+        .arg(format!(
+            "--remap-path-prefix={}={name}.rs",
+            source_path.display()
+        ))
         .args(["--crate-name", name, "--crate-type=lib", "--edition=2024"])
         .args(["--target", TARGET, "--emit=link", "--out-dir"])
         .arg(directory)
@@ -28,7 +103,7 @@ fn compile(directory: &Path, source: &str, name: &str, extra: &[&str]) -> Value 
         .args(extra)
         .env("OER_LARGE_VALUES_TARGET", TARGET)
         .env("OER_LARGE_VALUES_LIMIT", "4096")
-        .env("CARGO_MANIFEST_DIR", directory)
+        .env("CARGO_MANIFEST_DIR", package)
         .env(
             "OER_LARGE_VALUES_WORKSPACE",
             serde_json::to_string(&[manifest]).expect("compiler fixture data is valid"),
@@ -50,9 +125,9 @@ fn compile(directory: &Path, source: &str, name: &str, extra: &[&str]) -> Value 
 
 #[test]
 fn reports_concrete_values_and_call_operands_with_source_locations() {
-    let directory = tempfile::tempdir().expect("compiler fixture data is valid");
+    let directory = Build::new("values");
     let source = include_str!("fixtures/values.rs");
-    let report = compile(directory.path(), source, "values", &[]);
+    let report = compile(&directory, source, "values", &[]);
     assert_eq!(report["errors"], serde_json::json!([]));
     let records = report["records"]
         .as_array()
@@ -132,21 +207,18 @@ fn reports_concrete_values_and_call_operands_with_source_locations() {
 
 #[test]
 fn sees_a_capped_foreign_generic_instantiated_by_a_workspace_crate() {
-    let directory = tempfile::tempdir().expect("compiler fixture data is valid");
+    let directory = Build::new("capped-foreign-generic");
     let source = "#![no_std]\n#[inline(never)] pub fn generic<T: Copy>(x: &T) { let y = *x; core::hint::black_box(&y); }";
-    let report = compile(directory.path(), source, "foreign", &["--cap-lints=allow"]);
+    let report = compile(&directory, source, "foreign", &["--cap-lints=allow"]);
     assert!(
         report["records"]
             .as_array()
             .expect("compiler fixture data is valid")
             .is_empty()
     );
-    let external = format!(
-        "foreign={}",
-        directory.path().join("libforeign.rlib").display()
-    );
+    let external = format!("foreign={}", directory.join("libforeign.rlib").display());
     let report = compile(
-        directory.path(),
+        &directory,
         "#![no_std]\n#[inline(never)] pub fn caller(value: &[u8; 8192]) { foreign::generic(value); }",
         "consumer",
         &["--extern", &external],
@@ -165,19 +237,16 @@ fn sees_a_capped_foreign_generic_instantiated_by_a_workspace_crate() {
 
 #[test]
 fn imported_constructor_arguments_and_returns_need_no_exported_mir_body() {
-    let directory = tempfile::tempdir().expect("constructor fixture");
+    let directory = Build::new("imported-constructor");
     compile(
-        directory.path(),
+        &directory,
         "#![no_std]\npub enum Envelope<T> { Item(T) }",
         "foreign",
         &["--cap-lints=allow"],
     );
-    let external = format!(
-        "foreign={}",
-        directory.path().join("libforeign.rlib").display()
-    );
+    let external = format!("foreign={}", directory.join("libforeign.rlib").display());
     let report = compile(
-        directory.path(),
+        &directory,
         "#![no_std]\n#[inline(never)] pub fn constructor() -> fn([u8;8192])->foreign::Envelope<[u8;8192]> { foreign::Envelope::Item }",
         "consumer",
         &["--extern", &external],

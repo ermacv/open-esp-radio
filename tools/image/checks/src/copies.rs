@@ -412,18 +412,19 @@ pub fn copies(
     })
 }
 
-/// The copy sites a build wrote to `path` ([`RUNTIME_JSON`]).
+/// The copy sites a build wrote to `path` ([`RUNTIME_JSON`]) on the host:
+/// a thin line over [`parse`], whose path signature wifi-load reads.
 pub fn read(path: &Path) -> Result<Copies> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let copies: Copies =
-        serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    parse(&bytes).map_err(|error| format!("{}: {error}", path.display()).into())
+}
+
+/// The copy sites of the [`RUNTIME_JSON`] bytes `bytes`; a record of
+/// another schema is refused.
+pub fn parse(bytes: &[u8]) -> Result<Copies> {
+    let copies: Copies = serde_json::from_slice(bytes)?;
     if copies.schema != SCHEMA {
-        return Err(format!(
-            "{}: schema {}, this reader takes {SCHEMA}",
-            path.display(),
-            copies.schema
-        )
-        .into());
+        return Err(format!("schema {}, this reader takes {SCHEMA}", copies.schema).into());
     }
     Ok(copies)
 }
@@ -431,6 +432,7 @@ pub fn read(path: &Path) -> Result<Copies> {
 /// Write the reports of `image` into `output`, naming the roots of `roots`
 /// that reach each site; `None` when the roots were not analysed.
 pub(crate) fn write(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     image: &crate::stack::Image,
     root: &Path,
     output: &Path,
@@ -438,12 +440,14 @@ pub(crate) fn write(
 ) -> Result<()> {
     let symbolizer = oer_tools_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
     let sites = sites(&image.analysis, &image.names);
-    std::fs::write(
+    crate::write_over(
+        fs,
         output.join(RUNTIME_REPORT),
         render(&sites, &image.names, &symbolizer, root, roots),
     )?;
     let copies = copies(image, &sites, &symbolizer, root, roots)?;
-    std::fs::write(
+    crate::write_over(
+        fs,
         output.join(RUNTIME_JSON),
         serde_json::to_vec_pretty(&copies)?,
     )?;

@@ -563,18 +563,21 @@ fn embedded_copy_is_identified_by_bytes_not_section_name() {
 
 #[test]
 fn refresh_cannot_write_inside_its_input_tree() {
-    let directory = tempfile::tempdir().unwrap();
-    let nested = directory.path().join("output");
-    assert!(
-        super::super::refresh(
-            oer_tools_os_process::Parent::test_owner(),
-            directory.path(),
-            &nested,
-            directory.path()
-        )
-        .is_err()
-    );
-    assert!(!nested.exists());
+    let fs = Memory::new();
+    let directory = Path::new("/sizes");
+    fs.create_dir(directory).unwrap();
+    let nested = directory.join("output");
+    let error = super::super::refresh(
+        oer_tools_os_process::Parent::test_owner(),
+        &fs,
+        directory,
+        &nested,
+        directory,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("must be separate"), "{error}");
+    assert_eq!(fs.kind(&nested).unwrap(), None);
 }
 
 #[test]
@@ -622,23 +625,25 @@ fn embedded_runtime_alignment_is_not_own_bootstrap_code() {
 
 #[test]
 fn refresh_accepts_a_new_output_tree_without_creating_it_on_input_error() {
-    let directory = tempfile::tempdir().unwrap();
-    let input = directory.path().join("input");
-    std::fs::create_dir(&input).unwrap();
-    std::fs::write(input.join(super::super::FILE), r#"{"schema":99}"#).unwrap();
-    let output = directory.path().join("new/nested/output");
+    let fs = Memory::new();
+    let directory = Path::new("/sizes");
+    let input = directory.join("input");
+    fs.put(&input.join(super::super::FILE), br#"{"schema":99}"#)
+        .unwrap();
+    let output = directory.join("new/nested/output");
     let error = super::super::refresh(
         oer_tools_os_process::Parent::test_owner(),
+        &fs,
         &input,
         &output,
-        directory.path(),
+        directory,
     )
     .unwrap_err();
     assert!(
         error.to_string().contains("unsupported source schema"),
         "{error}"
     );
-    assert!(!output.exists());
+    assert_eq!(fs.kind(&directory.join("new")).unwrap(), None);
 }
 
 #[test]

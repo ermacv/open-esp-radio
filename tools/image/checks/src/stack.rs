@@ -39,6 +39,7 @@ use oer_tools_image_stack::{
 use oer_tools_os_process::Parent;
 
 use crate::stack::budget::{Budget, LIMITS};
+use oer_portable_clock::Clock;
 
 pub use coverage::{Coverage, CoverageCategory, CoveragePolicy, CoverageReview};
 #[cfg(test)]
@@ -86,6 +87,14 @@ pub fn bound_state(
 
 /// The runtime task stacks' report.
 pub const RUNTIME_REPORT: &str = "runtime-stack.txt";
+/// What a standalone analysis of an image runs on: the clock it is timed on
+/// and the file system that holds the image, its inputs and its reports.
+#[derive(Clone, Copy)]
+pub struct Environment<'a> {
+    pub clock: &'a Rc<dyn Clock>,
+    pub fs: &'a dyn oer_tools_os_durable::FileSystem,
+}
+
 /// The bootstrap stack's report.
 pub const BOOTSTRAP_REPORT: &str = "bootstrap-stack.txt";
 
@@ -93,13 +102,15 @@ pub const BOOTSTRAP_REPORT: &str = "bootstrap-stack.txt";
 /// `output`, then check them and the frame coverage under `policy`; returns
 /// the warnings they passed with.
 pub fn audit_runtime_stacks(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     image: &Image,
     policy: &StackPolicy,
     output: &Path,
 ) -> Result<Vec<String>> {
-    let stacks = StackAudit::of(image, policy, &policy.runtime_task_stacks())?;
-    std::fs::write(output.join(RUNTIME_REPORT), stacks.render())?;
-    std::fs::write(
+    let stacks = StackAudit::of(fs, image, policy, &policy.runtime_task_stacks())?;
+    crate::write_over(fs, output.join(RUNTIME_REPORT), stacks.render())?;
+    crate::write_over(
+        fs,
         output.join(reachability::RUNTIME_REPORT),
         stacks.render_reachability(image, policy),
     )?;
@@ -110,6 +121,7 @@ pub fn audit_runtime_stacks(
 /// `output`, then check it under `policy`. Returns the warnings it passed
 /// with; `None` when the policy names no bootstrap stack.
 pub fn audit_bootstrap_stack(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     image: &Image,
     policy: &StackPolicy,
     output: &Path,
@@ -118,14 +130,16 @@ pub fn audit_bootstrap_stack(
         return Ok(None);
     };
     let audit = StackAudit::of(
+        fs,
         image,
         policy,
         &[oer_tools_chip_profile::policy::StackRoot::bootstrap(
             bootstrap,
         )],
     )?;
-    std::fs::write(output.join(BOOTSTRAP_REPORT), audit.render())?;
-    std::fs::write(
+    crate::write_over(fs, output.join(BOOTSTRAP_REPORT), audit.render())?;
+    crate::write_over(
+        fs,
         output.join(reachability::BOOTSTRAP_REPORT),
         audit.render_reachability(image, policy),
     )?;
@@ -155,20 +169,28 @@ pub struct Image {
     /// The family's selectors, which apply even when an image supplies its
     /// own stack layout.
     pub observed_functions: Vec<String>,
+    /// The clock every analysis of the image is timed on, which its
+    /// constructor's caller passes.
+    pub clock: Rc<dyn Clock>,
 }
 
 impl Image {
     /// The analysis of `elf` with the chip's pinned ROM ELF and its
     /// reviewed summaries (`[rom]` of the chip profile).
-    /// A missing ROM ELF is fetched by programs started under `parent`.
+    /// A missing ROM ELF is fetched by programs started under `parent`; the
+    /// analysis' deadline is on `clock`.
     pub fn read(
         parent: Parent,
+        clock: &Rc<dyn Clock>,
+        fs: &dyn oer_tools_os_durable::FileSystem,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
     ) -> Result<Self> {
         Self::read_with_inputs(
             parent,
+            clock,
+            fs,
             root,
             profile,
             elf,
@@ -180,14 +202,17 @@ impl Image {
     /// after the final link, since placement can change its first-pass bytes.
     pub fn read_with_inputs(
         parent: Parent,
+        clock: &Rc<dyn Clock>,
+        fs: &dyn oer_tools_os_durable::FileSystem,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
-        let elf = std::fs::read(elf)
+        let elf = fs
+            .read(elf)
             .map_err(|error| format!("cannot read {}: {error}", elf.display()))?;
-        Self::of_bytes_with_inputs(parent, root, profile, elf, inputs)
+        Self::of_bytes_with_inputs(parent, clock, fs, root, profile, elf, inputs)
     }
 
     /// Hold the interrupt stacks to `policy`'s margin: the image's own, where
@@ -207,12 +232,16 @@ impl Image {
     /// [`Self::read`] of the ELF bytes `elf`.
     pub fn of_bytes(
         parent: Parent,
+        clock: &Rc<dyn Clock>,
+        fs: &dyn oer_tools_os_durable::FileSystem,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
     ) -> Result<Self> {
         Self::of_bytes_with_inputs(
             parent,
+            clock,
+            fs,
             root,
             profile,
             elf,
@@ -222,6 +251,8 @@ impl Image {
 
     fn of_bytes_with_inputs(
         parent: Parent,
+        clock: &Rc<dyn Clock>,
+        fs: &dyn oer_tools_os_durable::FileSystem,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
@@ -235,22 +266,21 @@ impl Image {
         })?;
         let rom_path = oer_tools_pins_artifacts::artifacts::ensure_with_inputs(
             parent,
+            fs,
             root,
             &profile.facts.id,
             &rom.elf,
             inputs,
         )?;
-        let rom_elf = inputs.read(&oer_tools_os_durable::Host, &rom_path)?;
+        let rom_elf = inputs.read(fs, &rom_path)?;
         let summaries = match &rom.summaries {
-            Some(path) => parse_summaries(
-                &inputs.read_to_string(&oer_tools_os_durable::Host, &root.join(path))?,
-            )?,
+            Some(path) => parse_summaries(&inputs.read_to_string(fs, &root.join(path))?)?,
             None => Vec::new(),
         };
         let contract = match (&profile.facts.memory, &profile.facts.interrupts) {
             (Some(_), Some(_)) => {
                 let policy = oer_tools_chip_profile::policy::StackPolicy::load_with_inputs(
-                    &oer_tools_os_durable::Host,
+                    fs,
                     &root.join(profile.stack_policy()),
                     inputs,
                 )?;
@@ -258,24 +288,22 @@ impl Image {
             }
             _ => None,
         };
-        let mut image = Self::new(elf, &[&rom_elf], &summaries, contract)?;
+        let mut image = Self::new(clock, elf, &[&rom_elf], &summaries, contract)?;
         image.observed_functions = profile.facts.observed_functions.clone();
         Ok(image)
     }
 
     /// The analysis of `elf` with its `companions` and their `summaries`,
-    /// within the [`budget`] of one image analysis.
+    /// within the [`budget`] of one image analysis on `clock`.
     fn new(
+        clock: &Rc<dyn Clock>,
         elf: Vec<u8>,
         companions: &[&[u8]],
         summaries: &[Summary],
         contract: Option<Contract>,
     ) -> Result<Self> {
         let memory = WorkingMemory::new(LIMITS.working_memory_bytes)?;
-        let mut control = Budget::new(
-            LIMITS.work_units,
-            std::time::Duration::from_millis(LIMITS.timeout_ms),
-        );
+        let mut control = Budget::of_image(&**clock)?;
         // The image's and its companions' bytes are the analysis's too: its
         // DWARF reads borrow them.
         let input = elf.len()
@@ -397,6 +425,7 @@ impl Image {
             resources: Box::new(budget::resources(0, 0, Default::default())),
             retained_bytes: 0,
             observed_functions: Vec::new(),
+            clock: Rc::clone(clock),
         };
         let mut limited = oer_tools_analysis_riscv_model::AnalysisLimited::default();
         for (&address, function) in &image.analysis.functions {
@@ -417,13 +446,10 @@ impl Image {
     /// existing limits. Bounds outlive their builder's operation, like Image.
     pub(crate) fn with_bounds<T>(
         &self,
-        build: impl FnOnce(&mut Ledger<'_>, &mut Budget) -> Result<T>,
+        build: impl FnOnce(&mut Ledger<'_>, &mut Budget<'_>) -> Result<T>,
     ) -> Result<(T, u64)> {
         let memory = WorkingMemory::new(LIMITS.working_memory_bytes)?;
-        let mut control = Budget::new(
-            LIMITS.work_units,
-            std::time::Duration::from_millis(LIMITS.timeout_ms),
-        );
+        let mut control = Budget::of_image(&*self.clock)?;
         let _retained = memory.reserve(self.retained_bytes, control.position())?;
         let mut keep = Ledger::new(&memory, &mut control)?;
         let value = build(&mut keep, &mut control)?;
@@ -560,12 +586,15 @@ impl StackAudit {
         }
         roots
     }
+    /// The audit of `stacks` of `image` under `policy`, whose coverage
+    /// reviews are in `fs`.
     pub(crate) fn of(
+        fs: &dyn oer_tools_os_durable::FileSystem,
         image: &Image,
         policy: &StackPolicy,
         stacks: &[oer_tools_chip_profile::policy::StackRoot<'_>],
     ) -> Result<Self> {
-        let coverage = CoveragePolicy::load(policy.stacks()?.coverage_policy)?
+        let coverage = CoveragePolicy::load(fs, policy.stacks()?.coverage_policy)?
             .coverage(&image.functions, &image.stack_sizes)?;
         let ((bounds, task_bounds), witness_memory_peak) = image.with_bounds(|keep, control| {
             let mut bounds = Vec::new();

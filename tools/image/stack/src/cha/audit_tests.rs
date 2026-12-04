@@ -3,38 +3,10 @@ use crate::Analysis;
 use crate::cha::locations::Locations;
 use crate::dwarf::Reader;
 use crate::dwarf::locations::{LocalLocations, LocationQueries};
-use crate::tests::{compiled, ledger, typed_debug, with_facts};
+use crate::tests::{fixture, ledger, typed_debug, with_facts};
 use crate::{StorageEvidence, UnknownUse, audit_function_addresses};
 use oer_tools_analysis_elf::dwarf::gimli;
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, UnknownCallBehavior, WorkingMemory};
-
-const PROGRAM: &str = r#"
-#![no_std]
-#![no_main]
-use core::hint::black_box;
-
-#[repr(C)]
-pub struct Callbacks { marker: u32, run: fn(u32) -> u32 }
-#[inline(never)]
-fn target(value: u32) -> u32 { black_box(value.wrapping_add(1)) }
-#[inline(never)]
-fn different(value: u16) -> u16 { black_box(value.wrapping_add(2)) }
-#[unsafe(no_mangle)]
-pub static CALLBACKS: Callbacks = Callbacks { marker: 7, run: target };
-#[unsafe(no_mangle)]
-pub static OTHER: fn(u16) -> u16 = different;
-#[unsafe(no_mangle)]
-pub extern "C" fn _start(value: u32, callbacks: &Callbacks) -> u32 {
-    (callbacks.run)(value).wrapping_add(callbacks.marker)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn keep() -> *const Callbacks {
-    black_box(&OTHER);
-    &CALLBACKS
-}
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! { loop {} }
-"#;
 
 fn named(analysis: &Analysis, needle: &str) -> u32 {
     analysis
@@ -53,7 +25,7 @@ fn named(analysis: &Analysis, needle: &str) -> u32 {
 
 #[test]
 fn a_pointer_parameter_names_its_function_field_at_the_load() {
-    let elf = compiled(PROGRAM);
+    let elf = fixture("audit-program");
     let (_, types) = typed_debug(&elf);
     with_facts(&elf, |image| {
         let mut keep = ledger();
@@ -87,7 +59,7 @@ fn a_pointer_parameter_names_its_function_field_at_the_load() {
 
 #[test]
 fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
-    let elf = compiled(PROGRAM);
+    let elf = fixture("audit-program");
     let (_, mut types) = typed_debug(&elf);
     let pointer = *types
         .types
@@ -155,7 +127,7 @@ fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
 
 #[test]
 fn an_optimized_out_piece_does_not_shift_the_next_stack_field() {
-    let elf = compiled(PROGRAM);
+    let elf = fixture("audit-program");
     let (_, types) = typed_debug(&elf);
     let ty = types
         .types
@@ -213,7 +185,7 @@ fn an_optimized_out_piece_does_not_shift_the_next_stack_field() {
 
 #[test]
 fn reading_locations_respects_the_work_budget() {
-    let elf = compiled(PROGRAM);
+    let elf = fixture("audit-program");
     let (_, mut types) = crate::tests::debug(&elf);
     let analysis = crate::tests::analyze(&elf, &[], &[]).unwrap();
     let queries = with_facts(&elf, |image| {
@@ -227,22 +199,6 @@ fn reading_locations_respects_the_work_budget() {
     .expect_err("cancelled while walking DWARF");
     assert_eq!(error.code, ErrorCode::TimedOut);
     assert!(types.locations.is_none(), "a cancelled read keeps nothing");
-}
-
-fn global_program() -> String {
-    PROGRAM
-        .replace("pub static CALLBACKS:", "pub static mut CALLBACKS:")
-        .replace("    &CALLBACKS", "    core::ptr::addr_of!(CALLBACKS)")
-        .replace(
-            "    black_box(&OTHER);",
-            "    black_box(global as extern \"C\" fn(u32) -> u32); black_box(&OTHER);",
-        )
-        + r#"
-#[unsafe(no_mangle)]
-pub extern "C" fn global(value: u32) -> u32 {
-    (unsafe { core::ptr::read_volatile(core::ptr::addr_of!(CALLBACKS.run)) })(value)
-}
-"#
 }
 
 fn check_global(elf: &[u8], expected: bool, reason: Option<UnknownUse>) {
@@ -268,23 +224,26 @@ fn check_global(elf: &[u8], expected: bool, reason: Option<UnknownUse>) {
 
 #[test]
 fn the_resolver_uses_all_storage_types_including_a_signature_cast() {
-    let source = global_program();
-    check_global(&compiled(&source), false, None);
-    // Keep both incompatible and compatible storage uses of the same function.
-    let source = source.replace("pub static OTHER: fn(u16) -> u16 = different;", "pub static OTHER: fn(u16) -> u16 = different;\n#[unsafe(no_mangle)]\npub static CAST: fn(u32) -> u32 = unsafe { core::mem::transmute(different as fn(u16) -> u16) };").replace("black_box(&OTHER);", "black_box(&OTHER); black_box(&CAST);");
-    check_global(&compiled(&source), true, None);
+    check_global(&fixture("audit-global"), false, None);
+    // Keep both incompatible and compatible storage uses of the same
+    // function: `CAST` transmutes it to another signature.
+    check_global(&fixture("audit-global-signature-cast"), true, None);
 }
 
 #[test]
 fn the_resolver_keeps_one_unknown_write_among_known_uses() {
-    let source = global_program().replace("pub static OTHER:", "static mut ERASED: usize = 0;\npub static OTHER:").replace("black_box(&OTHER);", "black_box(&OTHER); unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(ERASED), different as *const () as usize); }");
-    check_global(&compiled(&source), true, Some(UnknownUse::UnknownWrite));
+    // `ERASED` receives the function's address by a volatile write.
+    check_global(
+        &fixture("audit-global-unknown-write"),
+        true,
+        Some(UnknownUse::UnknownWrite),
+    );
 }
 
 #[test]
 fn the_resolver_keeps_an_addend_among_exact_typed_uses() {
-    let source = global_program().replace("pub static OTHER: fn(u16) -> u16 = different;", "pub static OTHER: fn(u16) -> u16 = different;\n#[unsafe(no_mangle)]\npub static EXTRA: fn(u16) -> u16 = different;").replace("black_box(&OTHER);", "black_box(&OTHER); black_box(&EXTRA);");
-    let mut elf = compiled(&source);
+    // `EXTRA` stores the function a second time.
+    let mut elf = fixture("audit-global-addend");
     let (rela_at, word_at, target) = {
         let file = oer_tools_analysis_elf::Elf::parse(&elf).unwrap();
         let extra = file.symbols().find(|s| s.name == "EXTRA").unwrap();
@@ -317,8 +276,9 @@ fn the_resolver_keeps_an_addend_among_exact_typed_uses() {
 
 #[test]
 fn type_facts_from_another_elf_are_rejected_even_with_matching_die_offsets() {
-    let elf = compiled(&global_program());
-    let other = compiled(&global_program().replace("marker: 7", "marker: 8"));
+    let elf = fixture("audit-global");
+    // The same program with another marker value.
+    let other = fixture("audit-global-marker-8");
     let (_, types) = typed_debug(&other);
     with_facts(&elf, |image| {
         let mut keep = ledger();
@@ -341,7 +301,7 @@ fn type_facts_from_another_elf_are_rejected_even_with_matching_die_offsets() {
 
 #[test]
 fn no_address_evidence_and_empty_sets_never_prove_unreachability() {
-    let elf = compiled(&global_program());
+    let elf = fixture("audit-global");
     let (_, types) = typed_debug(&elf);
     with_facts(&elf, |image| {
         let mut keep = ledger();
@@ -390,7 +350,7 @@ fn no_address_evidence_and_empty_sets_never_prove_unreachability() {
 
 #[test]
 fn missing_dwarf_supplies_no_exclusion_or_unreachable_call_proof() {
-    let mut elf = compiled(&global_program());
+    let mut elf = fixture("audit-global");
     // Hide all debug sections from the reader, keeping the code/relocations.
     let names = {
         let file = oer_tools_analysis_elf::Elf::parse(&elf).unwrap();
@@ -442,19 +402,9 @@ fn missing_dwarf_supplies_no_exclusion_or_unreachable_call_proof() {
 
 #[test]
 fn merged_symbols_share_every_known_and_unknown_address_use() {
-    let source = global_program()
-        .replace("#[unsafe(no_mangle)]\npub static OTHER:", "#[unsafe(no_mangle)]\npub static ALIAS: fn(i32) -> i32 = alias;\n#[unsafe(no_mangle)]\npub static OTHER:")
-        .replace("black_box(&OTHER);", "black_box(&OTHER); black_box(&ALIAS); black_box(alias as *const () as usize);")
-        + r#"
-#[unsafe(no_mangle)]
-#[inline(never)]
-pub fn alias(value: i32) -> i32 { black_box(value.wrapping_add(1)) }
-"#;
-    let source = source.replace(
-        "#[inline(never)]\nfn target",
-        "#[unsafe(no_mangle)]\n#[inline(never)]\npub fn target",
-    );
-    let elf = compiled(&source);
+    // `ALIAS` stores `alias`, exported, whose address is also used as a
+    // number, and `target` is exported.
+    let elf = fixture("audit-merged-symbols");
     with_facts(&elf, |image| {
         let mut keep = ledger();
         let analysis = crate::analyze(
@@ -496,7 +446,7 @@ pub fn alias(value: i32) -> i32 { black_box(value.wrapping_add(1)) }
 
 #[test]
 fn the_common_audit_obeys_work_and_memory_budgets() {
-    let elf = compiled(PROGRAM);
+    let elf = fixture("audit-program");
     let (_, types) = typed_debug(&elf);
     with_facts(&elf, |image| {
         let analysis = crate::analyze(
@@ -531,7 +481,8 @@ fn the_common_audit_obeys_work_and_memory_budgets() {
 
 #[test]
 fn a_missing_parameter_type_does_not_exclude_a_candidate() {
-    let mut elf = compiled(&global_program().replace("u16", "u32"));
+    // The global program with every `u16` a `u32`.
+    let mut elf = fixture("audit-missing-parameter-type");
     let (other_address, call_address) = {
         let file = oer_tools_analysis_elf::Elf::parse(&elf).unwrap();
         let address = |name| file.symbols().find(|s| s.name == name).unwrap().address as u32;

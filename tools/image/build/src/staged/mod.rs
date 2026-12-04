@@ -43,7 +43,7 @@ pub(crate) struct CompileInput<'a> {
     /// The highest hot level the image takes.
     hot: Option<oer_tools_image_checks::linker::hot::Level>,
     output: &'a Path,
-    log: &'a BuildLog,
+    log: &'a BuildLog<'a>,
 }
 
 pub(crate) struct Compiled {
@@ -109,7 +109,7 @@ pub(crate) fn build<H: Hold>(
     let mut bundle = ImageBundle::new(&output, profile, flash, build);
     bundle.purpose = spec.purpose;
     bundle.layout_seed = spec.layout_seed;
-    let log = BuildLog::create(parent, &output.join(files::BUILD_LOG))?;
+    let log = BuildLog::create(parent, fs, &output.join(files::BUILD_LOG))?;
     // The image's declared harts resolve the policy's launch templates.
     // The image's own interrupt-stack margin, where it sets one, its choice
     // of the guard, and its task stacks' reserve under a proven bound.
@@ -154,9 +154,13 @@ pub(crate) fn build<H: Hold>(
         .memory
         .as_ref()
         .ok_or("a staged bootstrap needs its SRAM map")?;
-    let placement =
-        oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &bootstrap_elf)
-            .map_err(|error| log.failed("bootstrap cache-off placement", error))?;
+    let placement = fs
+        .read(&bootstrap_elf)
+        .map_err(|error| format!("{}: {error}", bootstrap_elf.display()).into())
+        .and_then(|elf| {
+            oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &elf)
+        })
+        .map_err(|error| log.failed("bootstrap cache-off placement", error))?;
     write_new(
         fs,
         &output.join(oer_tools_image_checks::placement::BOOTSTRAP_REPORT),
@@ -174,10 +178,15 @@ pub(crate) fn build<H: Hold>(
             .push(format!("large-values report: {error}")),
     }
     if let Some(checks) = &spec.checks {
+        // The analysis is timed on the host's monotonic clock.
+        let clock: std::rc::Rc<dyn oer_portable_clock::Clock> =
+            std::rc::Rc::new(oer_tools_os_clock::HostClock::new());
         let outcome = checks
             .bootstrap(
                 parent,
                 &crate::CheckInput {
+                    clock: &clock,
+                    fs,
                     root,
                     profile,
                     policy: &policy,

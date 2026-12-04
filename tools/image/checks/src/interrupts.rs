@@ -19,6 +19,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 
 use crate::stack::budget::{Budget, LIMITS};
 use crate::stack::{ADMITTED, Image, contract::Contract};
+use oer_portable_clock::Clock;
 use oer_tools_analysis_riscv_model::{Ledger, RunControl, WorkingMemory};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 
@@ -28,9 +29,10 @@ mod classes;
 pub use classes::{Breach, CachedData, Finding};
 mod code;
 pub use code::CodePlacement;
-#[cfg(test)]
-pub(crate) use code::tests::same_level_handler_placement;
 pub(crate) mod allocation;
+/// The synthetic analyses of the unit tests and of `test_support`.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod fixture;
 mod guard;
 pub use allocation::LinkedStack;
 
@@ -716,9 +718,12 @@ fn reject_unstacked_cores(
 /// Bound every hart's interrupt stack of the runtime ELF bytes `elf`, with
 /// the pinned ROM of the repository at `root`. A hart whose linked stack is
 /// empty is one the image's stack policy declares unused, which the image
-/// gate proved at build time; it has no stack to bound.
+/// gate proved at build time; it has no stack to bound. The analysis'
+/// deadline is on `clock`.
 pub fn interrupt_stacks(
     parent: oer_tools_os_process::Parent,
+    clock: &std::rc::Rc<dyn Clock>,
+    fs: &dyn oer_tools_os_durable::FileSystem,
     root: &Path,
     profile: &oer_tools_chip_profile::Profile,
     elf: Vec<u8>,
@@ -739,7 +744,7 @@ pub fn interrupt_stacks(
         }
         contract.harts = harts;
     }
-    interrupt_stacks_of(&Image::of_bytes(parent, root, &profile, elf)?)
+    interrupt_stacks_of(&Image::of_bytes(parent, clock, fs, root, &profile, elf)?)
 }
 
 /// [`interrupt_stacks`] of an analysed runtime image.
@@ -765,10 +770,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
     };
     let field = |(offset, size): (u32, u32)| Field { offset, size };
     let memory = WorkingMemory::new(LIMITS.working_memory_bytes)?;
-    let mut control = Budget::new(
-        LIMITS.work_units,
-        std::time::Duration::from_millis(LIMITS.timeout_ms),
-    );
+    let mut control = Budget::of_image(&*image.clock)?;
     let _retained = memory.reserve(image.retained_bytes, control.position())?;
     let mut keep = Ledger::new(&memory, &mut control)?;
     let facts = ImageFacts::new(elf, &[], &memory, &mut control)?;
@@ -1274,27 +1276,11 @@ pub(crate) mod tests {
     use super::*;
     use oer_tools_image_stack::Assumption;
 
-    fn contract() -> Contract {
-        oer_chips_family_facts::tracked::ids()
-            .into_iter()
-            .map(crate::stack::contract::tracked_profile)
-            .find_map(|profile| {
-                let margin = crate::stack::contract::tracked_margin(&profile.facts.id);
-                Contract::of(&profile, margin)
-            })
-            .expect("a chip names an interrupt contract")
-    }
+    pub(crate) use super::fixture::{contract, ledger, partial};
 
     /// The `TIMER` slot's handler: in the contract's SRAM.
     fn timer() -> u32 {
         contract().memory.sram.origin() + 0x1000
-    }
-
-    pub(super) fn ledger() -> Ledger<'static> {
-        let memory = Box::leak(Box::new(
-            WorkingMemory::new(LIMITS.working_memory_bytes).unwrap(),
-        ));
-        Ledger::new(memory, &mut || Ok(())).unwrap()
     }
 
     pub(super) fn stacks(handlers: Vec<(u32, Vec<u32>)>) -> InterruptStacks {
@@ -1308,69 +1294,6 @@ pub(crate) mod tests {
             summaries: BTreeSet::new(),
             handlers,
             names: BTreeMap::from([(timer(), "TIMER".to_owned())]),
-            frames: BTreeMap::new(),
-            level_writers: Vec::new(),
-            handler_code: HandlerCode::default(),
-            code_placement: CodePlacement::default(),
-            panic_code: HandlerCode::default(),
-            panic_hook_data: Vec::new(),
-            contract: contract(),
-            table: Vec::new(),
-            misplaced: Vec::new(),
-            exemptions: Vec::new(),
-            hardware: Vec::new(),
-            waived: Vec::new(),
-            strict_data: Vec::new(),
-        }
-    }
-
-    pub(crate) fn partial(partial: u64) -> InterruptStacks {
-        let bound = oer_tools_image_stack::Bound {
-            root: 0,
-            bytes: None,
-            partial,
-            unresolved: Vec::new(),
-            path: Vec::new(),
-            level_drops: Vec::new(),
-            assumptions: BTreeSet::new(),
-            sites: BTreeMap::new(),
-            reached: BTreeSet::new(),
-            predecessors: Default::default(),
-        };
-        let level = oer_tools_image_stack::LevelStack {
-            level: 0,
-            bytes: None,
-            partial,
-            frame: 0,
-            bound,
-        };
-        InterruptStacks {
-            resources: Box::new(crate::stack::budget::resources(0, 0, Default::default())),
-            // The size an image without a proof declares: 0x8000 above the
-            // guard.
-            allocations: BTreeMap::from([(
-                0,
-                LinkedStack {
-                    bottom: u64::from(contract().memory.sram.origin()),
-                    bytes: 0x8000 + 4096,
-                    guard_bytes: 4096,
-                    from_bound: false,
-                },
-            )]),
-            expression_limited_functions: 0,
-            witness_memory_peak: 0,
-            traps: Default::default(),
-            harts: vec![HartStack {
-                core: 0,
-                levels: Vec::new(),
-                exception: level,
-                exception_copies: 1,
-                bytes: None,
-                partial,
-            }],
-            summaries: BTreeSet::new(),
-            handlers: Vec::new(),
-            names: BTreeMap::new(),
             frames: BTreeMap::new(),
             level_writers: Vec::new(),
             handler_code: HandlerCode::default(),

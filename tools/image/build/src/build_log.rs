@@ -3,19 +3,21 @@
 
 use std::{
     error::Error,
-    fs,
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::{Creation, FileSystem};
 use oer_tools_os_process::{Parent, Program, Stream};
 
 use crate::Result;
 
 /// The log of one image build: every step's standard error, as the terminal
 /// also shows it, so a failure's cause survives the caller's terminal.
-pub struct BuildLog {
+pub struct BuildLog<'a> {
     /// The parent of the steps it runs.
     parent: Parent,
+    /// The file system the log is a file of.
+    fs: &'a dyn FileSystem,
     path: PathBuf,
 }
 
@@ -36,12 +38,15 @@ impl std::fmt::Display for BuildStepFailed {
 
 impl Error for BuildStepFailed {}
 
-impl BuildLog {
-    /// Start an empty log at `path`.
-    pub fn create(parent: Parent, path: &Path) -> Result<Self> {
-        fs::write(path, b"")?;
+impl<'a> BuildLog<'a> {
+    /// Start an empty log at `path` in `fs`: a new file, or the one already
+    /// there emptied.
+    pub fn create(parent: Parent, fs: &'a dyn FileSystem, path: &Path) -> Result<Self> {
+        fs.create(path, oer_tools_os_durable::NEW_FILE_MODE)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(Self {
             parent,
+            fs,
             path: path.to_owned(),
         })
     }
@@ -51,9 +56,9 @@ impl BuildLog {
     }
 
     fn append(&self, text: &str) -> Result<()> {
-        use std::io::Write as _;
-        let mut file = fs::OpenOptions::new().append(true).open(&self.path)?;
-        file.write_all(text.as_bytes())?;
+        self.fs
+            .open_append(&self.path, Creation::Existing)?
+            .write_all(text.as_bytes())?;
         Ok(())
     }
 
@@ -68,10 +73,8 @@ impl BuildLog {
         let stderr = child
             .take_stderr()
             .ok_or("the build step has no standard error")?;
-        let log = self.path.clone();
+        let mut file = self.fs.open_append(&self.path, Creation::Existing).ok();
         let copier = std::thread::spawn(move || -> Vec<String> {
-            use std::io::Write as _;
-            let mut file = fs::OpenOptions::new().append(true).open(&log).ok();
             let mut lines = Vec::new();
             for line in std::io::BufReader::new(stderr)
                 .lines()
@@ -79,7 +82,7 @@ impl BuildLog {
             {
                 eprintln!("{line}");
                 if let Some(file) = file.as_mut() {
-                    let _ = writeln!(file, "{line}");
+                    let _ = file.write_all(format!("{line}\n").as_bytes());
                 }
                 lines.push(line);
             }
@@ -142,6 +145,34 @@ pub fn decisive_line(lines: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_starts_empty_over_an_earlier_one_and_names_a_failed_step() {
+        use oer_tools_os_durable::Memory;
+        let fs = Memory::new();
+        let path = Path::new("/out/build.log");
+        fs.put(path, b"the last build's log").unwrap();
+        let log = BuildLog::create(Parent::test_owner(), &fs, path).unwrap();
+        assert_eq!(fs.read(path).unwrap(), b"");
+        let error = log.failed("encode", "no room".into());
+        assert_eq!(error.to_string(), "encode failed: no room");
+        assert_eq!(fs.read(path).unwrap(), b"==> encode\nno room\n");
+        let fresh = Path::new("/out/fresh.log");
+        BuildLog::create(Parent::test_owner(), &fs, fresh).unwrap();
+        assert_eq!(fs.read(fresh).unwrap(), b"");
+        assert!(
+            BuildLog::create(Parent::test_owner(), &fs, Path::new("/absent/build.log")).is_err()
+        );
+        // A directory under the log's name is refused, and the refusal
+        // names it.
+        fs.put(Path::new("/out/held.log/kept"), b"k").unwrap();
+        let Err(error) = BuildLog::create(Parent::test_owner(), &fs, Path::new("/out/held.log"))
+        else {
+            panic!("a directory is no log");
+        };
+        assert!(error.to_string().starts_with("/out/held.log: "), "{error}");
+        assert_eq!(fs.read(Path::new("/out/held.log/kept")).unwrap(), b"k");
+    }
 
     #[test]
     fn the_decisive_line_prefers_the_espflash_error_id() {

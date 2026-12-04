@@ -1,29 +1,10 @@
 use super::*;
 
-fn merged_program(source: &str) -> String {
-    source.replace(
-        "pub extern \"C\" fn _start(waker: &Waker) {\n    waker.wake_by_ref();\n}",
-        r#"pub extern "C" fn _start(slot: &mut Slot, current: &Waker) -> u32 {
-    let previous = core::mem::replace(&mut slot.waker, Some(current.clone()));
-    slot.count = slot.count.wrapping_add(1);
-    wake_replaced(previous, current);
-    core::hint::black_box(slot.count)
-}
-
-pub struct Slot { count: u32, waker: Option<Waker> }
-
-#[inline(always)]
-fn wake_replaced(previous: Option<Waker>, current: &Waker) {
-    if let Some(previous) = previous && !previous.will_wake(current) {
-        previous.wake();
-    }
-}"#,
-    )
-}
-
 #[test]
 fn pre_823_compiler_shape_proves_both_merged_slots_without_method_scopes() {
-    let elf = compiled(&merged_program(WAKER_PROGRAM));
+    // The waker program whose `_start` replaces a slot's waker and wakes
+    // the one it replaced through an inlined helper.
+    let elf = fixture("pre-823-merged-slots");
     let (dwarf, types) = typed_debug(&elf);
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let table = census(&elf, &dwarf, &types, &analysis).unwrap().unwrap();
@@ -150,8 +131,8 @@ fn option_only_owner(types: &TypeFacts, register: u8, owner: usize, start: u32, 
 
 #[test]
 fn merged_compiler_fixture_with_two_vtables_fails_the_census() {
-    let source = merged_program(&second_vtable_program());
-    let elf = compiled_linking(&source, &["--undefined=keep_other"], "s");
+    // The merged program with a second vtable a kept waker carries.
+    let elf = fixture("merged-two-vtables");
     let (dwarf, types) = typed_debug(&elf);
     let analysis = analyze(&elf, &[], &[]).unwrap();
     assert_eq!(
@@ -162,11 +143,8 @@ fn merged_compiler_fixture_with_two_vtables_fails_the_census() {
 
 #[test]
 fn extracted_wake_replaced_with_two_compiler_tails_remains_unresolved() {
-    let elf = compiled_linking(
-        &merged_program(WAKER_PROGRAM).replace("#[inline(always)]", "#[inline(never)]"),
-        &[],
-        "3",
-    );
+    // The merged program with its helper never inlined, at opt-level 3.
+    let elf = fixture("extracted-wake-two-tails");
     let (dwarf, types) = typed_debug(&elf);
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let table = census(&elf, &dwarf, &types, &analysis).unwrap().unwrap();

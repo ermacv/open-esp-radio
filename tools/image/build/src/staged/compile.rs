@@ -156,10 +156,16 @@ pub(crate) fn cargo(
             Some(checks) => checks,
             None => &prerequisites,
         };
+        // The analysis is timed on the host's monotonic clock.
+        let clock: std::rc::Rc<dyn oer_portable_clock::Clock> =
+            std::rc::Rc::new(oer_tools_os_clock::HostClock::new());
         let outcome = gates
             .runtime(
                 parent,
                 &crate::CheckInput {
+                    clock: &clock,
+                    // The compile's outputs are cargo's, on the host.
+                    fs: &oer_tools_os_durable::Host,
                     root,
                     profile,
                     policy,

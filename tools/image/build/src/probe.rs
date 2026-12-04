@@ -165,7 +165,11 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
     let mut cargo = command(cargo, root, package, target, jobs)?;
     let images = RefCell::new(Vec::new());
     let values = RefCell::new(crate::large_values::Report::new(policy.max_move_bytes));
-    let log = crate::BuildLog::create(parent, &output.join("build.log"))?;
+    let log = crate::BuildLog::create(
+        parent,
+        &oer_tools_os_durable::Host,
+        &output.join("build.log"),
+    )?;
     strict::build_with_retry(
         |invalidate| {
             if invalidate {
@@ -227,6 +231,11 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         let name = elf.file_name().ok_or("probe executable has no file name")?;
         if let Err(error) = oer_tools_image_checks::stack::reachability::probe(
             parent,
+            oer_tools_image_checks::stack::Environment {
+                clock: &(std::rc::Rc::new(oer_tools_os_clock::HostClock::new())
+                    as std::rc::Rc<dyn oer_portable_clock::Clock>),
+                fs: &oer_tools_os_durable::Host,
+            },
             root,
             &profile,
             &policy,

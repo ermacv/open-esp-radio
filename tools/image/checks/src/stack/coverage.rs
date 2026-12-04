@@ -59,8 +59,11 @@ pub struct Coverage {
 }
 
 impl CoveragePolicy {
-    pub fn load(path: &Path) -> Result<Self> {
-        let source = std::fs::read_to_string(path)
+    /// The reviews at `path` in `fs`.
+    pub fn load(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path) -> Result<Self> {
+        let source = fs
+            .read(path)
+            .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
         let policy: Self =
             toml::from_str(&source).map_err(|error| format!("{}: {error}", path.display()))?;
