@@ -312,7 +312,7 @@ impl<'a> MacLocalTime<oer_portable_mmio::Host<'a>> {
     }
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 impl<'a, A: oer_portable_mmio::journal::Answers>
     MacLocalTime<oer_portable_mmio::journal::Journal<'a, A>>
 {
