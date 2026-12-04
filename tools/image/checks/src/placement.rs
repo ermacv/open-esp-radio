@@ -22,10 +22,11 @@ pub const BOOTSTRAP_REPORT: &str = "bootstrap-placement.txt";
 /// internal SRAM, including out-of-line callees from other crates. Explicit
 /// flash payload/reference sections remain sources read outside suspension.
 /// Every allocated section overlapping flash must be a non-writable,
-/// non-executable section on the shared script's exact allowlist.
-pub fn bootstrap(sram: Region, flash: Region, path: &Path) -> Result<String> {
-    let bytes = fs::read(path)?;
-    let elf = oer_tools_analysis_elf::Elf::executable(&bytes)?;
+/// non-executable section on the shared script's exact allowlist. `elf` is
+/// the linked bootstrap's bytes; this is the API the image pipeline and the
+/// shared script's link tests (`tests/placement.rs`) stand behind.
+pub fn bootstrap(sram: Region, flash: Region, elf: &[u8]) -> Result<String> {
+    let elf = oer_tools_analysis_elf::Elf::executable(elf)?;
     let mut violations = Vec::new();
     let mut code_bytes = 0_u64;
     let mut constant_bytes = 0_u64;

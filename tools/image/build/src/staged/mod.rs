@@ -154,9 +154,13 @@ pub(crate) fn build<H: Hold>(
         .memory
         .as_ref()
         .ok_or("a staged bootstrap needs its SRAM map")?;
-    let placement =
-        oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &bootstrap_elf)
-            .map_err(|error| log.failed("bootstrap cache-off placement", error))?;
+    let placement = fs
+        .read(&bootstrap_elf)
+        .map_err(|error| format!("{}: {error}", bootstrap_elf.display()).into())
+        .and_then(|elf| {
+            oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &elf)
+        })
+        .map_err(|error| log.failed("bootstrap cache-off placement", error))?;
     write_new(
         fs,
         &output.join(oer_tools_image_checks::placement::BOOTSTRAP_REPORT),

@@ -136,27 +136,15 @@ const FLASH: Region = match Region::new(0x40000000, 0x20000) {
 };
 
 /// Two objects model an entry calling an out-of-line dependency. The old
-/// layout annotates only the entry; the shared script needs no annotation.
-/// Constants and explicit flash inputs exercise the actual shared script.
-fn bootstrap_fixture(
-    directory: &Path,
-    shared: bool,
-    extra: Option<(&str, object::SectionKind)>,
-) -> std::path::PathBuf {
+/// layout annotates only the entry, so the callee and its constant stay
+/// cached. The shared script's links are `tests/placement.rs`.
+fn bootstrap_fixture(directory: &Path) -> std::path::PathBuf {
     use object::write::Relocation;
     use object::{RelocationFlags, SectionKind};
 
     let make = || Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     let mut entry = make();
-    let code = entry.add_section(
-        Vec::new(),
-        if shared {
-            b".text.entry".to_vec()
-        } else {
-            b".rwtext.entry".to_vec()
-        },
-        SectionKind::Text,
-    );
+    let code = entry.add_section(Vec::new(), b".rwtext.entry".to_vec(), SectionKind::Text);
     // auipc ra, 0; jalr ra, 0(ra); ret
     for word in [0x00000097_u32, 0x000080e7, 0x00008067] {
         entry.append_section_data(code, &word.to_le_bytes(), 4);
@@ -213,10 +201,6 @@ fn bootstrap_fixture(
             ..symbol(name, SymbolSection::Section(section), size as u64)
         });
     }
-    if let Some((name, kind)) = extra {
-        let section = dependency.add_section(Vec::new(), name.as_bytes().to_vec(), kind);
-        dependency.append_section_data(section, &[0x13, 0, 0, 0], 4);
-    }
     let other = directory.join("dependency.o");
     fs::write(&other, dependency.write().unwrap()).unwrap();
 
@@ -225,16 +209,9 @@ fn bootstrap_fixture(
         SRAM.origin(),
         SRAM.length(),
     );
-    let body = if shared {
-        "INCLUDE bootstrap/sections.x"
-    } else {
-        "SECTIONS { .rwtext : { *(.rwtext*) } > SRAM\n .text : { *(.text*) } > ROTEXT\n .rodata : { *(.rodata*) } > RODATA\n .flash.rodata : { *(.psram.runtime.payload) *(.flash.tuning.reference) } > RODATA }"
-    };
+    let body = "SECTIONS { .rwtext : { *(.rwtext*) } > SRAM\n .text : { *(.text*) } > ROTEXT\n .rodata : { *(.rodata*) } > RODATA\n .flash.rodata : { *(.psram.runtime.payload) *(.flash.tuning.reference) } > RODATA }";
     let script = directory.join("fixture.x");
-    let extra_script = extra.map_or_else(String::new, |(name, _)| {
-        format!("SECTIONS {{ {name} : {{ *({name}) }} > RODATA }}")
-    });
-    fs::write(&script, format!("{memory}{body}\n{extra_script}\n")).unwrap();
+    fs::write(&script, format!("{memory}{body}\n")).unwrap();
     let output = directory.join("bootstrap.elf");
     let linker_scripts =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chips/family/platform/layout/linker");
@@ -272,64 +249,10 @@ fn bootstrap_fixture(
 #[test]
 fn an_sram_entry_does_not_excuse_a_cached_callee_or_constant() {
     let temporary = tempfile::tempdir().unwrap();
-    let path = bootstrap_fixture(temporary.path(), false, None);
-    let error = bootstrap(SRAM, FLASH, &path).unwrap_err().to_string();
+    let path = bootstrap_fixture(temporary.path());
+    let error = bootstrap(SRAM, FLASH, &fs::read(path).unwrap())
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("dependency_helper"), "{error}");
     assert!(error.contains("dependency_constant"), "{error}");
-}
-
-#[test]
-fn the_bootstrap_script_places_out_of_line_code_and_constants_in_sram() {
-    let temporary = tempfile::tempdir().unwrap();
-    let path = bootstrap_fixture(temporary.path(), true, None);
-    assert!(
-        bootstrap(SRAM, FLASH, &path)
-            .unwrap()
-            .contains("result=PASS")
-    );
-    let bytes = fs::read(path).unwrap();
-    let elf = oer_tools_analysis_elf::Elf::executable(&bytes).unwrap();
-    for name in ["_start", "dependency_helper", "dependency_constant"] {
-        let symbol = elf.symbol(name).unwrap();
-        assert!(
-            SRAM.contains_range(symbol.address, symbol.address + symbol.size),
-            "{name}"
-        );
-    }
-    for name in ["payload", "reference"] {
-        assert!(
-            !SRAM.contains_range(
-                elf.symbol(name).unwrap().address,
-                elf.symbol(name).unwrap().address + 1
-            ),
-            "{name}"
-        );
-    }
-}
-
-#[test]
-fn flash_data_requires_an_exact_allowlisted_section_and_never_allows_code_or_writes() {
-    use object::SectionKind;
-    for (name, kind, allowed) in [
-        (".unrecognized_constant", SectionKind::ReadOnlyData, false),
-        (".flash.rodata.extra", SectionKind::ReadOnlyData, false),
-        (".metadata", SectionKind::ReadOnlyData, true),
-        (
-            ".flash.tuning.reference.extra",
-            SectionKind::ReadOnlyData,
-            false,
-        ),
-        (".flash.tuning.reference", SectionKind::Text, false),
-        (".flash.tuning.reference", SectionKind::Data, false),
-        (".metadata", SectionKind::Text, false),
-        (".metadata", SectionKind::Data, false),
-    ] {
-        let temporary = tempfile::tempdir().unwrap();
-        let path = bootstrap_fixture(temporary.path(), true, Some((name, kind)));
-        let result = bootstrap(SRAM, FLASH, &path);
-        assert_eq!(result.is_ok(), allowed, "{name} {kind:?}: {result:?}");
-        if let Err(error) = result {
-            assert!(error.to_string().contains(name), "{error}");
-        }
-    }
 }

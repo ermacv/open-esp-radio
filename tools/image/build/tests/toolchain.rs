@@ -305,8 +305,8 @@ fn loader_fixture(
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &output).unwrap();
     let linked = std::fs::read(&output).unwrap();
+    oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &linked).unwrap();
     if split {
         assert!(
             linked == FIXTURE_ELF,

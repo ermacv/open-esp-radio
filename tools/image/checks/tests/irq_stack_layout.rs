@@ -1,4 +1,9 @@
-//! Exercise the production SRAM layout with the pinned RISC-V linker.
+//! Exercise the production SRAM layout with the pinned RISC-V linker. The
+//! product scripts come from the checkout; every other input (the object,
+//! the fragments, the stacks and the script that includes them) is held in
+//! memory, a memfd lld reads by its `/proc/<pid>/fd` path, and lld writes
+//! only its output, into a build directory of the test's own under
+//! `CARGO_TARGET_TMPDIR`.
 #![expect(
     clippy::panic_in_result_fn,
     reason = "host tool: the rule covers the code an image reaches"
@@ -16,7 +21,12 @@
 )]
 #![allow(clippy::unwrap_used, reason = "test code: a test may panic")]
 
-use std::{fs, process::Command};
+use std::{
+    io::Write as _,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 use oer_tools_image_checks::linker::hot;
 
@@ -25,6 +35,38 @@ use object::{
     SectionKind, SymbolFlags, SymbolKind, SymbolScope,
     write::{Object, Symbol, SymbolSection},
 };
+
+/// The checkout's runtime scripts.
+const SCRIPTS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../chips/family/platform/layout/linker/runtime"
+);
+
+/// A build directory of this test binary's own, empty: one per link.
+fn build_directory() -> PathBuf {
+    // ORDERING: the counter only names directories apart; nothing else is
+    // read through it.
+    static LINKS: AtomicUsize = AtomicUsize::new(0);
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("irq-stack-layout")
+        .join(LINKS.fetch_add(1, Ordering::Relaxed).to_string());
+    if let Err(error) = std::fs::remove_dir_all(&directory) {
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    }
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+/// `bytes` held in memory, and the path lld reads them by.
+fn held(name: &str, bytes: &[u8]) -> (std::fs::File, String) {
+    use std::os::fd::AsRawFd as _;
+    let mut memory = std::fs::File::from(
+        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
+    );
+    memory.write_all(bytes).unwrap();
+    let path = format!("/proc/{}/fd/{}", std::process::id(), memory.as_raw_fd());
+    (memory, path)
+}
 
 fn link(harts: u32, allocations: &[u32], origin: u32) -> Result<Vec<u8>, String> {
     link_with_task_stack(harts, allocations, origin, 196608)
@@ -55,42 +97,42 @@ fn link_stacks(
     let harts = allocations.len() as u32;
     assert_eq!(tasks.len(), allocations.len());
     assert_eq!(guards.len(), allocations.len());
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path();
-    fs::write(
-        path.join("memory.x"),
-        include_str!("../../../../chips/family/platform/layout/linker/runtime/memory.x"),
-    )
-    .unwrap();
-    fs::write(
-        path.join("sections.x"),
-        include_str!("../../../../chips/family/platform/layout/linker/runtime/sections.x"),
-    )
-    .unwrap();
+    let directory = build_directory();
     let (facts, _) = oer_chips_family_facts::generate::tracked("esp32s31").unwrap();
     let mut vectors = oer_chips_family_facts::generate::Vectors::of(&facts).unwrap();
     vectors.harts = harts;
     vectors.boot_hart = 0;
-    fs::write(
-        path.join("oer-staged-runtime-stacks.x"),
-        vectors.stack_linker(),
-    )
-    .unwrap();
-    for fragment in ["strict-text.x", "dma-window.x"] {
-        fs::write(path.join(fragment), "").unwrap();
-    }
+    let stacks = held("stacks", vectors.stack_linker().as_bytes());
+    let strict = held("strict-text", b"");
+    let window = held("dma-window", b"");
     // The image takes hot level 1: the fixture's level-2 function stays
     // with ordinary code.
-    fs::write(
-        path.join(hot::FRAGMENT),
-        hot::fragment(Some(hot::Level::try_from(1).unwrap())),
-    )
-    .unwrap();
-    fs::write(
-        path.join("link.x"),
-        "ENTRY(_runtime_start)\nINCLUDE memory.x\nINCLUDE sections.x\nINCLUDE oer-staged-runtime-stacks.x\n",
-    )
-    .unwrap();
+    let hot = held(
+        "hot-text",
+        hot::fragment(Some(hot::Level::try_from(1).unwrap())).as_bytes(),
+    );
+    // The product's sections, each fragment it includes by name held here.
+    let mut sections =
+        include_str!("../../../../chips/family/platform/layout/linker/runtime/sections.x")
+            .to_owned();
+    for (fragment, held) in [
+        ("strict-text.x", &strict),
+        (hot::FRAGMENT, &hot),
+        ("dma-window.x", &window),
+    ] {
+        let include = format!("INCLUDE {fragment}\n");
+        assert_eq!(sections.matches(&include).count(), 1, "{fragment}");
+        sections = sections.replace(&include, &format!("INCLUDE \"{}\"\n", held.1));
+    }
+    let sections = held("sections", sections.as_bytes());
+    let script = held(
+        "link",
+        format!(
+            "ENTRY(_runtime_start)\nINCLUDE \"{SCRIPTS}/memory.x\"\nINCLUDE \"{}\"\nINCLUDE \"{}\"\n",
+            sections.1, stacks.1
+        )
+        .as_bytes(),
+    );
 
     let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     let text = object.add_section(Vec::new(), b".text._start".to_vec(), SectionKind::Text);
@@ -130,14 +172,15 @@ fn link_stacks(
         SectionKind::UninitializedData,
     );
     object.append_section_bss(bss, 64, 4);
-    fs::write(path.join("fixture.o"), object.write().unwrap()).unwrap();
+    let fixture = held("fixture", &object.write().unwrap());
+    let output = directory.join("runtime.elf");
 
     let mut command = Command::new(
         oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner()).unwrap(),
     );
     command
-        .current_dir(path)
-        .args(["-T", "link.x", "fixture.o", "-o", "runtime.elf"]);
+        .args(["-T", &script.1, &fixture.1, "-o"])
+        .arg(&output);
     for (name, value) in [
         ("SRAM_ORIGIN", origin),
         ("SRAM_LENGTH", 0x100000),
@@ -163,11 +206,11 @@ fn link_stacks(
             command.arg(format!("--defsym={name}={value}"));
         }
     }
-    let output = command.output().unwrap();
-    if output.status.success() {
-        Ok(fs::read(path.join("runtime.elf")).unwrap())
+    let result = command.output().unwrap();
+    if result.status.success() {
+        Ok(std::fs::read(&output).unwrap())
     } else {
-        Err(String::from_utf8(output.stderr).unwrap())
+        Err(String::from_utf8(result.stderr).unwrap())
     }
 }
 

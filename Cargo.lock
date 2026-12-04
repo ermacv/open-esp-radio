@@ -2714,6 +2714,7 @@ dependencies = [
  "oer-tools-pins-artifacts",
  "oer-tools-repository-toolchain",
  "rustc-demangle",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

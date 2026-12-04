@@ -1,10 +1,44 @@
 #![allow(clippy::expect_used, reason = "test code: a test may panic")]
+//! The pinned compiler and its linker on the fixture of
+//! `tests-fixtures/dwarf-aranges`. The fixture's files are held in memory
+//! (memfds the programs read by their `/proc/<pid>/fd` paths, each mapped
+//! back to its name in the debug information), and the programs write
+//! only their output, into a build directory of the test's own under
+//! `CARGO_TARGET_TMPDIR`.
 use oer_tools_analysis_elf::{
     Elf,
     dwarf::{Symbolizer, load},
 };
 use oer_tools_repository_toolchain::{Tool, program};
-use std::{path::Path, process::Command, rc::Rc};
+use std::{
+    io::Write as _,
+    path::{Path, PathBuf},
+    process::Command,
+    rc::Rc,
+};
+
+/// The test's own build directory `name`, empty.
+fn build_directory(name: &str) -> PathBuf {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("dwarf-aranges")
+        .join(name);
+    if let Err(error) = std::fs::remove_dir_all(&directory) {
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    }
+    std::fs::create_dir_all(&directory).expect("the build directory is made");
+    directory
+}
+
+/// `bytes` held in memory, and the path a program reads them by.
+fn held(name: &str, bytes: &[u8]) -> (std::fs::File, String) {
+    use std::os::fd::AsRawFd as _;
+    let mut memory = std::fs::File::from(
+        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).expect("a memfd"),
+    );
+    memory.write_all(bytes).expect("the memfd holds the bytes");
+    let path = format!("/proc/{}/fd/{}", std::process::id(), memory.as_raw_fd());
+    (memory, path)
+}
 
 fn run(command: &mut Command) {
     let output = command.output().expect("run the pinned compiler or linker");
@@ -17,40 +51,70 @@ fn run(command: &mut Command) {
 
 #[test]
 fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests-fixtures/dwarf-aranges");
+    let files = [
+        (
+            "main.rs",
+            include_str!("../tests-fixtures/dwarf-aranges/main.rs"),
+        ),
+        (
+            "shared.rs",
+            include_str!("../tests-fixtures/dwarf-aranges/shared.rs"),
+        ),
+        (
+            "leaf.rs",
+            include_str!("../tests-fixtures/dwarf-aranges/leaf.rs"),
+        ),
+        (
+            "link.x",
+            include_str!("../tests-fixtures/dwarf-aranges/link.x"),
+        ),
+    ]
+    .map(|(name, text)| (name, held(name, text.as_bytes())));
+    let file = |name: &str| {
+        &files
+            .iter()
+            .find(|(file, _)| *file == name)
+            .expect("a fixture file")
+            .1
+            .1
+    };
     let scripts =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chips/family/platform/layout/linker");
     for target in [
         "riscv32imafc-unknown-none-elf",
         "riscv32imac-unknown-none-elf",
     ] {
-        let directory = tempfile::tempdir().expect("isolated compiler fixture");
-        let directory = directory.path();
-        for file in ["main.rs", "shared.rs", "leaf.rs", "link.x"] {
-            std::fs::copy(fixture.join(file), directory.join(file)).expect("copy fixture");
-        }
+        let directory = build_directory(target);
+        let directory = directory.as_path();
         let compiler = || {
             let mut compiler = Command::new(
                 program(oer_tools_os_process::Parent::test_owner(), Tool::Rustc)
                     .expect("pinned rustc"),
             );
-            compiler.current_dir(directory).args([
-                "--edition=2024",
-                "--target",
-                target,
-                "-Copt-level=3",
-                "-Cdebuginfo=2",
-                "-Cpanic=abort",
-                "-Ccodegen-units=1",
-                "-Ldependency=.",
-            ]);
+            // The compiler's own temporaries stay in its build directory.
+            compiler
+                .current_dir(directory)
+                .env("TMPDIR", directory)
+                .args([
+                    "--edition=2024",
+                    "--target",
+                    target,
+                    "-Copt-level=3",
+                    "-Cdebuginfo=2",
+                    "-Cpanic=abort",
+                    "-Ccodegen-units=1",
+                    "-Ldependency=.",
+                ]);
+            for name in ["main.rs", "shared.rs", "leaf.rs"] {
+                compiler.arg(format!("--remap-path-prefix={}={name}", file(name)));
+            }
             compiler
         };
         run(compiler().args([
             "--crate-type=rlib",
             "--crate-name=leaf",
             "-Cembed-bitcode=yes",
-            "leaf.rs",
+            file("leaf.rs"),
             "-o",
             "libleaf.rlib",
         ]));
@@ -59,7 +123,7 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
             "--crate-name=shared",
             "-Cembed-bitcode=yes",
             "--extern=leaf=libleaf.rlib",
-            "shared.rs",
+            file("shared.rs"),
             "-o",
             "libshared.rlib",
         ]));
@@ -76,7 +140,8 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
                 compiler.arg(format!("-Clink-arg=-L{}", scripts.display()));
                 compiler.arg("-Clink-arg=-Tdwarf.x");
             }
-            run(compiler.args(["-Clink-arg=-Tlink.x", "main.rs", "-o", name]));
+            compiler.arg(format!("-Clink-arg=-T{}", file("link.x")));
+            run(compiler.args([file("main.rs"), "-o", name]));
             std::fs::read(directory.join(name)).expect("linked fixture")
         };
         let before = link("before.elf", false);
