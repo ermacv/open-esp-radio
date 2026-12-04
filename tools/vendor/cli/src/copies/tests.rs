@@ -487,3 +487,25 @@ fn copies_work_exhaustion_returns_an_error_without_a_report() {
         oer_tools_analysis_riscv_model::ErrorCode::ResourceLimited
     );
 }
+
+#[test]
+fn a_mangled_name_finds_the_comparison_mmio_diff_reports_under_it() {
+    // A Rust legacy name: `mmio-diff` reports it as `foo::init`.
+    let name = "_ZN3foo4init17h0123456789abcdefE";
+    let report = compare(
+        "chip",
+        &[input("rom", object(&[(name, &store(1))]))],
+        &[input("lib", object(&[(name, &store(3))]))],
+        &[],
+        &[ImageRegion {
+            start: 0x2000_0000,
+            length: 0x1000,
+        }],
+        &[],
+        &BTreeMap::new(),
+        &BUDGET,
+    )
+    .unwrap();
+    assert_eq!(report.functions.len(), 1);
+    assert_eq!(report.functions[0].verdict, Verdict::Differs, "{report:?}");
+}

@@ -279,3 +279,90 @@ fn the_summary_counts_each_status_that_occurs_in_the_order_of_its_name() {
     assert_eq!(summary(&compare(&old[..1], &new[..1])), "unchanged=1");
     assert_eq!(summary(&compare(&[], &[])), "");
 }
+
+/// Whether `status` pairs its old function with a new one.
+fn paired(status: &Status) -> bool {
+    matches!(
+        status,
+        Status::Unchanged
+            | Status::ReferencesRenamed
+            | Status::Renamed { .. }
+            | Status::Changed { .. }
+    )
+}
+
+#[test]
+fn a_new_function_whose_name_the_old_revision_has_is_reported() {
+    // A second `f` arrives in another member beside the unchanged one.
+    let old = [member("a.o", "f", "c0", &[1, 2, 3, 4])];
+    let new = [
+        member("a.o", "f", "c0", &[1, 2, 3, 4]),
+        member("b.o", "f", "c1", &[5, 6, 7, 8]),
+    ];
+    let entries = compare(&old, &new);
+    assert!(
+        statuses(&entries)
+            .iter()
+            .any(|(member, name, _)| (*member, *name) == ("b.o", "f")),
+        "{entries:?}"
+    );
+}
+
+#[test]
+fn one_new_function_is_the_counterpart_of_one_old_function_at_most() {
+    // Two old functions of one name, one new function of it.
+    let old = [
+        member("a.o", "f", "c0", &[1, 2, 3, 4]),
+        member("b.o", "f", "c1", &[1, 2, 3, 5]),
+    ];
+    let new = [member("c.o", "f", "c2", &[1, 2, 3, 6])];
+    let entries = compare(&old, &new);
+    let pairs = entries.iter().filter(|entry| paired(&entry.status)).count();
+    assert!(pairs <= 1, "{entries:?}");
+}
+
+#[test]
+fn one_new_function_of_an_old_code_is_the_new_name_of_one_old_function_at_most() {
+    // Two old functions of one code under names the new revision lacks, one
+    // new function of that code.
+    let old = [
+        member("a.o", "one", "same", &[1, 2]),
+        member("a.o", "two", "same", &[1, 2]),
+    ];
+    let new = [member("a.o", "three", "same", &[1, 2])];
+    let entries = compare(&old, &new);
+    let pairs = entries.iter().filter(|entry| paired(&entry.status)).count();
+    assert!(pairs <= 1, "{entries:?}");
+}
+
+#[test]
+fn a_tie_of_similarity_is_never_settled_by_choice() {
+    // Two new functions of the old one's name, each as similar to it.
+    let old = [member("b.o", "f", "c0", &[1, 2, 3, 4])];
+    let new = [
+        member("a.o", "f", "c1", &[1, 2, 3, 9]),
+        member("c.o", "f", "c2", &[1, 2, 3, 8]),
+    ];
+    let entries = compare(&old, &new);
+    assert!(!paired(&entries[0].status), "{entries:?}");
+    for wanted in ["a.o", "c.o"] {
+        assert!(
+            statuses(&entries)
+                .iter()
+                .any(|(member, name, _)| (*member, *name) == (wanted, "f")),
+            "{entries:?}"
+        );
+    }
+}
+
+#[test]
+fn a_tie_of_code_is_never_settled_by_choice() {
+    // Two new functions of the old one's code under names it lacks.
+    let old = [member("a.o", "one", "same", &[1, 2])];
+    let new = [
+        member("a.o", "two", "same", &[1, 2]),
+        member("a.o", "three", "same", &[1, 2]),
+    ];
+    let entries = compare(&old, &new);
+    assert!(!paired(&entries[0].status), "{entries:?}");
+}

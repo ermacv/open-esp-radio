@@ -744,4 +744,139 @@ mod tests {
         let error = compare(&memory, &mut Units(6000)).unwrap_err();
         assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
     }
+
+    const RET: u32 = 0x0000_8067;
+
+    /// `lui a5, 0x20000; li a4, value; sw a4, offset(a5)` for each
+    /// `(offset, value)`, then `ret`: whole-word stores into the window.
+    fn stores(words: &[(u32, u32)]) -> Vec<u32> {
+        let mut code = vec![0x2000_07b7];
+        for (offset, value) in words {
+            code.push((value << 20) | 0x0000_0713);
+            code.push(0x00e7_a023 | ((offset & 0x1f) << 7) | ((offset >> 5) << 25));
+        }
+        code.push(RET);
+        code
+    }
+
+    /// A relocatable object of the functions `(name, scope, code)`; an empty
+    /// name is an unnamed function symbol.
+    fn object(functions: &[(&str, object::SymbolScope, Vec<u32>)]) -> Vec<u8> {
+        use object::write::{Object, Symbol, SymbolSection};
+        let mut object = Object::new(
+            object::BinaryFormat::Elf,
+            object::Architecture::Riscv32,
+            object::Endianness::Little,
+        );
+        let text = object.add_section(Vec::new(), b".text".to_vec(), object::SectionKind::Text);
+        for (name, scope, code) in functions {
+            let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let offset = object.append_section_data(text, &bytes, 4);
+            object.add_symbol(Symbol {
+                name: name.as_bytes().to_vec(),
+                value: offset,
+                size: bytes.len() as u64,
+                kind: object::SymbolKind::Text,
+                scope: *scope,
+                weak: false,
+                section: SymbolSection::Section(text),
+                flags: object::SymbolFlags::None,
+            });
+        }
+        object.write().unwrap()
+    }
+
+    /// A GNU `ar` archive of `members`.
+    fn archive(members: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut archive = b"!<arch>\n".to_vec();
+        for (name, data) in members {
+            let header = format!(
+                "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+                format!("{name}/"),
+                0,
+                0,
+                0,
+                644,
+                data.len()
+            );
+            archive.extend_from_slice(header.as_bytes());
+            archive.extend_from_slice(data);
+            if data.len() % 2 == 1 {
+                archive.push(b'\n');
+            }
+        }
+        archive
+    }
+
+    /// The comparison of `old` with `new` inside the first page of the
+    /// window at `0x2000_0000`.
+    fn diff(old: Vec<u8>, new: Vec<u8>) -> MmioDiff {
+        let memory = WorkingMemory::new(1 << 30).unwrap();
+        mmio_diff(
+            &[Executable::new(old)],
+            &[Executable::new(new)],
+            crate::library::Assumptions {
+                abi: Some(oer_tools_analysis_riscv_model::CallAbi::RiscvInteger),
+                ..crate::library::Assumptions::default()
+            },
+            &[ImageRegion {
+                start: 0x2000_0000,
+                length: 0x1000,
+            }],
+            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &memory,
+            &mut || Ok(()),
+        )
+        .unwrap()
+        .0
+    }
+
+    #[test]
+    fn two_static_functions_of_one_name_stay_two_entries() {
+        use object::SymbolScope::Compilation as Static;
+        let idle = || ("idle", Static, vec![RET]);
+        // Each member's own `init` writes its own word; the new build's
+        // `a.o` writes both, and `b.o` keeps none.
+        let old = archive(&[
+            ("a.o", object(&[("init", Static, stores(&[(0, 1)]))])),
+            (
+                "b.o",
+                object(&[("init", Static, stores(&[(4, 2)])), idle()]),
+            ),
+        ]);
+        let new = archive(&[
+            (
+                "a.o",
+                object(&[("init", Static, stores(&[(0, 1), (4, 2)]))]),
+            ),
+            ("b.o", object(&[idle()])),
+        ]);
+        let merged = diff(old, new);
+        assert_eq!(merged.changes.len(), 2, "{:?}", merged.changes);
+        // The bodies of the two exchanged between the members.
+        let old = archive(&[
+            ("a.o", object(&[("init", Static, stores(&[(0, 1)]))])),
+            ("b.o", object(&[("init", Static, stores(&[(4, 2)]))])),
+        ]);
+        let new = archive(&[
+            ("a.o", object(&[("init", Static, stores(&[(4, 2)]))])),
+            ("b.o", object(&[("init", Static, stores(&[(0, 1)]))])),
+        ]);
+        let exchanged = diff(old, new);
+        assert_eq!(exchanged.changes.len(), 2, "{:?}", exchanged.changes);
+    }
+
+    #[test]
+    fn an_unnamed_function_is_its_own_entry() {
+        use object::SymbolScope::Compilation as Static;
+        // Two unnamed functions, each writing its own word, become one that
+        // writes both.
+        let old = object(&[
+            ("", Static, stores(&[(0, 1)])),
+            ("", Static, stores(&[(4, 2)])),
+        ]);
+        let new = object(&[("", Static, stores(&[(0, 1), (4, 2)]))]);
+        let report = diff(old, new);
+        assert!(!report.changes.is_empty(), "{report:?}");
+    }
 }
