@@ -157,7 +157,7 @@ pub(super) fn write_report(
     fs::write(
         directory.join("report.json"),
         serde_json::to_string_pretty(
-            &serde_json::json!({"schema": 1, "analysis_resources": resources, "chip": chip, "check": report}),
+            &serde_json::json!({"schema": 2, "analysis_resources": resources, "chip": chip, "check": report}),
         )?,
     )?;
     print!(

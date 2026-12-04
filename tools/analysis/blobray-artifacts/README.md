@@ -72,10 +72,15 @@ static relocations: their targets retain the `sh_link` table identity. Relocatio
 using another table are explicitly unsupported by this static profile. Mapping
 markers from both tables share the same validation and admitted interval owner.
 
-A function view is the declared extent of one physical symbol. A zero-sized
-symbol has no extent and fails with `needs-extent`. Empty, unaligned,
-overflowing, non-executable and unbacked extents fail; no neighboring symbol is
-consulted.
+A function view is the declared extent of one physical symbol. A fact of the
+function, its section or its object that keeps it from being read is the
+view's inner refusal, a `FunctionBlock`: a zero-sized symbol has no extent
+(`unknown-extent`), an unaligned extent or one past its section is
+`extent-outside-section`, one without file bytes is `no-file-bytes`, and
+relocations or mapping symbols outside the profile, and an object outside it
+(`OutsideProfile`), are named. Malformed bytes are `integrity` errors and a
+broken contract with the selection an `invariant` error; no neighboring symbol
+is consulted.
 
 Data views expose their relocation coordinate space beside the borrowed
 records, from which data export counts the relocations overlapping a range;

@@ -371,17 +371,21 @@ fn analyze_pass<'m>(
         )?;
     }
     control.phase(RunPhase::AnalyzeFunction)?;
+    // INVARIANT: the caller's function view gives the bytes of its extent,
+    // aligned and inside its section. Removed by a function view that proves
+    // its extent equals its bytes.
     let end = input
         .extent
         .start
         .checked_add(input.extent.length)
-        .ok_or_else(|| Error::new(ErrorCode::InvalidRequest, "code extent overflow"))?;
+        .ok_or_else(|| Error::new(ErrorCode::Invariant, "code extent overflow"))?;
+    // INVARIANT: as above.
     if input.bytes.is_empty()
         || input.bytes.len() as u64 != input.extent.length
         || !input.extent.start.is_multiple_of(2)
     {
         return Err(Error::new(
-            ErrorCode::InvalidRequest,
+            ErrorCode::Invariant,
             "code view and extent disagree",
         ));
     }

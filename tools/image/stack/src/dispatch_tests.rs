@@ -294,7 +294,8 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
             &[],
             &memory,
             &mut || Ok(()),
-        )?;
+        )?
+        .map_err(crate::outside_profile)?;
         let function = &facts.functions()[0];
         let references = PreparedReferences::empty();
         let mut records = Records::default();

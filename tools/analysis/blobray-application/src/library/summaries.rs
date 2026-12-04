@@ -399,29 +399,29 @@ pub(super) fn analyze<'a>(
                         ..usize::try_from(end).map_err(|_| invariant())?,
                 )
                 .ok_or_else(invariant)?;
-            let prepared = match prepare_captured(bytes, &payload, assumptions.read_only, memory, c)
-            {
-                Ok(p) => p,
-                Err(e) if blocks_function(&e) => {
-                    for f in &selection.functions {
-                        let function = LibraryFunction {
-                            input,
-                            symbol: f.id.clone(),
-                            name: f.name.clone(),
-                        };
-                        visit(
-                            LibraryOutcome::Blocked {
-                                function: &function,
-                                member: member.name,
-                                error: &e,
-                            },
-                            c,
-                        )?;
+            let prepared =
+                match prepare_captured(bytes, &payload, assumptions.read_only, memory, c)? {
+                    Ok(p) => p,
+                    // An object outside the profile blocks each of its functions.
+                    Err(outside) => {
+                        for f in &selection.functions {
+                            let function = LibraryFunction {
+                                input,
+                                symbol: f.id.clone(),
+                                name: f.name.clone(),
+                            };
+                            visit(
+                                LibraryOutcome::Blocked {
+                                    function: &function,
+                                    member: member.name,
+                                    reason: FunctionBlock::Object(outside),
+                                },
+                                c,
+                            )?;
+                        }
+                        return Ok(());
                     }
-                    return Ok(());
-                }
-                Err(e) => return Err(e),
-            };
+                };
             let mut object_tables = None;
             let mut image_facts = None;
             let facts_result = match elf.as_ref().map(|e| elf::object_kind(e.object_type)) {
@@ -631,8 +631,13 @@ pub(super) fn analyze<'a>(
                         memory,
                         &mut limits,
                         c,
-                    ) {
-                        Ok((mut records, mut summary, mut found, mut expression_budget)) => {
+                    )? {
+                        Ok((
+                            mut records,
+                            mut summary,
+                            mut found,
+                            mut expression_budget,
+                        )) => 'analyzed: {
                             let mut conflicts = AdmittedVec::new(memory);
                             let mut rom_diagnostics = AdmittedVec::new(memory);
                             let mut conflict_names = Ledger::new(memory, c)?;
@@ -731,7 +736,7 @@ pub(super) fn analyze<'a>(
                                 scoped.current = None;
                                 scoped.table = &computed;
                                 drop(records);
-                                (records, summary, found, expression_budget) = research(
+                                (records, summary, found, expression_budget) = match research(
                                     &mut objects,
                                     object,
                                     function,
@@ -741,7 +746,23 @@ pub(super) fn analyze<'a>(
                                     memory,
                                     &mut limits,
                                     c,
-                                )?;
+                                )? {
+                                    Ok(retried) => retried,
+                                    // The function's facts are those that let
+                                    // the first analysis start, so this is not
+                                    // expected; it is reported as it is.
+                                    Err(reason) => {
+                                        visit(
+                                            LibraryOutcome::Blocked {
+                                                function,
+                                                member: defined.as_deref(),
+                                                reason,
+                                            },
+                                            c,
+                                        )?;
+                                        break 'analyzed;
+                                    }
+                                };
                                 if publish && expression_budget.is_none() {
                                     let facts = function_facts(function, &records, memory, c)?;
                                     let links =
@@ -913,15 +934,14 @@ pub(super) fn analyze<'a>(
                             };
                             visit(LibraryOutcome::Analyzed(Box::new(analyzed)), c)?;
                         }
-                        Err(e) if blocks_function(&e) => visit(
+                        Err(reason) => visit(
                             LibraryOutcome::Blocked {
                                 function,
                                 member: defined.as_deref(),
-                                error: &e,
+                                reason,
                             },
                             c,
                         )?,
-                        Err(e) => return Err(e),
                     }
                 }
                 if disable_contract
@@ -975,21 +995,20 @@ fn discover<'a>(
         memory,
         &mut limits,
         c,
-    ) {
+    )? {
         Ok((records, _, _, _)) => records,
-        Err(error) if blocks_function(&error) => {
+        Err(reason) => {
             table.entry_mut(id)?.object = None;
             visit(
                 LibraryOutcome::Blocked {
                     function: &function,
                     member: defined.as_deref(),
-                    error: &error,
+                    reason,
                 },
                 c,
             )?;
             return Ok(());
         }
-        Err(error) => return Err(error),
     };
     table.entry_mut(id)?.limits = limits;
     let facts = function_facts(&function, &records, memory, c)?;
@@ -1009,6 +1028,15 @@ fn discover<'a>(
     Ok(())
 }
 
+/// A researched function: its records, its summary, its proven tables and
+/// the local budget it exceeded, if any.
+type Researched<'a> = (
+    RecordBuffer<'a>,
+    AnalysisSummary,
+    ProvenTables<'a, JumpDispatch>,
+    Option<LocalBudgetExceeded>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn research<'a>(
     objects: &mut AdmittedVec<'a, Object<'a>>,
@@ -1020,12 +1048,7 @@ fn research<'a>(
     memory: &'a WorkingMemory,
     limits: &mut FunctionLimits,
     c: &mut dyn RunControl,
-) -> Result<(
-    RecordBuffer<'a>,
-    AnalysisSummary,
-    ProvenTables<'a, JumpDispatch>,
-    Option<LocalBudgetExceeded>,
-)> {
+) -> Result<std::result::Result<Researched<'a>, FunctionBlock>> {
     let object = objects.get_mut(object).ok_or_else(invariant)?;
     let image_tables = object
         .image_facts
@@ -1042,7 +1065,7 @@ fn research<'a>(
         expressions: 0,
         exhausted: false,
     };
-    let (summary, found) = research_function(
+    let researched = research_function(
         &mut object.prepared,
         &mut object.references,
         &function.symbol,
@@ -1057,9 +1080,13 @@ fn research<'a>(
         c,
         &mut sink,
     )?;
+    let (summary, found) = match researched {
+        Ok(researched) => researched,
+        Err(reason) => return Ok(Err(reason)),
+    };
     limits.merge(&FunctionLimits::value_events(summary.limit_events));
     let budget = sink.expression_budget();
-    Ok((records, summary, found, budget))
+    Ok(Ok((records, summary, found, budget)))
 }
 /// Capture expression-limit provenance in the existing charged record visit.
 /// Counting interned records gives the exhausted capacity without duplicating

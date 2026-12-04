@@ -64,26 +64,69 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
         };
         let mut blocks = [0; 3];
         let field = field_accesses(
-            &inputs, assumptions, 148, Some(1), &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory, &mut || Ok(()), &mut |result, _| {
-                if matches!(result, FunctionResult::Blocked { error, .. } if error.code == ErrorCode::NeedsExtent) { blocks[0] += 1; }
+            &inputs,
+            assumptions,
+            148,
+            Some(1),
+            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &memory,
+            &mut || Ok(()),
+            &mut |result, _| {
+                if matches!(
+                    result,
+                    FunctionResult::Blocked {
+                        reason: FunctionBlock::UnknownExtent,
+                        ..
+                    }
+                ) {
+                    blocks[0] += 1;
+                }
                 Ok(())
             },
-        ).unwrap();
+        )
+        .unwrap();
         let arguments = call_arguments(
-            &inputs, assumptions, &symbols, &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory, &mut || Ok(()), &mut |result, _| {
-                if matches!(result, FunctionResult::Blocked { error, .. } if error.code == ErrorCode::NeedsExtent) { blocks[1] += 1; }
+            &inputs,
+            assumptions,
+            &symbols,
+            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &memory,
+            &mut || Ok(()),
+            &mut |result, _| {
+                if matches!(
+                    result,
+                    FunctionResult::Blocked {
+                        reason: FunctionBlock::UnknownExtent,
+                        ..
+                    }
+                ) {
+                    blocks[1] += 1;
+                }
                 Ok(())
             },
-        ).unwrap();
+        )
+        .unwrap();
         let references = callers(
-            &inputs, assumptions, &symbols, &oer_tools_analysis_riscv_lift::RiscvDecoder,
-            &memory, &mut || Ok(()), &mut |result, _| {
-                if matches!(result, CallerResult::Function(FunctionResult::Blocked { error, .. }) if error.code == ErrorCode::NeedsExtent) { blocks[2] += 1; }
+            &inputs,
+            assumptions,
+            &symbols,
+            &oer_tools_analysis_riscv_lift::RiscvDecoder,
+            &memory,
+            &mut || Ok(()),
+            &mut |result, _| {
+                if matches!(
+                    result,
+                    CallerResult::Function(FunctionResult::Blocked {
+                        reason: FunctionBlock::UnknownExtent,
+                        ..
+                    })
+                ) {
+                    blocks[2] += 1;
+                }
                 Ok(())
             },
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(field.analysis, arguments);
         assert_eq!(arguments, references.analysis);
         assert_eq!(

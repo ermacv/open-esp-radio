@@ -23,7 +23,7 @@ pub fn hash_source(source: &dyn ByteSource, control: &mut dyn RunControl) -> Res
         hash.update(&buffer[..size]);
         offset += size as u64;
     }
-    format!("{:x}", hash.finalize()).parse()
+    Ok(ArtifactId::of_digest(hash.finalize()))
 }
 
 impl ByteSource for &[u8] {

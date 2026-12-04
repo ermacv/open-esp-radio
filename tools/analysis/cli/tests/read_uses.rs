@@ -518,7 +518,7 @@ fn loads_report_their_sinks_limits_preservation_and_unused_bits() {
             .all(|usage| !matches!(usage.sink, ReadSink::Return { .. })),
         "call results carry no dependency on the previous argument"
     );
-    assert_eq!(oer_tools_analysis_cli::wire::REGISTER_ACCESSES_SCHEMA, 13);
+    assert_eq!(oer_tools_analysis_cli::wire::REGISTER_ACCESSES_SCHEMA, 14);
     assert!(
         oer_tools_analysis_cli::mmio::reads(read("call_named_argument")).contains("named_callee")
     );

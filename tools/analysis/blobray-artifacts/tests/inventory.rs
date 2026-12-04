@@ -390,7 +390,8 @@ fn captured_preparation_verifies_identity_reuses_metadata_and_releases_admission
     assert_eq!(error.code, ErrorCode::Invariant);
     assert_eq!(memory.used(), 0);
     let mut prepared = prepare_captured(&bytes, &payload, &[], &memory, &mut || Ok(()))
-        .expect("captured metadata");
+        .expect("captured metadata")
+        .expect("inside the profile");
     let mut first = None;
     for _ in 0..2 {
         prepared
@@ -408,7 +409,8 @@ fn captured_preparation_verifies_identity_reuses_metadata_and_releases_admission
                 }
                 Ok(())
             })
-            .expect("reused function view");
+            .expect("reused function view")
+            .expect("not blocked");
     }
     assert!(memory.used() > 0);
     drop(prepared);

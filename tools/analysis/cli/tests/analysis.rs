@@ -143,16 +143,18 @@ fn analyze_with(object: Vec<u8>, memory: u64, control: &mut Limits) -> Result<An
                     }));
                 }
                 LibraryOutcome::Blocked {
-                    function, error, ..
+                    function, reason, ..
                 } if function.name.as_deref() == Some(b"entry") => {
-                    found = Some(Err(error.clone()));
+                    found = Some(Err(reason));
                 }
                 _ => (),
             }
             Ok(())
         },
     )?;
-    found.expect("entry is analyzed or blocked")
+    Ok(found
+        .expect("entry is analyzed or blocked")
+        .expect("entry is not blocked"))
 }
 
 fn limits() -> Limits {
