@@ -1,7 +1,8 @@
 //! The programs no owner may build over the synthetic chip's variants:
-//! each must fail to compile with its message. The pinned cargo builds the
-//! portable libraries once into a build directory of their own below
-//! `CARGO_TARGET_TMPDIR`; rustc reads each program, with its variant's
+//! each must fail to compile with its message. The cargo running this test
+//! builds the portable libraries once, locked and offline, into a
+//! directory of this process's own below `CARGO_TARGET_TMPDIR`, removed
+//! when the cases end; rustc reads each program, with its variant's
 //! rendering as its `pac` module, on its standard input and checks it
 //! through code generation (`--emit=obj`), as an error of
 //! post-monomorphization constant evaluation (E0080) is reported only
@@ -18,10 +19,7 @@
     )
 )]
 
-use std::{
-    path::{Path, PathBuf},
-    sync::OnceLock,
-};
+use std::path::Path;
 
 use oer_tools_test_ui_cases::Libraries;
 
@@ -32,34 +30,11 @@ macro_rules! rendering {
     };
 }
 
-/// This test binary's build directory, below `CARGO_TARGET_TMPDIR`.
-fn build_directory() -> PathBuf {
-    Path::new(env!("CARGO_TARGET_TMPDIR")).join("model-rendered-refused")
-}
-
-/// The portable libraries a rendering links, built once a binary.
-fn libraries() -> &'static Libraries {
-    static LIBRARIES: OnceLock<Libraries> = OnceLock::new();
-    LIBRARIES.get_or_init(|| {
-        Libraries::build(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
-            &build_directory().join("libraries"),
-            &[
-                ("oer-portable-mmio", &[]),
-                ("oer-portable-bounded", &[]),
-                ("oer-portable-memory", &[]),
-                ("oer-portable-riscv", &["host-hart"]),
-                ("bytemuck", &["derive", "min_const_generics"]),
-            ],
-        )
-    })
-}
-
 /// The compiler's errors on `main` over `rendered`, a program that must not
 /// build, checked in the build directory of the case `name`.
-fn refused(name: &str, rendered: &str, main: &str) -> String {
-    libraries().refused(
-        &build_directory().join("cases").join(name),
+fn refused(libraries: &Libraries, name: &str, rendered: &str, main: &str) -> String {
+    libraries.refused(
+        name,
         &format!("#![allow(dead_code, unused)]\nmod pac {{\n{rendered}\n}}\nuse pac::*;\n{main}"),
     )
 }
@@ -145,22 +120,20 @@ const FORBIDDEN: &[(&str, &str)] = &[
     ),
 ];
 
-#[test]
-fn owners_refuse_what_their_parts_and_field_classes_forbid() {
+fn owners_refuse_what_their_parts_and_field_classes_forbid(libraries: &Libraries) {
     let program = FORBIDDEN
         .iter()
         .map(|(case, _)| *case)
         .collect::<Vec<_>>()
         .join("\n")
         + "\nfn main() {}\n";
-    let stderr = refused("forbidden", rendering!("fixture"), &program);
+    let stderr = refused(libraries, "forbidden", rendering!("fixture"), &program);
     for (case, message) in FORBIDDEN {
         assert!(stderr.contains(message), "{case}: {message}\n{stderr}");
     }
 }
 
-#[test]
-fn observed_reads_and_exact_zero_publication_have_no_generic_writer() {
+fn observed_reads_and_exact_zero_publication_have_no_generic_writer(libraries: &Libraries) {
     for (variant, rendered) in [
         ("read_observed", rendering!("read_observed")),
         ("read_observed_mixed", rendering!("read_observed_mixed")),
@@ -174,6 +147,7 @@ fn observed_reads_and_exact_zero_publication_have_no_generic_writer() {
         .enumerate()
         {
             let errors = refused(
+                libraries,
                 &format!("{variant}-{index}"),
                 rendered,
                 &format!(
@@ -188,9 +162,9 @@ fn observed_reads_and_exact_zero_publication_have_no_generic_writer() {
     }
 }
 
-#[test]
-fn a_part_of_several_sources_names_them_all_and_no_single_one() {
+fn a_part_of_several_sources_names_them_all_and_no_single_one(libraries: &Libraries) {
     let errors = refused(
+        libraries,
         "two-sources",
         rendering!("two_sources"),
         "fn main() { let _ = <radio::Irq as oer_portable_mmio::InterruptSource>::SOURCE; }",
@@ -201,8 +175,7 @@ fn a_part_of_several_sources_names_them_all_and_no_single_one() {
     );
 }
 
-#[test]
-fn the_reviewed_shapes_refuse_unadmitted_values() {
+fn the_reviewed_shapes_refuse_unadmitted_values(libraries: &Libraries) {
     let program = [
         // A data port's address takes its typed address.
         "fn port(task: &mut radio::Task<oer_portable_mmio::Host<'_>>) { task.write_desc(0xdead_beef); }",
@@ -219,7 +192,7 @@ fn the_reviewed_shapes_refuse_unadmitted_values() {
         "fn main() {}",
     ]
     .join("\n");
-    let stderr = refused("shapes", rendering!("shapes_refusing"), &program);
+    let stderr = refused(libraries, "shapes", rendering!("shapes_refusing"), &program);
     for message in [
         "expected `DmaRef<RxDescriptor>`, found integer",
         "this method takes 2 arguments but 1 argument was supplied",
@@ -232,10 +205,10 @@ fn the_reviewed_shapes_refuse_unadmitted_values() {
     }
 }
 
-#[test]
-fn a_pointer_or_renders_on_its_part_and_reads_the_word_fresh() {
+fn a_pointer_or_renders_on_its_part_and_reads_the_word_fresh(libraries: &Libraries) {
     // A pointer setter never takes an integer, its zero image aside.
     let refusal = refused(
+        libraries,
         "pointer-or",
         rendering!("trigger_word_and_pointer_or"),
         "fn main() {\n    let mut memory = [0_u32; 0x40];\n    let (mut task, _irq) = radio::radio0_host(&mut memory).unwrap();\n    task.modify_low(|w| { w.set_address(0); });\n}\n",
@@ -243,9 +216,9 @@ fn a_pointer_or_renders_on_its_part_and_reads_the_word_fresh() {
     assert!(refusal.contains("mismatched types"), "{refusal}");
 }
 
-#[test]
-fn layout_constant_values_are_checked_even_in_runtime_builders() {
+fn layout_constant_values_are_checked_even_in_runtime_builders(libraries: &Libraries) {
     let errors = refused(
+        libraries,
         "layout-constant",
         rendering!("layout_constant"),
         r#"fn main() {
@@ -259,26 +232,31 @@ fn layout_constant_values_are_checked_even_in_runtime_builders() {
     );
 }
 
-#[test]
-fn hart_geometry_accepts_one_and_three_and_rejects_runtime_constant_misuse() {
+fn hart_geometry_accepts_one_and_three_and_rejects_runtime_constant_misuse(libraries: &Libraries) {
     for (n, rendered, mismatched) in [
         (1, rendering!("harts_1"), rendering!("harts_1_mismatched")),
         (3, rendering!("harts_3"), rendering!("harts_3_mismatched")),
     ] {
         let bad = refused(
+            libraries,
             &format!("harts-{n}"),
             rendered,
             &format!("fn main() {{ let _ = Hart::constant::<{n}>(); }}"),
         );
         assert!(bad.contains("E0080"), "{bad}");
-        let bad = refused(&format!("harts-{n}-mismatched"), mismatched, "fn main() {}");
+        let bad = refused(
+            libraries,
+            &format!("harts-{n}-mismatched"),
+            mismatched,
+            "fn main() {}",
+        );
         assert!(bad.contains("mismatched types"), "{bad}");
     }
 }
 
-#[test]
-fn a_register_not_named_has_no_record_word() {
+fn a_register_not_named_has_no_record_word(libraries: &Libraries) {
     let error = refused(
+        libraries,
         "record-word-unnamed",
         rendering!("record_word"),
         r#"
@@ -292,9 +270,9 @@ fn main() {
     assert!(error.contains("no method named `record_word`"), "{error}");
 }
 
-#[test]
-fn a_record_word_grants_no_status_writer() {
+fn a_record_word_grants_no_status_writer(libraries: &Libraries) {
     let error = refused(
+        libraries,
         "record-word-writer",
         rendering!("record_word"),
         r#"
@@ -308,8 +286,9 @@ fn main() {
     assert!(error.contains("no method named `write_events`"), "{error}");
 }
 
-#[test]
-fn a_shared_part_on_a_hart_local_instance_stores_its_images_with_its_hart_s_proof() {
+fn a_shared_part_on_a_hart_local_instance_stores_its_images_with_its_hart_s_proof(
+    libraries: &Libraries,
+) {
     // Another hart's proof, a read, a generic store and the observer's
     // write do not build.
     for (index, (body, error)) in [
@@ -330,6 +309,7 @@ fn a_shared_part_on_a_hart_local_instance_stores_its_images_with_its_hart_s_proo
     .enumerate()
     {
         let refusal = refused(
+            libraries,
             &format!("pending-{index}"),
             rendering!("pending_bytes"),
             &format!(
@@ -338,4 +318,82 @@ fn a_shared_part_on_a_hart_local_instance_stores_its_images_with_its_hart_s_proo
         );
         assert!(refusal.contains(error), "{error}: {refusal}");
     }
+}
+
+/// A case: programs over the libraries that must not build.
+type Case = fn(&Libraries);
+
+/// Every case, by name.
+const CASES: &[(&str, Case)] = &[
+    (
+        "owners_refuse_what_their_parts_and_field_classes_forbid",
+        owners_refuse_what_their_parts_and_field_classes_forbid,
+    ),
+    (
+        "observed_reads_and_exact_zero_publication_have_no_generic_writer",
+        observed_reads_and_exact_zero_publication_have_no_generic_writer,
+    ),
+    (
+        "a_part_of_several_sources_names_them_all_and_no_single_one",
+        a_part_of_several_sources_names_them_all_and_no_single_one,
+    ),
+    (
+        "the_reviewed_shapes_refuse_unadmitted_values",
+        the_reviewed_shapes_refuse_unadmitted_values,
+    ),
+    (
+        "a_pointer_or_renders_on_its_part_and_reads_the_word_fresh",
+        a_pointer_or_renders_on_its_part_and_reads_the_word_fresh,
+    ),
+    (
+        "layout_constant_values_are_checked_even_in_runtime_builders",
+        layout_constant_values_are_checked_even_in_runtime_builders,
+    ),
+    (
+        "hart_geometry_accepts_one_and_three_and_rejects_runtime_constant_misuse",
+        hart_geometry_accepts_one_and_three_and_rejects_runtime_constant_misuse,
+    ),
+    (
+        "a_register_not_named_has_no_record_word",
+        a_register_not_named_has_no_record_word,
+    ),
+    (
+        "a_record_word_grants_no_status_writer",
+        a_record_word_grants_no_status_writer,
+    ),
+    (
+        "a_shared_part_on_a_hart_local_instance_stores_its_images_with_its_hart_s_proof",
+        a_shared_part_on_a_hart_local_instance_stores_its_images_with_its_hart_s_proof,
+    ),
+];
+
+/// Each case runs on its own thread over the libraries, built once for
+/// this process in its own directory below `CARGO_TARGET_TMPDIR`, which
+/// their drop removes when the cases end, passed or not.
+#[test]
+fn the_programs_no_owner_may_build_are_refused() {
+    let libraries = Libraries::build(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "model-rendered-refused",
+        &[
+            ("oer-portable-mmio", &[]),
+            ("oer-portable-bounded", &[]),
+            ("oer-portable-memory", &[]),
+            ("oer-portable-riscv", &["host-hart"]),
+            ("bytemuck", &["derive", "min_const_generics"]),
+        ],
+    );
+    let libraries = &libraries;
+    let failed: Vec<&str> = std::thread::scope(|scope| {
+        let running: Vec<_> = CASES
+            .iter()
+            .map(|(name, case)| (*name, scope.spawn(move || case(libraries))))
+            .collect();
+        running
+            .into_iter()
+            .filter_map(|(name, running)| running.join().is_err().then_some(name))
+            .collect()
+    });
+    assert!(failed.is_empty(), "the cases that failed: {failed:?}");
 }

@@ -1,9 +1,10 @@
 //! Programs over a repository's own libraries that must not build. The
-//! pinned cargo builds the libraries once into a build directory of their
-//! own; rustc reads each program on its standard input and checks it
-//! through code generation, so an error of post-monomorphization constant
-//! evaluation (E0080) is reported too. Nothing but the compilers' output is
-//! written, and only below the caller's build directories.
+//! cargo running the test builds the libraries once, locked and offline,
+//! into a directory of the test process's own; the pinned rustc reads each
+//! program on its standard input and checks it through code generation, so
+//! an error of post-monomorphization constant evaluation (E0080) is
+//! reported too. Nothing but the compilers' output is written, only in that
+//! directory, and the libraries' drop removes it.
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write as _,
@@ -12,28 +13,35 @@ use std::{
 };
 
 /// Libraries a program links: each crate's rlib and the directories of
-/// their dependencies, for the host.
+/// their dependencies, for the host. They live in a directory of this
+/// process's own, which their drop removes.
 pub struct Libraries {
     root: PathBuf,
+    directory: PathBuf,
     host: String,
     externs: BTreeMap<String, PathBuf>,
     dependencies: BTreeSet<PathBuf>,
 }
 
 impl Libraries {
-    /// The libraries of `packages`, each `(package, features)`, built by the
-    /// pinned cargo of the workspace at `root` for the host into `build`,
-    /// which is emptied first.
+    /// The libraries of `packages`, each `(package, features)`, built for
+    /// the host by the cargo running this test, over the workspace at
+    /// `root` as it is locked and without the network, into
+    /// `<temporary>/<name>-<pid>`: this process's own directory, emptied
+    /// first, which the libraries' drop removes.
     ///
     /// # Panics
     /// When the toolchain does not name its host or the build fails.
-    pub fn build(root: &Path, build: &Path, packages: &[(&str, &[&str])]) -> Self {
-        if let Err(error) = std::fs::remove_dir_all(build) {
+    pub fn build(root: &Path, temporary: &Path, name: &str, packages: &[(&str, &[&str])]) -> Self {
+        let directory = temporary.join(format!("{name}-{}", std::process::id()));
+        // A directory of this name is left by an ended process whose
+        // process number this one has now.
+        if let Err(error) = std::fs::remove_dir_all(&directory) {
             assert_eq!(
                 error.kind(),
                 std::io::ErrorKind::NotFound,
                 "empty {}: {error}",
-                build.display()
+                directory.display()
             );
         }
         let version = Command::new("rustc")
@@ -47,54 +55,70 @@ impl Libraries {
             .find_map(|line| line.strip_prefix("host: "))
             .expect("rustc names its host")
             .to_owned();
+        let build = directory.join("libraries");
         // The linker driver that links build scripts and proc macros writes
         // its temporaries below `TMPDIR`: they stay in this build.
         let temporaries = build.join("tmp");
         std::fs::create_dir_all(&temporaries).expect("the build's temporary directory");
-        let mut cargo = Command::new("cargo");
+        let mut cargo = Command::new(env!("CARGO"));
         cargo
             .current_dir(root)
             .env("TMPDIR", &temporaries)
-            .args(["build", "--lib", "--message-format=json", "--target"])
+            .args([
+                "build",
+                "--locked",
+                "--offline",
+                "--lib",
+                "--message-format=json",
+                "--target",
+            ])
             .arg(&host)
             .arg("--target-dir")
-            .arg(build)
+            .arg(&build)
             // A configured build-dir otherwise escapes this build.
             .arg("--config")
-            .arg(format!("build.build-dir={build:?}"));
+            .arg(format!("build.build-dir={}", toml_string(&build)));
         for (package, features) in packages {
             cargo.args(["-p", package]);
             for feature in *features {
                 cargo.args(["--features", &format!("{package}/{feature}")]);
             }
         }
-        let built = cargo.output().expect("the pinned cargo runs");
+        let built = cargo.output().expect("the cargo running this test runs");
+        // Held from here, so a refused build removes its directory too.
+        let mut libraries = Self {
+            root: root.to_owned(),
+            directory,
+            host,
+            externs: BTreeMap::new(),
+            dependencies: BTreeSet::new(),
+        };
         assert!(
             built.status.success(),
             "the libraries: {}",
             String::from_utf8_lossy(&built.stderr)
         );
-        let (externs, dependencies) = artifacts(&built.stdout, &host);
-        assert!(!externs.is_empty(), "cargo names the libraries it built");
-        Self {
-            root: root.to_owned(),
-            host,
-            externs,
-            dependencies,
-        }
+        (libraries.externs, libraries.dependencies) = artifacts(&built.stdout, &libraries.host);
+        assert!(
+            !libraries.externs.is_empty(),
+            "cargo names the libraries it built"
+        );
+        libraries
     }
 
     /// rustc's errors on `source`, a program over these libraries that must
     /// not build. rustc reads it on its standard input and writes what it
-    /// writes into `out`, which is emptied first.
+    /// writes into the directory of the case `case`, a name of one
+    /// component, which is emptied first.
     ///
     /// # Panics
     /// When the program builds.
-    pub fn refused(&self, out: &Path, source: &str) -> String {
-        if let Err(error) = std::fs::remove_dir_all(out) {
+    pub fn refused(&self, case: &str, source: &str) -> String {
+        let out = self.directory.join("cases").join(case);
+        if let Err(error) = std::fs::remove_dir_all(&out) {
             assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
         }
-        std::fs::create_dir_all(out).expect("the program's build directory");
+        std::fs::create_dir_all(&out).expect("the program's build directory");
         let mut rustc = Command::new("rustc");
         rustc
             .current_dir(&self.root)
@@ -107,7 +131,7 @@ impl Libraries {
                 &self.host,
             ])
             .arg("--out-dir")
-            .arg(out)
+            .arg(&out)
             .arg("-")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -136,6 +160,42 @@ impl Libraries {
         assert!(!output.status.success(), "the program builds");
         String::from_utf8(output.stderr).expect("rustc writes text")
     }
+}
+
+impl Drop for Libraries {
+    /// Remove this process's directory, the libraries and every case's
+    /// output. A refused removal fails the test, unless it already fails.
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.directory)
+            && error.kind() != std::io::ErrorKind::NotFound
+            && !std::thread::panicking()
+        {
+            panic!("remove {}: {error}", self.directory.display());
+        }
+    }
+}
+
+/// `path` as a TOML basic string: quoted, with `"`, `\` and control
+/// characters escaped.
+///
+/// # Panics
+/// When `path` is not UTF-8, which TOML cannot name.
+fn toml_string(path: &Path) -> String {
+    let text = path.to_str().expect("a build directory TOML can name");
+    let mut quoted = String::with_capacity(text.len().saturating_add(2));
+    quoted.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            control if control.is_control() => {
+                quoted.push_str(&format!("\\u{:04X}", u32::from(control)));
+            }
+            other => quoted.push(other),
+        }
+    }
+    quoted.push('"');
+    quoted
 }
 
 /// The host rlib of every library cargo reports in `stdout` (its JSON
@@ -184,6 +244,15 @@ fn artifacts(stdout: &[u8], host: &str) -> (BTreeMap<String, PathBuf>, BTreeSet<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_build_directory_is_a_toml_basic_string() {
+        assert_eq!(toml_string(Path::new("/a b/c")), r#""/a b/c""#);
+        assert_eq!(
+            toml_string(Path::new("/q\"u\\o\tt")),
+            r#""/q\"u\\o\u0009t""#
+        );
+    }
 
     #[test]
     fn the_host_rlibs_are_the_externs_and_every_directory_is_searched() {
