@@ -62,6 +62,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::fingerprint::{Function, similarity_ppm};
 
+/// A function with its four-instruction shingles.
+type Shingled<'a, T> = (Node<'a, T>, HashSet<u64>);
+
 /// Candidates kept after the shingle prefilter.
 const PREFILTER_CANDIDATES: usize = 6;
 
@@ -659,7 +662,7 @@ impl<'a, T: Fingerprinted> State<'a, T> {
     /// `left`'s, at most [`PREFILTER_CANDIDATES`], the best first.
     fn prefiltered<E>(
         left: Node<'a, T>,
-        rights: &[(Node<'a, T>, HashSet<u64>)],
+        rights: &[Shingled<'a, T>],
         charge: &mut Charge<'_, E>,
     ) -> Result<Vec<Node<'a, T>>, E> {
         let shingles = left.function().shingles();
@@ -678,10 +681,7 @@ impl<'a, T: Fingerprinted> State<'a, T> {
     }
 
     /// Every unpaired right function with its shingles.
-    fn right_shingles<E>(
-        &self,
-        charge: &mut Charge<'_, E>,
-    ) -> Result<Vec<(Node<'a, T>, HashSet<u64>)>, E> {
+    fn right_shingles<E>(&self, charge: &mut Charge<'_, E>) -> Result<Vec<Shingled<'a, T>>, E> {
         let mut rights = Vec::new();
         for node in self.unpaired_right().filter(bodied) {
             charge(units(node.function().tokens.len()))?;
