@@ -6,6 +6,8 @@ use oer_tools_os_process::ending::Ending;
 use std::{io::Read as _, process::Command};
 
 const ROLE: &str = "OER_TOOLS_LAB_CLI_TEST_ROLE";
+/// What a role prints once the descendant it leaves runs.
+const LEFT: &str = "left the descendant";
 /// The exit code of a test binary whose test failed.
 const FAILED: u8 = 101;
 
@@ -61,6 +63,8 @@ fn role() {
             // `spawn` returns once the descendant runs this binary: it holds
             // the standard output from here on.
             let mut descendant = this_binary_left("parks").spawn().unwrap();
+            // The descendant runs and holds the output: the test reads this.
+            println!("{LEFT} {}", descendant.id());
             // It runs: this does not wait, and the descendant is left.
             let _ = descendant.try_wait();
             panic!("this role ends by itself, as a failed test");
@@ -87,8 +91,10 @@ fn a_command_that_exits_leaving_a_descendant_answers_its_code_and_leaves_nothing
     // The end of the output is the proof that no process holds it: the
     // descendant, which never ends by itself, is gone. Were it left, this
     // read would not end.
-    let mut read = Vec::new();
-    output.read_to_end(&mut read).unwrap();
+    let mut read = String::new();
+    output.read_to_string(&mut read).unwrap();
+    // A descendant was made: without it the end would prove nothing.
+    assert!(read.contains(&format!("{LEFT} ")), "{read}");
 }
 
 /// The failure `answer` gave; `Ended` has no `Debug` for `unwrap_err`.
