@@ -182,7 +182,8 @@ pub enum Request {
     MergeOwner { old: String, new: String },
     /// Drop `name`'s balance.
     ForgetOwner { name: String },
-    /// Grant nothing more and answer once no lease is held: the service may
+    /// Grant nothing more and answer once no lease is held and no driver
+    /// runs a recovery, one past its deadline included: the service may
     /// then be replaced.
     Drain,
     /// Journal a flash of board `mac` that a command under a lease made.
