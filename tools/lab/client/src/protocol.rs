@@ -23,11 +23,8 @@ use oer_tools_lab_records::router::RouterOperation;
 use serde::{Deserialize, Serialize};
 
 /// The protocol version; another one is refused at the hello, before any
-/// operation. Version 3 added [`Reply::Ready`]; version 4
-/// [`Operation::FlashConsole`]; version 5 names the rows of a router's queue
-/// file the kernel's buffer cut (`oer_tools_lab_records::station_link::queue`),
-/// which a version 4 client cannot parse.
-pub const PROTOCOL: u32 = 5;
+/// operation.
+pub const PROTOCOL: u32 = 6;
 /// The token a command runs under: its client joins the lease the token
 /// belongs to, for no more than the token allows, instead of queueing.
 pub const LEASE_ENV: &str = "OER_LAB_LEASE";
@@ -220,15 +217,14 @@ pub enum Request {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "operation", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Operation {
-    /// Write the image bundle in directory `bundle` into `board` and start
-    /// it, unless `skip_carried` and the board already runs it; the flash
+    /// Write the image bundle in directory `bundle` into `board` over USB
+    /// and start it, unless `skip_carried` and the board already runs it; the flash
     /// is journaled as `image` by `owner`. Result: `{written, receipt}`.
     Flash {
         board: String,
         bundle: String,
         image: ImageIdentity,
         owner: String,
-        via: FlashVia,
         skip_carried: bool,
     },
     /// Write the image bundle in directory `bundle` into `board` over USB,
@@ -294,14 +290,6 @@ pub enum Operation {
         port: u8,
         off_secs: u64,
     },
-}
-
-/// How a flash reaches the board.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum FlashVia {
-    Usb,
-    Jtag,
 }
 
 /// A reply or notice of the service.

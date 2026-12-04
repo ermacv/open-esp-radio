@@ -41,7 +41,7 @@ refused, never read as an empty choice.
 `ImageBundle::load` verifies every flash file against the digest the manifest
 recorded, for either purpose. `ImageBundle::snapshot` reads the flash files
 once into owned bytes, verified the same way: what a write hashes into its
-receipt and writes over USB or JTAG. The shared snapshot reader refuses
+receipt and writes over USB. The shared snapshot reader refuses
 `Analysis` before supplying bytes to any writer, including `cargo fw` and HIL.
 `ImageBundle::segments` is what a flash writes: bootloader, partition table and
 application at the flash map's offsets, the OTA selection last. Board support

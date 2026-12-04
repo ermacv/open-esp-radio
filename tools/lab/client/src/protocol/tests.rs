@@ -52,6 +52,33 @@ fn a_truncated_or_unknown_frame_is_an_error() {
 }
 
 #[test]
+fn a_flash_names_no_way_to_the_board() {
+    let operation = Operation::Flash {
+        board: "s31-a".to_owned(),
+        bundle: "/bundles/probe".to_owned(),
+        image: ImageIdentity {
+            name: "probe".to_owned(),
+            sha256: "4c1b".to_owned(),
+            commit: None,
+            dirty: None,
+            origin: "test".to_owned(),
+        },
+        owner: "ann".to_owned(),
+        skip_carried: true,
+    };
+    let mut json = serde_json::to_value(&operation).unwrap();
+    assert_eq!(json["operation"], "flash");
+    assert!(json.get("via").is_none(), "{json}");
+    assert_eq!(
+        serde_json::from_value::<Operation>(json.clone()).unwrap(),
+        operation
+    );
+    // The request of protocol 5 named its way: it is no request of this one.
+    json["via"] = serde_json::json!("usb");
+    assert!(serde_json::from_value::<Operation>(json).is_err());
+}
+
+#[test]
 fn a_flash_into_console_crosses_the_wire_as_its_own_operation() {
     let operation = Operation::FlashConsole {
         board: "s31-a".to_owned(),

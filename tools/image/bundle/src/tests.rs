@@ -123,27 +123,6 @@ fn only_its_own_staging_directory_publishes() {
 }
 
 #[test]
-fn a_snapshot_materializes_each_segment_as_a_file() {
-    let fs = Memory::new();
-    let output = root().join("bundle");
-    let snapshot = staged(&fs, &output, b"app")
-        .publish(&fs, &output)
-        .unwrap()
-        .snapshot(&fs)
-        .unwrap();
-    let private = Path::new("/private");
-    fs.create_dir(private).unwrap();
-    let files = snapshot.materialize(&fs, private).unwrap();
-    assert_eq!(files.len(), 4);
-    assert_eq!(fs.read(&files[2].1).unwrap(), b"app");
-    assert_eq!(files[2].0, snapshot.segments[2].offset);
-    // The directory is the caller's fresh one: a file already there is
-    // refused, not overwritten.
-    assert!(snapshot.materialize(&fs, private).is_err());
-    assert_eq!(fs.read(&files[2].1).unwrap(), b"app");
-}
-
-#[test]
 fn purpose_round_trips_and_the_shared_flash_reader_refuses_analysis() {
     let fs = Memory::new();
     for purpose in [Purpose::Flash, Purpose::Analysis] {
