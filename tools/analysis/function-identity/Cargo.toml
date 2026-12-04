@@ -1,0 +1,19 @@
+[package]
+name = "oer-tools-analysis-function-identity"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "One function identity across binaries: the relocation-normalized fingerprint of RV32 functions and the correspondence of two revisions' functions"
+readme = "README.md"
+
+[dependencies]
+hex = { workspace = true }
+oer-tools-analysis-elf = { path = "../elf" }
+serde = { workspace = true, features = ["derive"] }
+sha2 = { workspace = true }
+
+[lints]
+workspace = true

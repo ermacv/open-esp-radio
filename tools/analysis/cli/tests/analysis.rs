@@ -142,9 +142,9 @@ fn analyze_with(object: Vec<u8>, memory: u64, control: &mut Limits) -> Result<An
                         semantics: analyzed.semantics,
                     }));
                 }
-                LibraryOutcome::Blocked { function, error }
-                    if function.name.as_deref() == Some(b"entry") =>
-                {
+                LibraryOutcome::Blocked {
+                    function, error, ..
+                } if function.name.as_deref() == Some(b"entry") => {
                     found = Some(Err(error.clone()));
                 }
                 _ => (),

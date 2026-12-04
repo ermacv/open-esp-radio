@@ -2,7 +2,8 @@
 //!
 //! An early vendor archive can carry source function names that later
 //! revisions replace with generated tokens. [`lineage::trace`] pairs the
-//! functions of every adjacent revision pair ([`correspond`]) and carries each
+//! functions of every adjacent revision pair
+//! ([`oer_tools_analysis_function_identity::correspond`]) and carries each
 //! source name forward to the final revision, retaining the evidence of every
 //! step. A function without a complete chain keeps no recovered name.
 
@@ -19,5 +20,4 @@
 )]
 
 pub mod archive;
-pub mod correspond;
 pub mod lineage;

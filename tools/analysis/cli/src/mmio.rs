@@ -1,8 +1,10 @@
 //! The human form of an `mmio-diff` report.
+use oer_tools_analysis_blobray_application::mmio_diff::displayed;
 use oer_tools_analysis_blobray_domain::{
-    MmioAccess, MmioDiff, MmioLocation, MmioOperation, MmioStoredBits, MmioStoredSource,
-    RegisterMaskKind,
+    MmioAccess, MmioBuild, MmioCounterparts, MmioDiff, MmioFunction, MmioLocation, MmioOperation,
+    MmioStoredBits, MmioStoredSource, RegisterMaskKind,
 };
+use oer_tools_analysis_function_identity::correspond::Evidence;
 use std::fmt::Write as _;
 
 fn location(location: &MmioLocation) -> String {
@@ -87,14 +89,84 @@ pub fn access(access: &MmioAccess) -> String {
     out
 }
 
+/// A function as `member::name`, demangled: `member::<unnamed symbol N>`
+/// for one without a name, and the member left out of a standalone ELF's.
+pub fn function(function: &MmioFunction) -> String {
+    let name = if function.name.is_empty() {
+        format!("<unnamed symbol {}>", function.symbol.index)
+    } else {
+        displayed(function)
+    };
+    if function.member.is_empty() {
+        name
+    } else {
+        format!("{}::{name}", function.member)
+    }
+}
+
+/// How a pair was established, where it is not the same symbol name.
+fn evidence(evidence: Evidence) -> Option<String> {
+    // Parts per million as a fraction of two decimals, truncated.
+    let ppm = |ppm: u32| format!("{}.{:02}", ppm / 1_000_000, ppm % 1_000_000 / 10_000);
+    match evidence {
+        Evidence::SameName => None,
+        Evidence::SameDemangledName => Some("same demangled name".to_owned()),
+        Evidence::ExactBody => Some("same body".to_owned()),
+        Evidence::CallGraph => Some("call graph".to_owned()),
+        Evidence::Similar { ppm: score } => Some(format!("similar {}", ppm(score))),
+        Evidence::Dominant {
+            ppm: score,
+            runner_up_ppm,
+        } => Some(format!(
+            "similar {} over {}",
+            ppm(score),
+            ppm(runner_up_ppm)
+        )),
+        Evidence::Neighbourhood {
+            support,
+            ppm: score,
+        } => Some(format!(
+            "neighbourhood of {support}, similar {}",
+            ppm(score)
+        )),
+    }
+}
+
+/// Which functions an entry is about: one name, or `old -> new`, with the
+/// evidence of a pair that is not the same symbol name.
+fn counterparts(counterparts: &MmioCounterparts) -> String {
+    match counterparts {
+        MmioCounterparts::Pair {
+            old,
+            new,
+            evidence: how,
+        } => {
+            let (old, new) = (function(old), function(new));
+            let names = if old == new {
+                old
+            } else {
+                format!("{old} -> {new}")
+            };
+            match evidence(*how) {
+                Some(how) => format!("{names} (paired by {how})"),
+                None => names,
+            }
+        }
+        MmioCounterparts::Old { function: one } | MmioCounterparts::New { function: one } => {
+            function(one)
+        }
+    }
+}
+
 /// The whole report.
 pub fn render(diff: &MmioDiff) -> String {
     let mut out = format!(
-        "MMIO functions: {} old, {} new; {} changed; {} not shown unchanged; blocked {} old, {} new\n",
+        "MMIO functions: {} old, {} new; {} changed; {} not shown unchanged; {} ambiguous; blocked {} old, {} new\n",
         diff.functions[0],
         diff.functions[1],
         diff.changes.len(),
         diff.uncertain.len(),
+        diff.ambiguous.len(),
         diff.blocked[0],
         diff.blocked[1]
     );
@@ -132,7 +204,11 @@ pub fn render(diff: &MmioDiff) -> String {
             [true, false] => " (partial in new)",
             [false, false] => " (partial in both)",
         };
-        let _ = writeln!(out, "{}{presence}{partial}", change.function);
+        let _ = writeln!(
+            out,
+            "{}{presence}{partial}",
+            counterparts(&change.counterparts)
+        );
         if change.unresolved[0] != change.unresolved[1] {
             let _ = writeln!(
                 out,
@@ -145,6 +221,25 @@ pub fn render(diff: &MmioDiff) -> String {
         }
         for added in &change.added {
             let _ = writeln!(out, "  + {}", access(added));
+        }
+    }
+    for entry in &diff.ambiguous {
+        let build = match entry.build {
+            MmioBuild::Old => "old",
+            MmioBuild::New => "new",
+        };
+        let candidates: Vec<String> = entry.candidates.iter().map(function).collect();
+        let _ = writeln!(
+            out,
+            "{} ({build} build, ambiguous: candidates {})",
+            function(&entry.function),
+            candidates.join(", ")
+        );
+        if entry.unresolved != 0 {
+            let _ = writeln!(out, "  unresolved accesses {}", entry.unresolved);
+        }
+        for each in &entry.accesses {
+            let _ = writeln!(out, "  * {}", access(each));
         }
     }
     out
@@ -214,4 +309,85 @@ pub fn reads(reads: &oer_tools_analysis_blobray_domain::ReadUses) -> String {
     parts.push(format!("preserved={:#010x}", reads.preserved));
     parts.push(format!("unused={:#010x}", reads.unused));
     format!("reads[{}]", parts.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oer_tools_analysis_blobray_domain::{
+        MmioAmbiguousFunction, MmioFunctionChange, MmioFunctionState,
+    };
+    use oer_tools_analysis_riscv_model::{
+        ArtifactId, ObjectId, ObjectLocation, SymbolId, SymbolTableKind,
+    };
+
+    fn at(member: &str, index: u64, name: &str) -> MmioFunction {
+        MmioFunction {
+            input: 0,
+            member: member.to_owned(),
+            symbol: SymbolId {
+                object: ObjectId {
+                    artifact: ArtifactId::of_bytes(member.as_bytes()),
+                    location: ObjectLocation::Standalone,
+                },
+                table: SymbolTableKind::Static,
+                table_section: 1,
+                index,
+            },
+            name: name.to_owned(),
+        }
+    }
+
+    #[test]
+    fn every_entry_names_its_functions_by_place_and_a_pair_its_evidence() {
+        let diff = MmioDiff {
+            ranges: vec![],
+            functions: [2, 1],
+            changes: vec![MmioFunctionChange {
+                counterparts: MmioCounterparts::Pair {
+                    old: at("a.o", 1, "_ZN3foo4init17h0123456789abcdefE"),
+                    new: at("a.o", 2, "_ZN3foo4init17hfedcba9876543210E"),
+                    evidence: Evidence::SameDemangledName,
+                },
+                state: [MmioFunctionState::Analyzed; 2],
+                complete: [true, true],
+                removed: vec![],
+                added: vec![],
+                unresolved: [0, 1],
+            }],
+            uncertain: vec![],
+            ambiguous: vec![MmioAmbiguousFunction {
+                function: at("b.o", 3, ""),
+                build: MmioBuild::Old,
+                state: MmioFunctionState::Analyzed,
+                complete: true,
+                accesses: vec![],
+                unresolved: 0,
+                candidates: vec![at("", 4, "init"), at("c.o", 5, "init")],
+            }],
+            blocked: [0, 0],
+            gaps: [vec![], vec![]],
+        };
+        assert_eq!(
+            render(&diff),
+            "MMIO functions: 2 old, 1 new; 1 changed; 0 not shown unchanged; 1 ambiguous; \
+             blocked 0 old, 0 new\n\
+             a.o::foo::init (paired by same demangled name)\n  \
+             unresolved accesses 0 -> 1\n\
+             b.o::<unnamed symbol 3> (old build, ambiguous: candidates init, c.o::init)\n"
+        );
+    }
+
+    #[test]
+    fn a_similarity_is_two_decimals_of_its_parts_per_million() {
+        assert_eq!(
+            evidence(Evidence::Dominant {
+                ppm: 833_333,
+                runner_up_ppm: 50_000
+            })
+            .unwrap(),
+            "similar 0.83 over 0.05"
+        );
+        assert_eq!(evidence(Evidence::SameName), None);
+    }
 }

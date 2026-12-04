@@ -10,6 +10,7 @@ use oer_tools_analysis_riscv_program::{
     tables::{ImageTables, ObjectTables},
 };
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 #[derive(Clone)]
 struct RawConflict {
@@ -29,7 +30,7 @@ struct OwnedSummary<'m> {
 struct Entry<'m> {
     limits: FunctionLimits,
     function: Option<LibraryFunction>,
-    object: Option<usize>,
+    object: Option<Placed>,
     key: Option<CallKey>,
     summary: SummaryOutcome<OwnedSummary<'m>>,
     edges: AdmittedVec<'m, usize>,
@@ -37,6 +38,13 @@ struct Entry<'m> {
     low: usize,
     active: bool,
     required: bool,
+}
+/// The object that defines a function, and the name of its archive member,
+/// shared by every function of the object.
+#[derive(Clone)]
+struct Placed {
+    object: usize,
+    member: Option<Rc<[u8]>>,
 }
 struct Group {
     members: Vec<usize>,
@@ -309,6 +317,7 @@ pub(super) fn analyze<'a>(
 ) -> Result<()> {
     let mut table = Summaries::new(catalog, assumptions, memory, c)?;
     let mut objects = AdmittedVec::new(memory);
+    let mut names = Ledger::new(memory, c)?;
     // Preparation is structural; each function is analyzed exactly once here
     // without summaries, and once below with its completed callee contracts.
     for (input, executable) in inputs.iter().enumerate() {
@@ -403,6 +412,7 @@ pub(super) fn analyze<'a>(
                         visit(
                             LibraryOutcome::Blocked {
                                 function: &function,
+                                member: member.name,
                                 error: &e,
                             },
                             c,
@@ -431,6 +441,8 @@ pub(super) fn analyze<'a>(
                 gap(&format!("jump-table facts unreadable: {}", e.message), c)?;
             }
             let object_id = objects.len();
+            names.admit(member.name.map_or(0, <[u8]>::len), c)?;
+            let defined: Option<Rc<[u8]>> = member.name.map(Rc::from);
             objects.push(
                 Object {
                     prepared,
@@ -455,7 +467,10 @@ pub(super) fn analyze<'a>(
                 let Some(id) = catalog.function_id(&function, c)? else {
                     return Err(invariant());
                 };
-                table.entry_mut(id)?.object = Some(object_id);
+                table.entry_mut(id)?.object = Some(Placed {
+                    object: object_id,
+                    member: defined.clone(),
+                });
                 if assumptions.functions.is_empty() {
                     discover(
                         &mut table,
@@ -584,11 +599,16 @@ pub(super) fn analyze<'a>(
             let recursive = component.len() > 1 || table.entry(id)?.edges.contains(&id);
             for member in component.iter().copied() {
                 let mut limits = table.entry(member)?.limits.clone();
-                let object = table.entry(member)?.object;
+                let placed = table.entry(member)?.object.clone();
                 let mut contract = SummaryOutcome::NoProof;
                 let mut disable_contract = false;
-                if let (Some(object), Some(function)) =
-                    (object, table.entry(member)?.function.as_ref())
+                if let (
+                    Some(Placed {
+                        object,
+                        member: defined,
+                    }),
+                    Some(function),
+                ) = (placed, table.entry(member)?.function.as_ref())
                 {
                     let signature = assumptions
                         .signatures
@@ -879,6 +899,7 @@ pub(super) fn analyze<'a>(
                             let analyzed = AnalyzedFunction {
                                 limits,
                                 function,
+                                member: defined.as_deref(),
                                 records: &records,
                                 coverage: summary.coverage,
                                 semantics: summary.semantics,
@@ -890,11 +911,12 @@ pub(super) fn analyze<'a>(
                                 rom_signature_summary_outcome: rom_signature.and(entry_complete),
                                 signature_audit_outcome: audit_outcome.filter(|_| applied_audit),
                             };
-                            visit(LibraryOutcome::Analyzed(analyzed), c)?;
+                            visit(LibraryOutcome::Analyzed(Box::new(analyzed)), c)?;
                         }
                         Err(e) if blocks_function(&e) => visit(
                             LibraryOutcome::Blocked {
                                 function,
+                                member: defined.as_deref(),
                                 error: &e,
                             },
                             c,
@@ -932,7 +954,14 @@ fn discover<'a>(
     visit: &mut Visit<'_>,
 ) -> Result<()> {
     let entry = table.entry(id)?;
-    let (Some(object), Some(function)) = (entry.object, entry.function.clone()) else {
+    let (
+        Some(Placed {
+            object,
+            member: defined,
+        }),
+        Some(function),
+    ) = (entry.object.clone(), entry.function.clone())
+    else {
         return Ok(());
     };
     let mut limits = FunctionLimits::default();
@@ -953,6 +982,7 @@ fn discover<'a>(
             visit(
                 LibraryOutcome::Blocked {
                     function: &function,
+                    member: defined.as_deref(),
                     error: &error,
                 },
                 c,

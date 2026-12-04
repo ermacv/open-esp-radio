@@ -862,7 +862,9 @@ fn function_records(
                         jump_tables: analyzed.jump_tables.to_vec(),
                     });
                 }
-                app::library::LibraryOutcome::Blocked { function, error } if wanted(function) => {
+                app::library::LibraryOutcome::Blocked {
+                    function, error, ..
+                } if wanted(function) => {
                     functions.push(oer_tools_analysis_cli::wire::NamedFunction::Blocked {
                         function: function.clone(),
                         error: error.clone(),

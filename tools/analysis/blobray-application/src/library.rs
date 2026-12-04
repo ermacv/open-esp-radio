@@ -18,6 +18,9 @@ pub use queries::{
 pub struct AnalyzedFunction<'a> {
     pub limits: FunctionLimits,
     pub function: &'a LibraryFunction,
+    /// The name of the archive member that defines it; none for an object
+    /// that is no member or a member without a name.
+    pub member: Option<&'a [u8]>,
     pub records: &'a [FunctionRecord],
     pub coverage: FunctionCoverage,
     pub semantics: SemanticSummary,
@@ -78,10 +81,13 @@ impl AnalyzedFunction<'_> {
 /// One outcome of a library analysis. With summaries, analyzed functions
 /// arrive in callee-first SCC order; otherwise in input, object and symbol order.
 pub enum LibraryOutcome<'a> {
-    Analyzed(AnalyzedFunction<'a>),
+    /// Boxed: the outcome of a blocked function or a gap is a few words.
+    Analyzed(Box<AnalyzedFunction<'a>>),
     /// A function that cannot be analyzed; its behavior is unknown.
     Blocked {
         function: &'a LibraryFunction,
+        /// As [`AnalyzedFunction::member`].
+        member: Option<&'a [u8]>,
         error: &'a Error,
     },
     /// Code no function is selected or analyzed from.
@@ -547,6 +553,7 @@ fn analyze_object(
     visit: &mut Visit<'_>,
 ) -> Result<()> {
     let object = member.id;
+    let defined = member.name;
     let mut selection = Selection::default();
     let (bytes, payload, elf) = match member.bytes {
         Ok(bytes) => {
@@ -698,9 +705,10 @@ fn analyze_object(
                 );
                 match researched {
                     Ok((summary, found)) => visit(
-                        LibraryOutcome::Analyzed(AnalyzedFunction {
+                        LibraryOutcome::Analyzed(Box::new(AnalyzedFunction {
                             limits: FunctionLimits::value_events(summary.limit_events),
                             function,
+                            member: defined,
                             records: &records,
                             coverage: summary.coverage,
                             semantics: summary.semantics,
@@ -711,12 +719,13 @@ fn analyze_object(
                             summary_outcome: None,
                             rom_signature_summary_outcome: None,
                             signature_audit_outcome: None,
-                        }),
+                        })),
                         c,
                     )?,
                     Err(error) if blocks_function(&error) => visit(
                         LibraryOutcome::Blocked {
                             function,
+                            member: defined,
                             error: &error,
                         },
                         c,
@@ -733,6 +742,7 @@ fn analyze_object(
                 visit(
                     LibraryOutcome::Blocked {
                         function,
+                        member: defined,
                         error: &error,
                     },
                     control,
@@ -978,7 +988,9 @@ pub fn register_accesses(
             summary.contract_may_narrowed_bits += may;
             Ok(())
         }
-        LibraryOutcome::Blocked { function, error } => {
+        LibraryOutcome::Blocked {
+            function, error, ..
+        } => {
             if !assumptions.selects(function.name.as_deref()) {
                 return Ok(());
             }
@@ -1111,6 +1123,7 @@ mod tests {
         AnalyzedFunction {
             limits: FunctionLimits::default(),
             function: &function,
+            member: None,
             records,
             coverage,
             semantics: SemanticSummary {

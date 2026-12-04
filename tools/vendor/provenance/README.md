@@ -5,20 +5,9 @@ came from in a `SOURCE(<chip>):` block, and the citation is registered with
 that function's fingerprint in `chips/<chip>/vendor/facts/provenance.toml`
 (see the [vendor evidence rules](../../../docs/source-policy.md#recovered-tables-and-coefficients)).
 
-`fingerprint` is the one fingerprint of vendor RV32 functions. It reads each
-defined function of an archive's members, or of one ELF, through
-[`oer-tools-analysis-elf`](../../analysis/elf/README.md) and clears exactly the bits each relocation
-patches with that crate's RV32 relocation table. A `Function` carries:
-
-- `code`: the masked bytes and the name-free relocation shape (types, and
-  offsets of targets inside the function's own section);
-- `named`: `code` plus the names of external targets, so a function whose
-  obfuscated callees were renamed keeps its `code` fingerprint;
-- `tokens`: one per instruction (RISC-V length encoding), compared by
-  `similarity_ppm` (longest common subsequence) and `shingles`;
-- `calls`: the named targets of its `call` and `jal` relocations.
-
-[`oer-tools-vendor-lineage`](../lineage/README.md) uses it too.
+The fingerprint is the one of
+[`oer-tools-analysis-function-identity`](../../analysis/function-identity/README.md),
+which [`oer-tools-vendor-lineage`](../lineage/README.md) uses too.
 
 The other modules are the provenance check itself; `cargo vendor-check check
 provenance`, `cargo vendor-check provenance` and `cargo vendor-check diff`
@@ -32,7 +21,21 @@ them:
   model's descriptions (read through `oer_tools_registers_model::descriptions`),
   ROM summaries and vendor documents — and `check`, `violations`,
   `registered` and `update`;
-- `diff`: function-by-function classification of two archive revisions. A test pins one function's fingerprint and `oer-tools-analysis-elf` pins the
-relocation table: changing either changes registered fingerprints, which are
-then regenerated with `cargo vendor-check provenance --chip <chip> --rebuild`
-after `cargo vendor-check check provenance` passed with the previous fingerprints.
+- `diff`: function-by-function classification of two archive revisions,
+  paired by the correspondence of `oer-tools-analysis-function-identity`
+  over symbol names. A pair is `unchanged`, `references-renamed` (the same
+  code, other external target names), `renamed` (the same code under
+  another name), `changed` (its name, other code, with the body similarity)
+  or `renamed-changed`. A function no pair holds is `removed` or `added`
+  where the other revision has no candidate for it, and `ambiguous` or
+  `added-ambiguous` with its candidates (`member::name`) where it has: apart
+  from the similarity prefilter's cut, a tie is never settled by choice. With `--baseline`, each pinned archive or ELF
+  is compared with its namesake there; one the baseline lacks prints
+  `# <id>: absent from the baseline`, and an artifact or namesake that
+  cannot be read fails the run, naming it.
+
+The fingerprint's test pins one function's fingerprint and
+`oer-tools-analysis-elf` pins the relocation table: changing either changes
+registered fingerprints, which are then regenerated with
+`cargo vendor-check provenance --chip <chip> --rebuild` after
+`cargo vendor-check check provenance` passed with the previous fingerprints.
