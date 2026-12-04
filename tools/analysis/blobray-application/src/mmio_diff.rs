@@ -1302,7 +1302,7 @@ mod tests {
     /// The comparison of `old` with `new`, with or without call summaries,
     /// or its error.
     fn attempt(old: Vec<u8>, new: Vec<u8>, call_summaries: bool) -> Result<MmioDiff> {
-        let memory = WorkingMemory::new(1 << 30).unwrap();
+        let memory = WorkingMemory::new(1 << 30)?;
         mmio_diff(
             &[Executable::new(old)],
             &[Executable::new(new)],

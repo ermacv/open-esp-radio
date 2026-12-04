@@ -911,7 +911,7 @@ pub(super) fn analyze<'a>(
                                 rom_signature_summary_outcome: rom_signature.and(entry_complete),
                                 signature_audit_outcome: audit_outcome.filter(|_| applied_audit),
                             };
-                            visit(LibraryOutcome::Analyzed(analyzed), c)?;
+                            visit(LibraryOutcome::Analyzed(Box::new(analyzed)), c)?;
                         }
                         Err(e) if blocks_function(&e) => visit(
                             LibraryOutcome::Blocked {

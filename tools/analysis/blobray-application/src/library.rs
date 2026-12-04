@@ -81,7 +81,8 @@ impl AnalyzedFunction<'_> {
 /// One outcome of a library analysis. With summaries, analyzed functions
 /// arrive in callee-first SCC order; otherwise in input, object and symbol order.
 pub enum LibraryOutcome<'a> {
-    Analyzed(AnalyzedFunction<'a>),
+    /// Boxed: the outcome of a blocked function or a gap is a few words.
+    Analyzed(Box<AnalyzedFunction<'a>>),
     /// A function that cannot be analyzed; its behavior is unknown.
     Blocked {
         function: &'a LibraryFunction,
@@ -704,7 +705,7 @@ fn analyze_object(
                 );
                 match researched {
                     Ok((summary, found)) => visit(
-                        LibraryOutcome::Analyzed(AnalyzedFunction {
+                        LibraryOutcome::Analyzed(Box::new(AnalyzedFunction {
                             limits: FunctionLimits::value_events(summary.limit_events),
                             function,
                             member: defined,
@@ -718,7 +719,7 @@ fn analyze_object(
                             summary_outcome: None,
                             rom_signature_summary_outcome: None,
                             signature_audit_outcome: None,
-                        }),
+                        })),
                         c,
                     )?,
                     Err(error) if blocks_function(&error) => visit(
