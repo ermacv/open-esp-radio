@@ -16,8 +16,8 @@ or a write cut short) and reads the paths each operation was asked for
 (`asked`); a sync is recorded and changes nothing, since no crash of the
 host is modelled. Its new files and directories take their mode less a
 umask of 0o022, and each node has an owner, `OWNER` (0:0) until
-`set_owner` gives it away. It has one caller, who may do anything: no mode or owner refuses an operation,
-and a refusal is a `fail`. Its symbolic links (`symlink`,
+`set_owner` gives it away. It has one caller, who may do anything: no
+mode or owner refuses an operation, and a refusal is a `fail`. Its symbolic links (`symlink`,
 `create_symlink`) are followed as the kernel follows them, `..` included,
 and a resolution past 40 links is refused (`ELOOP`, `path_resolution(7)`);
 a directory's names (`read_dir`) come sorted, where the host gives the

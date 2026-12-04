@@ -11470,7 +11470,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "tools/os/process/src/lib.rs",
         "unsafe_code",
         1,
-        "adopts the inherited lease descriptor and clears its variable",
+        "adopts the socket descriptor systemd passes and clears its variables",
     ),
     (
         "tools/os/process/src/lib.rs",

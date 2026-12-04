@@ -463,6 +463,11 @@ mod tests {
         }
         retain_newest::<u32>(&fs, log(), 2, at()).unwrap();
         assert_eq!(read_strict::<u32>(&fs, log()).unwrap(), [4, 5]);
+        // The trimmed log is made at the mode of a new file, less the umask.
+        assert_eq!(
+            fs.metadata(log()).unwrap().mode,
+            crate::NEW_FILE_MODE & !crate::UMASK
+        );
         retain_newest::<u32>(&fs, log(), 3, at()).unwrap();
         assert_eq!(read_strict::<u32>(&fs, log()).unwrap(), [4, 5]);
     }
@@ -505,7 +510,9 @@ mod tests {
                     [serde_json::json!({"a": 0}), serde_json::json!({"a": 2})],
                     "cut after {torn} bytes"
                 );
-                // The kept tail is synced, with its name, before the record.
+                // The kept tail and its name are synced, and the record;
+                // `Memory` lists each operation apart, so this is not their
+                // order (`a_tail_whose_write_fails_is_never_synced`).
                 assert_eq!(fs.asked(Operation::SyncData), [kept[0].as_path(), log()]);
                 assert_eq!(fs.asked(Operation::SyncDirectory), [Path::new("/state")]);
             }
@@ -651,6 +658,27 @@ mod tests {
             read_strict::<serde_json::Value>(&fs, log()).unwrap(),
             [serde_json::json!({"a": 1}), serde_json::json!({"a": 3})]
         );
+    }
+
+    #[test]
+    fn a_tail_whose_write_fails_is_never_synced_and_the_log_is_untouched() {
+        let fs = Memory::new();
+        let before = b"1\n{\"a\"";
+        fs.put(log(), before).unwrap();
+        // The kept file's write is the first write of the append.
+        fs.fail(Operation::Write, Fault::Refuse(Errno::NOSPC));
+        let error = append(&fs, log(), &2_u32, Durability::Synced, at())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with(&format!("keep the torn tail of {LOG} in {LOG}.torn-at-2-")),
+            "{error}"
+        );
+        let kept = kept_beside(&fs, log());
+        assert_eq!(fs.asked(Operation::Write), kept);
+        assert!(fs.asked(Operation::SyncData).is_empty());
+        assert!(fs.asked(Operation::SyncDirectory).is_empty());
+        assert_eq!(fs.read(log()).unwrap(), before);
     }
 
     #[test]

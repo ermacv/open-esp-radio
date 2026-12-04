@@ -164,8 +164,8 @@ Every package is `oer-` and its whole path: `protocols/ieee80211/wire` is
 `hil/probes/esp32s31-rx-ring` is `oer-hil-probes-esp32s31-rx-ring`. The
 application entry (`oer/`) is `oer`. Rust imports replace hyphens with
 underscores. A program called by name, such as the image linker, sets its
-binary name with `[[bin]] name`. `cargo fw`
-names an image by its directory: an example or a probe by it alone, a HIL
+binary name with `[[bin]] name`. `cargo fw` names an image by its
+directory: an example or a probe by it alone, a HIL
 image as `hil-<directory>` (`hil-aes`).
 
 ## Layer roles
