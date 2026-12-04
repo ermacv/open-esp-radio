@@ -29,7 +29,6 @@ tempfile = { workspace = true }
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
-oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 
 [lints]

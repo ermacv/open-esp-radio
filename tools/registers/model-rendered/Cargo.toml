@@ -1,0 +1,24 @@
+[package]
+name = "oer-tools-registers-model-rendered"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The thin PAC renderer's synthetic chip, rendered in each variant by the build script and compiled and run by the tests"
+
+[build-dependencies]
+oer-tools-registers-model = { path = "../model", features = ["test-support"] }
+oer-chips-family-facts = { path = "../../../chips/family/facts" }
+
+[dev-dependencies]
+oer-portable-mmio = { path = "../../../portable/mmio" }
+oer-portable-bounded = { path = "../../../portable/bounded" }
+oer-portable-memory = { path = "../../../portable/memory" }
+oer-portable-riscv = { path = "../../../portable/riscv", features = ["host-hart"] }
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
+oer-tools-test-ui-cases = { path = "../../test/ui-cases" }
+
+[lints]
+workspace = true

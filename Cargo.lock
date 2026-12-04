@@ -3072,9 +3072,22 @@ dependencies = [
  "oer-tools-registers-contracts",
  "serde",
  "syn 2.0.119",
- "tempfile",
  "thiserror",
  "toml_edit",
+]
+
+[[package]]
+name = "oer-tools-registers-model-rendered"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "oer-chips-family-facts",
+ "oer-portable-bounded",
+ "oer-portable-memory",
+ "oer-portable-mmio",
+ "oer-portable-riscv",
+ "oer-tools-registers-model",
+ "oer-tools-test-ui-cases",
 ]
 
 [[package]]

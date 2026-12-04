@@ -74,6 +74,8 @@ mod descriptions;
 mod layouts;
 mod register_evidence;
 mod review_defaults;
+#[cfg(any(test, feature = "test-support"))]
+pub mod synthetic;
 
 pub use descriptions::{description_paths, descriptions};
 pub use layouts::{

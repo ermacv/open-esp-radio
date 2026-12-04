@@ -17,9 +17,14 @@ thiserror = { workspace = true }
 oer-tools-os-durable = { path = "../../os/durable" }
 syn = { workspace = true, features = ["full"] }
 
+[features]
+# The synthetic chip of the renderer's tests (`synthetic`): its readers are
+# this crate's tests and the build script of
+# `oer-tools-registers-model-rendered`.
+test-support = ["oer-tools-os-durable/test-support"]
+
 [dev-dependencies]
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
-tempfile = { workspace = true }
 
 [lints]
 workspace = true

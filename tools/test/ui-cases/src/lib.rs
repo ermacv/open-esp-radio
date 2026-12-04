@@ -685,3 +685,5 @@ error: aborting due to 3 previous errors
 
 mod chip;
 pub use chip::run_chip;
+mod program;
+pub use program::Libraries;
