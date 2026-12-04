@@ -9,7 +9,7 @@ later commit that changes each library.
 
 | Map | Library | Recovered | Without a name |
 | --- | --- | --- | --- |
-| [`libble_app.toml`](libble_app.toml) | `libble_app.a` | 1610 | 1355 |
+| [`libble_app.toml`](libble_app.toml) | `libble_app.a` | 1613 | 1352 |
 | [`libbtdm_common.toml`](libbtdm_common.toml) | `libbtdm_common.a` | 220 | 26 |
 
 `libbredr_app.a` has source names in every commit and needs no map. Each map
@@ -20,8 +20,10 @@ revision supplies the pinned archive bytes.
 Names were produced with `--obfuscated-prefix r_sym_ --obfuscated-prefix sym_
 --obfuscated-prefix brk_sym_` and the default policy: later archives add the
 `sym_` and `brk_sym_` generated-name schemes. A function without a name first
-appears after `31c3094` or has an unbroken chain nowhere. Each entry's
-`weakest` field is the weakest evidence of its chain:
+appears after `31c3094` or has an unbroken chain nowhere. The maps are of
+schema 2. Each entry's `weakest` field is the weakest evidence of its chain,
+from the strongest: `same-name` or `same-member-name`, `exact-body`,
+`call-graph`, `similar`, `neighbourhood`, `dominant`.
 
 `similarity-ppm` is the lowest body similarity along the chain. A name does
 not describe current behavior: statements about a function still come from

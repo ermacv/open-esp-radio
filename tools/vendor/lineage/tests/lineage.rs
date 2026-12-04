@@ -1284,7 +1284,7 @@ fn the_correspondence_and_the_lineage_of_a_space_of_revisions_are_held() {
     let class = NameClass::Prefixes(vec!["g".to_owned(), "h".to_owned()]);
     let mut numbers = Numbers(0x1eaf);
     let mut digest = 0xcbf2_9ce4_8422_2325;
-    let mut evidence = [0_usize; 6];
+    let mut evidence = [0_usize; 7];
     for _ in 0..1500 {
         let family = Family::new(&mut numbers);
         let revisions = [
@@ -1298,14 +1298,15 @@ fn the_correspondence_and_the_lineage_of_a_space_of_revisions_are_held() {
                 for pair in &pairs {
                     evidence[match pair.evidence {
                         Evidence::SameName => 0,
+                        Evidence::SameMemberName => 1,
                         Evidence::SameDemangledName => {
                             panic!("archive revisions pair by symbol names alone")
                         }
-                        Evidence::ExactBody => 1,
-                        Evidence::CallGraph => 2,
-                        Evidence::Similar { .. } => 3,
-                        Evidence::Dominant { .. } => 4,
-                        Evidence::Neighbourhood { .. } => 5,
+                        Evidence::ExactBody => 2,
+                        Evidence::CallGraph => 3,
+                        Evidence::Similar { .. } => 4,
+                        Evidence::Dominant { .. } => 5,
+                        Evidence::Neighbourhood { .. } => 6,
                     }] += 1;
                 }
                 digest = fnv(digest, format!("{pairs:?}\n").as_bytes());
@@ -1314,6 +1315,6 @@ fn the_correspondence_and_the_lineage_of_a_space_of_revisions_are_held() {
             digest = fnv(digest, format!("{lineage:?}\n").as_bytes());
         }
     }
-    assert_eq!(evidence, [18417, 8439, 7852, 4084, 6677, 760]);
-    assert_eq!(digest, 0x060e_c873_bc6d_611e, "{digest:#018x}");
+    assert_eq!(evidence, [18417, 0, 8441, 8130, 4135, 5159, 1069]);
+    assert_eq!(digest, 0xf43c_45cb_b45f_9aa9, "{digest:#018x}");
 }
