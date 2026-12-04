@@ -384,6 +384,64 @@ mod bounds {
         assert!(result.is_ok(), "{result:?}");
         assert!(micros <= RX_IQ_INIT_BOUND.as_micros(), "{micros}");
     }
+
+    /// Each declared IQ bound is its exact sum, written out from the counts
+    /// it names: a force test's 20 µs, a bus command's two observation
+    /// settles of 20 µs, a field write's four, a tone conversion's
+    /// 1 + 2 + 39; the estimate's, the RX DC offset's, the frequency's and
+    /// the temperature's bounds as their own modules declare them.
+    #[test]
+    fn each_iq_bound_is_its_exact_sum() {
+        use crate::{rx::iq::*, tx::iq::*};
+        let micros = |bound: oer_portable_time::Duration| bound.as_micros();
+        let tone = 1 + 2 + 39;
+        let command = 2 * 20;
+        let field = 4 * 20;
+        let estimate = micros(crate::calibration::estimator::DC_IQ_BOUND);
+        let dco = micros(crate::rx::dc_offset::RX_DCO_BOUND);
+        let frequency = micros(crate::analog::rfpll::SET_FREQUENCY_BOUND);
+        let temperature = micros(crate::analog::temperature::TEMPERATURE_BOUND);
+        // Two passes of two conversions; each polarity's 2 µs and linear
+        // power; seven iterations of two mismatch powers.
+        let linear = 2 * 2 * tone;
+        assert_eq!(micros(TX_IQ_LINEAR_POWER_BOUND), linear);
+        let mismatch = 2 * (2 + linear);
+        assert_eq!(micros(TX_IQ_MIS_POWER_BOUND), mismatch);
+        let cover = 7 * 2 * mismatch;
+        assert_eq!(micros(TX_IQ_COVER_BOUND), cover);
+        assert_eq!(micros(TX_IQ_LOOPBACK_BOUND), field);
+        // The longer entry: the environment's fifteen force tests, not the
+        // loopback's seven; the exit's seven and the work mode's 1 + 2; the
+        // loopback's two ends; the search's six iterations of two
+        // conversions; the cover.
+        let calibration = 15 * 20 + (7 * 20 + 1 + 2) + 2 * field + 6 * 2 * tone + cover;
+        assert_eq!(micros(TX_IQ_CALIBRATION_BOUND), calibration);
+        // The frequency, three byte writes and three field reads, both
+        // phases and the temperature.
+        assert_eq!(
+            micros(TX_IQ_INIT_BOUND),
+            frequency + 6 * command + 2 * calibration + temperature
+        );
+        assert_eq!(micros(RX_IQ_ESTIMATE_BOUND), estimate);
+        assert_eq!(micros(RX_IQ_ADJUSTED_TX_BOUND), 3 * command);
+        let cover = 2 * estimate;
+        assert_eq!(micros(RX_IQ_COVER_BOUND), cover);
+        assert_eq!(micros(RX_IQ_RF_CALIBRATION_BOUND), cover);
+        let data = 4 * cover;
+        assert_eq!(micros(RX_IQ_DATA_BOUND), data);
+        // Two passes of nine force tests, the DC offset and the power's
+        // estimate; the first pass's two D-code writes and adjusted
+        // coefficient; the data.
+        let gain = 2 * (9 * 20 + dco + estimate) + 2 * command + 3 * command + data;
+        assert_eq!(micros(RX_IQ_GAIN_BOUND), gain);
+        // The frequency, the capacitance's byte, seven RX-on and five
+        // TX-off force tests, the loopback's two ends, the search and the
+        // work mode's 1 + 2.
+        assert_eq!(
+            micros(RX_IQ_INIT_BOUND),
+            frequency + command + (7 + 5) * 20 + 2 * field + gain + 1 + 2
+        );
+    }
 }
 
 /// Where each fault of the TX IQ's calibration, in both its forms, and of

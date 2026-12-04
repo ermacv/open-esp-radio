@@ -1214,6 +1214,32 @@ mod transmit {
         );
     }
 
+    /// The TX capacitance's byte carries its two top bits set, whatever
+    /// the parameter's third byte holds there.
+    #[test]
+    fn the_root_s_capacitance_byte_sets_its_two_top_bits() {
+        use crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low;
+        let mut parameters = parameters(0x50, [0x21, 0x1e]);
+        parameters.capacitance[2] = 0x93;
+        let (result, _, steps) = traced(
+            locking(|conversion| sample_of_signal(40 + (conversion % 7) as u16)),
+            |counter, registers, record| {
+                tx_iq_init::<RomShortDelay, _, _>(counter, registers, parameters, record)
+            },
+        );
+        result.expect("the root ends");
+        let written: Vec<Option<u8>> = steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Analog(command) if command.address == tx_capacitor_low::ADDRESS => {
+                    Some(command.written)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(written, [Some(0xd3)]);
+    }
+
     /// A temperature read between the phases that fails keeps the root's
     /// temperature site: a DAC outside the sensor's table.
     #[test]
@@ -2193,5 +2219,41 @@ mod receive {
         assert_eq!(record, PhyRecord::Clean);
         assert!(!frequency.is_empty());
         assert_eq!(steps[..frequency.len()], frequency[..]);
+    }
+
+    /// The RX root's TX capacitance byte carries its two top bits set,
+    /// whatever the parameter's third byte holds there.
+    #[test]
+    fn the_root_s_capacitance_byte_sets_its_two_top_bits() {
+        use crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low;
+        let (result, _, steps) = traced(
+            estimating(0x0080_0000, SignalWords::Constant(words(259, 2))),
+            |counter, registers, record| {
+                rx_iq_init::<RomShortDelay, _, _>(
+                    counter,
+                    registers,
+                    PhyRxIqInitParameters {
+                        crystal_selector: 0,
+                        pbus_rx_path_value: 0x21,
+                        capacitance: [0x11, 0x12, 0x93, 0x14, 0x15, 0x16],
+                        channel_6_dcode: [0x21, 0x1e],
+                        adjusted_tx: ADJUSTED,
+                        coefficients: [0; 4],
+                    },
+                    record,
+                )
+            },
+        );
+        result.expect("the root ends");
+        let written: Vec<Option<u8>> = steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Analog(command) if command.address == tx_capacitor_low::ADDRESS => {
+                    Some(command.written)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(written, [Some(0xd3)]);
     }
 }
