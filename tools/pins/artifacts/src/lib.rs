@@ -24,8 +24,15 @@
 pub mod artifacts;
 pub mod provenance;
 
+use oer_tools_os_durable::{FileSystem, Kind};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+
+/// Whether `path` is a file in `fs`, through a link: what `Path::is_file`
+/// says.
+pub(crate) fn is_file(fs: &dyn FileSystem, path: &Path) -> bool {
+    matches!(fs.kind(path), Ok(Some(Kind::File)))
+}
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -47,17 +54,22 @@ pub fn manifest(chip: &str) -> String {
 /// chip profile, so a peer chip outside the supported set (an ESP-IDF
 /// reference board) pins its artifacts the same way.
 pub fn manifest_path(root: &Path, chip: &str) -> Result<String> {
+    manifest_path_in(&oer_tools_os_durable::Host, root, chip)
+}
+
+/// [`manifest_path`] in `fs`.
+fn manifest_path_in(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<String> {
     let plain = !chip.is_empty()
         && chip
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
-    if plain && root.join(manifest(chip)).is_file() {
+    if plain && is_file(fs, &root.join(manifest(chip))) {
         return Ok(manifest(chip));
     }
     let mut chips = Vec::new();
-    for entry in std::fs::read_dir(root.join(CHIPS))? {
-        let id = entry?.file_name().to_string_lossy().into_owned();
-        if root.join(manifest(&id)).is_file() {
+    for name in fs.read_dir(&root.join(CHIPS))? {
+        let id = name.to_string_lossy().into_owned();
+        if is_file(fs, &root.join(manifest(&id))) {
             chips.push(id);
         }
     }
@@ -292,8 +304,18 @@ impl Manifest {
         chip: &str,
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
-        let manifest = manifest_path(root, chip)?;
-        Self::parse(&inputs.read_to_string(&oer_tools_os_durable::Host, &root.join(&manifest))?)
+        Self::load_in(&oer_tools_os_durable::Host, root, chip, inputs)
+    }
+
+    /// [`Manifest::load_with_inputs`] in `fs`.
+    fn load_in(
+        fs: &dyn FileSystem,
+        root: &Path,
+        chip: &str,
+        inputs: &mut oer_tools_os_durable::inputs::Inputs,
+    ) -> Result<Self> {
+        let manifest = manifest_path_in(fs, root, chip)?;
+        Self::parse(&inputs.read_to_string(fs, &root.join(&manifest))?)
             .map_err(|error| format!("{manifest}: {error}").into())
     }
 
@@ -353,9 +375,19 @@ pub struct GitPin {
 
 /// Every pinned git source of `chip`.
 pub fn git_pins(root: &Path, chip: &str) -> Result<Vec<GitPin>> {
+    git_pins_in(&oer_tools_os_durable::Host, root, chip)
+}
+
+/// [`git_pins`] in `fs`.
+fn git_pins_in(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<Vec<GitPin>> {
     let Manifest {
         source, artifact, ..
-    } = Manifest::load(root, chip)?;
+    } = Manifest::load_in(
+        fs,
+        root,
+        chip,
+        &mut oer_tools_os_durable::inputs::Inputs::default(),
+    )?;
     let artifacts = artifact;
     source
         .into_iter()
@@ -399,30 +431,28 @@ mod tests {
 
     #[test]
     fn a_peer_chip_without_a_profile_resolves_its_pins() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
-        let pins = root.join("chips/peer/vendor");
-        std::fs::create_dir_all(&pins).unwrap();
-        std::fs::write(
-            pins.join("artifacts.toml"),
-            "schema = 1\n[[source]]\nid = \"idf\"\nkind = \"git\"\n\
+        let fs = oer_tools_os_durable::Memory::new();
+        let root = Path::new("/checkout");
+        fs.put(
+            &root.join("chips/peer/vendor/artifacts.toml"),
+            b"schema = 1\n[[source]]\nid = \"idf\"\nkind = \"git\"\n\
              repository = \"https://example.invalid/idf\"\nrevision = \"r1\"\n\
              [[artifact]]\nid = \"a\"\nsource = \"idf\"\npath = \"p\"\nsha256 = \"00\"\n",
         )
         .unwrap();
-        std::fs::create_dir_all(root.join("chips/bare")).unwrap();
+        oer_tools_os_durable::FileSystem::create_dir(&fs, &root.join("chips/bare")).unwrap();
         assert_eq!(
-            manifest_path(root, "peer").unwrap(),
+            manifest_path_in(&fs, root, "peer").unwrap(),
             super::manifest("peer")
         );
-        let pins = git_pins(root, "peer").unwrap();
+        let pins = git_pins_in(&fs, root, "peer").unwrap();
         assert_eq!(
             (pins[0].id.as_str(), pins[0].revision.as_str()),
             ("idf", "r1")
         );
         assert_eq!(pins[0].artifacts, [("p".to_owned(), "00".to_owned())]);
         for chip in ["bare", "../peer", "", "peer/vendor"] {
-            let error = manifest_path(root, chip).unwrap_err().to_string();
+            let error = manifest_path_in(&fs, root, chip).unwrap_err().to_string();
             assert!(error.contains("has no vendor artifact pins"), "{error}");
             assert!(error.ends_with("chips with pins: peer"), "{error}");
         }
@@ -441,6 +471,15 @@ mod tests {
         assert!(manifest(firmware, "sha256 = \"00\"").is_err());
         assert!(manifest("kind = \"firmware\"", "").is_err());
         assert!(manifest(&format!("{firmware}\nrevision = \"r\""), "").is_err());
+    }
+
+    #[test]
+    fn an_artifact_the_pins_lack_is_named() {
+        let parsed = manifest("kind = \"firmware\"\nimage = \"i\"", "").unwrap();
+        let error = parsed.artifact("no-such-artifact").unwrap_err().to_string();
+        assert_eq!(error, "artifacts.toml pins no `no-such-artifact` artifact");
+        let error = parsed.source("no-such-source").unwrap_err().to_string();
+        assert_eq!(error, "artifacts.toml pins no `no-such-source` source");
     }
 
     #[test]

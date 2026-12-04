@@ -15,9 +15,10 @@ clap = ["dep:clap"]
 [dependencies]
 clap = { workspace = true, features = ["derive"], optional = true }
 oer-tools-os-process = { path = "../../os/process" }
+oer-tools-os-durable = { path = "../../os/durable" }
 
 [dev-dependencies]
-tempfile = { workspace = true }
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 
 [lints]
 workspace = true

@@ -6,6 +6,7 @@
 //! returning an error for used reserved or absent bits; unknown bits remain separate.
 use super::{self as inventory, Region};
 use crate::Result;
+use oer_portable_clock::Clock as _;
 use oer_tools_analysis_blobray_application::{
     in_process::{Executable, Limits},
     library::{self, Assumptions},
@@ -86,10 +87,15 @@ fn accesses(
     let profile = inventory::uses::PROFILE;
     let limits = profile.limits();
     let memory = WorkingMemory::new(limits.working_memory_bytes)?;
-    let deadline = std::time::Instant::now()
-        .checked_add(Duration::from_millis(limits.timeout_ms))
-        .ok_or("the inventory profile's deadline is beyond the clock")?;
-    let mut control = Limits::new(limits.work_units, deadline);
+    let clock = oer_tools_os_clock::HostClock::new();
+    let deadline = clock
+        .deadline_after(oer_tools_os_clock::span(Duration::from_millis(
+            limits.timeout_ms,
+        )))
+        .map_err(|oer_portable_clock::TimeOverflow| {
+            "the inventory profile's deadline is beyond the clock"
+        })?;
+    let mut control = Limits::new(limits.work_units, clock, deadline);
     let mut check =
         inventory::uses::Accumulator::new(chip, inputs, assumptions, regions, declared, arrays)?;
     let (summary, limited) = library::register_accesses(

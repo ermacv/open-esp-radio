@@ -18,6 +18,7 @@
 use crate::{
     Artifact, CACHE, FetchedSource, Manifest, Origin, Source, SourceKind, cache_directory,
 };
+use oer_tools_os_durable::{FileSystem, Host, Kind};
 use oer_tools_os_process::{Parent, Program, owned::Child};
 use std::path::{Path, PathBuf};
 
@@ -42,40 +43,57 @@ pub fn store() -> Result<PathBuf> {
 /// Makes `root`'s `target/vendor` a link to `store`, merging a former
 /// directory's artifacts into the store first.
 pub fn link_store(root: &Path, store: &Path) -> Result<()> {
-    std::fs::create_dir_all(store)?;
+    link_store_in(&Host, root, store)
+}
+
+/// [`link_store`] in `fs`.
+fn link_store_in(fs: &dyn FileSystem, root: &Path, store: &Path) -> Result<()> {
+    create_directories(fs, store)?;
     let link = root.join(CACHE);
-    match std::fs::symlink_metadata(&link) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            if std::fs::read_link(&link)? == store {
+    match fs.symlink_metadata(&link) {
+        Ok(metadata) if metadata.kind == Kind::Link => {
+            if fs.read_link(&link)? == store {
                 return Ok(());
             }
-            std::fs::remove_file(&link)?;
+            fs.remove_file(&link)?;
         }
-        Ok(metadata) if metadata.is_dir() => {
-            merge_into(&link, store)?;
-            std::fs::remove_dir_all(&link)?;
+        Ok(metadata) if metadata.kind == Kind::Directory => {
+            merge_into(fs, &link, store)?;
+            fs.remove_dir_all(&link)?;
         }
-        Ok(_) => std::fs::remove_file(&link)?,
+        Ok(_) => fs.remove_file(&link)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
     if let Some(parent) = link.parent() {
-        std::fs::create_dir_all(parent)?;
+        create_directories(fs, parent)?;
     }
-    std::os::unix::fs::symlink(store, &link)?;
+    fs.create_symlink(store, &link)?;
+    Ok(())
+}
+
+/// `directory` and every missing ancestor in `fs`, as `create_dir_all`
+/// makes them: nothing is synced.
+fn create_directories(fs: &dyn FileSystem, directory: &Path) -> Result<()> {
+    oer_tools_os_durable::create_directories(
+        fs,
+        directory,
+        oer_tools_os_durable::jsonl::Durability::Cached,
+    )?;
     Ok(())
 }
 
 /// Moves every entry of `from` that `into` lacks; artifacts are keyed by
 /// source and revision and verified on use, so an existing entry wins.
-fn merge_into(from: &Path, into: &Path) -> Result<()> {
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = into.join(entry.file_name());
-        if entry.file_type()?.is_dir() && target.is_dir() {
-            merge_into(&entry.path(), &target)?;
-        } else if std::fs::symlink_metadata(&target).is_err() {
-            std::fs::rename(entry.path(), &target)?;
+fn merge_into(fs: &dyn FileSystem, from: &Path, into: &Path) -> Result<()> {
+    for name in fs.read_dir(from)? {
+        let entry = from.join(&name);
+        let target = into.join(&name);
+        let directory = fs.symlink_metadata(&entry)?.kind == Kind::Directory;
+        if directory && matches!(fs.kind(&target), Ok(Some(Kind::Directory))) {
+            merge_into(fs, &entry, &target)?;
+        } else if fs.symlink_metadata(&target).is_err() {
+            fs.rename(&entry, &target)?;
         }
     }
     Ok(())
@@ -110,8 +128,12 @@ pub fn fetched(root: &Path, chip: &str, id: &str) -> Result<PathBuf> {
 
 /// Whether `path` is a file whose SHA-256 is `expected`.
 pub fn verified(path: &Path, expected: &str) -> Result<bool> {
-    Ok(path.is_file()
-        && oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, path)? == expected)
+    verified_in(&Host, path, expected)
+}
+
+/// [`verified`] in `fs`.
+fn verified_in(fs: &dyn FileSystem, path: &Path, expected: &str) -> Result<bool> {
+    Ok(crate::is_file(fs, path) && oer_tools_os_durable::sha256_file(fs, path)? == expected)
 }
 
 /// `https://github.com/<owner>/<repo>` as `<owner>/<repo>`.
@@ -353,10 +375,10 @@ struct Resolved {
 }
 
 fn resolve(root: &Path, chip: &str) -> Result<Resolved> {
-    resolve_manifest(root, &Manifest::load(root, chip)?)
+    resolve_manifest(&Host, root, &Manifest::load(root, chip)?)
 }
 
-fn resolve_manifest(root: &Path, manifest: &Manifest) -> Result<Resolved> {
+fn resolve_manifest(fs: &dyn FileSystem, root: &Path, manifest: &Manifest) -> Result<Resolved> {
     let mut resolved = Resolved {
         pinned: vec![],
         unfetched: vec![],
@@ -366,14 +388,14 @@ fn resolve_manifest(root: &Path, manifest: &Manifest) -> Result<Resolved> {
         let path = manifest.location(root, artifact)?;
         let firmware = match &artifact.origin {
             Origin::Firmware(_) => {
-                if !path.is_file() {
+                if !crate::is_file(fs, &path) {
                     resolved.unbuilt.push(artifact.id.clone());
                     continue;
                 }
                 true
             }
             Origin::Fetched { sha256, .. } => {
-                if !verified(&path, sha256)? {
+                if !verified_in(fs, &path, sha256)? {
                     resolved.unfetched.push(artifact.id.clone());
                     continue;
                 }
@@ -481,6 +503,7 @@ pub(crate) fn repository() -> tempfile::TempDir {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_tools_os_durable::Memory;
 
     #[test]
     fn an_artifact_selection_keeps_only_the_named_artifacts() {
@@ -511,12 +534,17 @@ mod tests {
 
     #[test]
     fn tracked_manifests_parse_with_complete_sources() {
-        let repository = repository();
-        let root = repository.path();
-        for chip in oer_tools_chip_profile::supported(root).unwrap() {
-            let Ok(manifest) = Manifest::load(root, &chip) else {
-                continue;
-            };
+        for (chip, text) in [
+            (
+                "esp32c5",
+                include_str!("../../../../chips/esp32c5/vendor/artifacts.toml"),
+            ),
+            (
+                "esp32s31",
+                include_str!("../../../../chips/esp32s31/vendor/artifacts.toml"),
+            ),
+        ] {
+            let manifest = Manifest::parse(text).unwrap();
             assert!(manifest.artifact("libphy").is_ok(), "{chip}");
             for source in &manifest.source {
                 if let Source::Fetched(source) = source {
@@ -529,22 +557,20 @@ mod tests {
 
     #[test]
     fn a_refusal_names_the_file_its_cleanup_could_not_remove() {
-        let directory = tempfile::tempdir().unwrap();
         let refusal = || "download failed: u".to_owned();
+        let partial = Path::new("/store/a.partial");
         // Nothing was written, or it is gone: the refusal alone.
-        let partial = directory.path().join("a.partial");
         assert_eq!(
-            after_cleanup(refusal(), &partial, std::fs::remove_file(&partial)),
+            after_cleanup(refusal(), partial, Err(std::io::ErrorKind::NotFound.into())),
             refusal()
         );
-        std::fs::write(&partial, b"part").unwrap();
-        assert_eq!(
-            after_cleanup(refusal(), &partial, std::fs::remove_file(&partial)),
-            refusal()
-        );
+        assert_eq!(after_cleanup(refusal(), partial, Ok(())), refusal());
         // What the host refuses to remove stays, and is named.
-        std::fs::create_dir(&partial).unwrap();
-        let left = after_cleanup(refusal(), &partial, std::fs::remove_file(&partial));
+        let left = after_cleanup(
+            refusal(),
+            partial,
+            Err(std::io::ErrorKind::IsADirectory.into()),
+        );
         assert!(
             left.starts_with(&format!(
                 "download failed: u; {} was not removed: ",
@@ -567,10 +593,10 @@ mod tests {
 
     #[test]
     fn unfetched_names_missing_vendor_artifacts_in_the_source_keyed_cache() {
-        let root = tempfile::tempdir().unwrap();
-        let cached = root.path().join(CACHE).join("vendor/0123/lib.a");
-        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
-        std::fs::write(&cached, b"pinned").unwrap();
+        let fs = Memory::new();
+        let root = Path::new("/checkout");
+        fs.put(&root.join(CACHE).join("vendor/0123/lib.a"), b"pinned")
+            .unwrap();
         let manifest = format!(
             "schema = 1\n\
              [[source]]\nid = \"vendor\"\nkind = \"git\"\n\
@@ -579,15 +605,15 @@ mod tests {
              [[artifact]]\nid = \"fetched\"\nsource = \"vendor\"\npath = \"lib.a\"\nsha256 = \"{}\"\n\
              [[artifact]]\nid = \"missing\"\nsource = \"vendor\"\npath = \"other.a\"\nsha256 = \"00\"\n\
              [[artifact]]\nid = \"unbuilt\"\nsource = \"build\"\npath = \"out.elf\"\n",
-            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &cached).unwrap()
+            oer_tools_os_durable::sha256_bytes(b"pinned")
         );
         let manifest = Manifest::parse(&manifest).unwrap();
         let unbuilt = manifest.artifact("unbuilt").unwrap();
         assert_eq!(
-            manifest.location(root.path(), unbuilt).unwrap(),
-            root.path().join("out.elf")
+            manifest.location(root, unbuilt).unwrap(),
+            root.join("out.elf")
         );
-        let resolved = resolve_manifest(root.path(), &manifest).unwrap();
+        let resolved = resolve_manifest(&fs, root, &manifest).unwrap();
         assert_eq!(resolved.unfetched, ["missing"]);
         let pinned: Vec<_> = resolved.pinned.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(pinned, ["fetched"]);
@@ -608,7 +634,8 @@ mod tests {
 
     #[test]
     fn an_unbuilt_firmware_output_is_listed_and_a_built_one_pinned() {
-        let dir = tempfile::tempdir().unwrap();
+        let fs = Memory::new();
+        let root = Path::new("/checkout");
         let manifest = Manifest::parse(
             "schema = 1\n\
              [[source]]\nid = \"reference\"\nkind = \"firmware\"\nimage = \"reference\"\n\
@@ -616,9 +643,8 @@ mod tests {
              [[artifact]]\nid = \"hal\"\nsource = \"reference\"\npath = \"out/libhal.a\"\n",
         )
         .unwrap();
-        std::fs::create_dir_all(dir.path().join("out")).unwrap();
-        std::fs::write(dir.path().join("out/image.elf"), b"elf").unwrap();
-        let resolved = resolve_manifest(dir.path(), &manifest).unwrap();
+        fs.put(&root.join("out/image.elf"), b"elf").unwrap();
+        let resolved = resolve_manifest(&fs, root, &manifest).unwrap();
         assert_eq!(
             resolved
                 .pinned
@@ -632,29 +658,22 @@ mod tests {
 
     #[test]
     fn a_checkout_links_the_shared_store_and_merges_its_former_cache() {
-        let dir = tempfile::tempdir().unwrap();
-        let checkout = dir.path().join("checkout");
-        let store = dir.path().join("store");
-        std::fs::create_dir_all(checkout.join(CACHE).join("idf/abc")).unwrap();
-        std::fs::write(checkout.join(CACHE).join("idf/abc/lib.a"), b"lib").unwrap();
-        std::fs::create_dir_all(store.join("idf/abc")).unwrap();
-        std::fs::write(store.join("idf/abc/rom.elf"), b"rom").unwrap();
-        link_store(&checkout, &store).unwrap();
-        assert_eq!(std::fs::read_link(checkout.join(CACHE)).unwrap(), store);
-        assert_eq!(
-            std::fs::read(checkout.join(CACHE).join("idf/abc/lib.a")).unwrap(),
-            b"lib"
-        );
-        assert_eq!(
-            std::fs::read(checkout.join(CACHE).join("idf/abc/rom.elf")).unwrap(),
-            b"rom"
-        );
+        let fs = Memory::new();
+        let checkout = Path::new("/work/checkout");
+        let store = Path::new("/work/store");
+        let cache = checkout.join(CACHE);
+        fs.put(&cache.join("idf/abc/lib.a"), b"lib").unwrap();
+        fs.put(&store.join("idf/abc/rom.elf"), b"rom").unwrap();
+        link_store_in(&fs, checkout, store).unwrap();
+        assert_eq!(fs.read_link(&cache).unwrap(), store);
+        assert_eq!(fs.read(&cache.join("idf/abc/lib.a")).unwrap(), b"lib");
+        assert_eq!(fs.read(&cache.join("idf/abc/rom.elf")).unwrap(), b"rom");
         // A second checkout finds what the first fetched, and relinking is idempotent.
-        let other = dir.path().join("other");
-        link_store(&other, &store).unwrap();
-        link_store(&other, &store).unwrap();
+        let other = Path::new("/work/other");
+        link_store_in(&fs, other, store).unwrap();
+        link_store_in(&fs, other, store).unwrap();
         assert_eq!(
-            std::fs::read(other.join(CACHE).join("idf/abc/lib.a")).unwrap(),
+            fs.read(&other.join(CACHE).join("idf/abc/lib.a")).unwrap(),
             b"lib"
         );
     }

@@ -2461,6 +2461,9 @@ name = "oer-tools-analysis-blobray-application"
 version = "0.1.0"
 dependencies = [
  "object",
+ "oer-portable-clock",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
  "oer-tools-analysis-blobray-analysis",
  "oer-tools-analysis-blobray-artifacts",
  "oer-tools-analysis-blobray-domain",
@@ -2503,16 +2506,20 @@ dependencies = [
  "clap",
  "object",
  "oer-chips-family-facts",
+ "oer-portable-clock",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
+ "oer-tools-os-clock",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -2546,7 +2553,6 @@ name = "oer-tools-analysis-riscv-decode"
 version = "0.1.0"
 dependencies = [
  "rv-asm",
- "tempfile",
 ]
 
 [[package]]
@@ -3041,11 +3047,13 @@ dependencies = [
 name = "oer-tools-registers-generate"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-clock",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
+ "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
@@ -3086,8 +3094,8 @@ name = "oer-tools-repository-checkout"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
- "tempfile",
 ]
 
 [[package]]
@@ -3133,6 +3141,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "object",
+ "oer-portable-clock",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",
@@ -3140,6 +3149,7 @@ dependencies = [
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-chip-profile",
+ "oer-tools-os-clock",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "oer-tools-registers-model",
@@ -3171,11 +3181,11 @@ version = "0.1.0"
 dependencies = [
  "oer-tools-analysis-elf",
  "oer-tools-analysis-function-identity",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "oer-tools-registers-model",
  "oer-tools-repository-checkout",
- "tempfile",
  "toml",
 ]
 
