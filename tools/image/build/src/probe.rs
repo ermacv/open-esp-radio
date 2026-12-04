@@ -165,7 +165,11 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
     let mut cargo = command(cargo, root, package, target, jobs)?;
     let images = RefCell::new(Vec::new());
     let values = RefCell::new(crate::large_values::Report::new(policy.max_move_bytes));
-    let log = crate::BuildLog::create(parent, &output.join("build.log"))?;
+    let log = crate::BuildLog::create(
+        parent,
+        &oer_tools_os_durable::Host,
+        &output.join("build.log"),
+    )?;
     strict::build_with_retry(
         |invalidate| {
             if invalidate {

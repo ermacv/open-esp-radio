@@ -4,10 +4,6 @@ use crate::{BootFiles, around};
 use oer_tools_os_durable::{FileSystem, Memory};
 use std::path::PathBuf;
 
-fn repository() -> tempfile::TempDir {
-    crate::tests::repository()
-}
-
 /// Byte 2 of an ESP image header: its flash mode.
 fn mode_byte(mode: oer_chips_family_facts::FlashMode) -> u8 {
     match mode {
@@ -234,11 +230,9 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
             ..crate::Gates::all(oer_tools_image_checks::interrupts::Required::Diagnostic)
         }),
     ] {
-        let repository = repository();
-        let root = repository.path();
-        let profile =
-            oer_tools_chip_profile::Profile::load(&oer_tools_os_durable::Host, root, "esp32s31")
-                .unwrap();
+        let fs = crate::tests::memory_repository();
+        let root = Path::new(crate::tests::ROOT);
+        let profile = oer_tools_chip_profile::Profile::load(&fs, root, "esp32s31").unwrap();
         let spec = ImageSpec {
             purpose: oer_tools_image_bundle::Purpose::Analysis,
             root: root.into(),
@@ -263,11 +257,9 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
         let section_headers = u32::from_le_bytes(cached[32..36].try_into().unwrap()) as usize;
         let text_address = section_headers + 40 + 12;
         cached[text_address..text_address + 4].copy_from_slice(&address.to_le_bytes());
-        // The build log is a file of the host's, which the build's
-        // programs append to (`BuildLog`).
         let error = build(
             oer_tools_os_process::Parent::test_owner(),
-            &oer_tools_os_durable::Host,
+            &fs,
             lease(&spec.output),
             &spec,
             &profile,
@@ -282,7 +274,8 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
             },
             |input, _bundle| {
                 let bootstrap_elf = input.output.join(files::BOOTSTRAP_ELF);
-                std::fs::write(&bootstrap_elf, &cached)?;
+                fs.create_new(&bootstrap_elf, oer_tools_os_durable::NEW_FILE_MODE)?
+                    .write_all(&cached)?;
                 Ok(Compiled {
                     bootstrap_elf,
                     runtime_elf: input.output.join(files::RUNTIME_ELF),
@@ -325,16 +318,29 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
             "{error}"
         );
         assert!(error.contains(".text"), "{error}");
-        assert!(
-            !spec.output.exists(),
+        assert_eq!(
+            fs.kind(&spec.output).unwrap(),
+            None,
             "an invalid bundle must not be published"
         );
         let staging = oer_tools_image_bundle::staging_directory(&spec.output).unwrap();
-        assert!(
-            !staging.join(files::APPLICATION).exists(),
+        assert_eq!(
+            fs.kind(&staging.join(files::APPLICATION)).unwrap(),
+            None,
             "audit precedes encoding"
         );
-        assert!(!staging.join(oer_tools_image_bundle::MANIFEST).exists());
+        assert_eq!(
+            fs.kind(&staging.join(oer_tools_image_bundle::MANIFEST))
+                .unwrap(),
+            None
+        );
+        // The log names the step that failed.
+        let log = fs.read(&staging.join(files::BUILD_LOG)).unwrap();
+        assert!(
+            String::from_utf8(log)
+                .unwrap()
+                .contains("==> bootstrap cache-off placement"),
+        );
     }
 }
 

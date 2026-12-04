@@ -43,7 +43,7 @@ pub(crate) struct CompileInput<'a> {
     /// The highest hot level the image takes.
     hot: Option<oer_tools_image_checks::linker::hot::Level>,
     output: &'a Path,
-    log: &'a BuildLog,
+    log: &'a BuildLog<'a>,
 }
 
 pub(crate) struct Compiled {
@@ -109,7 +109,7 @@ pub(crate) fn build<H: Hold>(
     let mut bundle = ImageBundle::new(&output, profile, flash, build);
     bundle.purpose = spec.purpose;
     bundle.layout_seed = spec.layout_seed;
-    let log = BuildLog::create(parent, &output.join(files::BUILD_LOG))?;
+    let log = BuildLog::create(parent, fs, &output.join(files::BUILD_LOG))?;
     // The image's declared harts resolve the policy's launch templates.
     // The image's own interrupt-stack margin, where it sets one, its choice
     // of the guard, and its task stacks' reserve under a proven bound.

@@ -391,19 +391,6 @@ pub(crate) fn memory_repository() -> Memory {
     fs
 }
 
-/// The repository of [`repository_files`] in a temporary directory, for
-/// the tests that reach a reader of the host's files in another crate.
-pub(crate) fn repository() -> tempfile::TempDir {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
-    for (path, text) in repository_files() {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-    directory
-}
-
 #[test]
 fn only_interrupts_rejects_failed_missing_and_absent_results() {
     for result in [

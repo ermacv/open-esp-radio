@@ -585,7 +585,7 @@ pub(crate) struct CargoBuild<'a> {
 pub(crate) fn build(
     parent: Parent,
     command: &mut Program,
-    log: &BuildLog,
+    log: &BuildLog<'_>,
     cargo: &CargoBuild<'_>,
     stage: &str,
     output: &Path,
