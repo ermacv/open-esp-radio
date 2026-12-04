@@ -23,27 +23,41 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// A lock this crate asks for, as a value: its lock file `path` (or the
+/// files of which any one serves), the mode and what places the file's
+/// directory. The thin lines ([`lease`], [`slot`],
+/// [`crate::compiler::lock_compile_cache`]) perform it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Request<P> {
+    pub(crate) path: P,
+    pub(crate) mode: Mode,
+    pub(crate) moved: Moved,
+}
+
 /// One of the host's image compilation slots below `directory`: each holds
 /// one runtime build's fat LTO, about 1.5 GB and one core for minutes, and
 /// parallel builds of several checkouts otherwise pushed the host into
 /// swap. Waits for a free slot. The thin line of [`slots`] and
-/// [`slot_paths`]: it asks the host for its cores and its memory.
+/// [`slot_request`]: it asks the host for its cores and its memory.
 pub fn slot(directory: &Path) -> Result<FileLock> {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let count = slots(cores, fs::read_to_string("/proc/meminfo").ok().as_deref());
-    FileLock::wait_any(
-        &slot_paths(directory, count),
-        Mode::Exclusive,
-        Moved::Variables(&crate::compiler::BUILD_ROOT_VARIABLES),
-        || eprintln!("waiting for one of the host's {count} image build slots"),
-    )
+    let request = slot_request(directory, count);
+    FileLock::wait_any(&request.path, request.mode, request.moved, || {
+        eprintln!("waiting for one of the host's {count} image build slots")
+    })
 }
 
-/// The lock files of `count` slots below `directory`.
-fn slot_paths(directory: &Path, count: usize) -> Vec<PathBuf> {
-    (0..count)
-        .map(|slot| directory.join(format!("{slot}.lock")))
-        .collect()
+/// The request of one of `count` slots below `directory`: each slot is
+/// exclusive, and the build root's variables place the directory.
+fn slot_request(directory: &Path, count: usize) -> Request<Vec<PathBuf>> {
+    Request {
+        path: (0..count)
+            .map(|slot| directory.join(format!("{slot}.lock")))
+            .collect(),
+        mode: Mode::Exclusive,
+        moved: Moved::Variables(&crate::compiler::BUILD_ROOT_VARIABLES),
+    }
 }
 
 /// Image compilations a host of `cores` and the memory `meminfo` names
@@ -110,21 +124,22 @@ impl<H: Hold> Lease<H> {
 }
 
 /// Take the lease of `output`; fails at once while another build holds
-/// it. The thin line to the kernel's lock of [`lease_file`].
+/// it. The thin line to the kernel's lock of [`lease_request`].
 pub fn lease(output: &Path) -> Result<Lease<FileLock>> {
-    let path = lease_file(output)?;
-    if let Some(parent) = path.parent() {
+    let request = lease_request(output)?;
+    if let Some(parent) = request.path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let hold = FileLock::try_acquire(&path, Mode::Exclusive, Moved::Checkout)?
+    let hold = FileLock::try_acquire(&request.path, request.mode, request.moved)?
         .ok_or_else(|| format!("another build owns {}", output.display()))?;
     Ok(Lease::of(output, hold))
 }
 
-/// The lease file of `output`: beside its staging directory, so a lease
-/// outlives the directory a build replaces. Every output a build stages is
-/// in a checkout's `target/` (`images::output`, `probe::target_dir`).
-fn lease_file(output: &Path) -> Result<PathBuf> {
+/// The request of `output`'s lease: exclusive, of the lease file beside
+/// its staging directory, so a lease outlives the directory a build
+/// replaces. Every output a build stages is in a checkout's `target/`
+/// (`images::output`, `probe::target_dir`).
+fn lease_request(output: &Path) -> Result<Request<PathBuf>> {
     let directory = oer_tools_image_bundle::staging_directory(output)?;
     let parent = directory
         .parent()
@@ -133,7 +148,11 @@ fn lease_file(output: &Path) -> Result<PathBuf> {
         .file_name()
         .ok_or("an output names a directory")?
         .to_string_lossy();
-    Ok(parent.join(format!(".{name}.build.lease")))
+    Ok(Request {
+        path: parent.join(format!(".{name}.build.lease")),
+        mode: Mode::Exclusive,
+        moved: Moved::Checkout,
+    })
 }
 
 /// One build of the bundle in its lease's output, its only one: the build

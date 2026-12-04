@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_os_durable::{Kind, Memory};
+use oer_tools_os_durable::{Errno, Fault, Kind, Memory, Operation};
 use std::{cell::Cell, rc::Rc};
 
 /// A build's hold in a test: it holds nothing of the host and counts its
@@ -22,15 +22,19 @@ pub(crate) fn lease(output: &Path) -> Lease<Held> {
 }
 
 #[test]
-fn each_compile_cache_has_its_own_lock_inside_it() {
+fn a_compile_cache_is_used_by_one_build_at_a_time_through_its_own_lock() {
     let cache = Path::new("/checkout/target/fw/plain");
     assert_eq!(
-        crate::compiler::compile_cache_lock(cache),
-        cache.join("build.lock")
+        crate::compiler::compile_cache_request(cache),
+        Request {
+            path: cache.join("build.lock"),
+            mode: Mode::Exclusive,
+            moved: Moved::Checkout,
+        }
     );
     assert_ne!(
-        crate::compiler::compile_cache_lock(cache),
-        crate::compiler::compile_cache_lock(Path::new("/checkout/target/fw/traced"))
+        crate::compiler::compile_cache_request(cache).path,
+        crate::compiler::compile_cache_request(Path::new("/checkout/target/fw/traced")).path
     );
 }
 
@@ -53,21 +57,30 @@ fn the_host_s_slots_are_half_its_cores_within_its_memory() {
 #[test]
 fn a_build_slot_is_one_of_the_host_s_slots() {
     let directory = Path::new("/build-root/tokens");
+    // Each slot is exclusive, and the build root's variables place it.
     assert_eq!(
-        slot_paths(directory, 3),
-        [
-            directory.join("0.lock"),
-            directory.join("1.lock"),
-            directory.join("2.lock")
-        ]
+        slot_request(directory, 3),
+        Request {
+            path: vec![
+                directory.join("0.lock"),
+                directory.join("1.lock"),
+                directory.join("2.lock")
+            ],
+            mode: Mode::Exclusive,
+            moved: Moved::Variables(&crate::compiler::BUILD_ROOT_VARIABLES),
+        }
     );
-    assert!(slot_paths(directory, 0).is_empty());
+    assert!(slot_request(directory, 0).path.is_empty());
 }
 
 #[test]
-fn an_output_s_lease_lies_beside_its_staging_directory() {
+fn an_output_s_lease_is_exclusive_and_lies_beside_its_staging_directory() {
     let output = Path::new("/checkout/target/fw/station");
-    let lease = lease_file(output).unwrap();
+    let request = lease_request(output).unwrap();
+    // One build holds the output: a second is refused, not admitted beside it.
+    assert_eq!(request.mode, Mode::Exclusive);
+    assert_eq!(request.moved, Moved::Checkout);
+    let lease = request.path;
     assert_eq!(lease, Path::new("/checkout/target/fw/.station.build.lease"));
     assert_eq!(
         lease.parent(),
@@ -76,10 +89,12 @@ fn an_output_s_lease_lies_beside_its_staging_directory() {
             .parent()
     );
     assert_ne!(
-        lease_file(Path::new("/checkout/target/fw/probe")).unwrap(),
+        lease_request(Path::new("/checkout/target/fw/probe"))
+            .unwrap()
+            .path,
         lease
     );
-    assert!(lease_file(Path::new("/")).is_err());
+    assert!(lease_request(Path::new("/")).is_err());
 }
 
 /// A bundle of the first tracked chip with a flash map, in `directory` of
@@ -158,4 +173,75 @@ fn a_refused_publication_leaves_the_published_bundle_and_ends_its_lease_without_
         oer_tools_image_bundle::ImageBundle::load(&fs, output).unwrap(),
         published
     );
+}
+
+#[test]
+fn a_refused_start_keeps_what_was_there_and_ends_its_lease_without_a_release() {
+    let output = Path::new("/target/fw/station");
+    let staging = oer_tools_image_bundle::staging_directory(output).unwrap();
+    // The failed build's staging directory cannot be removed: it stays,
+    // with its log.
+    let fs = Memory::new();
+    fs.put(&staging.join("build.log"), b"failed").unwrap();
+    fs.fail(Operation::RemoveDirAll, Fault::Refuse(Errno::ACCESS));
+    let held = lease(output);
+    let released = Rc::clone(&held.hold.0);
+    assert!(Staging::begin(&fs, held).is_err());
+    assert_eq!(released.get(), 0);
+    assert_eq!(fs.read(&staging.join("build.log")).unwrap(), b"failed");
+    // The staging directory cannot be made: there is none.
+    let fs = Memory::new();
+    fs.fail(Operation::CreateDir, Fault::Refuse(Errno::ACCESS));
+    let held = lease(output);
+    let released = Rc::clone(&held.hold.0);
+    assert!(Staging::begin(&fs, held).is_err());
+    assert_eq!(released.get(), 0);
+    assert_eq!(fs.kind(&staging).unwrap(), None);
+    // Neither touched an output.
+    assert_eq!(fs.kind(output).unwrap(), None);
+}
+
+#[test]
+fn a_publication_that_fails_between_its_renames_leaves_the_old_bundle_aside_and_no_output() {
+    let fs = Memory::new();
+    let output = Path::new("/target/fw/station");
+    let first = Staging::begin(&fs, lease(output)).unwrap();
+    let bundle = staged(&fs, first.directory());
+    let published = first.publish(&fs, bundle).unwrap();
+    let held = lease(output);
+    let released = Rc::clone(&held.hold.0);
+    let second = Staging::begin(&fs, held).unwrap();
+    let staging = second.directory().to_owned();
+    let bundle = staged(&fs, &staging);
+    // The manifest's rename and the old bundle's rename aside pass; the
+    // staging directory's rename into the output fails.
+    let renames = fs.asked(Operation::Rename).len();
+    fs.fail_after(Operation::Rename, 2, Fault::Refuse(Errno::IO));
+    assert!(second.publish(&fs, bundle).is_err());
+    let asked = fs.asked(Operation::Rename);
+    let replaced = Path::new("/target/fw/.station.replaced");
+    assert_eq!(asked.get(renames + 1), Some(&output.to_path_buf()));
+    assert_eq!(asked.get(renames + 2), Some(&staging));
+    fs.heal();
+    // No output; the old bundle lies aside whole, the new one in staging,
+    // and the hold ends unreleased.
+    assert_eq!(released.get(), 0);
+    assert_eq!(fs.kind(output).unwrap(), None);
+    // The old bundle loads where it lies aside (its digests hold): the same
+    // segments, by offset and name.
+    let segments = |bundle: &oer_tools_image_bundle::ImageBundle| {
+        bundle
+            .segments()
+            .into_iter()
+            .map(|segment| {
+                (
+                    segment.offset,
+                    segment.file.file_name().map(ToOwned::to_owned),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let aside = oer_tools_image_bundle::ImageBundle::load(&fs, replaced).unwrap();
+    assert_eq!(segments(&aside), segments(&published));
+    assert!(oer_tools_image_bundle::ImageBundle::load(&fs, &staging).is_ok());
 }

@@ -123,22 +123,24 @@ pub fn seed_build_cache(parent: Parent, from: &Path, to: &Path) -> Result<()> {
     .map_err(|error| format!("seeding the build cache of {}: {error}", to.display()).into())
 }
 
-/// The lock file of the compile cache `cache`, inside it: each cache has
-/// its own.
-pub(crate) fn compile_cache_lock(cache: &Path) -> PathBuf {
-    cache.join("build.lock")
+/// The request of the compile cache `cache`'s lock: one build at a time,
+/// of the lock file inside it (each cache has its own), which lies in the
+/// checkout's `target/` ([`compile_cache`]).
+pub(crate) fn compile_cache_request(cache: &Path) -> crate::exclusion::Request<PathBuf> {
+    crate::exclusion::Request {
+        path: cache.join("build.lock"),
+        mode: oer_tools_os_process::lock::Mode::Exclusive,
+        moved: oer_tools_os_process::lock::Moved::Checkout,
+    }
 }
 
-/// The lock of the compile cache `cache`: one build at a time, the next
-/// waiting for it. The cache lies in the checkout's `target/`
-/// ([`compile_cache`]).
+/// The lock of the compile cache `cache`, the next build waiting for it.
+/// The thin line of [`compile_cache_request`].
 pub fn lock_compile_cache(cache: &Path) -> Result<oer_tools_os_process::lock::FileLock> {
-    oer_tools_os_process::lock::FileLock::wait(
-        &compile_cache_lock(cache),
-        oer_tools_os_process::lock::Mode::Exclusive,
-        oer_tools_os_process::lock::Moved::Checkout,
-        || eprintln!("waiting for another build in {}", cache.display()),
-    )
+    let request = compile_cache_request(cache);
+    oer_tools_os_process::lock::FileLock::wait(&request.path, request.mode, request.moved, || {
+        eprintln!("waiting for another build in {}", cache.display())
+    })
     .map_err(|error| error.to_string().into())
 }
 
