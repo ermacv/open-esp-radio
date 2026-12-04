@@ -258,9 +258,14 @@ fn stat(pid: Pid) -> Option<Vec<String>> {
     Some(fields.split_whitespace().map(str::to_owned).collect())
 }
 
-/// Whether `pid` runs: it exists and is not a zombie.
+/// Whether `pid` runs, as an end's listing of a group sees it: it exists
+/// and is neither a zombie nor dead.
 fn alive(pid: Pid) -> bool {
-    stat(pid).is_some_and(|fields| fields.first().is_some_and(|state| state != "Z"))
+    stat(pid).is_some_and(|fields| {
+        fields
+            .first()
+            .is_some_and(|state| state != "Z" && state != "X")
+    })
 }
 
 /// The parent of `pid`.
@@ -1415,10 +1420,18 @@ fn reaps_a_killed_owner_role() -> Checked {
     let mut owner = command.spawn().map_err(|error| format!("owner: {error}"))?;
     let owner_pid = Pid::from_child(&owner);
     // No event tells this process that its child has started a child: it
-    // looks again at once, giving the processor up between looks.
+    // looks again at once, giving the processor up between looks, until
+    // the stub exists or the owner has exited without one.
     let stub = loop {
         if let Some(stub) = children_of(owner_pid).first() {
             break *stub;
+        }
+        if owner
+            .try_wait()
+            .map_err(|error| format!("owner: {error}"))?
+            .is_some()
+        {
+            return Err("the owner exited without a stub".to_owned());
         }
         std::thread::yield_now();
     };
