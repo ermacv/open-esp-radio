@@ -3,8 +3,8 @@
 `open-radio-net` is the stand host's network helper on `wlan0`: an access
 point (`ap`), a station (`client`, `client-dhcp`), a monitor (`monitor`,
 `monitor-1|6|11`, `observer`), the return to the managed interface
-(`managed`, `stop`), and `identity`, `status`, `usb-reset`, `kernel-log`
-and `capabilities`. It runs from the checkout under the operator: nothing
+(`managed`, `stop`), and `identity`, `status`, `kernel-log` and
+`capabilities`. It runs from the checkout under the operator: nothing
 installs it and nothing of it runs as root. A direct call re-enters
 through the launcher, a copy of `setpriv` that raises `CAP_NET_ADMIN`,
 `CAP_NET_RAW` and `CAP_NET_BIND_SERVICE` as ambient capabilities for the
@@ -62,7 +62,8 @@ sudo loginctl enable-linger "$USER"
   `NoNewPrivileges=`.
 - The udev rules give the group `uucp` (the stand user's group of the hub
   rule) write on `/dev/rfkill`, which `rfkill` opens read-write, and on the
-  boards' USB devices (303a:1001), which `usbreset` writes.
+  boards' USB devices (303a:1001), which OpenOCD opens for the chip's
+  builtin USB-JTAG (`oer_tools_lab_board::openocd`).
 - `systemd-journal` reads the kernel's log (`kernel-log`); a member of
   `adm` or `wheel` reads it already. A new group takes effect at the next
   login.
