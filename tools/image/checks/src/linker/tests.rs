@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 
-use oer_tools_os_durable::{Host, Memory};
+use oer_tools_os_durable::{FileSystem as _, Memory};
 
 use object::{
     Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
@@ -299,10 +299,6 @@ fn response_files_expand_with_gnu_quoting_and_nesting() {
     assert!(error.contains("/link/gone.rsp"), "{error}");
 }
 
-fn tempdir() -> tempfile::TempDir {
-    tempfile::tempdir().unwrap()
-}
-
 /// The clock of a test's link, which no analysis it reaches waits on.
 fn clock() -> Rc<dyn Clock> {
     Rc::new(oer_portable_time_virtual::VirtualClock::<1>::new())
@@ -470,15 +466,13 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
 #[test]
 fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
     for (chip, expected) in [("esp32s31", vec![0, 1])] {
-        let directory = tempdir();
-        let root = directory.path();
+        let fs = Memory::new();
+        let root = Path::new("/repository");
         for (path, text) in oer_chips_family_facts::tracked::FILES {
-            let path = root.join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
+            fs.put(&root.join(path), text.as_bytes()).unwrap();
         }
         let spec = root.join(strict::SPEC_FILE);
-        std::fs::write(
+        fs.put(
             &spec,
             toml::to_string(&strict::Spec {
                 root: root.to_owned(),
@@ -492,7 +486,8 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                 task_stack_reserve_bytes: None,
                 hot: None,
             })
-            .unwrap(),
+            .unwrap()
+            .as_bytes(),
         )
         .unwrap();
         let mut arguments = vec![
@@ -503,7 +498,7 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
             &clock(),
-            &Host,
+            &fs,
             &mut arguments,
             &[],
             Some(&spec),
@@ -535,15 +530,13 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
         ("esp32s31", Some(2), [true, true, false]),
         ("esp32s31", None, [false, false, false]),
     ] {
-        let directory = tempdir();
-        let root = directory.path();
+        let fs = Memory::new();
+        let root = Path::new("/repository");
         for (path, text) in oer_chips_family_facts::tracked::FILES {
-            let path = root.join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
+            fs.put(&root.join(path), text.as_bytes()).unwrap();
         }
         let spec = root.join(strict::SPEC_FILE);
-        std::fs::write(
+        fs.put(
             &spec,
             toml::to_string(&strict::Spec {
                 root: root.to_owned(),
@@ -557,7 +550,8 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
                 task_stack_reserve_bytes: None,
                 hot: hot.map(|level| hot::Level::try_from(level).unwrap()),
             })
-            .unwrap(),
+            .unwrap()
+            .as_bytes(),
         )
         .unwrap();
         let mut arguments = vec![
@@ -569,14 +563,14 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
             &clock(),
-            &Host,
+            &fs,
             &mut arguments,
             &[],
             Some(&spec),
             |_| {
                 // The fragment is in the linker's search path before the first
                 // pass: the levels the image takes, and no other.
-                let text = std::fs::read_to_string(&fragment).unwrap();
+                let text = String::from_utf8(fs.read(&fragment).unwrap()).unwrap();
                 for (level, taken) in (1..).zip(expected) {
                     assert_eq!(
                         text.contains(&format!(".hot.{level}.text :")),

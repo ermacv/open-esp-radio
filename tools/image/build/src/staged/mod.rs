@@ -186,6 +186,7 @@ pub(crate) fn build<H: Hold>(
                 parent,
                 &crate::CheckInput {
                     clock: &clock,
+                    fs,
                     root,
                     profile,
                     policy: &policy,

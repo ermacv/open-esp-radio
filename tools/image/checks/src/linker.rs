@@ -196,12 +196,8 @@ fn link(
     let spec = strict::Spec::read(fs, spec_path, &mut inputs)?;
     // The analysis-only first ELF reserves the policy's placeholder without guards.
     // The final link supplies the guards the stack policy and the image chose.
-    let profile = oer_tools_chip_profile::Profile::load_with_inputs(
-        &oer_tools_os_durable::Host,
-        &spec.root,
-        &spec.chip,
-        &mut inputs,
-    )?;
+    let profile =
+        oer_tools_chip_profile::Profile::load_with_inputs(fs, &spec.root, &spec.chip, &mut inputs)?;
     if let Some(interrupts) = &profile.facts.interrupts {
         for hart in &interrupts.harts {
             arguments.push(format!("--defsym=__runtime_cpu{hart}_irq_stack_guard_bytes=0").into());
@@ -213,10 +209,10 @@ fn link(
     let output = output_file(arguments).ok_or("runtime link has no -o output ELF")?;
     // A previous build's fragments must never affect the first pass. The
     // hot levels the image takes are its choice, the same in both passes.
-    write_over(fs, &directory.join(strict::FRAGMENT), b"")?;
-    write_over(
+    crate::write_over(fs, directory.join(strict::FRAGMENT), b"")?;
+    crate::write_over(
         fs,
-        &directory.join(hot::FRAGMENT),
+        directory.join(hot::FRAGMENT),
         hot::fragment(spec.hot).as_bytes(),
     )?;
     arguments.push("-L".into());
@@ -225,14 +221,14 @@ fn link(
     if code != 0 {
         return Ok(code);
     }
-    let placement = strict::analyze(parent, clock, &spec, &output, sections, &mut inputs)?;
+    let placement = strict::analyze(parent, clock, fs, &spec, &output, sections, &mut inputs)?;
     if !placement.functions.is_empty()
         || !placement.irq_stacks.is_empty()
         || !placement.task_stacks.is_empty()
     {
-        write_over(
+        crate::write_over(
             fs,
-            &directory.join(strict::FRAGMENT),
+            directory.join(strict::FRAGMENT),
             placement.fragment().as_bytes(),
         )?;
         for allocation in &placement.irq_stacks {
@@ -267,23 +263,9 @@ fn link(
             return Ok(code);
         }
     }
-    strict::verify(parent, clock, &spec, &output, &placement, &mut inputs)?;
+    strict::verify(parent, clock, fs, &spec, &output, &placement, &mut inputs)?;
     strict::save(fs, placement, directory, &output, inputs)?;
     Ok(0)
-}
-
-/// Write `bytes` as the file `path` in `fs`, in place of one already there
-/// (as `std::fs::write`, with a new file for the old one's name).
-fn write_over(fs: &dyn FileSystem, path: &Path, bytes: &[u8]) -> crate::Result<()> {
-    match fs.remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("{}: {error}", path.display()).into());
-        }
-        _ => {}
-    }
-    fs.create_new(path, oer_tools_os_durable::NEW_FILE_MODE)?
-        .write_all(bytes)
-        .map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
 fn set_defsym(arguments: &mut Vec<OsString>, name: &str, value: u32) {

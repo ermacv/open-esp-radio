@@ -263,8 +263,8 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
         let section_headers = u32::from_le_bytes(cached[32..36].try_into().unwrap()) as usize;
         let text_address = section_headers + 40 + 12;
         cached[text_address..text_address + 4].copy_from_slice(&address.to_le_bytes());
-        // The stack policy and the placement audit read the host's files
-        // (`StackPolicy::load`, `placement::bootstrap`).
+        // The build log is a file of the host's, which the build's
+        // programs append to (`BuildLog`).
         let error = build(
             oer_tools_os_process::Parent::test_owner(),
             &oer_tools_os_durable::Host,

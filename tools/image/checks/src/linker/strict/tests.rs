@@ -273,7 +273,7 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
                 handler.names[0]
             );
         }
-        plan.final_sizes(&output).unwrap();
+        plan.final_sizes(&second_bytes).unwrap();
         for function in &plan.functions {
             assert_eq!(function.size, second.symbol(&function.symbol).unwrap().size);
         }

@@ -315,7 +315,7 @@ fn only_boot_files(fs: &dyn FileSystem, build: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_tools_os_durable::{Host, Memory};
+    use oer_tools_os_durable::Memory;
 
     #[test]
     fn a_directory_removed_since_it_was_listed_is_none_and_any_other_failure_is_kept() {

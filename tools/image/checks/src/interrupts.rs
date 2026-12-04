@@ -722,6 +722,7 @@ fn reject_unstacked_cores(
 pub fn interrupt_stacks(
     parent: oer_tools_os_process::Parent,
     clock: &std::rc::Rc<dyn Clock>,
+    fs: &dyn oer_tools_os_durable::FileSystem,
     root: &Path,
     profile: &oer_tools_chip_profile::Profile,
     elf: Vec<u8>,
@@ -742,7 +743,7 @@ pub fn interrupt_stacks(
         }
         contract.harts = harts;
     }
-    interrupt_stacks_of(&Image::of_bytes(parent, clock, root, &profile, elf)?)
+    interrupt_stacks_of(&Image::of_bytes(parent, clock, fs, root, &profile, elf)?)
 }
 
 /// [`interrupt_stacks`] of an analysed runtime image.

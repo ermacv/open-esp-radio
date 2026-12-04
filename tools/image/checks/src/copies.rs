@@ -432,6 +432,7 @@ pub fn parse(bytes: &[u8]) -> Result<Copies> {
 /// Write the reports of `image` into `output`, naming the roots of `roots`
 /// that reach each site; `None` when the roots were not analysed.
 pub(crate) fn write(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     image: &crate::stack::Image,
     root: &Path,
     output: &Path,
@@ -439,12 +440,14 @@ pub(crate) fn write(
 ) -> Result<()> {
     let symbolizer = oer_tools_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
     let sites = sites(&image.analysis, &image.names);
-    std::fs::write(
+    crate::write_over(
+        fs,
         output.join(RUNTIME_REPORT),
         render(&sites, &image.names, &symbolizer, root, roots),
     )?;
     let copies = copies(image, &sites, &symbolizer, root, roots)?;
-    std::fs::write(
+    crate::write_over(
+        fs,
         output.join(RUNTIME_JSON),
         serde_json::to_vec_pretty(&copies)?,
     )?;

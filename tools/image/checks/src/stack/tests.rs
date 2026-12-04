@@ -1,5 +1,6 @@
 use super::*;
 use oer_tools_image_stack::{Assumption, Fact};
+use oer_tools_os_durable::{FileSystem as _, Memory};
 
 #[path = "handoff_tests.rs"]
 mod handoff;
@@ -265,7 +266,7 @@ mod frame_limits {
 
     #[test]
     fn every_record_counts_even_if_unreachable_and_the_limit_is_inclusive() {
-        let (_dir, policy) = policy_with(BASE, "");
+        let (_fs, policy) = policy_with(BASE, "");
         assert!(
             FrameAudit::of(&subject(4096), &policy, CheckedElf::Runtime)
                 .check()
@@ -280,7 +281,7 @@ mod frame_limits {
 
     #[test]
     fn the_policy_supplies_the_limit_and_missing_records_belong_to_coverage() {
-        let (_dir, mut policy) = policy_with(BASE, "");
+        let (_fs, mut policy) = policy_with(BASE, "");
         policy.max_move_bytes = 16;
         let mut image = subject(17);
         assert!(
@@ -299,7 +300,7 @@ mod frame_limits {
 
     #[test]
     fn an_exception_reports_growth_above_its_ceiling() {
-        let (_dir, mut policy) = policy_with(BASE, "");
+        let (_fs, mut policy) = policy_with(BASE, "");
         exception(&mut policy, 8192);
         for bytes in [8191, 8192] {
             let audit = FrameAudit::of(&subject(bytes), &policy, CheckedElf::Runtime);
@@ -319,7 +320,7 @@ mod frame_limits {
 
     #[test]
     fn missing_and_fixed_functions_make_exception_declarations_invalid() {
-        let (_dir, mut policy) = policy_with(BASE, "");
+        let (_fs, mut policy) = policy_with(BASE, "");
         exception(&mut policy, 8192);
         for bytes in [0, 4096] {
             let error = FrameAudit::of(&subject(bytes), &policy, CheckedElf::Runtime)
@@ -339,7 +340,7 @@ mod frame_limits {
     }
     #[test]
     fn matching_two_implementations_fails_but_aliases_count_once() {
-        let (_dir, mut policy) = policy_with(BASE, "");
+        let (_fs, mut policy) = policy_with(BASE, "");
         exception(&mut policy, 8192);
         let mut image = subject(8192);
         image.functions[1].names.push("test::large::<u8>".into());
@@ -358,7 +359,7 @@ mod frame_limits {
 
     #[test]
     fn rust_hashes_do_not_distinguish_implementations_in_exception_keys() {
-        let (_dir, mut policy) = policy_with(BASE, "");
+        let (_fs, mut policy) = policy_with(BASE, "");
         exception(&mut policy, 8192);
         policy.frame_exceptions.runtime[0].function = "test::example".into();
         let mut image = subject(8192);
@@ -378,23 +379,23 @@ mod frame_limits {
 
     #[test]
     fn oversized_frames_are_reported_and_bootstrap_uses_its_own_exceptions() {
-        let (_dir, mut policy) = policy_with(BASE, "");
+        let (fs, mut policy) = policy_with(BASE, "");
         let image = subject(8192);
         for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
             let audit = FrameAudit::of(&image, &policy, elf);
             let warnings = audit.check().unwrap();
             assert_eq!(warnings.len(), 1);
             assert!(warnings[0].contains("test::large::<u8>"));
-            let output = tempfile::tempdir().unwrap();
-            crate::stack::frames::audit(&image, &policy, elf, output.path()).unwrap();
+            let output = Path::new(POLICY_DIRECTORY);
+            crate::stack::frames::audit(&fs, &image, &policy, elf, output).unwrap();
             let report = match elf {
                 CheckedElf::Runtime => crate::stack::frames::RUNTIME_REPORT,
                 CheckedElf::Bootstrap => crate::stack::frames::BOOTSTRAP_REPORT,
             };
+            let text = String::from_utf8(fs.read(&output.join(report)).unwrap()).unwrap();
             assert!(
-                std::fs::read_to_string(output.path().join(report))
-                    .unwrap()
-                    .contains("warning: frame `test::large::<u8>`")
+                text.contains("warning: frame `test::large::<u8>`"),
+                "{text}"
             );
         }
         exception(&mut policy, 8192);
@@ -444,25 +445,28 @@ reason = "naked entry"
 
 /// A policy directory: `stack.toml` from `policy` and `coverage.toml` with
 /// the `reviews`.
-pub(crate) fn policy_with(policy: &str, reviews: &str) -> (tempfile::TempDir, StackPolicy) {
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("stack.toml"), policy).unwrap();
+/// The directory [`policy_with`] puts its policy in.
+pub(crate) const POLICY_DIRECTORY: &str = "/policy";
+
+/// The stack policy `policy` with its coverage `reviews`, in a file system
+/// of its own at [`POLICY_DIRECTORY`].
+pub(crate) fn policy_with(policy: &str, reviews: &str) -> (Memory, StackPolicy) {
+    let fs = Memory::new();
+    let directory = Path::new(POLICY_DIRECTORY);
+    fs.put(&directory.join("stack.toml"), policy.as_bytes())
+        .unwrap();
     let reviews = if reviews.is_empty() {
         "reviewed = []\n"
     } else {
         reviews
     };
-    std::fs::write(
-        directory.path().join("coverage.toml"),
-        format!("schema = 1\n{reviews}"),
+    fs.put(
+        &directory.join("coverage.toml"),
+        format!("schema = 1\n{reviews}").as_bytes(),
     )
     .unwrap();
-    let loaded = StackPolicy::load(
-        &oer_tools_os_durable::Host,
-        &directory.path().join("stack.toml"),
-    )
-    .unwrap();
-    (directory, loaded)
+    let loaded = StackPolicy::load(&fs, &directory.join("stack.toml")).unwrap();
+    (fs, loaded)
 }
 
 #[test]
@@ -524,12 +528,11 @@ fn bootstrap_exports_a_rom_summary_the_runtime_does_not_apply_and_its_coverage_r
         ],
         &[("stack_bottom", 0, 0), ("stack_top", 0x100, 0)],
     );
-    let chip = tempfile::tempdir().unwrap();
-    let layer = chip.path().join("chips/esp32s31/facts/chip.toml");
-    std::fs::create_dir_all(layer.parent().unwrap()).unwrap();
-    std::fs::write(
-        &layer,
-        r#"
+    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
+    let chip = Path::new("/chip");
+    fs.put(
+        &chip.join("chips/esp32s31/facts/chip.toml"),
+        br#"
 schema = 2
 id = "esp32s31"
 family = "espressif"
@@ -556,19 +559,19 @@ flash-xip = { access = "rx", kind = "cached" }
 "#,
     )
     .unwrap();
-    let profile =
-        oer_tools_chip_profile::Profile::load(&oer_tools_os_durable::Host, chip.path(), "esp32s31")
-            .expect("the synthetic chip profile is valid");
-    let (directory, policy) = policy_with(BASE, ASM_REVIEW);
+    let profile = oer_tools_chip_profile::Profile::load(&fs, chip, "esp32s31")
+        .expect("the synthetic chip profile is valid");
+    let directory = Path::new(POLICY_DIRECTORY);
     let clock = clock();
     let input = CheckInput {
         clock: &clock,
-        root: directory.path(),
+        fs: &fs,
+        root: directory,
         profile: &profile,
         policy: &policy,
-        elf: &directory.path().join("bootstrap.elf"),
+        elf: &directory.join("bootstrap.elf"),
         flat: None,
-        output: directory.path(),
+        output: directory,
         task_stack_proven: false,
         critical_section_hart: 0,
         stage_two_elf: None,
@@ -591,11 +594,13 @@ flash-xip = { access = "rx", kind = "cached" }
 }
 
 fn audit(
+    fs: &Memory,
     policy: &StackPolicy,
     image: &Image,
     stack: impl Fn(&StackPolicy) -> &TaskStack,
 ) -> Result<StackAudit> {
     let mut audit = StackAudit::of(
+        fs,
         image,
         policy,
         &[oer_tools_chip_profile::policy::StackRoot {
@@ -611,10 +616,11 @@ fn audit(
 
 #[test]
 fn the_policy_names_each_stack_root_and_its_reserve() {
-    let (directory, base) = policy_with(BASE, ASM_REVIEW);
+    let (fs, base) = policy_with(BASE, ASM_REVIEW);
+    let directory = Path::new(POLICY_DIRECTORY);
     assert_eq!(
         base.coverage_policy.as_deref(),
-        Some(directory.path().join("coverage.toml").as_path())
+        Some(directory.join("coverage.toml").as_path())
     );
     assert_eq!(
         base.task_stack(0).unwrap().storage(),
@@ -641,46 +647,37 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
         ]
     );
     // An extension reuses its base unchanged.
-    let nested = directory.path().join("hil");
-    std::fs::create_dir(&nested).unwrap();
-    std::fs::write(
-        nested.join("stack.toml"),
-        "schema = 6\nextends = \"../stack.toml\"\n",
+    let nested = directory.join("hil");
+    fs.put(
+        &nested.join("stack.toml"),
+        b"schema = 6\nextends = \"../stack.toml\"\n",
     )
     .unwrap();
-    let extended =
-        StackPolicy::load(&oer_tools_os_durable::Host, &nested.join("stack.toml")).unwrap();
-    assert_eq!(
-        extended
-            .coverage_policy
-            .as_ref()
+    let extended = StackPolicy::load(&fs, &nested.join("stack.toml")).unwrap();
+    let canonical = |policy: &StackPolicy| {
+        fs.canonicalize(policy.coverage_policy.as_ref().unwrap())
             .unwrap()
-            .canonicalize()
-            .unwrap(),
-        base.coverage_policy
-            .as_ref()
-            .unwrap()
-            .canonicalize()
-            .unwrap()
-    );
+    };
+    assert_eq!(canonical(&extended), canonical(&base));
     assert_eq!(extended.runtime_task_stacks().len(), 1);
     assert_eq!(extended.runtime_environment(), base.runtime_environment());
     // An extension adds nothing of its own.
-    std::fs::write(
-        nested.join("stack.toml"),
-        "schema = 6\nextends = \"../stack.toml\"\nmax_move_bytes = 1\n",
+    fs.put(
+        &nested.join("stack.toml"),
+        b"schema = 6\nextends = \"../stack.toml\"\nmax_move_bytes = 1\n",
     )
     .unwrap();
-    assert!(StackPolicy::load(&oer_tools_os_durable::Host, &nested.join("stack.toml")).is_err());
+    assert!(StackPolicy::load(&fs, &nested.join("stack.toml")).is_err());
 }
 
 #[test]
 fn a_policy_out_of_its_schema_fails() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("stack.toml");
+    let fs = Memory::new();
+    let directory = Path::new(POLICY_DIRECTORY);
+    let path = directory.join("stack.toml");
     let load = |source: String| {
-        std::fs::write(&path, source).unwrap();
-        StackPolicy::load(&oer_tools_os_durable::Host, &path).map(|_| ())
+        fs.put(&path, source.as_bytes()).unwrap();
+        StackPolicy::load(&fs, &path).map(|_| ())
     };
     // The per-frame rules are gone: their fields are unknown.
     assert!(load(format!("{BASE}warn_frame_bytes = 8192\n")).is_err());
@@ -714,8 +711,9 @@ fn a_policy_out_of_its_schema_fails() {
     assert!(load(BASE.to_owned()).is_ok());
     // A policy of the move limit alone names no stacks; one that names
     // some names all of them.
-    let compiler = StackPolicy::load(&oer_tools_os_durable::Host, {
-        std::fs::write(&path, "schema = 6\nmax_move_bytes = 4096\n").unwrap();
+    let compiler = StackPolicy::load(&fs, {
+        fs.put(&path, b"schema = 6\nmax_move_bytes = 4096\n")
+            .unwrap();
         &path
     })
     .unwrap();
@@ -725,17 +723,20 @@ fn a_policy_out_of_its_schema_fails() {
         load("schema = 6\nmax_move_bytes = 4096\ncoverage_policy = \"c.toml\"\n".into()).is_err()
     );
     // An extension may not extend an extension.
-    let base = directory.path().join("base.toml");
-    std::fs::write(&base, "schema = 6\nextends = \"stack.toml\"\n").unwrap();
+    fs.put(
+        &directory.join("base.toml"),
+        b"schema = 6\nextends = \"stack.toml\"\n",
+    )
+    .unwrap();
     assert!(load("schema = 6\nextends = \"base.toml\"\n".to_owned()).is_err());
 }
 
 #[test]
 fn a_bound_within_its_budget_passes_with_its_headroom_reported() {
-    let (_directory, policy) = policy_with(BASE, ASM_REVIEW);
+    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
     // 1024 bytes less 512 free: a 512-byte budget for a 48-byte bound.
     let image = image(&program(false), &[("boot_stack", 0, 1024)]);
-    let audit = audit(&policy, &image, |policy| policy.task_stack(0).unwrap()).unwrap();
+    let audit = audit(&fs, &policy, &image, |policy| policy.task_stack(0).unwrap()).unwrap();
     assert_eq!(audit.check().unwrap(), Vec::<String>::new());
     let report = audit.render();
     let usage = budget::header(&image.resources, image.resources.usage.peak_admitted_bytes);
@@ -755,14 +756,14 @@ fn a_bound_within_its_budget_passes_with_its_headroom_reported() {
 
 #[test]
 fn a_bound_over_its_budget_fails() {
-    let (_directory, policy) = policy_with(BASE, ASM_REVIEW);
+    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
     let fits = image(&program(false), &[("boot_stack", 0, 512 + 48)]);
-    audit(&policy, &fits, |policy| policy.task_stack(0).unwrap())
+    audit(&fs, &policy, &fits, |policy| policy.task_stack(0).unwrap())
         .unwrap()
         .check()
         .unwrap();
     let over = image(&program(false), &[("boot_stack", 0, 512 + 47)]);
-    let error = audit(&policy, &over, |policy| policy.task_stack(0).unwrap())
+    let error = audit(&fs, &policy, &over, |policy| policy.task_stack(0).unwrap())
         .unwrap()
         .check()
         .unwrap_err()
@@ -772,7 +773,7 @@ fn a_bound_over_its_budget_fails() {
     // Storage that cannot keep its reserve fails whatever the bound.
     let small = image(&program(false), &[("boot_stack", 0, 512)]);
     assert!(
-        audit(&policy, &small, |policy| policy.task_stack(0).unwrap())
+        audit(&fs, &policy, &small, |policy| policy.task_stack(0).unwrap())
             .unwrap()
             .check()
             .is_err()
@@ -781,21 +782,21 @@ fn a_bound_over_its_budget_fails() {
 
 #[test]
 fn a_frameless_root_fits_storage_that_is_exactly_its_reserve() {
-    let (_directory, policy) = policy_with(BASE, ASM_REVIEW);
+    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
     let frameless = [Code {
         name: "runtime_main",
         words: vec![RET],
         frame: Some(0),
     }];
     let exact = image(&frameless, &[("boot_stack", 0, 512)]);
-    audit(&policy, &exact, |policy| policy.task_stack(0).unwrap())
+    audit(&fs, &policy, &exact, |policy| policy.task_stack(0).unwrap())
         .unwrap()
         .check()
         .unwrap();
     // Less than the reserve still fails, even for a frameless root.
     let short = image(&frameless, &[("boot_stack", 0, 496)]);
     assert!(
-        audit(&policy, &short, |policy| policy.task_stack(0).unwrap())
+        audit(&fs, &policy, &short, |policy| policy.task_stack(0).unwrap())
             .unwrap()
             .check()
             .is_err()
@@ -804,12 +805,12 @@ fn a_frameless_root_fits_storage_that_is_exactly_its_reserve() {
 
 #[test]
 fn a_root_the_image_lacks_fails() {
-    let (_directory, policy) = policy_with(
+    let (fs, policy) = policy_with(
         &BASE.replace("\"runtime_main\"\nstorage", "\"absent\"\nstorage"),
         ASM_REVIEW,
     );
     let image = image(&program(false), &[("boot_stack", 0, 1024)]);
-    let error = audit(&policy, &image, |policy| policy.task_stack(0).unwrap())
+    let error = audit(&fs, &policy, &image, |policy| policy.task_stack(0).unwrap())
         .unwrap_err()
         .to_string();
     assert!(error.contains("has no `absent`"), "{error}");
@@ -817,11 +818,13 @@ fn a_root_the_image_lacks_fails() {
 
 #[test]
 fn a_stack_the_image_does_not_link_fails() {
-    let (_directory, policy) = policy_with(BASE, ASM_REVIEW);
+    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
     let unlinked = image_without_storage();
-    let error = audit(&policy, &unlinked, |policy| policy.task_stack(0).unwrap())
-        .unwrap_err()
-        .to_string();
+    let error = audit(&fs, &policy, &unlinked, |policy| {
+        policy.task_stack(0).unwrap()
+    })
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("links no test stack"), "{error}");
 }
 
@@ -832,9 +835,9 @@ fn image_without_storage() -> Image {
 #[test]
 fn a_partial_boot_hart_bound_warns_with_its_unresolved_sites_reported() {
     let policy_source = BASE.replace("\"runtime_main\"\nstorage", "\"indirect\"\nstorage");
-    let (_directory, policy) = policy_with(&policy_source, ASM_REVIEW);
+    let (fs, policy) = policy_with(&policy_source, ASM_REVIEW);
     let image = image(&program(false), &[("boot_stack", 0, 1024)]);
-    let audit = audit(&policy, &image, |policy| policy.task_stack(0).unwrap()).unwrap();
+    let audit = audit(&fs, &policy, &image, |policy| policy.task_stack(0).unwrap()).unwrap();
     let warnings = audit.check().unwrap();
     assert!(warnings.iter().any(|warning| warning.contains("16 + ?")));
     let report = audit.render();
@@ -851,14 +854,17 @@ fn a_partial_boot_hart_bound_warns_with_its_unresolved_sites_reported() {
     assert!(!report.contains("closed by"), "{report}");
     // The part a partial bound proves must still fit.
     let over = image_with_stack(512 + 15);
-    let error = audit_of(&policy, &over).check().unwrap_err().to_string();
+    let error = audit_of(&fs, &policy, &over)
+        .check()
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("16 + ? bytes"), "{error}");
 }
 
 #[test]
 fn the_fact_boot_identity_selects_which_partial_task_bound_can_pass() {
     let partial = BASE.replace("\"runtime_main\"\nstorage", "\"indirect\"\nstorage");
-    let (_directory, policy) = policy_with(&partial, ASM_REVIEW);
+    let (fs, policy) = policy_with(&partial, ASM_REVIEW);
     for harts in [3, 7] {
         let boot = harts - 1;
         let mut contract = Contract::of(
@@ -876,7 +882,7 @@ fn the_fact_boot_identity_selects_which_partial_task_bound_can_pass() {
                 name: format!("hart {hart} task stack"),
                 stack: policy.task_stack(0).unwrap(),
             };
-            let mut audit = StackAudit::of(&image, &policy, &[root]).unwrap();
+            let mut audit = StackAudit::of(&fs, &image, &policy, &[root]).unwrap();
             assert_eq!(audit.check().is_ok(), hart == boot);
             audit.declared_proven = true;
             assert!(audit.check().is_err());
@@ -887,9 +893,9 @@ fn the_fact_boot_identity_selects_which_partial_task_bound_can_pass() {
 #[test]
 fn a_stack_declared_proven_fails_on_an_unresolved_path_and_otherwise_passes() {
     let partial = BASE.replace("\"runtime_main\"\nstorage", "\"indirect\"\nstorage");
-    let (_directory, partial_policy) = policy_with(&partial, ASM_REVIEW);
+    let (fs, partial_policy) = policy_with(&partial, ASM_REVIEW);
     let image = image_with_stack(1024);
-    let mut audit = audit_of(&partial_policy, &image);
+    let mut audit = audit_of(&fs, &partial_policy, &image);
     audit.declared_proven = true;
     let error = audit.check().unwrap_err().to_string();
     assert!(
@@ -905,8 +911,8 @@ fn a_stack_declared_proven_fails_on_an_unresolved_path_and_otherwise_passes() {
     audit.declared_proven = false;
     assert!(!audit.check().unwrap().is_empty());
     // A fully resolved bound passes, and the report says it is declared.
-    let (_directory, policy) = policy_with(BASE, ASM_REVIEW);
-    let mut full = audit_of(&policy, &image);
+    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
+    let mut full = audit_of(&fs, &policy, &image);
     full.declared_proven = true;
     assert_eq!(full.check().unwrap(), Vec::<String>::new());
     assert!(
@@ -914,7 +920,7 @@ fn a_stack_declared_proven_fails_on_an_unresolved_path_and_otherwise_passes() {
             .contains("the image sizes them from their bound")
     );
     assert!(
-        !audit_of(&policy, &image)
+        !audit_of(&fs, &policy, &image)
             .render()
             .contains("sizes them from their bound")
     );
@@ -922,7 +928,7 @@ fn a_stack_declared_proven_fails_on_an_unresolved_path_and_otherwise_passes() {
 
 /// The `indirect` root of [`program`] with its stack-slot call resolved to
 /// `leaf` by `fact`.
-fn resolved_through(fact: Fact) -> (tempfile::TempDir, StackPolicy, Image) {
+fn resolved_through(fact: Fact) -> (Memory, StackPolicy, Image) {
     let source = BASE.replace("\"runtime_main\"\nstorage", "\"indirect\"\nstorage");
     let (directory, policy) = policy_with(&source, ASM_REVIEW);
     let mut image = image_with_stack(1024);
@@ -933,8 +939,8 @@ fn resolved_through(fact: Fact) -> (tempfile::TempDir, StackPolicy, Image) {
 
 #[test]
 fn a_bound_is_proven_only_without_an_assumption() {
-    let (_directory, policy, image) = resolved_through(Fact::WakerVtables);
-    let mut audit = audit_of(&policy, &image);
+    let (fs, policy, image) = resolved_through(Fact::WakerVtables);
+    let mut audit = audit_of(&fs, &policy, &image);
     audit
         .size_sources
         .insert(0, crate::linker::task_stack::SizeSource::Bound);
@@ -947,8 +953,8 @@ fn a_bound_is_proven_only_without_an_assumption() {
         report.contains("allocated from the proven bound plus"),
         "{report}"
     );
-    let (_directory, policy, image) = resolved_through(Fact::FieldType);
-    let mut audit = audit_of(&policy, &image);
+    let (fs, policy, image) = resolved_through(Fact::FieldType);
+    let mut audit = audit_of(&fs, &policy, &image);
     audit
         .size_sources
         .insert(0, crate::linker::task_stack::SizeSource::Bound);
@@ -978,8 +984,8 @@ fn the_site_report_lists_each_taken_site_with_its_fact_and_assumption() {
         // The waker vtable census is complete: its sites are proven.
         (Fact::WakerVtables, sites::Kind::WakerVtables, vec![]),
     ] {
-        let (_directory, policy, image) = resolved_through(fact);
-        let audit = audit_of(&policy, &image);
+        let (fs, policy, image) = resolved_through(fact);
+        let audit = audit_of(&fs, &policy, &image);
         let mut report = sites::Report::default();
         for (label, bound) in audit.roots(&policy) {
             report.add(&image, &label, bound);
@@ -1026,9 +1032,9 @@ fn the_site_report_lists_each_taken_site_with_its_fact_and_assumption() {
         );
     }
     // A site the machine code resolves by itself is not a fact's site.
-    let (_directory, policy) = policy_with(BASE, ASM_REVIEW);
+    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
     let image = image_with_stack(1024);
-    let audit = audit_of(&policy, &image);
+    let audit = audit_of(&fs, &policy, &image);
     let mut report = sites::Report::default();
     for (label, bound) in audit.roots(&policy) {
         report.add(&image, &label, bound);
@@ -1040,17 +1046,17 @@ fn image_with_stack(bytes: u32) -> Image {
     image(&program(false), &[("boot_stack", 0, bytes)])
 }
 
-fn audit_of(policy: &StackPolicy, image: &Image) -> StackAudit {
-    audit(policy, image, |policy| policy.task_stack(0).unwrap()).unwrap()
+fn audit_of(fs: &Memory, policy: &StackPolicy, image: &Image) -> StackAudit {
+    audit(fs, policy, image, |policy| policy.task_stack(0).unwrap()).unwrap()
 }
 
 #[test]
 fn stack_report_counts_functions_with_expression_limits() {
-    let (_directory, policy) = policy_with(BASE, ASM_REVIEW);
+    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
     let mut image = image_with_stack(256);
     assert_eq!(image.analysis.expression_limited_functions(), 0);
     assert!(
-        !audit_of(&policy, &image)
+        !audit_of(&fs, &policy, &image)
             .render()
             .contains("expression limits:")
     );
@@ -1063,7 +1069,7 @@ fn stack_report_counts_functions_with_expression_limits() {
         .expression_limited = true;
     assert_eq!(image.analysis.expression_limited_functions(), 1);
     assert!(
-        audit_of(&policy, &image)
+        audit_of(&fs, &policy, &image)
             .render()
             .contains("expression limits: 1 functions")
     );
@@ -1071,12 +1077,12 @@ fn stack_report_counts_functions_with_expression_limits() {
 
 #[test]
 fn a_range_stack_takes_its_capacity_from_its_bounds() {
-    let (_directory, policy) = policy_with(BASE, ASM_REVIEW);
+    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
     let image = image(
         &program(false),
         &[("stack_bottom", 0, 0), ("stack_top", 0x100, 0)],
     );
-    let audit = audit(&policy, &image, |policy| {
+    let audit = audit(&fs, &policy, &image, |policy| {
         policy.bootstrap_stack.as_ref().unwrap()
     })
     .unwrap();
@@ -1088,28 +1094,28 @@ fn a_range_stack_takes_its_capacity_from_its_bounds() {
     );
     // One bound without the other is a broken layout.
     let broken = image_one_bound();
-    assert!(audit_bootstrap(&policy, &broken).is_err());
+    assert!(audit_bootstrap(&fs, &policy, &broken).is_err());
 }
 
 fn image_one_bound() -> Image {
     image(&program(false), &[("stack_bottom", 0, 0)])
 }
 
-fn audit_bootstrap(policy: &StackPolicy, image: &Image) -> Result<StackAudit> {
-    audit(policy, image, |policy| {
+fn audit_bootstrap(fs: &Memory, policy: &StackPolicy, image: &Image) -> Result<StackAudit> {
+    audit(fs, policy, image, |policy| {
         policy.bootstrap_stack.as_ref().unwrap()
     })
 }
 
 #[test]
 fn an_image_without_frame_records_fails() {
-    let (_directory, policy) = policy_with(BASE, ASM_REVIEW);
+    let (fs, policy) = policy_with(BASE, ASM_REVIEW);
     let mut code = program(true);
     for symbol in &mut code {
         symbol.frame = None;
     }
     let image = image(&code, &[("boot_stack", 0, 1024)]);
-    let error = audit(&policy, &image, |policy| policy.task_stack(0).unwrap())
+    let error = audit(&fs, &policy, &image, |policy| policy.task_stack(0).unwrap())
         .unwrap_err()
         .to_string();
     assert!(error.contains("-Z emit-stack-sizes"), "{error}");
@@ -1118,8 +1124,8 @@ fn an_image_without_frame_records_fails() {
 #[test]
 fn every_function_without_a_frame_record_needs_one_review() {
     let image = image(&program(false), &[("boot_stack", 0, 1024)]);
-    let (_directory, reviewed) = policy_with(BASE, ASM_REVIEW);
-    let audit_reviewed = audit_of(&reviewed, &image);
+    let (reviewed_fs, reviewed) = policy_with(BASE, ASM_REVIEW);
+    let audit_reviewed = audit_of(&reviewed_fs, &reviewed, &image);
     audit_reviewed.check().unwrap();
     assert_eq!(audit_reviewed.coverage.functions, 4);
     assert_eq!(audit_reviewed.coverage.measured, 3);
@@ -1127,8 +1133,8 @@ fn every_function_without_a_frame_record_needs_one_review() {
         "reviewed Assembly {:#010x} asm_entry",
         TEXT + 4 * 16
     )));
-    let (_directory, unreviewed) = policy_with(BASE, "");
-    let error = audit_of(&unreviewed, &image)
+    let (fs, unreviewed) = policy_with(BASE, "");
+    let error = audit_of(&fs, &unreviewed, &image)
         .check()
         .unwrap_err()
         .to_string();
@@ -1138,27 +1144,37 @@ fn every_function_without_a_frame_record_needs_one_review() {
         audit_reviewed.coverage.applied,
         ["asm_entry".to_owned()].into()
     );
-    let (_directory, unreviewed) = policy_with(BASE, "");
-    audit_of(&unreviewed, &image_with_records())
+    let (fs, unreviewed) = policy_with(BASE, "");
+    audit_of(&fs, &unreviewed, &image_with_records())
         .check()
         .unwrap();
     assert!(
-        audit_of(&reviewed, &image_with_records())
+        audit_of(&reviewed_fs, &reviewed, &image_with_records())
             .coverage
             .applied
             .is_empty()
     );
     // Two reviews of one symbol are refused.
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("coverage.toml");
-    std::fs::write(&path, format!("schema = 1\n{ASM_REVIEW}{ASM_REVIEW}")).unwrap();
-    assert!(CoveragePolicy::load(&path).is_err());
-    std::fs::write(
-        &path,
-        format!("schema = 1\n{ASM_REVIEW}").replace("\"assembly\"", "\"any-rust\""),
+    let fs = Memory::new();
+    let path = Path::new("/policy/coverage.toml");
+    fs.put(
+        path,
+        format!("schema = 1\n{ASM_REVIEW}{ASM_REVIEW}").as_bytes(),
     )
     .unwrap();
-    assert!(CoveragePolicy::load(&path).is_err());
+    assert!(CoveragePolicy::load(&fs, path).is_err());
+    fs.put(
+        path,
+        format!("schema = 1\n{ASM_REVIEW}")
+            .replace("\"assembly\"", "\"any-rust\"")
+            .as_bytes(),
+    )
+    .unwrap();
+    assert!(CoveragePolicy::load(&fs, path).is_err());
+    // One review is read.
+    fs.put(path, format!("schema = 1\n{ASM_REVIEW}").as_bytes())
+        .unwrap();
+    assert!(CoveragePolicy::load(&fs, path).is_ok());
 }
 
 fn image_with_records() -> Image {
@@ -1193,8 +1209,8 @@ fn reviews_match_without_crate_disambiguators_only() {
 
 #[test]
 fn the_repository_policies_load() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
+    let fs = Memory::new();
+    let root = Path::new("/repository");
     for (path, text) in oer_chips_family_facts::tracked::FILES
         .iter()
         .copied()
@@ -1209,16 +1225,14 @@ fn the_repository_policies_load() {
             ),
         ])
     {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        fs.put(&root.join(path), text.as_bytes()).unwrap();
     }
-    for chip in oer_tools_chip_profile::Profile::all(&oer_tools_os_durable::Host, root).unwrap() {
-        let policy =
-            StackPolicy::load(&oer_tools_os_durable::Host, &root.join(chip.stack_policy()))
-                .unwrap();
+    let chips = oer_tools_chip_profile::Profile::all(&fs, root).unwrap();
+    assert!(!chips.is_empty());
+    for chip in chips {
+        let policy = StackPolicy::load(&fs, &root.join(chip.stack_policy())).unwrap();
         if let Some(coverage) = &policy.coverage_policy {
-            CoveragePolicy::load(coverage).unwrap();
+            CoveragePolicy::load(&fs, coverage).unwrap();
         }
     }
 }
@@ -1271,13 +1285,14 @@ minimum_free_bytes = 16
     /// The same word of an image that also runs core 1.
     const BOTH: (&str, u32, u32) = ("__runtime_used_harts", 0b11, 0);
 
+    /// The tracked chip's profile, from its files held in memory.
     fn chip() -> oer_tools_chip_profile::Profile {
-        oer_tools_chip_profile::Profile::load(
-            &oer_tools_os_durable::Host,
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
-            "esp32s31",
-        )
-        .unwrap()
+        let fs = Memory::new();
+        let root = Path::new("/repository");
+        for (path, text) in oer_chips_family_facts::tracked::FILES {
+            fs.put(&root.join(path), text.as_bytes()).unwrap();
+        }
+        oer_tools_chip_profile::Profile::load(&fs, root, "esp32s31").unwrap()
     }
 
     fn starter(name: &'static str) -> Code {
@@ -1296,7 +1311,7 @@ minimum_free_bytes = 16
 
     #[test]
     fn an_image_that_links_no_starter_proves_core_one_unused() {
-        let (_directory, policy) = policy_with(POLICY, "");
+        let (_fs, policy) = policy_with(POLICY, "");
         let image = image(&with(None), &[("boot_stack", 0, 1024), BOOT_ONLY]);
         let report = cores::audit_runtime(&image, &policy, &chip()).unwrap();
         assert!(report.contains("1\tunused"), "{report}");
@@ -1319,7 +1334,7 @@ minimum_free_bytes = 16
 
     #[test]
     fn a_linked_starter_with_core_one_unused_fails() {
-        let (_directory, policy) = policy_with(POLICY, "");
+        let (_fs, policy) = policy_with(POLICY, "");
         for name in [
             "oer_chips_esp32s31_hal::system::cores::Cores::start_hart1::<closure>",
             "<oer_chips_esp32s31_hal::system::cores::Cores>::start_hart1",
@@ -1351,7 +1366,7 @@ minimum_free_bytes = 16
 
     #[test]
     fn storage_linked_for_an_unused_stack_fails() {
-        let (_directory, policy) = policy_with(POLICY, "");
+        let (_fs, policy) = policy_with(POLICY, "");
         let hart = 1;
         for kind in ["irq", "task"] {
             let bottom = format!("__runtime_cpu{hart}_{kind}_stack_bottom");
@@ -1378,7 +1393,7 @@ minimum_free_bytes = 16
     #[test]
     fn a_policy_that_omits_a_core_of_the_chip_fails() {
         let one_core = POLICY.split("[core.1").next().unwrap();
-        let (_directory, policy) = policy_with(one_core, "");
+        let (_fs, policy) = policy_with(one_core, "");
         let image = image(&with(None), &[("boot_stack", 0, 1024), BOOT_ONLY]);
         let error = cores::audit_runtime(&image, &policy, &chip())
             .unwrap_err()
@@ -1393,7 +1408,7 @@ minimum_free_bytes = 16
     fn a_used_core_runs_only_with_a_proven_bound() {
         // `leaf`-rooted core 1 is proven; `indirect`-rooted is `+ ?`.
         for (root, proven) in [("leaf", true), ("indirect", false)] {
-            let (_directory, policy) = policy_with(&USED.replace("ROOT", root), ASM_REVIEW);
+            let (fs, policy) = policy_with(&USED.replace("ROOT", root), ASM_REVIEW);
             let image = image(
                 &with(Some(starter(
                     "oer_chips_esp32s31_hal::system::cores::Cores::start_hart1",
@@ -1405,7 +1420,8 @@ minimum_free_bytes = 16
                 ],
             );
             cores::audit_runtime(&image, &policy, &chip()).unwrap();
-            let audit = StackAudit::of(&image, &policy, &policy.runtime_task_stacks()).unwrap();
+            let audit =
+                StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
             assert_eq!(audit.stacks.len(), 2);
             let result = audit.check();
             assert_eq!(result.is_ok(), proven, "{root}: {result:?}");
@@ -1421,7 +1437,7 @@ minimum_free_bytes = 16
 
     #[test]
     fn a_header_word_that_disagrees_with_the_policy_fails() {
-        let (_directory, policy) = policy_with(POLICY, "");
+        let (_fs, policy) = policy_with(POLICY, "");
         for data in [
             vec![("boot_stack", 0, 1024), BOTH],
             vec![("boot_stack", 0, 1024)],
@@ -1488,12 +1504,12 @@ fn a_root_that_reaches_forbidden_rom_fails() {
         start: ROM + 4,
         end: ROM + 8,
     }];
-    let (_directory, policy) = policy_with(BASE, "");
+    let (fs, policy) = policy_with(BASE, "");
     let allowed = calling(ROM);
-    let audit = audit_of(&policy, &allowed);
+    let audit = audit_of(&fs, &policy, &allowed);
     rom::audit_forbidden(&allowed, &forbidden, audit.roots(&policy)).unwrap();
     let radio = calling(ROM + 4);
-    let audit = audit_of(&policy, &radio);
+    let audit = audit_of(&fs, &policy, &radio);
     let error = rom::audit_forbidden(&radio, &forbidden, audit.roots(&policy))
         .unwrap_err()
         .to_string();
@@ -1512,7 +1528,7 @@ fn every_hart_has_its_own_root_bound_and_nonoverlapping_task_storage() {
         for hart in 0..harts {
             source.push_str(&format!("[core.{hart}.task_stack]\nroot='runtime_main'\nstorage_symbol='task_{hart}'\nminimum_free_bytes=16\n[core.{hart}.interrupt_stack]\n"));
         }
-        let (_directory, policy) = policy_with(&source, ASM_REVIEW);
+        let (fs, policy) = policy_with(&source, ASM_REVIEW);
         let names: Vec<_> = (0..harts).map(|hart| format!("task_{hart}")).collect();
         let storage: Vec<_> = names
             .iter()
@@ -1520,7 +1536,7 @@ fn every_hart_has_its_own_root_bound_and_nonoverlapping_task_storage() {
             .map(|(hart, name)| (name.as_str(), hart as u32 * 1024, 1024))
             .collect();
         let image = image(&program(false), &storage);
-        let audit = StackAudit::of(&image, &policy, &policy.runtime_task_stacks()).unwrap();
+        let audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
         audit.check().unwrap();
         assert_eq!(audit.stacks.len(), harts as usize);
         let labels: Vec<_> = audit
@@ -1534,12 +1550,12 @@ fn every_hart_has_its_own_root_bound_and_nonoverlapping_task_storage() {
         // Every used root is checked, including one beyond the original geometry.
         let mut missing = policy.clone();
         missing.task_stack_mut(harts - 1).unwrap().root = "missing_entry".into();
-        assert!(StackAudit::of(&image, &missing, &missing.runtime_task_stacks()).is_err());
+        assert!(StackAudit::of(&fs, &image, &missing, &missing.runtime_task_stacks()).is_err());
         if harts > 1 {
             let mut overlapping = storage.clone();
             overlapping.last_mut().unwrap().1 = 0;
             let image = self::image(&program(false), &overlapping);
-            let error = StackAudit::of(&image, &policy, &policy.runtime_task_stacks())
+            let error = StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks())
                 .unwrap_err()
                 .to_string();
             assert!(error.contains("overlaps"), "{error}");

@@ -118,6 +118,8 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 pub struct CheckInput<'a> {
     /// The clock the image's analysis is timed on.
     pub clock: &'a std::rc::Rc<dyn oer_portable_clock::Clock>,
+    /// The file system the image, its inputs and its reports are in.
+    pub fs: &'a dyn oer_tools_os_durable::FileSystem,
     /// The tree the image is built from.
     pub root: &'a Path,
     pub profile: &'a Profile,
@@ -280,13 +282,14 @@ const AUDIT: &str = "audit";
 /// without one.
 fn rom_code(
     parent: oer_tools_os_process::Parent,
+    fs: &dyn oer_tools_os_durable::FileSystem,
     root: &Path,
     profile: &Profile,
 ) -> Result<Vec<oer_chips_family_facts::Region>> {
     let Some(rom) = &profile.facts.rom else {
         return Ok(Vec::new());
     };
-    let bytes = std::fs::read(oer_tools_pins_artifacts::artifacts::ensure(
+    let bytes = fs.read(&oer_tools_pins_artifacts::artifacts::ensure(
         parent,
         root,
         &profile.facts.id,
@@ -355,7 +358,7 @@ impl Gates {
         // The image linker sized a proven task stack; its range is exactly
         // that size.
         let linked_task_stack =
-            linker::strict::Placement::read(&oer_tools_os_durable::Host, input.output)?.task_stacks;
+            linker::strict::Placement::read(input.fs, input.output)?.task_stacks;
         for allocation in &linked_task_stack {
             StackPolicy::set_task_stack_bytes(
                 &mut image_profile,
@@ -405,11 +408,18 @@ impl Gates {
         }
         {
             // One analysis serves the frame, task-stack and interrupt checks.
-            match crate::stack::Image::read(parent, input.clock, input.root, profile, input.elf)
-                .and_then(|mut image| {
-                    image.hold_irq_stacks_to(input.policy)?;
-                    Ok(image)
-                }) {
+            match crate::stack::Image::read(
+                parent,
+                input.clock,
+                input.fs,
+                input.root,
+                profile,
+                input.elf,
+            )
+            .and_then(|mut image| {
+                image.hold_irq_stacks_to(input.policy)?;
+                Ok(image)
+            }) {
                 Ok(image) => {
                     // These are memory-safety prerequisites, independent of optional
                     // product/diagnostic checks and their reporting policy.
@@ -421,12 +431,18 @@ impl Gates {
                         &interrupt_stacks,
                         input.critical_section_hart,
                     )?;
-                    std::fs::write(
+                    crate::write_over(
+                        input.fs,
                         input.output.join(crate::critical_section::REPORT),
                         critical_section,
                     )?;
-                    std::fs::write(input.output.join(crate::stack::cores::REPORT), cores)?;
-                    std::fs::write(
+                    crate::write_over(
+                        input.fs,
+                        input.output.join(crate::stack::cores::REPORT),
+                        cores,
+                    )?;
+                    crate::write_over(
+                        input.fs,
                         input.output.join(crate::interrupt_masks::REPORT),
                         crate::interrupt_masks::report(&image)?,
                     )?;
@@ -503,7 +519,8 @@ impl Gates {
                                         )])
                                 }),
                             )?;
-                            std::fs::write(
+                            crate::write_over(
+                                input.fs,
                                 input
                                     .output
                                     .join(crate::stack::reachability::INTERRUPT_REPORT),
@@ -515,11 +532,10 @@ impl Gates {
                             let placement = crate::interrupts::InterruptPlacement::of(
                                 &image, &stacks, profile,
                             )?;
-                            let linked = crate::linker::strict::Placement::read(
-                                &oer_tools_os_durable::Host,
-                                input.output,
-                            )?;
-                            std::fs::write(
+                            let linked =
+                                crate::linker::strict::Placement::read(input.fs, input.output)?;
+                            crate::write_over(
+                                input.fs,
                                 input.output.join(crate::interrupts::INTERRUPT_REPORT),
                                 format!(
                                     "{}{}",
@@ -530,7 +546,8 @@ impl Gates {
                             outcome
                                 .reports
                                 .push(crate::interrupts::INTERRUPT_REPORT.to_owned());
-                            std::fs::write(
+                            crate::write_over(
+                                input.fs,
                                 input
                                     .output
                                     .join(crate::interrupts::INTERRUPT_PLACEMENT_REPORT),
@@ -548,6 +565,7 @@ impl Gates {
                         let result = ran((|| -> Result<()> {
                             let warnings = (|| -> Result<Vec<String>> {
                                 let mut audit = crate::stack::StackAudit::of(
+                                    input.fs,
                                     &image,
                                     input.policy,
                                     &input.policy.runtime_task_stacks(),
@@ -585,11 +603,13 @@ impl Gates {
                                 for (label, bound) in audit.roots(input.policy) {
                                     sites.add(&image, &label, bound);
                                 }
-                                std::fs::write(
+                                crate::write_over(
+                                    input.fs,
                                     input.output.join(crate::stack::RUNTIME_REPORT),
                                     audit.render(),
                                 )?;
-                                std::fs::write(
+                                crate::write_over(
+                                    input.fs,
                                     input
                                         .output
                                         .join(crate::stack::reachability::RUNTIME_REPORT),
@@ -610,6 +630,7 @@ impl Gates {
                     }
                     if !sites.roots.is_empty() {
                         sites.write(
+                            input.fs,
                             input.output,
                             crate::stack::sites::RUNTIME_REPORT,
                             crate::stack::sites::RUNTIME_JSON,
@@ -642,7 +663,7 @@ impl Gates {
                         // A report beside the panic sites, from the same
                         // analysis and roots; it decides nothing.
                         let reach = roots.as_ref().ok().map(Vec::as_slice);
-                        match copies::write(&image, input.root, input.output, reach) {
+                        match copies::write(input.fs, &image, input.root, input.output, reach) {
                             Ok(()) => outcome.reports.extend(
                                 [copies::RUNTIME_REPORT, copies::RUNTIME_JSON].map(str::to_owned),
                             ),
@@ -679,7 +700,7 @@ impl Gates {
                         .iter()
                         .any(|region| region == crate::placement::ROM)
                     {
-                        rom_code(parent, input.root, profile)?
+                        rom_code(parent, input.fs, input.root, profile)?
                     } else {
                         Vec::new()
                     };
@@ -690,7 +711,7 @@ impl Gates {
                         rom: &rom,
                     };
                     let report = crate::placement::audit(&contract, input.elf, input.flat)?;
-                    std::fs::write(input.output.join(PLACEMENT_REPORT), report)?;
+                    crate::write_over(input.fs, input.output.join(PLACEMENT_REPORT), report)?;
                     outcome.reports.push(PLACEMENT_REPORT.to_owned());
                     Ok(())
                 })()),
@@ -700,9 +721,9 @@ impl Gates {
         }
         if let Some(audit) = &self.audit {
             let result = ran((|| -> Result<()> {
-                audit(&oer_tools_analysis_elf::Elf::parse(&std::fs::read(
-                    input.elf,
-                )?)?)
+                audit(&oer_tools_analysis_elf::Elf::parse(
+                    &input.fs.read(input.elf)?,
+                )?)
             })());
             outcome.results.push((AUDIT.to_owned(), result));
         }
@@ -732,6 +753,7 @@ impl Gates {
         let image = match crate::stack::Image::read(
             parent,
             input.clock,
+            input.fs,
             input.root,
             input.profile,
             input.elf,
@@ -810,7 +832,7 @@ impl Gates {
                                 );
                             }
                         };
-                        let stage_two = std::fs::read(stage_two).map_err(|error| {
+                        let stage_two = input.fs.read(stage_two).map_err(|error| {
                             format!("cannot read {}: {error}", stage_two.display())
                         })?;
                         Some(image.end_path_at_stage_two(symbol, &stage_two, top)?)
@@ -818,6 +840,7 @@ impl Gates {
                     None => None,
                 };
                 let mut audit = crate::stack::StackAudit::of(
+                    input.fs,
                     &image,
                     input.policy,
                     &[oer_tools_chip_profile::policy::StackRoot::bootstrap(stack)],
@@ -842,15 +865,18 @@ impl Gates {
                     sites.add(&image, &label, bound);
                 }
                 sites.write(
+                    input.fs,
                     input.output,
                     crate::stack::sites::BOOTSTRAP_REPORT,
                     crate::stack::sites::BOOTSTRAP_JSON,
                 )?;
-                std::fs::write(
+                crate::write_over(
+                    input.fs,
                     input.output.join(crate::stack::BOOTSTRAP_REPORT),
                     audit.render(),
                 )?;
-                std::fs::write(
+                crate::write_over(
+                    input.fs,
                     input
                         .output
                         .join(crate::stack::reachability::BOOTSTRAP_REPORT),
@@ -918,7 +944,7 @@ impl Gates {
                     CheckedElf::Runtime => panics::RUNTIME_REPORT,
                     CheckedElf::Bootstrap => panics::BOOTSTRAP_REPORT,
                 };
-                std::fs::write(input.output.join(name), report.render(contract))?;
+                crate::write_over(input.fs, input.output.join(name), report.render(contract))?;
                 outcome.reports.push(name.to_owned());
                 outcome.warnings.extend(report.warnings(contract));
                 Ok(())
@@ -934,10 +960,11 @@ impl Gates {
         elf: CheckedElf,
         outcome: &mut CheckOutcome,
     ) {
-        let result = ran(
-            crate::stack::frames::audit(image, input.policy, elf, input.output)
-                .map(|warnings| outcome.warnings.extend(warnings)),
-        );
+        let result =
+            ran(
+                crate::stack::frames::audit(input.fs, image, input.policy, elf, input.output)
+                    .map(|warnings| outcome.warnings.extend(warnings)),
+            );
         outcome.results.push((FRAMES.to_owned(), result));
         outcome.reports.push(
             match elf {
@@ -947,6 +974,25 @@ impl Gates {
             .to_owned(),
         );
     }
+}
+
+/// Write `bytes` as the file `path` in `fs`, in place of one already there
+/// (as `std::fs::write`, with a new file for the old one's name).
+pub(crate) fn write_over(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: impl AsRef<Path>,
+    bytes: impl AsRef<[u8]>,
+) -> Result<()> {
+    let path = path.as_ref();
+    match fs.remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("{}: {error}", path.display()).into());
+        }
+        _ => {}
+    }
+    fs.create_new(path, oer_tools_os_durable::NEW_FILE_MODE)?
+        .write_all(bytes.as_ref())
+        .map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
 #[cfg(test)]

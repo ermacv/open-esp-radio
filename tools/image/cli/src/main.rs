@@ -274,6 +274,7 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
             } => {
                 let count = oer_tools_image_build::sizes::refresh(
                     parent,
+                    &oer_tools_os_durable::Host,
                     &input,
                     &output,
                     source_root.as_deref().unwrap_or(&root),

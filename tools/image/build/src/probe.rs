@@ -227,8 +227,11 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         let name = elf.file_name().ok_or("probe executable has no file name")?;
         if let Err(error) = oer_tools_image_checks::stack::reachability::probe(
             parent,
-            &(std::rc::Rc::new(oer_tools_os_clock::HostClock::new())
-                as std::rc::Rc<dyn oer_portable_clock::Clock>),
+            oer_tools_image_checks::stack::Environment {
+                clock: &(std::rc::Rc::new(oer_tools_os_clock::HostClock::new())
+                    as std::rc::Rc<dyn oer_portable_clock::Clock>),
+                fs: &oer_tools_os_durable::Host,
+            },
             root,
             &profile,
             &policy,

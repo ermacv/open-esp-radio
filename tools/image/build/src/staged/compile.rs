@@ -164,6 +164,8 @@ pub(crate) fn cargo(
                 parent,
                 &crate::CheckInput {
                     clock: &clock,
+                    // The compile's outputs are cargo's, on the host.
+                    fs: &oer_tools_os_durable::Host,
                     root,
                     profile,
                     policy,
