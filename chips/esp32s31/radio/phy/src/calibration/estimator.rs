@@ -293,12 +293,6 @@ pub(crate) fn dc_iq<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyDcIqDelayPhase {
-    Start,
-    Stop,
-}
-
 /// Exact stateless translation of rev0 ROM `phy_linear_to_db`.
 ///
 /// The lookup table is the sixteen-byte image at ROM address `0x2f84_832c`.

@@ -146,7 +146,6 @@ impl Parts for Counted<'_> {
 pub(crate) trait WriteBackPort {
     type Error;
     fn txdc(&mut self, fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxDcPwdetFields);
-    fn txiq(&mut self, fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxIqToneControlFields);
     fn read(
         &mut self,
         register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
@@ -174,10 +173,6 @@ pub(crate) fn write_back(
         Owed::Nothing => Written::NotNeeded,
         Owed::TxDcPwdet(fields) => {
             port.txdc(fields);
-            Written::NotNeeded
-        }
-        Owed::TxIqToneControl(fields) => {
-            port.txiq(fields);
             Written::NotNeeded
         }
         Owed::BluetoothTxPowerControl { low, high } => {

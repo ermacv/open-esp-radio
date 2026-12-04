@@ -79,9 +79,20 @@ impl<'a> Owners<'a> {
         ))
     }
 
+    /// The registry; none when there is no file. One that does not parse
+    /// (a write in progress, or one cut short) is refused with both
+    /// remedies: a read during a write is run again, a cut file is removed.
     fn registry(&self) -> Result<Registry> {
         match self.fs.read(&self.path) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+                format!(
+                    "{} does not parse ({error}); if a `cargo stand owner set` is running, \
+                     run again; otherwise remove it and register each checkout again with \
+                     `cargo stand owner set NAME`",
+                    self.path.display()
+                )
+                .into()
+            }),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Registry::default()),
             Err(error) => Err(error.into()),
         }
@@ -93,7 +104,7 @@ impl<'a> Owners<'a> {
     pub fn set(&self, checkout: &Path, owner: Owner) -> Result<Released> {
         let checkout = self.fs.canonicalize(checkout)?;
         if let Some(parent) = self.path.parent() {
-            oer_tools_os_durable::create_directories(self.fs, parent, Durability::Synced)?;
+            oer_tools_os_durable::create_directories(self.fs, parent, Durability::Cached)?;
         }
         let lock = FileLock::acquire(
             &self.path.with_extension("lock"),
@@ -104,26 +115,21 @@ impl<'a> Owners<'a> {
         Ok(lock.release_beside())
     }
 
-    /// Add `checkout`, canonical, and its `owner` to the registry. The
-    /// caller holds the registry's lock.
+    /// Add `checkout`, canonical, and its `owner` to the registry, written
+    /// plainly. The caller holds the registry's lock; a reader takes none,
+    /// so one that reads while it writes may see a part, which does not
+    /// parse and fails that read.
     fn register(&self, checkout: PathBuf, owner: Owner) -> Result<()> {
         let mut registry = self.registry()?;
         registry.schema = 1;
         registry.checkouts.insert(checkout, owner);
-        oer_tools_os_durable::atomic_write(
+        oer_tools_os_durable::write(
             self.fs,
             &self.path,
             &serde_json::to_vec_pretty(&registry)?,
             oer_tools_os_durable::NEW_FILE_MODE,
         )
-        .map_err(|error| match error {
-            // Not replaced, or replaced and not known to be durable: either
-            // fails this call.
-            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
-            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
-                Box::<dyn std::error::Error + Send + Sync>::from(error)
-            }
-        })?;
+        .map_err(|error| format!("write {}: {error}", self.path.display()))?;
         Ok(())
     }
 
@@ -225,10 +231,68 @@ mod tests {
     use super::*;
     use oer_tools_os_durable::{Errno, Fault, Memory, Operation};
 
+    /// The registry in `fs`, in its directory.
+    fn registry(fs: &Memory) -> Owners<'_> {
+        fs.create_dir(Path::new("/state")).unwrap();
+        fs.create_dir(Path::new("/state/arbiter")).unwrap();
+        Owners::at(fs, "/state/arbiter/owners.json")
+    }
+
+    #[test]
+    fn a_registry_cut_short_is_refused_with_its_remedy_never_read_as_empty() {
+        let fs = Memory::new();
+        let owners = registry(&fs);
+        owners
+            .register(PathBuf::from("/src/a"), Owner::new("wifi").unwrap())
+            .unwrap();
+        fs.fail(
+            Operation::Write,
+            Fault::Short {
+                written: 5,
+                error: Errno::NOSPC,
+            },
+        );
+        let error = owners
+            .register(PathBuf::from("/src/b"), Owner::new("phy").unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("write /state/arbiter/owners.json: "),
+            "{error}"
+        );
+        fs.heal();
+        for refused in [
+            owners.of(Path::new("/")).unwrap_err().to_string(),
+            owners.checkouts().unwrap_err().to_string(),
+            owners
+                .register(PathBuf::from("/src/b"), Owner::new("phy").unwrap())
+                .unwrap_err()
+                .to_string(),
+        ] {
+            assert!(
+                refused.starts_with("/state/arbiter/owners.json does not parse")
+                    && refused.contains("if a `cargo stand owner set` is running, run again;")
+                    && refused.ends_with("with `cargo stand owner set NAME`"),
+                "{refused}"
+            );
+        }
+        // Removed, the next registration writes it again.
+        fs.remove_file(Path::new("/state/arbiter/owners.json"))
+            .unwrap();
+        owners
+            .register(PathBuf::from("/src/b"), Owner::new("phy").unwrap())
+            .unwrap();
+        fs.put(Path::new("/src/b/file"), b"").unwrap();
+        assert_eq!(
+            owners.of(Path::new("/src/b")).unwrap(),
+            Some(Owner::new("phy").unwrap())
+        );
+    }
+
     #[test]
     fn a_checkout_names_its_owner_for_every_directory_inside_it() {
         let fs = Memory::new();
-        let owners = Owners::at(&fs, "/state/arbiter/owners.json");
+        let owners = registry(&fs);
         let checkout = Path::new("/src/checkout");
         fs.put(&checkout.join("hil/host/file"), b"").unwrap();
         assert_eq!(owners.of(checkout).unwrap(), None);
@@ -262,7 +326,7 @@ mod tests {
     #[test]
     fn the_innermost_registered_checkout_owns_a_directory() {
         let fs = Memory::new();
-        let owners = Owners::at(&fs, "/state/arbiter/owners.json");
+        let owners = registry(&fs);
         fs.put(Path::new("/src/outer/inner/file"), b"").unwrap();
         owners
             .register(PathBuf::from("/src/outer"), Owner::new("outer").unwrap())
@@ -286,7 +350,7 @@ mod tests {
     #[test]
     fn a_registry_that_cannot_be_read_is_refused_and_a_gone_checkout_is_left_out() {
         let fs = Memory::new();
-        let owners = Owners::at(&fs, "/state/arbiter/owners.json");
+        let owners = registry(&fs);
         owners
             .register(PathBuf::from("/src/gone"), Owner::new("wifi").unwrap())
             .unwrap();
@@ -300,7 +364,7 @@ mod tests {
     #[test]
     fn a_checkout_that_cannot_be_looked_at_is_refused_not_gone() {
         let fs = Memory::new();
-        let owners = Owners::at(&fs, "/state/arbiter/owners.json");
+        let owners = registry(&fs);
         fs.put(Path::new("/src/checkout/file"), b"").unwrap();
         owners
             .register(PathBuf::from("/src/checkout"), Owner::new("wifi").unwrap())

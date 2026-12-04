@@ -35,22 +35,6 @@ pub struct TxIqToneControlFields {
     high_nibble_opaque: Bits<4>,
 }
 
-impl Default for TxIqToneControlFields {
-    /// The capture of an all-zero word.
-    fn default() -> Self {
-        Self {
-            selector_high: 0,
-            low_reserved_clear_opaque: Bits::constant::<0>(),
-            negated_step_or_attenuation: 0,
-            tone: crate::types::PhyTone::Disarmed,
-            txiq_mismatch_mode_opaque: Bits::constant::<0>(),
-            middle_reserved_clear_opaque: Bits::constant::<0>(),
-            txiq_polarity_image: Bits::constant::<0>(),
-            high_nibble_opaque: Bits::constant::<0>(),
-        }
-    }
-}
-
 impl TxIqToneControlFields {
     /// Every field of the first tone path's control, from one read.
     pub fn capture<P: PhyPlacement>(bb: &BasebandRegisters<P>) -> Self {

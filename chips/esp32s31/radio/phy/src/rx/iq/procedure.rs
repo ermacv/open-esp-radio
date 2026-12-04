@@ -1,0 +1,755 @@
+//! The RX-IQ calibration as plain procedures over the lent registers:
+//! the estimator's two reads (`phy_iq_est_enable`, `phy_rxiq_get_mis` and
+//! the total power, `phy_iq_est_disable`), `phy_get_txiq_set`,
+//! `phy_rxiq_cover_mg_mp`, `phy_rfcal_rxiq`, `phy_get_rfcal_rxiq_data`,
+//! `phy_set_rx_gain_cal_iq_new` and `phy_rxiq_cal_init`, each whole, each with
+//! its declared longest run.
+//!
+//! The calibration tone and the root's two set-ups (its status, PBUS in
+//! its debug mode with the receive path forced on and the loopback, as
+//! one level; the correction mode) are levels run by [`within`]: every
+//! one is taken down on every way out, in the reverse of its set-up.
+
+use oer_chips_esp32s31_hal::{
+    system::owner::{SharedPhyAccess, SharedPhyContext},
+    types::PhyClockPair,
+};
+use oer_portable_settle::SettleCounter;
+
+use super::{
+    PhyRxIqAdjustedTxOutcome, PhyRxIqAdjustedTxParameters, PhyRxIqCoefficientKind,
+    PhyRxIqCoverOutcome, PhyRxIqCoverRequest, PhyRxIqDataOutcome, PhyRxIqDataRequest,
+    PhyRxIqGainOutcome, PhyRxIqGainParameters, PhyRxIqInitOutcome, PhyRxIqInitParameters,
+    PhyRxIqMismatchSnapshot, PhyRxIqRfCalibrationOutcome, PhyRxIqRfCalibrationRequest,
+    adjusted_txiq_coefficient, bounded_rxiq_coefficient, convert_rxiq_coefficient,
+    loopback_gain_transaction, root_rx_on, root_tx_off, rxiq_mismatch, tone_pbus_transaction,
+};
+use crate::{
+    executor::wait::{PhyShortDelay, WaitTally},
+    fault::PhyFault,
+    record::{PhyRecord, Transaction, WaitSite},
+    scope::{Level, within},
+    tx::iq::{Dcodes, PhyTxIqCoefficientKind, read_dcodes, tx_iq_loopback},
+};
+
+/// The cover's passes. SOURCE: libphy `phy_rxiq_cover_mg_mp`.
+const COVER_PASSES: u8 = 2;
+
+/// The mismatch's exponent of the RF calibration. SOURCE: libphy
+/// `phy_get_rfcal_rxiq_data`'s call of `phy_rfcal_rxiq`.
+const RF_EXPONENT: u8 = 14;
+
+/// The RF calibration's attempts at most. SOURCE: libphy
+/// `phy_get_rfcal_rxiq_data`.
+const DATA_ATTEMPTS: u8 = 4;
+
+/// The gain search's passes at most. SOURCE: libphy
+/// `phy_set_rx_gain_cal_iq_new`.
+const GAIN_PASSES: u8 = 2;
+
+/// The gain search's tone selector, both passes. SOURCE: libphy
+/// `phy_set_rx_gain_cal_iq_new`.
+const SELECTOR: u16 = 0x80;
+
+/// The total power's estimator control. SOURCE: libphy
+/// `phy_set_rx_gain_cal_iq_new`.
+const POWER_CONTROL: u16 = 0x3ff;
+
+/// The receive path's seven forces of the root, and the five that undo
+/// them. SOURCE: libphy `phy_rxiq_cal_init`.
+const RX_ON_FORCES: u8 = 7;
+const TX_OFF_FORCES: u8 = 5;
+
+/// The frequency code the calibration runs at. SOURCE: libphy
+/// `phy_rxiq_cal_init`'s `phy_set_rf_freq_offset_new(0x985, 0)`.
+const FREQUENCY_CODE: u16 = 0x985;
+
+/// The channel the root publishes before the adjusted TX-IQ coefficient.
+/// SOURCE: libphy `phy_rxiq_cal_init`.
+const CALIBRATION_CHANNEL: u16 = 6;
+
+/// The longest one estimate spins: the estimator's two settles and its
+/// readiness poll.
+#[cfg(test)]
+pub(crate) const RX_IQ_ESTIMATE_BOUND: oer_portable_time::Duration =
+    crate::calibration::estimator::DC_IQ_BOUND;
+
+/// The longest [`rx_iq_adjusted_tx`] waits: three field reads.
+#[cfg(test)]
+pub(crate) const RX_IQ_ADJUSTED_TX_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        3 * crate::analog::i2c::COMMAND_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS,
+    );
+
+/// The longest [`rx_iq_cover`] spins: an estimate a pass.
+#[cfg(test)]
+pub(crate) const RX_IQ_COVER_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        COVER_PASSES as u64 * RX_IQ_ESTIMATE_BOUND.as_micros(),
+    );
+
+/// The longest [`rx_iq_rf_calibration`] spins: its cover.
+#[cfg(test)]
+pub(crate) const RX_IQ_RF_CALIBRATION_BOUND: oer_portable_time::Duration = RX_IQ_COVER_BOUND;
+
+/// The longest [`rx_iq_data`] spins: every attempt's RF calibration.
+#[cfg(test)]
+pub(crate) const RX_IQ_DATA_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        DATA_ATTEMPTS as u64 * RX_IQ_RF_CALIBRATION_BOUND.as_micros(),
+    );
+
+/// The longest [`rx_iq_gain`] spins: each pass's nine forces, its DC
+/// offset and its power estimate; the first's two D-code writes and
+/// adjusted coefficient; the data.
+#[cfg(test)]
+pub(crate) const RX_IQ_GAIN_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        GAIN_PASSES as u64
+            * (9 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
+                + crate::rx::dc_offset::RX_DCO_BOUND.as_micros()
+                + RX_IQ_ESTIMATE_BOUND.as_micros())
+            + 2 * crate::analog::i2c::COMMAND_WAITS
+                * crate::executor::wait::poll::OBSERVATION_MICROS
+            + RX_IQ_ADJUSTED_TX_BOUND.as_micros()
+            + RX_IQ_DATA_BOUND.as_micros(),
+    );
+
+/// The longest [`rx_iq_init`] spins: the frequency, the capacitance's
+/// write, the root's twelve forces, the loopback's two ends, the gain and
+/// the work mode's two settles.
+#[cfg(test)]
+pub(crate) const RX_IQ_INIT_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
+            + crate::analog::i2c::COMMAND_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS
+            + (RX_ON_FORCES as u64 + TX_OFF_FORCES as u64)
+                * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
+            + 2 * crate::tx::iq::TX_IQ_LOOPBACK_BOUND.as_micros()
+            + RX_IQ_GAIN_BOUND.as_micros()
+            + 3,
+    );
+
+/// One estimate, whole: the estimator's start with `control`, its
+/// readiness poll, `read` when it is ready, then its disable, which runs
+/// after a poll that ran out too.
+///
+/// # Errors
+///
+/// [`PhyFault::EstimatorReady`]: the poll never saw ready; the estimator
+/// is disabled and the record keeps `site`.
+fn rx_iq_estimate<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R, T>(
+    counter: &K,
+    registers: &mut R,
+    control: u16,
+    read: impl FnOnce(&mut R) -> T,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<T, PhyFault>
+where
+    R: SharedPhyAccess,
+{
+    use crate::calibration::estimator::{await_ready, disable, enable};
+    enable::<D, K>(counter, registers, control);
+    let readiness = await_ready::<D, K>(counter, registers);
+    let value = readiness.ready.then(|| read(registers));
+    disable::<D, K>(counter, registers);
+    value.ok_or_else(|| {
+        record.exhausted(site, Transaction::EstimatorReady);
+        PhyFault::EstimatorReady
+    })
+}
+
+/// The total power's estimate, `>> 7` as the vendor keeps it.
+///
+/// # Errors
+///
+/// As [`rx_iq_estimate`].
+pub(crate) fn rx_iq_total_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    control: u16,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<i32, PhyFault> {
+    rx_iq_estimate::<D, K, _, _>(
+        counter,
+        registers,
+        control,
+        |registers| {
+            oer_chips_esp32s31_hal::radio::phy::iq_estimator::read_total_power(registers) >> 7
+        },
+        record,
+        site,
+    )
+}
+
+/// The mismatch's estimate (`phy_rxiq_get_mis`) at `exponent`: its gain
+/// and phase corrections.
+///
+/// # Errors
+///
+/// As [`rx_iq_estimate`].
+pub(crate) fn rx_iq_mismatch<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    control: u16,
+    exponent: u8,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<[i8; 2], PhyFault> {
+    rx_iq_estimate::<D, K, _, _>(
+        counter,
+        registers,
+        control,
+        |registers| {
+            let snapshot =
+                oer_chips_esp32s31_hal::radio::phy::iq_estimator::read_rxiq_mismatch(registers);
+            rxiq_mismatch(
+                exponent,
+                PhyRxIqMismatchSnapshot {
+                    sum_i: snapshot.sum_i,
+                    difference_i: snapshot.difference_i,
+                    difference_q: snapshot.difference_q,
+                    sum_q: snapshot.sum_q,
+                },
+            )
+        },
+        record,
+        site,
+    )
+}
+
+/// `phy_get_txiq_set`, whole: the D-codes' three reads and the TX-IQ
+/// coefficient adjusted to them.
+///
+/// # Errors
+///
+/// [`PhyFault::AnalogBus`]: a read's wait ran out; the record keeps its
+/// byte and `site`.
+pub(crate) fn rx_iq_adjusted_tx<K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    parameters: PhyRxIqAdjustedTxParameters,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<PhyRxIqAdjustedTxOutcome, PhyFault> {
+    let Dcodes { external, codes } = read_dcodes(counter, registers, record, site)?;
+    Ok(PhyRxIqAdjustedTxOutcome {
+        coefficient: adjusted_txiq_coefficient(parameters, codes),
+        external_dcode: external,
+        observed_dcode: codes,
+    })
+}
+
+/// The cover's coefficients, bounded and written: the gain, then the
+/// phase. The answer is what was written.
+fn write_coefficients(registers: &mut impl SharedPhyAccess, gain: i8, phase: i8) -> (i8, i8) {
+    let gain = bounded_rxiq_coefficient(gain, PhyRxIqCoefficientKind::Gain);
+    let phase = bounded_rxiq_coefficient(phase, PhyRxIqCoefficientKind::Phase);
+    crate::hardware::configure_phy_rxiq_coefficient(registers, PhyRxIqCoefficientKind::Gain, gain);
+    crate::hardware::configure_phy_rxiq_coefficient(
+        registers,
+        PhyRxIqCoefficientKind::Phase,
+        phase,
+    );
+    (gain, phase)
+}
+
+/// `phy_rxiq_cover_mg_mp`, whole: two passes of the bounded coefficients
+/// written and the mismatch measured at the request's exponent, the gain
+/// moved by its correction and the phase against its own; the final
+/// bounded coefficients written last.
+///
+/// # Errors
+///
+/// As [`rx_iq_mismatch`].
+pub(crate) fn rx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    request: PhyRxIqCoverRequest,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<PhyRxIqCoverOutcome, PhyFault> {
+    // SOURCE: libphy `phy_rxiq_cover_mg_mp`, `1 << exponent` in 16 bits.
+    let control = (1_u32.wrapping_shl(u32::from(request.exponent & 0x1f)) & 0xffff) as u16;
+    let mut gain = 0_i8;
+    let mut phase = 0_i8;
+    for _ in 0..COVER_PASSES {
+        (gain, phase) = write_coefficients(registers, gain, phase);
+        let [gain_correction, phase_correction] =
+            rx_iq_mismatch::<D, K>(counter, registers, control, request.exponent, record, site)?;
+        gain = gain.wrapping_add(gain_correction);
+        phase = phase.wrapping_sub(phase_correction);
+    }
+    let (gain, phase) = write_coefficients(registers, gain, phase);
+    Ok(PhyRxIqCoverOutcome {
+        identity: request.identity,
+        gain,
+        phase,
+    })
+}
+
+/// The wide calibration tone, a level run by [`within`]: on its set-up,
+/// off its take-down, both at the same selector and step.
+struct Tone<'a, R> {
+    registers: &'a mut R,
+    record: &'a mut PhyRecord,
+    selector: u16,
+    attenuation: u8,
+}
+
+impl<R> Tone<'_, R> {
+    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+impl<R: SharedPhyAccess> Level for Tone<'_, R> {
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        crate::hardware::configure_phy_calibration_tone_wide(
+            self.registers,
+            true,
+            self.selector,
+            self.attenuation,
+        );
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
+        crate::hardware::configure_phy_calibration_tone_wide(
+            self.registers,
+            false,
+            self.selector,
+            self.attenuation,
+        );
+        None
+    }
+}
+
+/// `phy_rfcal_rxiq`, whole: the calibration mode, then the cover inside
+/// the tone.
+///
+/// # Errors
+///
+/// As [`rx_iq_cover`]; the tone is off first.
+pub(crate) fn rx_iq_rf_calibration<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    request: PhyRxIqRfCalibrationRequest,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<PhyRxIqRfCalibrationOutcome, PhyFault> {
+    crate::hardware::configure_phy_rxiq_calibration_mode(registers);
+    let cover = within(
+        Tone {
+            registers,
+            record,
+            selector: request.selector,
+            attenuation: request.attenuation,
+        },
+        |tone| {
+            let (registers, record) = tone.parts();
+            rx_iq_cover::<D, K>(
+                counter,
+                registers,
+                PhyRxIqCoverRequest {
+                    identity: request.identity,
+                    exponent: request.exponent,
+                },
+                record,
+                site,
+            )
+        },
+    )?;
+    Ok(PhyRxIqRfCalibrationOutcome {
+        request,
+        coefficient: [cover.gain, cover.phase],
+    })
+}
+
+/// A data outcome: the bounded coefficients, packed gain over phase.
+const fn data_outcome(gain: i8, phase: i8, attempts: u8, converged: bool) -> PhyRxIqDataOutcome {
+    let gain = bounded_rxiq_coefficient(gain, PhyRxIqCoefficientKind::Gain);
+    let phase = bounded_rxiq_coefficient(phase, PhyRxIqCoefficientKind::Phase);
+    PhyRxIqDataOutcome {
+        coefficient: ((gain as u8 as u16) << 8) | phase as u8 as u16,
+        gain,
+        phase,
+        attempts,
+        converged,
+    }
+}
+
+/// Two coefficients within one of each other.
+fn near(previous: i8, current: i8) -> bool {
+    i16::from(previous)
+        .wrapping_sub(i16::from(current))
+        .wrapping_abs()
+        < 2
+}
+
+/// The rounded mean of two coefficients.
+fn mean(first: i8, second: i8) -> i8 {
+    (i16::from(first)
+        .wrapping_add(i16::from(second))
+        .wrapping_add(1)
+        >> 1) as i8
+}
+
+/// `phy_get_rfcal_rxiq_data`, whole: up to four RF calibrations at
+/// exponent 14; two in a row within one of each other end it with their
+/// rounded mean, converged; otherwise the four's rounded mean, not
+/// converged.
+///
+/// # Errors
+///
+/// As [`rx_iq_rf_calibration`].
+pub(crate) fn rx_iq_data<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    request: PhyRxIqDataRequest,
+    record: &mut PhyRecord,
+    site: WaitSite,
+) -> Result<PhyRxIqDataOutcome, PhyFault> {
+    let mut previous = [0_i8; 2];
+    let mut sum = [0_i16; 2];
+    for attempt in 0..DATA_ATTEMPTS {
+        let [gain, phase] = rx_iq_rf_calibration::<D, K>(
+            counter,
+            registers,
+            PhyRxIqRfCalibrationRequest {
+                identity: attempt,
+                selector: request.selector,
+                attenuation: request.attenuation,
+                exponent: RF_EXPONENT,
+            },
+            record,
+            site,
+        )?
+        .coefficient;
+        if attempt != 0 && near(previous[0], gain) && near(previous[1], phase) {
+            return Ok(data_outcome(
+                mean(gain, previous[0]),
+                mean(phase, previous[1]),
+                attempt.wrapping_add(1),
+                true,
+            ));
+        }
+        previous = [gain, phase];
+        sum = [
+            sum[0].wrapping_add(i16::from(gain)),
+            sum[1].wrapping_add(i16::from(phase)),
+        ];
+    }
+    Ok(data_outcome(
+        (sum[0].wrapping_add(2) >> 2) as i8,
+        (sum[1].wrapping_add(2) >> 2) as i8,
+        DATA_ATTEMPTS,
+        false,
+    ))
+}
+
+/// The search's power inside the window the data is taken in. SOURCE:
+/// libphy `phy_set_rx_gain_cal_iq_new`.
+const fn power_in_window(power: i32) -> bool {
+    power > 0x0fff && power <= 0x2_0000
+}
+
+/// `phy_set_rx_gain_cal_iq_new(0, …)`, whole: up to two passes of the
+/// loopback's seven gain forces; on the first, channel six's D-codes when
+/// both are known, the adjusted TX-IQ coefficient written; the RX DC
+/// offset; the tone's two forces; the total power inside the tone. A
+/// power inside the window, or the second pass, takes the data; a power
+/// above it drops the baseband gain, or once it is zero raises the
+/// attenuation by 0x18 up to 0x78; a power below it lowers the
+/// attenuation by 0x18.
+///
+/// # Errors
+///
+/// [`PhyFault`] of a force (the record keeps [`WaitSite::RxIqGain`]), of
+/// a bus byte (the same site), of the DC offset (the record keeps
+/// [`WaitSite::RxDcOffset`]) or of an estimate (the record keeps
+/// [`WaitSite::RxIqGain`]); the tone is off first.
+pub(crate) fn rx_iq_gain<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+    counter: &K,
+    registers: &mut impl SharedPhyAccess,
+    parameters: PhyRxIqGainParameters,
+    record: &mut PhyRecord,
+) -> Result<PhyRxIqGainOutcome, PhyFault> {
+    let site = WaitSite::RxIqGain;
+    let mut attenuation = 0x30_u8;
+    let mut baseband_gain = 0x20_u8;
+    let mut dco_configuration = [0x0100_0100, 0];
+    for pass in 0..GAIN_PASSES {
+        for index in 0..7 {
+            crate::analog::pbus::force(
+                counter,
+                registers,
+                loopback_gain_transaction(index, parameters.pbus_rx_path_value, baseband_gain),
+                record,
+                site,
+            )?;
+        }
+        if pass == 0 {
+            if parameters.channel_6_dcode.iter().all(|code| *code != 0) {
+                crate::tx::iq::write_external_dcodes(
+                    counter,
+                    registers,
+                    parameters.channel_6_dcode,
+                    record,
+                    site,
+                )?;
+            }
+            let [gain, phase] =
+                rx_iq_adjusted_tx(counter, registers, parameters.adjusted_tx, record, site)?
+                    .coefficient;
+            crate::hardware::configure_phy_txiq_coefficient(
+                registers,
+                PhyTxIqCoefficientKind::Gain,
+                gain,
+            );
+            crate::hardware::configure_phy_txiq_coefficient(
+                registers,
+                PhyTxIqCoefficientKind::Phase,
+                phase,
+            );
+        }
+        dco_configuration = crate::rx::dc_offset::rx_dco::<D, K>(
+            counter,
+            registers,
+            dco_configuration,
+            record,
+            WaitSite::RxDcOffset,
+        )?
+        .configuration;
+        for index in 0..2 {
+            crate::analog::pbus::force(
+                counter,
+                registers,
+                tone_pbus_transaction(index),
+                record,
+                site,
+            )?;
+        }
+        let power = within(
+            Tone {
+                registers: &mut *registers,
+                record: &mut *record,
+                selector: SELECTOR,
+                attenuation,
+            },
+            |tone| {
+                let (registers, record) = tone.parts();
+                rx_iq_total_power::<D, K>(counter, registers, POWER_CONTROL, record, site)
+            },
+        )?;
+        if pass != 0 || power_in_window(power) {
+            break;
+        }
+        if power > 0x2_0000 {
+            if baseband_gain != 0 {
+                baseband_gain = 0;
+            } else {
+                attenuation = attenuation.saturating_add(0x18).min(0x78);
+            }
+        } else {
+            attenuation = attenuation.saturating_sub(0x18);
+        }
+    }
+    let data = rx_iq_data::<D, K>(
+        counter,
+        registers,
+        PhyRxIqDataRequest {
+            selector: SELECTOR,
+            attenuation,
+        },
+        record,
+        site,
+    )?;
+    Ok(PhyRxIqGainOutcome {
+        coefficient: data.coefficient,
+        attenuation,
+        baseband_gain,
+        dco_configuration,
+        rf_attempts: data.attempts,
+    })
+}
+
+/// The root's receive path and loopback, one level run by [`within`].
+/// Its set-up in the vendor's order: the root's status (which forces the
+/// RX clock pair on), PBUS in its debug mode, the seven forces that turn
+/// the receive path on, the loopback enabled. Its take-down in the
+/// vendor's order: the loopback disabled (which turns both clock pairs
+/// off), the five forces that turn the transmit path off, PBUS in its work
+/// mode; every write runs past a fault, as the vendor's TX-off forces do,
+/// and the first fault answers. A set-up that fails in its middle is taken
+/// down whole, so every way out ends with the pairs off in the work mode.
+struct ReceivePath<'a, D, K: ?Sized, R> {
+    counter: &'a K,
+    registers: &'a mut R,
+    record: &'a mut PhyRecord,
+    pbus_rx_path_value: u8,
+    delay: core::marker::PhantomData<D>,
+}
+
+impl<D, K: ?Sized, R> ReceivePath<'_, D, K, R> {
+    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
+    for ReceivePath<'_, D, K, R>
+{
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        oer_chips_esp32s31_hal::radio::phy::baseband::configure_rxiq_root_status(self.registers);
+        oer_chips_family_radio_phy::pbus::configure_debug_mode(
+            &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
+        );
+        for index in 0..RX_ON_FORCES {
+            crate::analog::pbus::force(
+                self.counter,
+                self.registers,
+                root_rx_on(index, self.pbus_rx_path_value),
+                self.record,
+                WaitSite::RxIqInit,
+            )?;
+        }
+        tx_iq_loopback(
+            self.counter,
+            self.registers,
+            PhyClockPair::Enabled,
+            self.record,
+            WaitSite::TxIqField,
+        )
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
+        let mut fault = tx_iq_loopback(
+            self.counter,
+            self.registers,
+            PhyClockPair::Disabled,
+            self.record,
+            WaitSite::TxIqField,
+        )
+        .err();
+        for index in 0..TX_OFF_FORCES {
+            // SOURCE: libphy `phy_rxiq_cal_init` goes on past a force that
+            // ran out; every force runs, the first fault is the answer.
+            let forced = crate::analog::pbus::force(
+                self.counter,
+                self.registers,
+                root_tx_off(index),
+                self.record,
+                WaitSite::RxIqInit,
+            );
+            fault = fault.or(forced.err());
+        }
+        crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
+        fault
+    }
+}
+
+/// The root's correction mode, a level run by [`within`]: its begin the
+/// set-up, its end the take-down; neither fails.
+struct Correction<'a, R> {
+    registers: &'a mut R,
+    record: &'a mut PhyRecord,
+}
+
+impl<R> Correction<'_, R> {
+    fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+impl<R: SharedPhyAccess> Level for Correction<'_, R> {
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        oer_chips_esp32s31_hal::radio::phy::baseband::begin_rxiq_root_correction(self.registers);
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
+        oer_chips_esp32s31_hal::radio::phy::baseband::end_rxiq_root_correction(self.registers);
+        None
+    }
+}
+
+/// `phy_rxiq_cal_init(0, …, 0)`, whole: the direct frequency 0x985, the TX
+/// capacitance; then its two levels (the receive path with the root's
+/// status and the loopback, the correction mode, from the outside in) around
+/// the gain search with channel six published; the four coefficients,
+/// the first the search's, converted.
+///
+/// # Errors
+///
+/// [`PhyFault`] of the frequency (the record keeps
+/// [`WaitSite::RxIqInitFrequency`]), of the capacitance's byte (the record
+/// keeps [`WaitSite::RxIqInit`]), of a level's set-up or of the gain
+/// ([`rx_iq_gain`]); every level set up is taken down first.
+pub(crate) fn rx_iq_init<
+    D: PhyShortDelay,
+    K: SettleCounter + WaitTally + ?Sized,
+    R: SharedPhyContext,
+>(
+    counter: &K,
+    registers: &mut R,
+    parameters: PhyRxIqInitParameters,
+    record: &mut PhyRecord,
+) -> Result<PhyRxIqInitOutcome, PhyFault> {
+    crate::analog::rfpll::set_frequency::<D, K>(
+        counter,
+        registers,
+        crate::analog::rfpll::RfpllFrequencyRequest {
+            crystal_selector: parameters.crystal_selector,
+            frequency_code: FREQUENCY_CODE,
+            offset: 0,
+        },
+        record,
+        WaitSite::RxIqInitFrequency,
+    )?;
+    let [_, _, capacitance, ..] = parameters.capacitance;
+    crate::analog::i2c::write_byte(
+        counter,
+        registers,
+        crate::tx::iq::TX_CAP_BYTE,
+        capacitance | 0xc0,
+        record,
+        WaitSite::RxIqInit,
+    )?;
+    let receive_path = ReceivePath::<D, K, R> {
+        counter,
+        registers,
+        record,
+        pbus_rx_path_value: parameters.pbus_rx_path_value,
+        delay: core::marker::PhantomData,
+    };
+    let gain = within(receive_path, |receive_path| {
+        let (registers, record) = receive_path.parts();
+        within(Correction { registers, record }, |correction| {
+            let (registers, record) = correction.parts();
+            let mut adjusted_tx = parameters.adjusted_tx;
+            adjusted_tx.current_channel = CALIBRATION_CHANNEL;
+            rx_iq_gain::<D, K>(
+                counter,
+                registers,
+                PhyRxIqGainParameters {
+                    pbus_rx_path_value: parameters.pbus_rx_path_value,
+                    channel_6_dcode: parameters.channel_6_dcode,
+                    adjusted_tx,
+                },
+                record,
+            )
+        })
+    })?;
+    let mut coefficients = parameters.coefficients;
+    if let Some(first) = coefficients.first_mut() {
+        *first = gain.coefficient;
+    }
+    Ok(PhyRxIqInitOutcome {
+        coefficients: coefficients.map(convert_rxiq_coefficient),
+        current_channel: CALIBRATION_CHANNEL,
+        gain,
+    })
+}

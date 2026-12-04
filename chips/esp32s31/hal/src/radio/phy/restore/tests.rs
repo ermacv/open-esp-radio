@@ -1,9 +1,6 @@
-use crate::radio::phy::baseband::{TxDcPwdetFields, TxIqToneControlFields};
+use crate::radio::phy::baseband::TxDcPwdetFields;
 
-use super::{
-    PhyRouteState, TxDcPwdetPrepareError, TxDcPwdetRestoreError, TxIqToneControlPrepareError,
-    TxIqToneControlRestoreError,
-};
+use super::{PhyRouteState, TxDcPwdetPrepareError, TxDcPwdetRestoreError};
 use std::{cell::RefCell, vec::Vec};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,8 +38,6 @@ fn txdc_restore_slot_rejects_interlopers_and_preserves_operation_order() {
         events.borrow().as_slice(),
         [RestoreEvent::Capture, RestoreEvent::Prepare]
     );
-    let rejected = slot.prepare_txiq_with(|| panic!("TX-DC owner must exclude TX-IQ capture"));
-    assert_eq!(rejected, Err(TxIqToneControlPrepareError::RestorePending));
 
     slot.restore_txdc_with(|_| {
         events.borrow_mut().push(RestoreEvent::Restore);
@@ -63,40 +58,6 @@ fn txdc_restore_slot_rejects_interlopers_and_preserves_operation_order() {
 }
 
 #[test]
-fn txiq_restore_slot_rejects_interlopers_and_consumes_authority_after_restore() {
-    let mut slot = PhyRouteState::powered_for_test();
-    let events = RefCell::new(Vec::new());
-    slot.prepare_txiq_with(|| {
-        events.borrow_mut().push(RestoreEvent::Capture);
-        TxIqToneControlFields::default()
-    })
-    .unwrap();
-
-    let rejected = slot.prepare_txiq_with(|| panic!("occupied slot must not sample the register"));
-    assert_eq!(rejected, Err(TxIqToneControlPrepareError::RestorePending));
-    assert_eq!(events.borrow().as_slice(), [RestoreEvent::Capture]);
-    let rejected = slot.prepare_txdc_with(
-        &mut (),
-        |()| panic!("TX-IQ owner must exclude TX-DC capture"),
-        |()| panic!("TX-IQ owner must exclude TX-DC preparation"),
-    );
-    assert_eq!(rejected, Err(TxDcPwdetPrepareError::RestorePending));
-
-    slot.restore_txiq_with(|_| events.borrow_mut().push(RestoreEvent::Restore))
-        .unwrap();
-    assert_eq!(
-        events.borrow().as_slice(),
-        [RestoreEvent::Capture, RestoreEvent::Restore]
-    );
-
-    let rejected = slot.restore_txiq_with(|_| panic!("empty slot must not write the register"));
-    assert_eq!(
-        rejected,
-        Err(TxIqToneControlRestoreError::RestoreNotPending)
-    );
-}
-
-#[test]
 fn bluetooth_tx_power_restore_owns_the_slot_until_finished() {
     let mut slot = PhyRouteState::powered_for_test();
     assert!(slot.bluetooth_tx_power_control_values().is_err());
@@ -109,8 +70,12 @@ fn bluetooth_tx_power_restore_owns_the_slot_until_finished() {
     slot.capture_bluetooth_tx_power_control_high(seven).unwrap();
     assert_eq!(slot.bluetooth_tx_power_control_values(), Ok((3, seven)));
     assert!(slot.prepare_bluetooth_tx_power_control().is_err());
-    let rejected = slot.prepare_txiq_with(|| panic!("Bluetooth owner must exclude TX-IQ"));
-    assert_eq!(rejected, Err(TxIqToneControlPrepareError::RestorePending));
+    let rejected = slot.prepare_txdc_with(
+        &mut (),
+        |()| panic!("Bluetooth owner must exclude TX-DC capture"),
+        |()| panic!("Bluetooth owner must exclude TX-DC preparation"),
+    );
+    assert_eq!(rejected, Err(TxDcPwdetPrepareError::RestorePending));
 
     slot.finish_bluetooth_tx_power_control_restore().unwrap();
     assert!(!slot.bluetooth_tx_power_control_pending());
@@ -128,10 +93,6 @@ fn the_slot_answers_what_is_owed_once_and_keeps_tsens() {
         (
             Restore::TxDcPwdet(TxDcPwdetFields::default()),
             Owed::TxDcPwdet(TxDcPwdetFields::default()),
-        ),
-        (
-            Restore::TxIqToneControl(TxIqToneControlFields::default()),
-            Owed::TxIqToneControl(TxIqToneControlFields::default()),
         ),
         (
             Restore::BluetoothTxPowerControl { low, high },

@@ -522,5 +522,6 @@ mod analog_bus {
     }
 }
 
+mod iq;
 mod receive;
 mod transmit;

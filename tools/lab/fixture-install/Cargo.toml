@@ -15,7 +15,6 @@ rustix = { workspace = true, features = ["fs", "process", "event", "time"] }
 oer-tools-os-process = { path = "../../os/process" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
 
 [lints]
 workspace = true

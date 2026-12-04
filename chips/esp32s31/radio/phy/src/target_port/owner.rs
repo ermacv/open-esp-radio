@@ -500,15 +500,6 @@ where
             fields,
         );
     }
-    fn txiq(
-        &mut self,
-        fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxIqToneControlFields,
-    ) {
-        oer_chips_esp32s31_hal::radio::phy::baseband::write_back_txiq_tone_control(
-            self.registers,
-            fields,
-        );
-    }
     fn read(
         &mut self,
         register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,

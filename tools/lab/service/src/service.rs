@@ -326,11 +326,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// the host's other records.
 pub type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
 
-/// The wall-clock time `clock` reads, for the names of the records it keeps.
-fn wall(clock: &Clock) -> std::time::SystemTime {
-    std::time::UNIX_EPOCH + std::time::Duration::from_millis(clock())
-}
-
 /// A running service.
 #[derive(Clone)]
 pub struct Service {
@@ -468,10 +463,7 @@ impl Service {
         let (scheduler, resumed) = Scheduler::open(fs, &state_path, stand, clock())?;
         scheduler.save(fs, &state_path)?;
         for record in &resumed.abandoned {
-            report_cut(
-                &history_path,
-                oer_tools_lab_arbiter::history::append(fs, &history_path, record, wall(&clock))?,
-            );
+            oer_tools_lab_arbiter::history::append(fs, &history_path, record)?;
         }
         let service = Self {
             shared: Arc::new(Shared {
@@ -744,12 +736,8 @@ impl Service {
                     &self.shared.history_path,
                     &old,
                     &new,
-                    wall(&self.shared.clock),
                 ) {
-                    Ok(repair) => {
-                        report_cut(&self.shared.history_path, repair);
-                        outbox.push(&Reply::Done { changed: true });
-                    }
+                    Ok(()) => outbox.push(&Reply::Done { changed: true }),
                     Err(error) => outbox.push(&Reply::Refused {
                         reason: error.to_string(),
                     }),
@@ -1144,14 +1132,12 @@ impl Service {
             return;
         };
         self.persist(inner);
-        match oer_tools_lab_arbiter::history::append(
+        if let Err(error) = oer_tools_lab_arbiter::history::append(
             self.shared.arbiter.fs(),
             &self.shared.history_path,
             &ended.record,
-            wall(&self.shared.clock),
         ) {
-            Ok(repair) => report_cut(&self.shared.history_path, repair),
-            Err(error) => eprintln!("lab-service: cannot record lease #{lease}: {error}"),
+            eprintln!("lab-service: cannot record lease #{lease}: {error}");
         }
         inner.closing.insert(
             lease,
@@ -1645,7 +1631,7 @@ fn status(inner: &Inner) -> Status {
 }
 
 /// Report on the service's standard error a torn tail that a write to the
-/// journal or history at `log` cut off and kept beside it. The tail is an
+/// board journal at `log` cut off and kept beside it. The tail is an
 /// earlier writer's record, not the client's, so no answer carries it.
 pub(crate) fn report_cut(log: &std::path::Path, repair: Repair) {
     match repair {

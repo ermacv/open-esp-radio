@@ -1,14 +1,14 @@
 //! One restore authority shared by mutually exclusive PHY calibrations.
 //!
-//! TX-DC PWDET, TX-IQ tone control and Bluetooth TX-power control each capture register fields, replace them for a calibration and
-//! restore them afterwards. The restricted PAC performs only the capture,
+//! TX-DC PWDET and Bluetooth TX-power control each capture register
+//! fields, replace them for a calibration and restore them afterwards. The restricted PAC performs only the capture,
 //! replacement and restore transactions. This slot decides which calibration
 //! owns the single restore obligation and rejects an interloper before any
 //! register access. A route cannot release the neutral radio root while the
 //! slot is occupied.
 
 use super::registration::{PhyRegistration, PhyRegistrationEpoch};
-use crate::radio::phy::baseband::{TxDcPwdetFields, TxIqToneControlFields};
+use crate::radio::phy::baseband::TxDcPwdetFields;
 use crate::radio::phy::i2c::Placed;
 
 /// Preparing TX-DC PWDET was rejected before any register access.
@@ -31,22 +31,6 @@ pub enum TxDcPwdetRestoreError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TxDcPwdetLifecycleError {
     RestorePending,
-}
-
-/// Preparing a TX-IQ tone-control restore was rejected before register access.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TxIqToneControlPrepareError {
-    /// The physical temperature/SAR-I2C owner is idle (`TemperatureIdle`).
-    TemperatureUnavailable,
-    /// Another calibration still owns the pending restore operation.
-    RestorePending,
-}
-
-/// Restoring TX-IQ tone control was rejected before register access.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TxIqToneControlRestoreError {
-    /// No successful prepare operation owns saved field state.
-    RestoreNotPending,
 }
 
 /// Preparing the Bluetooth TX-power analog-control restore was rejected.
@@ -73,7 +57,6 @@ pub(super) enum Restore {
     /// payload variants retain that acquisition while a calibration borrows it.
     Empty,
     TxDcPwdet(TxDcPwdetFields),
-    TxIqToneControl(TxIqToneControlFields),
     BluetoothTxPowerControl {
         low: u8,
         high: Placed,
@@ -88,8 +71,6 @@ pub enum Owed {
     Nothing,
     /// TX-DC PWDET's fields.
     TxDcPwdet(TxDcPwdetFields),
-    /// TX-IQ's tone-control image.
-    TxIqToneControl(TxIqToneControlFields),
     /// The Bluetooth TX-power control's low byte and high field.
     BluetoothTxPowerControl { low: u8, high: Placed },
 }
@@ -162,7 +143,6 @@ impl PhyRouteState {
         let owed = match self.restore {
             Restore::TemperatureIdle | Restore::Empty => return Owed::Nothing,
             Restore::TxDcPwdet(fields) => Owed::TxDcPwdet(fields),
-            Restore::TxIqToneControl(fields) => Owed::TxIqToneControl(fields),
             Restore::BluetoothTxPowerControl { low, high } => {
                 Owed::BluetoothTxPowerControl { low, high }
             }
@@ -204,32 +184,6 @@ impl PhyRouteState {
     ) -> Result<(), TxDcPwdetRestoreError> {
         let Restore::TxDcPwdet(fields) = self.restore else {
             return Err(TxDcPwdetRestoreError::RestoreNotPending);
-        };
-        restore(fields);
-        self.restore = Restore::Empty;
-        Ok(())
-    }
-
-    pub(crate) fn prepare_txiq_with(
-        &mut self,
-        capture: impl FnOnce() -> TxIqToneControlFields,
-    ) -> Result<(), TxIqToneControlPrepareError> {
-        if self.temperature_unavailable() {
-            return Err(TxIqToneControlPrepareError::TemperatureUnavailable);
-        }
-        if self.restore != Restore::Empty {
-            return Err(TxIqToneControlPrepareError::RestorePending);
-        }
-        self.restore = Restore::TxIqToneControl(capture());
-        Ok(())
-    }
-
-    pub(crate) fn restore_txiq_with(
-        &mut self,
-        restore: impl FnOnce(TxIqToneControlFields),
-    ) -> Result<(), TxIqToneControlRestoreError> {
-        let Restore::TxIqToneControl(fields) = self.restore else {
-            return Err(TxIqToneControlRestoreError::RestoreNotPending);
         };
         restore(fields);
         self.restore = Restore::Empty;

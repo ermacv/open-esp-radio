@@ -42,10 +42,10 @@
 //! writing the flash without the board's device lock, voids the receipt.
 //!
 //! The receipts are one JSON file per board in the XDG data directory
-//! (`devices/<MAC>.image.json`), replaced atomically and read strictly: a
-//! file that does not parse is an error, never "unknown, so carried". A
-//! receipt of another schema carries nothing, and the next write replaces
-//! it.
+//! (`devices/<MAC>.image.json`), written plainly and read strictly: a
+//! file that does not parse (a write cut short) is an error, never
+//! "unknown, so carried". A receipt of another schema, or one that does not
+//! parse, carries nothing, and the next write replaces it.
 
 use std::{
     path::{Path, PathBuf},
@@ -328,26 +328,22 @@ impl Store {
     }
 
     fn replace(&self, device: &DeviceId, generation: u64, state: State) -> Result<()> {
-        // The replacement creates the receipts' directory, each new link
-        // synced.
-        oer_tools_os_durable::atomic_json(
-            self.fs.0.as_ref(),
-            &self.path(device),
-            &File {
-                schema: SCHEMA,
-                device: device.clone(),
-                generation,
-                state,
-            },
-        )
-        .map_err(|error| match error {
-            // Not replaced, or replaced and not known to be durable: either
-            // fails this call.
-            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
-            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
-                Box::<dyn std::error::Error + Send + Sync>::from(error)
-            }
+        let mut bytes = serde_json::to_vec_pretty(&File {
+            schema: SCHEMA,
+            device: device.clone(),
+            generation,
+            state,
         })?;
+        bytes.push(b'\n');
+        let fs = self.fs.0.as_ref();
+        oer_tools_os_durable::create_directories(
+            fs,
+            &self.directory,
+            oer_tools_os_durable::jsonl::Durability::Cached,
+        )?;
+        let path = self.path(device);
+        oer_tools_os_durable::write(fs, &path, &bytes, oer_tools_os_durable::NEW_FILE_MODE)
+            .map_err(|error| format!("write {}: {error}", path.display()))?;
         Ok(())
     }
 }

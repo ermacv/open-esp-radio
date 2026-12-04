@@ -616,6 +616,15 @@ pub fn tone_path_0_steps(accesses: &[oer_portable_mmio::journal::Access]) -> Vec
         .collect()
 }
 
+/// Whether `access` reaches the first tone path's control word, and in
+/// which direction: none for an access of another word.
+pub fn tone_path_0_control(
+    access: &oer_portable_mmio::journal::Access,
+) -> Option<oer_portable_mmio::journal::Direction> {
+    use pac::fe::tone_path_0_control as control;
+    (access.block == "fe" && access.offset == control::OFFSET).then_some(access.direction)
+}
+
 /// The IQ correction's modes as the last write of each of their words left
 /// them: whether both RX and both TX mode bits are set; none for a word
 /// not written.
@@ -1921,6 +1930,86 @@ impl TransmitEvent {
                     (Direction::Read, tx_dc::OFFSET) => Self::TxDcRead,
                     (Direction::Write, mode::OFFSET) => Self::PbusMode {
                         work: value & mode::WORK_MODE_ENABLE_MASK != 0,
+                    },
+                    _ => return None,
+                })
+            })
+            .collect()
+    }
+}
+
+/// One write of the IQ calibrations' words a run made, read from its
+/// journal: either IQ correction word, with its two coefficients as their
+/// fields hold them (signed) and its two modes, or the first tone path's
+/// control with its mismatch mode and polarity image.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IqEvent {
+    /// A write of the TX IQ's correction word.
+    TxCorrection {
+        /// The gain coefficient: six bits, signed.
+        gain: i8,
+        /// The phase coefficient: seven bits, signed.
+        phase: i8,
+        /// The low mode bit.
+        low: bool,
+        /// The high mode bit.
+        high: bool,
+    },
+    /// A write of the RX IQ's correction word.
+    RxCorrection {
+        /// The gain coefficient: six bits, signed.
+        gain: i8,
+        /// The phase coefficient: seven bits, signed.
+        phase: i8,
+        /// The low mode bit.
+        low: bool,
+        /// The high mode bit.
+        high: bool,
+    },
+    /// A write of the first tone path's control: its mismatch mode (bits
+    /// 19 to 21) and its polarity image.
+    ToneMismatch {
+        /// The mismatch mode.
+        mode: u8,
+        /// The polarity image.
+        polarity: u8,
+    },
+}
+
+impl IqEvent {
+    /// The IQ events of `accesses`, in their order.
+    pub fn of(accesses: &[oer_portable_mmio::journal::Access]) -> Vec<Self> {
+        use oer_portable_mmio::journal::Direction;
+        use pac::fe::{
+            iq_correction_aux as tx, iq_correction_control as rx, tone_path_0_control as path,
+        };
+        let field = |value: u32, mask: u32| (value & mask) >> mask.trailing_zeros();
+        // A field of `width` bits, sign-extended.
+        let signed = |value: u32, mask: u32| {
+            let width = mask.count_ones();
+            ((field(value, mask) << (32 - width)) as i32 >> (32 - width)) as i8
+        };
+        accesses
+            .iter()
+            .filter(|access| access.block == "fe" && access.direction == Direction::Write)
+            .filter_map(|access| {
+                let value = access.value;
+                Some(match access.offset {
+                    tx::OFFSET => Self::TxCorrection {
+                        gain: signed(value, tx::TX_IQ_GAIN_COEFFICIENT_MASK),
+                        phase: signed(value, tx::TX_IQ_PHASE_COEFFICIENT_MASK),
+                        low: value & tx::TX_IQ_CORRECTION_MODE_LOW_MASK != 0,
+                        high: value & tx::TX_IQ_CORRECTION_MODE_HIGH_MASK != 0,
+                    },
+                    rx::OFFSET => Self::RxCorrection {
+                        gain: signed(value, rx::RX_IQ_GAIN_COEFFICIENT_MASK),
+                        phase: signed(value, rx::RX_IQ_PHASE_COEFFICIENT_MASK),
+                        low: value & rx::RX_IQ_CORRECTION_MODE_LOW_MASK != 0,
+                        high: value & rx::RX_IQ_CORRECTION_MODE_HIGH_MASK != 0,
+                    },
+                    path::OFFSET => Self::ToneMismatch {
+                        mode: field(value, path::BITS_19_21_OPAQUE_MASK) as u8,
+                        polarity: field(value, path::TXIQ_POLARITY_IMAGE_MASK) as u8,
                     },
                     _ => return None,
                 })

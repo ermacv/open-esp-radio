@@ -65,9 +65,10 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
         eprintln!("hostapd build verified: {}", binary.display());
         return Ok(());
     }
+    // The archive is a cache, verified on use: one absent, or cut short by
+    // an earlier run, is downloaded again.
     let archive = output.join("hostapd-2.12.tar.gz");
-    if !archive.exists() {
-        let download = tempfile::NamedTempFile::new_in(&output)?;
+    if fs::read(&archive).map_or(true, |bytes| verify_source(&bytes).is_err()) {
         process::run(
             parent,
             command(root, "curl")
@@ -80,13 +81,11 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
                     "120",
                     "--output",
                 ])
-                .arg(download.path())
+                .arg(&archive)
                 .arg(URL),
         )?;
-        verify_source(&fs::read(download.path())?)?;
-        download.persist(&archive)?;
+        verify_source(&fs::read(&archive)?)?;
     }
-    verify_source(&fs::read(&archive)?)?;
     let work = tempfile::tempdir_in(&output)?;
     process::run(
         parent,
@@ -119,15 +118,12 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
     )?;
     let built = source.join("hostapd/hostapd");
     verify_policy(parent, root, &built, work.path())?;
-    let mut staged = tempfile::NamedTempFile::new_in(&output)?;
-    std::io::copy(&mut fs::File::open(&built)?, &mut staged)?;
-    fs::set_permissions(staged.path(), fs::metadata(&built)?.permissions())?;
-    let hash = oer_tools_os_durable::sha256_bytes(&fs::read(staged.path())?);
-    staged.persist(&binary)?;
+    // Written plainly, the provenance last: a binary or a provenance cut
+    // short fails the check above, and the next run builds again.
+    fs::copy(&built, &binary)?;
+    let hash = oer_tools_os_durable::sha256_bytes(&fs::read(&binary)?);
     let record = serde_json::json!({"inputs":inputs,"binary_sha256":hash});
-    let mut staged = tempfile::NamedTempFile::new_in(&output)?;
-    serde_json::to_writer_pretty(&mut staged, &record)?;
-    staged.persist(provenance)?;
+    fs::write(&provenance, serde_json::to_vec_pretty(&record)?)?;
     eprintln!(
         "hostapd built and policy parser verified: {}",
         binary.display()

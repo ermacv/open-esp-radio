@@ -35,6 +35,17 @@ library of its domain only when a second program or a library needs it. A
 program called by name (a privileged helper, the linker) keeps that name
 with `[[bin]] name`. The aliases in `.cargo/config.toml` run the programs.
 
+A tool is a small, fast program that does its work; it is not built to
+survive a crash of its host. It writes a file plainly, in place: no
+write-ahead log, no temporary file renamed over the old one, no sync of a
+file or a directory, and no repair of a torn last line. A file lock or a
+lease coordinates processes and stays. What a run killed midway leaves, the
+next run writes again or refuses with what a person must do. A rename stays
+only where a reader must never see a part: a live system file read by
+`sudo`, a running executable, a link a running launcher resolves. An existing
+durability mechanism in a tool is debt to remove, never a precedent to
+repeat.
+
 A tool takes a registry crate as `<name> = { workspace = true }`, with its
 own `features` and `optional` beside it; the root manifest's
 `[workspace.dependencies]` states the crate once, under "The host tools'
