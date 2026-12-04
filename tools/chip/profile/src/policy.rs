@@ -457,17 +457,23 @@ struct Extension {
 }
 
 impl StackPolicy {
-    pub fn load(path: &Path) -> Result<Self> {
-        Self::load_with_inputs(path, &mut oer_tools_os_durable::inputs::Inputs::default())
+    /// The policy at `path` in `fs`, with the base it extends.
+    pub fn load(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path) -> Result<Self> {
+        Self::load_with_inputs(
+            fs,
+            path,
+            &mut oer_tools_os_durable::inputs::Inputs::default(),
+        )
     }
 
     /// Record both this policy and any extended base at their actual reads.
     pub fn load_with_inputs(
+        fs: &dyn oer_tools_os_durable::FileSystem,
         path: &Path,
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
         let source = inputs
-            .read_to_string(&oer_tools_os_durable::Host, path)
+            .read_to_string(fs, path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
         let table: toml::Table =
             toml::from_str(&source).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -476,7 +482,7 @@ impl StackPolicy {
                 toml::from_str(&source).map_err(|error| format!("{}: {error}", path.display()))?;
             let base_path = parent(path).join(&extension.extends);
             let base_source = inputs
-                .read_to_string(&oer_tools_os_durable::Host, &base_path)
+                .read_to_string(fs, &base_path)
                 .map_err(|error| format!("cannot read {}: {error}", base_path.display()))?;
             if toml::from_str::<toml::Table>(&base_source)
                 .is_ok_and(|base| base.contains_key("extends"))
@@ -1031,47 +1037,52 @@ fn parent(path: &Path) -> &Path {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_tools_os_durable::Memory;
+
+    /// The directory the tests' policies lie in, in their `Memory`.
+    const POLICIES: &str = "/policies";
 
     #[test]
     fn an_image_appends_observed_functions_and_invalid_selectors_are_rejected() {
-        let directory = tempfile::tempdir().unwrap();
-        let base = directory.path().join("base.toml");
-        std::fs::write(
-            &base,
-            "schema=6\nmax_move_bytes=4096\nobserved_functions=['core::fmt::write']",
+        let fs = Memory::new();
+        let directory = Path::new(POLICIES);
+        fs.put(
+            &directory.join("base.toml"),
+            b"schema=6\nmax_move_bytes=4096\nobserved_functions=['core::fmt::write']",
         )
         .unwrap();
-        let extension = directory.path().join("image.toml");
-        std::fs::write(
+        let extension = directory.join("image.toml");
+        fs.put(
             &extension,
-            "schema=6\nextends='base.toml'\nobserved_functions=['app::*']",
+            b"schema=6\nextends='base.toml'\nobserved_functions=['app::*']",
         )
         .unwrap();
-        let policy = StackPolicy::load(&extension).unwrap();
+        let policy = StackPolicy::load(&fs, &extension).unwrap();
         assert_eq!(policy.observed_functions, ["core::fmt::write", "app::*"]);
         for patterns in ["['']", "['core::fmt::write']"] {
-            std::fs::write(
+            fs.put(
                 &extension,
-                format!("schema=6\nextends='base.toml'\nobserved_functions={patterns}"),
+                format!("schema=6\nextends='base.toml'\nobserved_functions={patterns}").as_bytes(),
             )
             .unwrap();
-            assert!(StackPolicy::load(&extension).is_err());
+            assert!(StackPolicy::load(&fs, &extension).is_err());
         }
     }
 
     #[test]
     fn an_extension_adds_exceptions_without_changing_the_base_contract() {
-        let directory = tempfile::tempdir().unwrap();
-        let base_path = directory.path().join("base.toml");
+        let fs = Memory::new();
+        let directory = Path::new(POLICIES);
+        let base_path = directory.join("base.toml");
         let base_source = include_str!("../../../../chips/esp32s31/facts/stack.toml");
-        std::fs::write(&base_path, base_source).unwrap();
-        let base = StackPolicy::load(&base_path).unwrap();
-        let path = directory.path().join("stack.toml");
+        fs.put(&base_path, base_source.as_bytes()).unwrap();
+        let base = StackPolicy::load(&fs, &base_path).unwrap();
+        let path = directory.join("stack.toml");
         let extension = "schema = 6\nextends = 'base.toml'\n\
             [[frame_exceptions.runtime]]\nfunction = 'test::frame::<u8>'\n\
             reason = 'the local packet buffer'\nceiling_bytes = 8192\n";
-        std::fs::write(&path, extension).unwrap();
-        let mut policy = StackPolicy::load(&path).unwrap();
+        fs.put(&path, extension.as_bytes()).unwrap();
+        let mut policy = StackPolicy::load(&fs, &path).unwrap();
         assert_eq!(policy.frame_exceptions.runtime.len(), 1);
         assert_eq!(policy.frame_exceptions.runtime[0].ceiling_bytes, 8192);
         policy.frame_exceptions = FrameExceptions::default();
@@ -1089,32 +1100,31 @@ mod tests {
                     .1
             ),
         ] {
-            std::fs::write(&path, invalid).unwrap();
-            assert!(StackPolicy::load(&path).is_err());
+            fs.put(&path, invalid.as_bytes()).unwrap();
+            assert!(StackPolicy::load(&fs, &path).is_err());
         }
     }
 
     #[test]
     fn tracked_loads_record_the_chip_and_both_policy_files_at_their_reads() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
+        let fs = Memory::new();
+        let root = Path::new("/repository");
         for (path, text) in oer_chips_family_facts::tracked::FILES {
-            let path = root.join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
+            fs.put(&root.join(path), text.as_bytes()).unwrap();
         }
         let platform = root.join("chips/esp32s31/facts");
         let policy = platform.join("policy.toml");
         let base = platform.join("base.toml");
-        std::fs::write(&policy, "schema = 6\nextends = 'base.toml'\n").unwrap();
-        std::fs::write(
+        fs.put(&policy, b"schema = 6\nextends = 'base.toml'\n")
+            .unwrap();
+        fs.put(
             &base,
-            include_str!("../../../../chips/esp32s31/facts/stack.toml"),
+            include_bytes!("../../../../chips/esp32s31/facts/stack.toml"),
         )
         .unwrap();
         let mut inputs = oer_tools_os_durable::inputs::Inputs::tracked();
-        crate::Profile::load_with_inputs(root, "esp32s31", &mut inputs).unwrap();
-        StackPolicy::load_with_inputs(&policy, &mut inputs).unwrap();
+        crate::Profile::load_with_inputs(&fs, root, "esp32s31", &mut inputs).unwrap();
+        StackPolicy::load_with_inputs(&fs, &policy, &mut inputs).unwrap();
         let digests = inputs.into_digests();
         let layers = [
             "chips/family/facts/layers/isa/rv32imafc.toml",
@@ -1131,7 +1141,7 @@ mod tests {
         for path in layers.into_iter().chain([policy, base]) {
             assert_eq!(
                 digests[&path],
-                oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path).unwrap()
+                oer_tools_os_durable::sha256_file(&fs, &path).unwrap()
             );
         }
     }
@@ -1424,10 +1434,10 @@ mod tests {
     }
 
     fn parse(source: &str) -> Result<StackPolicy> {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("stack.toml");
-        std::fs::write(&path, source).unwrap();
-        StackPolicy::load(&path)
+        let fs = Memory::new();
+        let path = Path::new(POLICIES).join("stack.toml");
+        fs.put(&path, source.as_bytes()).unwrap();
+        StackPolicy::load(&fs, &path)
     }
     const CORE_0: &str = "schema = 6\nmax_move_bytes = 4096\ncoverage_policy = 'c.toml'\n\
         [core.0.task_stack]\nroot = 'runtime_main'\nstorage_symbol = 's'\n\
@@ -1752,8 +1762,14 @@ mod launch_tests {
 
     #[test]
     fn the_chip_policy_holds_hart_1_as_a_template() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let policy = StackPolicy::load(&root.join("chips/esp32s31/facts/stack.toml")).unwrap();
+        let fs = oer_tools_os_durable::Memory::new();
+        let path = Path::new("/repository/chips/esp32s31/facts/stack.toml");
+        fs.put(
+            path,
+            include_bytes!("../../../../chips/esp32s31/facts/stack.toml"),
+        )
+        .unwrap();
+        let policy = StackPolicy::load(&fs, path).unwrap();
         assert_eq!(policy.used_harts(), 0b01);
         let template = policy.core[&1].task_stack.template().unwrap();
         assert_eq!(template.root, "runtime_secondary_main_h1");

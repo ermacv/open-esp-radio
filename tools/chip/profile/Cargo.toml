@@ -18,7 +18,7 @@ toml = { workspace = true }
 oer-chips-esp32s31-knowledge = { path = "../../../chips/esp32s31/knowledge" }
 oer-chips-esp32s31-platform-layout = { path = "../../../chips/esp32s31/platform/layout" }
 oer-chips-family-platform-layout = { path = "../../../chips/family/platform/layout" }
-tempfile = { workspace = true }
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 
 [lints]
 workspace = true

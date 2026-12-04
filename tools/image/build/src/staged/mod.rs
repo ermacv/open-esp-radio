@@ -114,7 +114,7 @@ pub(crate) fn build<H: Hold>(
     // The image's own interrupt-stack margin, where it sets one, its choice
     // of the guard, and its task stacks' reserve under a proven bound.
     let task_stack_proven = task_stack.proven;
-    let policy = StackPolicy::load(&root.join(&spec.stack_policy))?
+    let policy = StackPolicy::load(fs, &root.join(&spec.stack_policy))?
         .for_image(harts)?
         .with_image_irq_stack_margin(irq_stacks.margin_percent)
         .with_image_irq_stack_guard(irq_stacks.guard)

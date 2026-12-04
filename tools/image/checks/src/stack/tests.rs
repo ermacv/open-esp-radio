@@ -457,7 +457,11 @@ pub(crate) fn policy_with(policy: &str, reviews: &str) -> (tempfile::TempDir, St
         format!("schema = 1\n{reviews}"),
     )
     .unwrap();
-    let loaded = StackPolicy::load(&directory.path().join("stack.toml")).unwrap();
+    let loaded = StackPolicy::load(
+        &oer_tools_os_durable::Host,
+        &directory.path().join("stack.toml"),
+    )
+    .unwrap();
     (directory, loaded)
 }
 
@@ -552,8 +556,9 @@ flash-xip = { access = "rx", kind = "cached" }
 "#,
     )
     .unwrap();
-    let profile = oer_tools_chip_profile::Profile::load(chip.path(), "esp32s31")
-        .expect("the synthetic chip profile is valid");
+    let profile =
+        oer_tools_chip_profile::Profile::load(&oer_tools_os_durable::Host, chip.path(), "esp32s31")
+            .expect("the synthetic chip profile is valid");
     let (directory, policy) = policy_with(BASE, ASM_REVIEW);
     let clock = clock();
     let input = CheckInput {
@@ -643,7 +648,8 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
         "schema = 6\nextends = \"../stack.toml\"\n",
     )
     .unwrap();
-    let extended = StackPolicy::load(&nested.join("stack.toml")).unwrap();
+    let extended =
+        StackPolicy::load(&oer_tools_os_durable::Host, &nested.join("stack.toml")).unwrap();
     assert_eq!(
         extended
             .coverage_policy
@@ -665,7 +671,7 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
         "schema = 6\nextends = \"../stack.toml\"\nmax_move_bytes = 1\n",
     )
     .unwrap();
-    assert!(StackPolicy::load(&nested.join("stack.toml")).is_err());
+    assert!(StackPolicy::load(&oer_tools_os_durable::Host, &nested.join("stack.toml")).is_err());
 }
 
 #[test]
@@ -674,7 +680,7 @@ fn a_policy_out_of_its_schema_fails() {
     let path = directory.path().join("stack.toml");
     let load = |source: String| {
         std::fs::write(&path, source).unwrap();
-        StackPolicy::load(&path).map(|_| ())
+        StackPolicy::load(&oer_tools_os_durable::Host, &path).map(|_| ())
     };
     // The per-frame rules are gone: their fields are unknown.
     assert!(load(format!("{BASE}warn_frame_bytes = 8192\n")).is_err());
@@ -708,7 +714,7 @@ fn a_policy_out_of_its_schema_fails() {
     assert!(load(BASE.to_owned()).is_ok());
     // A policy of the move limit alone names no stacks; one that names
     // some names all of them.
-    let compiler = StackPolicy::load({
+    let compiler = StackPolicy::load(&oer_tools_os_durable::Host, {
         std::fs::write(&path, "schema = 6\nmax_move_bytes = 4096\n").unwrap();
         &path
     })
@@ -1207,8 +1213,10 @@ fn the_repository_policies_load() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    for chip in oer_tools_chip_profile::Profile::all(root).unwrap() {
-        let policy = StackPolicy::load(&root.join(chip.stack_policy())).unwrap();
+    for chip in oer_tools_chip_profile::Profile::all(&oer_tools_os_durable::Host, root).unwrap() {
+        let policy =
+            StackPolicy::load(&oer_tools_os_durable::Host, &root.join(chip.stack_policy()))
+                .unwrap();
         if let Some(coverage) = &policy.coverage_policy {
             CoveragePolicy::load(coverage).unwrap();
         }
@@ -1265,6 +1273,7 @@ minimum_free_bytes = 16
 
     fn chip() -> oer_tools_chip_profile::Profile {
         oer_tools_chip_profile::Profile::load(
+            &oer_tools_os_durable::Host,
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."),
             "esp32s31",
         )

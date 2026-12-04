@@ -236,7 +236,9 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
     ] {
         let repository = repository();
         let root = repository.path();
-        let profile = oer_tools_chip_profile::Profile::load(root, "esp32s31").unwrap();
+        let profile =
+            oer_tools_chip_profile::Profile::load(&oer_tools_os_durable::Host, root, "esp32s31")
+                .unwrap();
         let spec = ImageSpec {
             purpose: oer_tools_image_bundle::Purpose::Analysis,
             root: root.into(),

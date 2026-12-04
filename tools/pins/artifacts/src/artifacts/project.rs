@@ -6,6 +6,7 @@
 //! files live at fixed paths below that directory, so no task keeps its own
 //! list of chips.
 use crate::artifacts::Result;
+use oer_tools_os_durable::{FileSystem, Host};
 use std::path::Path;
 
 /// Directory of every chip, relative to the root.
@@ -13,15 +14,20 @@ const CHIPS: &str = "chips";
 
 /// Every supported chip, sorted: the chips with a profile.
 pub fn supported(root: &Path) -> Result<Vec<String>> {
-    oer_tools_chip_profile::supported(root)
+    oer_tools_chip_profile::supported(&Host, root)
 }
 
 /// Every supported chip with a vendor verification project, sorted: those
 /// whose pins exist.
 pub fn projects(root: &Path) -> Result<Vec<String>> {
-    Ok(supported(root)?
+    projects_in(&Host, root)
+}
+
+/// [`projects`] in `fs`.
+fn projects_in(fs: &dyn FileSystem, root: &Path) -> Result<Vec<String>> {
+    Ok(oer_tools_chip_profile::supported(fs, root)?
         .into_iter()
-        .filter(|chip| Project::new(root, chip).is_ok())
+        .filter(|chip| Project::new_in(fs, root, chip).is_ok())
         .collect())
 }
 
@@ -34,8 +40,15 @@ impl Project {
     /// otherwise an error that lists the supported chips or names the
     /// missing project.
     pub fn new(root: &Path, name: &str) -> Result<Self> {
-        let id = oer_tools_chip_profile::Profile::load(root, name)?.facts.id;
-        crate::manifest_path(root, &id)?;
+        Self::new_in(&Host, root, name)
+    }
+
+    /// [`Project::new`] in `fs`.
+    fn new_in(fs: &dyn FileSystem, root: &Path, name: &str) -> Result<Self> {
+        let id = oer_tools_chip_profile::Profile::load(fs, root, name)?
+            .facts
+            .id;
+        crate::manifest_path_in(fs, root, &id)?;
         Ok(Self(id))
     }
 
@@ -52,7 +65,7 @@ impl Project {
     /// ELF's artifact id and the reviewed summaries of the ROM functions its
     /// images call, relative to the root; `None` for a chip without one.
     pub fn rom(&self, root: &Path) -> Result<Option<oer_chips_family_facts::Rom>> {
-        Ok(oer_tools_chip_profile::Profile::load(root, &self.0)?
+        Ok(oer_tools_chip_profile::Profile::load(&Host, root, &self.0)?
             .facts
             .rom)
     }
@@ -67,30 +80,37 @@ impl Project {
 mod tests {
     use super::*;
 
-    fn root() -> tempfile::TempDir {
-        crate::artifacts::repository()
-    }
-
     #[test]
     fn tracked_chips_are_supported_and_others_are_rejected_with_the_list() {
-        let repository = root();
-        let root = repository.path();
-        let supported = supported(root).unwrap();
-        assert_eq!(supported, oer_tools_chip_profile::supported(root).unwrap());
-        let error = Project::new(root, "chip-x").unwrap_err().to_string();
+        let fs = crate::artifacts::repository();
+        let root = Path::new(crate::artifacts::ROOT);
+        let supported = oer_tools_chip_profile::supported(&fs, root).unwrap();
+        assert!(supported.contains(&"esp32s31".to_owned()), "{supported:?}");
+        let error = Project::new_in(&fs, root, "chip-x")
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("unsupported chip `chip-x`"), "{error}");
         assert!(error.contains(&supported.join(", ")), "{error}");
+        assert_eq!(
+            Project::new_in(&fs, root, "esp32s31").unwrap().name(),
+            "esp32s31"
+        );
     }
 
     #[test]
     fn the_projects_are_the_chips_with_pins() {
-        let repository = root();
-        let root = repository.path();
-        let projects = projects(root).unwrap();
-        assert!(projects.contains(&"esp32s31".to_owned()), "{projects:?}");
-        for chip in &projects {
-            assert!(root.join(crate::manifest(chip)).is_file());
-        }
+        let fs = crate::artifacts::repository();
+        let root = Path::new(crate::artifacts::ROOT);
+        let projects = projects_in(&fs, root).unwrap();
+        assert_eq!(projects, ["esp32s31"]);
+        // A supported chip without its pins has no project.
+        fs.remove_file(&root.join(crate::manifest("esp32s31")))
+            .unwrap();
+        assert!(projects_in(&fs, root).unwrap().is_empty());
+        let error = Project::new_in(&fs, root, "esp32s31")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("esp32c5"), "{error}");
     }
 
     #[test]

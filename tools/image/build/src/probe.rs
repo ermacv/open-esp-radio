@@ -112,12 +112,13 @@ pub fn image(root: &Path, package: &str, rust_target: &str) -> PathBuf {
 /// `package` is not a verification package of a supported chip, or the
 /// build failed.
 pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf> {
-    let chips: Vec<String> = oer_tools_chip_profile::Profile::all(root)?
-        .into_iter()
-        .map(|profile| profile.facts.id)
-        .collect();
+    let chips: Vec<String> =
+        oer_tools_chip_profile::Profile::all(&oer_tools_os_durable::Host, root)?
+            .into_iter()
+            .map(|profile| profile.facts.id)
+            .collect();
     let chip = chip_of(package, &chips)?;
-    let profile = oer_tools_chip_profile::Profile::load(root, chip)?;
+    let profile = oer_tools_chip_profile::Profile::load(&oer_tools_os_durable::Host, root, chip)?;
     let analysis = analysis(
         root,
         package,
@@ -126,11 +127,13 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
     )?;
     // The stacks of the harts the probe declares, as an image's: the build
     // script and the image linker size them alike.
-    let policy =
-        oer_tools_chip_profile::policy::StackPolicy::load(&root.join(&analysis.stack_policy))?
-            .for_image(&analysis.harts)?
-            .with_image_irq_stack_margin(analysis.irq_stack_margin_percent)
-            .with_image_irq_stack_guard(analysis.irq_stack_guard);
+    let policy = oer_tools_chip_profile::policy::StackPolicy::load(
+        &oer_tools_os_durable::Host,
+        &root.join(&analysis.stack_policy),
+    )?
+    .for_image(&analysis.harts)?
+    .with_image_irq_stack_margin(analysis.irq_stack_margin_percent)
+    .with_image_irq_stack_guard(analysis.irq_stack_guard);
     let target = profile.facts.rust_target.as_str();
     let cache = target_dir(root);
     let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
@@ -375,15 +378,21 @@ mod tests {
 
     #[test]
     fn a_probe_that_launches_hart_1_links_hart_1s_stacks() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let root = Path::new("/repository");
         let profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
+        let fs = oer_tools_os_durable::Memory::new();
+        fs.put(
+            &root.join(profile.stack_policy()),
+            include_bytes!("../../../../chips/esp32s31/facts/stack.toml"),
+        )
+        .unwrap();
         let metadata = serde_json::json!({"packages": [
             {"name": "two-harts", "metadata": {"open-radio": {"harts": ["boot", 1]}}},
             {"name": "boot-hart", "metadata": null},
         ]});
         let policy = |package: &str| {
-            let spec = analysis(&root, package, &profile, &metadata).unwrap();
-            oer_tools_chip_profile::policy::StackPolicy::load(&root.join(&spec.stack_policy))
+            let spec = analysis(root, package, &profile, &metadata).unwrap();
+            oer_tools_chip_profile::policy::StackPolicy::load(&fs, &root.join(&spec.stack_policy))
                 .unwrap()
                 .for_image(&spec.harts)
                 .unwrap()

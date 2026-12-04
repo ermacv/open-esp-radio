@@ -2594,7 +2594,6 @@ dependencies = [
  "oer-chips-family-platform-layout",
  "oer-tools-os-durable",
  "serde",
- "tempfile",
  "toml",
 ]
 
@@ -3014,7 +3013,6 @@ dependencies = [
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "serde",
- "tempfile",
  "toml",
 ]
 
@@ -3157,6 +3155,7 @@ dependencies = [
  "oer-tools-analysis-riscv-model",
  "oer-tools-chip-profile",
  "oer-tools-os-clock",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "oer-tools-registers-model",

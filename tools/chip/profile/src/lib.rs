@@ -11,6 +11,8 @@
 //! where its directory does.
 //! Host tools resolve a chip through [`Profile::load`] instead of matching
 //! chip names, so an unknown chip is refused with the supported ones.
+//! Every reader of the repository's files takes the file system its caller
+//! passes ([`FileSystem`]): `Host` in production, `Memory` in a test.
 #![cfg_attr(
     test,
     expect(
@@ -43,6 +45,7 @@ use std::{
 };
 
 use oer_chips_family_facts::{Facts, Source};
+use oer_tools_os_durable::{FileSystem, Kind};
 use serde::{Deserialize, Serialize};
 
 /// The root of the chip packages, whose `<id>/facts` directories hold
@@ -105,8 +108,10 @@ pub struct Packages {
     pub bluetooth: Vec<String>,
 }
 
-/// The repository's files, every read recorded in the caller's inputs.
+/// The repository's files in `fs`, every read recorded in the caller's
+/// inputs.
 struct Tree<'a> {
+    fs: &'a dyn FileSystem,
     root: &'a Path,
     inputs: &'a mut oer_tools_os_durable::inputs::Inputs,
 }
@@ -115,29 +120,33 @@ impl Source for Tree<'_> {
     fn read(&mut self, path: &str) -> oer_chips_family_facts::Result<String> {
         let path = self.root.join(path);
         self.inputs
-            .read_to_string(&oer_tools_os_durable::Host, &path)
+            .read_to_string(self.fs, &path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()).into())
     }
 
     fn files(&mut self, directory: &str) -> oer_chips_family_facts::Result<Vec<String>> {
         let directory = self.root.join(directory);
-        let entries = match std::fs::read_dir(&directory) {
+        let entries = match self.fs.read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => {
                 return Err(format!("cannot list {}: {error}", directory.display()).into());
             }
         };
-        let mut names = Vec::new();
-        for entry in entries {
-            let entry =
-                entry.map_err(|error| format!("cannot list {}: {error}", directory.display()))?;
-            if entry.path().is_file() {
-                names.push(entry.file_name().to_string_lossy().into_owned());
-            }
-        }
-        Ok(names)
+        Ok(entries
+            .into_iter()
+            .filter(|name| is_file(self.fs, &directory.join(name)))
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect())
     }
+}
+
+/// Whether `path` names a file in `fs`, through a symbolic link: what
+/// `Path::is_file` answers, so a path whose metadata cannot be read is no
+/// file.
+fn is_file(fs: &dyn FileSystem, path: &Path) -> bool {
+    fs.metadata(path)
+        .is_ok_and(|metadata| metadata.kind == Kind::File)
 }
 
 /// Bind each exact task range to the corresponding chip-policy default.
@@ -176,9 +185,11 @@ fn default_task_stack(source: &mut dyn Source, facts: &mut Facts) -> Result<()> 
 }
 
 impl Profile {
-    /// The profile of `id`, or an error naming the supported chips.
-    pub fn load(root: &Path, id: &str) -> Result<Self> {
+    /// The profile of `id` below `root` in `fs`, or an error naming the
+    /// supported chips.
+    pub fn load(fs: &dyn FileSystem, root: &Path, id: &str) -> Result<Self> {
         Self::load_with_inputs(
+            fs,
             root,
             id,
             &mut oer_tools_os_durable::inputs::Inputs::default(),
@@ -188,18 +199,19 @@ impl Profile {
     /// Load the profile and record every layer it reads in the caller's
     /// computation.
     pub fn load_with_inputs(
+        fs: &dyn FileSystem,
         root: &Path,
         id: &str,
         inputs: &mut oer_tools_os_durable::inputs::Inputs,
     ) -> Result<Self> {
-        if !supported(root)?.iter().any(|chip| chip == id) {
+        if !supported(fs, root)?.iter().any(|chip| chip == id) {
             return Err(format!(
                 "unsupported chip `{id}`; supported: {}",
-                supported(root)?.join(", ")
+                supported(fs, root)?.join(", ")
             )
             .into());
         }
-        Self::from_source(&mut Tree { root, inputs }, id)
+        Self::from_source(&mut Tree { fs, root, inputs }, id)
     }
 
     /// The profile of `id` from the layer files this build compiled in
@@ -229,11 +241,11 @@ impl Profile {
         })
     }
 
-    /// Every supported chip, sorted by id.
-    pub fn all(root: &Path) -> Result<Vec<Self>> {
-        supported(root)?
+    /// Every supported chip below `root` in `fs`, sorted by id.
+    pub fn all(fs: &dyn FileSystem, root: &Path) -> Result<Vec<Self>> {
+        supported(fs, root)?
             .iter()
-            .map(|id| Self::load(root, id))
+            .map(|id| Self::load(fs, root, id))
             .collect()
     }
 
@@ -267,25 +279,24 @@ impl Profile {
 }
 
 /// The Rust target of `id`'s firmware, from its facts.
-pub fn rust_target(root: &Path, id: &str) -> Result<String> {
-    Ok(Profile::load(root, id)?.facts.rust_target)
+pub fn rust_target(fs: &dyn FileSystem, root: &Path, id: &str) -> Result<String> {
+    Ok(Profile::load(fs, root, id)?.facts.rust_target)
 }
 
 /// The family of every supported chip, keyed by chip id.
-pub fn families(root: &Path) -> Result<BTreeMap<String, String>> {
-    Ok(Profile::all(root)?
+pub fn families(fs: &dyn FileSystem, root: &Path) -> Result<BTreeMap<String, String>> {
+    Ok(Profile::all(fs, root)?
         .into_iter()
         .map(|profile| (profile.facts.id, profile.facts.family))
         .collect())
 }
 
-/// Ids of the chips with a chip layer, sorted.
-pub fn supported(root: &Path) -> Result<Vec<String>> {
+/// Ids of the chips with a chip layer below `root` in `fs`, sorted.
+pub fn supported(fs: &dyn FileSystem, root: &Path) -> Result<Vec<String>> {
     let mut ids = Vec::new();
-    for entry in std::fs::read_dir(root.join(CHIPS))? {
-        let entry = entry?;
-        let id = entry.file_name().to_string_lossy().into_owned();
-        if root.join(oer_chips_family_facts::chip_file(&id)).is_file() {
+    for name in fs.read_dir(&root.join(CHIPS))? {
+        let id = name.to_string_lossy().into_owned();
+        if is_file(fs, &root.join(oer_chips_family_facts::chip_file(&id))) {
             ids.push(id);
         }
     }
@@ -296,11 +307,15 @@ pub fn supported(root: &Path) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_tools_os_durable::Memory;
+
+    /// The root of the repositories the tests hold in memory.
+    const ROOT: &str = "/repository";
 
     /// A repository of the tracked layer files and partition tables.
-    fn repository() -> tempfile::TempDir {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path();
+    fn repository() -> Memory {
+        let fs = Memory::new();
+        let root = Path::new(ROOT);
         for (path, text) in oer_chips_family_facts::tracked::FILES
             .iter()
             .copied()
@@ -309,20 +324,23 @@ mod tests {
                 include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
             )])
         {
-            let path = root.join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
+            fs.put(&root.join(path), text.as_bytes()).unwrap();
         }
-        directory
+        fs
+    }
+
+    /// The text of `path` in `fs`.
+    fn text(fs: &Memory, path: &Path) -> String {
+        String::from_utf8(fs.read(path).unwrap()).unwrap()
     }
 
     #[test]
     fn the_tracked_profiles_load() {
-        let repository = repository();
-        let root = repository.path();
-        let chips = Profile::all(root).unwrap();
+        let fs = repository();
+        let root = Path::new(ROOT);
+        let chips = Profile::all(&fs, root).unwrap();
         assert!(!chips.is_empty());
-        assert_eq!(families(root).unwrap().len(), chips.len());
+        assert_eq!(families(&fs, root).unwrap().len(), chips.len());
         for chip in &chips {
             let facts = &chip.facts;
             assert_eq!(*chip, Profile::tracked(&facts.id).unwrap(), "{}", facts.id);
@@ -335,7 +353,7 @@ mod tests {
                 assert!(flash.bootloader < flash.partition_table, "{}", facts.id);
                 assert!(flash.partition_table < flash.application, "{}", facts.id);
                 // The partition table the platform defines exists.
-                assert!(root.join(&flash.partitions).is_file(), "{}", facts.id);
+                assert!(is_file(&fs, &root.join(&flash.partitions)), "{}", facts.id);
             }
             assert_eq!(
                 chip.directory(root, "registers"),
@@ -355,10 +373,10 @@ mod tests {
 
     #[test]
     fn the_chip_stack_policy_sizes_the_default_task_stack() {
-        let repository = repository();
-        let root = repository.path();
+        let fs = repository();
+        let root = Path::new(ROOT);
         let bytes = || -> Result<Option<u64>> {
-            let placement = Profile::load(root, "esp32s31")?
+            let placement = Profile::load(&fs, root, "esp32s31")?
                 .facts
                 .placement
                 .expect("placement");
@@ -376,25 +394,26 @@ mod tests {
         };
         assert_eq!(bytes().unwrap(), Some(0x3_0000));
         let policy = root.join("chips/esp32s31/facts/stack.toml");
-        let text = std::fs::read_to_string(&policy).unwrap();
+        let text = text(&fs, &policy);
         let key = "default_task_stack_bytes = { 0 = 0x30000, 1 = 0 }";
         assert!(text.contains(key));
-        std::fs::write(
+        fs.put(
             &policy,
-            text.replace(key, "default_task_stack_bytes = { 0 = 0x40000, 1 = 0 }"),
+            text.replace(key, "default_task_stack_bytes = { 0 = 0x40000, 1 = 0 }")
+                .as_bytes(),
         )
         .unwrap();
         assert_eq!(bytes().unwrap(), Some(0x4_0000));
-        std::fs::write(&policy, text.replace(key, "")).unwrap();
+        fs.put(&policy, text.replace(key, "").as_bytes()).unwrap();
         assert!(bytes().is_err());
     }
 
     #[test]
     fn a_load_records_every_layer_it_reads() {
-        let repository = repository();
-        let root = repository.path();
+        let fs = repository();
+        let root = Path::new(ROOT);
         let mut inputs = oer_tools_os_durable::inputs::Inputs::tracked();
-        Profile::load_with_inputs(root, "esp32s31", &mut inputs).unwrap();
+        Profile::load_with_inputs(&fs, root, "esp32s31", &mut inputs).unwrap();
         let read: Vec<PathBuf> = inputs.into_digests().into_keys().collect();
         let mut expected: Vec<PathBuf> = [
             "chips/family/facts/layers/isa/rv32imafc.toml",
@@ -432,23 +451,70 @@ mod tests {
 
     #[test]
     fn a_chip_with_duplicate_harts_is_refused() {
-        let repository = repository();
-        let path = repository.path().join("chips/esp32s31/facts/chip.toml");
-        let source = std::fs::read_to_string(&path).unwrap();
-        std::fs::write(&path, source.replace("harts = [0, 1]", "harts = [0, 0]")).unwrap();
-        assert!(Profile::load(repository.path(), "esp32s31").is_err());
+        let fs = repository();
+        let root = Path::new(ROOT);
+        let path = root.join("chips/esp32s31/facts/chip.toml");
+        let source = text(&fs, &path);
+        assert!(source.contains("harts = [0, 1]"));
+        fs.put(
+            &path,
+            source
+                .replace("harts = [0, 1]", "harts = [0, 0]")
+                .as_bytes(),
+        )
+        .unwrap();
+        assert!(Profile::load(&fs, root, "esp32s31").is_err());
     }
 
     #[test]
     fn a_registry_key_outside_the_registry_is_refused() {
-        let repository = repository();
-        let path = repository.path().join("chips/esp32s31/facts/chip.toml");
-        let source = std::fs::read_to_string(&path).unwrap();
-        std::fs::write(&path, format!("{source}\n[packages]\nimage-names = []\n")).unwrap();
-        let error = Profile::load(repository.path(), "esp32s31")
+        let fs = repository();
+        let root = Path::new(ROOT);
+        let path = root.join("chips/esp32s31/facts/chip.toml");
+        let source = text(&fs, &path);
+        fs.put(
+            &path,
+            format!("{source}\n[packages]\nimage-names = []\n").as_bytes(),
+        )
+        .unwrap();
+        let error = Profile::load(&fs, root, "esp32s31")
             .unwrap_err()
             .to_string();
         assert!(error.contains("image-names"), "{error}");
+    }
+
+    #[test]
+    fn only_the_files_of_the_boards_directory_are_boards() {
+        let fs = repository();
+        let root = Path::new(ROOT);
+        let boards = root.join(platform_dir("esp32s31")).join("boards");
+        // A directory named like a board is none.
+        fs.put(&boards.join("directory.toml").join("inner.toml"), b"")
+            .unwrap();
+        assert!(Profile::load(&fs, root, "esp32s31").is_ok());
+        fs.put(&boards.join("other.toml"), b"").unwrap();
+        let error = Profile::load(&fs, root, "esp32s31")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("has boards"), "{error}");
+    }
+
+    #[test]
+    fn a_boards_directory_that_cannot_be_listed_is_an_error_and_an_absent_one_is_none() {
+        use oer_tools_os_durable::{Errno, Fault, Operation};
+        let fs = Memory::new();
+        let root = Path::new(ROOT);
+        fs.put(
+            &root.join(platform_dir("esp32x9")).join("chip.toml"),
+            standalone("esp32x9", "f").as_bytes(),
+        )
+        .unwrap();
+        // No boards directory: the chip layer is the top.
+        assert!(Profile::load(&fs, root, "esp32x9").is_ok());
+        // The first listing is `supported`'s, the second the boards'.
+        fs.fail_after(Operation::ReadDir, 1, Fault::Refuse(Errno::ACCESS));
+        let error = Profile::load(&fs, root, "esp32x9").unwrap_err().to_string();
+        assert!(error.contains("cannot list"), "{error}");
     }
 
     /// A chip layer without parents, module or board.
@@ -463,53 +529,71 @@ mod tests {
 
     #[test]
     fn an_unknown_chip_names_the_supported_ones() {
-        let root = tempfile::tempdir().unwrap();
-        let platform = root.path().join(platform_dir("esp32x9"));
-        std::fs::create_dir_all(&platform).unwrap();
-        std::fs::write(platform.join("chip.toml"), standalone("esp32x9", "f")).unwrap();
-        std::fs::create_dir_all(root.path().join(platform_dir("no-profile"))).unwrap();
-        let error = Profile::load(root.path(), "esp32s2")
-            .unwrap_err()
-            .to_string();
+        let fs = Memory::new();
+        let root = Path::new(ROOT);
+        let platform = root.join(platform_dir("esp32x9"));
+        fs.put(
+            &platform.join("chip.toml"),
+            standalone("esp32x9", "f").as_bytes(),
+        )
+        .unwrap();
+        // A chip directory without a chip layer, and a file named like one.
+        fs.put(
+            &root.join(platform_dir("no-profile")).join("stack.toml"),
+            b"",
+        )
+        .unwrap();
+        fs.put(&root.join(CHIPS).join("README.md"), b"").unwrap();
+        let error = Profile::load(&fs, root, "esp32s2").unwrap_err().to_string();
         assert_eq!(error, "unsupported chip `esp32s2`; supported: esp32x9");
-        assert_eq!(supported(root.path()).unwrap(), ["esp32x9"]);
+        assert_eq!(supported(&fs, root).unwrap(), ["esp32x9"]);
         assert_eq!(
-            Profile::load(root.path(), "esp32x9").unwrap().facts.id,
+            Profile::load(&fs, root, "esp32x9").unwrap().facts.id,
             "esp32x9"
         );
     }
 
     #[test]
+    fn supported_chips_are_sorted_and_a_tree_without_chips_is_refused() {
+        let fs = Memory::new();
+        let root = Path::new(ROOT);
+        assert!(supported(&fs, root).is_err());
+        for id in ["esp32x9", "esp32a1"] {
+            fs.put(
+                &root.join(platform_dir(id)).join("chip.toml"),
+                standalone(id, "f").as_bytes(),
+            )
+            .unwrap();
+        }
+        assert_eq!(supported(&fs, root).unwrap(), ["esp32a1", "esp32x9"]);
+    }
+
+    #[test]
     fn a_profile_must_name_its_own_chip() {
-        let root = tempfile::tempdir().unwrap();
-        let platform = root.path().join(platform_dir("esp32x9"));
-        std::fs::create_dir_all(&platform).unwrap();
-        std::fs::write(platform.join("chip.toml"), standalone("other", "f")).unwrap();
-        assert!(Profile::load(root.path(), "esp32x9").is_err());
+        let fs = Memory::new();
+        let root = Path::new(ROOT);
+        fs.put(
+            &root.join(platform_dir("esp32x9")).join("chip.toml"),
+            standalone("other", "f").as_bytes(),
+        )
+        .unwrap();
+        assert!(Profile::load(&fs, root, "esp32x9").is_err());
     }
 
     #[test]
     fn a_profile_must_name_a_valid_family() {
-        let root = tempfile::tempdir().unwrap();
-        let platform = root.path().join(platform_dir("esp32x9"));
-        std::fs::create_dir_all(&platform).unwrap();
-        std::fs::write(
-            platform.join("chip.toml"),
-            standalone("esp32x9", "espressif"),
-        )
-        .unwrap();
+        let fs = Memory::new();
+        let root = Path::new(ROOT);
+        let chip = root.join(platform_dir("esp32x9")).join("chip.toml");
+        fs.put(&chip, standalone("esp32x9", "espressif").as_bytes())
+            .unwrap();
         assert_eq!(
-            Profile::load(root.path(), "esp32x9").unwrap().facts.family,
+            Profile::load(&fs, root, "esp32x9").unwrap().facts.family,
             "espressif"
         );
-        std::fs::write(
-            platform.join("chip.toml"),
-            standalone("esp32x9", "Espressif"),
-        )
-        .unwrap();
-        let error = Profile::load(root.path(), "esp32x9")
-            .unwrap_err()
-            .to_string();
+        fs.put(&chip, standalone("esp32x9", "Espressif").as_bytes())
+            .unwrap();
+        let error = Profile::load(&fs, root, "esp32x9").unwrap_err().to_string();
         assert!(error.contains("invalid family"), "{error}");
     }
 }

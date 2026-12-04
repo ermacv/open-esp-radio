@@ -73,12 +73,17 @@ impl Spec {
         elf: &Path,
         inputs: &mut Inputs,
     ) -> Result<Option<(Image, oer_tools_chip_profile::Profile, StackPolicy)>> {
-        let profile =
-            oer_tools_chip_profile::Profile::load_with_inputs(&self.root, &self.chip, inputs)?;
+        let profile = oer_tools_chip_profile::Profile::load_with_inputs(
+            &oer_tools_os_durable::Host,
+            &self.root,
+            &self.chip,
+            inputs,
+        )?;
         if profile.facts.memory.is_none() || profile.facts.interrupts.is_none() {
             return Ok(None);
         }
         let policy = oer_tools_chip_profile::policy::StackPolicy::load_with_inputs(
+            &oer_tools_os_durable::Host,
             &self.stack_policy,
             inputs,
         )?
