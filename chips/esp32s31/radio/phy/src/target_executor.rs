@@ -19,14 +19,6 @@ use crate::{
     },
     channel::{PhyChipChannelCompletion, PhyChipChannelI2cBinding},
 };
-#[cfg(test)]
-use crate::{
-    rx::iq::{
-        PhyRxIqAdjustedTxCompletion, PhyRxIqAdjustedTxI2cBinding, PhyRxIqGainCompletion,
-        PhyRxIqGainI2cBinding, PhyRxIqInitCompletion, PhyRxIqInitI2cBinding,
-    },
-    tx::iq::{PhyTxIqInitCompletion, PhyTxIqInitI2cBinding},
-};
 
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 
@@ -288,22 +280,6 @@ pub async fn complete_bluetooth_i2c<D: PhyShortDelay>(
     Err(PhyTargetPortError::HardwareEdgeTimedOut)
 }
 
-#[cfg(test)]
-define_i2c_executor!(@ complete_txiq_init_i2c, PhyTxIqInitI2cBinding, PhyTxIqInitCompletion, |_binding: PhyTxIqInitI2cBinding| Err(
-    PhyTargetPortError::HardwareEdgeTimedOut
-));
-#[cfg(test)]
-define_i2c_executor!(@ complete_rxiq_adjusted_tx_i2c, PhyRxIqAdjustedTxI2cBinding, PhyRxIqAdjustedTxCompletion, |_binding: PhyRxIqAdjustedTxI2cBinding| Err(
-    PhyTargetPortError::HardwareEdgeTimedOut
-));
-#[cfg(test)]
-define_i2c_executor!(@ complete_rxiq_gain_i2c, PhyRxIqGainI2cBinding, PhyRxIqGainCompletion, |_binding: PhyRxIqGainI2cBinding| Err(
-    PhyTargetPortError::HardwareEdgeTimedOut
-));
-#[cfg(test)]
-define_i2c_executor!(@ complete_rxiq_init_i2c, PhyRxIqInitI2cBinding, PhyRxIqInitCompletion, |_binding: PhyRxIqInitI2cBinding| Err(
-    PhyTargetPortError::HardwareEdgeTimedOut
-));
 define_i2c_executor!(
     complete_channel_i2c,
     PhyChipChannelI2cBinding,

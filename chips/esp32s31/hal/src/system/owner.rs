@@ -111,34 +111,6 @@ pub trait SharedPhyAccess: sealed::SharedPhyAccess {
         bb_ops::end_tx_iq_correction(&mut phy_blocks_mut(self).phy_baseband_config_oracle);
     }
 
-    /// Capture the first-path TX-IQ tone-control state into the route slot.
-    ///
-    /// A second caller is rejected before reading the register and therefore
-    /// cannot replace another calibration's restore authority.
-    fn prepare_txiq_tone_control_restore(
-        &mut self,
-    ) -> Result<(), crate::radio::phy::restore::TxIqToneControlPrepareError> {
-        let (phy, restore) = sealed::SharedPhyAccess::parts_mut(self);
-        restore.prepare_txiq_with(|| {
-            crate::radio::phy::baseband::ops::TxIqToneControlFields::capture(
-                &phy.peripherals.phy_baseband_config_oracle,
-            )
-        })
-    }
-
-    /// Restore and consume the saved TX-IQ tone-control state.
-    ///
-    /// A caller without a successful prepare operation is rejected before
-    /// MMIO. The slot is cleared only after the complete accessor write.
-    fn restore_txiq_tone_control(
-        &mut self,
-    ) -> Result<(), crate::radio::phy::restore::TxIqToneControlRestoreError> {
-        let (phy, restore) = sealed::SharedPhyAccess::parts_mut(self);
-        restore.restore_txiq_with(|fields| {
-            fields.restore(&mut phy.peripherals.phy_baseband_config_oracle)
-        })
-    }
-
     fn configure_txiq_mismatch_power_first(
         &mut self,
         polarity: TxIqMismatchPolarity,

@@ -247,22 +247,6 @@ pub(crate) fn configure_phy_txiq_correction(registers: &mut impl SharedPhyAccess
     }
 }
 
-/// Capture tone control into the route TX-IQ restore slot.
-#[cfg(test)]
-pub(crate) fn prepare_phy_txiq_tone_control_restore(
-    registers: &mut impl SharedPhyAccess,
-) -> Result<(), oer_chips_esp32s31_hal::types::TxIqToneControlPrepareError> {
-    registers.prepare_txiq_tone_control_restore()
-}
-
-/// Restore and consume PAC-private tone control after TX-IQ cleanup.
-#[cfg(test)]
-pub(crate) fn restore_phy_txiq_tone_control(
-    registers: &mut impl SharedPhyAccess,
-) -> Result<(), oer_chips_esp32s31_hal::types::TxIqToneControlRestoreError> {
-    registers.restore_txiq_tone_control()
-}
-
 /// Configure one of the two mismatch-power polarities.
 ///
 /// The first branch reproduces both writes at the head of

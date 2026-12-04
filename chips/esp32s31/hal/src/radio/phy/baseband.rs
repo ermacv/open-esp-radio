@@ -34,8 +34,8 @@ pub fn read_txiq_tone_control(registers: &impl SharedPhyAccess) -> TxIqToneContr
     TxIqToneControlFields::capture(&crate::phy_blocks(registers).phy_baseband_config_oracle)
 }
 
-/// Write back the TX-IQ tone-control image a calibration saved: the PHY's
-/// take-down's atom for what the restore slot owed.
+/// Write back the TX-IQ tone-control image [`read_txiq_tone_control`]
+/// read: the TX-IQ calibration's take-down of its tone word.
 pub fn write_back_txiq_tone_control(
     registers: &mut impl SharedPhyAccess,
     fields: TxIqToneControlFields,

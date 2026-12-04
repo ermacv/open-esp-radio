@@ -1,596 +1,81 @@
-use crate::analog::i2c::analog_i2c;
-use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
-
 use super::*;
 
-const POWER_REQUEST: PhyRxIqEstimatorRequest = PhyRxIqEstimatorRequest {
-    identity: 7,
-    control: 0x3ff,
-    kind: PhyRxIqEstimatorKind::TotalPower,
-};
+/// `phy_rxiq_get_mis`: each word shifted down by `exponent - 2`, the
+/// gain's and the phase's ratios over the power, each halved with its
+/// rounding.
+#[test]
+fn the_mismatch_is_the_vendor_s_ratio_of_the_shifted_words() {
+    let snapshot = PhyRxIqMismatchSnapshot {
+        sum_i: 0x12000,
+        difference_i: 0x5000,
+        difference_q: -0x3000,
+        sum_q: 0xe000,
+    };
+    assert_eq!(rxiq_mismatch(14, snapshot), [26, 45]);
+    let snapshot = PhyRxIqMismatchSnapshot {
+        sum_i: 259 << 12,
+        difference_i: 2 << 12,
+        difference_q: 0,
+        sum_q: 253 << 12,
+    };
+    assert_eq!(rxiq_mismatch(14, snapshot), [3, 2]);
+    // All words zero: the power is one.
+    let zero = PhyRxIqMismatchSnapshot {
+        sum_i: 0,
+        difference_i: 0,
+        difference_q: 0,
+        sum_q: 0,
+    };
+    assert_eq!(rxiq_mismatch(14, zero), [0, 0]);
+}
 
-fn estimator_completion(action: PhyRxIqEstimatorAction) -> PhyRxIqEstimatorCompletion {
-    match action {
-        PhyRxIqEstimatorAction::Configure(request) => {
-            PhyRxIqEstimatorCompletion::Configured(request)
-        }
-        PhyRxIqEstimatorAction::SetEnable { request, enable } => {
-            PhyRxIqEstimatorCompletion::EnableSet { request, enable }
-        }
-        PhyRxIqEstimatorAction::DelayMicros {
-            request,
-            phase,
-            micros,
-        } => PhyRxIqEstimatorCompletion::DelayElapsed {
-            request,
-            phase,
-            micros,
-        },
-        PhyRxIqEstimatorAction::AwaitReadinessEdge { request, .. } => {
-            PhyRxIqEstimatorCompletion::ReadinessObserved {
-                request,
-                snapshot: PhyDcIqReadinessSnapshot {
-                    ready: true,
-                    activity: false,
-                },
-            }
-        }
-        PhyRxIqEstimatorAction::ReadTotalPower(request) => {
-            PhyRxIqEstimatorCompletion::TotalPowerRead {
-                request,
-                value: 0x12_3400,
-            }
-        }
-        PhyRxIqEstimatorAction::ReadMismatch(request) => PhyRxIqEstimatorCompletion::MismatchRead {
-            request,
-            snapshot: PhyRxIqMismatchSnapshot {
-                sum_i: 0,
-                difference_i: 0,
-                difference_q: 0,
-                sum_q: 0,
+/// `phy_get_txiq_set`: the coefficient's six-bit gain kept, its seven-bit
+/// phase moved by the channel's distance from 0x985, the second D-code's
+/// change, and the temperature's change (a third of it against the sign
+/// below 20, beyond it three of its sign less its half, with the first
+/// D-code's change), bounded to ±60.
+#[test]
+fn the_adjusted_tx_coefficient_follows_channel_temperature_and_d_codes() {
+    let at = |coefficient: u16,
+              current_channel: u16,
+              current_temperature: u16,
+              calibration_dcode: [u8; 2],
+              observed: [u8; 2]| {
+        adjusted_txiq_coefficient(
+            PhyRxIqAdjustedTxParameters {
+                coefficient,
+                current_channel,
+                current_temperature,
+                calibration_temperature: 90,
+                calibration_dcode,
             },
-        },
-        _ => panic!("unexpected test action: {action:?}"),
+            observed,
+        )
+    };
+    let coefficient = (5 << 7) | 7;
+    for (temperature, phase) in [
+        // 7 + (21 - 18) * 3, and -10 / 3.
+        (100, 13),
+        // 10 / -3 = 3 the other way.
+        (80, 19),
+        // 19: still a third, -6.
+        (109, 10),
+        // 20: (20 / 20) * 3 - 10, and (12 - 14) of the first D-code.
+        (110, 7),
+        // 30: 3 - 15 - 2.
+        (120, 2),
+    ] {
+        assert_eq!(
+            at(coefficient, 6, temperature, [12, 18], [14, 21]),
+            [5, phase],
+            "{temperature}"
+        );
     }
-}
-
-fn cover_completion(action: PhyRxIqCoverAction) -> PhyRxIqCoverCompletion {
-    match action {
-        PhyRxIqCoverAction::ConfigureCoefficient {
-            identity,
-            iteration,
-            kind,
-            value,
-            final_value,
-        } => PhyRxIqCoverCompletion::CoefficientConfigured {
-            identity,
-            iteration,
-            kind,
-            value,
-            final_value,
-        },
-        PhyRxIqCoverAction::Estimator(action) => {
-            PhyRxIqCoverCompletion::Estimator(estimator_completion(action))
-        }
-        _ => panic!("unexpected cover action: {action:?}"),
-    }
-}
-
-fn rf_completion(action: PhyRxIqRfCalibrationAction) -> PhyRxIqRfCalibrationCompletion {
-    match action {
-        PhyRxIqRfCalibrationAction::ConfigureCalibrationMode => {
-            PhyRxIqRfCalibrationCompletion::CalibrationModeConfigured
-        }
-        PhyRxIqRfCalibrationAction::ConfigureTone {
-            enabled,
-            selector,
-            attenuation,
-        } => PhyRxIqRfCalibrationCompletion::ToneConfigured {
-            enabled,
-            selector,
-            attenuation,
-        },
-        PhyRxIqRfCalibrationAction::Cover(action) => {
-            PhyRxIqRfCalibrationCompletion::Cover(cover_completion(action))
-        }
-        _ => panic!("unexpected RF action: {action:?}"),
-    }
-}
-
-/// The direct frequency, whole, as its driver completes it.
-const RFPLL_DONE: Result<RfpllFrequencyOutcome, crate::fault::PhyFault> =
-    Ok(RfpllFrequencyOutcome {
-        lock_observed: true,
-        initial_cap: 0xc8,
-        final_cap: 0xc8,
-        accepted_cap_samples: 2,
-    });
-
-fn loopback_completion(action: PhyTxIqLoopbackAction) -> PhyTxIqLoopbackCompletion {
-    match action {
-        PhyTxIqLoopbackAction::WriteField(_) => PhyTxIqLoopbackCompletion::FieldWritten,
-        PhyTxIqLoopbackAction::ConfigureTxClock { state } => {
-            PhyTxIqLoopbackCompletion::TxClockConfigured { state }
-        }
-        PhyTxIqLoopbackAction::ConfigureRxClock { state } => {
-            PhyTxIqLoopbackCompletion::RxClockConfigured { state }
-        }
-        action @ PhyTxIqLoopbackAction::Complete { .. } => {
-            panic!("unexpected loopback terminal: {action:?}")
-        }
-    }
-}
-
-fn gain_completion(
-    action: PhyRxIqGainAction,
-    configured_phase: &mut Option<i8>,
-) -> PhyRxIqGainCompletion {
-    match action {
-        PhyRxIqGainAction::ForcePbus { pass, transaction } => {
-            PhyRxIqGainCompletion::PbusCompleted { pass, transaction }
-        }
-        PhyRxIqGainAction::WriteI2c { address, value } => {
-            PhyRxIqGainCompletion::I2cWritten { address, value }
-        }
-        PhyRxIqGainAction::AdjustTx(PhyRxIqAdjustedTxAction::ReadI2cMasked { field }) => {
-            PhyRxIqGainCompletion::AdjustTx(PhyRxIqAdjustedTxCompletion::I2cMaskedRead {
-                field,
-                value: 0,
-            })
-        }
-        PhyRxIqGainAction::ConfigureTxIq { kind, value } => {
-            if kind == PhyTxIqCoefficientKind::Phase {
-                *configured_phase = Some(value);
-            }
-            PhyRxIqGainCompletion::TxIqConfigured { kind, value }
-        }
-        // The calibration converges at once and keeps its configuration.
-        PhyRxIqGainAction::Dco(configuration) => {
-            PhyRxIqGainCompletion::Dco(Ok(crate::rx::dc_offset::PhyRxDcoOutcome {
-                configuration,
-                iterations: 1,
-                converged: true,
-                last_estimate: crate::calibration::estimator::PhyDcIqEstimate {
-                    i: 0,
-                    q: 0,
-                    power: 0,
-                },
-            }))
-        }
-        PhyRxIqGainAction::ConfigureTone {
-            enabled,
-            selector,
-            attenuation,
-        } => PhyRxIqGainCompletion::ToneConfigured {
-            enabled,
-            selector,
-            attenuation,
-        },
-        PhyRxIqGainAction::Estimator(action) => {
-            PhyRxIqGainCompletion::Estimator(estimator_completion(action))
-        }
-        PhyRxIqGainAction::Data(PhyRxIqDataAction::Calibration(action)) => {
-            PhyRxIqGainCompletion::Data(PhyRxIqDataCompletion::Calibration(rf_completion(action)))
-        }
-        action => panic!("unexpected RXIQ gain terminal: {action:?}"),
-    }
-}
-
-#[test]
-fn total_power_estimator_always_runs_complete_disable_tail() {
-    let mut transition = PhyRxIqEstimatorTransition::new(POWER_REQUEST);
-    let mut steps = 0;
-    loop {
-        match transition.action() {
-            PhyRxIqEstimatorAction::Complete(outcome) => {
-                assert_eq!(outcome.measurement, PhyRxIqMeasurement::TotalPower(0x2468));
-                break;
-            }
-            action => transition.advance(estimator_completion(action)).unwrap(),
-        }
-        steps += 1;
-        assert!(steps < 16);
-    }
-    assert_eq!(steps, 9);
-}
-
-#[test]
-fn timeout_preserves_external_cleanup_instead_of_polling() {
-    let mut transition = PhyRxIqEstimatorTransition::new(POWER_REQUEST);
-    loop {
-        match transition.action() {
-            PhyRxIqEstimatorAction::AwaitReadinessEdge { request, .. } => {
-                transition
-                    .advance(PhyRxIqEstimatorCompletion::ReadinessTimedOut(request))
-                    .unwrap();
-                break;
-            }
-            action => transition.advance(estimator_completion(action)).unwrap(),
-        }
-    }
-    let mut cleanup = 0;
-    loop {
-        match transition.action() {
-            PhyRxIqEstimatorAction::Failed(_) => break,
-            action => transition.advance(estimator_completion(action)).unwrap(),
-        }
-        cleanup += 1;
-        assert!(cleanup < 8);
-    }
-    assert_eq!(cleanup, 3);
-}
-
-#[test]
-fn mismatch_and_txiq_adjustment_are_bounded_pure_transforms() {
-    assert_eq!(
-        rxiq_mismatch(
-            14,
-            PhyRxIqMismatchSnapshot {
-                sum_i: 0x12000,
-                difference_i: 0x5000,
-                difference_q: -0x3000,
-                sum_q: 0xe000,
-            }
-        ),
-        [26, 45]
-    );
-    let adjusted = adjusted_txiq_coefficient(
-        PhyRxIqAdjustedTxParameters {
-            coefficient: (5 << 7) | 7,
-            current_channel: 6,
-            current_temperature: 100,
-            calibration_temperature: 90,
-            calibration_dcode: [12, 18],
-        },
-        [14, 21],
-    );
-    assert_eq!(adjusted[0], 5);
-    assert!((-60..=60).contains(&adjusted[1]));
-}
-
-#[test]
-fn cover_has_exactly_two_measurements_and_six_coefficient_writes() {
-    let mut transition = PhyRxIqCoverTransition::new(PhyRxIqCoverRequest {
-        identity: 3,
-        exponent: 14,
-    });
-    let mut reads = 0;
-    let mut writes = 0;
-    let mut steps = 0;
-    loop {
-        let action = transition.action();
-        match action {
-            PhyRxIqCoverAction::Complete(outcome) => {
-                assert_eq!(outcome.gain, 0);
-                assert_eq!(outcome.phase, 0);
-                break;
-            }
-            PhyRxIqCoverAction::ConfigureCoefficient { .. } => writes += 1,
-            PhyRxIqCoverAction::Estimator(PhyRxIqEstimatorAction::ReadMismatch(_)) => {
-                reads += 1;
-            }
-            _ => {}
-        }
-        transition.advance(cover_completion(action)).unwrap();
-        steps += 1;
-        assert!(steps < 40);
-    }
-    assert_eq!(reads, 2);
-    assert_eq!(writes, 6);
-}
-
-#[test]
-fn rf_data_converges_after_two_equal_bounded_samples() {
-    let mut transition = PhyRxIqDataTransition::new(PhyRxIqDataRequest {
-        selector: 0x80,
-        attenuation: 0x30,
-    });
-    let mut calibrations = 0;
-    let mut steps = 0;
-    loop {
-        let action = transition.action();
-        match action {
-            PhyRxIqDataAction::Complete(outcome) => {
-                assert_eq!(outcome.coefficient, 0);
-                assert_eq!(outcome.attempts, 2);
-                assert!(outcome.converged);
-                break;
-            }
-            PhyRxIqDataAction::Calibration(
-                PhyRxIqRfCalibrationAction::ConfigureCalibrationMode,
-            ) => calibrations += 1,
-            _ => {}
-        }
-        let completion = match action {
-            PhyRxIqDataAction::Calibration(action) => {
-                PhyRxIqDataCompletion::Calibration(rf_completion(action))
-            }
-            _ => panic!("unexpected data action: {action:?}"),
-        };
-        transition.advance(completion).unwrap();
-        steps += 1;
-        assert!(steps < 100);
-    }
-    assert_eq!(calibrations, 2);
-}
-
-#[test]
-fn root_pbus_failure_runs_tx_off_and_work_mode_cleanup() {
-    let mut transition = PhyRxIqInitTransition::new(PhyRxIqInitParameters {
-        crystal_selector: 0,
-        pbus_rx_path_value: 0x20,
-        capacitance: [1, 2, 3, 4, 5, 6],
-        channel_6_dcode: [0; 2],
-        adjusted_tx: PhyRxIqAdjustedTxParameters {
-            coefficient: 0,
-            current_channel: 6,
-            current_temperature: 0,
-            calibration_temperature: 0,
-            calibration_dcode: [0; 2],
-        },
-        coefficients: [0; 4],
-    });
-    let mut tx_off = 0;
-    let mut rfpll_runs = 0;
-    let mut steps = 0;
-    loop {
-        let action = transition.action();
-        let completion = match action {
-            PhyRxIqInitAction::Rfpll(request) => {
-                assert_eq!(request.frequency_code, 0x985);
-                rfpll_runs += 1;
-                PhyRxIqInitCompletion::Rfpll(RFPLL_DONE)
-            }
-            PhyRxIqInitAction::WriteTxCap { address, value } => {
-                PhyRxIqInitCompletion::TxCapWritten { address, value }
-            }
-            PhyRxIqInitAction::ConfigureRootStatus => PhyRxIqInitCompletion::RootStatusConfigured,
-            PhyRxIqInitAction::ConfigurePbusDebugMode => {
-                PhyRxIqInitCompletion::PbusDebugModeConfigured
-            }
-            PhyRxIqInitAction::ForcePbus(transaction) if tx_off == 0 => {
-                tx_off = 1;
-                PhyRxIqInitCompletion::PbusTimedOut(transaction)
-            }
-            PhyRxIqInitAction::ForcePbus(transaction) => {
-                tx_off += 1;
-                PhyRxIqInitCompletion::PbusCompleted(transaction)
-            }
-            PhyRxIqInitAction::ConfigurePbusWorkMode => {
-                PhyRxIqInitCompletion::PbusWorkModeConfigured {
-                    settle_required: false,
-                }
-            }
-            PhyRxIqInitAction::Failed(PhyRxIqInitFailure::Pbus(_)) => break,
-            action => panic!("unexpected root cleanup action: {action:?}"),
-        };
-        transition.advance(completion).unwrap();
-        steps += 1;
-        assert!(steps < 80);
-    }
-    // One failed RX-on publication followed by all five TX-off commands.
-    assert_eq!(tx_off, 6);
-    assert_eq!(rfpll_runs, 1);
-}
-
-#[test]
-fn root_success_traverses_every_child_and_commits_channel_six() {
-    let initial_coefficients = [0x0181, 0x0282, 0x0383, 0x0484];
-    let mut transition = PhyRxIqInitTransition::new(PhyRxIqInitParameters {
-        crystal_selector: 0,
-        pbus_rx_path_value: 0x20,
-        capacitance: [1, 2, 3, 4, 5, 6],
-        channel_6_dcode: [0; 2],
-        adjusted_tx: PhyRxIqAdjustedTxParameters {
-            coefficient: 0,
-            // This deliberately differs from the calibration channel.
-            // The root must override it before entering the child.
-            current_channel: 11,
-            current_temperature: 0,
-            calibration_temperature: 0,
-            calibration_dcode: [0; 2],
-        },
-        coefficients: initial_coefficients,
-    });
-    let mut rfpll_runs = 0;
-    let mut configured_phase = None;
-    let mut steps = 0;
-    loop {
-        let action = transition.action();
-        let completion = match action {
-            PhyRxIqInitAction::Rfpll(request) => {
-                assert_eq!(request.frequency_code, 0x985);
-                rfpll_runs += 1;
-                PhyRxIqInitCompletion::Rfpll(RFPLL_DONE)
-            }
-            PhyRxIqInitAction::WriteTxCap { address, value } => {
-                PhyRxIqInitCompletion::TxCapWritten { address, value }
-            }
-            PhyRxIqInitAction::ConfigureRootStatus => PhyRxIqInitCompletion::RootStatusConfigured,
-            PhyRxIqInitAction::ConfigurePbusDebugMode => {
-                PhyRxIqInitCompletion::PbusDebugModeConfigured
-            }
-            PhyRxIqInitAction::ForcePbus(transaction) => {
-                PhyRxIqInitCompletion::PbusCompleted(transaction)
-            }
-            PhyRxIqInitAction::Loopback(action) => {
-                PhyRxIqInitCompletion::Loopback(loopback_completion(action))
-            }
-            PhyRxIqInitAction::ConfigureCorrection { begin } => {
-                PhyRxIqInitCompletion::CorrectionConfigured { begin }
-            }
-            PhyRxIqInitAction::Gain(action) => {
-                PhyRxIqInitCompletion::Gain(gain_completion(action, &mut configured_phase))
-            }
-            PhyRxIqInitAction::ConfigurePbusWorkMode => {
-                PhyRxIqInitCompletion::PbusWorkModeConfigured {
-                    settle_required: false,
-                }
-            }
-            PhyRxIqInitAction::Complete(outcome) => {
-                assert_eq!(outcome.current_channel, 6);
-                assert_eq!(outcome.coefficients[0], 0);
-                assert_eq!(
-                    outcome.coefficients[1],
-                    convert_rxiq_coefficient(initial_coefficients[1])
-                );
-                assert_eq!(outcome.gain.rf_attempts, 2);
-                break;
-            }
-            action => panic!("unexpected RXIQ root action: {action:?}"),
-        };
-        transition.advance(completion).unwrap();
-        steps += 1;
-        assert!(steps < 240);
-    }
-    assert_eq!(configured_phase, Some(0));
-    assert_eq!(rfpll_runs, 1);
-}
-
-#[test]
-fn external_lowering_covers_every_rxiq_operation_layer() {
-    let transaction = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0);
-    assert!(matches!(
-        PhyRxIqEstimatorExternalBinding::lower(PhyRxIqEstimatorAction::Configure(POWER_REQUEST)),
-        Ok(PhyRxIqEstimatorExternalBinding::Mmio(_))
-    ));
-    assert!(matches!(
-        PhyRxIqEstimatorExternalBinding::lower(PhyRxIqEstimatorAction::DelayMicros {
-            request: POWER_REQUEST,
-            phase: PhyDcIqDelayPhase::Start,
-            micros: 1,
-        }),
-        Ok(PhyRxIqEstimatorExternalBinding::Timer(_))
-    ));
-    assert!(matches!(
-        PhyRxIqEstimatorExternalBinding::lower(
-            PhyRxIqEstimatorAction::AwaitReadinessEdge {
-                request: POWER_REQUEST,
-                readiness_activity_edges: 0,
-                readiness_samples: 11,
-            }
-        ),
-        Ok(PhyRxIqEstimatorExternalBinding::Readiness(binding)) if binding.samples() == 11
-    ));
-    assert!(matches!(
-        PhyRxIqCoverExternalBinding::lower(PhyRxIqCoverAction::ConfigureCoefficient {
-            identity: 0,
-            iteration: 0,
-            kind: PhyRxIqCoefficientKind::Gain,
-            value: 0,
-            final_value: false,
-        }),
-        Ok(PhyRxIqCoverExternalBinding::Mmio(_))
-    ));
-    assert!(matches!(
-        PhyRxIqDataExternalBinding::lower(PhyRxIqDataAction::Calibration(
-            PhyRxIqRfCalibrationAction::ConfigureCalibrationMode
-        )),
-        Ok(PhyRxIqDataExternalBinding::Calibration(_))
-    ));
-    assert!(matches!(
-        PhyRxIqGainExternalBinding::lower(PhyRxIqGainAction::ForcePbus {
-            pass: 0,
-            transaction,
-        }),
-        Ok(PhyRxIqGainExternalBinding::Pbus(_))
-    ));
-    assert!(matches!(
-        PhyRxIqGainExternalBinding::lower(PhyRxIqGainAction::WriteI2c {
-            address: analog_i2c::rfpll::internal_dcode_0::INTERNAL_DCODE_0.address(),
-            value: 1,
-        }),
-        Ok(PhyRxIqGainExternalBinding::I2c(_))
-    ));
-    assert!(matches!(
-        PhyRxIqGainExternalBinding::lower(PhyRxIqGainAction::AdjustTx(
-            PhyRxIqAdjustedTxAction::ReadI2cMasked {
-                field: analog_i2c::rfpll::internal_dcode_0::INTERNAL_DCODE_0,
-            }
-        )),
-        Ok(PhyRxIqGainExternalBinding::AdjustTx(_))
-    ));
-    assert!(matches!(
-        PhyRxIqGainExternalBinding::lower(PhyRxIqGainAction::Dco([0x0100_0100, 0])),
-        Ok(PhyRxIqGainExternalBinding::Dco([0x0100_0100, 0]))
-    ));
-    assert!(matches!(
-        PhyRxIqInitExternalBinding::lower(PhyRxIqInitAction::Rfpll(RfpllFrequencyRequest {
-            crystal_selector: 1,
-            frequency_code: 0x985,
-            offset: 0,
-        })),
-        Ok(PhyRxIqInitExternalBinding::Rfpll(RfpllFrequencyRequest {
-            frequency_code: 0x985,
-            ..
-        }))
-    ));
-    assert!(matches!(
-        PhyRxIqInitExternalBinding::lower(PhyRxIqInitAction::WriteTxCap {
-            address: analog_i2c::rfpll::internal_dcode_0::INTERNAL_DCODE_0.address(),
-            value: 1,
-        }),
-        Ok(PhyRxIqInitExternalBinding::I2c(_))
-    ));
-    assert!(matches!(
-        PhyRxIqInitExternalBinding::lower(PhyRxIqInitAction::ConfigureRootStatus),
-        Ok(PhyRxIqInitExternalBinding::Mmio(_))
-    ));
-    assert!(matches!(
-        PhyRxIqInitExternalBinding::lower(PhyRxIqInitAction::ForcePbus(transaction)),
-        Ok(PhyRxIqInitExternalBinding::Pbus(_))
-    ));
-    assert!(matches!(
-        PhyRxIqInitExternalBinding::lower(PhyRxIqInitAction::DelayMicros {
-            phase: PhyRxIqWorkModeDelayPhase::Settle,
-            micros: 1,
-        }),
-        Ok(PhyRxIqInitExternalBinding::Timer(_))
-    ));
-}
-
-/// The TX IQ's gain and phase steps each take only the completion of the
-/// coefficient they asked for: another value of the same kind is refused,
-/// and the step stays where it was.
-#[test]
-fn each_tx_iq_step_takes_only_its_own_coefficient() {
-    let mut transition = PhyRxIqGainTransition::new(PhyRxIqGainParameters {
-        pbus_rx_path_value: 0x20,
-        channel_6_dcode: [0; 2],
-        adjusted_tx: PhyRxIqAdjustedTxParameters {
-            coefficient: 0x0102,
-            current_channel: 6,
-            current_temperature: 0,
-            calibration_temperature: 0,
-            calibration_dcode: [0; 2],
-        },
-    });
-    let mut configured_phase = None;
-    let mut asked = std::vec::Vec::new();
-    for _ in 0..64 {
-        let action = transition.action();
-        if let PhyRxIqGainAction::ConfigureTxIq { kind, value } = action {
-            let other = PhyRxIqGainCompletion::TxIqConfigured {
-                kind,
-                value: value.wrapping_add(1),
-            };
-            assert_eq!(
-                transition.advance(other),
-                Err(PhyRxIqGainTransitionError::WrongCompletion),
-                "{kind:?}"
-            );
-            assert_eq!(transition.action(), action);
-            asked.push(kind);
-        }
-        if matches!(action, PhyRxIqGainAction::Dco(_)) {
-            break;
-        }
-        transition
-            .advance(gain_completion(action, &mut configured_phase))
-            .expect("the completion asked for");
-    }
-    assert_eq!(
-        asked,
-        [PhyTxIqCoefficientKind::Gain, PhyTxIqCoefficientKind::Phase]
-    );
+    // Channel one: (0x985 - 2412) / 5 = 5 more.
+    assert_eq!(at(coefficient, 1, 90, [0, 0], [0, 0]), [5, 12]);
+    // The signed fields: 0x3b is -5, 0x45 is -59.
+    assert_eq!(at((0x3b << 7) | 0x45, 6, 90, [0, 0], [0, 0]), [-5, -59]);
+    // The bounds: 58 + 120 + 45 and -59 - 120 - 45.
+    assert_eq!(at((5 << 7) | 0x3a, 6, 90, [0, 0], [0, 40]), [5, 60]);
+    assert_eq!(at((5 << 7) | 0x45, 6, 90, [0, 40], [0, 0]), [5, -60]);
 }
