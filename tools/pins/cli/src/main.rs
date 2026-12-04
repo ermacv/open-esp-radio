@@ -49,10 +49,6 @@ enum Command {
         /// Artifact ids; all of the chip's when none is named.
         ids: Vec<String>,
     },
-    /// Fetch the inputs of Blobray's RISC-V conformance test (the
-    /// riscv-arch-test checkout and Sail) at their pins and print where
-    /// they lie.
-    Conformance,
     /// Link `ROOT/target/vendor` to the host-wide vendor artifact store (a
     /// new worktree finds the fetched artifacts).
     LinkStore { root: PathBuf },
@@ -90,12 +86,6 @@ fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
         let root = root()?;
         match cli.command {
             Command::Fetch { chip, ids } => artifacts::run(parent, &root, &chip, &ids),
-            Command::Conformance => {
-                let inputs = artifacts::conformance::fetch(parent, &root)?;
-                println!("riscv-arch-test  {}", inputs.arch_test.display());
-                println!("sail             {}", inputs.sail.display());
-                Ok(())
-            }
             Command::LinkStore { root } => artifacts::link_store(&root, &artifacts::store()?),
         }
     })();

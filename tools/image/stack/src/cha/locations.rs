@@ -106,43 +106,6 @@ impl Locations {
         })
     }
 
-    /// An actual call target may itself be one register piece of a typed
-    /// aggregate (for example a guard consumed by value). This uses the
-    /// call's PC and does not borrow a neighbouring inline scope.
-    pub(super) fn value_field(
-        &self,
-        types: &TypeFacts,
-        pc: u32,
-        register: u8,
-        control: &mut dyn RunControl,
-    ) -> Result<Option<Field>> {
-        let mut found = BTreeSet::new();
-        let Some(debug) = types.locations.as_ref() else {
-            return Ok(None);
-        };
-        for location in debug.registers.get(&register).into_iter().flatten() {
-            control.checkpoint(1)?;
-            if pc < location.start
-                || pc >= location.end
-                || location.place != Place::Register(register)
-            {
-                continue;
-            }
-            let Some(ty) = debug.variable_type(location.owner) else {
-                continue;
-            };
-            if location.bytes.or_else(|| types.size(ty)) != Some(4) {
-                continue;
-            }
-            types.fields_at(ty, location.offset, 0, &mut found);
-        }
-        Ok(if found.len() == 1 {
-            found.first().copied()
-        } else {
-            None
-        })
-    }
-
     pub(super) fn read_aliases(
         &mut self,
         image: &ImageFacts<'_>,

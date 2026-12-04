@@ -22,10 +22,8 @@ serde = { workspace = true, features = ["derive"] }
 toml = { workspace = true }
 
 [dev-dependencies]
-oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
 tempfile = { workspace = true }
-clap = { workspace = true, features = ["derive"] }
 object = { workspace = true, features = ["elf", "std", "write"] }
 
 [lints]
