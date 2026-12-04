@@ -267,17 +267,22 @@ struct Identities {
 
 /// The bytes a fingerprint holds.
 fn fingerprint_bytes(function: &Function) -> usize {
-    size_of::<Function>()
-        + function.member.len()
-        + function.name.len()
-        + function.code.len()
-        + function.named.len()
-        + function.tokens.len() * size_of::<u64>()
-        + function
+    [
+        size_of::<Function>(),
+        function.member.len(),
+        function.name.len(),
+        function.code.len(),
+        function.named.len(),
+        function.tokens.len().saturating_mul(size_of::<u64>()),
+    ]
+    .into_iter()
+    .chain(
+        function
             .calls
             .iter()
-            .map(|call| call.len() + size_of::<String>())
-            .sum::<usize>()
+            .map(|call| call.len().saturating_add(size_of::<String>())),
+    )
+    .fold(0, usize::saturating_add)
 }
 
 /// The identities of every object of `inputs`: a member's bytes are read
@@ -298,7 +303,7 @@ fn identities<'m>(
             admit(
                 memory,
                 admitted,
-                name.len() + size_of::<(ObjectId, String)>(),
+                name.len().saturating_add(size_of::<(ObjectId, String)>()),
                 c,
             )?;
             identities
@@ -365,7 +370,9 @@ fn found<'f, 'm>(
             admit(
                 memory,
                 admitted,
-                name.len() + member.len() + size_of::<Found>(),
+                name.len()
+                    .saturating_add(member.len())
+                    .saturating_add(size_of::<Found>()),
                 c,
             )?;
             Ok(entry.insert(Found {
@@ -806,29 +813,78 @@ fn at(found: &[Found], place: usize) -> Result<&Found> {
     })
 }
 
-/// The bytes the correspondence of `functions` holds while it runs: each
-/// function's names, its shingles and its place in the tables.
+/// The bytes one entry of a map or set of the correspondence holds beside
+/// its key and value: the tree's node share or the hash table's control
+/// byte and spare capacity, rounded up.
+const TABLE_ENTRY: usize = 48;
+
+/// The bytes the correspondence of `functions` holds while it runs, per
+/// function:
+///
+/// - its name and code as the candidate keys (a copy of each), its
+///   demangled name in the demangled step's table and in the candidate keys
+///   (a copy each), the three keys' entries and the list of places under
+///   each;
+/// - per token, its shingle and its count, each in a hash table: a word and
+///   a pair of words with their tables' entries;
+/// - per call, the relation in both directions of the call tables;
+/// - its place in each of the tables that key or hold it: the unique
+///   names, the pairs, the paired places, the best scores in both
+///   directions, the neighbourhood's three tables and the candidate sets,
+///   each an entry of a place and a pair at most.
+///
+/// The candidates found are as many as the result lists, and counted with
+/// it ([`result_bytes`]).
 fn correspondence_bytes(functions: &[Function]) -> usize {
+    const PLACES: usize = 10;
+    let entry = |held: usize| held.saturating_add(TABLE_ENTRY);
     functions
         .iter()
         .map(|function| {
-            2 * function.name.len()
-                + 4 * function.tokens.len() * size_of::<u64>()
-                + size_of::<[usize; 8]>()
+            let names = function
+                .name
+                .len()
+                .saturating_mul(3)
+                .saturating_add(function.code.len())
+                .saturating_add(entry(size_of::<(u8, String, Vec<usize>)>()).saturating_mul(3));
+            let tokens = function.tokens.len().saturating_mul(
+                entry(size_of::<u64>()).saturating_add(entry(size_of::<(u64, usize)>())),
+            );
+            let calls = function
+                .calls
+                .len()
+                .saturating_mul(entry(size_of::<[usize; 2]>()).saturating_mul(2));
+            let places = entry(size_of::<[usize; 6]>()).saturating_mul(PLACES);
+            [names, tokens, calls, places]
+                .into_iter()
+                .fold(0, usize::saturating_add)
         })
-        .sum()
+        .fold(0, usize::saturating_add)
 }
 
-/// The bytes the correspondence holds once it returns.
+/// The bytes the correspondence holds once it returns, and held as its
+/// candidate sets just before: each candidate a place in the result and an
+/// entry in each direction's set.
 fn result_bytes(correspondence: &Correspondence) -> usize {
+    let candidate = size_of::<usize>().saturating_add(
+        size_of::<usize>()
+            .saturating_add(TABLE_ENTRY)
+            .saturating_mul(2),
+    );
     let unpaired = |list: &[Unpaired]| {
         list.iter()
-            .map(|function| size_of::<Unpaired>() + function.candidates.len() * size_of::<usize>())
-            .sum::<usize>()
+            .map(|function| {
+                size_of::<Unpaired>()
+                    .saturating_add(function.candidates.len().saturating_mul(candidate))
+            })
+            .fold(0, usize::saturating_add)
     };
-    correspondence.pairs.len() * size_of::<Pair>()
-        + unpaired(&correspondence.left)
-        + unpaired(&correspondence.right)
+    correspondence
+        .pairs
+        .len()
+        .saturating_mul(size_of::<Pair>())
+        .saturating_add(unpaired(&correspondence.left))
+        .saturating_add(unpaired(&correspondence.right))
 }
 
 /// The functions of `found` at `places`.
@@ -921,8 +977,8 @@ pub fn mmio_diff(
     let functions = [with_accesses(&before), with_accesses(&after)];
     let correspondence = {
         let _running = memory.reserve(
-            (correspondence_bytes(&before_fingerprints) + correspondence_bytes(&after_fingerprints))
-                as u64,
+            correspondence_bytes(&before_fingerprints)
+                .saturating_add(correspondence_bytes(&after_fingerprints)) as u64,
             control.position(),
         )?;
         correlate(
@@ -1063,14 +1119,18 @@ pub fn mmio_diff(
             admit(
                 memory,
                 &mut admitted,
-                size_of::<MmioAmbiguousFunction>()
-                    + found
-                        .accesses
-                        .accesses
-                        .iter()
-                        .map(access_bytes)
-                        .sum::<usize>()
-                    + function.candidates.len() * size_of::<MmioFunction>(),
+                found
+                    .accesses
+                    .accesses
+                    .iter()
+                    .map(access_bytes)
+                    .fold(size_of::<MmioAmbiguousFunction>(), usize::saturating_add)
+                    .saturating_add(
+                        function
+                            .candidates
+                            .len()
+                            .saturating_mul(size_of::<MmioFunction>()),
+                    ),
                 control,
             )?;
             ambiguous.push((

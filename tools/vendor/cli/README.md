@@ -18,6 +18,10 @@ exhausts its budget fails the run, and no report is written.
 
 A function's ROM copy is found in a comparison by its symbol name, the way
 `mmio-diff` reports each function by its place. Where a side holds several
-copies of the name, or the comparison pairs the copy with a function of
-another name or leaves it ambiguous, the verdict is `several-copies`, and
-the accesses shown are those of every comparison of a copy of the name.
+copies of the name, or the comparison pairs a copy with a function of
+another name, with none, or leaves it ambiguous, the verdict is
+`several-copies`. The accesses shown are then those of every comparison of
+a copy of the name (a pair of two names counts for both), and every access
+of a copy compared with none that no such copy of the other side makes as
+well. With one copy on each side, a copy the analysis blocks or skips makes
+the verdict `unknown`, however the comparison pairs the other.

@@ -28,8 +28,8 @@ them:
   another name), `changed` (its name, other code, with the body similarity)
   or `renamed-changed`. A function no pair holds is `removed` or `added`
   where the other revision has no candidate for it, and `ambiguous` or
-  `added-ambiguous` with its candidates (`member::name`) where it has: a tie
-  is never settled by choice. With `--baseline`, each pinned archive or ELF
+  `added-ambiguous` with its candidates (`member::name`) where it has: apart
+  from the similarity prefilter's cut, a tie is never settled by choice. With `--baseline`, each pinned archive or ELF
   is compared with its namesake there; one the baseline lacks prints
   `# <id>: absent from the baseline`, and an artifact or namesake that
   cannot be read fails the run, naming it.

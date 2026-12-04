@@ -5,8 +5,9 @@
 //!
 //! 1. the same symbol name, unique in both revisions; with
 //!    [`Names::SymbolsThenDemangled`], then the same demangled name (without
-//!    crate disambiguators or legacy hashes), unique among the unpaired
-//!    functions of both;
+//!    crate disambiguators or legacy hashes), unique among all the functions
+//!    of both, where both functions are still unpaired: a name some other
+//!    function shares pairs nothing, even once that one is paired;
 //! 2. the same normalized body, unique among the unpaired functions;
 //! 3. the call graph: paired callers vote for the callees at corresponding
 //!    call positions, until no vote changes. Call lists of equal length
@@ -17,7 +18,13 @@
 //! 4. body similarity, accepted only as a mutual best: either above the
 //!    similarity minimum with a required margin over the second candidate, or
 //!    above a lower dominance floor while at least a fixed multiple of the
-//!    second candidate in both directions;
+//!    second candidate in both directions. Each left function is compared
+//!    with its prefiltered candidates only: the comparable unpaired right
+//!    functions (sizes within twice and sixteen bytes) whose shingles best
+//!    overlap its own, at most six. Where several
+//!    overlap equally at that cut, the higher places are kept, so a place
+//!    can decide which of them is compared; a function under four
+//!    instructions has no shingle and overlaps every other equally;
 //! 5. the neighbourhood: the functions a paired caller's counterpart calls,
 //!    and the callers of a paired callee's counterpart, are where an unpaired
 //!    function is expected. Each such relation supports a candidate; the
@@ -28,10 +35,14 @@
 //! pair leaves the candidate pools, so a later pass can find a function's
 //! counterpart once a closer rival has been paired elsewhere.
 //!
-//! Ambiguity is never resolved by choice: an unpaired function stays
-//! unpaired, and the correspondence names its candidates, the unpaired
-//! functions of the other side that share its name or its body, or whose
-//! body reaches the lowest similarity a similarity step accepts.
+//! Apart from the prefilter's cut, ambiguity is never resolved by choice:
+//! an unpaired function stays unpaired, and the correspondence names its
+//! candidates, every unpaired function of the other side that shares its
+//! name, its demangled name where `names` pairs by it, or its body, or
+//! whose body reaches the lowest similarity a similarity step accepts.
+//! Candidates are not prefiltered: every unpaired pair of bodies is
+//! compared, whatever their sizes, unless the tokens they have in common
+//! already bound their similarity below that floor.
 //!
 //! A function of no bytes has no body: it pairs by its name or the call
 //! graph alone, and no body makes it another's candidate. An unnamed
@@ -60,7 +71,7 @@ pub type Charge<'c, E> = dyn FnMut(u64) -> Result<(), E> + 'c;
 #[serde(rename_all = "kebab-case", tag = "kind", deny_unknown_fields)]
 pub enum Evidence {
     SameName,
-    /// The same demangled name, unique among the unpaired functions.
+    /// The same demangled name, unique among all the functions of each side.
     SameDemangledName,
     ExactBody,
     CallGraph,
@@ -104,7 +115,10 @@ pub struct Pair {
 }
 
 /// A function no pair holds, by its place, with the places of its
-/// candidates on the other side; none for a function only its side has.
+/// candidates: every unpaired function of the other side that shares its
+/// name, its demangled name where the correspondence pairs by it, or its
+/// body, or whose body reaches the lowest similarity a similarity step
+/// accepts. None where no unpaired function of the other side is one.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Unpaired {
     pub place: usize,
@@ -201,8 +215,14 @@ fn units(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
 }
 
-/// The work of one body comparison: both token sequences read.
+/// The work of one body comparison: every token of one against every
+/// token of the other, as [`similarity_ppm`] scans them.
 fn comparison(left: &Function, right: &Function) -> u64 {
+    units(left.tokens.len()).saturating_mul(units(right.tokens.len()))
+}
+
+/// The work of reading both token sequences once.
+fn reading(left: &Function, right: &Function) -> u64 {
     units(left.tokens.len()).saturating_add(units(right.tokens.len()))
 }
 
@@ -341,8 +361,9 @@ impl<'a> State<'a> {
         Ok(())
     }
 
-    /// Pair the functions whose demangled name is unique among the
-    /// unpaired functions of both sides.
+    /// Pair the unpaired functions whose demangled name is unique among all
+    /// the functions of both sides: no function is paired because its
+    /// namesakes were paired before it.
     fn pair_same_demangled_names<E>(&mut self, charge: &mut Charge<'_, E>) -> Result<(), E> {
         let unique = |nodes: Vec<Node<'a>>| {
             let mut seen: BTreeMap<String, Option<Node<'a>>> = BTreeMap::new();
@@ -355,13 +376,16 @@ impl<'a> State<'a> {
                 .filter_map(|(name, node)| node.map(|node| (name, node)))
                 .collect::<BTreeMap<String, Node<'a>>>()
         };
-        let lefts: Vec<Node<'a>> = self.unpaired_left().filter(named).collect();
-        let rights: Vec<Node<'a>> = self.unpaired_right().filter(named).collect();
+        let lefts: Vec<Node<'a>> = nodes(self.left).filter(named).collect();
+        let rights: Vec<Node<'a>> = nodes(self.right).filter(named).collect();
         charge(units(lefts.len()).saturating_add(units(rights.len())))?;
         let rights = unique(rights);
         let matches: Vec<(Node<'a>, Node<'a>)> = unique(lefts)
             .iter()
             .filter_map(|(name, left)| rights.get(name).map(|right| (*left, *right)))
+            .filter(|(left, right)| {
+                !self.pairs.contains_key(left) && !self.right_paired.contains(right)
+            })
             .collect();
         for (left, right) in matches {
             self.insert(left, right, Evidence::SameDemangledName, charge)?;
@@ -654,12 +678,13 @@ impl<'a> State<'a> {
         Ok(())
     }
 
-    /// Every unpaired function of each side with its candidates: the
-    /// unpaired functions of the other side that share its symbol name, its
-    /// demangled name where `names` pairs by it, or its body, and those of
-    /// its prefiltered candidates whose body reaches the lowest similarity a
-    /// similarity step accepts (the smaller of the minimum and the dominance
-    /// floor).
+    /// Every unpaired function of each side with its candidates: every
+    /// unpaired function of the other side that shares its symbol name, its
+    /// demangled name where `names` pairs by it, or its body, or whose body
+    /// reaches the lowest similarity a similarity step accepts (the smaller
+    /// of the minimum and the dominance floor). Every unpaired pair of
+    /// bodies is compared, unless the tokens they have in common bound
+    /// their similarity below that floor.
     fn unpaired<E>(
         &self,
         names: Names,
@@ -693,21 +718,34 @@ impl<'a> State<'a> {
         let mut candidates: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
         let mut back: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
         let floor = policy.minimum_ppm.min(policy.dominant_minimum_ppm);
-        let shingles = self.right_shingles(charge)?;
+        let bodies: Vec<(Node<'a>, Tokens)> = rights
+            .iter()
+            .filter(|node| bodied(node))
+            .map(|node| (*node, Tokens::of(node.function)))
+            .collect();
+        charge(
+            rights
+                .iter()
+                .map(|node| units(node.function.tokens.len()))
+                .fold(0, u64::saturating_add),
+        )?;
         for left in &lefts {
             let mut found: BTreeSet<usize> = BTreeSet::new();
             for key in keys(*left) {
                 found.extend(by_key.get(&key).into_iter().flatten());
             }
-            let similar = if bodied(left) {
-                Self::prefiltered(*left, &shingles, charge)?
-            } else {
-                Vec::new()
-            };
-            for right in similar {
-                charge(comparison(left.function, right.function))?;
-                if similarity_ppm(&left.function.tokens, &right.function.tokens) >= floor {
-                    found.insert(right.place);
+            if bodied(left) {
+                let tokens = Tokens::of(left.function);
+                charge(units(left.function.tokens.len()))?;
+                for (right, other) in &bodies {
+                    charge(reading(left.function, right.function))?;
+                    if !tokens.may_reach(other, floor) {
+                        continue;
+                    }
+                    charge(comparison(left.function, right.function))?;
+                    if similarity_ppm(&left.function.tokens, &right.function.tokens) >= floor {
+                        found.insert(right.place);
+                    }
                 }
             }
             for right in &found {
@@ -729,6 +767,45 @@ impl<'a> State<'a> {
                 .collect()
         };
         Ok([listed(&lefts, &mut candidates), listed(&rights, &mut back)])
+    }
+}
+
+/// The tokens of one body, counted, and how many there are.
+struct Tokens {
+    counts: HashMap<u64, usize>,
+    length: usize,
+}
+
+impl Tokens {
+    fn of(function: &Function) -> Self {
+        let mut counts: HashMap<u64, usize> = HashMap::new();
+        for token in &function.tokens {
+            let count = counts.entry(*token).or_default();
+            *count = count.saturating_add(1);
+        }
+        Self {
+            counts,
+            length: function.tokens.len(),
+        }
+    }
+
+    /// Whether a body of these tokens and one of `other`'s may be similar
+    /// to at least `floor` parts per million: a common subsequence holds no
+    /// more of a token than either body, so the tokens both hold bound the
+    /// similarity from above.
+    fn may_reach(&self, other: &Self, floor: u32) -> bool {
+        let shared: usize = self
+            .counts
+            .iter()
+            .map(|(token, count)| other.counts.get(token).map_or(0, |other| *count.min(other)))
+            .fold(0, usize::saturating_add);
+        // In a width that holds both products: the bound is 2 000 000 times
+        // the shared count over both lengths, and reaches the floor where it
+        // is at least the floor.
+        let wide = |count: usize| u128::try_from(count).unwrap_or(u128::MAX);
+        wide(shared).saturating_mul(2_000_000)
+            >= u128::from(floor)
+                .saturating_mul(wide(self.length).saturating_add(wide(other.length)))
     }
 }
 
@@ -1199,8 +1276,11 @@ mod tests {
 
     #[test]
     fn the_charge_counts_every_comparison() {
-        let left = [function("a.o", 1, "f", &[1, 2, 3, 4])];
-        let right = [function("a.o", 1, "g", &[1, 2, 3, 9])];
+        let tokens: Vec<u32> = (1..=30).collect();
+        let mut changed = tokens.clone();
+        changed[29] = 99;
+        let left = [function("a.o", 1, "f", &tokens)];
+        let right = [function("a.o", 1, "g", &changed)];
         let mut spent = 0_u64;
         let Ok(correspondence) = correlate::<Infallible>(
             &left,
@@ -1213,8 +1293,109 @@ mod tests {
             },
         );
         assert_eq!(correspondence.pairs.len(), 1);
-        // At least the one body comparison of the pair, both sequences read.
-        assert!(spent >= 8, "{spent}");
+        // At least the one body comparison of the pair, every token of one
+        // against every token of the other.
+        assert!(spent >= 30 * 30, "{spent}");
+    }
+
+    /// Six functions of three tokens each that share no token with one
+    /// another or with tokens under 100.
+    fn unrelated(from: usize) -> Vec<Function> {
+        (0..6_u32)
+            .map(|n| {
+                let first = 100 + 3 * n;
+                function(
+                    "u.o",
+                    from + n as usize,
+                    &format!("u{n}"),
+                    &[first, first + 1, first + 2],
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_candidate_the_prefilter_cuts_away_is_still_listed() {
+        // Under four instructions no function has a shingle: every overlap
+        // is nothing, and the prefilter keeps the six highest places.
+        let left = [function("a.o", 1, "old", &[1, 2, 3])];
+        let mut right = vec![function("a.o", 1, "new", &[1, 2, 4])];
+        right.extend(unrelated(2));
+        let correspondence = correspond(&left, &right, Names::Symbols);
+        assert!(correspondence.pairs.is_empty());
+        assert_eq!(correspondence.left, [unpaired(0, &[0])]);
+        let mut expected = vec![unpaired(0, &[0])];
+        expected.extend((1..7).map(|place| unpaired(place, &[])));
+        assert_eq!(correspondence.right, expected);
+    }
+
+    #[test]
+    fn a_candidate_of_another_size_is_listed_where_its_body_reaches_the_floor() {
+        let small: Vec<u32> = (1..=10).collect();
+        let large: Vec<u32> = (1..=10).chain(50..65).collect();
+        let left = [function("a.o", 1, "small", &small)];
+        let right = [function("a.o", 1, "large", &large)];
+        let correspondence = correspond(&left, &right, Names::Symbols);
+        assert!(correspondence.pairs.is_empty());
+        assert_eq!(correspondence.left, [unpaired(0, &[0])]);
+        assert_eq!(correspondence.right, [unpaired(0, &[0])]);
+    }
+
+    #[test]
+    fn a_demangled_name_another_function_shares_pairs_nothing() {
+        let first = "_ZN3foo4init17h1111111111111111E";
+        let second = "_ZN3foo4init17h2222222222222222E";
+        let third = "_ZN3foo4init17h3333333333333333E";
+        let left = [
+            function("a.o", 1, first, &[1, 2, 3, 4]),
+            function("a.o", 2, second, &[5, 6, 7, 8]),
+        ];
+        let right = [
+            function("a.o", 1, first, &[1, 2, 3, 4]),
+            function("a.o", 2, third, &[40, 41, 42, 43]),
+        ];
+        let correspondence = correspond(&left, &right, Names::SymbolsThenDemangled);
+        let pairs: Vec<(usize, usize, Evidence)> = correspondence
+            .pairs
+            .iter()
+            .map(|pair| (pair.left, pair.right, pair.evidence))
+            .collect();
+        assert_eq!(pairs, [(0, 0, Evidence::SameName)]);
+        assert_eq!(correspondence.left, [unpaired(1, &[1])]);
+        assert_eq!(correspondence.right, [unpaired(1, &[1])]);
+    }
+
+    /// The prefilter's cut among equal overlaps falls by place: of seven
+    /// right functions that overlap the left one equally (none has a
+    /// shingle), the six highest places are compared, and the most similar
+    /// one, at the lowest place, is not. Whether the cut keeps every tie is
+    /// the owner's question: it changes the pairs of lineage's space of
+    /// revisions. Kept here so that the change shows.
+    #[test]
+    fn a_tie_at_the_prefilter_cut_falls_by_place() {
+        let left = [function("a.o", 1, "old", &[1, 2, 3])];
+        let mut right = vec![function("a.o", 1, "best", &[1, 2, 3, 4])];
+        right.extend(unrelated(2).into_iter().take(5));
+        right.push(function("a.o", 7, "kept", &[1, 2, 99]));
+        let correspondence = correspond(&left, &right, Names::Symbols);
+        let pairs: Vec<(usize, usize, Evidence)> = correspondence
+            .pairs
+            .iter()
+            .map(|pair| (pair.left, pair.right, pair.evidence))
+            .collect();
+        assert_eq!(
+            pairs,
+            [(
+                0,
+                6,
+                Evidence::Dominant {
+                    ppm: 666_666,
+                    runner_up_ppm: 0
+                }
+            )]
+        );
+        assert!(correspondence.left.is_empty());
+        assert_eq!(correspondence.right[0], unpaired(0, &[]));
     }
 
     /// Every list of up to `length` items out of three.

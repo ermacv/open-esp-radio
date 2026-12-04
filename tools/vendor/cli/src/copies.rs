@@ -41,9 +41,11 @@ pub enum Verdict {
     StoredValueUnknown,
     /// A side holds several copies of the name (local functions of several
     /// objects, or one function in several archives), or the comparison
-    /// pairs the copy with a function of another name or leaves it
-    /// ambiguous: no copy is compared with its namesake on its own. The
-    /// accesses shown are those of every comparison of a copy.
+    /// pairs a copy with a function of another name, with none, or leaves
+    /// it ambiguous: no copy is compared with its namesake on its own. The
+    /// accesses shown are those of every comparison of a copy, and every
+    /// access of a copy compared with none that no such copy of the other
+    /// side makes as well.
     SeveralCopies,
     /// Both analyses are complete and only reads differ: which words are
     /// loaded, or which bits of a loaded word are used. Equivalent code can
@@ -56,7 +58,9 @@ pub enum Verdict {
     /// No access differs, but how many addresses each analysis leaves
     /// unresolved, or whether it is complete, does.
     UnresolvedDiffers,
-    /// A copy is not analyzed (blocked): its accesses are unknown.
+    /// A copy is not analyzed (blocked, or in code the analysis skips): its
+    /// accesses are unknown. With one copy on each side this holds however
+    /// the comparison pairs the other.
     Unknown,
     /// The analysis sees no difference; not a proof of equality.
     NoDifferenceSeen,
@@ -132,18 +136,69 @@ fn copies(inputs: &[Input]) -> Result<BTreeMap<String, Vec<String>>> {
     Ok(by_name)
 }
 
-/// What one comparison reports of a function of its old build.
+/// What one comparison reports of a copy of a name.
+#[derive(Clone)]
 enum Listed {
+    /// Compared with its namesake: how they differ.
     Changed(MmioFunctionChange),
+    /// Compared with its namesake: no difference seen, no sameness shown.
     Uncertain(MmioUncertainFunction),
-    /// Paired with a function of another name, or left ambiguous: compared
-    /// with no namesake. Whether each side's analysis is complete; an
-    /// ambiguous function's candidates are compared by none.
-    Elsewhere([bool; 2]),
+    /// Compared with a function of another name: how they differ, none
+    /// where no difference is seen, and whether each side's analysis is
+    /// complete and blocks neither.
+    Elsewhere {
+        removed: Vec<MmioAccess>,
+        added: Vec<MmioAccess>,
+        complete: [bool; 2],
+        analyzed: bool,
+    },
+    /// Compared with none: no counterpart, or ambiguous. Its build, its
+    /// accesses, whether its analysis is complete, and whether it is
+    /// analyzed.
+    Alone {
+        build: MmioBuild,
+        accesses: Vec<MmioAccess>,
+        complete: bool,
+        analyzed: bool,
+    },
 }
 
-/// One comparison's reported functions of its old build, by their symbol
-/// names, one entry a function, and the code it leaves unanalyzed.
+impl Listed {
+    /// Whether each side's analysis of this entry is complete: a copy
+    /// compared with none speaks for its own side alone.
+    fn complete(&self) -> [bool; 2] {
+        match self {
+            Listed::Changed(change) => change.complete,
+            Listed::Uncertain(uncertain) => uncertain.complete,
+            Listed::Elsewhere { complete, .. } => *complete,
+            Listed::Alone {
+                build: MmioBuild::Old,
+                complete,
+                ..
+            } => [*complete, true],
+            Listed::Alone {
+                build: MmioBuild::New,
+                complete,
+                ..
+            } => [true, *complete],
+        }
+    }
+
+    /// Whether no build blocks this entry's functions.
+    fn analyzed(&self) -> bool {
+        let analyzed =
+            |state: &[MmioFunctionState; 2]| !state.contains(&MmioFunctionState::Blocked);
+        match self {
+            Listed::Changed(change) => analyzed(&change.state),
+            Listed::Uncertain(uncertain) => analyzed(&uncertain.state),
+            Listed::Elsewhere { analyzed, .. } | Listed::Alone { analyzed, .. } => *analyzed,
+        }
+    }
+}
+
+/// One comparison's reported copies, under the symbol name of each, one
+/// entry a function a name (a pair of two names under both), and the code
+/// it leaves unanalyzed.
 struct Compared {
     listed: BTreeMap<String, Vec<Listed>>,
     /// `(input, member)` of each object a side leaves unanalyzed, the member
@@ -194,19 +249,43 @@ fn members(
         .collect())
 }
 
-/// The accesses `side` gives of every change `listed` holds, together.
-fn changed(
-    listed: &[Listed],
-    side: impl Fn(&MmioFunctionChange) -> &[MmioAccess],
-) -> Vec<MmioAccess> {
-    listed
-        .iter()
-        .filter_map(|entry| match entry {
-            Listed::Changed(change) => Some(side(change).iter().cloned()),
-            Listed::Uncertain(_) | Listed::Elsewhere(_) => None,
-        })
-        .flatten()
-        .collect()
+/// The accesses only one side's copies make, ROM then library: those of
+/// every comparison `listed` holds, and every access of a copy compared
+/// with none that no such copy of the other side makes as well.
+fn accesses(listed: &[Listed]) -> [Vec<MmioAccess>; 2] {
+    let mut compared: [Vec<MmioAccess>; 2] = [Vec::new(), Vec::new()];
+    let (mut old, mut new) = (Vec::new(), Vec::new());
+    for entry in listed {
+        match entry {
+            Listed::Changed(MmioFunctionChange { removed, added, .. })
+            | Listed::Elsewhere { removed, added, .. } => {
+                compared[0].extend(removed.iter().cloned());
+                compared[1].extend(added.iter().cloned());
+            }
+            Listed::Uncertain(_) => {}
+            Listed::Alone {
+                build, accesses, ..
+            } => match build {
+                MmioBuild::Old => old.extend(accesses.iter().cloned()),
+                MmioBuild::New => new.extend(accesses.iter().cloned()),
+            },
+        }
+    }
+    // An access copies of both sides make, each compared with none, is
+    // no difference: one of each such pair is taken away.
+    old.retain(
+        |access| match new.iter().position(|other| other == access) {
+            Some(at) => {
+                new.swap_remove(at);
+                false
+            }
+            None => true,
+        },
+    );
+    let [mut rom, mut library] = compared;
+    rom.extend(old);
+    library.extend(new);
+    [rom, library]
 }
 
 /// The verdict of one function from the comparison that lists it, or none.
@@ -238,6 +317,42 @@ fn verdict(
         writes(&change.removed, &change.added)
     };
     (verdict, change.complete)
+}
+
+/// The verdict of a name and whether each side is complete, from what the
+/// comparison lists of its copies, how many copies each side holds (ROM,
+/// library) and whether a side leaves one in code the analysis skips.
+fn judged(listed: &[Listed], copies: [usize; 2], unanalyzed: [bool; 2]) -> (Verdict, [bool; 2]) {
+    let (change, uncertain) = match listed {
+        [Listed::Changed(change)] => (Some(change), None),
+        [Listed::Uncertain(uncertain)] => (None, Some(uncertain)),
+        _ => (None, None),
+    };
+    let (mut verdict, mut complete) = verdict(change, uncertain);
+    // Several functions of the name, or one compared elsewhere: the
+    // accesses of every comparison, each side complete where every
+    // comparison is.
+    let several = !matches!(listed, [] | [Listed::Changed(_)] | [Listed::Uncertain(_)]);
+    if several {
+        for entry in listed {
+            for (complete, shown) in complete.iter_mut().zip(entry.complete()) {
+                *complete &= shown;
+            }
+        }
+    }
+    for (complete, unanalyzed) in complete.iter_mut().zip(unanalyzed) {
+        *complete &= !unanalyzed;
+    }
+    if copies.iter().any(|copies| *copies > 1) {
+        verdict = Verdict::SeveralCopies;
+    } else if unanalyzed.contains(&true) || !listed.iter().all(Listed::analyzed) {
+        // One copy on each side, one of them not analyzed: compared with
+        // nothing, however the comparison pairs the other.
+        verdict = Verdict::Unknown;
+    } else if several {
+        verdict = Verdict::SeveralCopies;
+    }
+    (verdict, complete)
 }
 
 /// How the differing accesses of two complete analyses differ: a store one
@@ -346,33 +461,81 @@ pub fn compare(
         });
         let [old_gaps, new_gaps] = diff.gaps;
         let mut listed: BTreeMap<String, Vec<Listed>> = BTreeMap::new();
+        // A pair of two names is a comparison of a copy of each.
+        let mut elsewhere = |old: String, new: String, entry: Listed| {
+            listed.entry(old).or_default().push(entry.clone());
+            listed.entry(new).or_default().push(entry);
+        };
+        let mut alone: Vec<(String, Listed)> = Vec::new();
+        let mut namesakes: Vec<(String, Listed)> = Vec::new();
         for change in diff.changes {
-            let (name, entry) = match &change.counterparts {
+            let analyzed = !change.state.contains(&MmioFunctionState::Blocked);
+            match &change.counterparts {
                 MmioCounterparts::Pair { old, new, .. } if old.name != new.name => {
-                    (old.name.clone(), Listed::Elsewhere(change.complete))
+                    elsewhere(
+                        old.name.clone(),
+                        new.name.clone(),
+                        Listed::Elsewhere {
+                            removed: change.removed.clone(),
+                            added: change.added.clone(),
+                            complete: change.complete,
+                            analyzed,
+                        },
+                    );
                 }
-                MmioCounterparts::Pair { old, .. } | MmioCounterparts::Old { function: old } => {
-                    (old.name.clone(), Listed::Changed(change))
+                MmioCounterparts::Pair { old, .. } => {
+                    namesakes.push((old.name.clone(), Listed::Changed(change.clone())));
                 }
-                MmioCounterparts::New { .. } => continue,
-            };
-            listed.entry(name).or_default().push(entry);
+                MmioCounterparts::Old { function } => alone.push((
+                    function.name.clone(),
+                    Listed::Alone {
+                        build: MmioBuild::Old,
+                        accesses: change.removed.clone(),
+                        complete: change.complete[0],
+                        analyzed,
+                    },
+                )),
+                MmioCounterparts::New { function } => alone.push((
+                    function.name.clone(),
+                    Listed::Alone {
+                        build: MmioBuild::New,
+                        accesses: change.added.clone(),
+                        complete: change.complete[1],
+                        analyzed,
+                    },
+                )),
+            }
         }
         for same in diff.uncertain {
-            let entry = if same.old.name == same.new.name {
-                Listed::Uncertain(same.clone())
+            let analyzed = !same.state.contains(&MmioFunctionState::Blocked);
+            if same.old.name == same.new.name {
+                namesakes.push((same.old.name.clone(), Listed::Uncertain(same)));
             } else {
-                Listed::Elsewhere(same.complete)
-            };
-            listed.entry(same.old.name).or_default().push(entry);
+                elsewhere(
+                    same.old.name,
+                    same.new.name,
+                    Listed::Elsewhere {
+                        removed: Vec::new(),
+                        added: Vec::new(),
+                        complete: same.complete,
+                        analyzed,
+                    },
+                );
+            }
         }
         for ambiguous in diff.ambiguous {
-            if ambiguous.build == MmioBuild::Old {
-                listed
-                    .entry(ambiguous.function.name)
-                    .or_default()
-                    .push(Listed::Elsewhere([ambiguous.complete, false]));
-            }
+            alone.push((
+                ambiguous.function.name,
+                Listed::Alone {
+                    build: ambiguous.build,
+                    accesses: ambiguous.accesses,
+                    complete: ambiguous.complete,
+                    analyzed: ambiguous.state != MmioFunctionState::Blocked,
+                },
+            ));
+        }
+        for (name, entry) in namesakes.into_iter().chain(alone) {
+            listed.entry(name).or_default().push(entry);
         }
         Ok(Compared {
             listed,
@@ -416,51 +579,23 @@ pub fn compare(
                 None => ("archives".to_owned(), &archives, library.clone()),
             };
             let listed = against.listed.get(&name).map_or(&[][..], Vec::as_slice);
-            let (change, uncertain) = match listed {
-                [Listed::Changed(change)] => (Some(change), None),
-                [Listed::Uncertain(uncertain)] => (None, Some(uncertain)),
-                _ => (None, None),
-            };
-            let (mut verdict, mut complete) = verdict(change, uncertain);
-            // Several functions of the name, or one compared elsewhere: the
-            // accesses of every comparison, each side complete where every
-            // comparison is.
-            let several = !matches!(listed, [] | [Listed::Changed(_)] | [Listed::Uncertain(_)]);
-            if several {
-                for entry in listed {
-                    let shown = match entry {
-                        Listed::Changed(change) => self::verdict(Some(change), None).1,
-                        Listed::Uncertain(uncertain) => self::verdict(None, Some(uncertain)).1,
-                        Listed::Elsewhere(complete) => *complete,
-                    };
-                    for (complete, shown) in complete.iter_mut().zip(shown) {
-                        *complete &= shown;
-                    }
-                }
-            }
             // A copy in code the analysis skips leaves its side incomplete,
             // whatever the comparison of the other copies shows.
             let unanalyzed = [
                 rom_copies.iter().any(|c| against.unanalyzed(0, c)),
                 other_copies.iter().any(|c| against.unanalyzed(1, c)),
             ];
-            for (complete, unanalyzed) in complete.iter_mut().zip(unanalyzed) {
-                *complete &= !unanalyzed;
-            }
-            if rom_copies.len() > 1 || other_copies.len() > 1 || several {
-                verdict = Verdict::SeveralCopies;
-            } else if change.is_none() && uncertain.is_none() && unanalyzed.contains(&true) {
-                // Unlisted: matched only where both sides analyzed it.
-                verdict = Verdict::Unknown;
-            }
+            let (verdict, complete) =
+                judged(listed, [rom_copies.len(), other_copies.len()], unanalyzed);
+            let [rom_only, library_only] = accesses(listed);
             functions.push(Function {
                 rom: rom_copies.join(" "),
                 libraries: library.clone(),
                 compared,
                 verdict,
                 complete,
-                rom_only: changed(listed, |change| &change.removed),
-                library_only: changed(listed, |change| &change.added),
+                rom_only,
+                library_only,
                 cited: cited.get(&name).cloned().unwrap_or_default(),
                 name,
             });

@@ -1,8 +1,8 @@
 //! One function identity across binaries. A function's [`fingerprint`] is
 //! its relocation-normalized code; [`correspond`] pairs the functions of two
 //! revisions or builds by name, body, call graph, similarity and
-//! neighbourhood, never by choice, and names the candidates of every
-//! function it leaves unpaired.
+//! neighbourhood, by choice only at its similarity prefilter's cut, and
+//! names the candidates of every function it leaves unpaired.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(

@@ -13,6 +13,12 @@ fn function(name: &str, code: &str, named: &str, tokens: &[u64]) -> Function {
     }
 }
 
+/// The entries of `old` against `new`, whose correspondence accounts for
+/// every function.
+fn compared(old: &[Function], new: &[Function]) -> Vec<Entry> {
+    compare(old, new).unwrap()
+}
+
 #[test]
 fn functions_are_classified_by_their_pair() {
     let old = [
@@ -29,7 +35,7 @@ fn functions_are_classified_by_their_pair() {
         function("edited", "c4b", "n4b", &[6, 7, 8, 0]),
         function("successor", "c6", "n6", &[10, 11, 12, 14]),
     ];
-    let entries = compare(&old, &new);
+    let entries = compared(&old, &new);
     let status = |name: &str| &entries.iter().find(|e| e.name == name).unwrap().status;
     assert_eq!(status("same"), &Status::Unchanged);
     assert_eq!(status("callees"), &Status::ReferencesRenamed);
@@ -87,7 +93,7 @@ fn a_changed_function_among_several_of_its_name_is_ambiguous() {
         candidates: candidates(&[("a.o", "f")]),
     };
     assert_eq!(
-        statuses(&compare(&old, &new)),
+        statuses(&compared(&old, &new)),
         [
             (
                 "a.o",
@@ -112,7 +118,7 @@ fn a_removed_function_is_the_new_name_of_a_successor_that_dominates() {
         member("a.o", "other", "c3", &[7, 7, 7, 7, 7, 7]),
     ];
     assert_eq!(
-        statuses(&compare(std::slice::from_ref(&gone), &new)),
+        statuses(&compared(std::slice::from_ref(&gone), &new)),
         [
             (
                 "a.o",
@@ -139,7 +145,7 @@ fn two_equally_similar_successors_are_the_candidates_of_an_ambiguous_function() 
         candidates: candidates(&[("a.o", "gone")]),
     };
     assert_eq!(
-        statuses(&compare(std::slice::from_ref(&gone), &new)),
+        statuses(&compared(std::slice::from_ref(&gone), &new)),
         [
             (
                 "a.o",
@@ -158,14 +164,14 @@ fn two_equally_similar_successors_are_the_candidates_of_an_ambiguous_function() 
 fn a_function_with_no_candidate_is_removed() {
     let gone = member("a.o", "gone", "c0", &[1, 2, 3, 4, 5, 6]);
     assert_eq!(
-        statuses(&compare(std::slice::from_ref(&gone), &[])),
+        statuses(&compared(std::slice::from_ref(&gone), &[])),
         [("a.o", "gone", &Status::Removed)]
     );
     // A new function paired with an old one is no candidate.
     let old = [gone, member("a.o", "kept", "c9", &[1, 2, 3, 4, 5, 7])];
     let new = [member("b.o", "kept", "c9", &[1, 2, 3, 4, 5, 7])];
     assert_eq!(
-        statuses(&compare(&old, &new)),
+        statuses(&compared(&old, &new)),
         [
             ("a.o", "gone", &Status::Removed),
             ("a.o", "kept", &Status::Unchanged)
@@ -184,7 +190,7 @@ fn two_functions_of_one_name_and_member_each_find_their_own_successor() {
         member("a.o", "near_first", "c2", &[1, 2, 3, 4, 5, 9]),
         member("a.o", "near_second", "c3", &[11, 12, 13, 14, 15, 19]),
     ];
-    let successors: Vec<_> = compare(&old, &new)
+    let successors: Vec<_> = compared(&old, &new)
         .into_iter()
         .filter_map(|entry| match entry.status {
             Status::RenamedChanged { new, .. } => Some(new),
@@ -207,7 +213,7 @@ fn a_renamed_function_is_one_whose_code_stands_under_a_name_the_old_revision_lac
         member("a.o", "three", "same", &[1, 2]),
     ];
     assert_eq!(
-        statuses(&compare(&old, &new)),
+        statuses(&compared(&old, &new)),
         [
             (
                 "a.o",
@@ -240,11 +246,11 @@ fn the_summary_counts_each_status_that_occurs_in_the_order_of_its_name() {
         function("also_same", "c7", "n7", &[1]),
     ];
     assert_eq!(
-        summary(&compare(&old, &new)),
+        summary(&compared(&old, &new)),
         "changed=1 references-renamed=1 renamed=1 renamed-changed=1 unchanged=2"
     );
-    assert_eq!(summary(&compare(&old[..1], &new[..1])), "unchanged=1");
-    assert_eq!(summary(&compare(&[], &[])), "");
+    assert_eq!(summary(&compared(&old[..1], &new[..1])), "unchanged=1");
+    assert_eq!(summary(&compared(&[], &[])), "");
 }
 
 /// Whether `status` pairs its old function with a new one.
@@ -267,12 +273,72 @@ fn a_new_function_whose_name_the_old_revision_has_is_reported() {
         member("a.o", "f", "c0", &[1, 2, 3, 4]),
         member("b.o", "f", "c1", &[5, 6, 7, 8]),
     ];
-    let entries = compare(&old, &new);
+    let entries = compared(&old, &new);
     assert!(
-        statuses(&entries)
-            .iter()
-            .any(|(member, name, _)| (*member, *name) == ("b.o", "f")),
+        statuses(&entries).contains(&("b.o", "f", &Status::Added)),
         "{entries:?}"
+    );
+}
+
+/// The old revision's two functions and the new revision's one, with a
+/// correspondence of nothing but `unpaired` for each side.
+fn accounted(
+    left: Vec<Unpaired>,
+    right: Vec<Unpaired>,
+) -> std::result::Result<Vec<Entry>, Integrity> {
+    let old = [
+        member("a.o", "f", "c0", &[1, 2, 3, 4]),
+        member("a.o", "g", "c1", &[5, 6, 7, 8]),
+    ];
+    let new = [member("a.o", "h", "c2", &[9, 10, 11, 12])];
+    entries(
+        &old,
+        &new,
+        &Correspondence {
+            pairs: vec![],
+            left,
+            right,
+        },
+    )
+}
+
+#[test]
+fn a_function_the_correspondence_does_not_account_for_is_an_integrity_error() {
+    let unpaired = |place, candidates: &[usize]| Unpaired {
+        place,
+        candidates: candidates.to_vec(),
+    };
+    assert!(
+        accounted(
+            vec![unpaired(0, &[]), unpaired(1, &[])],
+            vec![unpaired(0, &[])]
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        accounted(vec![unpaired(0, &[])], vec![unpaired(0, &[])]).map(|_| ()),
+        Err(Integrity::Unaccounted {
+            revision: Revision::Old,
+            place: 1
+        })
+    );
+    assert_eq!(
+        accounted(vec![unpaired(0, &[]), unpaired(1, &[])], vec![]).map(|_| ()),
+        Err(Integrity::Unaccounted {
+            revision: Revision::New,
+            place: 0
+        })
+    );
+    assert_eq!(
+        accounted(
+            vec![unpaired(0, &[1]), unpaired(1, &[])],
+            vec![unpaired(0, &[])]
+        )
+        .map(|_| ()),
+        Err(Integrity::CandidateOutside {
+            revision: Revision::Old,
+            place: 1
+        })
     );
 }
 
@@ -284,7 +350,7 @@ fn one_new_function_is_the_counterpart_of_one_old_function_at_most() {
         member("b.o", "f", "c1", &[1, 2, 3, 5]),
     ];
     let new = [member("c.o", "f", "c2", &[1, 2, 3, 6])];
-    let entries = compare(&old, &new);
+    let entries = compared(&old, &new);
     let pairs = entries.iter().filter(|entry| paired(&entry.status)).count();
     assert!(pairs <= 1, "{entries:?}");
 }
@@ -298,7 +364,7 @@ fn one_new_function_of_an_old_code_is_the_new_name_of_one_old_function_at_most()
         member("a.o", "two", "same", &[1, 2]),
     ];
     let new = [member("a.o", "three", "same", &[1, 2])];
-    let entries = compare(&old, &new);
+    let entries = compared(&old, &new);
     let pairs = entries.iter().filter(|entry| paired(&entry.status)).count();
     assert!(pairs <= 1, "{entries:?}");
 }
@@ -311,7 +377,7 @@ fn a_tie_of_similarity_is_never_settled_by_choice() {
         member("a.o", "f", "c1", &[1, 2, 3, 9]),
         member("c.o", "f", "c2", &[1, 2, 3, 8]),
     ];
-    let entries = compare(&old, &new);
+    let entries = compared(&old, &new);
     assert!(!paired(&entries[0].status), "{entries:?}");
     for wanted in ["a.o", "c.o"] {
         assert!(
@@ -331,7 +397,7 @@ fn a_tie_of_code_is_never_settled_by_choice() {
         member("a.o", "two", "same", &[1, 2]),
         member("a.o", "three", "same", &[1, 2]),
     ];
-    let entries = compare(&old, &new);
+    let entries = compared(&old, &new);
     assert!(!paired(&entries[0].status), "{entries:?}");
 }
 
@@ -346,7 +412,7 @@ fn the_report_renders_every_status_with_its_candidates() {
         member("a.o", "f", "c2", &[3, 4, 5, 9]),
         member("b.o", "f", "c3", &[3, 4, 5, 8]),
     ];
-    let entries = compare(&old, &new);
+    let entries = compared(&old, &new);
     assert_eq!(
         render(&entries, false),
         "a.o\tf\tambiguous\tcandidates a.o::f b.o::f\n\

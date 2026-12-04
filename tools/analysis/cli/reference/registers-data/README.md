@@ -327,10 +327,12 @@ and every unnamed function are entries of their own. The functions of the
 two builds are paired by the correspondence of
 [`oer-tools-analysis-function-identity`](../../../function-identity/README.md):
 the same symbol name unique in both builds, then the same demangled name
-(without crate disambiguators or legacy hashes) unique among the unpaired
-functions, the same relocation-normalized body, the call graph, body
-similarity and the neighbourhood. Each pair carries how it was established
-(`evidence`). A tie is never settled by choice: a function left unpaired
+(without crate disambiguators or legacy hashes) unique among all the
+functions of both builds, the same relocation-normalized body, the call
+graph, body similarity and the neighbourhood. Each pair carries how it was
+established (`evidence`). Apart from the similarity step's prefilter, which
+keeps six candidates by shingle overlap and among equal overlaps the
+higher places, a tie is never settled by choice: a function left unpaired
 whose other build has candidates for it (functions of its name, its
 demangled name or its body, or alike enough to be paired) is `ambiguous`,
 listed with its candidates where it or a candidate has MMIO accesses or is

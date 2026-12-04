@@ -61,7 +61,10 @@ branch targets inside the function stay significant; target symbol names do
 not. Similarity is the longest common subsequence of its per-instruction
 tokens relative to both lengths.
 
-Ambiguity is never resolved by choice. Duplicate names or bodies stay
+Apart from the similarity prefilter's cut, which among equal shingle
+overlaps keeps the higher places
+([correspondence](../../analysis/function-identity/README.md#correspondence)),
+ambiguity is never resolved by choice. Duplicate names or bodies stay
 unpaired unless their neighbourhoods tell them apart, and competing votes or
 tied candidates leave functions unpaired. A function that first appears after
 the named revision, or whose chain breaks, has no recovered name and needs a
