@@ -23,7 +23,9 @@ const ABI_ASSEMBLY: &[(&str, &[&str])] = &[
 
 // These source inputs are the text of the host analysis tests' committed
 // objects, assembled by hand with the pinned toolchain
-// (`tools/analysis/cli/tests/fixtures/README.md`), not linked into firmware.
+// (`tools/analysis/cli/tests/fixtures/README.md`), and of the stack
+// analysis' committed fixtures, which its toolchain test rebuilds
+// (`tools/image/stack/fixtures/README.md`), not linked into firmware.
 // Assembly inside string literals needs no exception.
 const HOST_COMPILER_FIXTURES: &[&str] = &[
     "tools/analysis/cli/tests/fixtures/argument_summaries.rs",
@@ -67,6 +69,17 @@ const HOST_COMPILER_FIXTURES: &[&str] = &[
     "tools/analysis/cli/tests/fixtures/stored_provenance.rs",
     "tools/analysis/cli/tests/fixtures/stored_scoped.rs",
     "tools/analysis/cli/tests/fixtures/unknown_stack.rs",
+    "tools/image/stack/fixtures/pcrel-another-use/main.rs",
+    "tools/image/stack/fixtures/pcrel-bypass-low/main.rs",
+    "tools/image/stack/fixtures/pcrel-bypass-store/main.rs",
+    "tools/image/stack/fixtures/pcrel-dead-value/main.rs",
+    "tools/image/stack/fixtures/pcrel-label-identity/main.rs",
+    "tools/image/stack/fixtures/pcrel-marker-8/main.rs",
+    "tools/image/stack/fixtures/pcrel-moved-base/main.rs",
+    "tools/image/stack/fixtures/pcrel-overwritten/main.rs",
+    "tools/image/stack/fixtures/pcrel-program/main.rs",
+    "tools/image/stack/fixtures/pcrel-store-low/main.rs",
+    "tools/image/stack/fixtures/pcrel-unknown-store/main.rs",
 ];
 
 fn allowed(package: &str, file: &str, instruction: &str) -> bool {

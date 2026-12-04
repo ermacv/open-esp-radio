@@ -978,23 +978,30 @@ impl Gates {
     }
 }
 
-/// Write `bytes` as the file `path` in `fs`, in place of one already there
-/// (as `std::fs::write`, with a new file for the old one's name).
+/// Write `bytes` as the file `path` in `fs`, a plain write as
+/// `std::fs::write` makes: a new file, or the one already there emptied and
+/// written. A directory under the name is refused.
 pub(crate) fn write_over(
     fs: &dyn oer_tools_os_durable::FileSystem,
     path: impl AsRef<Path>,
     bytes: impl AsRef<[u8]>,
 ) -> Result<()> {
     let path = path.as_ref();
-    match fs.remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("{}: {error}", path.display()).into());
+    let named = |error: std::io::Error| -> Box<dyn std::error::Error + Send + Sync> {
+        format!("{}: {error}", path.display()).into()
+    };
+    let mut file = match fs.open_append(path, oer_tools_os_durable::Creation::New) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let mut file = fs
+                .open_append(path, oer_tools_os_durable::Creation::Existing)
+                .map_err(named)?;
+            file.set_len(0).map_err(named)?;
+            file
         }
-        _ => {}
-    }
-    fs.create_new(path, oer_tools_os_durable::NEW_FILE_MODE)?
-        .write_all(bytes.as_ref())
-        .map_err(|error| format!("{}: {error}", path.display()).into())
+        Err(error) => return Err(named(error)),
+    };
+    file.write_all(bytes.as_ref()).map_err(named)
 }
 
 #[cfg(test)]
