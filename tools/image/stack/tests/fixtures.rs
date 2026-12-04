@@ -136,7 +136,7 @@ fn stripped(fixture: &Fixture, elf: &Path, directory: &Path) -> PathBuf {
 fn every_fixture_is_the_pinned_toolchains_build_of_its_sources() {
     let mut differ = Vec::new();
     for fixture in FIXTURES {
-        let directory = toolchain::build_directory("fixtures", fixture.name);
+        let directory = toolchain::build_directory("stack-fixtures", fixture.name);
         let elf = built(fixture, &directory);
         let output = stripped(fixture, &elf, &directory);
         if std::fs::read(&output).unwrap() != fixture.elf {

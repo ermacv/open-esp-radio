@@ -89,11 +89,11 @@ sections fails that test.
 To renew a fixture, run the test, and once it has failed on the mismatch,
 run the `cp` line it prints for that fixture from the checkout's root; it
 copies the one file `fixture.elf` of the fixture's build directory under
-`<target>/tmp/fixtures/` over the committed one (`<target>` is the Cargo
+`<target>/tmp/stack-fixtures/` over the committed one (`<target>` is the Cargo
 target directory, `target` unless `CARGO_TARGET_DIR` moves it):
 
 ```sh
 cargo test -p oer-tools-image-stack --test fixtures
-cp <target>/tmp/fixtures/<fixture>/fixture.elf \
+cp <target>/tmp/stack-fixtures/<fixture>/fixture.elf \
   tools/image/stack/fixtures/<fixture>/fixture.elf
 ```
