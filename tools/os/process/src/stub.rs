@@ -21,9 +21,8 @@
 //! | stub | `D` ended | how the group was ended, and the leader's status |
 //! | stub | `F` end failed | the operating system's error, what is left, and the leader's status where its exit was read |
 //!
-//! The stub serves only a channel its parent made as the stub's own
-//! effective user (the pair's peer credentials); on any other it starts
-//! nothing and answers nothing.
+//! The stub serves only a channel its parent made (the pair's peer
+//! credentials); on any other it starts nothing and answers nothing.
 //!
 //! The end of the channel without a message is the owner's death: the stub
 //! ends the group with the grace the spawn named. The stub runs in a
@@ -590,48 +589,26 @@ fn decode_start(bytes: &[u8], mut descriptors: std::vec::IntoIter<OwnedFd>) -> O
     })
 }
 
-/// Whether `channel` was made by this process's parent, running as this
-/// process's effective user: the stub serves no one else.
+/// Whether `channel` was made by this process's parent: the stub serves
+/// no one else.
 ///
-/// The peer credentials of one end of a socket pair (`SO_PEERCRED`) are
-/// the process that called `socketpair` and its effective user at that
-/// call. So this holds the stub to its owner wherever a privilege changes
-/// the user identifier: a caller that starts a binary with more rights
-/// (through `sudo`, or a set-user-ID file) with the hidden argument, on a
-/// pair the caller made, is refused, because the pair's maker either has
-/// another user or is not the stub's parent (`sudo` stays the parent of
-/// what it runs).
-///
-/// It does not establish which program made the pair. A process that made
-/// the pair and then became the stub's parent by `exec` keeps its
-/// identifier and is still the pair's maker; in this crate's use the maker
-/// is the tool itself, which made the pair and then started the stub. Nor
-/// does it hold for a privilege that leaves the user identifier as it is
-/// (file capabilities).
+/// The peer credentials of one end of a socket pair (`SO_PEERCRED`) name
+/// the process that called `socketpair`. In this crate's use that is the
+/// tool itself, which made the pair and then started the stub. It does not
+/// establish which program made the pair: a process that made the pair and
+/// then became the stub's parent by `exec` keeps its identifier and is
+/// still the pair's maker.
 fn made_by_parent(channel: BorrowedFd<'_>) -> bool {
     let Ok(peer) = rustix::net::sockopt::socket_peercred(channel) else {
         return false;
     };
-    serves(
-        Ours {
-            parent: rustix::process::getppid(),
-            user: rustix::process::geteuid(),
-        },
-        &peer,
-    )
+    serves(rustix::process::getppid(), &peer)
 }
 
-/// This process's parent and effective user, as [`serves`] weighs them.
-#[derive(Clone, Copy)]
-struct Ours {
-    parent: Option<Pid>,
-    user: rustix::process::Uid,
-}
-
-/// Whether a stub that is `ours` serves the channel `peer` made: its maker
-/// is this process's parent, and made it as this process's effective user.
-fn serves(ours: Ours, peer: &rustix::net::UCred) -> bool {
-    ours.parent == Some(peer.pid) && ours.user == peer.uid
+/// Whether a stub whose parent is `parent` serves the channel `peer` made:
+/// its maker is this process's parent.
+fn serves(parent: Option<Pid>, peer: &rustix::net::UCred) -> bool {
+    parent == Some(peer.pid)
 }
 
 /// The stub: read the start, start the child, answer, then serve the
@@ -1045,29 +1022,20 @@ mod tests {
     }
 
     #[test]
-    fn a_stub_serves_only_a_channel_its_parent_made_as_its_user() {
+    fn a_stub_serves_only_a_channel_its_parent_made() {
         use rustix::process::{Gid, Uid};
         let parent = Pid::from_raw(4242).unwrap();
         let other = Pid::from_raw(4243).unwrap();
-        let user = Uid::from_raw(1000);
-        let peer = |pid, uid| rustix::net::UCred {
+        let peer = |pid| rustix::net::UCred {
             pid,
-            uid,
+            uid: Uid::from_raw(1000),
             gid: Gid::from_raw(1000),
         };
-        let ours = Ours {
-            parent: Some(parent),
-            user,
-        };
-        assert!(serves(ours, &peer(parent, user)));
-        // Made by another process, as this user.
-        assert!(!serves(ours, &peer(other, user)));
-        // Made by the parent, as another user: a privilege between them.
-        assert!(!serves(ours, &peer(parent, Uid::ROOT)));
-        assert!(!serves(ours, &peer(parent, Uid::from_raw(65_534))));
+        assert!(serves(Some(parent), &peer(parent)));
+        // Made by another process.
+        assert!(!serves(Some(parent), &peer(other)));
         // A stub with no parent left serves no one.
-        let orphan = Ours { parent: None, user };
-        assert!(!serves(orphan, &peer(parent, user)));
+        assert!(!serves(None, &peer(parent)));
     }
 
     #[test]

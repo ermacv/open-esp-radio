@@ -19,12 +19,8 @@ standard streams cross the channel with `SCM_RIGHTS`, so nothing runs between `f
 `std` does, and no descriptor is left inheritable there. The stub runs in a
 process group of its own (neither the terminal's signals nor a signal to the
 tool's group reach it), sets no signal disposition and prints nothing. It
-serves only a channel its parent made as the stub's own effective user (the
-pair's `SO_PEERCRED`); on any other it starts nothing and answers nothing, so
-a binary that runs with more rights than its caller does not become "run
-any program with my rights" for whoever starts it with the hidden argument.
-This holds where a privilege changes the user identifier (`sudo`, a
-set-user-ID file), not where it leaves it (file capabilities).
+serves only a channel its parent made (the pair's `SO_PEERCRED`); on any
+other it starts nothing and answers nothing.
 
 The stub is started with the program's environment and directory, so what
 is meant for the program reaches the tool's own binary first: a variable of
@@ -228,8 +224,7 @@ Two more jobs have their one owner here:
   (`Moved`). A lock file on NFS or SMB is refused before the first request
   (`fstatfs`), and a granted lock whose file no longer has its name
   (`fstat`'s link count, `lstat` of the path) is taken again from the path,
-  three starts at most, or refused for a file the caller opened. The
-  refusals are `LockError`'s. Every advisory file lock of the host tools
+  three starts at most. The refusals are `LockError`'s. Every advisory file lock of the host tools
   goes through it. The lock asks the names of the file system (a path's
   file, and whether a file still holds its path's name) through a private
   seam: the host's file system is its one line held by no test, and the

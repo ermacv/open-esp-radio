@@ -1,18 +1,19 @@
-//! Hand a descriptor from a fixed launcher to its helper across `exec`.
+//! Adopt a descriptor a launcher passed across `exec` (systemd's socket
+//! activation of the LAB service).
 //!
-//! The launcher places a non-close-on-exec duplicate at the handoff's
-//! descriptor number; the helper adopts that descriptor exactly once, before
-//! it starts a thread, and clears the handoff's launch environment. This
-//! module is the only owner of the raw descriptor number and of that
-//! environment, which is what makes adopting the number sound.
+//! The launcher leaves the descriptor open, not close-on-exec, at the
+//! handoff's number; the program adopts it exactly once, before it starts a
+//! thread, and clears the handoff's launch environment. This module is the
+//! only owner of the raw descriptor number and of that environment, which
+//! is what makes adopting the number sound.
 
 use std::{
     fs::File,
-    os::fd::{AsFd, AsRawFd as _, FromRawFd as _, IntoRawFd as _, OwnedFd, RawFd},
+    os::fd::{FromRawFd as _, OwnedFd, RawFd},
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use rustix::io::{FdFlags, fcntl_dupfd_cloexec, fcntl_setfd};
+use rustix::io::{FdFlags, fcntl_setfd};
 
 use crate::Result;
 
@@ -29,13 +30,7 @@ pub struct LaunchHandoff {
 static ADOPTED: AtomicBool = AtomicBool::new(false);
 
 impl LaunchHandoff {
-    /// Leave a duplicate of `lease` open at the handoff's number for the next
-    /// `exec`.
-    pub fn pass(&self, lease: impl AsFd) -> Result<()> {
-        pass_at(lease, self.descriptor)
-    }
-
-    /// Take the launcher marker and the descriptor passed by [`Self::pass`].
+    /// Take the launcher marker and the descriptor the launcher passed.
     ///
     /// Call this first in the helper's `main`, before it starts any thread.
     pub fn adopt(&self, expected_marker: &str) -> Result<File> {
@@ -55,24 +50,13 @@ impl LaunchHandoff {
     }
 }
 
-fn pass_at(lease: impl AsFd, number: RawFd) -> Result<()> {
-    let slot = fcntl_dupfd_cloexec(lease, number)?;
-    if slot.as_raw_fd() != number {
-        return Err("provider lease descriptor slot is already in use".into());
-    }
-    fcntl_setfd(&slot, FdFlags::empty())?;
-    // The descriptor intentionally outlives this process image.
-    let _ = slot.into_raw_fd();
-    Ok(())
-}
-
 /// Own the inherited descriptor `number` and close it on any later `exec`.
 fn adopt_at(number: RawFd) -> Result<File> {
     if std::fs::symlink_metadata(format!("/proc/self/fd/{number}")).is_err() {
         return Err("generation helper did not inherit its provider lease descriptor".into());
     }
     // SAFETY: the descriptor is open (checked above) and was passed to this
-    // process for this owner by `pass`; `adopt` admits one caller through
+    // process for this owner by its launcher; `adopt` admits one caller through
     // `ADOPTED`, and nothing else in the process names the agreed number.
     let lease = unsafe { OwnedFd::from_raw_fd(number) };
     fcntl_setfd(&lease, FdFlags::CLOEXEC)?;

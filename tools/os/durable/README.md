@@ -1,4 +1,4 @@
-# Durable host files
+# Host files
 
 `oer-tools-os-durable` owns the file primitives every repository tool shares.
 Each one that touches a file takes the file system as a value its caller
@@ -12,12 +12,11 @@ nothing; it is the thin line to the disk, and no test reaches it.
 `Memory` is a tree of directories, files and symbolic links in the test's
 memory that answers each operation with the kernel's error numbers; a test
 fails a chosen operation (`fail`, `fail_after`: a refusal with an errno,
-or a write cut short), reads the paths each operation was asked for
-(`asked`) and crashes it (`crash`), which keeps a file's content as its
-handle last synced it and a directory's names as it was last synced. Its
-new files and directories take their mode less a umask of 0o022, and each
-node has an owner, `OWNER` (0:0) until `set_owner` gives it away. It has
-one caller, who may do anything: no mode or owner refuses an operation,
+or a write cut short) and reads the paths each operation was asked for
+(`asked`); a sync is recorded and changes nothing, since no crash of the
+host is modelled. Its new files and directories take their mode less a
+umask of 0o022, and each node has an owner, `OWNER` (0:0) until
+`set_owner` gives it away. It has one caller, who may do anything: no mode or owner refuses an operation,
 and a refusal is a `fail`. Its symbolic links (`symlink`,
 `create_symlink`) are followed as the kernel follows them, `..` included,
 and a resolution past 40 links is refused (`ELOOP`, `path_resolution(7)`);
@@ -25,29 +24,25 @@ a directory's names (`read_dir`) come sorted, where the host gives the
 kernel's order. The module's doc lists the rest of its differences from
 the host.
 
-- `atomic_write` and `atomic_json` replace a file atomically (the missing
-  directories created and each synced in the one that holds it, a
-  temporary file in the same directory, synced, renamed, then the
-  directory synced). The rename is the acceptance point: a failure before
-  it is `ReplaceError::NotReplaced` (the old file stays; the temporary is
-  removed, and the error names one it could not remove), the directory's
-  sync failing after it is `ReplaceError::NotKnownDurable` (the new file
-  is in place, not known to survive a crash);
+- `write`: a file written plainly, cut to empty or made at a mode in a
+  directory that exists; a write cut short leaves a part, which the next
+  write replaces;
 - `create_directories`: a directory chain created, and with
-  `Durability::Synced` synced link by link;
+  `Durability::Synced` synced link by link (the board journal's);
 - `jsonl`: JSON Lines logs whose records are committed by their newline.
-  `append` cuts a torn tail back to the last newline first, keeps the cut
-  bytes beside the log as `<log>.torn-at-<offset>-<unix ms>` and answers
-  the cut (`Repair`); it takes a `Durability`, `Synced` (the record synced,
-  a new log's name and the directories made for it too; a failed sync
-  fails the call, is not retried, and the record may or may not be on the
-  disk) or `Cached`, and the time a cut tail is kept under. `read_strict` answers the committed records and the
-  tail (`Committed`), refusing a committed line that does not parse;
-  `read_lossy` skips such lines; neither reads the tail as a record.
-  `retain_newest` keeps the newest records and `rewrite` replaces the
-  records its edit answers, keeping every other committed line byte for
-  byte; both write through `atomic_write` and cut a torn tail as `append`
-  does. The caller excludes a second writer;
+  `read_strict` answers the committed records, refusing a committed line
+  that does not parse; `read_lossy` skips such lines; neither reads the
+  bytes after the last newline as a record. `append` and `retain_newest`
+  are the board journal's (`oer_tools_lab_arbiter::journal`), its one
+  caller: `append` cuts a torn tail back to the last newline first, keeps
+  the cut bytes beside the log as `<log>.torn-at-<offset>-<unix ms>` and
+  answers the cut (`Repair`); it takes a `Durability`, `Synced` (the record
+  synced, a new log's name and the directories made for it too; a failed
+  sync fails the call, is not retried, and the record may or may not be on
+  the disk) or `Cached`, and the time a cut tail is kept under.
+  `retain_newest` keeps the newest records, cuts a torn tail as `append`
+  does, and replaces the log by a synced temporary renamed over it, the
+  directory synced after the rename. The caller excludes a second writer;
 - `sha256_file` and `sha256_bytes`, lowercase hex;
 - `unix_millis` and `unix_seconds`, wall-clock time;
 - `xdg`: the user's state directories. Every cache, store, lock directory and

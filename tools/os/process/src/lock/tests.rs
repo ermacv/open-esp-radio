@@ -253,33 +253,6 @@ fn a_released_lock_and_a_dropped_one_leave_the_file_free() {
 }
 
 #[test]
-fn a_caller_opened_file_whose_path_was_removed_is_refused_with_its_path() {
-    let names = Model::new();
-    let path = path("file.lock");
-    let file = names.open(&path).unwrap();
-    names.remove(&path);
-    match FileLock::caller_opened::<Option<FileLock>>(&names, file, &path, Mode::Exclusive, MOVED) {
-        Err(LockError::LostName { path: refused }) => assert_eq!(refused, path),
-        other => panic!("{other:?}"),
-    }
-}
-
-#[test]
-fn a_caller_opened_file_whose_path_names_another_file_is_refused_and_unlocked() {
-    let names = Model::new();
-    let path = path("file.lock");
-    let file = names.open(&path).unwrap();
-    let kept = file.try_clone().unwrap();
-    names.replace(&path);
-    match FileLock::caller_opened::<FileLock>(&names, file, &path, Mode::Exclusive, MOVED) {
-        Err(LockError::LostName { path: refused }) => assert_eq!(refused, path),
-        other => panic!("{other:?}"),
-    }
-    // The refused lock was given back: the file it locked is free.
-    assert!(rustix::fs::flock(&kept, FlockOperation::NonBlockingLockExclusive).is_ok());
-}
-
-#[test]
 fn a_file_that_loses_its_name_before_the_grant_is_replaced_by_the_path_s_file() {
     let names = Model::removing(Removes::Open(1));
     let path = path("file.lock");
@@ -298,50 +271,4 @@ fn a_file_that_loses_its_name_at_every_start_is_refused_after_the_last() {
         other => panic!("{other:?}"),
     }
     assert_eq!(names.opens.get(), STARTS);
-}
-
-/// The environment variable that names the role this binary plays: the
-/// child's own, set where it is spawned.
-const ROLE: &str = "OER_TOOLS_OS_PROCESS_TEST_ROLE";
-
-/// The handed-over descriptor's check, run by
-/// [`a_handed_over_descriptor_keeps_its_lock`] alone in a fresh process of
-/// this binary: no fork of another test holds a copy of its descriptors, so
-/// the lock ends when this process closes its last one.
-#[test]
-fn handed_over_role() {
-    if std::env::var_os(ROLE).is_none() {
-        return;
-    }
-    let names = Model::new();
-    let path = path("file.lock");
-    let file = names.open(&path).unwrap();
-    let lock =
-        FileLock::caller_opened::<Option<FileLock>>(&names, file, &path, Mode::Shared, MOVED)
-            .unwrap()
-            .unwrap();
-    let file = lock.into_file();
-    let retained = file.try_clone().unwrap();
-    assert!(!free_for_exclusive(&names, &path));
-    drop(file);
-    assert!(!free_for_exclusive(&names, &path));
-    drop(retained);
-    assert!(free_for_exclusive(&names, &path));
-}
-
-#[test]
-fn a_handed_over_descriptor_keeps_its_lock() {
-    let checked = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "lock::tests::handed_over_role",
-            "--test-threads=1",
-        ])
-        .env(ROLE, "handed-over")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .unwrap();
-    let report = String::from_utf8_lossy(&checked.stdout);
-    assert!(checked.status.success(), "{report}");
-    assert!(report.contains("1 passed"), "{report}");
 }

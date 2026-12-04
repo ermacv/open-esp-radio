@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Durable host files: atomic replacement, content digests, timestamps and the user's state directories"
+description = "Host files: plain writes, the board journal's JSON Lines log, content digests, timestamps and the user's state directories"
 
 [features]
 # The file system in memory (`Memory`) other packages' tests pass.
