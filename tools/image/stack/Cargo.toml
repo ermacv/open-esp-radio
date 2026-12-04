@@ -9,6 +9,8 @@ publish = false
 description = "Worst-case stack bounds of a static RV32 image from its machine code"
 
 [dependencies]
+# The ULEB128 reader of `.stack_sizes` records.
+gimli = { workspace = true, features = ["read-core"] }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-analysis-riscv-analysis = { path = "../../analysis/riscv-analysis" }
 oer-tools-analysis-riscv-decode = { path = "../../analysis/riscv-decode" }

@@ -129,19 +129,19 @@ impl TableEntries for ReadOnlyTables<'_, '_> {
     }
 }
 
+/// The ULEB128 value at `at`, refused when it does not fit 64 bits: a frame
+/// read with its high bits lost would be a bound too low.
 fn uleb128(bytes: &[u8], at: &mut usize) -> Result<u64> {
-    let mut value = 0u64;
-    for shift in (0..64).step_by(7) {
-        let byte = *bytes
-            .get(*at)
-            .ok_or_else(|| invalid("truncated .stack_sizes entry"))?;
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return Ok(value);
-        }
-    }
-    Err(invalid("oversized .stack_sizes value"))
+    let truncated = || invalid("truncated .stack_sizes entry");
+    let mut rest =
+        gimli::EndianSlice::new(bytes.get(*at..).ok_or_else(truncated)?, gimli::LittleEndian);
+    let before = rest.len();
+    let value = gimli::leb128::read::unsigned(&mut rest).map_err(|error| match error {
+        gimli::Error::BadUnsignedLeb128 => invalid(".stack_sizes value wider than 64 bits"),
+        _ => truncated(),
+    })?;
+    *at += before - rest.len();
+    Ok(value)
 }
 
 /// The compiler's frame record of each function: `.stack_sizes` entries of a

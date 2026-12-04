@@ -246,6 +246,17 @@ struct Rodata<'a> {
 
 /// An executable of `symbols` at `text_base` and `rodata`.
 fn built(text_base: u32, symbols: &[Symbol], rodata: &Rodata<'_>) -> Vec<u8> {
+    recorded(text_base, symbols, rodata, None)
+}
+
+/// [`built`] whose `.stack_sizes` holds `records` instead of the symbols'
+/// frames, when given.
+fn recorded(
+    text_base: u32,
+    symbols: &[Symbol],
+    rodata: &Rodata<'_>,
+    records: Option<&[u8]>,
+) -> Vec<u8> {
     let rodata_words = rodata.words;
     let objects = rodata.objects;
     let relocated = rodata.relocated;
@@ -266,6 +277,9 @@ fn built(text_base: u32, symbols: &[Symbol], rodata: &Rodata<'_>) -> Vec<u8> {
             sizes.extend_from_slice(&address.to_le_bytes());
             sizes.push(frame);
         }
+    }
+    if let Some(records) = records {
+        sizes = records.to_vec();
     }
     let mut strtab = vec![0u8];
     let mut symtab = vec![0u8; 16];
@@ -735,6 +749,39 @@ fn an_external_tail_does_not_hide_unknown_targets_stack_writes_or_decode_gaps() 
 fn frame_records_decode_with_uleb128_sizes() {
     let image = executable(&[leaf(Some(32))]);
     assert_eq!(stack_sizes(&image).unwrap(), BTreeMap::from([(TEXT, 32)]));
+}
+
+/// An executable of `leaf` whose `.stack_sizes` is one record of `leaf`'s
+/// address and the ULEB128 bytes `size`.
+fn leaf_recorded(size: &[u8]) -> Vec<u8> {
+    let mut records = TEXT.to_le_bytes().to_vec();
+    records.extend_from_slice(size);
+    let rodata = Rodata {
+        words: &[],
+        relocated: &[],
+        objects: &[],
+    };
+    recorded(TEXT, &[leaf(None)], &rodata, Some(&records))
+}
+
+#[test]
+fn a_frame_record_wider_than_64_bits_is_refused() {
+    // Ten bytes: nine with every low bit set, then the tenth's bit 0 (bit
+    // 63 of the value) is the last that fits.
+    let mut widest = vec![0xff; 9];
+    widest.push(0x01);
+    assert_eq!(
+        stack_sizes(&leaf_recorded(&widest)).unwrap(),
+        BTreeMap::from([(TEXT, u64::MAX)])
+    );
+    // Its bit 1 would be bit 64: dropped, the value would read 2^63 - 1.
+    let mut wider = vec![0xff; 9];
+    wider.push(0x02);
+    let error = stack_sizes(&leaf_recorded(&wider)).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Integrity);
+    // A value whose continuation runs past the section is truncated.
+    let error = stack_sizes(&leaf_recorded(&[0x80])).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Integrity);
 }
 
 /// `slli a0, a0, 2; lui a2, %hi(RODATA); addi a2, a2, 0; add a0, a0, a2;
