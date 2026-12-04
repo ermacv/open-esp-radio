@@ -29,35 +29,6 @@ pub enum UnknownUse {
     IncomingPath,
 }
 
-impl UnknownUse {
-    /// The fact a later analysis would need to discharge this class.
-    pub fn missing_fact(self) -> &'static str {
-        match self {
-            Self::NonExactAddress => "exact entry value without addend, odd bit or interior offset",
-            Self::UnsupportedRelocation => "semantics of the address relocation",
-            Self::MissingStorageType => "one typed function-pointer field at the static word",
-            Self::UnpairedMaterialization => {
-                "a proven materialization pair (absolute HI20/LO12 pairs require adjacency)"
-            }
-            Self::ForeignCode => "instruction owner in the address use's ELF",
-            Self::UnsupportedMaterialization => "exact address in the same destination register",
-            Self::ControlFlow => "all uses across the control-flow boundary",
-            Self::UnknownWrite => "one typed field at the word store's PC and memory operand",
-            Self::EscapedValue => "type-preserving destination of the register read",
-            Self::IncompleteLifetime => "all reads through the end of the register's lifetime",
-            Self::NoStorage => "at least one proven typed storage use",
-            Self::InvalidPcRelativePair => {
-                "one known HI20 selected by the low label's section and identity"
-            }
-            Self::UnresolvedTarget => "resolved RV32 target of the normalized materialization",
-            Self::RegisterClobbered => "the AUIPC value reaches ADDI without a base-register write",
-            Self::IncomingPath => {
-                "every incoming path executes the materialization before this use"
-            }
-        }
-    }
-}
-
 /// Every use has either concrete storage types or one specific unknown reason.
 #[derive(Debug)]
 pub enum StorageEvidence {
@@ -100,13 +71,12 @@ pub struct PcRelativeUse {
     pub unknown: Option<UnknownUse>,
 }
 
-/// Prepared once for both resolvers and diagnostics. Borrowing the image,
+/// Prepared once for the resolver and diagnostics. Borrowing the image,
 /// analysis and types prevents mixing DIE/section identities across ELFs.
 pub struct FunctionPointerAudit<'a, 'elf> {
     pub(super) image: &'a ImageFacts<'elf>,
     pub(super) analysis: &'a Analysis,
     pub(super) types: &'a TypeFacts,
-    pub(super) locations: Locations,
     pub(super) uses: BTreeMap<u32, Vec<AddressUseAudit>>,
     pc_relative: Vec<PcRelativeUse>,
 }
@@ -403,7 +373,6 @@ pub fn audit_function_addresses<'a, 'elf>(
         image,
         analysis,
         types,
-        locations,
         uses,
         pc_relative,
     })

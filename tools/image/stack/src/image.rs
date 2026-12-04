@@ -277,7 +277,7 @@ impl OpenGraph {
         ledger: &mut Ledger<'_>,
         control: &mut dyn RunControl,
     ) -> Result<()> {
-        if oer_tools_analysis_riscv_analysis::writes::closes_local_graph(record) {
+        if oer_tools_analysis_riscv_analysis::closes_local_graph(record) {
             return Ok(());
         }
         let (site, eligible) = match record {

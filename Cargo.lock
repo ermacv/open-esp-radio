@@ -2756,7 +2756,6 @@ dependencies = [
 name = "oer-tools-image-stack"
 version = "0.1.0"
 dependencies = [
- "clap",
  "gimli",
  "object",
  "oer-chips-family-facts",
@@ -2767,7 +2766,6 @@ dependencies = [
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-analysis-riscv-program",
- "oer-tools-chip-profile",
  "serde",
  "tempfile",
  "toml",

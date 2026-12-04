@@ -10350,12 +10350,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/riscv-analysis/src/lib.rs",
-        "clippy::match_wildcard_for_single_variants",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/lib.rs",
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
@@ -10403,12 +10397,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/stack_context.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
         "tools/analysis/riscv-analysis/src/tables.rs",
         "clippy::too_many_arguments",
         2,
@@ -10430,36 +10418,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "tools/analysis/riscv-analysis/src/values/alignment/relations.rs",
         "clippy::too_many_arguments",
         4,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/values/contextual.rs",
-        "clippy::too_many_arguments",
-        2,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/values/word.rs",
-        "clippy::too_many_arguments",
-        2,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/writes.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/writes/context.rs",
-        "clippy::too_many_arguments",
-        3,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/writes/word.rs",
-        "clippy::too_many_arguments",
-        5,
         "unknown, to read",
     ),
     (
@@ -10969,7 +10927,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/image/stack/src/lib.rs",
         "clippy::too_many_arguments",
-        3,
+        2,
         "unknown, to read",
     ),
     (
@@ -11469,18 +11427,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "adopts the port descriptor serialport hands over",
-    ),
-    (
-        "tools/pins/artifacts/src/artifacts/conformance.rs",
-        "dead_code",
-        1,
-        "the test assembles each suite for it",
-    ),
-    (
-        "tools/pins/artifacts/src/lib.rs",
-        "clippy::allow_attributes",
-        1,
-        "host tool: the rule covers the code an image reaches",
     ),
     (
         "tools/pins/artifacts/src/lib.rs",

@@ -1,15 +1,16 @@
 //! Where the typed-location consumers can ask, from the instruction pass
 //! alone, before the locations are read. Each rule covers one consumer:
 //!
-//! - `value_field` asks at an unresolved transfer's site;
-//! - `fields` asks at a target load's site, at each witness of its base, and
-//!   at each word store (and the instruction after it) in the straight-line
-//!   lifetime of a register an address-use low materializes ([`lifetime`]);
+//! - `fields` asks at each word store (and the instruction after it) in the
+//!   straight-line lifetime of a register an address-use low materializes
+//!   ([`lifetime`]);
 //! - `waker_register` asks, from a PC of a function that has target loads up
 //!   to a transfer's end, within that function.
 //!
-//! Each rule is a superset of the consumer's own conditions: a transfer,
-//! load, witness or store the consumer skips still adds its PC.
+//! Each rule is a superset of the consumer's own conditions: a store the
+//! consumer skips still adds its PC. The points at an unresolved transfer's
+//! site, at a target load's site and at each witness of its base serve no
+//! consumer.
 use super::audit::lifetime;
 use crate::Analysis;
 use crate::dwarf::locations::LocationQueries;
