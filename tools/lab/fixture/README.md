@@ -28,11 +28,15 @@ generation, perhaps without the receipt: admission and the dry run refuse
 it, naming the apply, and the next apply of any bundle first verifies what
 is installed as that generation (by its manifest, or by the bundle itself
 when it is the same) and writes its receipt again, then installs as usual. A
-generation that does not verify is backed out as the in-run rollback does:
-`current` is switched back to the generation the receipt proves, or removed
-when there is none, the generation is removed, and the stable entries and
-policy its manifest proves the installer's are the selected bundle's to
-replace. A generation an earlier installer wrote has no manifest: applying
+generation that does not verify is backed out as the in-run rollback does.
+When its manifest proves every stable entry and the policy its own, or
+already the earlier generation's, the earlier generation's entries and
+policy are put back from its directory, or, with no earlier generation,
+they are removed. Then `current` is switched back to the generation the
+receipt proves, or removed, and the generation is removed. A back-out cut
+short is done again by the next apply. A receipt whose generation is gone
+is refused, naming it: removing the receipt makes the next apply a fresh
+installation. A generation an earlier installer wrote has no manifest: applying
 its own bundle verifies it, and any other apply backs it out, after which
 what it cannot prove is refused with its remedies. A run
 cut before its commit leaves stable paths or a policy the installer cannot

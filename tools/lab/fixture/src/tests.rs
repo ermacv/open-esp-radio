@@ -557,8 +557,10 @@ fn six_artifact_installation() -> (Memory, Bundle) {
     )
     .unwrap();
     let policy = Path::new("/etc/sudoers.d/open-radio-net");
-    fs.put(policy, b"# installed schema-15 policy\n").unwrap();
-    fs.set_mode(policy, 0o440).unwrap();
+    for path in [policy, &generation.join("sudoers.policy")] {
+        fs.put(path, b"# installed schema-15 policy\n").unwrap();
+        fs.set_mode(path, 0o440).unwrap();
+    }
     let receipt = InstallResult {
         schema: RECEIPT_SCHEMA,
         provider: old.provider,
@@ -1303,6 +1305,117 @@ fn a_generation_cut_past_its_commit_that_does_not_verify_is_backed_out_for_the_n
         assert!(transactions(&fs).is_empty());
         assert!(admit(&fs).is_ok(), "upgrade {upgrade}");
     }
+}
+
+/// An upgrade from six, or a fresh installation, with the bundle "broken"
+/// cut at `Activated`, and effects that refuse its helper's capabilities
+/// from now on; the earlier generation, if any.
+fn cut_broken(upgrade: bool) -> (Memory, Option<Bundle>, InMemory, TestEffects) {
+    let (fs, earlier) = if upgrade {
+        let (fs, old) = six_artifact_installation();
+        (fs, Some(old))
+    } else {
+        (system(), None)
+    };
+    let (broken_bundle, broken) = make_bundle(&fs, Provider::LinuxNet, "broken");
+    cut_at(&fs, &broken_bundle, Stage::Activated);
+    let mut effects = TestEffects::passing(&fs);
+    effects.refuse_capabilities = Some(broken.generation);
+    (fs, earlier, broken_bundle, effects)
+}
+
+#[test]
+fn the_broken_bundle_applied_again_after_its_cut_rolls_back_as_without_the_cut() {
+    for upgrade in [false, true] {
+        let (fs, earlier, broken_bundle, mut effects) = cut_broken(upgrade);
+        let again = test_apply(&fs, &broken_bundle, &mut effects);
+        assert_eq!(again.state, InstallState::RolledBack, "upgrade {upgrade}");
+        match &earlier {
+            // The earlier generation, its entries and its policy are
+            // installed again, and admitted.
+            Some(earlier) => {
+                assert_eq!(
+                    current(&fs),
+                    PathBuf::from("generations").join(&earlier.generation)
+                );
+                assert!(admit(&fs).is_ok());
+            }
+            // Nothing of the broken installation is left.
+            None => {
+                assert_eq!(fs.kind(&state("current")).unwrap(), None);
+                for spec in Provider::LinuxNet.artifact_specs() {
+                    assert_eq!(fs.kind(Path::new(spec.target)).unwrap(), None);
+                }
+                assert_eq!(
+                    fs.kind(Path::new("/etc/sudoers.d/open-radio-net")).unwrap(),
+                    None
+                );
+            }
+        }
+        // The good bundle installs with no person.
+        let (fixed_bundle, fixed) = make_bundle(&fs, Provider::LinuxNet, "fixed");
+        let installed = test_apply(&fs, &fixed_bundle, &mut effects);
+        assert_eq!(
+            installed.state,
+            InstallState::SoftwareVerified,
+            "upgrade {upgrade}"
+        );
+        assert_eq!(installed.generation, fixed.generation);
+        assert!(admit(&fs).is_ok(), "upgrade {upgrade}");
+    }
+}
+
+#[test]
+fn a_back_out_cut_short_is_done_again_by_the_next_apply() {
+    // A back-out that had put one launcher back when it was cut.
+    let (fs, earlier, _, mut effects) = cut_broken(true);
+    let earlier = earlier.unwrap();
+    let launcher = earlier
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.role.is_launcher())
+        .unwrap();
+    fs.copy(
+        &state("generations")
+            .join(&earlier.generation)
+            .join(&launcher.file_name),
+        &launcher.target,
+    )
+    .unwrap();
+    installer_owns(&fs, &launcher.target);
+    let (fixed_bundle, _) = make_bundle(&fs, Provider::LinuxNet, "fixed");
+    let installed = test_apply(&fs, &fixed_bundle, &mut effects);
+    assert_eq!(installed.state, InstallState::SoftwareVerified);
+    assert_eq!(installed.previous_generation, Some(earlier.generation));
+    assert!(admit(&fs).is_ok());
+}
+
+#[test]
+fn an_earlier_generation_that_is_gone_is_refused_with_its_remedy() {
+    let (fs, earlier, _, mut effects) = cut_broken(true);
+    let earlier = earlier.unwrap();
+    let directory = state("generations").join(&earlier.generation);
+    fs.remove_dir_all(&directory).unwrap();
+    let (fixed_bundle, _) = make_bundle(&fs, Provider::LinuxNet, "fixed");
+    let refused = try_apply(&fs, &fixed_bundle, OPERATOR, &mut effects)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.starts_with(&format!(
+            "the receipt {STATE}/receipt.json names generation {}, whose directory {} is \
+             missing or does not verify (",
+            earlier.generation,
+            directory.display()
+        )) && refused
+            .ends_with("remove the receipt, and the next apply installs as a fresh installation"),
+        "{refused}"
+    );
+    // Done as it says, the next apply installs.
+    fs.remove_file(&state("receipt.json")).unwrap();
+    let installed = test_apply(&fs, &fixed_bundle, &mut effects);
+    assert_eq!(installed.state, InstallState::SoftwareVerified);
+    assert_eq!(installed.previous_generation, None);
+    assert!(admit(&fs).is_ok());
 }
 
 #[test]

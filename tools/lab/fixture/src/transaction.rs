@@ -530,6 +530,7 @@ pub(crate) mod linux {
                             generation,
                             manifest.ok().as_ref(),
                             &*failed,
+                            effects,
                         )?);
                     }
                     (Ok(()), Err(error)) => return Err(error),
@@ -755,11 +756,14 @@ pub(crate) mod linux {
     }
 
     /// Back out `generation`, which a run cut after its commit selected and
-    /// which `failed` to verify, as the in-run rollback does: `current` is
-    /// switched back to the generation the receipt proves, or removed when
-    /// there is none, and the generation is removed. The stable entries
-    /// and the policy its `manifest` proves the installer's are the next
-    /// installation's to replace; anything else is classified as usual.
+    /// which `failed` to verify, as the in-run rollback does. When every
+    /// stable entry and the policy is `generation`'s, as its `manifest`
+    /// proves, or already the earlier generation's (a back-out cut short),
+    /// the earlier generation's are put back from its directory, or, with
+    /// no earlier generation, they are removed. Then `current` is switched
+    /// back to the generation the receipt proves, or removed when there is
+    /// none, and the generation is removed. Entries it cannot prove are
+    /// left, and the installation is classified as usual, which names each.
     fn back_out(
         fs: &dyn FileSystem,
         layout: &Layout,
@@ -767,28 +771,33 @@ pub(crate) mod linux {
         generation: &str,
         manifest: Option<&Bundle>,
         failed: &(dyn std::error::Error + Send + Sync),
+        effects: &mut impl Effects,
     ) -> Result<ExistingInstallation> {
         let earlier = earlier_generation(fs, layout, provider)?;
-        let proven = manifest.is_some_and(|installed| {
-            policy_bytes(installed).is_ok_and(|policy| {
-                let receipt = receipt_of(installed, &policy, "", None);
-                unproven(fs, layout, provider, Some((generation, &receipt)))
-                    .is_ok_and(|unproven| unproven.is_empty())
-            })
-        });
+        let proven = match manifest {
+            Some(installed) => {
+                backed_out_entries(fs, layout, provider, installed, earlier.as_ref())?
+            }
+            None => false,
+        };
+        if proven {
+            put_back(fs, layout, provider, earlier.as_ref(), effects)?;
+        }
         match &earlier {
-            Some(earlier) => switch_current(fs, layout, earlier)?,
+            Some((earlier, _)) => switch_current(fs, layout, earlier)?,
             None => fs.remove_file(&layout.current())?,
         }
         fs.remove_dir_all(&layout.generations().join(generation))?;
         eprintln!(
             "fixture: generation {generation}, which a run cut after its commit selected, does \
              not verify ({failed}); it is removed, and {} is selected again",
-            earlier.as_deref().unwrap_or("no generation")
+            earlier
+                .as_ref()
+                .map_or("no generation", |(earlier, _)| earlier.as_str())
         );
         if proven {
             Ok(match earlier {
-                Some(earlier) => ExistingInstallation::Versioned(earlier),
+                Some((earlier, _)) => ExistingInstallation::Versioned(earlier),
                 None => ExistingInstallation::Fresh,
             })
         } else {
@@ -796,18 +805,215 @@ pub(crate) mod linux {
         }
     }
 
-    /// The generation the installed receipt proves, before the one
-    /// `current` names: none when there is no receipt, or one cut short.
+    /// Whether every stable entry and the policy is absent, `installed`'s
+    /// (the generation backed out, by its manifest) or `earlier`'s (by its
+    /// receipt): the entries a back-out may put back or remove.
+    fn backed_out_entries(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        provider: Provider,
+        installed: &Bundle,
+        earlier: Option<&(String, InstallResult)>,
+    ) -> Result<bool> {
+        for spec in provider.artifact_specs() {
+            let target = Path::new(spec.target);
+            let parent = target.parent().ok_or("stable target has no parent")?;
+            require_existing_secure_parent(fs, layout, parent)?;
+            if fs.kind(target)?.is_none() {
+                continue;
+            }
+            let of = |artifacts: &[Artifact]| {
+                artifacts
+                    .iter()
+                    .find(|artifact| artifact.role == spec.role)
+                    .map(|artifact| entry_is(fs, layout, target, artifact))
+                    .transpose()
+                    .map(|is| is == Some(true))
+            };
+            let earlier_one = match earlier {
+                Some((_, receipt)) => of(&receipt.artifacts)?,
+                None => false,
+            };
+            if !of(&installed.artifacts)? && !earlier_one {
+                return Ok(false);
+            }
+        }
+        let policy = layout.policy(provider);
+        require_existing_secure_parent(
+            fs,
+            layout,
+            policy.parent().ok_or("policy target has no parent")?,
+        )?;
+        match fs.symlink_metadata(&policy) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+            Err(error) => Err(error.into()),
+            Ok(metadata) if metadata.kind == Kind::File => {
+                require_secure_file(fs, layout, &policy, 0o440)?;
+                let digest = oer_tools_os_durable::sha256_bytes(&fs.read(&policy)?);
+                Ok(
+                    digest == oer_tools_os_durable::sha256_bytes(&policy_bytes(installed)?)
+                        || earlier.is_some_and(|(_, receipt)| digest == receipt.policy_sha256),
+                )
+            }
+            Ok(_) => Ok(false),
+        }
+    }
+
+    /// Whether the stable entry `target` is `artifact`'s: a launcher by its
+    /// owner, mode and digest, any other a link to `current`.
+    fn entry_is(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        target: &Path,
+        artifact: &Artifact,
+    ) -> Result<bool> {
+        let metadata = fs.symlink_metadata(target)?;
+        if artifact.role.is_launcher() {
+            Ok(metadata.kind == Kind::File
+                && metadata.uid == layout.expected_uid
+                && metadata.gid == layout.expected_gid
+                && metadata.mode & 0o777 == artifact.mode
+                && oer_tools_os_durable::sha256_bytes(&fs.read(target)?) == artifact.sha256)
+        } else {
+            Ok(metadata.kind == Kind::Link
+                && fs.read_link(target)? == layout.current().join(&artifact.file_name))
+        }
+    }
+
+    /// Put back `earlier`'s stable entries and policy from its directory,
+    /// each written beside its path and renamed over it, and remove the
+    /// entries of roles it lacks; with no earlier generation, remove every
+    /// stable entry and the policy.
+    fn put_back(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        provider: Provider,
+        earlier: Option<&(String, InstallResult)>,
+        effects: &mut impl Effects,
+    ) -> Result<()> {
+        let policy = layout.policy(provider);
+        let Some((generation, receipt)) = earlier else {
+            for target in provider
+                .artifact_specs()
+                .iter()
+                .map(|spec| Path::new(spec.target))
+                .chain([policy.as_path()])
+            {
+                match fs.remove_file(target) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            return effects.validate_effective(layout);
+        };
+        let directory = layout.generations().join(generation);
+        for (index, spec) in provider.artifact_specs().iter().enumerate() {
+            let target = Path::new(spec.target);
+            match receipt
+                .artifacts
+                .iter()
+                .find(|artifact| artifact.role == spec.role)
+            {
+                Some(artifact) if spec.role.is_launcher() => replace_from(
+                    fs,
+                    layout,
+                    &directory.join(&artifact.file_name),
+                    target,
+                    artifact.mode,
+                    &format!("back-out-{index}"),
+                )?,
+                Some(artifact) => atomic_symlink(
+                    fs,
+                    &layout.current().join(&artifact.file_name),
+                    target,
+                    &format!("back-out-{index}"),
+                )?,
+                None => match fs.remove_file(target) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                },
+            }
+        }
+        let earlier_policy = directory.join("sudoers.policy");
+        if oer_tools_os_durable::sha256_bytes(
+            &fs.read(&earlier_policy)
+                .map_err(|error| format!("{}: {error}", earlier_policy.display()))?,
+        ) != receipt.policy_sha256
+        {
+            return Err(format!(
+                "the earlier generation's policy {} is not the one its receipt names",
+                earlier_policy.display()
+            )
+            .into());
+        }
+        replace_from(
+            fs,
+            layout,
+            &earlier_policy,
+            &policy,
+            0o440,
+            "back-out-policy",
+        )?;
+        effects.validate_effective(layout)
+    }
+
+    /// Copy `source` beside `target` as a temporary of `uid`, `gid` and
+    /// `mode`, renamed over it.
+    fn replace_from(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        source: &Path,
+        target: &Path,
+        mode: u32,
+        name: &str,
+    ) -> Result<()> {
+        let parent = target.parent().ok_or("restore target has no parent")?;
+        let temporary = parent.join(format!("{TEMPORARY}{name}"));
+        match fs.remove_file(&temporary) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        fs.copy(source, &temporary)?;
+        set_owner_mode(
+            fs,
+            &temporary,
+            layout.expected_uid,
+            layout.expected_gid,
+            mode,
+        )?;
+        require_secure_file(fs, layout, &temporary, mode)?;
+        fs.rename(&temporary, target)?;
+        Ok(())
+    }
+
+    /// The generation the installed receipt proves, with that receipt,
+    /// before the one `current` names: none when there is no receipt, or
+    /// one cut short. A receipt whose generation no longer verifies is
+    /// refused with its remedy.
     fn earlier_generation(
         fs: &dyn FileSystem,
         layout: &Layout,
         provider: Provider,
-    ) -> Result<Option<String>> {
-        match fs.read(&layout.state_root.join("receipt.json")) {
+    ) -> Result<Option<(String, InstallResult)>> {
+        let path = layout.state_root.join("receipt.json");
+        match fs.read(&path) {
             Ok(bytes) => match serde_json::from_slice::<InstallResult>(&bytes) {
                 Ok(receipt) => {
-                    installed_receipt(fs, layout, provider, &receipt.generation)?;
-                    Ok(Some(receipt.generation))
+                    let receipt = installed_receipt(fs, layout, provider, &receipt.generation)
+                        .map_err(|error| {
+                            format!(
+                                "the receipt {} names generation {}, whose directory {} is \
+                                 missing or does not verify ({error}): remove the receipt, and \
+                                 the next apply installs as a fresh installation",
+                                path.display(),
+                                receipt.generation,
+                                layout.generations().join(&receipt.generation).display()
+                            )
+                        })?;
+                    Ok(Some((receipt.generation.clone(), receipt)))
                 }
                 Err(_) => Ok(None),
             },
