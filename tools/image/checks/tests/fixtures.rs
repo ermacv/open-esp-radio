@@ -1,11 +1,17 @@
-#![allow(clippy::unwrap_used, reason = "test code: a test may panic")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a test may panic"
+)]
 //! Every committed fixture of the unit tests (`fixtures/README.md`) is the
-//! pinned toolchain's output today: each is rebuilt into its own build
-//! directory under `CARGO_TARGET_TMPDIR` and compared byte for byte. A
-//! source reaches rustc on its standard input, an object lld links is held
-//! in memory (a memfd lld reads by its `/proc/<pid>/fd` path), and each
-//! program writes only its output there. A fixture that differs stays built
-//! there, to be copied over the committed one.
+//! pinned toolchain's output today: each is rebuilt into its own directory
+//! of this process's build under `CARGO_TARGET_TMPDIR` and compared byte
+//! for byte. A source reaches rustc on its standard input, and an object or
+//! a script the test makes reaches lld as a memfd (`/proc/<pid>/fd`); each
+//! program writes only its output there, which the next program of the
+//! same fixture may read (rustc's object, which lld links). Every program
+//! starts at the checkout's root. When a fixture differs, the build
+//! directory stays, to be copied over the committed one.
 
 use std::{
     ffi::OsString,
@@ -22,31 +28,12 @@ use object::{
 use oer_tools_os_process::Parent;
 use oer_tools_repository_toolchain::Tool;
 
+mod build;
+
+use build::{Build, OnFailure, held};
+
 /// The SRAM of the placement unit tests' `bootstrap` check.
 const SRAM: (u32, u32) = (0x2f00_0000, 0x1000);
-
-/// The build directory `name`, empty.
-fn build_directory(name: &str) -> PathBuf {
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("checks-fixtures")
-        .join(name);
-    if let Err(error) = std::fs::remove_dir_all(&directory) {
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
-    }
-    std::fs::create_dir_all(&directory).unwrap();
-    directory
-}
-
-/// `bytes` held in memory, and the path lld reads them by.
-fn held(name: &str, bytes: &[u8]) -> (std::fs::File, String) {
-    use std::os::fd::AsRawFd as _;
-    let mut memory = std::fs::File::from(
-        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
-    );
-    memory.write_all(bytes).unwrap();
-    let path = format!("/proc/{}/fd/{}", std::process::id(), memory.as_raw_fd());
-    (memory, path)
-}
 
 /// The pinned program `tool`.
 fn program(tool: Tool) -> OsString {
@@ -58,11 +45,11 @@ fn lld() -> PathBuf {
     oer_tools_repository_toolchain::lld(Parent::test_owner()).unwrap()
 }
 
-/// Run `command` in `directory` with `input` on its standard input; it must
-/// succeed.
-fn run(command: &mut Command, directory: &Path, input: &[u8]) {
+/// Run `command` at the checkout's root with `input` on its standard input;
+/// it must succeed.
+fn run(command: &mut Command, input: &[u8]) {
     let mut child = command
-        .current_dir(directory)
+        .current_dir(build::root())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -77,26 +64,35 @@ fn run(command: &mut Command, directory: &Path, input: &[u8]) {
     );
 }
 
+/// `--remap-path-prefix=<from>=<to>`.
+fn remap(from: &Path, to: &str) -> OsString {
+    let mut argument = OsString::from("--remap-path-prefix=");
+    argument.push(from);
+    argument.push("=");
+    argument.push(to);
+    argument
+}
+
 /// The pinned rustc for RV32 at edition 2024 with debug information, the
-/// source on its standard input. `directory` and the toolchain's sysroot
-/// are remapped, so neither the build directory's path nor the toolchain's
-/// place on this machine is in its output.
+/// source on its standard input. The checkout, `directory` and the
+/// toolchain's sysroot are remapped (the last match wins, and `directory`
+/// lies in the checkout), so no path of this machine is in its output.
 fn rustc(directory: &Path) -> Command {
+    let root = build::root().canonicalize().unwrap();
     let sysroot = Command::new(program(Tool::Rustc))
+        .current_dir(&root)
         .args(["--print", "sysroot"])
         .output()
         .unwrap();
     assert!(sysroot.status.success());
     let sysroot = String::from_utf8(sysroot.stdout).unwrap();
-    let mut build = OsString::from("--remap-path-prefix=");
-    build.push(directory);
-    build.push("=/build");
     let mut command = Command::new(program(Tool::Rustc));
     command
         .args(["--edition=2024", "--target=riscv32imafc-unknown-none-elf"])
         .args(["-Cdebuginfo=2", "-Cpanic=abort"])
-        .arg(build)
-        .arg(format!("--remap-path-prefix={}=/sysroot", sysroot.trim()));
+        .arg(remap(&root, "/checkout"))
+        .arg(remap(directory, "/build"))
+        .arg(remap(Path::new(sysroot.trim()), "/sysroot"));
     command
 }
 
@@ -113,7 +109,6 @@ fn inlined_section(directory: &Path) -> PathBuf {
             .args(["--emit=obj", "-Copt-level=3", "-o"])
             .arg(&object)
             .arg("-"),
-        directory,
         include_str!("../fixtures/inlined-section/lib.rs").as_bytes(),
     );
     let output = directory.join("main.elf");
@@ -123,7 +118,6 @@ fn inlined_section(directory: &Path) -> PathBuf {
             .args(["-Ttext=0x1000", "-o"])
             .arg(&output)
             .arg(&object),
-        directory,
         b"",
     );
     output
@@ -139,7 +133,6 @@ fn type_identities(directory: &Path) -> PathBuf {
             .args(["-Clink-arg=--entry=keep", "-o"])
             .arg(&output)
             .arg("-"),
-        directory,
         include_str!("../fixtures/type-identities/main.rs").as_bytes(),
     );
     output
@@ -240,18 +233,16 @@ fn cached_callee(directory: &Path) -> PathBuf {
             .arg(&other.1)
             .arg("-o")
             .arg(&output),
-        directory,
         b"",
     );
     output
 }
 
-/// One fixture: its directory's name, its build into a build directory, and
-/// the debug sections its test reads (every other one is removed).
+/// One fixture: its directory's name, its build into a build directory and
+/// its committed bytes.
 struct Fixture {
     name: &'static str,
     build: fn(&Path) -> PathBuf,
-    debug: &'static [&'static str],
     committed: &'static [u8],
 }
 
@@ -259,32 +250,53 @@ const FIXTURES: [Fixture; 3] = [
     Fixture {
         name: "cached-callee",
         build: cached_callee,
-        debug: &[],
         committed: include_bytes!("../fixtures/cached-callee/fixture.elf"),
     },
     Fixture {
         name: "inlined-section",
         build: inlined_section,
-        debug: &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_str"],
         committed: include_bytes!("../fixtures/inlined-section/fixture.elf"),
     },
     Fixture {
         name: "type-identities",
         build: type_identities,
-        debug: &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_str"],
         committed: include_bytes!("../fixtures/type-identities/fixture.elf"),
     },
 ];
 
-/// `elf` without the debug sections `fixture` does not keep, by the pinned
+/// The debug sections the checks read: every section gimli's `Dwarf`
+/// loads but `.debug_aranges`, which no check of these fixtures reads.
+/// `.debug_frame` is read by nothing.
+const READ: &[&str] = &[
+    ".debug_abbrev",
+    ".debug_addr",
+    ".debug_info",
+    ".debug_line",
+    ".debug_line_str",
+    ".debug_loc",
+    ".debug_loclists",
+    ".debug_ranges",
+    ".debug_rnglists",
+    ".debug_str",
+    ".debug_str_offsets",
+    ".debug_types",
+];
+
+/// `elf` without the debug sections the checks do not read, by the pinned
 /// `llvm-objcopy`, into `directory`: the fixture's path.
-fn stripped(fixture: &Fixture, elf: &Path, directory: &Path) -> PathBuf {
+fn stripped(elf: &Path, directory: &Path) -> PathBuf {
     let bytes = std::fs::read(elf).unwrap();
     let file = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
-    let removed: Vec<String> = file
-        .sections()
-        .map(|section| section.name)
-        .filter(|name| name.starts_with(".debug_") && !fixture.debug.contains(name))
+    let names: Vec<&str> = file.sections().map(|section| section.name).collect();
+    // A relocation section goes before the section it relocates.
+    let removed: Vec<String> = names
+        .iter()
+        .filter(|name| name.starts_with(".rela.debug_"))
+        .chain(
+            names
+                .iter()
+                .filter(|name| name.starts_with(".debug_") && !READ.contains(name)),
+        )
         .map(|name| format!("--remove-section={name}"))
         .collect();
     let output = directory.join("fixture.elf");
@@ -293,7 +305,6 @@ fn stripped(fixture: &Fixture, elf: &Path, directory: &Path) -> PathBuf {
             .args(&removed)
             .arg(elf)
             .arg(&output),
-        directory,
         b"",
     );
     output
@@ -301,11 +312,12 @@ fn stripped(fixture: &Fixture, elf: &Path, directory: &Path) -> PathBuf {
 
 #[test]
 fn every_fixture_is_the_pinned_toolchains_build() {
+    let build = Build::new("checks-fixtures", OnFailure::Keep);
     let mut differ = Vec::new();
     for fixture in &FIXTURES {
-        let directory = build_directory(fixture.name);
+        let directory = build.case(fixture.name);
         let elf = (fixture.build)(&directory);
-        let output = stripped(fixture, &elf, &directory);
+        let output = stripped(&elf, &directory);
         if std::fs::read(&output).unwrap() != fixture.committed {
             differ.push(format!(
                 "cp {} tools/image/checks/fixtures/{}/fixture.elf",

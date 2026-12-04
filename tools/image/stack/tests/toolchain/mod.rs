@@ -1,8 +1,15 @@
 //! The pinned toolchain as the stack crate's toolchain tests run it: each
-//! program writes only its output, into a build directory of the test's own
-//! under `CARGO_TARGET_TMPDIR`. A source reaches rustc and llc on standard
-//! input; a file another program must open by name is a memfd of the test
-//! process.
+//! program writes only its output, into a build directory of this process
+//! under `CARGO_TARGET_TMPDIR`, and a later program of the same build may
+//! read that output. A source reaches rustc and llc on standard input; a
+//! file another program must open by name is a memfd of the test process.
+//! Every program starts at the checkout's root, so `rust-toolchain.toml`
+//! pins rustc as it pins Cargo's.
+
+#![allow(
+    dead_code,
+    reason = "each test binary that includes this module uses the parts it needs"
+)]
 
 use std::{
     ffi::OsString,
@@ -14,14 +21,64 @@ use std::{
 use oer_tools_os_process::Parent;
 use oer_tools_repository_toolchain::Tool;
 
-/// The build directory `name` of the test area `area`, empty.
-pub fn build_directory(area: &str, name: &str) -> PathBuf {
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join(area).join(name);
-    if let Err(error) = std::fs::remove_dir_all(&directory) {
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+/// The checkout's root.
+pub fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+/// What a build's drop does with its directory when its test fails.
+#[derive(Clone, Copy)]
+pub enum OnFailure {
+    /// The directory goes, as when the test passes.
+    Remove,
+    /// The directory stays, so that its output can be copied over a
+    /// committed fixture; the next process of this number empties it.
+    Keep,
+}
+
+/// This process's own build directory `<name>-<pid>` below the one Cargo
+/// gives this package's integration tests, which its drop removes.
+pub struct Build {
+    directory: PathBuf,
+    on_failure: OnFailure,
+}
+
+impl Build {
+    /// The build `name`, emptied first: a directory of this name is left by
+    /// an ended process whose process number this one has now.
+    pub fn new(name: &str, on_failure: OnFailure) -> Self {
+        let directory =
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+        if let Err(error) = std::fs::remove_dir_all(&directory) {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+        }
+        Self {
+            directory,
+            on_failure,
+        }
     }
-    std::fs::create_dir_all(&directory).unwrap();
-    directory
+
+    /// The directory of the case `name`, made.
+    pub fn case(&self, name: &str) -> PathBuf {
+        let directory = self.directory.join(name);
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+}
+
+impl Drop for Build {
+    fn drop(&mut self) {
+        let panicking = std::thread::panicking();
+        if panicking && matches!(self.on_failure, OnFailure::Keep) {
+            return;
+        }
+        if let Err(error) = std::fs::remove_dir_all(&self.directory)
+            && error.kind() != std::io::ErrorKind::NotFound
+            && !panicking
+        {
+            panic!("remove {}: {error}", self.directory.display());
+        }
+    }
 }
 
 /// The pinned program `tool`.
@@ -29,11 +86,11 @@ pub fn program(tool: Tool) -> OsString {
     oer_tools_repository_toolchain::program(Parent::test_owner(), tool).unwrap()
 }
 
-/// Run `command` in `directory` with `input` on its standard input; it must
-/// succeed.
-pub fn run(command: &mut Command, directory: &Path, input: &[u8]) {
+/// Run `command` at the checkout's root with `input` on its standard input;
+/// it must succeed.
+pub fn run(command: &mut Command, input: &[u8]) {
     let mut child = command
-        .current_dir(directory)
+        .current_dir(root())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -48,9 +105,10 @@ pub fn run(command: &mut Command, directory: &Path, input: &[u8]) {
     );
 }
 
-/// The pinned rustc's sysroot, as it prints it.
+/// The pinned rustc's sysroot, as it prints it at the checkout's root.
 fn sysroot() -> String {
     let output = Command::new(program(Tool::Rustc))
+        .current_dir(root())
         .args(["--print", "sysroot"])
         .output()
         .unwrap();
@@ -58,24 +116,32 @@ fn sysroot() -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
+/// `--remap-path-prefix=<from>=<to>`.
+fn remap(from: &Path, to: &str) -> OsString {
+    let mut argument = OsString::from("--remap-path-prefix=");
+    argument.push(from);
+    argument.push("=");
+    argument.push(to);
+    argument
+}
+
 /// The pinned rustc for RV32 as images run it: frames from
 /// `.stack_sizes`, a `no_std` crate of edition 2024 that aborts on panic.
-/// `directory` and the toolchain's sysroot are remapped, so neither the
-/// build directory's path nor the toolchain's place on this machine is in
-/// its output.
+/// The checkout, `directory` and the toolchain's sysroot are remapped (the
+/// last match wins, and `directory` lies in the checkout), so no path of
+/// this machine is in its output.
 pub fn rustc(directory: &Path) -> Command {
+    let root = root().canonicalize().unwrap();
     let mut command = Command::new(program(Tool::Rustc));
-    let mut build = OsString::from("--remap-path-prefix=");
-    build.push(directory);
-    build.push("=/build");
     command
         .env("RUSTC_BOOTSTRAP", "1")
         .args(["-Z", "emit-stack-sizes"])
         .args(["--edition", "2024"])
         .args(["--target", "riscv32imafc-unknown-none-elf"])
         .args(["-C", "panic=abort"])
-        .arg(build)
-        .arg(format!("--remap-path-prefix={}=/sysroot", sysroot()));
+        .arg(remap(&root, "/checkout"))
+        .arg(remap(directory, "/build"))
+        .arg(remap(Path::new(&sysroot()), "/sysroot"));
     command
 }
 
@@ -109,7 +175,6 @@ pub fn program_elf(directory: &Path, source: &str, optimization: &str, link: &[&
             .arg("-o")
             .arg(&output)
             .arg("-"),
-        directory,
         source.as_bytes(),
     );
     output

@@ -1,11 +1,16 @@
-#![allow(clippy::unwrap_used, reason = "test code: a test may panic")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a test may panic"
+)]
 //! The strict placement's fragment laid out by the pinned lld: two
 //! handlers of one interrupt level, which the interrupt check places as
 //! strict code, both move into SRAM. The pinned rustc compiles the fixture
-//! from its standard input into the test's own build directory under
-//! `CARGO_TARGET_TMPDIR`; the archive, the link script and the fragments
-//! are held in memory (memfds lld reads by their `/proc/<pid>/fd` paths),
-//! and lld writes only its output there.
+//! from its standard input into a build directory of this process under
+//! `CARGO_TARGET_TMPDIR`; lld links that output, and the test reads it to
+//! select the sections. The archive, the link script and the fragments are
+//! held in memory (memfds lld reads by their `/proc/<pid>/fd` paths), and
+//! lld writes only its output there.
 
 use std::{
     ffi::OsString,
@@ -13,6 +18,10 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+
+mod build;
+
+use build::{Build, OnFailure, held};
 
 use oer_tools_image_checks::test_support::{
     Requested, final_sizes, inspect_inputs, same_level_handler_placement, select,
@@ -27,27 +36,6 @@ pub extern \"C\" fn worst_handler() -> u32 { 42 }
 pub extern \"C\" fn other_handler() -> u32 { 43 }
 ";
 
-/// The test's own build directory, empty.
-fn build_directory() -> PathBuf {
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("strict-link");
-    if let Err(error) = std::fs::remove_dir_all(&directory) {
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
-    }
-    std::fs::create_dir_all(&directory).unwrap();
-    directory
-}
-
-/// `bytes` held in memory, and the path lld reads them by.
-fn held(name: &str, bytes: &[u8]) -> (std::fs::File, String) {
-    use std::os::fd::AsRawFd as _;
-    let mut memory = std::fs::File::from(
-        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
-    );
-    memory.write_all(bytes).unwrap();
-    let path = format!("/proc/{}/fd/{}", std::process::id(), memory.as_raw_fd());
-    (memory, path)
-}
-
 /// The fixture compiled by the pinned rustc from its standard input into
 /// `directory`: the relocatable object's path.
 fn compiled(directory: &Path) -> PathBuf {
@@ -59,7 +47,7 @@ fn compiled(directory: &Path) -> PathBuf {
         )
         .unwrap(),
     )
-    .current_dir(directory)
+    .current_dir(build::root())
     .args([
         "--edition=2024",
         "--crate-type=lib",
@@ -128,6 +116,7 @@ fn link(input: &str, fragment: &str, output: &Path) -> Vec<u8> {
         .as_bytes(),
     );
     let result = Command::new(oer_tools_repository_toolchain::lld(Parent::test_owner()).unwrap())
+        .current_dir(build::root())
         .arg("-T")
         .arg(&script.1)
         .arg(input)
@@ -146,7 +135,8 @@ fn link(input: &str, fragment: &str, output: &Path) -> Vec<u8> {
 /// Only the pinned compiler and its LLD run, each in this test's own directory.
 #[test]
 fn two_handlers_at_one_level_are_both_linked_into_sram() {
-    let directory = build_directory();
+    let build = Build::new("strict-link", OnFailure::Remove);
+    let directory = build.case("link");
     let object = compiled(&directory);
     let archived = held("libfixture.a", &archive(&std::fs::read(&object).unwrap()));
     let output = directory.join("image.elf");

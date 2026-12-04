@@ -24,23 +24,20 @@ pub(crate) enum Build {
     Ir { entry: &'static str },
 }
 
-/// One fixture: its directory's name, how it is built, the debug sections
-/// its tests read (every other one is stripped), its sources and its
+/// One fixture: its directory's name, how it is built, its sources and its
 /// committed bytes.
 pub(crate) struct Fixture {
     pub(crate) name: &'static str,
     pub(crate) build: Build,
-    pub(crate) debug: &'static [&'static str],
     pub(crate) sources: &'static [(&'static str, &'static str)],
     pub(crate) elf: &'static [u8],
 }
 
 macro_rules! fixture {
-    ($name:literal, $build:expr, $debug:expr, [$($source:literal),*]) => {
+    ($name:literal, $build:expr, [$($source:literal),*]) => {
         Fixture {
             name: $name,
             build: $build,
-            debug: $debug,
             sources: &[$(($source, include_str!(concat!($name, "/", $source)))),*],
             elf: include_bytes!(concat!($name, "/fixture.elf")),
         }
@@ -54,7 +51,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -63,7 +59,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -72,7 +67,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -81,7 +75,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -90,13 +83,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_loc",
-            ".debug_ranges"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -105,7 +91,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -114,7 +99,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info"],
         ["main.rs"]
     ),
     fixture!(
@@ -123,13 +107,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_loc",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -138,13 +115,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &["--undefined=keep_clone"]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -153,21 +123,9 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &["--undefined=keep_clone"]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
-    fixture!(
-        "dynamic-frame",
-        Build::Ir { entry: "dynamic" },
-        &[],
-        ["main.ll"]
-    ),
+    fixture!("dynamic-frame", Build::Ir { entry: "dynamic" }, ["main.ll"]),
     fixture!(
         "executor-inlined",
         Build::Library {
@@ -175,13 +133,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             library: "oer_chips_family_platform_executor",
             program: "image"
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["shared.rs", "main.rs"]
     ),
     fixture!(
@@ -191,13 +142,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             library: "oer_chips_family_platform_executor",
             program: "image"
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["shared.rs", "main.rs"]
     ),
     fixture!(
@@ -207,13 +151,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             library: "oer_chips_family_platform_executor",
             program: "image"
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["shared.rs", "main.rs"]
     ),
     fixture!(
@@ -223,13 +160,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             library: "oer_chips_family_platform_executor",
             program: "image"
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["shared.rs", "main.rs"]
     ),
     fixture!(
@@ -239,13 +169,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             library: "oer_chips_family_platform_executor",
             program: "image"
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["shared.rs", "main.rs"]
     ),
     fixture!(
@@ -254,14 +177,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "3",
             link: &[]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_loc",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -270,12 +185,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -284,12 +193,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -299,7 +202,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             library: "shared",
             program: "main"
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line"],
         ["shared.rs", "main.rs"]
     ),
     fixture!(
@@ -308,7 +210,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line"],
         ["main.rs"]
     ),
     fixture!(
@@ -317,14 +218,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &["--undefined=keep_other"]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_loc",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -333,7 +226,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -342,7 +234,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -351,7 +242,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -360,7 +250,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -369,7 +258,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -378,7 +266,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -387,7 +274,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -396,7 +282,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -405,7 +290,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -414,7 +298,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -423,7 +306,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_loc"],
         ["main.rs"]
     ),
     fixture!(
@@ -432,14 +314,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_loc",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -448,7 +322,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[],
         ["main.rs"]
     ),
     fixture!(
@@ -457,13 +330,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &["--undefined=keep"]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -472,13 +338,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &["--undefined=keep_other"]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -488,12 +347,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             library: "shared",
             program: "main"
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges"
-        ],
         ["shared.rs", "main.rs"]
     ),
     fixture!(
@@ -502,13 +355,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_loc",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -518,13 +364,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             library: "shared",
             program: "main"
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["shared.rs", "main.rs"]
     ),
     fixture!(
@@ -534,13 +373,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             library: "shared",
             program: "main"
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["shared.rs", "main.rs"]
     ),
     fixture!(
@@ -550,13 +382,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             library: "shared",
             program: "main"
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["shared.rs", "main.rs"]
     ),
     fixture!(
@@ -565,13 +390,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &["--undefined=keep_slot"]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -580,13 +398,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -595,13 +406,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -610,13 +414,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &["--undefined=keep_other"]
         },
-        &[
-            ".debug_abbrev",
-            ".debug_info",
-            ".debug_line",
-            ".debug_ranges",
-            ".debug_str"
-        ],
         ["main.rs"]
     ),
     fixture!(
@@ -625,7 +422,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &[]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_str"],
         ["main.rs"]
     ),
     fixture!(
@@ -634,7 +430,6 @@ pub(crate) const FIXTURES: &[Fixture] = &[
             optimization: "s",
             link: &["--compress-debug-sections=zlib"]
         },
-        &[".debug_abbrev", ".debug_info", ".debug_line", ".debug_str"],
         ["main.rs"]
     ),
 ];

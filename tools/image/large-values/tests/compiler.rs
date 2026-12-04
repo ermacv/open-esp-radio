@@ -1,8 +1,14 @@
-#![allow(clippy::expect_used, reason = "test code: a test may panic")]
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a test may panic"
+)]
 //! The package's own driver runs the pinned compiler on each fixture. Its
 //! source is held in memory (a memfd the compiler reads by its
-//! `/proc/<pid>/fd` path), and the compiler writes only its output, into a
-//! build directory of the test's own under `CARGO_TARGET_TMPDIR`.
+//! `/proc/<pid>/fd` path). The compiler starts at the checkout's root and
+//! writes only its output, into a build directory of this process under
+//! `CARGO_TARGET_TMPDIR`, where a later compile of the same test reads it
+//! (the rlib through `--extern`).
 use std::{
     collections::HashSet,
     io::Write as _,
@@ -15,16 +21,40 @@ use serde_json::Value;
 const TARGET: &str = "riscv32imafc-unknown-none-elf";
 const DRIVER: &str = env!("CARGO_BIN_EXE_oer-tools-image-large-values");
 
-/// The test's own build directory `name`, empty.
-fn build_directory(name: &str) -> PathBuf {
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("large-values")
-        .join(name);
-    if let Err(error) = std::fs::remove_dir_all(&directory) {
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+/// The build directory `large-values-<name>-<pid>` of this process, below
+/// the one Cargo gives this package's integration tests, emptied first (an
+/// ended process of this number may have left it); its drop removes it.
+struct Build(PathBuf);
+
+impl Build {
+    fn new(name: &str) -> Self {
+        let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("large-values-{name}-{}", std::process::id()));
+        if let Err(error) = std::fs::remove_dir_all(&directory) {
+            assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+        }
+        std::fs::create_dir_all(&directory).expect("the build directory is made");
+        Self(directory)
     }
-    std::fs::create_dir_all(&directory).expect("the build directory is made");
-    directory
+}
+
+impl std::ops::Deref for Build {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Build {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.0)
+            && error.kind() != std::io::ErrorKind::NotFound
+            && !std::thread::panicking()
+        {
+            panic!("remove {}: {error}", self.0.display());
+        }
+    }
 }
 
 /// `bytes` held in memory, and the path another process reads them by.
@@ -54,6 +84,7 @@ fn compile(directory: &Path, source: &str, name: &str, extra: &[&str]) -> Value 
         .canonicalize()
         .expect("the package has its manifest");
     let output = Command::new(DRIVER)
+        .current_dir(package.join("../../.."))
         .arg("rustc")
         .arg(&source_path)
         .arg(format!(
@@ -94,7 +125,7 @@ fn compile(directory: &Path, source: &str, name: &str, extra: &[&str]) -> Value 
 
 #[test]
 fn reports_concrete_values_and_call_operands_with_source_locations() {
-    let directory = build_directory("values");
+    let directory = Build::new("values");
     let source = include_str!("fixtures/values.rs");
     let report = compile(&directory, source, "values", &[]);
     assert_eq!(report["errors"], serde_json::json!([]));
@@ -176,7 +207,7 @@ fn reports_concrete_values_and_call_operands_with_source_locations() {
 
 #[test]
 fn sees_a_capped_foreign_generic_instantiated_by_a_workspace_crate() {
-    let directory = build_directory("capped-foreign-generic");
+    let directory = Build::new("capped-foreign-generic");
     let source = "#![no_std]\n#[inline(never)] pub fn generic<T: Copy>(x: &T) { let y = *x; core::hint::black_box(&y); }";
     let report = compile(&directory, source, "foreign", &["--cap-lints=allow"]);
     assert!(
@@ -206,7 +237,7 @@ fn sees_a_capped_foreign_generic_instantiated_by_a_workspace_crate() {
 
 #[test]
 fn imported_constructor_arguments_and_returns_need_no_exported_mir_body() {
-    let directory = build_directory("imported-constructor");
+    let directory = Build::new("imported-constructor");
     compile(
         &directory,
         "#![no_std]\npub enum Envelope<T> { Item(T) }",

@@ -1,8 +1,12 @@
-#![allow(clippy::unwrap_used, reason = "test code: a test may panic")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a test may panic"
+)]
 //! Every committed fixture of the unit tests (`fixtures/README.md`) is the
 //! pinned toolchain's output for its sources today: each is rebuilt into
-//! its own build directory and compared byte for byte. A fixture that
-//! differs stays built there, to be copied over the committed one.
+//! its own build directory and compared byte for byte. When a fixture
+//! differs, the build directory stays, to be copied over the committed one.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,7 +18,8 @@ mod toolchain;
 #[path = "../fixtures/catalog.rs"]
 mod catalog;
 
-use catalog::{Build, FIXTURES, Fixture};
+use catalog::{Build as Recipe, FIXTURES, Fixture};
+use toolchain::{Build, OnFailure};
 
 /// The source `name` of `fixture`.
 fn source<'a>(fixture: &'a Fixture, name: &str) -> &'a str {
@@ -29,10 +34,10 @@ fn source<'a>(fixture: &'a Fixture, name: &str) -> &'a str {
 /// `fixture` built in `directory`, with every debug section: the ELF's path.
 fn built(fixture: &Fixture, directory: &Path) -> PathBuf {
     match fixture.build {
-        Build::Program { optimization, link } => {
+        Recipe::Program { optimization, link } => {
             toolchain::program_elf(directory, source(fixture, "main.rs"), optimization, link)
         }
-        Build::Library {
+        Recipe::Library {
             debuginfo,
             library,
             program,
@@ -45,7 +50,6 @@ fn built(fixture: &Fixture, directory: &Path) -> PathBuf {
                     .arg("--out-dir")
                     .arg(directory)
                     .arg("-"),
-                directory,
                 source(fixture, "shared.rs").as_bytes(),
             );
             let output = directory.join("main.elf");
@@ -62,12 +66,11 @@ fn built(fixture: &Fixture, directory: &Path) -> PathBuf {
                     .arg("-o")
                     .arg(&output)
                     .arg("-"),
-                directory,
                 source(fixture, "main.rs").as_bytes(),
             );
             output
         }
-        Build::Ir { entry } => {
+        Recipe::Ir { entry } => {
             let object = directory.join("main.o");
             toolchain::run(
                 Command::new(llc())
@@ -75,7 +78,6 @@ fn built(fixture: &Fixture, directory: &Path) -> PathBuf {
                     .args(["-filetype=obj", "-o"])
                     .arg(&object)
                     .arg("-"),
-                directory,
                 source(fixture, "main.ll").as_bytes(),
             );
             let output = directory.join("main.elf");
@@ -87,7 +89,6 @@ fn built(fixture: &Fixture, directory: &Path) -> PathBuf {
                 .args(["--emit-relocs", "-e", entry, "-o"])
                 .arg(&output)
                 .arg(&object),
-                directory,
                 b"",
             );
             output
@@ -101,11 +102,31 @@ fn llc() -> PathBuf {
         .with_file_name(format!("llc{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// `elf` without the debug sections `fixture` does not keep and without
-/// the relocations of every debug section (the tests read debug sections
-/// as linked), by the pinned `llvm-objcopy`, into `directory`: the
-/// fixture's path.
-fn stripped(fixture: &Fixture, elf: &Path, directory: &Path) -> PathBuf {
+/// The debug sections the analysis reads: every section gimli's `Dwarf`
+/// loads but `.debug_aranges`, which no code of this repository reads
+/// (addr2line, which the symbolizer runs, finds the same units from their
+/// own ranges without it). `.debug_frame`, the other section the
+/// toolchain writes, is read by nothing: frames come from `.stack_sizes`.
+const READ: &[&str] = &[
+    ".debug_abbrev",
+    ".debug_addr",
+    ".debug_info",
+    ".debug_line",
+    ".debug_line_str",
+    ".debug_loc",
+    ".debug_loclists",
+    ".debug_ranges",
+    ".debug_rnglists",
+    ".debug_str",
+    ".debug_str_offsets",
+    ".debug_types",
+];
+
+/// `elf` without the debug sections the analysis does not read and
+/// without the relocations of every debug section (the tests read debug
+/// sections as linked), by the pinned `llvm-objcopy`, into `directory`:
+/// the fixture's path.
+fn stripped(elf: &Path, directory: &Path) -> PathBuf {
     let bytes = std::fs::read(elf).unwrap();
     let file = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
     let names: Vec<&str> = file.sections().map(|section| section.name).collect();
@@ -116,7 +137,7 @@ fn stripped(fixture: &Fixture, elf: &Path, directory: &Path) -> PathBuf {
         .chain(
             names
                 .iter()
-                .filter(|name| name.starts_with(".debug_") && !fixture.debug.contains(name)),
+                .filter(|name| name.starts_with(".debug_") && !READ.contains(name)),
         )
         .map(|name| format!("--remove-section={name}"))
         .collect();
@@ -126,7 +147,6 @@ fn stripped(fixture: &Fixture, elf: &Path, directory: &Path) -> PathBuf {
             .args(&removed)
             .arg(elf)
             .arg(&output),
-        directory,
         b"",
     );
     output
@@ -134,11 +154,12 @@ fn stripped(fixture: &Fixture, elf: &Path, directory: &Path) -> PathBuf {
 
 #[test]
 fn every_fixture_is_the_pinned_toolchains_build_of_its_sources() {
+    let build = Build::new("stack-fixtures", OnFailure::Keep);
     let mut differ = Vec::new();
     for fixture in FIXTURES {
-        let directory = toolchain::build_directory("stack-fixtures", fixture.name);
+        let directory = build.case(fixture.name);
         let elf = built(fixture, &directory);
-        let output = stripped(fixture, &elf, &directory);
+        let output = stripped(&elf, &directory);
         if std::fs::read(&output).unwrap() != fixture.elf {
             differ.push(format!(
                 "cp {} tools/image/stack/fixtures/{}/fixture.elf",

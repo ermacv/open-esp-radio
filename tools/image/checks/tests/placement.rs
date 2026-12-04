@@ -1,15 +1,19 @@
-#![allow(clippy::unwrap_used, reason = "test code: a test may panic")]
-//! The shared bootstrap script (`bootstrap/sections.x` of the checkout)
-//! laid out by the pinned lld, and the placement check's verdict on its
-//! output. The objects and the script that includes the shared one are held
-//! in memory (memfds lld reads by their `/proc/<pid>/fd` paths), and lld
-//! writes only its output, into a build directory of the test's own under
-//! `CARGO_TARGET_TMPDIR`.
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a test may panic"
+)]
+//! The shared bootstrap script (`bootstrap/sections.x`, with the flash
+//! sections it includes) laid out by the pinned lld, and the placement
+//! check's verdict on its output. The scripts are the checkout's, taken at
+//! compile time; they, the objects and the script that includes them are
+//! held in memory (memfds lld reads by their `/proc/<pid>/fd` paths), and
+//! lld writes only its output, into a build directory of this process
+//! under `CARGO_TARGET_TMPDIR`.
 
-use std::{
-    io::Write as _,
-    path::{Path, PathBuf},
-};
+mod build;
+
+use build::{Build, OnFailure, held};
 
 use object::write::{Object as Writer, Relocation, Symbol, SymbolSection};
 use object::{
@@ -28,27 +32,26 @@ const FLASH: Region = match Region::new(0x40000000, 0x20000) {
     Err(_) => panic!("valid region"),
 };
 
-/// The test's own build directory `name`, empty.
-fn build_directory(name: &str) -> PathBuf {
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("placement")
-        .join(name);
-    if let Err(error) = std::fs::remove_dir_all(&directory) {
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
-    }
-    std::fs::create_dir_all(&directory).unwrap();
-    directory
-}
-
-/// `bytes` held in memory, and the path lld reads them by.
-fn held(name: &str, bytes: &[u8]) -> (std::fs::File, String) {
-    use std::os::fd::AsRawFd as _;
-    let mut memory = std::fs::File::from(
-        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
+/// The shared bootstrap script with the flash sections it includes, both
+/// from the checkout at compile time, each a memfd lld reads: the script's
+/// path, and the memfds, which must live while lld runs.
+fn shared_script() -> (String, [(std::fs::File, String); 2]) {
+    let flash = held(
+        "flash-sections",
+        include_str!("../../../../chips/family/platform/layout/linker/bootstrap/flash-sections.x")
+            .as_bytes(),
     );
-    memory.write_all(bytes).unwrap();
-    let path = format!("/proc/{}/fd/{}", std::process::id(), memory.as_raw_fd());
-    (memory, path)
+    let include = "INCLUDE \"bootstrap/flash-sections.x\"\n";
+    let sections =
+        include_str!("../../../../chips/family/platform/layout/linker/bootstrap/sections.x");
+    assert_eq!(sections.matches(include).count(), 1);
+    let sections = held(
+        "sections",
+        sections
+            .replace(include, &format!("INCLUDE \"{}\"\n", flash.1))
+            .as_bytes(),
+    );
+    (sections.1.clone(), [sections, flash])
 }
 
 /// Two objects model an entry calling an out-of-line dependency, linked
@@ -127,18 +130,17 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
     let extra_script = extra.map_or_else(String::new, |(name, _)| {
         format!("SECTIONS {{ {name} : {{ *({name}) }} > RODATA }}")
     });
+    let (shared, _held) = shared_script();
     let script = held(
         "fixture",
-        format!("{memory}INCLUDE bootstrap/sections.x\n{extra_script}\n").as_bytes(),
+        format!("{memory}INCLUDE \"{shared}\"\n{extra_script}\n").as_bytes(),
     );
-    let output = build_directory(name).join("bootstrap.elf");
-    let linker_scripts =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chips/family/platform/layout/linker");
+    let build = Build::new(&format!("placement-{name}"), OnFailure::Remove);
+    let output = build.case("link").join("bootstrap.elf");
     let result = std::process::Command::new(
         oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner()).unwrap(),
     )
-    .arg("-L")
-    .arg(linker_scripts)
+    .current_dir(build::root())
     .arg("-T")
     .arg(&script.1)
     .args([

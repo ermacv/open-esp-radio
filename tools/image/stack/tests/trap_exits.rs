@@ -1,6 +1,7 @@
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
+    clippy::panic,
     reason = "test code: a test may panic"
 )]
 //! The staged runtime's own trap entries and exit (`vectors.s`), with the
@@ -14,6 +15,8 @@
 
 use std::io::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+use toolchain::{Build, OnFailure};
 
 use oer_chips_family_facts::generate::{self, Vectors};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, WorkingMemory};
@@ -40,15 +43,6 @@ fn held(name: &str, bytes: &[u8]) -> (std::fs::File, String) {
     memory.write_all(bytes).unwrap();
     let path = format!("/proc/{}/fd/{}", std::process::id(), memory.as_raw_fd());
     (memory, path)
-}
-
-/// A build directory of this test binary's own, empty: one per program.
-fn build_directory() -> std::path::PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    // ORDERING: the counter only names directories apart; nothing else is
-    // read through it.
-    let index = NEXT.fetch_add(1, Ordering::Relaxed);
-    toolchain::build_directory("trap-exits", &index.to_string())
 }
 
 /// The runtime's hand-written trap assembly: the common entry and exit.
@@ -206,8 +200,20 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {{
         }
     }
     let link: Vec<&str> = link.iter().map(String::as_str).collect();
-    let directory = build_directory();
-    std::fs::read(toolchain::program_elf(&directory, &source, "s", &link)).unwrap()
+    // ORDERING: the counter only names builds apart; nothing else is read
+    // through it.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let build = Build::new(
+        &format!("trap-exits-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
+        OnFailure::Remove,
+    );
+    std::fs::read(toolchain::program_elf(
+        &build.case("main"),
+        &source,
+        "s",
+        &link,
+    ))
+    .unwrap()
 }
 
 /// Check every vector of `elf` with the interrupt check and the exception

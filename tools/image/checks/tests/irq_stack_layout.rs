@@ -1,9 +1,11 @@
-//! Exercise the production SRAM layout with the pinned RISC-V linker. The
-//! product scripts come from the checkout; every other input (the object,
-//! the fragments, the stacks and the script that includes them) is held in
-//! memory, a memfd lld reads by its `/proc/<pid>/fd` path, and lld writes
-//! only its output, into a build directory of the test's own under
-//! `CARGO_TARGET_TMPDIR`.
+//! Exercise the production SRAM layout with the pinned RISC-V linker. Every
+//! input (the product's scripts, compiled in, the object, the fragments,
+//! the stacks and the script that includes them) is held in memory, a memfd
+//! lld reads by its `/proc/<pid>/fd` path; lld starts at the checkout's
+//! root and writes only its output, into a directory of this process's
+//! build under `CARGO_TARGET_TMPDIR`. The chip's profile and stack policy
+//! are read from the layer files this test compiled in, held in a
+//! [`Memory`] tree.
 #![expect(
     clippy::panic_in_result_fn,
     reason = "host tool: the rule covers the code an image reaches"
@@ -19,14 +21,19 @@
         reason = "test code: a cast or a dropped result in a test loses no product's value"
     )
 )]
-#![allow(clippy::unwrap_used, reason = "test code: a test may panic")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code: a test may panic"
+)]
 
 use std::{
-    io::Write as _,
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     sync::atomic::{AtomicUsize, Ordering},
 };
+
+use oer_tools_os_durable::Memory;
 
 use oer_tools_image_checks::linker::hot;
 
@@ -36,37 +43,9 @@ use object::{
     write::{Object, Symbol, SymbolSection},
 };
 
-/// The checkout's runtime scripts.
-const SCRIPTS: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../chips/family/platform/layout/linker/runtime"
-);
+mod build;
 
-/// A build directory of this test binary's own, empty: one per link.
-fn build_directory() -> PathBuf {
-    // ORDERING: the counter only names directories apart; nothing else is
-    // read through it.
-    static LINKS: AtomicUsize = AtomicUsize::new(0);
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("irq-stack-layout")
-        .join(LINKS.fetch_add(1, Ordering::Relaxed).to_string());
-    if let Err(error) = std::fs::remove_dir_all(&directory) {
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
-    }
-    std::fs::create_dir_all(&directory).unwrap();
-    directory
-}
-
-/// `bytes` held in memory, and the path lld reads them by.
-fn held(name: &str, bytes: &[u8]) -> (std::fs::File, String) {
-    use std::os::fd::AsRawFd as _;
-    let mut memory = std::fs::File::from(
-        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
-    );
-    memory.write_all(bytes).unwrap();
-    let path = format!("/proc/{}/fd/{}", std::process::id(), memory.as_raw_fd());
-    (memory, path)
-}
+use build::{Build, OnFailure, held};
 
 fn link(harts: u32, allocations: &[u32], origin: u32) -> Result<Vec<u8>, String> {
     link_with_task_stack(harts, allocations, origin, 196608)
@@ -97,7 +76,14 @@ fn link_stacks(
     let harts = allocations.len() as u32;
     assert_eq!(tasks.len(), allocations.len());
     assert_eq!(guards.len(), allocations.len());
-    let directory = build_directory();
+    // ORDERING: the counter only names the links' builds apart; nothing
+    // else is read through it.
+    static LINKS: AtomicUsize = AtomicUsize::new(0);
+    let build = Build::new(
+        &format!("irq-stack-layout-{}", LINKS.fetch_add(1, Ordering::Relaxed)),
+        OnFailure::Remove,
+    );
+    let directory = build.case("link");
     let (facts, _) = oer_chips_family_facts::generate::tracked("esp32s31").unwrap();
     let mut vectors = oer_chips_family_facts::generate::Vectors::of(&facts).unwrap();
     vectors.harts = harts;
@@ -125,11 +111,15 @@ fn link_stacks(
         sections = sections.replace(&include, &format!("INCLUDE \"{}\"\n", held.1));
     }
     let sections = held("sections", sections.as_bytes());
+    let memory = held(
+        "memory",
+        include_str!("../../../../chips/family/platform/layout/linker/runtime/memory.x").as_bytes(),
+    );
     let script = held(
         "link",
         format!(
-            "ENTRY(_runtime_start)\nINCLUDE \"{SCRIPTS}/memory.x\"\nINCLUDE \"{}\"\nINCLUDE \"{}\"\n",
-            sections.1, stacks.1
+            "ENTRY(_runtime_start)\nINCLUDE \"{}\"\nINCLUDE \"{}\"\nINCLUDE \"{}\"\n",
+            memory.1, sections.1, stacks.1
         )
         .as_bytes(),
     );
@@ -179,6 +169,7 @@ fn link_stacks(
         oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner()).unwrap(),
     );
     command
+        .current_dir(build::root())
         .args(["-T", &script.1, &fixture.1, "-o"])
         .arg(&output);
     for (name, value) in [
@@ -290,14 +281,18 @@ fn checks_hart_one_alignment_only_when_it_exists() {
 
 #[test]
 fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_state() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    // The checkout's layer files, compiled in.
+    let tree = Memory::new();
+    let root = Path::new("/checkout");
+    for (path, text) in oer_chips_family_facts::tracked::FILES {
+        tree.put(&root.join(path), text.as_bytes()).unwrap();
+    }
     for chip in ["esp32s31"] {
-        let base = oer_tools_chip_profile::Profile::load(&oer_tools_os_durable::Host, &root, chip)
-            .unwrap();
+        let base = oer_tools_chip_profile::Profile::load(&tree, root, chip).unwrap();
         let harts = base.facts.interrupts.as_ref().unwrap().harts.clone();
         // The image's profile: every hart declared, the policy's guards placed.
         let policy = oer_tools_chip_profile::policy::StackPolicy::load(
-            &oer_tools_os_durable::Host,
+            &tree,
             &root.join(base.stack_policy()),
         )
         .unwrap()
