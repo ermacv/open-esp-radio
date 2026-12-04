@@ -3,8 +3,7 @@
 Blobray's analyses over the function records of
 [`oer-tools-analysis-riscv-model`](../riscv-model/README.md), which hold the
 bounded CFG and value facts of the analysis: register-access
-recognition, code-coverage closures and record
-navigation. They have no filesystem authority.
+recognition and record navigation. They have no filesystem authority.
 
 `registers` recognizes load masks using the shared borrowed fact index.
 One CFG engine runs two value domains with shared traversal, stack transfers,
@@ -48,16 +47,6 @@ components and unavailable or flow-incomplete callees retain May consumption.
 Returned dependencies continue in caller results; summary work and storage use
 the operation's existing limits.
 It never infers register geometry, hardware field meaning or safe RMW semantics.
-
-`closure::code_closure` walks the code statically reachable from root entries
-by recursive descent: direct branches, jumps and calls, `auipc`/`lui` plus
-`jalr` pairs with a known target, and the caller-supplied observed targets of
-executed indirect transfers. A jump to another function's start is a tail
-transfer; declared boundaries stop the walk. Each function reports its blocks,
-branch directions, callees, modeled boundaries and unresolved or
-observation-followed transfers, which application's code coverage compares
-with executed instructions. Decoding shares the working capacity and run
-control; the function count is bounded.
 
 `navigation::Facts` requires canonical records through the shared
 [`FunctionIndex`](../riscv-model/src/navigation.rs), preserving the earlier-ID DAG

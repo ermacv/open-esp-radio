@@ -108,7 +108,6 @@ pub enum ErrorCode {
     LocalBudgetExceeded(LocalBudgetExceeded),
     RecoveryRequired,
     LinkBlocked,
-    LinkFailed,
     NeedsExtent,
     Conflict,
 }
