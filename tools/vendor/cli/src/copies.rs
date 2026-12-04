@@ -15,8 +15,8 @@ use std::path::Path;
 use oer_tools_analysis_blobray_application::in_process::{Executable, Limits};
 use oer_tools_analysis_blobray_application::library::Assumptions;
 use oer_tools_analysis_blobray_domain::{
-    ImageRegion, MmioAccess, MmioDiff, MmioFunctionChange, MmioFunctionState, MmioGap,
-    MmioOperation, MmioStoredSource, MmioUncertainFunction,
+    ImageRegion, MmioAccess, MmioBuild, MmioCounterparts, MmioDiff, MmioFunctionChange,
+    MmioFunctionState, MmioGap, MmioOperation, MmioStoredSource, MmioUncertainFunction,
 };
 use oer_tools_analysis_riscv_model::{
     AnalysisLimited, AnalysisProfile, AnalysisResources, AnalysisUsage, CallAbi, OperationLimits,
@@ -40,8 +40,10 @@ pub enum Verdict {
     /// the difference may be only what the analysis resolves.
     StoredValueUnknown,
     /// A side holds several copies of the name (local functions of several
-    /// objects, or one function in several archives): its accesses form one
-    /// multiset, so no copy is compared on its own.
+    /// objects, or one function in several archives), or the comparison
+    /// pairs the copy with a function of another name or leaves it
+    /// ambiguous: no copy is compared with its namesake on its own. The
+    /// accesses shown are those of every comparison of a copy.
     SeveralCopies,
     /// Both analyses are complete and only reads differ: which words are
     /// loaded, or which bits of a loaded word are used. Equivalent code can
@@ -121,7 +123,7 @@ fn copies(inputs: &[Input]) -> Result<BTreeMap<String, Vec<String>>> {
     let mut by_name: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for input in inputs {
         let (functions, _) =
-            oer_tools_vendor_provenance::fingerprint::functions_and_symbols(&input.bytes)?;
+            oer_tools_analysis_function_identity::fingerprint::functions_and_symbols(&input.bytes)?;
         for function in functions {
             let copy = format!("{}[{}]::{}", input.id, function.member, function.name);
             by_name.entry(function.name).or_default().push(copy);
@@ -130,11 +132,20 @@ fn copies(inputs: &[Input]) -> Result<BTreeMap<String, Vec<String>>> {
     Ok(by_name)
 }
 
-/// One comparison's reported functions, by name, and the code it leaves
-/// unanalyzed.
+/// What one comparison reports of a function of its old build.
+enum Listed {
+    Changed(MmioFunctionChange),
+    Uncertain(MmioUncertainFunction),
+    /// Paired with a function of another name, or left ambiguous: compared
+    /// with no namesake. Whether each side's analysis is complete; an
+    /// ambiguous function's candidates are compared by none.
+    Elsewhere([bool; 2]),
+}
+
+/// One comparison's reported functions of its old build, by their symbol
+/// names, one entry a function, and the code it leaves unanalyzed.
 struct Compared {
-    changes: BTreeMap<String, MmioFunctionChange>,
-    uncertain: BTreeMap<String, MmioUncertainFunction>,
+    listed: BTreeMap<String, Vec<Listed>>,
     /// `(input, member)` of each object a side leaves unanalyzed, the member
     /// `None` for a whole input: old, new.
     gaps: [BTreeSet<(String, Option<String>)>; 2],
@@ -181,6 +192,21 @@ fn members(
             )
         })
         .collect())
+}
+
+/// The accesses `side` gives of every change `listed` holds, together.
+fn changed(
+    listed: &[Listed],
+    side: impl Fn(&MmioFunctionChange) -> &[MmioAccess],
+) -> Vec<MmioAccess> {
+    listed
+        .iter()
+        .filter_map(|entry| match entry {
+            Listed::Changed(change) => Some(side(change).iter().cloned()),
+            Listed::Uncertain(_) | Listed::Elsewhere(_) => None,
+        })
+        .flatten()
+        .collect()
 }
 
 /// The verdict of one function from the comparison that lists it, or none.
@@ -319,17 +345,37 @@ pub fn compare(
             resources: budget.resources(&memory, &control, limited)?,
         });
         let [old_gaps, new_gaps] = diff.gaps;
+        let mut listed: BTreeMap<String, Vec<Listed>> = BTreeMap::new();
+        for change in diff.changes {
+            let (name, entry) = match &change.counterparts {
+                MmioCounterparts::Pair { old, new, .. } if old.name != new.name => {
+                    (old.name.clone(), Listed::Elsewhere(change.complete))
+                }
+                MmioCounterparts::Pair { old, .. } | MmioCounterparts::Old { function: old } => {
+                    (old.name.clone(), Listed::Changed(change))
+                }
+                MmioCounterparts::New { .. } => continue,
+            };
+            listed.entry(name).or_default().push(entry);
+        }
+        for same in diff.uncertain {
+            let entry = if same.old.name == same.new.name {
+                Listed::Uncertain(same.clone())
+            } else {
+                Listed::Elsewhere(same.complete)
+            };
+            listed.entry(same.old.name).or_default().push(entry);
+        }
+        for ambiguous in diff.ambiguous {
+            if ambiguous.build == MmioBuild::Old {
+                listed
+                    .entry(ambiguous.function.name)
+                    .or_default()
+                    .push(Listed::Elsewhere([ambiguous.complete, false]));
+            }
+        }
         Ok(Compared {
-            changes: diff
-                .changes
-                .into_iter()
-                .map(|c| (c.function.clone(), c))
-                .collect(),
-            uncertain: diff
-                .uncertain
-                .into_iter()
-                .map(|u| (u.function.clone(), u))
-                .collect(),
+            listed,
             gaps: [named_gaps(&[old], old_gaps)?, named_gaps(new, new_gaps)?],
         })
     };
@@ -338,7 +384,7 @@ pub fn compare(
     let mut image_copies = Vec::new();
     for image in images {
         let (functions, _) =
-            oer_tools_vendor_provenance::fingerprint::functions_and_symbols(&image.bytes)?;
+            oer_tools_analysis_function_identity::fingerprint::functions_and_symbols(&image.bytes)?;
         let mut names: BTreeMap<String, usize> = BTreeMap::new();
         for function in functions {
             *names.entry(function.name).or_default() += 1;
@@ -369,9 +415,29 @@ pub fn compare(
                 }
                 None => ("archives".to_owned(), &archives, library.clone()),
             };
-            let change = against.changes.get(&name);
-            let uncertain = against.uncertain.get(&name);
+            let listed = against.listed.get(&name).map_or(&[][..], Vec::as_slice);
+            let (change, uncertain) = match listed {
+                [Listed::Changed(change)] => (Some(change), None),
+                [Listed::Uncertain(uncertain)] => (None, Some(uncertain)),
+                _ => (None, None),
+            };
             let (mut verdict, mut complete) = verdict(change, uncertain);
+            // Several functions of the name, or one compared elsewhere: the
+            // accesses of every comparison, each side complete where every
+            // comparison is.
+            let several = !matches!(listed, [] | [Listed::Changed(_)] | [Listed::Uncertain(_)]);
+            if several {
+                for entry in listed {
+                    let shown = match entry {
+                        Listed::Changed(change) => self::verdict(Some(change), None).1,
+                        Listed::Uncertain(uncertain) => self::verdict(None, Some(uncertain)).1,
+                        Listed::Elsewhere(complete) => *complete,
+                    };
+                    for (complete, shown) in complete.iter_mut().zip(shown) {
+                        *complete &= shown;
+                    }
+                }
+            }
             // A copy in code the analysis skips leaves its side incomplete,
             // whatever the comparison of the other copies shows.
             let unanalyzed = [
@@ -381,7 +447,7 @@ pub fn compare(
             for (complete, unanalyzed) in complete.iter_mut().zip(unanalyzed) {
                 *complete &= !unanalyzed;
             }
-            if rom_copies.len() > 1 || other_copies.len() > 1 {
+            if rom_copies.len() > 1 || other_copies.len() > 1 || several {
                 verdict = Verdict::SeveralCopies;
             } else if change.is_none() && uncertain.is_none() && unanalyzed.contains(&true) {
                 // Unlisted: matched only where both sides analyzed it.
@@ -393,8 +459,8 @@ pub fn compare(
                 compared,
                 verdict,
                 complete,
-                rom_only: change.map(|c| c.removed.clone()).unwrap_or_default(),
-                library_only: change.map(|c| c.added.clone()).unwrap_or_default(),
+                rom_only: changed(listed, |change| &change.removed),
+                library_only: changed(listed, |change| &change.added),
                 cited: cited.get(&name).cloned().unwrap_or_default(),
                 name,
             });

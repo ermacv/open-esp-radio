@@ -25,7 +25,7 @@
 //! copy. Accepting a copy no citation names any longer removes its
 //! registration.
 use crate::Result;
-use crate::fingerprint::Function;
+use oer_tools_analysis_function_identity::fingerprint::Function;
 use oer_tools_pins_artifacts::artifacts::project::{self, Project};
 use oer_tools_pins_artifacts::provenance::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -330,7 +330,8 @@ fn pinned_functions(
         if !oer_tools_analysis_elf::is_binary(&bytes) {
             continue;
         }
-        let (functions, defined) = crate::fingerprint::functions_and_symbols(&bytes)?;
+        let (functions, defined) =
+            oer_tools_analysis_function_identity::fingerprint::functions_and_symbols(&bytes)?;
         symbols.extend(defined);
         out.insert(artifact.id, (artifact.path, functions));
     }

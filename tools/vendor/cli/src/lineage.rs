@@ -5,9 +5,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use oer_tools_analysis_function_identity::correspond::{Evidence, Policy};
 use oer_tools_vendor_lineage::{
     archive::{Error, Revision, read_archive},
-    correspond::{Evidence, Policy},
     lineage::{Lineage, NameClass, trace},
 };
 
@@ -213,7 +213,8 @@ fn name_map(lineage: &Lineage, source: &str, library: &str) -> String {
 /// Higher is weaker.
 fn strength_rank(evidence: Evidence) -> u8 {
     match evidence {
-        Evidence::SameName => 0,
+        // Lineage pairs by symbol names, never by demangled ones.
+        Evidence::SameName | Evidence::SameDemangledName => 0,
         Evidence::ExactBody => 1,
         Evidence::CallGraph => 2,
         Evidence::Similar { .. } => 3,
@@ -225,6 +226,7 @@ fn strength_rank(evidence: Evidence) -> u8 {
 fn evidence_name(evidence: Evidence) -> &'static str {
     match evidence {
         Evidence::SameName => "same-name",
+        Evidence::SameDemangledName => "same-demangled-name",
         Evidence::ExactBody => "exact-body",
         Evidence::CallGraph => "call-graph",
         Evidence::Similar { .. } => "similar",

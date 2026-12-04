@@ -11,6 +11,7 @@ description = "Blobray operations over captured executables inside the calling p
 [dependencies]
 toml = { workspace = true }
 oer-tools-analysis-elf = { path = "../elf" }
+oer-tools-analysis-function-identity = { path = "../function-identity" }
 rustc-demangle = { workspace = true }
 oer-tools-analysis-riscv-program = { path = "../riscv-program" }
 oer-tools-analysis-riscv-analysis = { path = "../riscv-analysis" }

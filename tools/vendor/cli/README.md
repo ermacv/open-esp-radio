@@ -15,3 +15,9 @@ gap inventory; repeated ROM comparisons stay separate. The defaults are
 `--working-memory-mib`, `--max-work-units` and `--timeout-secs` override
 them. The typed counts come from each `mmio_diff` result. A comparison that
 exhausts its budget fails the run, and no report is written.
+
+A function's ROM copy is found in a comparison by its symbol name, the way
+`mmio-diff` reports each function by its place. Where a side holds several
+copies of the name, or the comparison pairs the copy with a function of
+another name or leaves it ambiguous, the verdict is `several-copies`, and
+the accesses shown are those of every comparison of a copy of the name.

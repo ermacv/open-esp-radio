@@ -1,11 +1,12 @@
 //! Name recovery composed over an ordered sequence of revisions.
 
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 
 use serde::Serialize;
 
 use crate::archive::Revision;
-use crate::correspond::{Evidence, Pair, Policy, correlate};
+use oer_tools_analysis_function_identity::correspond::{Evidence, Names, Pair, Policy, correlate};
 
 /// Whether `name` carries a generated obfuscation token instead of a source
 /// name. A token is a final `_`-separated component, before any compiler
@@ -119,7 +120,15 @@ pub fn trace(revisions: &[Revision], policy: Policy, class: &NameClass) -> Linea
     let mut current = seed(first, class);
     let mut steps = Vec::new();
     for [left, right] in revisions.array_windows() {
-        let pairs = correlate(left, right, policy);
+        // Archive revisions keep their symbol names: no demangled step.
+        let Ok(correspondence) = correlate::<Infallible>(
+            &left.functions,
+            &right.functions,
+            Names::Symbols,
+            policy,
+            &mut |_| Ok(()),
+        );
+        let pairs = correspondence.pairs;
         let by_left: BTreeMap<usize, &Pair> = pairs.iter().map(|pair| (pair.left, pair)).collect();
         // What every paired function of the older revision brings to its
         // place in the newer one.

@@ -9,6 +9,7 @@ publish = false
 description = "Blobray investigation identities and immutable inventory records"
 
 [dependencies]
+oer-tools-analysis-function-identity = { path = "../function-identity" }
 oer-tools-analysis-riscv-model = { path = "../riscv-model" }
 serde = { workspace = true, features = ["derive", "rc"] }
 

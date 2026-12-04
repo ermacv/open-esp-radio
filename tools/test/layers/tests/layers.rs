@@ -11754,12 +11754,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/vendor/provenance/src/lib.rs",
-        "clippy::cast_precision_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/provenance/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",

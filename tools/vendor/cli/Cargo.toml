@@ -13,6 +13,7 @@ oer-tools-analysis-blobray-application = { path = "../../analysis/blobray-applic
 oer-tools-analysis-blobray-domain = { path = "../../analysis/blobray-domain" }
 oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
+oer-tools-analysis-function-identity = { path = "../../analysis/function-identity" }
 oer-tools-registers-model = { path = "../../registers/model" }
 oer-tools-analysis-riscv-lift = { path = "../../analysis/riscv-lift" }
 oer-tools-analysis-riscv-model = { path = "../../analysis/riscv-model" }

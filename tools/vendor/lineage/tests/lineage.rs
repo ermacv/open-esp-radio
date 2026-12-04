@@ -18,12 +18,15 @@ use object::{
     write::{Object, Relocation, Symbol, SymbolSection},
 };
 use oer_tools_analysis_elf::{Code, Reference, Site};
+use oer_tools_analysis_function_identity::{
+    correspond::{self, Evidence, Names, Pair, Policy},
+    fingerprint::Function,
+};
 use oer_tools_vendor_lineage::{
     archive::{Revision, read_archive},
-    correspond::{Evidence, Policy, correlate},
     lineage::{NameClass, trace},
 };
-use oer_tools_vendor_provenance::fingerprint::Function;
+use std::convert::Infallible;
 
 const R_RISCV_CALL: u32 = 18;
 const RET: [u8; 2] = [0x82, 0x80];
@@ -48,10 +51,23 @@ fn function(name: &str, bytes: &[u8], callees: &[&str]) -> Function {
         .collect();
     Function::of(&Code {
         member: "0.o".to_owned(),
+        symbol: 1,
         name,
         bytes,
         sites,
     })
+}
+
+/// The pairs of two archive revisions, by symbol name as lineage pairs them.
+fn correlate(left: &Revision, right: &Revision, policy: Policy) -> Vec<Pair> {
+    let Ok(correspondence) = correspond::correlate::<Infallible>(
+        &left.functions,
+        &right.functions,
+        Names::Symbols,
+        policy,
+        &mut |_| Ok(()),
+    );
+    correspondence.pairs
 }
 
 fn revision(label: &str, functions: Vec<Function>) -> Revision {
@@ -452,6 +468,7 @@ fn the_pairing_chain_crosses_revisions_without_source_names() {
 fn body(name: &str, tokens: &[u64], calls: &[&str]) -> Function {
     Function {
         member: "0.o".to_owned(),
+        symbol: 1,
         name: name.to_owned(),
         size: 2 * tokens.len(),
         code: format!("{tokens:?}"),
@@ -1254,6 +1271,9 @@ fn the_correspondence_and_the_lineage_of_a_space_of_revisions_are_held() {
                 for pair in &pairs {
                     evidence[match pair.evidence {
                         Evidence::SameName => 0,
+                        Evidence::SameDemangledName => {
+                            panic!("archive revisions pair by symbol names alone")
+                        }
                         Evidence::ExactBody => 1,
                         Evidence::CallGraph => 2,
                         Evidence::Similar { .. } => 3,

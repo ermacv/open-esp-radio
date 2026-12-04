@@ -1,9 +1,12 @@
-//! Function correspondence between two archive revisions.
+//! Function correspondence between two revisions or builds.
 //!
 //! Evidence is applied from strongest to weakest, and each step only pairs
 //! functions that are still unpaired on both sides:
 //!
-//! 1. the same symbol name, unique in both revisions;
+//! 1. the same symbol name, unique in both revisions; with
+//!    [`Names::SymbolsThenDemangled`], then the same demangled name (without
+//!    crate disambiguators or legacy hashes), unique among the unpaired
+//!    functions of both;
 //! 2. the same normalized body, unique among the unpaired functions;
 //! 3. the call graph: paired callers vote for the callees at corresponding
 //!    call positions, until no vote changes. Call lists of equal length
@@ -25,25 +28,40 @@
 //! pair leaves the candidate pools, so a later pass can find a function's
 //! counterpart once a closer rival has been paired elsewhere.
 //!
-//! Ambiguity is never resolved by choice: an unpaired function stays unpaired.
+//! Ambiguity is never resolved by choice: an unpaired function stays
+//! unpaired, and the correspondence names its candidates, the unpaired
+//! functions of the other side that share its name or its body, or whose
+//! body reaches the lowest similarity a similarity step accepts.
+//!
+//! A function of no bytes has no body: it pairs by its name or the call
+//! graph alone, and no body makes it another's candidate. An unnamed
+//! function has no name: it pairs by its body alone, and no name makes it
+//! another's candidate.
+//!
+//! Every step charges its work to the caller's `charge`, which may stop the
+//! correspondence with its own error.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::archive::Revision;
-use oer_tools_vendor_provenance::fingerprint::{Function, similarity_ppm};
+use crate::fingerprint::{Function, similarity_ppm};
 
 /// Candidates kept after the shingle prefilter.
 const PREFILTER_CANDIDATES: usize = 6;
 
+/// The caller's account of the work: each call charges that many units.
+pub type Charge<'c, E> = dyn FnMut(u64) -> Result<(), E> + 'c;
+
 /// How a pair was established.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case", tag = "kind")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "kind", deny_unknown_fields)]
 pub enum Evidence {
     SameName,
+    /// The same demangled name, unique among the unpaired functions.
+    SameDemangledName,
     ExactBody,
     CallGraph,
     Similar {
@@ -63,6 +81,16 @@ pub enum Evidence {
     },
 }
 
+/// Which names pair functions in the first step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Names {
+    /// The symbol name alone.
+    Symbols,
+    /// The symbol name, then the demangled name: builds whose symbol hashes
+    /// change between them.
+    SymbolsThenDemangled,
+}
+
 /// One function pair between the left and right revisions.
 #[derive(Clone, Copy, Debug)]
 pub struct Pair {
@@ -73,6 +101,23 @@ pub struct Pair {
     pub identical: bool,
     /// Body similarity in parts per million; one million when identical.
     pub similarity_ppm: u32,
+}
+
+/// A function no pair holds, by its place, with the places of its
+/// candidates on the other side; none for a function only its side has.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Unpaired {
+    pub place: usize,
+    pub candidates: Vec<usize>,
+}
+
+/// The pairs of two revisions, by right place, and every function of each
+/// side no pair holds, by place.
+#[derive(Clone, Debug)]
+pub struct Correspondence {
+    pub pairs: Vec<Pair>,
+    pub left: Vec<Unpaired>,
+    pub right: Vec<Unpaired>,
 }
 
 /// Similarity acceptance policy.
@@ -105,21 +150,33 @@ impl Default for Policy {
     }
 }
 
-/// Pair the functions of `left` and `right`.
-pub fn correlate(left: &Revision, right: &Revision, policy: Policy) -> Vec<Pair> {
+/// Pair the functions of `left` and `right`, charging the work to `charge`.
+pub fn correlate<E>(
+    left: &[Function],
+    right: &[Function],
+    names: Names,
+    policy: Policy,
+    charge: &mut Charge<'_, E>,
+) -> Result<Correspondence, E> {
+    charge(units(left.len()).saturating_add(units(right.len())))?;
     let mut state = State::new(left, right);
-    state.pair_same_names();
+    state.pair_same_names(charge)?;
+    match names {
+        Names::Symbols => {}
+        Names::SymbolsThenDemangled => state.pair_same_demangled_names(charge)?,
+    }
     loop {
         let paired = state.pairs.len();
-        state.pair_exact_bodies();
-        state.pair_call_graph(policy);
-        state.pair_similar(policy);
-        state.pair_call_graph(policy);
-        state.pair_neighbourhood(policy);
+        state.pair_exact_bodies(charge)?;
+        state.pair_call_graph(policy, charge)?;
+        state.pair_similar(policy, charge)?;
+        state.pair_call_graph(policy, charge)?;
+        state.pair_neighbourhood(policy, charge)?;
         if state.pairs.len() == paired {
             break;
         }
     }
+    let [left_unpaired, right_unpaired] = state.unpaired(names, policy, charge)?;
     let mut pairs: Vec<Pair> = state
         .pairs
         .into_iter()
@@ -132,7 +189,21 @@ pub fn correlate(left: &Revision, right: &Revision, policy: Policy) -> Vec<Pair>
         })
         .collect();
     pairs.sort_by_key(|pair| pair.right);
-    pairs
+    Ok(Correspondence {
+        pairs,
+        left: left_unpaired,
+        right: right_unpaired,
+    })
+}
+
+/// A count as work units.
+fn units(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
+/// The work of one body comparison: both token sequences read.
+fn comparison(left: &Function, right: &Function) -> u64 {
+    units(left.tokens.len()).saturating_add(units(right.tokens.len()))
 }
 
 /// A function of one revision with its place among the revision's
@@ -171,10 +242,19 @@ impl Hash for Node<'_> {
     }
 }
 
-/// Every function of `revision` as a node.
-fn nodes(revision: &Revision) -> impl Iterator<Item = Node<'_>> {
-    revision
-        .functions
+/// Whether a node has a name to pair by: an unnamed function has none.
+fn named(node: &Node<'_>) -> bool {
+    !node.function.name.is_empty()
+}
+
+/// Whether a node has a body to compare: bytes of code.
+fn bodied(node: &Node<'_>) -> bool {
+    node.function.size != 0
+}
+
+/// Every function of `functions` as a node.
+fn nodes(functions: &[Function]) -> impl Iterator<Item = Node<'_>> {
+    functions
         .iter()
         .enumerate()
         .map(|(place, function)| Node { place, function })
@@ -189,8 +269,8 @@ struct Found<'a> {
 }
 
 struct State<'a> {
-    left: &'a Revision,
-    right: &'a Revision,
+    left: &'a [Function],
+    right: &'a [Function],
     left_names: HashMap<&'a str, Node<'a>>,
     right_names: HashMap<&'a str, Node<'a>>,
     /// The pair of every paired left function.
@@ -199,7 +279,7 @@ struct State<'a> {
 }
 
 impl<'a> State<'a> {
-    fn new(left: &'a Revision, right: &'a Revision) -> Self {
+    fn new(left: &'a [Function], right: &'a [Function]) -> Self {
         Self {
             left,
             right,
@@ -210,14 +290,23 @@ impl<'a> State<'a> {
         }
     }
 
-    fn insert(&mut self, left: Node<'a>, right: Node<'a>, evidence: Evidence) {
+    fn insert<E>(
+        &mut self,
+        left: Node<'a>,
+        right: Node<'a>,
+        evidence: Evidence,
+        charge: &mut Charge<'_, E>,
+    ) -> Result<(), E> {
         let identical = left.function.code == right.function.code;
         let similarity_ppm = match evidence {
             Evidence::Similar { ppm }
             | Evidence::Dominant { ppm, .. }
             | Evidence::Neighbourhood { ppm, .. } => ppm,
             _ if identical => 1_000_000,
-            _ => similarity_ppm(&left.function.tokens, &right.function.tokens),
+            _ => {
+                charge(comparison(left.function, right.function))?;
+                similarity_ppm(&left.function.tokens, &right.function.tokens)
+            }
         };
         self.pairs.insert(
             left,
@@ -229,6 +318,7 @@ impl<'a> State<'a> {
             },
         );
         self.right_paired.insert(right);
+        Ok(())
     }
 
     fn unpaired_left(&self) -> impl Iterator<Item = Node<'a>> + '_ {
@@ -239,51 +329,89 @@ impl<'a> State<'a> {
         nodes(self.right).filter(|node| !self.right_paired.contains(node))
     }
 
-    fn pair_same_names(&mut self) {
+    fn pair_same_names<E>(&mut self, charge: &mut Charge<'_, E>) -> Result<(), E> {
         let matches: Vec<(Node<'a>, Node<'a>)> = self
             .left_names
             .iter()
             .filter_map(|(name, left)| self.right_names.get(name).map(|right| (*left, *right)))
             .collect();
         for (left, right) in matches {
-            self.insert(left, right, Evidence::SameName);
+            self.insert(left, right, Evidence::SameName, charge)?;
         }
+        Ok(())
     }
 
-    fn pair_exact_bodies(&mut self) {
+    /// Pair the functions whose demangled name is unique among the
+    /// unpaired functions of both sides.
+    fn pair_same_demangled_names<E>(&mut self, charge: &mut Charge<'_, E>) -> Result<(), E> {
+        let unique = |nodes: Vec<Node<'a>>| {
+            let mut seen: BTreeMap<String, Option<Node<'a>>> = BTreeMap::new();
+            for node in nodes {
+                seen.entry(oer_tools_analysis_elf::demangle(&node.function.name))
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some(node));
+            }
+            seen.into_iter()
+                .filter_map(|(name, node)| node.map(|node| (name, node)))
+                .collect::<BTreeMap<String, Node<'a>>>()
+        };
+        let lefts: Vec<Node<'a>> = self.unpaired_left().filter(named).collect();
+        let rights: Vec<Node<'a>> = self.unpaired_right().filter(named).collect();
+        charge(units(lefts.len()).saturating_add(units(rights.len())))?;
+        let rights = unique(rights);
+        let matches: Vec<(Node<'a>, Node<'a>)> = unique(lefts)
+            .iter()
+            .filter_map(|(name, left)| rights.get(name).map(|right| (*left, *right)))
+            .collect();
+        for (left, right) in matches {
+            self.insert(left, right, Evidence::SameDemangledName, charge)?;
+        }
+        Ok(())
+    }
+
+    fn pair_exact_bodies<E>(&mut self, charge: &mut Charge<'_, E>) -> Result<(), E> {
         let mut left_bodies: HashMap<&str, Vec<Node<'a>>> = HashMap::new();
-        for node in self.unpaired_left() {
+        for node in self.unpaired_left().filter(bodied) {
             left_bodies
                 .entry(node.function.code.as_str())
                 .or_default()
                 .push(node);
         }
         let mut right_bodies: HashMap<&str, Vec<Node<'a>>> = HashMap::new();
-        for node in self.unpaired_right() {
+        for node in self.unpaired_right().filter(bodied) {
             right_bodies
                 .entry(node.function.code.as_str())
                 .or_default()
                 .push(node);
         }
+        charge(units(left_bodies.len()).saturating_add(units(right_bodies.len())))?;
         for (fingerprint, lefts) in left_bodies {
             if let (&[left], Some(&[right])) = (
                 lefts.as_slice(),
                 right_bodies.get(fingerprint).map(Vec::as_slice),
             ) {
-                self.insert(left, right, Evidence::ExactBody);
+                self.insert(left, right, Evidence::ExactBody, charge)?;
             }
         }
+        Ok(())
     }
 
-    fn pair_call_graph(&mut self, policy: Policy) {
+    fn pair_call_graph<E>(&mut self, policy: Policy, charge: &mut Charge<'_, E>) -> Result<(), E> {
         // Rejected pairs are not voted for again.
         let mut rejected: BTreeSet<(Node<'a>, Node<'a>)> = BTreeSet::new();
         loop {
             let mut votes: BTreeMap<Node<'a>, BTreeSet<Node<'a>>> = BTreeMap::new();
             let mut voters: BTreeMap<Node<'a>, BTreeSet<Node<'a>>> = BTreeMap::new();
             for (caller, found) in &self.pairs {
-                for (left_callee, right_callee) in
-                    self.corresponding_calls(&caller.function.calls, &found.right.function.calls)
+                let (left_calls, right_calls) =
+                    (&caller.function.calls, &found.right.function.calls);
+                // The alignment compares every left call with every right one.
+                charge(
+                    units(left_calls.len())
+                        .saturating_mul(units(right_calls.len()))
+                        .saturating_add(1),
+                )?;
+                for (left_callee, right_callee) in self.corresponding_calls(left_calls, right_calls)
                 {
                     let (Some(&left), Some(&right)) = (
                         self.left_names.get(left_callee),
@@ -314,16 +442,17 @@ impl<'a> State<'a> {
                 .collect();
             let mut progressed = false;
             for (left, right) in accepted {
+                charge(comparison(left.function, right.function))?;
                 let score = similarity_ppm(&left.function.tokens, &right.function.tokens);
                 if score < policy.call_graph_minimum_ppm {
                     rejected.insert((left, right));
                 } else {
-                    self.insert(left, right, Evidence::CallGraph);
+                    self.insert(left, right, Evidence::CallGraph, charge)?;
                 }
                 progressed = true;
             }
             if !progressed {
-                return;
+                return Ok(());
             }
         }
     }
@@ -378,7 +507,15 @@ impl<'a> State<'a> {
         corresponding
     }
 
-    fn pair_neighbourhood(&mut self, policy: Policy) {
+    fn pair_neighbourhood<E>(
+        &mut self,
+        policy: Policy,
+        charge: &mut Charge<'_, E>,
+    ) -> Result<(), E> {
+        let calls = |functions: &[Function]| {
+            units(functions.iter().map(|function| function.calls.len()).sum())
+        };
+        charge(calls(self.left).saturating_add(calls(self.right)))?;
         let left_calls = Calls::new(self.left, &self.left_names);
         let right_calls = Calls::new(self.right, &self.right_names);
         let left_to_right: HashMap<Node<'a>, Node<'a>> = self
@@ -392,51 +529,84 @@ impl<'a> State<'a> {
             .map(|(left, found)| (found.right, *left))
             .collect();
         let left_paired: HashSet<Node<'a>> = self.pairs.keys().copied().collect();
-        let accepted: Vec<(Node<'a>, Node<'a>, Evidence)> = self
-            .unpaired_left()
-            .filter_map(|left| {
-                let candidates = expected(
-                    left,
-                    &left_calls,
-                    &right_calls,
-                    &left_to_right,
-                    &self.right_paired,
-                );
-                let (right, support, ppm) = best_expected(left, candidates, policy)?;
-                let candidates = expected(
-                    right,
-                    &right_calls,
-                    &left_calls,
-                    &right_to_left,
-                    &left_paired,
-                );
-                let (back, _, _) = best_expected(right, candidates, policy)?;
-                (back == left).then_some((left, right, Evidence::Neighbourhood { support, ppm }))
-            })
-            .collect();
-        for (left, right, evidence) in accepted {
-            self.insert(left, right, evidence);
+        let mut accepted: Vec<(Node<'a>, Node<'a>, Evidence)> = Vec::new();
+        let lefts: Vec<Node<'a>> = self.unpaired_left().collect();
+        for left in lefts {
+            let candidates = expected(
+                left,
+                &left_calls,
+                &right_calls,
+                &left_to_right,
+                &self.right_paired,
+            );
+            let Some((right, support, ppm)) = best_expected(left, candidates, policy, charge)?
+            else {
+                continue;
+            };
+            let candidates = expected(
+                right,
+                &right_calls,
+                &left_calls,
+                &right_to_left,
+                &left_paired,
+            );
+            let Some((back, _, _)) = best_expected(right, candidates, policy, charge)? else {
+                continue;
+            };
+            if back == left {
+                accepted.push((left, right, Evidence::Neighbourhood { support, ppm }));
+            }
         }
+        for (left, right, evidence) in accepted {
+            self.insert(left, right, evidence, charge)?;
+        }
+        Ok(())
     }
 
-    fn pair_similar(&mut self, policy: Policy) {
-        let rights: Vec<(Node<'a>, HashSet<u64>)> = self
-            .unpaired_right()
-            .map(|node| (node, node.function.shingles()))
-            .collect();
+    /// The comparable unpaired right functions whose shingles best overlap
+    /// `left`'s, at most [`PREFILTER_CANDIDATES`], the best first.
+    fn prefiltered<E>(
+        left: Node<'a>,
+        rights: &[(Node<'a>, HashSet<u64>)],
+        charge: &mut Charge<'_, E>,
+    ) -> Result<Vec<Node<'a>>, E> {
+        let shingles = left.function.shingles();
+        charge(units(left.function.tokens.len()))?;
+        let mut candidates: Vec<(u64, Node<'a>)> = Vec::new();
+        for (right, other) in rights {
+            if !comparable(left.function.size, right.function.size) {
+                continue;
+            }
+            charge(units(shingles.len()).saturating_add(units(other.len())))?;
+            candidates.push((jaccard_ppm(&shingles, other), *right));
+        }
+        candidates.sort_by(|a, b| b.cmp(a));
+        candidates.truncate(PREFILTER_CANDIDATES);
+        Ok(candidates.into_iter().map(|(_, right)| right).collect())
+    }
+
+    /// Every unpaired right function with its shingles.
+    fn right_shingles<E>(
+        &self,
+        charge: &mut Charge<'_, E>,
+    ) -> Result<Vec<(Node<'a>, HashSet<u64>)>, E> {
+        let mut rights = Vec::new();
+        for node in self.unpaired_right().filter(bodied) {
+            charge(units(node.function.tokens.len()))?;
+            rights.push((node, node.function.shingles()));
+        }
+        Ok(rights)
+    }
+
+    fn pair_similar<E>(&mut self, policy: Policy, charge: &mut Charge<'_, E>) -> Result<(), E> {
+        let rights = self.right_shingles(charge)?;
         // Best and second-best score per function, in both directions.
         let mut best_right: HashMap<Node<'a>, (Node<'a>, u32, u32)> = HashMap::new();
         let mut best_left: HashMap<Node<'a>, (Node<'a>, u32, u32)> = HashMap::new();
-        for left in self.unpaired_left() {
-            let shingles = left.function.shingles();
-            let mut candidates: Vec<(u64, Node<'a>)> = rights
-                .iter()
-                .filter(|(right, _)| comparable(left.function.size, right.function.size))
-                .map(|(right, other)| (jaccard_ppm(&shingles, other), *right))
-                .collect();
-            candidates.sort_by(|a, b| b.cmp(a));
-            candidates.truncate(PREFILTER_CANDIDATES);
-            for (_, right) in candidates {
+        let lefts: Vec<Node<'a>> = self.unpaired_left().filter(bodied).collect();
+        for left in lefts {
+            for right in Self::prefiltered(left, &rights, charge)? {
+                charge(comparison(left.function, right.function))?;
                 let score = similarity_ppm(&left.function.tokens, &right.function.tokens);
                 record(&mut best_right, left, right, score);
                 record(&mut best_left, right, left, score);
@@ -479,8 +649,86 @@ impl<'a> State<'a> {
             })
             .collect();
         for (left, right, evidence) in accepted {
-            self.insert(left, right, evidence);
+            self.insert(left, right, evidence, charge)?;
         }
+        Ok(())
+    }
+
+    /// Every unpaired function of each side with its candidates: the
+    /// unpaired functions of the other side that share its symbol name, its
+    /// demangled name where `names` pairs by it, or its body, and those of
+    /// its prefiltered candidates whose body reaches the lowest similarity a
+    /// similarity step accepts (the smaller of the minimum and the dominance
+    /// floor).
+    fn unpaired<E>(
+        &self,
+        names: Names,
+        policy: Policy,
+        charge: &mut Charge<'_, E>,
+    ) -> Result<[Vec<Unpaired>; 2], E> {
+        let lefts: Vec<Node<'a>> = self.unpaired_left().collect();
+        let rights: Vec<Node<'a>> = self.unpaired_right().collect();
+        charge(units(lefts.len()).saturating_add(units(rights.len())))?;
+        // The keys a candidate may share: the name, the demangled name, the
+        // body.
+        let keys = |node: Node<'a>| {
+            let mut keys = Vec::new();
+            if named(&node) {
+                keys.push((0_u8, node.function.name.clone()));
+            }
+            if bodied(&node) {
+                keys.push((2, node.function.code.clone()));
+            }
+            if named(&node) && names == Names::SymbolsThenDemangled {
+                keys.push((1, oer_tools_analysis_elf::demangle(&node.function.name)));
+            }
+            keys
+        };
+        let mut by_key: BTreeMap<(u8, String), Vec<usize>> = BTreeMap::new();
+        for right in &rights {
+            for key in keys(*right) {
+                by_key.entry(key).or_default().push(right.place);
+            }
+        }
+        let mut candidates: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+        let mut back: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+        let floor = policy.minimum_ppm.min(policy.dominant_minimum_ppm);
+        let shingles = self.right_shingles(charge)?;
+        for left in &lefts {
+            let mut found: BTreeSet<usize> = BTreeSet::new();
+            for key in keys(*left) {
+                found.extend(by_key.get(&key).into_iter().flatten());
+            }
+            let similar = if bodied(left) {
+                Self::prefiltered(*left, &shingles, charge)?
+            } else {
+                Vec::new()
+            };
+            for right in similar {
+                charge(comparison(left.function, right.function))?;
+                if similarity_ppm(&left.function.tokens, &right.function.tokens) >= floor {
+                    found.insert(right.place);
+                }
+            }
+            for right in &found {
+                back.entry(*right).or_default().insert(left.place);
+            }
+            candidates.insert(left.place, found);
+        }
+        let listed = |nodes: &[Node<'a>], table: &mut BTreeMap<usize, BTreeSet<usize>>| {
+            nodes
+                .iter()
+                .map(|node| Unpaired {
+                    place: node.place,
+                    candidates: table
+                        .remove(&node.place)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .collect(),
+                })
+                .collect()
+        };
+        Ok([listed(&lefts, &mut candidates), listed(&rights, &mut back)])
     }
 }
 
@@ -585,9 +833,9 @@ fn anchors<L, R>(
     anchors
 }
 
-fn unique_names(revision: &Revision) -> HashMap<&str, Node<'_>> {
+fn unique_names(functions: &[Function]) -> HashMap<&str, Node<'_>> {
     let mut seen: HashMap<&str, Option<Node<'_>>> = HashMap::new();
-    for node in nodes(revision) {
+    for node in nodes(functions).filter(named) {
         seen.entry(node.function.name.as_str())
             .and_modify(|slot| *slot = None)
             .or_insert(Some(node));
@@ -658,10 +906,10 @@ struct Calls<'a> {
 }
 
 impl<'a> Calls<'a> {
-    fn new(revision: &'a Revision, names: &HashMap<&str, Node<'a>>) -> Self {
+    fn new(functions: &'a [Function], names: &HashMap<&str, Node<'a>>) -> Self {
         let mut callees: HashMap<Node<'a>, BTreeSet<Node<'a>>> = HashMap::new();
         let mut callers: HashMap<Node<'a>, BTreeSet<Node<'a>>> = HashMap::new();
-        for caller in nodes(revision) {
+        for caller in nodes(functions) {
             for callee in &caller.function.calls {
                 if let Some(&callee) = names.get(callee.as_str()) {
                     callees.entry(caller).or_default().insert(callee);
@@ -716,36 +964,258 @@ fn expected<'a>(
 /// The unique best expected candidate above the similarity floor, as
 /// (candidate, support, similarity): the most support, then the most similar
 /// body. A tie within the similarity margin leaves `node` unpaired.
-fn best_expected<'a>(
+fn best_expected<'a, E>(
     node: Node<'_>,
     candidates: Vec<(Node<'a>, usize)>,
     policy: Policy,
-) -> Option<(Node<'a>, usize, u32)> {
+    charge: &mut Charge<'_, E>,
+) -> Result<Option<(Node<'a>, usize, u32)>, E> {
     let body = node.function;
-    let mut scored: Vec<(usize, u32, Node<'a>)> = candidates
-        .into_iter()
-        .filter(|(candidate, _)| comparable(body.size, candidate.function.size))
-        .map(|(candidate, support)| {
-            let ppm = similarity_ppm(&body.tokens, &candidate.function.tokens);
-            (support, ppm, candidate)
-        })
-        .filter(|(_, ppm, _)| *ppm >= policy.neighbourhood_minimum_ppm)
-        .collect();
+    let mut scored: Vec<(usize, u32, Node<'a>)> = Vec::new();
+    if !bodied(&node) {
+        return Ok(None);
+    }
+    for (candidate, support) in candidates {
+        if !bodied(&candidate) || !comparable(body.size, candidate.function.size) {
+            continue;
+        }
+        charge(comparison(body, candidate.function))?;
+        let ppm = similarity_ppm(&body.tokens, &candidate.function.tokens);
+        if ppm >= policy.neighbourhood_minimum_ppm {
+            scored.push((support, ppm, candidate));
+        }
+    }
     scored.sort_by(|a, b| b.cmp(a));
     let mut ranked = scored.into_iter();
-    let (support, ppm, candidate) = ranked.next()?;
+    let Some((support, ppm, candidate)) = ranked.next() else {
+        return Ok(None);
+    };
     if ranked.next().is_some_and(|(next_support, next_ppm, _)| {
         next_support == support && ppm.saturating_sub(next_ppm) < policy.margin_ppm
     }) {
-        return None;
+        return Ok(None);
     }
-    Some((candidate, support, ppm))
+    Ok(Some((candidate, support, ppm)))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{anchors, comparable, jaccard_ppm, rows};
+    use super::{
+        Correspondence, Evidence, Names, Policy, Unpaired, anchors, comparable, correlate,
+        jaccard_ppm, rows,
+    };
+    use crate::fingerprint::Function;
+    use oer_tools_analysis_elf::Code;
     use std::collections::HashSet;
+    use std::convert::Infallible;
+
+    /// A function of `name` in member `member` at symbol `symbol`, one
+    /// four-byte instruction per token.
+    fn function(member: &str, symbol: usize, name: &str, tokens: &[u32]) -> Function {
+        let bytes: Vec<u8> = tokens
+            .iter()
+            .flat_map(|token| ((token << 7) | 0x13).to_le_bytes())
+            .collect();
+        Function::of(&Code {
+            member: member.into(),
+            symbol,
+            name,
+            bytes: &bytes,
+            sites: vec![],
+        })
+    }
+
+    fn correspond(left: &[Function], right: &[Function], names: Names) -> Correspondence {
+        let Ok(correspondence) =
+            correlate::<Infallible>(left, right, names, Policy::default(), &mut |_| Ok(()));
+        correspondence
+    }
+
+    fn unpaired(place: usize, candidates: &[usize]) -> Unpaired {
+        Unpaired {
+            place,
+            candidates: candidates.to_vec(),
+        }
+    }
+
+    const OLD_HASH: &str = "_ZN3foo4init17h0123456789abcdefE";
+    const NEW_HASH: &str = "_ZN3foo4init17hfedcba9876543210E";
+
+    #[test]
+    fn a_changed_hash_pairs_by_the_demangled_name_only_where_asked() {
+        let left = [function("a.o", 1, OLD_HASH, &[1, 2, 3, 4])];
+        let right = [function("a.o", 1, NEW_HASH, &[5, 6, 7, 8])];
+
+        let symbols = correspond(&left, &right, Names::Symbols);
+        assert!(symbols.pairs.is_empty());
+        assert_eq!(symbols.left, [unpaired(0, &[])]);
+        assert_eq!(symbols.right, [unpaired(0, &[])]);
+
+        let demangled = correspond(&left, &right, Names::SymbolsThenDemangled);
+        let [pair] = demangled.pairs.as_slice() else {
+            panic!("{:?}", demangled.pairs);
+        };
+        assert_eq!((pair.left, pair.right), (0, 0));
+        assert_eq!(pair.evidence, Evidence::SameDemangledName);
+        assert!(demangled.left.is_empty() && demangled.right.is_empty());
+    }
+
+    #[test]
+    fn legacy_names_that_differ_by_their_hash_alone_stay_two_functions() {
+        let left = [
+            function("a.o", 1, OLD_HASH, &[1, 2, 3, 4]),
+            function("a.o", 2, NEW_HASH, &[5, 6, 7, 8]),
+        ];
+        let right = [
+            function("a.o", 1, OLD_HASH, &[1, 2, 3, 9]),
+            function("a.o", 2, NEW_HASH, &[5, 6, 7, 9]),
+        ];
+        let correspondence = correspond(&left, &right, Names::SymbolsThenDemangled);
+        let pairs: Vec<(usize, usize, Evidence)> = correspondence
+            .pairs
+            .iter()
+            .map(|pair| (pair.left, pair.right, pair.evidence))
+            .collect();
+        assert_eq!(
+            pairs,
+            [(0, 0, Evidence::SameName), (1, 1, Evidence::SameName)]
+        );
+    }
+
+    #[test]
+    fn two_demangled_namesakes_are_left_with_their_candidates() {
+        let left = [function("a.o", 1, OLD_HASH, &[1, 2, 3, 4])];
+        let right = [
+            function("a.o", 1, NEW_HASH, &[5, 6, 7, 8]),
+            function(
+                "b.o",
+                1,
+                "_ZN3foo4init17h1111111111111111E",
+                &[9, 10, 11, 12],
+            ),
+        ];
+        let correspondence = correspond(&left, &right, Names::SymbolsThenDemangled);
+        assert!(correspondence.pairs.is_empty());
+        assert_eq!(correspondence.left, [unpaired(0, &[0, 1])]);
+        assert_eq!(correspondence.right, [unpaired(0, &[0]), unpaired(1, &[0])]);
+    }
+
+    #[test]
+    fn a_tie_of_similarity_leaves_every_function_with_its_candidates() {
+        let left = [function("b.o", 1, "f", &[1, 2, 3, 4])];
+        let right = [
+            function("a.o", 1, "f", &[1, 2, 3, 9]),
+            function("c.o", 1, "f", &[1, 2, 3, 8]),
+        ];
+        let correspondence = correspond(&left, &right, Names::Symbols);
+        assert!(correspondence.pairs.is_empty());
+        assert_eq!(correspondence.left, [unpaired(0, &[0, 1])]);
+        assert_eq!(correspondence.right, [unpaired(0, &[0]), unpaired(1, &[0])]);
+    }
+
+    #[test]
+    fn a_tie_of_bodies_names_its_candidates_by_body() {
+        let left = [function("a.o", 1, "one", &[1, 2, 3, 4])];
+        let right = [
+            function("a.o", 1, "two", &[1, 2, 3, 4]),
+            function("a.o", 2, "three", &[1, 2, 3, 4]),
+        ];
+        let correspondence = correspond(&left, &right, Names::Symbols);
+        assert!(correspondence.pairs.is_empty());
+        assert_eq!(correspondence.left, [unpaired(0, &[0, 1])]);
+    }
+
+    #[test]
+    fn a_function_of_one_side_has_no_candidate() {
+        let left = [
+            function("a.o", 1, "kept", &[1, 2, 3, 4]),
+            function("a.o", 2, "gone", &[20, 21, 22, 23]),
+        ];
+        let right = [
+            function("a.o", 1, "kept", &[1, 2, 3, 4]),
+            function("a.o", 2, "new", &[30, 31, 32, 33]),
+        ];
+        let correspondence = correspond(&left, &right, Names::Symbols);
+        assert_eq!(correspondence.pairs.len(), 1);
+        assert_eq!(correspondence.left, [unpaired(1, &[])]);
+        assert_eq!(correspondence.right, [unpaired(1, &[])]);
+    }
+
+    #[test]
+    fn functions_without_a_body_pair_by_name_alone() {
+        let left = [
+            function("a.o", 1, "start", &[]),
+            function("a.o", 2, "gone", &[]),
+        ];
+        let right = [
+            function("a.o", 1, "start", &[]),
+            function("a.o", 2, "new", &[]),
+        ];
+        let correspondence = correspond(&left, &right, Names::Symbols);
+        let pairs: Vec<(usize, usize, Evidence)> = correspondence
+            .pairs
+            .iter()
+            .map(|pair| (pair.left, pair.right, pair.evidence))
+            .collect();
+        assert_eq!(pairs, [(0, 0, Evidence::SameName)]);
+        // Two empty bodies are neither one body nor alike.
+        assert_eq!(correspondence.left, [unpaired(1, &[])]);
+        assert_eq!(correspondence.right, [unpaired(1, &[])]);
+    }
+
+    #[test]
+    fn unnamed_functions_pair_by_their_bodies_alone() {
+        let left = [function("a.o", 1, "", &[1, 2, 3, 4])];
+        let right = [function("a.o", 1, "", &[5, 6, 7, 8])];
+        let correspondence = correspond(&left, &right, Names::SymbolsThenDemangled);
+        assert!(correspondence.pairs.is_empty());
+        assert_eq!(correspondence.left, [unpaired(0, &[])]);
+        assert_eq!(correspondence.right, [unpaired(0, &[])]);
+        let right = [function("b.o", 1, "", &[1, 2, 3, 4])];
+        let correspondence = correspond(&left, &right, Names::SymbolsThenDemangled);
+        let [pair] = correspondence.pairs.as_slice() else {
+            panic!("{:?}", correspondence.pairs);
+        };
+        assert_eq!(pair.evidence, Evidence::ExactBody);
+    }
+
+    #[test]
+    fn a_refused_charge_ends_the_correspondence_with_its_error() {
+        let left = [function("a.o", 1, "f", &[1, 2, 3, 4])];
+        let right = [function("a.o", 1, "g", &[1, 2, 3, 9])];
+        let mut spent = 0_u64;
+        let result = correlate(
+            &left,
+            &right,
+            Names::Symbols,
+            Policy::default(),
+            &mut |units| {
+                spent = spent.saturating_add(units);
+                if spent > 4 { Err(spent) } else { Ok(()) }
+            },
+        );
+        assert!(matches!(result, Err(spent) if spent > 4));
+    }
+
+    #[test]
+    fn the_charge_counts_every_comparison() {
+        let left = [function("a.o", 1, "f", &[1, 2, 3, 4])];
+        let right = [function("a.o", 1, "g", &[1, 2, 3, 9])];
+        let mut spent = 0_u64;
+        let Ok(correspondence) = correlate::<Infallible>(
+            &left,
+            &right,
+            Names::Symbols,
+            Policy::default(),
+            &mut |units| {
+                spent = spent.saturating_add(units);
+                Ok(())
+            },
+        );
+        assert_eq!(correspondence.pairs.len(), 1);
+        // At least the one body comparison of the pair, both sequences read.
+        assert!(spent >= 8, "{spent}");
+    }
 
     /// Every list of up to `length` items out of three.
     fn lists(length: usize) -> Vec<Vec<u8>> {

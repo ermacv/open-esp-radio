@@ -45,11 +45,13 @@ through; nothing else parses `llvm-nm` or `llvm-objdump` output or walks
   An unknown type masks its whole word. The vendor fingerprints, the stack
   analysis, the lifter and the vendor report all classify relocations
   through it; a test pins every row.
-- `code(member)`: the defined functions of a relocatable object with their
-  bytes and relocation `Site`s, each target resolved to an offset in the
-  function's own section (`Reference::Local`), a named symbol, an anonymous
-  section, or nothing. The vendor fingerprints are computed over it
-  ([`oer-tools-vendor-provenance`](../../vendor/provenance/README.md)).
+- `code(member)`: the defined, sized, named functions of a relocatable
+  object with their symbol index, bytes and relocation `Site`s, each target
+  resolved to an offset in the function's own section (`Reference::Local`),
+  a named symbol, an anonymous section, or nothing; `every_code(member)`
+  the same with unnamed functions included. The code fingerprints are
+  computed over them
+  ([`oer-tools-analysis-function-identity`](../function-identity/README.md)).
 - `dwarf::Symbolizer::frames(address)`: the inline chain at an address with
   each frame's demangled function, file and line. `Symbolizer::new` copies
   each debug section; `Symbolizer::shared` reads them as ranges of the ELF's

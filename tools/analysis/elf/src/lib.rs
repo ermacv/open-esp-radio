@@ -421,6 +421,8 @@ pub struct Site {
 pub struct Code<'data> {
     /// Archive member, or empty for a standalone file.
     pub member: String,
+    /// Index of its symbol in the static symbol table.
+    pub symbol: usize,
     pub name: &'data str,
     pub bytes: &'data [u8],
     pub sites: Vec<Site>,
@@ -780,13 +782,29 @@ impl<'data> Elf<'data> {
     /// section through its section symbol or a local symbol is a
     /// [`Reference::Local`] offset, addend included.
     pub fn code(&self, member: &str) -> Result<Vec<Code<'data>>> {
+        self.sized_functions(member, |s| !s.name.is_empty())
+    }
+
+    /// Every defined, sized function symbol as [`Elf::code`] reads it,
+    /// unnamed ones included.
+    pub fn every_code(&self, member: &str) -> Result<Vec<Code<'data>>> {
+        self.sized_functions(member, |_| true)
+    }
+
+    /// The defined, sized function symbols `keep` admits, with their bytes
+    /// and relocations.
+    fn sized_functions(
+        &self,
+        member: &str,
+        keep: impl Fn(&Symbol<'data>) -> bool,
+    ) -> Result<Vec<Code<'data>>> {
         let mut relocations: BTreeMap<usize, Vec<Relocation>> = BTreeMap::new();
         for s in self.sections() {
             relocations.insert(s.index, self.relocations(s.index)?.collect());
         }
         let mut out = Vec::new();
         for s in self.symbols() {
-            if s.kind != SymbolKind::Text || s.size == 0 || !s.defined || s.name.is_empty() {
+            if s.kind != SymbolKind::Text || s.size == 0 || !s.defined || !keep(&s) {
                 continue;
             }
             let Some(index) = s.section else { continue };
@@ -865,6 +883,7 @@ impl<'data> Elf<'data> {
             sites.sort_by_key(|site| (site.offset, site.r_type));
             out.push(Code {
                 member: member.to_owned(),
+                symbol: s.index,
                 name: s.name,
                 bytes,
                 sites,

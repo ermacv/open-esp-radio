@@ -3,7 +3,12 @@ use object::write::{Object, Symbol, SymbolSection};
 use object::{
     Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
 };
+use oer_tools_analysis_blobray_domain::MmioFunction;
 use oer_tools_analysis_blobray_domain::MmioFunctionState::{Analyzed, Blocked};
+use oer_tools_analysis_function_identity::correspond::Evidence;
+use oer_tools_analysis_riscv_model::{
+    ArtifactId, ObjectId, ObjectLocation, SymbolId, SymbolTableKind,
+};
 
 const RET: u32 = 0x0000_8067;
 const BUDGET: Budget = Budget {
@@ -172,6 +177,24 @@ fn zero_extension_and_shift_selection_compare_equally() {
     assert_eq!(report.functions[0].complete, [true, true]);
 }
 
+/// A function of a standalone ELF named `name`.
+fn function(name: &str) -> MmioFunction {
+    MmioFunction {
+        input: 0,
+        member: String::new(),
+        symbol: SymbolId {
+            object: ObjectId {
+                artifact: ArtifactId::of_bytes(b"elf"),
+                location: ObjectLocation::Standalone,
+            },
+            table: SymbolTableKind::Static,
+            table_section: 1,
+            index: 1,
+        },
+        name: name.to_owned(),
+    }
+}
+
 fn change(state: [MmioFunctionState; 2], complete: [bool; 2], differs: bool) -> MmioFunctionChange {
     let access: MmioAccess = serde_json::from_value(serde_json::json!({
         "location": {"kind": "at", "address": 0x2000_0000u32},
@@ -180,7 +203,11 @@ fn change(state: [MmioFunctionState; 2], complete: [bool; 2], differs: bool) -> 
     }))
     .unwrap();
     MmioFunctionChange {
-        function: "f".into(),
+        counterparts: MmioCounterparts::Pair {
+            old: function("f"),
+            new: function("f"),
+            evidence: Evidence::SameName,
+        },
         state,
         complete,
         removed: if differs { vec![access] } else { vec![] },
@@ -288,7 +315,9 @@ fn a_store_whose_value_one_side_cannot_resolve_is_a_weak_difference() {
 #[test]
 fn an_unlisted_function_a_build_blocks_or_sees_incompletely_is_no_proven_match() {
     let uncertain = |state, complete| MmioUncertainFunction {
-        function: "f".into(),
+        old: function("f"),
+        new: function("f"),
+        evidence: Evidence::SameName,
         state,
         complete,
     };
@@ -508,4 +537,62 @@ fn a_mangled_name_finds_the_comparison_mmio_diff_reports_under_it() {
     .unwrap();
     assert_eq!(report.functions.len(), 1);
     assert_eq!(report.functions[0].verdict, Verdict::Differs, "{report:?}");
+}
+
+#[test]
+fn several_copies_show_the_differences_of_each_copy_s_own_counterpart() {
+    // Two ROM copies of `f`: one the library holds unchanged, one it holds
+    // with another value. Each is compared with its own counterpart.
+    let report = compare(
+        "chip",
+        &[input("rom", object(&[("f", &store(1)), ("f", &store(2))]))],
+        &[input("lib", object(&[("f", &store(1)), ("f", &store(3))]))],
+        &[],
+        &window(),
+        &[],
+        &BTreeMap::new(),
+        &BUDGET,
+    )
+    .unwrap();
+    let [function] = report.functions.as_slice() else {
+        panic!("{:?}", report.functions);
+    };
+    assert_eq!(function.verdict, Verdict::SeveralCopies);
+    let stored = |accesses: &[MmioAccess]| -> Vec<serde_json::Value> {
+        accesses
+            .iter()
+            .map(|access| serde_json::to_value(&access.stored).unwrap())
+            .collect()
+    };
+    let constant = |value: u32| serde_json::json!([{"low": 0, "width": 32, "source": {"kind": "constant", "value": value}}]);
+    assert_eq!(stored(&function.rom_only), [constant(2)]);
+    assert_eq!(stored(&function.library_only), [constant(3)]);
+}
+
+#[test]
+fn a_copy_with_no_counterpart_among_its_namesakes_is_no_comparison() {
+    // Two library copies of `f`, each as like the ROM's: the comparison
+    // pairs it with neither.
+    let report = compare(
+        "chip",
+        &[input("rom", object(&[("f", &store(1))]))],
+        &[
+            input("liba", object(&[("f", &store(2))])),
+            input("libb", object(&[("f", &store(3))])),
+        ],
+        &[],
+        &window(),
+        &[],
+        &BTreeMap::new(),
+        &BUDGET,
+    )
+    .unwrap();
+    let [function] = report.functions.as_slice() else {
+        panic!("{:?}", report.functions);
+    };
+    assert_eq!(
+        (function.verdict, function.complete),
+        (Verdict::SeveralCopies, [true, false])
+    );
+    assert!(function.rom_only.is_empty() && function.library_only.is_empty());
 }

@@ -52,8 +52,9 @@ the candidate pools, so a later round can pair a function whose closest
 rival has since been paired elsewhere, and a call-graph or neighbourhood vote
 can use pairs found by similarity.
 
-Bodies are compared by the vendor fingerprint of
-[`oer-tools-vendor-provenance`](../provenance/README.md), the one that
+Pairing is the correspondence of
+[`oer-tools-analysis-function-identity`](../../analysis/function-identity/README.md)
+by symbol names, and bodies are compared by its fingerprint, the one that
 registers cited vendor functions: it masks exactly the bits that each RISC-V
 relocation resolves at link time. Opcodes, registers, relocation types and
 branch targets inside the function stay significant; target symbol names do
