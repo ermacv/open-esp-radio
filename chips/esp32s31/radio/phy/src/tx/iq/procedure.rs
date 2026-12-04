@@ -871,6 +871,13 @@ mod tests {
             // A zero sum is one: (8192 + 8) >> 4 = 512, its low byte 0; the
             // gain's (4096 + 16) >> 5 = 128 is -128 in its byte.
             ([1, -1], -128, 0),
+            // The gain's rounding point: 15 + 0x10 is below 32, 16 + 0x10
+            // is 32.
+            ([2048, 2063], 0, -1),
+            ([2048, 2064], 1, -1),
+            // The phase's: 7 + 8 is below 16, 8 + 8 is 16.
+            ([4103, 4089], 0, 0),
+            ([4104, 4088], 0, 1),
         ] {
             assert_eq!(
                 (gain_delta(pair), phase_delta(pair)),

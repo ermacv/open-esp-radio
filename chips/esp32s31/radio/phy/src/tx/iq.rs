@@ -147,3 +147,34 @@ pub struct PhyTxIqInitOutcome {
     pub temperature: Option<PhyTemperatureOutcome>,
     pub calibration_performed: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{PhyTxIqCoefficientKind, txiq_coefficient};
+
+    /// The TX-IQ coefficients are bounded to ±31 (the gain) and ±63 (the
+    /// phase), each bound kept and the next value past it brought back.
+    /// SOURCE: libphy `phy_txiq_cover`.
+    #[test]
+    fn the_coefficients_stop_at_their_bounds() {
+        for (value, gain, phase) in [
+            (31, 31, 31),
+            (32, 31, 32),
+            (-31, -31, -31),
+            (-32, -31, -32),
+            (63, 31, 63),
+            (64, 31, 63),
+            (-63, -31, -63),
+            (-64, -31, -63),
+        ] {
+            assert_eq!(
+                (
+                    txiq_coefficient(value, PhyTxIqCoefficientKind::Gain),
+                    txiq_coefficient(value, PhyTxIqCoefficientKind::Phase)
+                ),
+                (gain, phase),
+                "{value}"
+            );
+        }
+    }
+}

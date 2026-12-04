@@ -428,6 +428,53 @@ mod transmit {
             })
             .collect();
         assert_eq!(attenuations, [0x24, 0x30].repeat(7));
+        // The gain's power is the inverted polarity's (first image 4), the
+        // phase's the normal's (first image 0).
+        let polarities: Vec<(u8, u8)> = steps
+            .iter()
+            .zip(steps.iter().skip(1))
+            .filter_map(|pair| match pair {
+                (
+                    Step::Tx(TransmitEvent::TonePath0 { step, .. }),
+                    Step::Iq(IqEvent::ToneMismatch {
+                        polarity: polarity @ (4 | 0),
+                        ..
+                    }),
+                ) => Some((*step, *polarity)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(polarities, [(0x24, 4), (0x30, 0)].repeat(7));
+    }
+
+    /// `phy_txiq_cover`'s average: the last four gain corrections 2, 0, 0,
+    /// 0 sum to 2, whose rounded quarter `(2 + 2) >> 2` is 1; the first
+    /// three move nothing.
+    #[test]
+    fn the_cover_rounds_its_average_at_the_half() {
+        // Every image at the signal 40 (a power of 256) but the fourth
+        // iteration's inverted second image, at 41 (262): a gain
+        // correction of (6 * 0x800 / 256 + 0x10) >> 5 = 2.
+        let samples = |conversion: u32| {
+            sample_of_signal(if (52..56).contains(&conversion) {
+                41
+            } else {
+                40
+            })
+        };
+        let request = PhyTxIqCoverRequest {
+            identity: 1,
+            attenuation: 0x30,
+            selector: 0x80,
+            reference_codes: REFERENCE_CODES,
+            clear_tone_after_ready: false,
+        };
+        let (result, record, _) = traced(sampled(samples), |counter, registers, record| {
+            tx_iq_cover::<RomShortDelay, _>(counter, registers, request, record, WaitSite::TxIq)
+        });
+        let outcome = result.expect("the cover ends");
+        assert_eq!(record, PhyRecord::Clean);
+        assert_eq!((outcome.gain, outcome.phase), (-1, 0));
     }
 
     /// `phy_loopback_mode_en`: the loopback's enable field, then the TX and
@@ -629,6 +676,19 @@ mod transmit {
         expected.push(correction(false, gain, phase));
         assert_eq!(outline(&steps), expected);
         written_back_between(&steps);
+        // The take-down in the vendor's order: the exit (its last write
+        // PBUS's work mode), the tone word written back, the loopback
+        // disabled.
+        let [_, disable, ..] = loopback(false);
+        let disabled = steps
+            .iter()
+            .rposition(|step| *step == disable)
+            .expect("the loopback is disabled");
+        let last_tone = steps
+            .iter()
+            .rposition(|step| matches!(step, Step::Tx(TransmitEvent::TonePath0 { .. })))
+            .expect("the tone word is written");
+        assert!(last_tone < disabled, "{last_tone} {disabled}");
     }
 
     /// The tone word's one capture is given back by the last write of the
