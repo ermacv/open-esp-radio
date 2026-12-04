@@ -40,6 +40,7 @@ use std::{
     path::PathBuf,
     process::ExitCode,
     sync::{Arc, atomic::AtomicBool},
+    time::Duration,
 };
 
 fn main() -> Role<ExitCode> {
@@ -60,6 +61,9 @@ const PRINTED: usize = 1 << 20;
 /// The code of a role that exits on SIGTERM.
 const ON_TERM: u8 = 7;
 
+/// The code of a role that fails by itself.
+const FAILS_WITH: u8 = 3;
+
 fn tool(parent: Parent) -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
     match arguments.next() {
@@ -77,7 +81,7 @@ fn cases(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
         .filter(|argument| !argument.starts_with('-'))
         .map(str::to_owned)
         .collect();
-    let all: [Case; 35] = [
+    let all: [Case; 37] = [
         (
             "a_program_that_does_not_exist_is_refused_as_not_found",
             not_found,
@@ -103,6 +107,14 @@ fn cases(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
             exits_on_term,
         ),
         ("captured_output_reaches_the_owner_whole", output_whole),
+        (
+            "an_output_answers_a_failed_status_with_what_was_said",
+            output_of_a_failure,
+        ),
+        (
+            "a_childs_own_deadline_ends_a_wait_and_a_capture_without_one",
+            own_deadline,
+        ),
         (
             "an_owner_killed_before_the_handshake_leaves_no_child",
             owner_before_handshake,
@@ -524,9 +536,15 @@ fn exits_on_term(parent: Parent) -> Checked {
     }
 }
 
+/// The span of a wait that never passes: no clock can name it after any
+/// start, so [`Deadline::after`] answers never.
+const NEVER: Duration = Duration::MAX;
+
 fn output_whole(parent: Parent) -> Checked {
     let mut program = piped_program("prints", &[])?;
-    let output = oer_tools_os_process::capture(parent, &mut program).map_err(|e| e.to_string())?;
+    let output =
+        oer_tools_os_process::output(parent, &mut program, NEVER).map_err(|e| e.to_string())?;
+    check(output.status.success(), "the printing child failed")?;
     check(output.stdout.len() == PRINTED, "the output is not whole")?;
     check(
         output
@@ -536,6 +554,49 @@ fn output_whole(parent: Parent) -> Checked {
             .all(|(index, byte)| *byte == pattern(index)),
         "the output is not what was printed",
     )
+}
+
+/// An output does not interpret the exit status: a child that said a line
+/// and failed is answered its status and the line.
+fn output_of_a_failure(parent: Parent) -> Checked {
+    let mut program = piped_program("says-and-fails", &[])?;
+    let output =
+        oer_tools_os_process::output(parent, &mut program, NEVER).map_err(|e| e.to_string())?;
+    check(
+        output.status.code() == Some(i32::from(FAILS_WITH)),
+        &format!("the output answered {:?}", output.status),
+    )?;
+    check(output.stderr == b"said\n", "the output lost what was said")
+}
+
+/// A child whose own deadline (`with_timeout`, here none) has passed: a
+/// wait without a deadline of its own ends it as at a passed deadline, and
+/// so does a capture.
+fn own_deadline(parent: Parent) -> Checked {
+    let (child, mut marks, _stderr) = marked_child(parent, "exits-on-term", Stream::null())?;
+    let mut child = child.with_timeout(Duration::ZERO);
+    marks.pid("leader")?;
+    let outcome = child
+        .wait_or_end(Deadline::never())
+        .map_err(|error| error.to_string())?;
+    check(
+        matches!(
+            outcome,
+            Outcome::DeadlinePassed(Ending::WithinGrace(status))
+                if status.code() == Some(i32::from(ON_TERM))
+        ),
+        &format!("the wait answered {outcome:?}"),
+    )?;
+    let (child, mut marks, _stderr) = marked_child(parent, "exits-on-term", Stream::null())?;
+    let child = child.with_timeout(Duration::ZERO);
+    marks.pid("leader")?;
+    match child.wait_with_output_until(Deadline::never()) {
+        Ok(output) => Err(format!("the capture answered {:?}", output.status)),
+        Err(error) => check(
+            error.is::<oer_tools_os_process::owned::DeadlineExceeded>(),
+            &format!("the capture failed otherwise: {error}"),
+        ),
+    }
 }
 
 /// The byte a printing role writes at `index`.
@@ -1072,6 +1133,12 @@ fn piped_role(parent: Parent, arguments: Vec<OsString>) -> ExitCode {
         Some("owner-during-grace") => owner_during_grace_role(parent),
         Some("exits-on-term") => return exits_on_term_piped(),
         Some("marks-and-exits") => marks_and_exits(),
+        Some("says-and-fails") => {
+            return match std::io::stderr().lock().write_all(b"said\n") {
+                Ok(()) => ExitCode::from(FAILS_WITH),
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
         Some("exits-on-release") => exits_on_release_piped(),
         Some("prints") => prints(),
         Some("prints-and-leaves") => prints_and_leaves(),
@@ -1553,7 +1620,8 @@ fn destructor(parent: Parent) -> Checked {
 
 fn reader_ends(parent: Parent) -> Checked {
     let mut program = piped_program("prints-and-leaves", &[])?;
-    let output = oer_tools_os_process::capture(parent, &mut program).map_err(|e| e.to_string())?;
+    let output =
+        oer_tools_os_process::output(parent, &mut program, NEVER).map_err(|e| e.to_string())?;
     // The capture holds the descendant's mark on stderr. The capture's end
     // ended the group: the descendant no longer runs (it may be reaped, its
     // pid free, so it is looked at once and not waited for).
@@ -1837,7 +1905,9 @@ fn inherited_stream(parent: Parent) -> Checked {
 
 fn no_descriptor_of_ours(parent: Parent) -> Checked {
     let mut program = piped_program("lists-descriptors", &[])?;
-    let output = oer_tools_os_process::capture(parent, &mut program).map_err(|e| e.to_string())?;
+    let output =
+        oer_tools_os_process::output(parent, &mut program, NEVER).map_err(|e| e.to_string())?;
+    check(output.status.success(), "the listing child failed")?;
     let theirs = String::from_utf8(output.stdout).map_err(|error| error.to_string())?;
     // What the child may hold beyond its standard streams: what this
     // process leaves inheritable, which is not the crate's.
@@ -1952,8 +2022,9 @@ fn out_of_descriptors(_: Parent) -> Checked {
 }
 
 /// A child that marked itself, said a line and exited by itself before its
-/// owner first looked, looked at with a deadline that has passed: every
-/// wait answers its exit, and a capture keeps its output.
+/// owner first looked, looked at with a deadline that has passed (the
+/// wait's own, or the child's, `with_timeout`): every wait answers its
+/// exit, and a capture keeps its output.
 fn exited_before_a_late_look(parent: Parent) -> Checked {
     let spawn = || -> Result<Child, String> {
         let (marks, writes) = pipe()?;
@@ -1976,7 +2047,8 @@ fn exited_before_a_late_look(parent: Parent) -> Checked {
     check(output.status.success(), "the captured child failed")?;
     check(output.stderr == b"said\n", "the capture lost the output")?;
     let outcome = spawn()?
-        .wait_or_end(Deadline::passed())
+        .with_timeout(Duration::ZERO)
+        .wait_or_end(Deadline::never())
         .map_err(|error| error.to_string())?;
     check(
         matches!(outcome, Outcome::Exited(status) if status.success()),
