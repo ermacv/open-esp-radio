@@ -20,10 +20,20 @@ cargo registers generate --chip esp32s31 --check
 | `chips/<chip>/pac/src/generated.rs` | The thin PAC (`chip_render::render`): typed blocks, field accessors, value domains, typed pointers, interrupt sources, instances, ownership parts and partitions, the irreducible policy items, memory layouts and the analog-I2C dictionary |
 | `chips/<chip>/platform/layout/linker/dma-window.x` | The DMA window and the low address bits its pointers keep (`chip_render::dma_window`), which the images' link checks DMA storage against |
 
-Every output is rendered before any is written; each file is replaced
-atomically. `--check` writes nothing and fails if an output is missing or
-differs; the crate's test `committed_outputs` runs it for the S31, so the host
-tests fail when a committed output differs from what the model renders. Host tools read the register model itself
+Every output is rendered (`render`) before any is written. Then each is
+written in place, in order, by a plain write: the file there is cut and
+written and keeps its mode, a new one is made at 0666 less the umask. The
+outputs live in git and are rendered whole, so a file a refused write
+leaves partly written shows in `git diff` and the next run writes it
+again; the refusal names its file and the outputs written before it. A
+destination that is a link is refused. `rustfmt` runs over memory files
+and must end within the limit the caller gives, counted from its spawn
+(`cargo registers generate`: 60 s). `--check` writes nothing and fails if
+an output is missing or differs. The layer test `committed_register_outputs`
+(`tools/test/layers`) renders the S31's outputs and compares them with the
+committed files, so the host tests fail when a committed output differs from
+what the model renders. Every reader and writer takes the file system its
+caller passes: `Host` in production, `Memory` in a test. Host tools read the register model itself
 (`oer_tools_registers_model::Chip::load`), each register's address, width and
 fields from `ChipModel::registers()`.
 
@@ -101,7 +111,9 @@ A test fails when the request's text or the header differs from the
 record's. After changing a case, the stage texts the inspection asks for, or
 the compiler, record them again with
 `cargo registers signature-fixtures [--clang <clang>]`. It writes every
-case's directory anew; review the diff of `fixtures/` with the change.
+case's directory anew; review the diff of `fixtures/` with the change. The
+tests take the records into their source (`RECORDED` in
+`src/signatures/tests.rs`), so a record file a case gains is listed there.
 
 The SDK configuration is an explicit input. The checked-in facts use the
 generated configuration of `tools/vendor/references/esp32s31/ble-scan-reference`,

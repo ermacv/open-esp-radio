@@ -183,13 +183,14 @@ impl BlockType {
 
     /// Read and check one type file.
     pub(super) fn load(
+        fs: &dyn oer_tools_os_durable::FileSystem,
         path: &Path,
         evidence: &BTreeSet<String>,
         budget: &mut ExpansionBudget,
         harts: Option<super::topology::Geometry>,
         definitions: &Definitions,
     ) -> Result<Self, Error> {
-        let text = std::fs::read_to_string(path)
+        let text = crate::read_text(fs, path)
             .map_err(|error| Error::new(path, "", ErrorKind::Read(error)))?;
         let text = super::topology::resolve(&text, harts, path)?;
         let mut file: TypeFile = toml_edit::de::from_str(&text)

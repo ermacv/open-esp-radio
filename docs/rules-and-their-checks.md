@@ -101,14 +101,14 @@ fails it, and so does a stale entry.
 | | That each value carries its `SOURCE:` | review |
 | Hardware access | The PAC's typed accessors; `clippy.toml` bans `assume_owned`; `layers.rs`: `raw_register_calls_are_listed_and_only_shrink` (`from_bits`, `.bits()`), `a_registers_record_word_is_taken_only_where_a_record_is_built` | build |
 | | Reserved bits kept, and a written register not read again to decide | review |
-| Hardware dictionaries and geometry | The register model loads and validates in its tests (`tools/registers/model/tests/`, `tools/registers/generate/tests/esp32s31_blocks.rs`) | build |
+| Hardware dictionaries and geometry | The register model loads and validates in its tests (`tools/registers/model/tests/`, `tools/test/layers/tests/esp32s31_register_model.rs`) | build |
 | | Lints: `cast_possible_truncation`, `cast_sign_loss`, `cast_possible_wrap`, `cast_lossless`, `cast_precision_loss`, `as_underscore`, `trivial_numeric_casts`, `float_cmp`, `lossy_float_literal`, `float_arithmetic` | build |
 | | `layers.rs` `hal_code_that_decides_is_listed_and_only_shrinks` (`HAL_DECISIONS`) | build |
 | Air formats | `layers.rs`: `raw_byte_access_in_protocols_is_listed_and_only_shrinks`, `the_strict_codecs_depend_on_oer_wire_and_on_the_ieee802_wire_alone`; the lint `host_endian_bytes` | build |
 | | That each field names its clause | review |
 | Tests | That a test is hermetic (no file it creates, no program it starts but the package's own binary and the pinned toolchain's), checks behaviour and takes its time from `oer-portable-time-virtual` | review |
 | Generated files | The build scripts' outputs, made at every build | build |
-| | The PAC (`generated.rs`) and `dma-window.x` against the model: `tools/registers/generate/tests/committed_outputs.rs` renders them and fails on a difference | build |
+| | The PAC (`generated.rs`) and `dma-window.x` against the model: `tools/test/layers/tests/committed_register_outputs.rs` renders them and fails on a difference | build |
 | Sources | `effective_licenses.rs`: the license of every crate an Apache consumer reaches | build |
 | | No vendor binary, disassembly or credential in git; facts only from unlicensed sources | review |
 | Where code goes | `layers.rs`: `the_name_follows_the_path`, `every_package_is_named_by_its_path`, the role tables (`every_chip_and_hil_package_has_a_listed_role`, `every_chip_and_hil_package_depends_only_on_what_its_role_allows`), the edge rules (`portable_depends_on_no_protocol_and_no_chip_except_the_embassy_adapters`, `the_espressif_family_depends_on_no_chip`, `no_normal_edge_reaches_an_image_or_a_program`), `the_name_rule_tells_libraries_from_programs_by_their_binary_targets` | build |

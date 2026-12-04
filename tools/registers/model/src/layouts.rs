@@ -13,10 +13,10 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
-    fs,
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::FileSystem;
 use serde::Deserialize;
 
 use crate::{
@@ -273,6 +273,7 @@ fn invalid(path: &Path, reason: impl std::fmt::Display) -> Error {
 /// Parse files and check local geometry. The caller assigns placement before
 /// validating relationships between layouts with `validate_layout_set`.
 pub(crate) fn parse_layouts(
+    fs: &dyn FileSystem,
     base: &Path,
     relative: &[String],
     loaded_inputs: &mut BTreeMap<PathBuf, String>,
@@ -285,8 +286,8 @@ pub(crate) fn parse_layouts(
             return Err(Error::message(format!("duplicate layout file {path:?}")));
         }
         let path = base.join(path);
-        let input = fs::read_to_string(&path)?;
-        loaded_inputs.insert(path.canonicalize()?, input.clone());
+        let input = crate::read_text(fs, &path)?;
+        loaded_inputs.insert(fs.canonicalize(&path)?, input.clone());
         let file: LayoutFile = toml_edit::de::from_str(&input).map_err(|error| {
             let span = error.span();
             Error::manifest_span("memory layout", &path, error, span)

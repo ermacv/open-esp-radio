@@ -95,6 +95,7 @@ pub fn program(parent: Parent, tool: Tool) -> Result<OsString> {
         tool,
         |name| std::env::var_os(name),
         |rustc| sysroot_bin(parent, rustc),
+        Path::is_file,
     )
 }
 
@@ -116,12 +117,14 @@ pub fn command(parent: Parent, tool: Tool) -> Result<Program> {
     Ok(Program::new(program(parent, tool)?))
 }
 
-/// [`program`] with `variable` reading the environment and `bin` giving the
-/// directory of the toolchain's LLVM tools.
+/// [`program`] with `variable` reading the environment, `bin` giving the
+/// directory of the toolchain's LLVM tools and `is_file` saying whether a
+/// tool is there.
 pub fn program_in(
     tool: Tool,
     variable: impl Fn(&str) -> Option<OsString>,
     bin: impl FnOnce(&OsStr) -> Result<PathBuf>,
+    is_file: impl Fn(&Path) -> bool,
 ) -> Result<OsString> {
     if let Some(program) = variable(tool.variable()).filter(|value| !value.is_empty()) {
         return Ok(program);
@@ -133,7 +136,7 @@ pub fn program_in(
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| Tool::Rustc.name().into());
     let path = bin(&rustc)?.join(format!("{}{}", tool.name(), std::env::consts::EXE_SUFFIX));
-    if path.is_file() {
+    if is_file(&path) {
         Ok(path.into_os_string())
     } else {
         Err(format!(

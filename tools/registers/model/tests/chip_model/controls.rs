@@ -112,9 +112,8 @@ fn fixture() -> TestResult<Fixture> {
         let name = format!("name = \"{instance}\"\n");
         fixture.edit("root.toml", &name, &format!("{name}{LINKS}"))?;
     }
-    let path = fixture.dir.path().join("root.toml");
-    let root = fs::read_to_string(&path)?;
-    fs::write(path, format!("{root}{RELATIONS}"))?;
+    let root = fixture.read("root.toml")?;
+    fixture.write("root.toml", &format!("{root}{RELATIONS}"))?;
     Ok(fixture)
 }
 
@@ -434,8 +433,7 @@ fn shared_field_cannot_mix_control_kinds_in_either_instance_order() -> TestResul
                 &format!("name = \"{instance}\"\n{links}"),
             )?;
         }
-        let path = fixture.dir.path().join("root.toml");
-        let root = fs::read_to_string(path)?;
+        let root = fixture.read("root.toml")?;
         fixture.write(
             "root.toml",
             &format!("{root}\n[[shared-controls]]\nname = \"MIXED\"\nfield = \"CR.CONTROL_0.GATE\"\ninstances = [\"TIMG0\", \"TIMG1\"]\nsources = [\"SRC_HEADER\"]\n"),
@@ -914,7 +912,7 @@ fn controls_and_registers_share_the_chip_record_budget() -> TestResult {
 fn copied_instance_names_share_the_chip_text_budget() -> TestResult {
     let fixture = fixture()?;
     let name = format!("TIMG_{}", "A".repeat(8192));
-    let root = fs::read_to_string(fixture.dir.path().join("root.toml"))?;
+    let root = fixture.read("root.toml")?;
     fixture.write("root.toml", &root.replace("TIMG0", &name))?;
     let entries = (0..8192)
         .map(|index| {
@@ -1052,7 +1050,7 @@ fn maximum_interrupt_source_is_checked_without_truncating_the_range() -> TestRes
         matches!(error.kind, ErrorKind::MissingInterruptSource(0)),
         "{error}"
     );
-    let mut root = fs::read_to_string(fixture.dir.path().join("root.toml"))?;
+    let mut root = fixture.read("root.toml")?;
     for source in 0..65535 {
         root.push_str(&format!("[[unbound-interrupts]]\nsource = {source}\nname = \"IRQ_{source}\"\nreason = \"Synthetic source.\"\nsources = [\"SRC_HEADER\"]\n"));
     }

@@ -186,12 +186,18 @@ impl core::fmt::Display for ExpectedError {
     }
 }
 
-fn snapshot_path(source: &Path, features: &[(&str, bool)]) -> PathBuf {
+/// The snapshot of the case at `source` under `features`: the one variant
+/// of an enabled feature that `is_file` finds, else the ordinary one.
+fn snapshot_path(
+    source: &Path,
+    features: &[(&str, bool)],
+    is_file: impl Fn(&Path) -> bool,
+) -> PathBuf {
     let mut variants = features
         .iter()
         .filter(|(_, enabled)| *enabled)
         .map(|(feature, _)| source.with_extension(format!("{feature}.stderr")))
-        .filter(|path| path.is_file());
+        .filter(|path| is_file(path));
     let selected = variants.next();
     assert!(
         variants.next().is_none(),
@@ -225,7 +231,7 @@ impl Case {
                 .unwrap_or_else(|error| panic!("{name}: write {}: {error}", path.display()));
         }
 
-        let snapshot = snapshot_path(&source_path, features);
+        let snapshot = snapshot_path(&source_path, features, Path::is_file);
         if snapshot.exists() {
             let checked_in = read(&snapshot);
             let generated = relocate(&checked_in, CASE_DIR, &twins.reject_dir());
@@ -472,33 +478,31 @@ mod tests {
         Expected, ExpectedError, Place, absolute_includes, markers, relocate, reported_errors,
         snapshot_path, twin,
     };
+    use std::path::Path;
 
     #[test]
     fn a_snapshot_variant_requires_its_declared_feature() {
-        let directory = tempfile::tempdir().unwrap();
-        let source = directory.path().join("case.rs");
+        let source = Path::new("/crate/tests/ui/case.rs");
         let ordinary = source.with_extension("stderr");
         let variant = source.with_extension("engine.stderr");
-        std::fs::write(&variant, "feature-specific diagnostic").unwrap();
-        assert_eq!(snapshot_path(&source, &[]), ordinary);
-        assert_eq!(snapshot_path(&source, &[("engine", false)]), ordinary);
-        assert_eq!(snapshot_path(&source, &[("other", true)]), ordinary);
-        assert_eq!(snapshot_path(&source, &[("engine", true)]), variant);
+        let is_file = |path: &Path| path == variant;
+        assert_eq!(snapshot_path(source, &[], is_file), ordinary);
+        assert_eq!(
+            snapshot_path(source, &[("engine", false)], is_file),
+            ordinary
+        );
+        assert_eq!(snapshot_path(source, &[("other", true)], is_file), ordinary);
+        assert_eq!(snapshot_path(source, &[("engine", true)], is_file), variant);
     }
 
     #[test]
     #[should_panic(expected = "more than one enabled feature has a diagnostic snapshot")]
     fn ambiguous_snapshot_variants_are_rejected() {
-        let directory = tempfile::tempdir().unwrap();
-        let source = directory.path().join("case.rs");
-        for feature in ["one", "two"] {
-            std::fs::write(
-                source.with_extension(format!("{feature}.stderr")),
-                "diagnostic",
-            )
-            .unwrap();
-        }
-        let _ = snapshot_path(&source, &[("one", true), ("two", true)]);
+        let source = Path::new("/crate/tests/ui/case.rs");
+        let _ = snapshot_path(source, &[("one", true), ("two", true)], |path| {
+            path.extension()
+                .is_some_and(|extension| extension == "stderr")
+        });
     }
 
     fn code(line: usize, code: &str) -> Expected {
@@ -681,3 +685,5 @@ error: aborting due to 3 previous errors
 
 mod chip;
 pub use chip::run_chip;
+mod program;
+pub use program::Libraries;

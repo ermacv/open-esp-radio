@@ -63,6 +63,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use oer_tools_os_durable::FileSystem;
 use serde::{Deserialize, Serialize};
 
 pub mod analog;
@@ -73,6 +74,8 @@ mod descriptions;
 mod layouts;
 mod register_evidence;
 mod review_defaults;
+#[cfg(any(test, feature = "test-support"))]
+pub mod synthetic;
 
 pub use descriptions::{description_paths, descriptions};
 pub use layouts::{
@@ -114,12 +117,17 @@ impl Chip {
     }
 
     /// Load `chip`'s root and every evidence catalog below the checkout
-    /// `root`.
-    pub fn load(root: &Path, chip: &str) -> std::result::Result<Self, ChipError> {
+    /// `root` in `fs`.
+    pub fn load(
+        fs: &dyn FileSystem,
+        root: &Path,
+        chip: &str,
+    ) -> std::result::Result<Self, ChipError> {
         let directory = Self::directory(root, chip);
+        let evidence = directory.join("evidence");
         let mut catalogs = Vec::new();
-        for entry in std::fs::read_dir(directory.join("evidence")).map_err(Error::from)? {
-            let path = entry.map_err(Error::from)?.path();
+        for name in fs.read_dir(&evidence).map_err(Error::from)? {
+            let path = evidence.join(name);
             if path
                 .extension()
                 .is_some_and(|extension| extension == "toml")
@@ -128,8 +136,8 @@ impl Chip {
             }
         }
         catalogs.sort();
-        let evidence = RegisterEvidenceSet::load_all(&catalogs)?;
-        let model = chip_model::ChipModel::load(&directory.join("chip.toml"), &evidence)?;
+        let evidence = RegisterEvidenceSet::load_all(fs, &catalogs)?;
+        let model = chip_model::ChipModel::load(fs, &directory.join("chip.toml"), &evidence)?;
         Ok(Self {
             directory,
             evidence,
@@ -137,14 +145,25 @@ impl Chip {
         })
     }
 
-    /// The ownership policy `policy.toml` over the root.
-    pub fn policy(&self) -> std::result::Result<chip_policy::ChipPolicy, ChipError> {
+    /// The ownership policy `policy.toml` over the root, in `fs`.
+    pub fn policy(
+        &self,
+        fs: &dyn FileSystem,
+    ) -> std::result::Result<chip_policy::ChipPolicy, ChipError> {
         Ok(chip_policy::ChipPolicy::load(
+            fs,
             &self.directory.join("policy.toml"),
             &self.model,
             &self.evidence,
         )?)
     }
+}
+
+/// The UTF-8 text of the file at `path` in `fs`: text that is not UTF-8
+/// is the error `std::fs::read_to_string` gives, `InvalidData`.
+pub(crate) fn read_text(fs: &dyn FileSystem, path: &Path) -> std::io::Result<String> {
+    String::from_utf8(fs.read(path)?)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -402,4 +421,29 @@ pub(crate) fn validate_relative_fragment(value: &str) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oer_tools_os_durable::Memory;
+
+    #[test]
+    fn a_model_file_is_utf8_text_and_other_bytes_are_invalid_data() {
+        let fs = Memory::new();
+        let (text, bytes) = (Path::new("/model/a.toml"), Path::new("/model/b.toml"));
+        fs.put(text, "schema = 1\n".as_bytes()).unwrap();
+        fs.put(bytes, &[0xff, 0xfe]).unwrap();
+        assert_eq!(read_text(&fs, text).unwrap(), "schema = 1\n");
+        assert_eq!(
+            read_text(&fs, bytes).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            read_text(&fs, Path::new("/model/missing.toml"))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
 }

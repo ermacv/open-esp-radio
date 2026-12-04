@@ -14,6 +14,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::FileSystem;
+
 use crate::{MemoryLayout, RegisterEvidenceSet, ReviewAnnotation, analog::AnalogAddress};
 
 mod block_type;
@@ -91,16 +93,20 @@ pub struct ChipModel {
 }
 
 impl ChipModel {
-    /// Load the root at `path`, the types and layouts it includes (relative
-    /// to its directory), check every rule and expand every instance. Every
-    /// `sources` entry must be an ID of `evidence`.
-    pub fn load(path: &Path, evidence: &RegisterEvidenceSet) -> Result<Self, Error> {
+    /// Load the root at `path` in `fs`, the types and layouts it includes
+    /// (relative to its directory), check every rule and expand every
+    /// instance. Every `sources` entry must be an ID of `evidence`.
+    pub fn load(
+        fs: &dyn FileSystem,
+        path: &Path,
+        evidence: &RegisterEvidenceSet,
+    ) -> Result<Self, Error> {
         let ids = evidence
             .source_ids()
             .into_iter()
             .map(str::to_owned)
             .collect::<BTreeSet<_>>();
-        let text = std::fs::read_to_string(path)
+        let text = crate::read_text(fs, path)
             .map_err(|error| Error::new(path, "", ErrorKind::Read(error)))?;
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "kebab-case")]
@@ -110,7 +116,7 @@ impl ChipModel {
         let source: HartSource = toml_edit::de::from_str(&text)
             .map_err(|e| Error::new(path, "", ErrorKind::Parse(e.to_string())))?;
         let base = path.parent().unwrap_or(Path::new("."));
-        let harts = topology::count(base, source.hart_facts.as_deref())?;
+        let harts = topology::count(fs, base, source.hart_facts.as_deref())?;
         let resolved = topology::resolve(&text, harts, path)?;
         let mut root: RootFile = toml_edit::de::from_str(&resolved)
             .map_err(|error| Error::new(path, "", ErrorKind::Parse(error.to_string())))?;
@@ -141,9 +147,9 @@ impl ChipModel {
         let base = path.parent().unwrap_or(Path::new("."));
 
         topology::instances(&mut root, path)?;
-        let definitions = load_definitions(context, base, root.definitions.as_deref())?;
-        let types = load_types(context, base, &root.types, harts, &definitions)?;
-        let mut layouts = load_layouts(context, base, &root.layouts)?;
+        let definitions = load_definitions(fs, context, base, root.definitions.as_deref())?;
+        let types = load_types(fs, context, base, &root.types, harts, &definitions)?;
+        let mut layouts = load_layouts(fs, context, base, &root.layouts)?;
         let regions = check_ram_regions(context, &root.ram_regions)?;
         let mut names = BTreeSet::new();
         check_instances(context, &root, &types, harts, &mut names)?;
@@ -273,6 +279,7 @@ fn safe_include(
 /// The chip's shared dictionaries and flag sets, each checked, every name
 /// once.
 fn load_definitions(
+    fs: &dyn FileSystem,
     context: Context<'_>,
     base: &Path,
     include: Option<&str>,
@@ -282,7 +289,7 @@ fn load_definitions(
     };
     safe_include(context, include, &mut BTreeSet::new())?;
     let path = base.join(include);
-    let text = std::fs::read_to_string(&path)
+    let text = crate::read_text(fs, &path)
         .map_err(|error| Error::new(&path, "", ErrorKind::Read(error)))?;
     let definitions: Definitions = toml_edit::de::from_str(&text)
         .map_err(|error| Error::new(&path, "", ErrorKind::Parse(error.to_string())))?;
@@ -322,6 +329,7 @@ fn load_definitions(
 const DEFINITIONS_SCHEMA: u32 = 1;
 
 fn load_types(
+    fs: &dyn FileSystem,
     context: Context<'_>,
     base: &Path,
     includes: &[String],
@@ -334,6 +342,7 @@ fn load_types(
     for include in includes {
         safe_include(context, include, &mut seen)?;
         let block_type = BlockType::load(
+            fs,
             &base.join(include),
             context.evidence,
             &mut budget,
@@ -355,6 +364,7 @@ fn load_types(
 
 /// Memory layouts keep their own format; the root, not the file, places them.
 fn load_layouts(
+    fs: &dyn FileSystem,
     context: Context<'_>,
     base: &Path,
     includes: &[String],
@@ -366,7 +376,7 @@ fn load_layouts(
     if includes.is_empty() {
         return Ok(Vec::new());
     }
-    let layouts = crate::layouts::parse_layouts(base, includes, &mut BTreeMap::new())
+    let layouts = crate::layouts::parse_layouts(fs, base, includes, &mut BTreeMap::new())
         .map_err(|error| context.error("", ErrorKind::Layouts(Box::new(error))))?;
     for layout in &layouts {
         if !layout.placement.is_empty() {
