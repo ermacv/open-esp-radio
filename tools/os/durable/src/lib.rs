@@ -72,7 +72,7 @@ pub fn create_directories(
         }
         match fs.kind(ancestor) {
             Ok(Some(Kind::Directory)) => break,
-            Ok(Some(Kind::File | Kind::Other) | None) => missing.push(ancestor),
+            Ok(Some(Kind::File | Kind::Other | Kind::Link) | None) => missing.push(ancestor),
             Err(error) => return Err(format!("read {}: {error}", ancestor.display()).into()),
         }
     }
@@ -84,7 +84,7 @@ pub fn create_directories(
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 match fs.kind(created) {
                     Ok(Some(Kind::Directory)) => {}
-                    Ok(Some(Kind::File | Kind::Other) | None) => {
+                    Ok(Some(Kind::File | Kind::Other | Kind::Link) | None) => {
                         return Err(format!("create {}: {error}", created.display()).into());
                     }
                     Err(error) => {

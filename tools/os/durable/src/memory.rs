@@ -4,24 +4,34 @@
 //! was asked ([`Memory::asked`]) and crash ([`Memory::crash`]).
 //!
 //! What it models: names, contents, the permission bits (a new file or
-//! directory takes its mode less a umask of [`UMASK`]) and what is durable.
+//! directory takes its mode less a umask of [`UMASK`]), owners (a new node
+//! is the user's and group's [`OWNER`], until [`FileSystem::set_owner`]
+//! gives it away) and what is durable.
 //! A file's content is durable once a handle synced it; a directory's names
 //! once the directory was synced. A crash keeps only what is durable.
-//! Symbolic links ([`Memory::symlink`]) are followed as the kernel follows
-//! them: on every component of a path, and on its last unless the operation
-//! names the link itself (`read_link`, `rename`, `remove_file`, a creation),
+//! Symbolic links ([`Memory::symlink`], [`FileSystem::create_symlink`]) are
+//! followed as the kernel follows them: on every component of a path, and
+//! on its last unless the operation names the link itself (`read_link`,
+//! `symlink_metadata`, `rename`, `remove_file`, `remove_dir`,
+//! `remove_dir_all`, a creation),
 //! with `..` taken from the directory reached, and refused (`ELOOP`) past
 //! [`MAX_LINKS`]. Where it differs from the host: a relative path starts at
-//! the root, there are no owners or other processes, a directory's names
-//! come sorted, and a directory is refused at its opening (`EISDIR`) where
-//! the host refuses its first read. Three more, which no caller reaches:
+//! the root; there is one caller, who may do anything, so no mode or owner
+//! refuses an operation (a refusal is a [`Memory::fail`]), and no other
+//! process; a directory's names come sorted; and a directory is refused at
+//! its opening (`EISDIR`) where the host refuses its first read. Five
+//! more, which no caller reaches:
 //!
 //! - `.`, `..` or a trailing `/` after a file: `/d/f/..` names `/d` and
 //!   `/d/f/` the file, where the kernel refuses both (`ENOTDIR`);
 //! - [`FileSystem::copy`] onto a dangling link replaces the link by a file,
 //!   where the kernel creates the link's target;
 //! - [`Memory::put`] and [`Memory::symlink`] refuse a link on their way
-//!   (`ENOTDIR`), where the kernel follows it.
+//!   (`ENOTDIR`), where the kernel follows it;
+//! - [`FileSystem::set_owner`] keeps the set-user and set-group bits of a
+//!   regular file, which chown(2) clears, the root's chown included;
+//! - [`FileSystem::remove_dir_all`] refuses the root (`EBUSY`) at once,
+//!   where the host empties it first.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -34,6 +44,15 @@ use std::{
 pub use rustix::io::Errno;
 
 use crate::fs::{Creation, File, FileSystem, Kind, Metadata, NEW_FILE_MODE};
+
+/// The user and the group every new node belongs to: the root's, as the
+/// tree's one caller is.
+pub const OWNER: (u32, u32) = (0, 0);
+
+/// The mode [`FileSystem::symlink_metadata`] answers for a link.
+/// SOURCE: symlink(7), "the permissions of a symbolic link are 0777 and
+/// are not used".
+const LINK_MODE: u32 = 0o777;
 
 /// The umask a new file's or directory's mode is created under.
 pub const UMASK: u32 = 0o022;
@@ -56,10 +75,16 @@ pub enum Operation {
     Read,
     Open,
     Metadata,
+    SymlinkMetadata,
     Canonicalize,
     ReadDir,
     ReadLink,
     CreateDir,
+    RemoveDir,
+    RemoveDirAll,
+    CreateSymlink,
+    SetMode,
+    SetOwner,
     CreateNew,
     OpenAppend,
     Copy,
@@ -102,6 +127,9 @@ pub struct Memory {
 
 struct Tree {
     nodes: BTreeMap<u64, Node>,
+    /// The owner of each node [`FileSystem::set_owner`] gave away; every
+    /// other node is [`OWNER`]'s.
+    owners: BTreeMap<u64, (u32, u32)>,
     next: u64,
     /// Each failing operation: the calls that still pass, and the fault of
     /// every call after them.
@@ -220,6 +248,7 @@ impl Memory {
         Self {
             tree: Arc::new(Mutex::new(Tree {
                 nodes: BTreeMap::from([(ROOT, root)]),
+                owners: BTreeMap::new(),
                 next: ROOT.saturating_add(1),
                 faults: BTreeMap::new(),
                 asked: Vec::new(),
@@ -576,6 +605,27 @@ impl Tree {
         }
     }
 
+    /// What [`FileSystem::metadata`] answers of `node`, a link's own for
+    /// a link.
+    fn metadata(&self, node: u64) -> io::Result<Metadata> {
+        let (uid, gid) = self.owners.get(&node).copied().unwrap_or(OWNER);
+        let (kind, len, mode) = match self.nodes.get(&node) {
+            Some(Node::File { data, mode, .. }) => (Kind::File, length(data.len())?, *mode),
+            Some(Node::Directory { mode, .. }) => (Kind::Directory, 0, *mode),
+            Some(Node::Link { target }) => {
+                (Kind::Link, length(target.as_os_str().len())?, LINK_MODE)
+            }
+            None => return Err(refused(Errno::NOENT)),
+        };
+        Ok(Metadata {
+            kind,
+            len,
+            mode,
+            uid,
+            gid,
+        })
+    }
+
     fn is_empty_directory(&self, node: u64) -> bool {
         matches!(self.nodes.get(&node), Some(Node::Directory { entries, .. }) if entries.is_empty())
     }
@@ -601,20 +651,13 @@ impl FileSystem for Memory {
     fn metadata(&self, path: &Path) -> io::Result<Metadata> {
         let tree = self.ask(Operation::Metadata, path)?;
         let node = tree.resolve(path, Last::Follow)?.node;
-        match tree.nodes.get(&node) {
-            Some(Node::File { data, mode, .. }) => Ok(Metadata {
-                kind: Kind::File,
-                len: length(data.len())?,
-                mode: *mode,
-            }),
-            Some(Node::Directory { mode, .. }) => Ok(Metadata {
-                kind: Kind::Directory,
-                len: 0,
-                mode: *mode,
-            }),
-            Some(Node::Link { .. }) => Err(refused(Errno::LOOP)),
-            None => Err(refused(Errno::NOENT)),
-        }
+        tree.metadata(node)
+    }
+
+    fn symlink_metadata(&self, path: &Path) -> io::Result<Metadata> {
+        let tree = self.ask(Operation::SymlinkMetadata, path)?;
+        let node = tree.resolve(path, Last::Name)?.node;
+        tree.metadata(node)
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
@@ -652,6 +695,71 @@ impl FileSystem for Memory {
                 mode: NEW_DIRECTORY_MODE & !UMASK,
             },
         )?;
+        Ok(())
+    }
+
+    fn remove_dir(&self, path: &Path) -> io::Result<()> {
+        let mut tree = self.ask(Operation::RemoveDir, path)?;
+        let (directory, _, name) = tree.holder(path, Errno::BUSY)?;
+        let node = tree
+            .entry(directory, &name)?
+            .ok_or_else(|| refused(Errno::NOENT))?;
+        if !tree.is_directory(node)? {
+            return Err(refused(Errno::NOTDIR));
+        }
+        if !tree.is_empty_directory(node) {
+            return Err(refused(Errno::NOTEMPTY));
+        }
+        tree.unlink(directory, &name);
+        Ok(())
+    }
+
+    fn remove_dir_all(&self, path: &Path) -> io::Result<()> {
+        let mut tree = self.ask(Operation::RemoveDirAll, path)?;
+        let (directory, _, name) = tree.holder(path, Errno::BUSY)?;
+        // What lay below it is reached by no name once its own is gone,
+        // and a crash brings it back as its directories last synced it, as
+        // it would after the host's walk: unlinking its name is the whole
+        // removal.
+        tree.entry(directory, &name)?
+            .ok_or_else(|| refused(Errno::NOENT))?;
+        tree.unlink(directory, &name);
+        Ok(())
+    }
+
+    fn create_symlink(&self, target: &Path, link: &Path) -> io::Result<()> {
+        let mut tree = self.ask(Operation::CreateSymlink, link)?;
+        let (directory, _, name) = tree.holder(link, Errno::EXIST)?;
+        if tree.entry(directory, &name)?.is_some() {
+            return Err(refused(Errno::EXIST));
+        }
+        tree.link(
+            directory,
+            &name,
+            Node::Link {
+                target: target.to_owned(),
+            },
+        )?;
+        Ok(())
+    }
+
+    fn set_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
+        let mut tree = self.ask(Operation::SetMode, path)?;
+        let node = tree.resolve(path, Last::Follow)?.node;
+        match tree.nodes.get_mut(&node) {
+            Some(Node::File { mode: held, .. } | Node::Directory { mode: held, .. }) => {
+                *held = mode & 0o7777;
+                Ok(())
+            }
+            Some(Node::Link { .. }) => Err(refused(Errno::LOOP)),
+            None => Err(refused(Errno::NOENT)),
+        }
+    }
+
+    fn set_owner(&self, path: &Path, uid: u32, gid: u32) -> io::Result<()> {
+        let mut tree = self.ask(Operation::SetOwner, path)?;
+        let node = tree.resolve(path, Last::Follow)?.node;
+        tree.owners.insert(node, (uid, gid));
         Ok(())
     }
 
@@ -953,7 +1061,9 @@ mod tests {
             Metadata {
                 kind: Kind::File,
                 len: 1,
-                mode: 0o644
+                mode: 0o644,
+                uid: 0,
+                gid: 0,
             }
         );
         assert_eq!(fs.kind(Path::new("/d")).unwrap(), Some(Kind::Directory));
@@ -1016,6 +1126,137 @@ mod tests {
             fs.read_link(Path::new("/dangling")).unwrap(),
             Path::new("/gone")
         );
+    }
+
+    #[test]
+    fn a_link_is_looked_at_itself_and_modes_and_owners_are_set_through_it() {
+        let fs = Memory::new();
+        fs.put(Path::new("/d/f"), b"x").unwrap();
+        fs.create_symlink(Path::new("f"), Path::new("/d/l"))
+            .unwrap();
+        assert_eq!(
+            errno(fs.create_symlink(Path::new("g"), Path::new("/d/l"))),
+            Errno::EXIST
+        );
+        assert_eq!(
+            errno(fs.create_symlink(Path::new("g"), Path::new("/e/l"))),
+            Errno::NOENT
+        );
+        assert_eq!(
+            fs.symlink_metadata(Path::new("/d/l")).unwrap(),
+            Metadata {
+                kind: Kind::Link,
+                len: 1,
+                mode: 0o777,
+                uid: 0,
+                gid: 0,
+            }
+        );
+        assert_eq!(
+            fs.symlink_metadata(Path::new("/d/f")).unwrap().kind,
+            Kind::File
+        );
+        assert_eq!(fs.metadata(Path::new("/d/l")).unwrap().kind, Kind::File);
+        fs.set_mode(Path::new("/d/l"), 0o4750).unwrap();
+        fs.set_owner(Path::new("/d/l"), 1000, 100).unwrap();
+        let file = fs.metadata(Path::new("/d/f")).unwrap();
+        assert_eq!((file.mode, file.uid, file.gid), (0o4750, 1000, 100));
+        let link = fs.symlink_metadata(Path::new("/d/l")).unwrap();
+        assert_eq!((link.mode, link.uid, link.gid), (0o777, 0, 0));
+        fs.create_symlink(Path::new("missing"), Path::new("/d/dangling"))
+            .unwrap();
+        // `kind` follows the link: a dangling one names nothing; only
+        // `symlink_metadata` answers the link.
+        assert_eq!(fs.kind(Path::new("/d/dangling")).unwrap(), None);
+        assert_eq!(fs.kind(Path::new("/d/l")).unwrap(), Some(Kind::File));
+        assert_eq!(
+            fs.symlink_metadata(Path::new("/d/dangling")).unwrap().kind,
+            Kind::Link
+        );
+        assert_eq!(
+            errno(fs.set_mode(Path::new("/d/dangling"), 0o600)),
+            Errno::NOENT
+        );
+        assert_eq!(
+            errno(fs.set_owner(Path::new("/d/dangling"), 1, 1)),
+            Errno::NOENT
+        );
+    }
+
+    #[test]
+    fn only_an_empty_directory_is_removed_as_one() {
+        let fs = Memory::new();
+        fs.put(Path::new("/d/e/f"), b"x").unwrap();
+        fs.symlink(Path::new("/d/e"), Path::new("/d/l")).unwrap();
+        assert_eq!(errno(fs.remove_dir(Path::new("/d/e"))), Errno::NOTEMPTY);
+        assert_eq!(errno(fs.remove_dir(Path::new("/d/e/f"))), Errno::NOTDIR);
+        assert_eq!(errno(fs.remove_dir(Path::new("/d/l"))), Errno::NOTDIR);
+        assert_eq!(errno(fs.remove_dir(Path::new("/d/g"))), Errno::NOENT);
+        fs.remove_file(Path::new("/d/e/f")).unwrap();
+        fs.remove_dir(Path::new("/d/e")).unwrap();
+        assert_eq!(fs.kind(Path::new("/d/e")).unwrap(), None);
+        assert_eq!(fs.names(Path::new("/d")).unwrap(), ["l"]);
+        fs.fail(Operation::RemoveDir, Fault::Refuse(Errno::IO));
+        assert_eq!(errno(fs.remove_dir(Path::new("/d"))), Errno::IO);
+        assert_eq!(fs.asked(Operation::RemoveDir).len(), 6);
+    }
+
+    #[test]
+    fn a_directory_removed_and_never_synced_is_back_whole_after_a_crash() {
+        let fs = Memory::new();
+        fs.put(Path::new("/d/e/f"), b"x").unwrap();
+        fs.remove_file(Path::new("/d/e/f")).unwrap();
+        fs.remove_dir(Path::new("/d/e")).unwrap();
+        fs.crash();
+        assert_eq!(fs.kind(Path::new("/d/e")).unwrap(), Some(Kind::Directory));
+        assert_eq!(fs.names(Path::new("/d")).unwrap(), ["e"]);
+        assert_eq!(fs.read(Path::new("/d/e/f")).unwrap(), b"x");
+        // Synced, the removal survives the crash.
+        fs.remove_file(Path::new("/d/e/f")).unwrap();
+        fs.remove_dir(Path::new("/d/e")).unwrap();
+        fs.sync_directory(Path::new("/d")).unwrap();
+        fs.crash();
+        assert_eq!(fs.kind(Path::new("/d/e")).unwrap(), None);
+        assert!(fs.names(Path::new("/d")).unwrap().is_empty());
+        assert_eq!(errno(fs.create_dir(Path::new("/d/e/g"))), Errno::NOENT);
+        fs.create_dir(Path::new("/d/e")).unwrap();
+    }
+
+    #[test]
+    fn a_tree_is_removed_with_each_link_in_it_as_itself() {
+        let fs = Memory::new();
+        fs.put(Path::new("/t/a/b"), b"b").unwrap();
+        fs.put(Path::new("/t/c"), b"c").unwrap();
+        fs.put(Path::new("/keep/k"), b"k").unwrap();
+        fs.symlink(Path::new("/keep"), Path::new("/t/a/link"))
+            .unwrap();
+        fs.symlink(Path::new("/keep"), Path::new("/l")).unwrap();
+        // A link at the path is removed, not what it names.
+        fs.remove_dir_all(Path::new("/l")).unwrap();
+        assert_eq!(fs.kind(Path::new("/l")).unwrap(), None);
+        assert_eq!(fs.read(Path::new("/keep/k")).unwrap(), b"k");
+        // A file at the path is removed as itself.
+        fs.remove_dir_all(Path::new("/t/c")).unwrap();
+        assert_eq!(fs.names(Path::new("/t")).unwrap(), ["a"]);
+        // A tree goes whole; a link inside it is removed as itself.
+        fs.remove_dir_all(Path::new("/t")).unwrap();
+        assert_eq!(fs.kind(Path::new("/t")).unwrap(), None);
+        assert_eq!(fs.names(Path::new("/")).unwrap(), ["keep"]);
+        assert_eq!(fs.read(Path::new("/keep/k")).unwrap(), b"k");
+        assert_eq!(errno(fs.remove_dir_all(Path::new("/t"))), Errno::NOENT);
+        assert_eq!(errno(fs.remove_dir_all(Path::new("/"))), Errno::BUSY);
+        // Never synced, the removal is undone by a crash.
+        fs.crash();
+        assert_eq!(fs.read(Path::new("/t/a/b")).unwrap(), b"b");
+        assert_eq!(fs.read(Path::new("/t/c")).unwrap(), b"c");
+        assert_eq!(
+            fs.read_link(Path::new("/t/a/link")).unwrap(),
+            Path::new("/keep")
+        );
+        fs.fail(Operation::RemoveDirAll, Fault::Refuse(Errno::IO));
+        assert_eq!(errno(fs.remove_dir_all(Path::new("/t"))), Errno::IO);
+        assert_eq!(fs.read(Path::new("/t/a/b")).unwrap(), b"b");
+        assert_eq!(fs.asked(Operation::RemoveDirAll).len(), 6);
     }
 
     #[test]
