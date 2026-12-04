@@ -169,6 +169,109 @@ fn archive_members_found_on_the_library_path_are_checked() {
     );
 }
 
+/// What [`check_file`] answers for the input `name` of `data`, in memory.
+fn inspected(name: &str, data: &[u8]) -> Result<Inspection, String> {
+    let mut inspection = Inspection::default();
+    check_file(name, data, &zeroed(), &mut inspection).map(|()| inspection)
+}
+
+/// A refusal that names `named` and says `why`.
+fn refused(answer: Result<Inspection, String>, named: &str, why: &str) {
+    let Err(error) = answer else {
+        panic!("{named} passed the check unread");
+    };
+    assert!(error.starts_with(&format!("{named}: ")), "{error}");
+    assert!(error.contains(why), "{error}");
+}
+
+#[test]
+fn an_archive_that_cannot_be_read_is_refused_by_name() {
+    let Err(error) = inspected("libbroken.a", b"!<arch>\nnot a member header") else {
+        panic!("an unreadable archive passed as one without members");
+    };
+    assert!(error.contains("libbroken.a"), "{error}");
+    let bad = object_with_initialized_zeroed_sections();
+    let mut cut = archive(&[("bad.o", &bad), ("cut.o", &bad)]);
+    cut.truncate(cut.len() - bad.len() / 2);
+    refused(inspected("libcut.a", &cut), "libcut.a(cut.o)", "unreadable");
+}
+
+#[test]
+fn an_object_that_cannot_be_parsed_is_refused_by_name() {
+    let malformed = b"\x7fELF\x01\x01";
+    refused(
+        inspected("broken.o", malformed),
+        "broken.o",
+        "malformed ELF",
+    );
+    let good = object_without_initialized_zeroed_sections();
+    refused(
+        inspected(
+            "libvendor.a",
+            &archive(&[("good.o", &good), ("broken.o", malformed)]),
+        ),
+        "libvendor.a(broken.o)",
+        "malformed ELF",
+    );
+}
+
+#[test]
+fn a_thin_archive_is_refused_by_its_member_names() {
+    let mut thin = b"!<thin>\n".to_vec();
+    thin.extend_from_slice(
+        format!(
+            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+            "a.o/", 0, 0, 0, 644, 64
+        )
+        .as_bytes(),
+    );
+    refused(
+        inspected("libthin.a", &thin),
+        "libthin.a(a.o)",
+        "thin archive",
+    );
+}
+
+#[test]
+fn a_bitcode_member_is_refused_by_name() {
+    let bad = object_with_initialized_zeroed_sections();
+    let bitcode: &[u8] = b"BC\xc0\xde\x35\x14\x00\x00";
+    refused(
+        inspected(
+            "libvendor.a",
+            &archive(&[("lto.bc", bitcode), ("bad.o", &bad)]),
+        ),
+        "libvendor.a(lto.bc)",
+        "LLVM bitcode",
+    );
+    refused(inspected("lto.o", bitcode), "lto.o", "LLVM bitcode");
+}
+
+#[test]
+fn an_input_that_is_no_elf_is_noted_as_a_script_and_checks_nothing() {
+    let script = inspected("memory.x", b"MEMORY { }\n").unwrap();
+    assert_eq!(
+        script.notes,
+        ["memory.x: not ELF, lld reads it as a linker script"]
+    );
+    assert!(script.violations.is_empty() && script.sections.is_empty());
+    let bad = object_with_initialized_zeroed_sections();
+    let archive = inspected(
+        "libvendor.a",
+        &archive(&[("notes.txt", b"text\n"), ("bad.o", &bad)]),
+    )
+    .unwrap();
+    assert_eq!(
+        archive.notes,
+        ["libvendor.a(notes.txt): not ELF, no object lld takes from the archive"]
+    );
+    assert_eq!(
+        archive.violations.len(),
+        2,
+        "the member after it is checked"
+    );
+}
+
 #[test]
 fn response_files_expand_with_gnu_quoting_and_nesting() {
     let temporary = tempdir();
