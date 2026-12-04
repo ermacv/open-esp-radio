@@ -209,21 +209,45 @@ fn loader_object(profile: &oer_tools_chip_profile::Profile) -> Vec<u8> {
     object.write().unwrap()
 }
 
+/// The committed fixtures of the staged encoder's test
+/// (`src/staged/fixtures/README.md`): the loader object, its script and
+/// their link through the shared script.
+const FIXTURE_OBJECT: &[u8] = include_bytes!("../src/staged/fixtures/bootstrap-loader.o");
+const FIXTURE_SCRIPT: &str = include_str!("../src/staged/fixtures/bootstrap-loader.x");
+const FIXTURE_ELF: &[u8] = include_bytes!("../src/staged/fixtures/bootstrap-loader.elf");
+
+/// `bytes` in a memfd of this process, and the path a child opens it by:
+/// `/proc/<this process>/fd/<n>`. The descriptor closes on exec, so no
+/// child inherits it; it lives while the returned file does.
+fn held(name: &str, bytes: &[u8]) -> (std::fs::File, PathBuf) {
+    use std::os::fd::AsRawFd as _;
+    let mut memory = std::fs::File::from(
+        rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
+    );
+    memory.write_all(bytes).unwrap();
+    let path = PathBuf::from(format!(
+        "/proc/{}/fd/{}",
+        std::process::id(),
+        memory.as_raw_fd()
+    ));
+    (memory, path)
+}
+
 /// Link the loader object through the shared script (`split`), or an old
-/// contiguous-data layout, in `directory`. The real espflash encoder then
+/// contiguous-data layout, into `directory`. The real espflash encoder then
 /// decides how many mapped ESP records the loader sees; ELF section count is
-/// not it.
+/// not it. lld reads its object and script from memfds of this process and
+/// writes only its output. Through the shared script, the object and the
+/// script are the committed fixtures, and the link is the committed ELF.
 fn loader_fixture(
     directory: &Path,
     profile: &oer_tools_chip_profile::Profile,
     split: bool,
 ) -> Vec<u8> {
-    let input = directory.join("loader.o");
-    std::fs::write(&input, loader_object(profile)).unwrap();
+    let object = loader_object(profile);
     let memory = profile.facts.memory.as_ref().unwrap();
     let staged = profile.facts.staged.as_ref().unwrap();
     let chain = profile.facts.boot_chain.as_ref().unwrap();
-    let script = directory.join("loader.x");
     let body = if split {
         "INCLUDE bootstrap/sections.x"
     } else {
@@ -231,13 +255,26 @@ fn loader_fixture(
  .flash.appdesc : { *(.flash.appdesc) } > RODATA
  .flash.rodata : { *(.psram.runtime.payload) *(.flash.tuning.reference) } > RODATA }"
     };
-    std::fs::write(&script, format!(
+    let script = format!(
         "OUTPUT_ARCH(riscv)\nENTRY(_start)\nMEMORY {{ SRAM (rwx) : ORIGIN = {}, LENGTH = {}\n RODATA (r) : ORIGIN = {}, LENGTH = {}\n PSRAM (rw) : ORIGIN = {}, LENGTH = {}\n RETAINED (rw) : ORIGIN = {}, LENGTH = {} }}\n{body}\n",
-        memory.sram.origin(), memory.sram.length(),
-        memory.flash_xip.origin() + staged.image_segment_header_bytes, memory.flash_xip.length() - staged.image_segment_header_bytes,
-        memory.psram.unwrap().origin(), memory.psram.unwrap().length(),
-        memory.retained.unwrap().origin(), memory.retained.unwrap().length(),
-    )).unwrap();
+        memory.sram.origin(),
+        memory.sram.length(),
+        memory.flash_xip.origin() + staged.image_segment_header_bytes,
+        memory.flash_xip.length() - staged.image_segment_header_bytes,
+        memory.psram.unwrap().origin(),
+        memory.psram.unwrap().length(),
+        memory.retained.unwrap().origin(),
+        memory.retained.unwrap().length(),
+    );
+    if split {
+        assert!(
+            object == FIXTURE_OBJECT,
+            "bootstrap-loader.o is not loader_object's: regenerate it (fixtures/README.md)"
+        );
+        assert_eq!(script, FIXTURE_SCRIPT, "bootstrap-loader.x");
+    }
+    let (_object, object_path) = held("loader-object", &object);
+    let (_script, script_path) = held("loader-script", script.as_bytes());
     let output = directory.join("loader.elf");
     // The shared script is the subject: the checkout's own.
     let scripts =
@@ -246,7 +283,7 @@ fn loader_fixture(
         .arg("-L")
         .arg(scripts)
         .arg("-T")
-        .arg(script)
+        .arg(script_path)
         .arg(format!("--defsym=MMU_PAGE_BYTES={}", staged.mmu_page_bytes))
         .arg(format!(
             "--defsym=IMAGE_SEGMENT_HEADER_BYTES={}",
@@ -264,7 +301,7 @@ fn loader_fixture(
             "--defsym=SECOND_STAGE_LOADER_START={}",
             chain.second_stage_loader_start
         ))
-        .arg(input)
+        .arg(object_path)
         .arg("-o")
         .arg(&output)
         .output()
@@ -275,7 +312,28 @@ fn loader_fixture(
         String::from_utf8_lossy(&result.stderr)
     );
     oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &output).unwrap();
-    std::fs::read(output).unwrap()
+    let linked = std::fs::read(output).unwrap();
+    if split {
+        assert!(
+            linked == FIXTURE_ELF,
+            "bootstrap-loader.elf is not the shared script's link: regenerate it (fixtures/README.md)"
+        );
+    }
+    linked
+}
+
+/// The README's command for `bootstrap-loader.o`: [`loader_object`] of the
+/// esp32s31 profile, printed in upper-case hex (what coreutils' `basenc
+/// --base16` decodes) on one line after `loader-object `.
+#[test]
+#[ignore = "prints the fixture object for src/staged/fixtures/README.md"]
+fn print_the_loader_object() {
+    let profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
+    let hex = loader_object(&profile)
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<String>();
+    println!("\nloader-object {hex}");
 }
 
 /// Hand `profile`'s partition table `text` to espflash, which reads it
