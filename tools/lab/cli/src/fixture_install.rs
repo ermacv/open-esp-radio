@@ -17,7 +17,7 @@ pub(crate) fn run(
     provider: Provider,
     dry_run: bool,
 ) -> Result<()> {
-    let plan = build_plan(root, provider)?;
+    let plan = build_plan(&oer_tools_os_durable::Host, root, provider)?;
     if dry_run {
         let mut preview = serde_json::to_value(&plan)?;
         let fields = preview

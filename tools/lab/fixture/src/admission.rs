@@ -1,12 +1,14 @@
 //! Fail-closed operational admission for one committed provider generation.
 
 #[cfg(target_os = "linux")]
-mod linux {
+pub(crate) mod linux {
     use std::{
-        fs::{self, File, OpenOptions},
-        os::unix::{fs::MetadataExt as _, fs::OpenOptionsExt as _},
+        fs::{File, OpenOptions},
+        os::unix::fs::OpenOptionsExt as _,
         path::{Component, Path, PathBuf},
     };
+
+    use oer_tools_os_durable::{FileSystem, Host, Kind, Metadata};
 
     use crate::{ArtifactRole, InstallResult, InstallState, Provider, RECEIPT_SCHEMA, Result};
 
@@ -14,6 +16,11 @@ mod linux {
         /// The installation lease's shared lock, released when the lease
         /// drops; the launcher hands its descriptor to the helper it executes.
         lock: oer_tools_os_process::lock::FileLock,
+        committed: Committed,
+    }
+
+    /// The committed generation admission found under the lease.
+    pub(crate) struct Committed {
         expected_uid: u32,
         expected_gid: u32,
         generation: PathBuf,
@@ -21,7 +28,24 @@ mod linux {
     }
 
     impl OperationalLease {
+        /// The committed artifact of `role`, admitted by its bytes.
         pub fn artifact(&self, role: ArtifactRole) -> Result<PathBuf> {
+            self.committed.artifact(&Host, role)
+        }
+
+        pub(crate) fn file(&self) -> &File {
+            self.lock.file()
+        }
+
+        pub fn generation(&self) -> &Path {
+            &self.committed.generation
+        }
+    }
+
+    impl Committed {
+        /// The artifact of `role` in `fs`, admitted by its name, mode,
+        /// type, owner, size and digest.
+        pub(crate) fn artifact(&self, fs: &dyn FileSystem, role: ArtifactRole) -> Result<PathBuf> {
             let artifact = self
                 .receipt
                 .artifacts
@@ -60,8 +84,14 @@ mod linux {
                 .into());
             }
             let path = self.generation.join(&artifact.file_name);
-            require_file(&path, artifact.mode, self.expected_uid, self.expected_gid)?;
-            let bytes = fs::read(&path)?;
+            require_file(
+                fs,
+                &path,
+                artifact.mode,
+                self.expected_uid,
+                self.expected_gid,
+            )?;
+            let bytes = fs.read(&path)?;
             if bytes.len() as u64 != artifact.size_bytes
                 || oer_tools_os_durable::sha256_bytes(&bytes) != artifact.sha256
             {
@@ -73,63 +103,99 @@ mod linux {
             }
             Ok(path)
         }
-
-        pub(crate) fn file(&self) -> &File {
-            self.lock.file()
-        }
-
-        pub fn generation(&self) -> &Path {
-            &self.generation
-        }
     }
 
     pub fn admit_system(provider: Provider) -> Result<OperationalLease> {
-        admit_at(Path::new("/"), provider, 0, 0)
+        let (lock, committed) = admit_at(&Host, provider, 0, 0, |path| {
+            held_lease(path, provider, 0, 0)
+        })?;
+        Ok(OperationalLease { lock, committed })
     }
 
-    fn admit_at(
-        root: &Path,
+    /// The shared lock of `provider`'s lease file `lease_path` on the host,
+    /// owned by `uid` and `gid`: the thin line of the open (`O_NOFOLLOW`)
+    /// and the lock, whose answers [`lease_file`] and [`granted`] decide.
+    fn held_lease(
+        lease_path: &Path,
         provider: Provider,
-        expected_uid: u32,
-        expected_gid: u32,
-    ) -> Result<OperationalLease> {
-        let fixture_root = map(root, Path::new("/var/lib/open-radio/fixture"));
-        let state_root = fixture_root.join(provider.as_str());
-        require_directory(&fixture_root, 0o755, expected_uid, expected_gid)?;
-        require_directory(&state_root, 0o755, expected_uid, expected_gid)?;
-
-        let lease_path = state_root.join("session.lock");
+        uid: u32,
+        gid: u32,
+    ) -> Result<oer_tools_os_process::lock::FileLock> {
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
-            .open(&lease_path)
-            .map_err(|error| {
-                format!(
-                    "fixture provider {provider} has no safe persistent installation lease at {} ({error}); reinstall it with cargo stand fixture install --provider {provider}",
-                    lease_path.display()
-                )
-            })?;
-        let metadata = file.metadata()?;
-        if !metadata.file_type().is_file()
-            || metadata.uid() != expected_uid
-            || metadata.gid() != expected_gid
-            || metadata.mode() & 0o777 != 0o644
+            .open(lease_path)
+            .map_err(|error| unopened_lease(provider, lease_path, &error))?;
+        lease_file(&Metadata::of(&file.metadata()?), provider, uid, gid)?;
+        granted(
+            oer_tools_os_process::lock::FileLock::try_lock(
+                file,
+                lease_path,
+                oer_tools_os_process::lock::Mode::Shared,
+                oer_tools_os_process::lock::Moved::Fixed,
+            )?,
+            provider,
+        )
+    }
+
+    /// The refusal of a lease file that cannot be opened.
+    pub(crate) fn unopened_lease(
+        provider: Provider,
+        lease_path: &Path,
+        error: &std::io::Error,
+    ) -> Box<dyn std::error::Error + Send + Sync> {
+        format!(
+            "fixture provider {provider} has no safe persistent installation lease at {} ({error}); reinstall it with cargo stand fixture install --provider {provider}",
+            lease_path.display()
+        )
+        .into()
+    }
+
+    /// The open lease file, whose file is `metadata`: a regular file of
+    /// `uid` and `gid`, mode 0644.
+    pub(crate) fn lease_file(
+        metadata: &Metadata,
+        provider: Provider,
+        uid: u32,
+        gid: u32,
+    ) -> Result<()> {
+        if metadata.kind != Kind::File
+            || metadata.uid != uid
+            || metadata.gid != gid
+            || metadata.mode & 0o777 != 0o644
         {
             return Err(format!(
                 "fixture provider {provider} installation lease has unsafe ownership or mode"
             )
             .into());
         }
-        let lock = oer_tools_os_process::lock::FileLock::try_lock(
-            file,
-            &lease_path,
-            oer_tools_os_process::lock::Mode::Shared,
-            oer_tools_os_process::lock::Moved::Fixed,
-        )?
-        .ok_or_else(|| format!("fixture provider {provider} is being updated"))?;
+        Ok(())
+    }
+
+    /// The lease's lock, or the refusal while an installation holds it.
+    pub(crate) fn granted<L>(lock: Option<L>, provider: Provider) -> Result<L> {
+        lock.ok_or_else(|| format!("fixture provider {provider} is being updated").into())
+    }
+
+    /// `provider`'s committed generation in `fs`, owned by `expected_uid`
+    /// and `expected_gid`, admitted under the lease that `lease` takes of
+    /// the lease file's path, once the directories above it are safe.
+    pub(crate) fn admit_at<L>(
+        fs: &dyn FileSystem,
+        provider: Provider,
+        expected_uid: u32,
+        expected_gid: u32,
+        lease: impl FnOnce(&Path) -> Result<L>,
+    ) -> Result<(L, Committed)> {
+        let fixture_root = PathBuf::from("/var/lib/open-radio/fixture");
+        let state_root = fixture_root.join(provider.as_str());
+        require_directory(fs, &fixture_root, 0o755, expected_uid, expected_gid)?;
+        require_directory(fs, &state_root, 0o755, expected_uid, expected_gid)?;
+
+        let lock = lease(&state_root.join("session.lock"))?;
 
         let journal = state_root.join("transaction.json");
-        match fs::symlink_metadata(&journal) {
+        match fs.symlink_metadata(&journal) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
                 return Err(format!(
@@ -146,8 +212,8 @@ mod linux {
         }
 
         let generations = state_root.join("generations");
-        require_directory(&generations, 0o755, expected_uid, expected_gid)?;
-        let generation_name = read_current(&state_root.join("current"))?;
+        require_directory(fs, &generations, 0o755, expected_uid, expected_gid)?;
+        let generation_name = read_current(fs, &state_root.join("current"))?;
         if generation_name.len() != 64
             || !generation_name
                 .bytes()
@@ -156,11 +222,11 @@ mod linux {
             return Err("recovery-required: selected generation identity is invalid".into());
         }
         let generation = generations.join(&generation_name);
-        require_directory(&generation, 0o555, expected_uid, expected_gid)?;
+        require_directory(fs, &generation, 0o555, expected_uid, expected_gid)?;
 
         let receipt_path = state_root.join("receipt.json");
-        require_file(&receipt_path, 0o444, expected_uid, expected_gid)?;
-        let receipt: InstallResult = serde_json::from_slice(&fs::read(&receipt_path)?)
+        require_file(fs, &receipt_path, 0o444, expected_uid, expected_gid)?;
+        let receipt: InstallResult = serde_json::from_slice(&fs.read(&receipt_path)?)
             .map_err(|error| format!("recovery-required: invalid provider receipt: {error}"))?;
         if receipt.schema != RECEIPT_SCHEMA
             || receipt.provider != provider
@@ -177,26 +243,28 @@ mod linux {
             .into());
         }
 
-        Ok(OperationalLease {
+        Ok((
             lock,
-            expected_uid,
-            expected_gid,
-            generation,
-            receipt,
-        })
+            Committed {
+                expected_uid,
+                expected_gid,
+                generation,
+                receipt,
+            },
+        ))
     }
 
-    fn read_current(path: &Path) -> Result<String> {
-        let metadata = fs::symlink_metadata(path).map_err(|error| {
+    fn read_current(fs: &dyn FileSystem, path: &Path) -> Result<String> {
+        let metadata = fs.symlink_metadata(path).map_err(|error| {
             format!(
                 "recovery-required: provider generation selector is unavailable at {}: {error}",
                 path.display()
             )
         })?;
-        if !metadata.file_type().is_symlink() {
+        if metadata.kind != Kind::Link {
             return Err("recovery-required: provider generation selector is not a symlink".into());
         }
-        let target = fs::read_link(path)?;
+        let target = fs.read_link(path)?;
         let mut components = target.components();
         if components.next() != Some(Component::Normal("generations".as_ref())) {
             return Err(
@@ -217,18 +285,24 @@ mod linux {
             .to_owned())
     }
 
-    fn require_directory(path: &Path, mode: u32, uid: u32, gid: u32) -> Result<()> {
-        let metadata = fs::symlink_metadata(path).map_err(|error| {
+    fn require_directory(
+        fs: &dyn FileSystem,
+        path: &Path,
+        mode: u32,
+        uid: u32,
+        gid: u32,
+    ) -> Result<()> {
+        let metadata = fs.symlink_metadata(path).map_err(|error| {
             format!(
                 "recovery-required: cannot inspect installation directory {}: {error}",
                 path.display()
             )
         })?;
-        if !metadata.file_type().is_dir()
-            || metadata.uid() != uid
-            || metadata.gid() != gid
-            || metadata.mode() & 0o777 != mode
-            || metadata.mode() & 0o022 != 0
+        if metadata.kind != Kind::Directory
+            || metadata.uid != uid
+            || metadata.gid != gid
+            || metadata.mode & 0o777 != mode
+            || metadata.mode & 0o022 != 0
         {
             return Err(format!(
                 "recovery-required: installation directory has unsafe type, ownership or mode: {}",
@@ -239,17 +313,17 @@ mod linux {
         Ok(())
     }
 
-    fn require_file(path: &Path, mode: u32, uid: u32, gid: u32) -> Result<()> {
-        let metadata = fs::symlink_metadata(path).map_err(|error| {
+    fn require_file(fs: &dyn FileSystem, path: &Path, mode: u32, uid: u32, gid: u32) -> Result<()> {
+        let metadata = fs.symlink_metadata(path).map_err(|error| {
             format!(
                 "recovery-required: cannot inspect installed file {}: {error}",
                 path.display()
             )
         })?;
-        if !metadata.file_type().is_file()
-            || metadata.uid() != uid
-            || metadata.gid() != gid
-            || metadata.mode() & 0o777 != mode
+        if metadata.kind != Kind::File
+            || metadata.uid != uid
+            || metadata.gid != gid
+            || metadata.mode & 0o777 != mode
         {
             return Err(format!(
                 "recovery-required: installed file has unsafe type, ownership or mode: {}",
@@ -258,28 +332,6 @@ mod linux {
             .into());
         }
         Ok(())
-    }
-
-    fn map(root: &Path, absolute: &Path) -> PathBuf {
-        if root == Path::new("/") {
-            absolute.to_owned()
-        } else {
-            root.join(absolute.strip_prefix("/").expect("fixed absolute path"))
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) mod test_support {
-        use super::*;
-
-        pub(crate) fn admit(root: &Path, provider: Provider) -> Result<OperationalLease> {
-            admit_at(
-                root,
-                provider,
-                rustix::process::geteuid().as_raw(),
-                rustix::process::getegid().as_raw(),
-            )
-        }
     }
 }
 
@@ -293,6 +345,3 @@ pub struct OperationalLease;
 pub fn admit_system(_provider: crate::Provider) -> crate::Result<OperationalLease> {
     Err("Linux fixture software admission requires Linux".into())
 }
-
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) use linux::test_support;

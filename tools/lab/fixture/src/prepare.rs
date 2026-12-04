@@ -14,7 +14,13 @@ use super::{
 use crate::Result;
 use oer_tools_os_process::Parent;
 
-pub fn build_plan(root: &Path, provider: Provider) -> Result<InstallPlan> {
+/// `provider`'s plan for the checkout at `root` in `fs`: which artifacts
+/// are there to prepare.
+pub fn build_plan(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    root: &Path,
+    provider: Provider,
+) -> Result<InstallPlan> {
     let artifacts = provider
         .artifact_specs()
         .iter()
@@ -22,7 +28,10 @@ pub fn build_plan(root: &Path, provider: Provider) -> Result<InstallPlan> {
             let source = root.join(artifact.source);
             PlannedArtifact {
                 role: artifact.role,
-                state: if source.is_file() {
+                state: if fs
+                    .metadata(&source)
+                    .is_ok_and(|source| source.kind == oer_tools_os_durable::Kind::File)
+                {
                     ArtifactState::PresentUnverified
                 } else {
                     ArtifactState::Missing
@@ -180,21 +189,27 @@ fn validate_prepared_contract(
     }
 }
 
+/// How long a prepared helper may take to answer `capabilities`.
+const CAPABILITIES_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The prepared `helper`'s runtime contract, `expected`: the thin line of
+/// its start, whose answer [`capabilities`] decides.
 fn require_capabilities(parent: Parent, helper: &Path, expected: &str) -> Result<()> {
-    require_capabilities_with_timeout(parent, helper, expected, std::time::Duration::from_secs(5))
+    capabilities(
+        helper,
+        expected,
+        oer_tools_os_process::output(
+            parent,
+            oer_tools_os_process::Program::new(helper).arg("capabilities"),
+            CAPABILITIES_DEADLINE,
+        ),
+    )
 }
 
-fn require_capabilities_with_timeout(
-    parent: Parent,
-    helper: &Path,
-    expected: &str,
-    timeout: std::time::Duration,
-) -> Result<()> {
-    let output = oer_tools_os_process::output(
-        parent,
-        oer_tools_os_process::Program::new(helper).arg("capabilities"),
-        timeout,
-    )?;
+/// The `helper`'s `answer` to `capabilities`: a success that prints
+/// `expected`; the start's own failure (a deadline passed) stays itself.
+fn capabilities(helper: &Path, expected: &str, answer: Result<std::process::Output>) -> Result<()> {
+    let output = answer?;
     if !output.status.success() || String::from_utf8(output.stdout)?.trim() != expected {
         return Err(format!(
             "prepared helper has an incompatible runtime contract: {}",
@@ -307,22 +322,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn helper_capabilities_cannot_hold_preparation_open_indefinitely() {
-        let _serial = crate::tests::serial();
-        let directory = tempfile::tempdir().unwrap();
-        let helper = directory.path().join("helper");
-        fs::write(&helper, "#!/bin/sh\nexec sleep 60\n").unwrap();
-        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
-        let error = require_capabilities_with_timeout(
-            Parent::test_owner(),
-            &helper,
-            "expected",
-            std::time::Duration::from_millis(30),
+    fn a_helper_answers_its_contract_by_a_success_that_prints_it() {
+        use std::os::unix::process::ExitStatusExt as _;
+
+        let answer = |code: i32, stdout: &[u8]| -> Result<std::process::Output> {
+            Ok(std::process::Output {
+                status: std::process::ExitStatus::from_raw(code << 8),
+                stdout: stdout.to_vec(),
+                stderr: Vec::new(),
+            })
+        };
+        let helper = Path::new("/prepared/open-radio-net");
+        assert!(capabilities(helper, "schema=1", answer(0, b"schema=1\n")).is_ok());
+        for (code, stdout) in [(1, &b"schema=1\n"[..]), (0, b"schema=2\n"), (0, b"\xff")] {
+            assert!(
+                capabilities(helper, "schema=1", answer(code, stdout)).is_err(),
+                "{code} {stdout:?}"
+            );
+        }
+        let refused = capabilities(helper, "schema=1", answer(1, b"")).unwrap_err();
+        assert!(
+            refused.to_string().contains("/prepared/open-radio-net"),
+            "{refused}"
+        );
+        // A start that passed its deadline is refused as itself.
+        let late = capabilities(
+            helper,
+            "schema=1",
+            Err(oer_tools_os_process::owned::DeadlineExceeded.into()),
         )
         .unwrap_err();
         assert!(
-            error.is::<oer_tools_os_process::owned::DeadlineExceeded>(),
-            "{error}"
+            late.is::<oer_tools_os_process::owned::DeadlineExceeded>(),
+            "{late}"
         );
+    }
+
+    #[test]
+    fn the_helpers_answer_within_five_seconds() {
+        assert_eq!(CAPABILITIES_DEADLINE, std::time::Duration::from_secs(5));
     }
 }

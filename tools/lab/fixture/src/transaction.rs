@@ -19,17 +19,15 @@ pub enum ExistingInstallation {
 // recovery-required state. The next apply recovers that journal before starting
 // new work, and the previous generation is not removed.
 #[cfg(target_os = "linux")]
-mod linux {
+pub(crate) mod linux {
     use std::{
-        fs::{self, File, OpenOptions},
-        io::{Read, Write},
-        os::{
-            fd::AsFd,
-            unix::{fs::MetadataExt as _, fs::OpenOptionsExt as _},
-        },
+        fs::{File, OpenOptions},
+        io::Read,
+        os::{fd::AsFd, unix::fs::OpenOptionsExt as _},
         path::{Component, Path, PathBuf},
     };
 
+    use oer_tools_os_durable::{FileSystem, Host, Kind, Metadata};
     use rustix::fs::{Mode, OFlags};
     use serde::{Deserialize, Serialize};
     use sha2::{Digest as _, Sha256};
@@ -85,7 +83,17 @@ mod linux {
         Rollback,
     }
 
+    /// What an installation asks of the system beside its files: the
+    /// locks, the policy's validation by `visudo`, the helpers' answers and
+    /// whether the provider is idle.
     pub(crate) trait Effects {
+        /// A lock held until [`Held::release`].
+        type Lock: Held;
+
+        /// The exclusive lock of the lock file `path`, made with `file`'s
+        /// mode where it is missing; `None` while another holds it.
+        fn lock(&mut self, path: &Path, file: LockFile) -> Result<Option<Self::Lock>>;
+
         fn checkpoint(&mut self, _stage: Stage) -> Result<()> {
             Ok(())
         }
@@ -98,6 +106,26 @@ mod linux {
         }
     }
 
+    /// The owner and mode a lock file must have.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(crate) struct LockFile {
+        pub(crate) mode: u32,
+        pub(crate) uid: u32,
+        pub(crate) gid: u32,
+    }
+
+    /// A held lock.
+    pub(crate) trait Held {
+        /// Give the lock back, answering the unlock's failure.
+        fn release(self) -> Result<()>;
+    }
+
+    impl Held for oer_tools_os_process::lock::FileLock {
+        fn release(self) -> Result<()> {
+            Ok(oer_tools_os_process::lock::FileLock::release(self)?)
+        }
+    }
+
     /// The effects on the system; `visudo` and the helpers start under
     /// `parent`.
     struct RuntimeEffects {
@@ -105,6 +133,17 @@ mod linux {
     }
 
     impl Effects for RuntimeEffects {
+        type Lock = oer_tools_os_process::lock::FileLock;
+
+        fn lock(&mut self, path: &Path, file: LockFile) -> Result<Option<Self::Lock>> {
+            Ok(oer_tools_os_process::lock::FileLock::try_lock(
+                open_lock(path, file)?,
+                path,
+                oer_tools_os_process::lock::Mode::Exclusive,
+                oer_tools_os_process::lock::Moved::Fixed,
+            )?)
+        }
+
         fn validate_candidate(&mut self, layout: &Layout, candidate: &Path) -> Result<()> {
             let composite = layout.state_root.join("candidate-policy");
             let policy = format!(
@@ -113,6 +152,7 @@ mod linux {
                 candidate.display()
             );
             atomic_write(
+                &Host,
                 &composite,
                 policy.as_bytes(),
                 0o400,
@@ -120,7 +160,7 @@ mod linux {
                 layout.expected_gid,
             )?;
             let result = run_visudo(self.parent, layout, &["-c", "-f"], Some(&composite));
-            let _ = fs::remove_file(&composite);
+            let _ = Host.remove_file(&composite);
             result
         }
 
@@ -158,24 +198,122 @@ mod linux {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
                 Err(error) => return Err(error.into()),
             };
-            let metadata = file.metadata()?;
-            if !metadata.file_type().is_file()
-                || metadata.uid() != 0
-                || metadata.gid() != 0
-                || metadata.mode() & 0o022 != 0
-            {
-                return Err("hostapd pid file has unsafe ownership or mode".into());
+            let metadata = Metadata::of(&file.metadata()?);
+            let mut pid = Vec::new();
+            file.read_to_end(&mut pid)?;
+            let pid = hostapd_pid(&metadata, &pid)?;
+            let running = PathBuf::from("/proc").join(pid.to_string()).exists();
+            hostapd_idle(running)
+        }
+    }
+
+    /// The pid the hostapd pid file's bytes `text` name, whose file is
+    /// `metadata`: a root-owned regular file nobody else writes, holding
+    /// one number.
+    pub(crate) fn hostapd_pid(metadata: &Metadata, text: &[u8]) -> Result<u32> {
+        if metadata.kind != Kind::File
+            || metadata.uid != 0
+            || metadata.gid != 0
+            || metadata.mode & 0o022 != 0
+        {
+            return Err("hostapd pid file has unsafe ownership or mode".into());
+        }
+        Ok(std::str::from_utf8(text)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .ok_or("hostapd pid file is malformed")?)
+    }
+
+    /// The provider's idleness, once it is known whether its hostapd runs.
+    pub(crate) fn hostapd_idle(running: bool) -> Result<()> {
+        if running {
+            return Err("linux-net provider still owns a running hostapd process; finish the active session before installing".into());
+        }
+        Ok(())
+    }
+
+    /// The prepared bundle as the installer reads it: its directory, opened
+    /// from the root.
+    pub(crate) trait Prepared {
+        type Directory: Directory;
+
+        /// The bundle's directory.
+        fn open(&self) -> Result<Self::Directory>;
+    }
+
+    /// An open directory of the prepared bundle.
+    pub(crate) trait Directory: Sized {
+        /// The directory's own metadata.
+        fn metadata(&self) -> Result<Metadata>;
+
+        /// The directory `name` in this one.
+        fn directory(&self, name: &str) -> Result<Self>;
+
+        /// The file `name` in this one, open for reading.
+        fn file(&self, name: &str) -> Result<Member>;
+    }
+
+    /// A file of the prepared bundle, open: its metadata and its bytes.
+    pub(crate) struct Member {
+        pub(crate) metadata: Metadata,
+        pub(crate) bytes: Box<dyn Read>,
+    }
+
+    /// The prepared bundle at the absolute `path` on the host.
+    ///
+    /// The thin line to the bundle's files, without a test: every
+    /// component is opened with `O_NOFOLLOW`, each relative to the
+    /// directory descriptor above it (`openat`), from `/`. So no component
+    /// is followed through a symbolic link, and a name renamed after its
+    /// directory was opened cannot put another directory in its place. No
+    /// test holds this property: a test cannot make a link on the host.
+    /// It answers raw facts (each `fstat`, the bytes); every check on them
+    /// is the installer's, tested on what a stand-in answers.
+    struct HostBundle<'a> {
+        path: &'a Path,
+    }
+
+    /// An open directory of [`HostBundle`].
+    struct HostDirectory(File);
+
+    impl Prepared for HostBundle<'_> {
+        type Directory = HostDirectory;
+
+        fn open(&self) -> Result<HostDirectory> {
+            if !self.path.is_absolute() {
+                return Err("prepared bundle path must be absolute".into());
             }
-            let mut pid = String::new();
-            file.read_to_string(&mut pid)?;
-            let pid: u32 = pid
-                .trim()
-                .parse()
-                .map_err(|_| "hostapd pid file is malformed")?;
-            if PathBuf::from("/proc").join(pid.to_string()).exists() {
-                return Err("linux-net provider still owns a running hostapd process; finish the active session before installing".into());
-            }
-            Ok(())
+            Ok(HostDirectory(open_absolute_directory(self.path)?))
+        }
+    }
+
+    /// The bundle's file `name` in `directory`: one name, never a path.
+    fn member(directory: &impl Directory, name: &str) -> Result<Member> {
+        if name.contains('/') || matches!(name, "." | "..") {
+            return Err("bundle member name is not finite".into());
+        }
+        directory.file(name)
+    }
+
+    impl Directory for HostDirectory {
+        fn metadata(&self) -> Result<Metadata> {
+            Ok(Metadata::of(&self.0.metadata()?))
+        }
+
+        fn directory(&self, name: &str) -> Result<Self> {
+            Ok(Self(openat(&self.0, name, DIRECTORY)?))
+        }
+
+        fn file(&self, name: &str) -> Result<Member> {
+            let file = openat(
+                &self.0,
+                name,
+                OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            )?;
+            Ok(Member {
+                metadata: Metadata::of(&file.metadata()?),
+                bytes: Box::new(file),
+            })
         }
     }
 
@@ -202,9 +340,21 @@ mod linux {
         Ok(())
     }
 
+    /// `visudo`, whose file is `metadata`: a root-owned regular file
+    /// nobody else writes.
+    pub(crate) fn trusted_visudo(metadata: &Metadata) -> Result<()> {
+        if metadata.kind != Kind::File
+            || metadata.uid != 0
+            || metadata.gid != 0
+            || metadata.mode & 0o022 != 0
+        {
+            return Err("visudo has unsafe ownership or mode".into());
+        }
+        Ok(())
+    }
+
     #[derive(Clone, Debug)]
     pub(crate) struct Layout {
-        root: PathBuf,
         state_root: PathBuf,
         install_lock: PathBuf,
         sudoers_main: PathBuf,
@@ -220,56 +370,30 @@ mod linux {
                 .map(PathBuf::from)
                 .find(|path| path.is_file())
                 .ok_or("supported visudo was not found at /usr/sbin/visudo or /usr/bin/visudo")?;
-            let visudo = fs::canonicalize(visudo)?;
-            let metadata = fs::metadata(&visudo)?;
-            if !metadata.file_type().is_file()
-                || metadata.uid() != 0
-                || metadata.gid() != 0
-                || metadata.mode() & 0o022 != 0
-            {
-                return Err("visudo has unsafe ownership or mode".into());
-            }
-            Ok(Self {
-                root: PathBuf::from("/"),
+            let visudo = std::fs::canonicalize(visudo)?;
+            trusted_visudo(&Metadata::of(&std::fs::metadata(&visudo)?))?;
+            Ok(Self::of(provider, visudo, 0, 0))
+        }
+
+        /// `provider`'s installation at its fixed paths, owned by `uid`
+        /// and `gid`, its policy validated by `visudo`.
+        pub(crate) fn of(provider: Provider, visudo: PathBuf, uid: u32, gid: u32) -> Self {
+            Self {
                 state_root: PathBuf::from("/var/lib/open-radio/fixture").join(provider.as_str()),
                 install_lock: PathBuf::from("/var/lib/open-radio/fixture/install.lock"),
                 sudoers_main: PathBuf::from("/etc/sudoers"),
                 visudo,
-                expected_uid: 0,
-                expected_gid: 0,
-            })
-        }
-
-        #[cfg(test)]
-        pub(crate) fn test(root: &Path, provider: Provider) -> Result<Self> {
-            let uid = rustix::process::geteuid().as_raw();
-            let gid = rustix::process::getegid().as_raw();
-            for directory in [
-                root.join("var/lib/open-radio/fixture")
-                    .join(provider.as_str()),
-                root.join("etc/sudoers.d"),
-                root.join("usr/local/libexec"),
-                root.join("usr/local/sbin"),
-            ] {
-                fs::create_dir_all(&directory)?;
-                fs::set_permissions(&directory, permissions(0o755))?;
-            }
-            let sudoers_main = root.join("etc/sudoers");
-            if !sudoers_main.exists() {
-                fs::write(&sudoers_main, b"Defaults env_reset\n")?;
-                fs::set_permissions(&sudoers_main, permissions(0o440))?;
-            }
-            Ok(Self {
-                root: root.to_owned(),
-                state_root: root
-                    .join("var/lib/open-radio/fixture")
-                    .join(provider.as_str()),
-                install_lock: root.join("var/lib/open-radio/fixture/install.lock"),
-                sudoers_main,
-                visudo: PathBuf::from("/usr/bin/false"),
                 expected_uid: uid,
                 expected_gid: gid,
-            })
+            }
+        }
+
+        fn lock_file(&self, mode: u32) -> LockFile {
+            LockFile {
+                mode,
+                uid: self.expected_uid,
+                gid: self.expected_gid,
+            }
         }
 
         fn generations(&self) -> PathBuf {
@@ -297,70 +421,67 @@ mod linux {
         }
 
         fn policy(&self, provider: Provider) -> PathBuf {
-            self.map_absolute(Path::new(provider.policy_path()))
+            PathBuf::from(provider.policy_path())
         }
 
         fn stable_target(&self, artifact: &Artifact) -> PathBuf {
-            self.map_absolute(&artifact.target)
-        }
-
-        fn map_absolute(&self, path: &Path) -> PathBuf {
-            if self.root == Path::new("/") {
-                path.to_owned()
-            } else {
-                self.root
-                    .join(path.strip_prefix("/").expect("finite absolute path"))
-            }
+            artifact.target.clone()
         }
     }
 
-    pub(crate) fn apply(
+    /// Install the prepared `source` of `provider` in `fs` as `operator`
+    /// (user `operator_uid`), the system's other effects through `effects`.
+    pub(crate) fn apply<E: Effects>(
+        fs: &dyn FileSystem,
         layout: &Layout,
         provider: Provider,
-        bundle_path: &Path,
+        source: &impl Prepared,
+        operator: &str,
+        operator_uid: u32,
+        effects: &mut E,
+    ) -> Result<InstallResult> {
+        validate_operator(operator)?;
+        initialize_layout(fs, layout, provider)?;
+        let install_lock = effects
+            .lock(&layout.install_lock, layout.lock_file(0o600))?
+            .ok_or_else(|| {
+                format!(
+                    "another fixture installation owns {}",
+                    layout.state_root.display()
+                )
+            })?;
+        let session_lock = effects
+            .lock(&layout.session_lock(), layout.lock_file(0o644))?
+            .ok_or_else(|| format!("provider {provider} is in use by an active HIL session"))?;
+        // An error drops both locks, whose destructors unlock them.
+        let result = installed(
+            fs,
+            layout,
+            provider,
+            source,
+            operator,
+            operator_uid,
+            effects,
+        )?;
+        Ok(released(result, session_lock, install_lock))
+    }
+
+    /// The installation once both locks are held.
+    fn installed(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        provider: Provider,
+        source: &impl Prepared,
         operator: &str,
         operator_uid: u32,
         effects: &mut impl Effects,
     ) -> Result<InstallResult> {
-        validate_operator(operator)?;
-        initialize_layout(layout, provider)?;
-        let install_lock = open_lock(
-            &layout.install_lock,
-            0o600,
-            layout.expected_uid,
-            layout.expected_gid,
-        )?;
-        let install_lock = oer_tools_os_process::lock::FileLock::try_lock(
-            install_lock,
-            &layout.install_lock,
-            oer_tools_os_process::lock::Mode::Exclusive,
-            oer_tools_os_process::lock::Moved::Fixed,
-        )?
-        .ok_or_else(|| {
-            format!(
-                "another fixture installation owns {}",
-                layout.state_root.display()
-            )
-        })?;
-        let session_lock = open_lock(
-            &layout.session_lock(),
-            0o644,
-            layout.expected_uid,
-            layout.expected_gid,
-        )?;
-        let session_lock = oer_tools_os_process::lock::FileLock::try_lock(
-            session_lock,
-            &layout.session_lock(),
-            oer_tools_os_process::lock::Mode::Exclusive,
-            oer_tools_os_process::lock::Moved::Fixed,
-        )?
-        .ok_or_else(|| format!("provider {provider} is in use by an active HIL session"))?;
         effects.require_provider_idle(provider)?;
 
-        recover_if_needed(layout, provider, effects)?;
-        let bundle = load_bundle(bundle_path, provider, operator, operator_uid)?;
+        recover_if_needed(fs, layout, provider, effects)?;
+        let bundle = load_bundle(source, provider, operator, operator_uid)?;
         let transaction = format!("{}-{:08x}", &bundle.generation[..16], std::process::id());
-        let existing = classify_existing(layout, provider)?;
+        let existing = classify_existing(fs, layout, provider)?;
         let previous_current = match &existing {
             ExistingInstallation::Versioned(generation) => Some(generation.clone()),
             ExistingInstallation::Fresh => None,
@@ -395,40 +516,42 @@ mod linux {
         };
 
         if previous_current.as_deref() == Some(&bundle.generation) {
-            verify_installation(layout, &bundle, &policy, effects)?;
+            verify_installation(fs, layout, &bundle, &policy, effects)?;
             base.state = InstallState::SoftwareVerified;
             base.changed = false;
             base.activation_committed = true;
             base.software_verified = true;
-            if let Err(error) = write_receipt(layout, &base) {
+            if let Err(error) = write_receipt(fs, layout, &base) {
                 base.state = InstallState::RecoveryRequired;
                 base.primary_error = Some(error.to_string());
             }
-            return Ok(released(base, session_lock, install_lock));
+            return Ok(base);
         }
 
         let transaction_directory = layout.transactions().join(&transaction);
-        if transaction_directory.exists() {
+        if fs.metadata(&transaction_directory).is_ok() {
             return Err(format!(
                 "unowned transaction directory requires operator recovery: {}",
                 transaction_directory.display()
             )
             .into());
         }
-        fs::create_dir(&transaction_directory)?;
-        fs::set_permissions(&transaction_directory, permissions(0o700))?;
-        require_secure_directory(layout, &transaction_directory, 0o700)?;
+        fs.create_dir(&transaction_directory)?;
+        fs.set_mode(&transaction_directory, 0o700)?;
+        require_secure_directory(fs, layout, &transaction_directory, 0o700)?;
 
         import_generation(
+            fs,
             layout,
             &transaction_directory,
-            bundle_path,
+            source,
             &bundle,
             &policy,
             operator_uid,
         )?;
-        let stable_backups = backup_stable_targets(layout, &transaction_directory, &bundle)?;
+        let stable_backups = backup_stable_targets(fs, layout, &transaction_directory, &bundle)?;
         let policy_backup = backup_file(
+            fs,
             layout,
             &layout.policy(provider),
             &transaction_directory,
@@ -446,45 +569,46 @@ mod linux {
             stable_backups,
             policy_backup,
         };
-        write_journal(layout, &journal)?;
+        write_journal(fs, layout, &journal)?;
 
         let result = (|| -> Result<()> {
             effects.checkpoint(Stage::Imported)?;
-            prepare_stable_entries(layout, &journal)?;
+            prepare_stable_entries(fs, layout, &journal)?;
             journal.phase = Phase::LinksPrepared;
-            write_journal(layout, &journal)?;
+            write_journal(fs, layout, &journal)?;
             effects.checkpoint(Stage::LinksPrepared)?;
 
             let candidate = transaction_directory.join("sudoers.candidate");
             atomic_write(
+                fs,
                 &candidate,
                 &policy,
                 0o440,
                 layout.expected_uid,
                 layout.expected_gid,
             )?;
-            require_secure_file(layout, &candidate, 0o440)?;
+            require_secure_file(fs, layout, &candidate, 0o440)?;
             effects.validate_candidate(layout, &candidate)?;
             effects.checkpoint(Stage::CandidateValidated)?;
-            publish_policy(layout, &journal, &candidate)?;
+            publish_policy(fs, layout, &journal, &candidate)?;
             effects.validate_effective(layout)?;
             journal.phase = Phase::PolicyPublished;
-            write_journal(layout, &journal)?;
+            write_journal(fs, layout, &journal)?;
             effects.checkpoint(Stage::PolicyPublished)?;
 
-            switch_current(layout, &bundle.generation)?;
+            switch_current(fs, layout, &bundle.generation)?;
             base.activation_committed = true;
             journal.phase = Phase::Activated;
-            write_journal(layout, &journal)?;
+            write_journal(fs, layout, &journal)?;
             effects.checkpoint(Stage::Activated)?;
 
-            verify_installation(layout, &bundle, &policy, effects)?;
+            verify_installation(fs, layout, &bundle, &policy, effects)?;
             base.software_verified = true;
             effects.checkpoint(Stage::SoftwareVerified)?;
             base.state = InstallState::SoftwareVerified;
             effects.checkpoint(Stage::Receipt)?;
-            write_receipt(layout, &base)?;
-            clear_journal(layout, &journal)?;
+            write_receipt(fs, layout, &base)?;
+            clear_journal(fs, layout, &journal)?;
             Ok(())
         })();
 
@@ -492,9 +616,9 @@ mod linux {
             base.primary_error = Some(error.to_string());
             if journal.phase == Phase::Activated && base.state == InstallState::SoftwareVerified {
                 base.state = InstallState::RecoveryRequired;
-                return Ok(released(base, session_lock, install_lock));
+                return Ok(base);
             }
-            match rollback(layout, &journal, effects) {
+            match rollback(fs, layout, &journal, effects) {
                 Ok(()) => {
                     base.state = InstallState::RolledBack;
                     base.activation_committed = false;
@@ -506,7 +630,7 @@ mod linux {
                 }
             }
         }
-        Ok(released(base, session_lock, install_lock))
+        Ok(base)
     }
 
     /// `result`, once the installation decided it, with its two locks given
@@ -516,11 +640,11 @@ mod linux {
     /// as a failed installation.
     fn released(
         result: InstallResult,
-        session_lock: oer_tools_os_process::lock::FileLock,
-        install_lock: oer_tools_os_process::lock::FileLock,
+        session_lock: impl Held,
+        install_lock: impl Held,
     ) -> InstallResult {
-        for lock in [session_lock, install_lock] {
-            if let Err(error) = lock.release() {
+        for released in [session_lock.release(), install_lock.release()] {
+            if let Err(error) = released {
                 eprintln!(
                     "fixture: the installation of provider {} is done; its lock was not \
                      released: {error}",
@@ -531,25 +655,26 @@ mod linux {
         result
     }
 
-    fn initialize_layout(layout: &Layout, provider: Provider) -> Result<()> {
+    fn initialize_layout(fs: &dyn FileSystem, layout: &Layout, provider: Provider) -> Result<()> {
         for (directory, mode) in [
             (&layout.state_root, 0o755),
             (&layout.generations(), 0o755),
             (&layout.transactions(), 0o700),
             (&layout.receipts(), 0o755),
         ] {
-            create_secure_directory(layout, directory, mode)?;
+            create_secure_directory(fs, layout, directory, mode)?;
         }
         for spec in provider.artifact_specs() {
             ensure_destination_parent(
+                fs,
                 layout,
-                layout
-                    .map_absolute(Path::new(spec.target))
+                PathBuf::from(spec.target)
                     .parent()
                     .ok_or("artifact target has no parent")?,
             )?;
         }
         ensure_destination_parent(
+            fs,
             layout,
             layout
                 .policy(provider)
@@ -559,34 +684,48 @@ mod linux {
         Ok(())
     }
 
-    fn ensure_destination_parent(layout: &Layout, directory: &Path) -> Result<()> {
-        if !directory.exists() {
-            ensure_secure_chain(layout, directory, 0o755)?;
+    fn ensure_destination_parent(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        directory: &Path,
+    ) -> Result<()> {
+        if fs.metadata(directory).is_err() {
+            ensure_secure_chain(fs, layout, directory, 0o755)?;
         }
-        require_existing_secure_parent(layout, directory)
+        require_existing_secure_parent(fs, layout, directory)
     }
 
-    fn create_secure_directory(layout: &Layout, directory: &Path, mode: u32) -> Result<()> {
-        ensure_secure_chain(layout, directory, mode)?;
-        require_secure_directory(layout, directory, mode)
+    fn create_secure_directory(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        directory: &Path,
+        mode: u32,
+    ) -> Result<()> {
+        ensure_secure_chain(fs, layout, directory, mode)?;
+        require_secure_directory(fs, layout, directory, mode)
     }
 
-    fn ensure_secure_chain(layout: &Layout, destination: &Path, final_mode: u32) -> Result<()> {
+    fn ensure_secure_chain(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        destination: &Path,
+        final_mode: u32,
+    ) -> Result<()> {
         let relative = destination
-            .strip_prefix(&layout.root)
+            .strip_prefix("/")
             .map_err(|_| "installation destination escapes its fixed root")?;
-        let mut current = layout.root.clone();
+        let mut current = PathBuf::from("/");
         for component in relative.components() {
             let Component::Normal(component) = component else {
                 return Err("installation destination contains path traversal".into());
             };
             current.push(component);
-            match fs::symlink_metadata(&current) {
+            match fs.symlink_metadata(&current) {
                 Ok(metadata) => {
-                    if !metadata.file_type().is_dir()
-                        || metadata.uid() != layout.expected_uid
-                        || metadata.gid() != layout.expected_gid
-                        || metadata.mode() & 0o022 != 0
+                    if metadata.kind != Kind::Directory
+                        || metadata.uid != layout.expected_uid
+                        || metadata.gid != layout.expected_gid
+                        || metadata.mode & 0o022 != 0
                     {
                         return Err(format!(
                             "installation path component is unsafe: {}",
@@ -596,13 +735,13 @@ mod linux {
                     }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    fs::create_dir(&current)?;
+                    fs.create_dir(&current)?;
                     let mode = if current == destination {
                         final_mode
                     } else {
                         0o755
                     };
-                    set_owner_mode(&current, layout.expected_uid, layout.expected_gid, mode)?;
+                    set_owner_mode(fs, &current, layout.expected_uid, layout.expected_gid, mode)?;
                 }
                 Err(error) => return Err(error.into()),
             }
@@ -610,13 +749,18 @@ mod linux {
         Ok(())
     }
 
-    fn require_secure_directory(layout: &Layout, path: &Path, expected_mode: u32) -> Result<()> {
-        let metadata = fs::symlink_metadata(path)?;
-        if !metadata.file_type().is_dir()
-            || metadata.uid() != layout.expected_uid
-            || metadata.gid() != layout.expected_gid
-            || metadata.mode() & 0o777 != expected_mode
-            || metadata.mode() & 0o022 != 0
+    fn require_secure_directory(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        path: &Path,
+        expected_mode: u32,
+    ) -> Result<()> {
+        let metadata = fs.symlink_metadata(path)?;
+        if metadata.kind != Kind::Directory
+            || metadata.uid != layout.expected_uid
+            || metadata.gid != layout.expected_gid
+            || metadata.mode & 0o777 != expected_mode
+            || metadata.mode & 0o022 != 0
         {
             return Err(format!(
                 "insecure root-owned installation directory: {}",
@@ -627,12 +771,17 @@ mod linux {
         Ok(())
     }
 
-    fn require_secure_file(layout: &Layout, path: &Path, expected_mode: u32) -> Result<()> {
-        let metadata = fs::symlink_metadata(path)?;
-        if !metadata.file_type().is_file()
-            || metadata.uid() != layout.expected_uid
-            || metadata.gid() != layout.expected_gid
-            || metadata.mode() & 0o777 != expected_mode
+    fn require_secure_file(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        path: &Path,
+        expected_mode: u32,
+    ) -> Result<()> {
+        let metadata = fs.symlink_metadata(path)?;
+        if metadata.kind != Kind::File
+            || metadata.uid != layout.expected_uid
+            || metadata.gid != layout.expected_gid
+            || metadata.mode & 0o777 != expected_mode
         {
             return Err(format!(
                 "installed file has wrong type, owner or mode: {}",
@@ -643,7 +792,11 @@ mod linux {
         Ok(())
     }
 
-    fn open_lock(path: &Path, mode: u32, uid: u32, gid: u32) -> Result<File> {
+    /// The lock file `path`, opened without following a link and made
+    /// with `lock`'s mode where it is missing: the thin line of
+    /// [`RuntimeEffects::lock`], whose answer [`lock_file`] checks.
+    fn open_lock(path: &Path, lock: LockFile) -> Result<File> {
+        let mode = lock.mode;
         let (file, created) = match OpenOptions::new()
             .create_new(true)
             .read(true)
@@ -664,13 +817,19 @@ mod linux {
             Err(error) => return Err(error.into()),
         };
         if created {
-            fs::set_permissions(path, permissions(mode))?;
+            Host.set_mode(path, mode)?;
         }
-        let metadata = file.metadata()?;
-        if !metadata.file_type().is_file()
-            || metadata.uid() != uid
-            || metadata.gid() != gid
-            || metadata.mode() & 0o777 != mode
+        lock_file(&Metadata::of(&file.metadata()?), path, lock)?;
+        Ok(file)
+    }
+
+    /// The open lock file `path`, whose file is `metadata`: a regular file
+    /// of `lock`'s owner and mode.
+    pub(crate) fn lock_file(metadata: &Metadata, path: &Path, lock: LockFile) -> Result<()> {
+        if metadata.kind != Kind::File
+            || metadata.uid != lock.uid
+            || metadata.gid != lock.gid
+            || metadata.mode & 0o777 != lock.mode
         {
             return Err(format!(
                 "installation lock has unsafe ownership or mode: {}",
@@ -678,29 +837,28 @@ mod linux {
             )
             .into());
         }
-        Ok(file)
+        Ok(())
     }
 
     fn load_bundle(
-        path: &Path,
+        source: &impl Prepared,
         provider: Provider,
         operator: &str,
         operator_uid: u32,
     ) -> Result<Bundle> {
-        if !path.is_absolute() {
-            return Err("prepared bundle path must be absolute".into());
-        }
-        let directory = open_absolute_directory(path)?;
+        let directory = source.open()?;
         let metadata = directory.metadata()?;
-        if metadata.uid() != operator_uid || metadata.mode() & 0o022 != 0 {
+        if metadata.uid != operator_uid || metadata.mode & 0o022 != 0 {
             return Err("prepared bundle directory must be owned by the operator and not group/world writable".into());
         }
-        let mut manifest = openat_file(&directory, "bundle.json")?;
-        let manifest_metadata = manifest.metadata()?;
-        if manifest_metadata.len() > MAX_MANIFEST_BYTES {
+        let Member {
+            metadata: manifest_metadata,
+            bytes: mut manifest,
+        } = member(&directory, "bundle.json")?;
+        if manifest_metadata.len > MAX_MANIFEST_BYTES {
             return Err("prepared bundle manifest is too large".into());
         }
-        if manifest_metadata.uid() != operator_uid || manifest_metadata.mode() & 0o022 != 0 {
+        if manifest_metadata.uid != operator_uid || manifest_metadata.mode & 0o022 != 0 {
             return Err("prepared bundle manifest has unsafe ownership or mode".into());
         }
         let mut bytes = Vec::new();
@@ -768,49 +926,46 @@ mod linux {
     }
 
     fn import_generation(
+        fs: &dyn FileSystem,
         layout: &Layout,
         transaction: &Path,
-        source_bundle: &Path,
+        source: &impl Prepared,
         bundle: &Bundle,
         policy: &[u8],
         operator_uid: u32,
     ) -> Result<PathBuf> {
         let final_path = layout.generations().join(&bundle.generation);
-        if final_path.exists() {
-            verify_generation(layout, &final_path, &bundle.artifacts)?;
-            require_secure_file(layout, &final_path.join("sudoers.policy"), 0o440)?;
-            if fs::read(final_path.join("sudoers.policy"))? != policy {
+        if fs.metadata(&final_path).is_ok() {
+            verify_generation(fs, layout, &final_path, &bundle.artifacts)?;
+            require_secure_file(fs, layout, &final_path.join("sudoers.policy"), 0o440)?;
+            if fs.read(&final_path.join("sudoers.policy"))? != policy {
                 return Err("installed generation policy identity mismatch".into());
             }
             return Ok(final_path);
         }
         let staging = transaction.join("generation");
-        fs::create_dir(&staging)?;
-        fs::set_permissions(&staging, permissions(0o700))?;
-        let bundle_directory = open_absolute_directory(source_bundle)?;
-        let artifacts_directory = openat_directory(&bundle_directory, "artifacts")?;
+        fs.create_dir(&staging)?;
+        fs.set_mode(&staging, 0o700)?;
+        let artifacts_directory = source.open()?.directory("artifacts")?;
         let artifacts_metadata = artifacts_directory.metadata()?;
-        if artifacts_metadata.uid() != operator_uid || artifacts_metadata.mode() & 0o022 != 0 {
+        if artifacts_metadata.uid != operator_uid || artifacts_metadata.mode & 0o022 != 0 {
             return Err("prepared artifact directory has unsafe ownership or mode".into());
         }
         for artifact in &bundle.artifacts {
-            let mut source = openat_file(&artifacts_directory, &artifact.file_name)?;
-            let metadata = source.metadata()?;
-            if !metadata.file_type().is_file()
-                || metadata.uid() != operator_uid
-                || metadata.mode() & 0o022 != 0
+            let Member {
+                metadata,
+                bytes: mut source,
+            } = member(&artifacts_directory, &artifact.file_name)?;
+            if metadata.kind != Kind::File
+                || metadata.uid != operator_uid
+                || metadata.mode & 0o022 != 0
             {
                 return Err(
                     format!("bundle artifact is not regular: {}", artifact.file_name).into(),
                 );
             }
             let destination = staging.join(&artifact.file_name);
-            let mut target = OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
-                .open(&destination)?;
+            let mut target = fs.create_new(&destination, 0o600)?;
             let mut digest = Sha256::new();
             let mut size = 0_u64;
             let mut buffer = [0_u8; 64 * 1024];
@@ -833,6 +988,7 @@ mod linux {
                 .into());
             }
             set_owner_mode(
+                fs,
                 &destination,
                 layout.expected_uid,
                 layout.expected_gid,
@@ -840,26 +996,32 @@ mod linux {
             )?;
         }
         atomic_write(
+            fs,
             &staging.join("sudoers.policy"),
             policy,
             0o440,
             layout.expected_uid,
             layout.expected_gid,
         )?;
-        fs::rename(&staging, &final_path)?;
-        fs::set_permissions(&final_path, permissions(0o555))?;
-        sync_parent(&final_path)?;
-        verify_generation(layout, &final_path, &bundle.artifacts)?;
-        require_secure_file(layout, &final_path.join("sudoers.policy"), 0o440)?;
+        fs.rename(&staging, &final_path)?;
+        fs.set_mode(&final_path, 0o555)?;
+        sync_parent(fs, &final_path)?;
+        verify_generation(fs, layout, &final_path, &bundle.artifacts)?;
+        require_secure_file(fs, layout, &final_path.join("sudoers.policy"), 0o440)?;
         Ok(final_path)
     }
 
-    fn verify_generation(layout: &Layout, generation: &Path, artifacts: &[Artifact]) -> Result<()> {
-        require_secure_directory(layout, generation, 0o555)?;
+    fn verify_generation(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        generation: &Path,
+        artifacts: &[Artifact],
+    ) -> Result<()> {
+        require_secure_directory(fs, layout, generation, 0o555)?;
         for artifact in artifacts {
             let path = generation.join(&artifact.file_name);
-            require_secure_file(layout, &path, artifact.mode)?;
-            let bytes = fs::read(&path)?;
+            require_secure_file(fs, layout, &path, artifact.mode)?;
+            let bytes = fs.read(&path)?;
             if bytes.len() as u64 != artifact.size_bytes
                 || oer_tools_os_durable::sha256_bytes(&bytes) != artifact.sha256
             {
@@ -874,37 +1036,38 @@ mod linux {
     /// Classify the receipt-selected artifacts without accessing sudoers. Its
     /// directory may be unsearchable by the operator (normally mode 0750).
     pub(crate) fn inspect_existing(
+        fs: &dyn FileSystem,
         layout: &Layout,
         provider: Provider,
     ) -> Result<ExistingInstallation> {
         for directory in [&layout.state_root, &layout.generations()] {
-            match fs::symlink_metadata(directory) {
+            match fs.symlink_metadata(directory) {
                 Ok(_) => {
-                    require_existing_secure_parent(layout, directory)?;
-                    require_secure_directory(layout, directory, 0o755)?;
+                    require_existing_secure_parent(fs, layout, directory)?;
+                    require_secure_directory(fs, layout, directory, 0o755)?;
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
         }
-        match fs::symlink_metadata(layout.journal()) {
+        match fs.symlink_metadata(&layout.journal()) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
             Ok(_) => {
                 return Err("unfinished fixture transaction requires installer recovery".into());
             }
         }
-        let current = read_current(layout)?;
+        let current = read_current(fs, layout)?;
         let receipt = current
             .as_deref()
-            .map(|generation| installed_receipt(layout, provider, generation))
+            .map(|generation| installed_receipt(fs, layout, provider, generation))
             .transpose()?;
         let specs = provider.artifact_specs();
         for spec in specs {
-            let target = layout.map_absolute(Path::new(spec.target));
+            let target = PathBuf::from(spec.target);
             let parent = target.parent().ok_or("stable target has no parent")?;
-            match fs::symlink_metadata(parent) {
-                Ok(_) => require_existing_secure_parent(layout, parent)?,
+            match fs.symlink_metadata(parent) {
+                Ok(_) => require_existing_secure_parent(fs, layout, parent)?,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
@@ -914,7 +1077,7 @@ mod linux {
                     .iter()
                     .find(|artifact| artifact.role == spec.role)
             });
-            let metadata = match fs::symlink_metadata(&target) {
+            let metadata = match fs.symlink_metadata(&target) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     if installed.is_some() {
                         return Err(format!(
@@ -935,16 +1098,16 @@ mod linux {
                 .into());
             };
             if spec.role.is_launcher() {
-                require_secure_file(layout, &target, spec.mode)?;
-                if oer_tools_os_durable::sha256_bytes(&fs::read(&target)?) != installed.sha256 {
+                require_secure_file(fs, layout, &target, spec.mode)?;
+                if oer_tools_os_durable::sha256_bytes(&fs.read(&target)?) != installed.sha256 {
                     return Err(format!(
                         "installed launcher identity mismatch: {}",
                         target.display()
                     )
                     .into());
                 }
-            } else if !metadata.file_type().is_symlink()
-                || fs::read_link(&target)? != layout.current().join(spec.name)
+            } else if metadata.kind != Kind::Link
+                || fs.read_link(&target)? != layout.current().join(spec.name)
             {
                 return Err(format!(
                     "fixture stable path does not select the installed generation: {}",
@@ -959,18 +1122,23 @@ mod linux {
         })
     }
 
-    fn classify_existing(layout: &Layout, provider: Provider) -> Result<ExistingInstallation> {
-        let existing = inspect_existing(layout, provider)?;
+    fn classify_existing(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        provider: Provider,
+    ) -> Result<ExistingInstallation> {
+        let existing = inspect_existing(fs, layout, provider)?;
         let policy = layout.policy(provider);
         require_existing_secure_parent(
+            fs,
             layout,
             policy.parent().ok_or("policy target has no parent")?,
         )?;
-        let policy_exists = match fs::symlink_metadata(&policy) {
+        let policy_exists = match fs.symlink_metadata(&policy) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
             Err(error) => return Err(error.into()),
-            Ok(metadata) if metadata.file_type().is_file() => {
-                require_secure_file(layout, &layout.policy(provider), 0o440)?;
+            Ok(metadata) if metadata.kind == Kind::File => {
+                require_secure_file(fs, layout, &layout.policy(provider), 0o440)?;
                 true
             }
             Ok(_) => return Err("fixture sudoers policy is not a regular file".into()),
@@ -986,16 +1154,17 @@ mod linux {
     }
 
     fn installed_receipt(
+        fs: &dyn FileSystem,
         layout: &Layout,
         provider: Provider,
         generation: &str,
     ) -> Result<InstallResult> {
         let path = layout.state_root.join("receipt.json");
-        require_secure_file(layout, &path, 0o444)?;
-        if fs::metadata(&path)?.len() > MAX_MANIFEST_BYTES {
+        require_secure_file(fs, layout, &path, 0o444)?;
+        if fs.metadata(&path)?.len > MAX_MANIFEST_BYTES {
             return Err("installed fixture receipt is too large".into());
         }
-        let receipt: InstallResult = serde_json::from_slice(&fs::read(path)?)?;
+        let receipt: InstallResult = serde_json::from_slice(&fs.read(&path)?)?;
         if receipt.schema != RECEIPT_SCHEMA
             || receipt.provider != provider
             || receipt.generation != generation
@@ -1034,6 +1203,7 @@ mod linux {
             }
         }
         verify_generation(
+            fs,
             layout,
             &layout.generations().join(generation),
             &receipt.artifacts,
@@ -1042,6 +1212,7 @@ mod linux {
     }
 
     fn backup_stable_targets(
+        fs: &dyn FileSystem,
         layout: &Layout,
         transaction: &Path,
         bundle: &Bundle,
@@ -1049,6 +1220,7 @@ mod linux {
         let mut states = Vec::new();
         for (index, artifact) in bundle.artifacts.iter().enumerate() {
             states.push(backup_file(
+                fs,
                 layout,
                 &layout.stable_target(artifact),
                 transaction,
@@ -1059,50 +1231,55 @@ mod linux {
     }
 
     fn backup_file(
+        fs: &dyn FileSystem,
         layout: &Layout,
         source: &Path,
         transaction: &Path,
         name: &str,
     ) -> Result<FileBackup> {
-        let metadata = match fs::symlink_metadata(source) {
+        let metadata = match fs.symlink_metadata(source) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(FileBackup::Absent);
             }
             Err(error) => return Err(error.into()),
         };
-        if metadata.file_type().is_symlink() {
+        if metadata.kind == Kind::Link {
             return Ok(FileBackup::Symlink {
-                target: fs::read_link(source)?,
+                target: fs.read_link(source)?,
             });
         }
-        if !metadata.file_type().is_file()
-            || metadata.uid() != layout.expected_uid
-            || metadata.gid() != layout.expected_gid
-            || metadata.mode() & 0o022 != 0
+        if metadata.kind != Kind::File
+            || metadata.uid != layout.expected_uid
+            || metadata.gid != layout.expected_gid
+            || metadata.mode & 0o022 != 0
         {
             return Err(
                 format!("existing installation file is unsafe: {}", source.display()).into(),
             );
         }
         let backup = transaction.join(name);
-        fs::copy(source, &backup)?;
-        let mode = metadata.mode() & 0o777;
-        set_owner_mode(&backup, layout.expected_uid, layout.expected_gid, mode)?;
+        fs.copy(source, &backup)?;
+        let mode = metadata.mode & 0o777;
+        set_owner_mode(fs, &backup, layout.expected_uid, layout.expected_gid, mode)?;
         Ok(FileBackup::Regular {
             name: name.to_owned(),
             mode,
         })
     }
 
-    fn prepare_stable_entries(layout: &Layout, journal: &Journal) -> Result<()> {
+    fn prepare_stable_entries(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        journal: &Journal,
+    ) -> Result<()> {
         for artifact in &journal.bundle.artifacts {
             let target = layout.stable_target(artifact);
             let parent = target.parent().ok_or("stable target has no parent")?;
-            require_existing_secure_parent(layout, parent)?;
+            require_existing_secure_parent(fs, layout, parent)?;
             if artifact.role.is_launcher() {
-                let bytes = fs::read(
-                    layout
+                let bytes = fs.read(
+                    &layout
                         .generations()
                         .join(&journal.bundle.generation)
                         .join(&artifact.file_name),
@@ -1112,69 +1289,77 @@ mod linux {
                     journal.provider, journal.transaction
                 ));
                 atomic_write(
+                    fs,
                     &temporary,
                     &bytes,
                     artifact.mode,
                     layout.expected_uid,
                     layout.expected_gid,
                 )?;
-                fs::rename(&temporary, &target)?;
-                sync_parent(&target)?;
+                fs.rename(&temporary, &target)?;
+                sync_parent(fs, &target)?;
             } else {
                 let link_target = layout.current().join(&artifact.file_name);
-                atomic_symlink(&link_target, &target, &journal.transaction)?;
+                atomic_symlink(fs, &link_target, &target, &journal.transaction)?;
             }
         }
         Ok(())
     }
 
-    fn publish_policy(layout: &Layout, journal: &Journal, candidate: &Path) -> Result<()> {
+    fn publish_policy(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        journal: &Journal,
+        candidate: &Path,
+    ) -> Result<()> {
         let policy = layout.policy(journal.provider);
         let parent = policy.parent().ok_or("policy path has no parent")?;
-        require_existing_secure_parent(layout, parent)?;
+        require_existing_secure_parent(fs, layout, parent)?;
         let temporary = parent.join(format!(
             ".open-radio-{}.{}",
             journal.provider, journal.transaction
         ));
-        let bytes = fs::read(candidate)?;
+        let bytes = fs.read(candidate)?;
         atomic_write(
+            fs,
             &temporary,
             &bytes,
             0o440,
             layout.expected_uid,
             layout.expected_gid,
         )?;
-        require_secure_file(layout, &temporary, 0o440)?;
-        fs::rename(&temporary, &policy)?;
-        sync_parent(&policy)
+        require_secure_file(fs, layout, &temporary, 0o440)?;
+        fs.rename(&temporary, &policy)?;
+        sync_parent(fs, &policy)
     }
 
-    fn switch_current(layout: &Layout, generation: &str) -> Result<()> {
+    fn switch_current(fs: &dyn FileSystem, layout: &Layout, generation: &str) -> Result<()> {
         let target = PathBuf::from("generations").join(generation);
-        atomic_symlink(&target, &layout.current(), generation)
+        atomic_symlink(fs, &target, &layout.current(), generation)
     }
 
     fn verify_installation(
+        fs: &dyn FileSystem,
         layout: &Layout,
         bundle: &Bundle,
         policy: &[u8],
         effects: &mut impl Effects,
     ) -> Result<()> {
-        let current = read_current(layout)?;
+        let current = read_current(fs, layout)?;
         if current.as_deref() != Some(bundle.generation.as_str()) {
             return Err("active generation changed during verification".into());
         }
         let generation = layout.generations().join(&bundle.generation);
-        verify_generation(layout, &generation, &bundle.artifacts)?;
+        verify_generation(fs, layout, &generation, &bundle.artifacts)?;
         for artifact in &bundle.artifacts {
             let target = layout.stable_target(artifact);
-            let metadata = fs::symlink_metadata(&target)?;
+            let metadata = fs.symlink_metadata(&target)?;
             if artifact.role.is_launcher() {
-                if !metadata.file_type().is_file()
-                    || metadata.uid() != layout.expected_uid
-                    || metadata.gid() != layout.expected_gid
-                    || metadata.mode() & 0o777 != artifact.mode
-                    || oer_tools_os_durable::sha256_bytes(&fs::read(&target)?) != artifact.sha256
+                if metadata.kind != Kind::File
+                    || metadata.uid != layout.expected_uid
+                    || metadata.gid != layout.expected_gid
+                    || metadata.mode & 0o777 != artifact.mode
+                    || oer_tools_os_durable::sha256_bytes(&fs.read(&target)?) != artifact.sha256
                 {
                     return Err(format!(
                         "stable fixture launcher differs from the committed artifact: {}",
@@ -1182,8 +1367,8 @@ mod linux {
                     )
                     .into());
                 }
-            } else if !metadata.file_type().is_symlink()
-                || fs::read_link(&target)? != layout.current().join(&artifact.file_name)
+            } else if metadata.kind != Kind::Link
+                || fs.read_link(&target)? != layout.current().join(&artifact.file_name)
             {
                 return Err(format!(
                     "stable fixture path does not select current generation: {}",
@@ -1193,8 +1378,8 @@ mod linux {
             }
         }
         let active_policy = layout.policy(bundle.provider);
-        require_secure_file(layout, &active_policy, 0o440)?;
-        if fs::read(&active_policy)? != policy {
+        require_secure_file(fs, layout, &active_policy, 0o440)?;
+        if fs.read(&active_policy)? != policy {
             return Err("active fixture policy differs from the validated candidate".into());
         }
         effects.validate_effective(layout)?;
@@ -1205,49 +1390,55 @@ mod linux {
     }
 
     fn recover_if_needed(
+        fs: &dyn FileSystem,
         layout: &Layout,
         provider: Provider,
         effects: &mut impl Effects,
     ) -> Result<()> {
         let journal_path = layout.journal();
-        match fs::symlink_metadata(&journal_path) {
+        match fs.symlink_metadata(&journal_path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
-            Ok(_) => require_secure_file(layout, &journal_path, 0o600)?,
+            Ok(_) => require_secure_file(fs, layout, &journal_path, 0o600)?,
         }
-        let bytes = fs::read(&journal_path)?;
+        let bytes = fs.read(&journal_path)?;
         let journal: Journal = serde_json::from_slice(&bytes)?;
         if journal.schema != JOURNAL_SCHEMA || journal.provider != provider {
             return Err("unsupported persisted fixture transaction journal".into());
         }
         if journal.phase == Phase::Activated {
             let policy = policy_bytes(&journal.bundle)?;
-            match verify_installation(layout, &journal.bundle, &policy, effects) {
+            match verify_installation(fs, layout, &journal.bundle, &policy, effects) {
                 Ok(()) => {
                     let result =
                         result_from_journal(&journal, InstallState::SoftwareVerified, None, None);
-                    write_receipt(layout, &result)?;
-                    clear_journal(layout, &journal)?;
+                    write_receipt(fs, layout, &result)?;
+                    clear_journal(fs, layout, &journal)?;
                     return Ok(());
                 }
                 Err(primary) => {
-                    rollback(layout, &journal, effects).map_err(|recovery| -> Box<dyn std::error::Error + Send + Sync> {
+                    rollback(fs, layout, &journal, effects).map_err(|recovery| -> Box<dyn std::error::Error + Send + Sync> {
                         format!("interrupted activated transaction failed verification ({primary}) and rollback ({recovery})").into()
                     })?;
                     return Ok(());
                 }
             }
         }
-        rollback(layout, &journal, effects)
+        rollback(fs, layout, &journal, effects)
     }
 
-    fn rollback(layout: &Layout, journal: &Journal, effects: &mut impl Effects) -> Result<()> {
+    fn rollback(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        journal: &Journal,
+        effects: &mut impl Effects,
+    ) -> Result<()> {
         effects.checkpoint(Stage::Rollback)?;
         if let Some(previous) = &journal.previous_current {
-            switch_current(layout, previous)?;
-        } else if fs::symlink_metadata(layout.current()).is_ok() {
-            fs::remove_file(layout.current())?;
-            sync_parent(&layout.current())?;
+            switch_current(fs, layout, previous)?;
+        } else if fs.symlink_metadata(&layout.current()).is_ok() {
+            fs.remove_file(&layout.current())?;
+            sync_parent(fs, &layout.current())?;
         }
         let transaction = layout.transactions().join(&journal.transaction);
         for (index, (artifact, backup)) in journal
@@ -1258,6 +1449,7 @@ mod linux {
             .enumerate()
         {
             restore_backup(
+                fs,
                 layout,
                 &layout.stable_target(artifact),
                 &transaction,
@@ -1266,6 +1458,7 @@ mod linux {
             )?;
         }
         restore_backup(
+            fs,
             layout,
             &layout.policy(journal.provider),
             &transaction,
@@ -1273,10 +1466,11 @@ mod linux {
             "restore-policy",
         )?;
         effects.validate_effective(layout)?;
-        clear_journal(layout, journal)
+        clear_journal(fs, layout, journal)
     }
 
     fn restore_backup(
+        fs: &dyn FileSystem,
         layout: &Layout,
         target: &Path,
         transaction: &Path,
@@ -1285,36 +1479,42 @@ mod linux {
     ) -> Result<()> {
         let parent = target.parent().ok_or("restore target has no parent")?;
         let temporary = parent.join(format!(".{temporary_name}"));
-        let _ = fs::remove_file(&temporary);
+        let _ = fs.remove_file(&temporary);
         match backup {
             FileBackup::Absent => {
-                if fs::symlink_metadata(target).is_ok() {
-                    fs::remove_file(target)?;
+                if fs.symlink_metadata(target).is_ok() {
+                    fs.remove_file(target)?;
                 }
             }
             FileBackup::Symlink { target: link } => {
-                std::os::unix::fs::symlink(link, &temporary)?;
-                fs::rename(&temporary, target)?;
+                fs.create_symlink(link, &temporary)?;
+                fs.rename(&temporary, target)?;
             }
             FileBackup::Regular { name, mode } => {
-                fs::copy(transaction.join(name), &temporary)?;
-                set_owner_mode(&temporary, layout.expected_uid, layout.expected_gid, *mode)?;
-                fs::rename(&temporary, target)?;
+                fs.copy(&transaction.join(name), &temporary)?;
+                set_owner_mode(
+                    fs,
+                    &temporary,
+                    layout.expected_uid,
+                    layout.expected_gid,
+                    *mode,
+                )?;
+                fs.rename(&temporary, target)?;
             }
         }
-        sync_parent(target)
+        sync_parent(fs, target)
     }
 
-    fn read_current(layout: &Layout) -> Result<Option<String>> {
-        let metadata = match fs::symlink_metadata(layout.current()) {
+    fn read_current(fs: &dyn FileSystem, layout: &Layout) -> Result<Option<String>> {
+        let metadata = match fs.symlink_metadata(&layout.current()) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        if !metadata.file_type().is_symlink() {
+        if metadata.kind != Kind::Link {
             return Err("active fixture generation selector is not a symlink".into());
         }
-        let target = fs::read_link(layout.current())?;
+        let target = fs.read_link(&layout.current())?;
         let mut components = target.components();
         if components.next() != Some(Component::Normal("generations".as_ref())) {
             return Err("active fixture generation selector has an unexpected target".into());
@@ -1329,7 +1529,7 @@ mod linux {
             .to_str()
             .ok_or("active generation is not UTF-8")?
             .to_owned();
-        require_secure_directory(layout, &layout.generations().join(&generation), 0o555)?;
+        require_secure_directory(fs, layout, &layout.generations().join(&generation), 0o555)?;
         Ok(Some(generation))
     }
 
@@ -1373,8 +1573,9 @@ mod linux {
         Ok(format!("{}\n", lines.join("\n")).into_bytes())
     }
 
-    fn write_journal(layout: &Layout, journal: &Journal) -> Result<()> {
+    fn write_journal(fs: &dyn FileSystem, layout: &Layout, journal: &Journal) -> Result<()> {
         atomic_json(
+            fs,
             &layout.journal(),
             journal,
             0o600,
@@ -1383,8 +1584,9 @@ mod linux {
         )
     }
 
-    fn write_receipt(layout: &Layout, result: &InstallResult) -> Result<()> {
+    fn write_receipt(fs: &dyn FileSystem, layout: &Layout, result: &InstallResult) -> Result<()> {
         atomic_json(
+            fs,
             &layout
                 .receipts()
                 .join(format!("{}.json", result.generation)),
@@ -1394,6 +1596,7 @@ mod linux {
             layout.expected_gid,
         )?;
         atomic_json(
+            fs,
             &layout.state_root.join("receipt.json"),
             result,
             0o444,
@@ -1402,18 +1605,18 @@ mod linux {
         )
     }
 
-    fn clear_journal(layout: &Layout, journal: &Journal) -> Result<()> {
-        match fs::symlink_metadata(layout.journal()) {
+    fn clear_journal(fs: &dyn FileSystem, layout: &Layout, journal: &Journal) -> Result<()> {
+        match fs.symlink_metadata(&layout.journal()) {
             Ok(_) => {
-                fs::remove_file(layout.journal())?;
-                sync_parent(&layout.journal())?;
+                fs.remove_file(&layout.journal())?;
+                sync_parent(fs, &layout.journal())?;
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
         let transaction = layout.transactions().join(&journal.transaction);
-        if transaction.exists() {
-            fs::remove_dir_all(transaction)?;
+        if fs.metadata(&transaction).is_ok() {
+            remove_tree(fs, &transaction)?;
         }
         Ok(())
     }
@@ -1455,6 +1658,7 @@ mod linux {
     }
 
     fn atomic_json(
+        fs: &dyn FileSystem,
         path: &Path,
         value: &impl Serialize,
         mode: u32,
@@ -1463,65 +1667,91 @@ mod linux {
     ) -> Result<()> {
         let mut bytes = serde_json::to_vec_pretty(value)?;
         bytes.push(b'\n');
-        atomic_write(path, &bytes, mode, uid, gid)
+        atomic_write(fs, path, &bytes, mode, uid, gid)
     }
 
-    fn atomic_write(path: &Path, bytes: &[u8], mode: u32, uid: u32, gid: u32) -> Result<()> {
+    fn atomic_write(
+        fs: &dyn FileSystem,
+        path: &Path,
+        bytes: &[u8],
+        mode: u32,
+        uid: u32,
+        gid: u32,
+    ) -> Result<()> {
         let parent = path.parent().ok_or("atomic output has no parent")?;
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or("output name is not UTF-8")?;
         let temporary = parent.join(format!(".{name}.new"));
-        let _ = fs::remove_file(&temporary);
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(mode)
-            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
-            .open(&temporary)?;
+        let _ = fs.remove_file(&temporary);
+        let mut file = fs.create_new(&temporary, mode)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        set_owner_mode(&temporary, uid, gid, mode)?;
-        fs::rename(&temporary, path)?;
-        sync_parent(path)
+        set_owner_mode(fs, &temporary, uid, gid, mode)?;
+        fs.rename(&temporary, path)?;
+        sync_parent(fs, path)
     }
 
-    fn atomic_symlink(target: &Path, path: &Path, identity: &str) -> Result<()> {
+    fn atomic_symlink(
+        fs: &dyn FileSystem,
+        target: &Path,
+        path: &Path,
+        identity: &str,
+    ) -> Result<()> {
         let parent = path.parent().ok_or("symlink path has no parent")?;
         let temporary = parent.join(format!(
             ".open-radio-{}",
             &identity[..identity.len().min(24)]
         ));
-        let _ = fs::remove_file(&temporary);
-        std::os::unix::fs::symlink(target, &temporary)?;
-        fs::rename(&temporary, path)?;
-        sync_parent(path)
+        let _ = fs.remove_file(&temporary);
+        fs.create_symlink(target, &temporary)?;
+        fs.rename(&temporary, path)?;
+        sync_parent(fs, path)
     }
 
-    fn sync_parent(path: &Path) -> Result<()> {
-        File::open(path.parent().ok_or("path has no parent")?)?.sync_all()?;
+    /// Remove `path` and everything below it, never through a link: a link
+    /// is removed as itself.
+    fn remove_tree(fs: &dyn FileSystem, path: &Path) -> Result<()> {
+        if fs.symlink_metadata(path)?.kind != Kind::Directory {
+            fs.remove_file(path)?;
+            return Ok(());
+        }
+        for name in fs.read_dir(path)? {
+            remove_tree(fs, &path.join(name))?;
+        }
+        fs.remove_dir(path)?;
         Ok(())
     }
 
-    fn set_owner_mode(path: &Path, uid: u32, gid: u32, mode: u32) -> Result<()> {
-        std::os::unix::fs::chown(path, Some(uid), Some(gid))?;
-        fs::set_permissions(path, permissions(mode))?;
+    fn sync_parent(fs: &dyn FileSystem, path: &Path) -> Result<()> {
+        fs.sync_directory(path.parent().ok_or("path has no parent")?)?;
         Ok(())
     }
 
-    fn permissions(mode: u32) -> fs::Permissions {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::Permissions::from_mode(mode)
+    fn set_owner_mode(
+        fs: &dyn FileSystem,
+        path: &Path,
+        uid: u32,
+        gid: u32,
+        mode: u32,
+    ) -> Result<()> {
+        fs.set_owner(path, uid, gid)?;
+        fs.set_mode(path, mode)?;
+        Ok(())
     }
 
-    fn require_existing_secure_parent(layout: &Layout, path: &Path) -> Result<()> {
-        reject_symlink_components(path)?;
-        let metadata = fs::metadata(path)?;
-        if !metadata.is_dir()
-            || metadata.uid() != layout.expected_uid
-            || metadata.gid() != layout.expected_gid
-            || metadata.mode() & 0o022 != 0
+    fn require_existing_secure_parent(
+        fs: &dyn FileSystem,
+        layout: &Layout,
+        path: &Path,
+    ) -> Result<()> {
+        reject_symlink_components(fs, path)?;
+        let metadata = fs.metadata(path)?;
+        if metadata.kind != Kind::Directory
+            || metadata.uid != layout.expected_uid
+            || metadata.gid != layout.expected_gid
+            || metadata.mode & 0o022 != 0
         {
             return Err(format!(
                 "destination parent is not securely owned: {}",
@@ -1532,14 +1762,14 @@ mod linux {
         Ok(())
     }
 
-    fn reject_symlink_components(path: &Path) -> Result<()> {
+    fn reject_symlink_components(fs: &dyn FileSystem, path: &Path) -> Result<()> {
         let mut current = PathBuf::new();
         for component in path.components() {
             current.push(component);
             if matches!(component, Component::RootDir) {
                 continue;
             }
-            if fs::symlink_metadata(&current)?.file_type().is_symlink() {
+            if fs.symlink_metadata(&current)?.kind == Kind::Link {
                 return Err(format!(
                     "installation path contains a symlink: {}",
                     current.display()
@@ -1583,17 +1813,6 @@ mod linux {
         openat(parent, name, DIRECTORY)
     }
 
-    fn openat_file(parent: impl AsFd, name: &str) -> Result<File> {
-        if name.contains('/') || matches!(name, "." | "..") {
-            return Err("bundle member name is not finite".into());
-        }
-        openat(
-            parent,
-            name,
-            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        )
-    }
-
     fn openat(parent: impl AsFd, name: &str, flags: OFlags) -> Result<File> {
         Ok(rustix::fs::openat(parent, name, flags, Mode::empty())?.into())
     }
@@ -1633,9 +1852,10 @@ mod linux {
         let operator_uid = verify_operator(parent, operator)?;
         let layout = Layout::system(provider)?;
         apply(
+            &Host,
             &layout,
             provider,
-            bundle,
+            &HostBundle { path: bundle },
             operator,
             operator_uid,
             &mut RuntimeEffects { parent },
@@ -1643,17 +1863,9 @@ mod linux {
     }
 
     pub(super) fn system_inspect(provider: Provider) -> Result<ExistingInstallation> {
-        inspect_existing(&Layout::system(provider)?, provider)
-    }
-
-    #[cfg(test)]
-    pub(crate) mod test_support {
-        pub(crate) use super::{Effects, Layout, Stage, apply, inspect_existing, policy_bytes};
+        inspect_existing(&Host, &Layout::system(provider)?, provider)
     }
 }
-
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) use linux::test_support;
 
 /// Unprivileged, read-only artifact classification. Apply repeats it under its
 /// locks and additionally requires the matching root-owned sudoers policy.
