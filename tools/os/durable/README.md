@@ -3,7 +3,9 @@
 `oer-tools-os-durable` owns the file primitives every repository tool shares.
 Each one that touches a file takes the file system as a value its caller
 passes (`FileSystem`, object-safe, stateless, answering the kernel's
-`io::Error`): `Host`, std's and the kernel's, in production, and `Memory`
+`io::Error`; `kind` answers what a path names, `None` only for `ENOENT`,
+and keeps every other error): `Host`, std's and the kernel's, in
+production, and `Memory`
 (feature `test-support`) in a test. `Memory` is a tree of directories and
 files in the test's memory that answers each operation with the kernel's
 error numbers; a test fails a chosen operation (`fail`, `fail_after`: a

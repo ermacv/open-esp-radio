@@ -790,8 +790,11 @@ mod tests {
                 mode: 0o644
             }
         );
-        assert!(fs.is_dir(Path::new("/d")) && !fs.is_dir(Path::new("/d/f")));
-        assert!(fs.exists(Path::new("/d/f")) && !fs.exists(Path::new("/d/g")));
+        assert_eq!(fs.kind(Path::new("/d")).unwrap(), Some(Kind::Directory));
+        assert_eq!(fs.kind(Path::new("/d/f")).unwrap(), Some(Kind::File));
+        assert_eq!(fs.kind(Path::new("/d/g")).unwrap(), None);
+        // Only an absent name is none: a path through a file is refused.
+        assert_eq!(errno(fs.kind(Path::new("/d/f/g"))), Errno::NOTDIR);
     }
 
     #[test]
@@ -829,7 +832,7 @@ mod tests {
         fs.rename(Path::new("/a"), Path::new("/a")).unwrap();
         fs.rename(Path::new("/a"), Path::new("/b")).unwrap();
         assert_eq!(fs.read(Path::new("/b")).unwrap(), b"/a");
-        assert!(!fs.exists(Path::new("/a")));
+        assert_eq!(fs.kind(Path::new("/a")).unwrap(), None);
         fs.rename(Path::new("/full"), Path::new("/empty")).unwrap();
         assert_eq!(fs.read(Path::new("/empty/x")).unwrap(), b"/full/x");
     }
@@ -869,7 +872,7 @@ mod tests {
         fs.create_dir(Path::new("/a")).unwrap();
         assert_eq!(errno(fs.create_dir(Path::new("/b"))), Errno::NOSPC);
         assert_eq!(errno(fs.create_dir(Path::new("/c"))), Errno::NOSPC);
-        assert!(!fs.exists(Path::new("/b")));
+        assert_eq!(fs.kind(Path::new("/b")).unwrap(), None);
         fs.heal();
         fs.create_dir(Path::new("/d")).unwrap();
         assert_eq!(
@@ -893,7 +896,7 @@ mod tests {
             errno(fs.rename(Path::new("/a"), Path::new("/e"))),
             Errno::IO
         );
-        assert!(fs.exists(Path::new("/a")));
+        assert!(fs.kind(Path::new("/a")).unwrap().is_some());
     }
 
     #[test]

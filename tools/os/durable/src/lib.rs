@@ -62,17 +62,36 @@ pub fn create_directories(
     directory: &Path,
     durability: Durability,
 ) -> Result<()> {
-    // The missing ancestors, innermost first; the root and a relative
-    // path's empty start always exist.
-    let missing: Vec<&Path> = directory
-        .ancestors()
-        .take_while(|ancestor| !ancestor.as_os_str().is_empty() && !fs.is_dir(ancestor))
-        .collect();
+    // The ancestors that are no directory, innermost first; the root and a
+    // relative path's empty start always exist. One that cannot be looked
+    // at is refused, not taken as missing.
+    let mut missing: Vec<&Path> = Vec::new();
+    for ancestor in directory.ancestors() {
+        if ancestor.as_os_str().is_empty() {
+            break;
+        }
+        match fs.kind(ancestor) {
+            Ok(Some(Kind::Directory)) => break,
+            Ok(Some(Kind::File | Kind::Other) | None) => missing.push(ancestor),
+            Err(error) => return Err(format!("read {}: {error}", ancestor.display()).into()),
+        }
+    }
     for created in missing.iter().rev() {
         match fs.create_dir(created) {
             Ok(()) => {}
-            Err(error)
-                if error.kind() == std::io::ErrorKind::AlreadyExists && fs.is_dir(created) => {}
+            // Made by another since it was looked at: taken as it is, once
+            // it is seen to be a directory.
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                match fs.kind(created) {
+                    Ok(Some(Kind::Directory)) => {}
+                    Ok(Some(Kind::File | Kind::Other) | None) => {
+                        return Err(format!("create {}: {error}", created.display()).into());
+                    }
+                    Err(error) => {
+                        return Err(format!("read {}: {error}", created.display()).into());
+                    }
+                }
+            }
             Err(error) => return Err(format!("create {}: {error}", created.display()).into()),
         }
     }
@@ -476,16 +495,51 @@ mod tests {
         let fs = Memory::new();
         let directory = Path::new("/state/a/b");
         create_directories(&fs, directory, Durability::Cached).unwrap();
-        assert!(fs.is_dir(directory));
+        assert_eq!(fs.kind(directory).unwrap(), Some(Kind::Directory));
         assert!(fs.asked(Operation::SyncDirectory).is_empty());
         // What exists is taken as it is.
         create_directories(&fs, directory, Durability::Synced).unwrap();
         assert!(fs.asked(Operation::SyncDirectory).is_empty());
-        // A name held by a file is refused.
+        // A name held by a file is refused, and so is a path through it.
         fs.put(Path::new("/file"), b"").unwrap();
-        let error = create_directories(&fs, Path::new("/file/a"), Durability::Cached)
+        let error = create_directories(&fs, Path::new("/file"), Durability::Cached)
             .unwrap_err()
             .to_string();
         assert!(error.starts_with("create /file: "), "{error}");
+        let error = create_directories(&fs, Path::new("/file/a"), Durability::Cached)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("read /file/a: "), "{error}");
+    }
+
+    #[test]
+    fn a_directory_that_cannot_be_looked_at_is_refused_not_made() {
+        let fs = Memory::new();
+        fs.fail(Operation::Metadata, Fault::Refuse(Errno::ACCESS));
+        let error = create_directories(&fs, Path::new("/state/a"), Durability::Synced)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("read /state/a: "), "{error}");
+        assert!(fs.asked(Operation::CreateDir).is_empty());
+    }
+
+    #[test]
+    fn a_name_another_made_is_looked_at_again_and_refused_unless_a_directory() {
+        let fs = Memory::new();
+        // `/a` and `/a/b` are missing and `/` is a directory: three looks,
+        // then `/a` was made by another (`EEXIST`) and is looked at again.
+        fs.fail(Operation::CreateDir, Fault::Refuse(Errno::EXIST));
+        fs.fail_after(Operation::Metadata, 3, Fault::Refuse(Errno::ACCESS));
+        let error = create_directories(&fs, Path::new("/a/b"), Durability::Cached)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("read /a: "), "{error}");
+        // Seen to be none, it is refused with the creation's error.
+        fs.heal();
+        fs.fail(Operation::CreateDir, Fault::Refuse(Errno::EXIST));
+        let error = create_directories(&fs, Path::new("/a/b"), Durability::Cached)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with("create /a: "), "{error}");
     }
 }

@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use oer_tools_lab_records::readiness::{Emission, Readiness};
 
-use oer_tools_os_durable::FileSystem;
+use oer_tools_os_durable::{FileSystem, Kind};
 
 use crate::{Arbiter, balance::Balance, state::State};
 
@@ -62,11 +62,12 @@ struct PreviousEntry {
 
 /// Import `previous`, the file-locked arbiter's directory, into `arbiter`
 /// before its service first starts, then rename `previous` to [`IMPORTED`]
-/// beside it, both in the arbiter's file system. `None` when there is nothing to import: no such directory, or
-/// a service state already in `arbiter`.
+/// beside it, both in the arbiter's file system. `None` when there is
+/// nothing to import: no such directory, or a service state already in
+/// `arbiter`. A path that cannot be looked at is an error, never absent.
 pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Imported>> {
     let fs = arbiter.fs();
-    if !fs.is_dir(previous) || fs.exists(&arbiter.state_path()) {
+    if fs.kind(previous)? != Some(Kind::Directory) || fs.kind(&arbiter.state_path())?.is_some() {
         return Ok(None);
     }
     let mut state = State::default();
@@ -140,7 +141,7 @@ pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Impo
     for record in RECORDS {
         let from = previous.join(record);
         let to = arbiter.directory().join(record);
-        if fs.exists(&from) && !fs.exists(&to) {
+        if fs.kind(&from)?.is_some() && fs.kind(&to)?.is_none() {
             fs.copy(&from, &to)?;
             imported.records.push(record.to_owned());
         }

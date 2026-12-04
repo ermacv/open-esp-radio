@@ -1,6 +1,6 @@
 use super::*;
 use crate::scheduler::Scheduler;
-use oer_tools_os_durable::{Errno, Fault, Memory, Operation};
+use oer_tools_os_durable::{Errno, Fault, Kind, Memory, Operation};
 use std::sync::Arc;
 
 const A: &str = "02:00:00:00:00:0A";
@@ -47,7 +47,11 @@ fn balances_maintenance_and_quarantine_carry_over() {
             records: vec!["history.jsonl".to_owned()],
         }
     );
-    assert!(!fs.exists(old) && fs.is_dir(&Path::new("/root/cache").join(IMPORTED)));
+    assert_eq!(fs.kind(old).unwrap(), None);
+    assert_eq!(
+        fs.kind(&Path::new("/root/cache").join(IMPORTED)).unwrap(),
+        Some(Kind::Directory)
+    );
     assert_eq!(
         fs.read(&arbiter.directory().join("history.jsonl")).unwrap(),
         b"{}\n"
@@ -78,7 +82,8 @@ fn a_queue_with_leases_held_is_not_imported() {
     let arbiter = Arbiter::at(fs.clone(), "/root/state").unwrap();
     let refused = super::previous(old, &arbiter).unwrap_err().to_string();
     assert!(refused.contains("still holds 1 lease"), "{refused}");
-    assert!(fs.exists(&old.join("state.json")) && !fs.exists(&arbiter.state_path()));
+    assert!(fs.kind(&old.join("state.json")).unwrap().is_some());
+    assert_eq!(fs.kind(&arbiter.state_path()).unwrap(), None);
 }
 
 #[test]
@@ -90,7 +95,63 @@ fn an_import_that_cannot_write_its_state_leaves_the_previous_directory() {
     fs.fail(Operation::CreateNew, Fault::Refuse(Errno::NOSPC));
     assert!(super::previous(old, &arbiter).is_err());
     fs.heal();
-    assert!(fs.is_dir(old) && !fs.exists(&arbiter.state_path()));
+    assert_eq!(fs.kind(old).unwrap(), Some(Kind::Directory));
+    assert_eq!(fs.kind(&arbiter.state_path()).unwrap(), None);
     // The next start imports it.
     assert!(super::previous(old, &arbiter).unwrap().is_some());
+}
+
+#[test]
+fn a_previous_directory_that_cannot_be_looked_at_is_refused_not_absent() {
+    let fs = Arc::new(Memory::new());
+    let old = Path::new("/root/cache/arbiter");
+    previous(&fs, old, "");
+    let arbiter = Arbiter::at(fs.clone(), "/root/state/arbiter").unwrap();
+    // The previous directory, then the service's state: the refused look
+    // is the last one.
+    for (looked, refused) in [(0, old.to_owned()), (1, arbiter.state_path())] {
+        fs.fail_after(Operation::Metadata, looked, Fault::Refuse(Errno::ACCESS));
+        let error = super::previous(old, &arbiter).unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::raw_os_error),
+            Some(Errno::ACCESS.raw_os_error()),
+            "{error}"
+        );
+        assert_eq!(fs.asked(Operation::Metadata).last(), Some(&refused));
+        fs.heal();
+    }
+    // Nothing was written or moved.
+    assert_eq!(fs.kind(&arbiter.state_path()).unwrap(), None);
+    assert_eq!(fs.kind(old).unwrap(), Some(Kind::Directory));
+}
+
+#[test]
+fn a_record_that_cannot_be_looked_at_is_refused_not_skipped() {
+    let fs = Arc::new(Memory::new());
+    let old = Path::new("/root/cache/arbiter");
+    previous(&fs, old, "");
+    let arbiter = Arbiter::at(fs.clone(), "/root/state/arbiter").unwrap();
+    // Past the two looks of the guard, the first record, then where it
+    // goes: the refused look is the last one.
+    let to = arbiter.directory().join("history.jsonl");
+    for (looked, refused) in [(2, old.join("history.jsonl")), (3, to)] {
+        fs.fail_after(Operation::Metadata, looked, Fault::Refuse(Errno::ACCESS));
+        let error = super::previous(old, &arbiter).unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::raw_os_error),
+            Some(Errno::ACCESS.raw_os_error()),
+            "{error}"
+        );
+        assert_eq!(fs.asked(Operation::Metadata).last(), Some(&refused));
+        fs.heal();
+    }
+    assert!(fs.asked(Operation::Copy).is_empty());
+    assert_eq!(fs.kind(&arbiter.state_path()).unwrap(), None);
+    // The next start imports it, the record included.
+    let imported = super::previous(old, &arbiter).unwrap().unwrap();
+    assert_eq!(imported.records, ["history.jsonl"]);
 }

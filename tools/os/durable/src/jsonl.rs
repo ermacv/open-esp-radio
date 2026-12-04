@@ -604,7 +604,7 @@ mod tests {
         assert_eq!(read_strict::<u32>(&fs, log()).unwrap().records, [1]);
         // Its name was never durable: a crash loses the log.
         fs.crash();
-        assert!(!fs.exists(log()));
+        assert_eq!(fs.kind(log()).unwrap(), None);
     }
 
     #[test]
@@ -775,7 +775,7 @@ mod tests {
             rewrite(&fs, log(), |record: u32| Some(record), at()).unwrap(),
             Repair::Clean
         );
-        assert!(!fs.exists(log()));
+        assert_eq!(fs.kind(log()).unwrap(), None);
     }
 
     #[test]
@@ -783,6 +783,6 @@ mod tests {
         let fs = Memory::new();
         let value = std::collections::BTreeMap::from([((1_u8, 2_u8), 3_u8)]);
         assert!(append(&fs, log(), &value, Durability::Synced, at()).is_err());
-        assert!(!fs.exists(log()));
+        assert_eq!(fs.kind(log()).unwrap(), None);
     }
 }

@@ -62,16 +62,15 @@ pub trait FileSystem: Send + Sync {
     /// Make the names in the directory `path` durable.
     fn sync_directory(&self, path: &Path) -> io::Result<()>;
 
-    /// Whether `path` names a directory, through a symbolic link: a path
-    /// that cannot be read is none, as [`Path::is_dir`] answers.
-    fn is_dir(&self, path: &Path) -> bool {
-        self.metadata(path).is_ok_and(|metadata| metadata.is_dir())
-    }
-
-    /// Whether `path` names anything, through a symbolic link: a path that
-    /// cannot be read names nothing, as [`Path::exists`] answers.
-    fn exists(&self, path: &Path) -> bool {
-        self.metadata(path).is_ok()
+    /// What `path` names, through a symbolic link: `None` when nothing is
+    /// there (`ENOENT`); any other error of [`FileSystem::metadata`]
+    /// (`EACCES`, `ENOTDIR`, `EIO`, ...) stays the error.
+    fn kind(&self, path: &Path) -> io::Result<Option<Kind>> {
+        match self.metadata(path) {
+            Ok(metadata) => Ok(Some(metadata.kind)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -127,12 +126,6 @@ pub struct Metadata {
     pub len: u64,
     /// The permission bits, with set-user, set-group and sticky.
     pub mode: u32,
-}
-
-impl Metadata {
-    pub fn is_dir(&self) -> bool {
-        self.kind == Kind::Directory
-    }
 }
 
 /// The operating system's file system.

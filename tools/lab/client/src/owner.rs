@@ -13,7 +13,7 @@ use std::{
 };
 
 use oer_tools_lab_records::owner::Owner;
-use oer_tools_os_durable::{FileSystem, Host, jsonl::Durability};
+use oer_tools_os_durable::{FileSystem, Host, Kind, jsonl::Durability};
 use oer_tools_os_process::lock::{FileLock, Mode, Moved, Released};
 use serde::{Deserialize, Serialize};
 
@@ -126,14 +126,16 @@ impl<'a> Owners<'a> {
         Ok(())
     }
 
-    /// The registered checkouts that still exist.
+    /// The registered checkouts that are still directories. A checkout that
+    /// cannot be looked at is an error, never gone.
     pub fn checkouts(&self) -> Result<Vec<PathBuf>> {
-        Ok(self
-            .registry()?
-            .checkouts
-            .into_keys()
-            .filter(|checkout| self.fs.is_dir(checkout))
-            .collect())
+        let mut checkouts = Vec::new();
+        for checkout in self.registry()?.checkouts.into_keys() {
+            if self.fs.kind(&checkout)? == Some(Kind::Directory) {
+                checkouts.push(checkout);
+            }
+        }
+        Ok(checkouts)
     }
 
     /// The owner registered for the checkout containing `directory`, the
@@ -292,5 +294,21 @@ mod tests {
         let error = owners.checkouts().unwrap_err();
         let error = error.downcast_ref::<std::io::Error>().unwrap();
         assert_eq!(error.raw_os_error(), Some(Errno::ACCESS.raw_os_error()));
+    }
+
+    #[test]
+    fn a_checkout_that_cannot_be_looked_at_is_refused_not_gone() {
+        let fs = Memory::new();
+        let owners = Owners::at(&fs, "/state/arbiter/owners.json");
+        fs.put(Path::new("/src/checkout/file"), b"").unwrap();
+        owners
+            .register(PathBuf::from("/src/checkout"), Owner::new("wifi").unwrap())
+            .unwrap();
+        fs.fail(Operation::Metadata, Fault::Refuse(Errno::ACCESS));
+        let error = owners.checkouts().unwrap_err();
+        let error = error.downcast_ref::<std::io::Error>().unwrap();
+        assert_eq!(error.raw_os_error(), Some(Errno::ACCESS.raw_os_error()));
+        fs.heal();
+        assert_eq!(owners.checkouts().unwrap(), [Path::new("/src/checkout")]);
     }
 }
