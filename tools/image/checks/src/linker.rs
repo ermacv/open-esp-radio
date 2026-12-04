@@ -503,9 +503,9 @@ pub fn check_inputs(
 
 /// What the link check read from the link's inputs.
 #[derive(Default)]
-struct Inspection {
+pub(crate) struct Inspection {
     violations: Vec<InitializedZeroSection>,
-    sections: Vec<InputSection>,
+    pub(crate) sections: Vec<InputSection>,
     /// Each input that is no ELF object, named with what lld does with it.
     notes: Vec<String>,
 }
@@ -513,7 +513,7 @@ struct Inspection {
 /// Every input of the link, checked: an ELF object's sections are read, an
 /// input that is no ELF is noted (lld reads it as a linker script), and an
 /// input the check cannot read is refused by name with its reason.
-fn inspect_inputs(
+pub(crate) fn inspect_inputs(
     fs: &dyn FileSystem,
     arguments: &[OsString],
     zeroed: &[String],

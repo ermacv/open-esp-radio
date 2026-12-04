@@ -1,0 +1,68 @@
+//! What the toolchain test of the strict placement (`tests/strict_link.rs`)
+//! needs of the crate and the crate does not publish: the selection of the
+//! input sections that move a strict function into SRAM, the inspection
+//! of the link's inputs it selects from, the placement the interrupt
+//! check gives two handlers of one level, and the sizes read back from the
+//! second link. Behind the `test-support` feature, which only this
+//! package's own dev-dependency on itself enables; no production crate
+//! enables it.
+
+use std::ffi::OsString;
+
+use oer_tools_image_stack::Function;
+
+use crate::interrupts::CodePlacement;
+use crate::linker::strict::Placement;
+
+/// A function to move into SRAM: its name, the symbols that define it and
+/// its size.
+pub struct Requested {
+    pub name: String,
+    pub symbols: Vec<String>,
+    pub size: u64,
+}
+
+/// One input section of the link's inputs, as the selection reads it.
+pub struct InputSection(crate::linker::strict::InputSection);
+
+/// The input sections of the link `arguments` name, read in `fs`.
+pub fn inspect_inputs(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    arguments: &[OsString],
+) -> Result<Vec<InputSection>, String> {
+    Ok(crate::linker::inspect_inputs(fs, arguments, &[])?
+        .sections
+        .into_iter()
+        .map(InputSection)
+        .collect())
+}
+
+/// The placement of `requested` from `sections` within `free` bytes of
+/// SRAM.
+pub fn select(
+    requested: &[Requested],
+    sections: &[InputSection],
+    free: u64,
+) -> crate::Result<Placement> {
+    let requested: Vec<_> = requested
+        .iter()
+        .map(|function| crate::linker::strict::Requested {
+            name: function.name.clone(),
+            symbols: function.symbols.clone(),
+            size: function.size,
+        })
+        .collect();
+    let sections: Vec<_> = sections.iter().map(|section| section.0.clone()).collect();
+    Placement::select(&requested, &sections, free)
+}
+
+/// `placement`'s functions with their sizes in the linked `elf`.
+pub fn final_sizes(placement: &mut Placement, elf: &[u8]) -> crate::Result<()> {
+    placement.final_sizes(elf)
+}
+
+/// The interrupt check's code placement for two handlers at one level, the
+/// first with the worst stack bound.
+pub fn same_level_handler_placement(handlers: [Function; 2]) -> CodePlacement {
+    crate::interrupts::fixture::same_level_handler_placement(handlers)
+}

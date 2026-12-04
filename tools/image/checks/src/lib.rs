@@ -105,6 +105,8 @@ pub mod panics;
 pub mod placement;
 pub mod sizes;
 pub mod stack;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 
 use std::{collections::BTreeSet, path::Path};
 

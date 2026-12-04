@@ -107,11 +107,12 @@ pub(crate) struct InputSection {
     pub symbols: Vec<String>,
 }
 
+/// A function to move into SRAM, by its symbols and its size.
 #[derive(Debug)]
-struct Requested {
-    name: String,
-    symbols: Vec<String>,
-    size: u64,
+pub(crate) struct Requested {
+    pub(crate) name: String,
+    pub(crate) symbols: Vec<String>,
+    pub(crate) size: u64,
 }
 
 /// One strict function moved with its whole defining input section.
@@ -156,7 +157,11 @@ impl Placement {
         }
     }
 
-    fn select(requested: &[Requested], sections: &[InputSection], free: u64) -> Result<Self> {
+    pub(crate) fn select(
+        requested: &[Requested],
+        sections: &[InputSection],
+        free: u64,
+    ) -> Result<Self> {
         let mut functions = Vec::new();
         let mut moved = BTreeSet::new();
         let mut bytes = 0_u64;
@@ -271,7 +276,7 @@ impl Placement {
 
     /// Relaxation after relocation can change the final function sizes:
     /// they are read from the final ELF's bytes `elf`.
-    fn final_sizes(&mut self, elf: &[u8]) -> Result<()> {
+    pub(crate) fn final_sizes(&mut self, elf: &[u8]) -> Result<()> {
         let elf = oer_tools_analysis_elf::Elf::parse(elf)?;
         let functions = elf.functions()?;
         for function in self.functions.iter_mut() {

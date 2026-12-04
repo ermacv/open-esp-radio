@@ -29,9 +29,10 @@ mod classes;
 pub use classes::{Breach, CachedData, Finding};
 mod code;
 pub use code::CodePlacement;
-#[cfg(test)]
-pub(crate) use code::tests::same_level_handler_placement;
 pub(crate) mod allocation;
+/// The synthetic analyses of the unit tests and of `test_support`.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod fixture;
 mod guard;
 pub use allocation::LinkedStack;
 
@@ -1275,27 +1276,11 @@ pub(crate) mod tests {
     use super::*;
     use oer_tools_image_stack::Assumption;
 
-    fn contract() -> Contract {
-        oer_chips_family_facts::tracked::ids()
-            .into_iter()
-            .map(crate::stack::contract::tracked_profile)
-            .find_map(|profile| {
-                let margin = crate::stack::contract::tracked_margin(&profile.facts.id);
-                Contract::of(&profile, margin)
-            })
-            .expect("a chip names an interrupt contract")
-    }
+    pub(crate) use super::fixture::{contract, ledger, partial};
 
     /// The `TIMER` slot's handler: in the contract's SRAM.
     fn timer() -> u32 {
         contract().memory.sram.origin() + 0x1000
-    }
-
-    pub(super) fn ledger() -> Ledger<'static> {
-        let memory = Box::leak(Box::new(
-            WorkingMemory::new(LIMITS.working_memory_bytes).unwrap(),
-        ));
-        Ledger::new(memory, &mut || Ok(())).unwrap()
     }
 
     pub(super) fn stacks(handlers: Vec<(u32, Vec<u32>)>) -> InterruptStacks {
@@ -1309,69 +1294,6 @@ pub(crate) mod tests {
             summaries: BTreeSet::new(),
             handlers,
             names: BTreeMap::from([(timer(), "TIMER".to_owned())]),
-            frames: BTreeMap::new(),
-            level_writers: Vec::new(),
-            handler_code: HandlerCode::default(),
-            code_placement: CodePlacement::default(),
-            panic_code: HandlerCode::default(),
-            panic_hook_data: Vec::new(),
-            contract: contract(),
-            table: Vec::new(),
-            misplaced: Vec::new(),
-            exemptions: Vec::new(),
-            hardware: Vec::new(),
-            waived: Vec::new(),
-            strict_data: Vec::new(),
-        }
-    }
-
-    pub(crate) fn partial(partial: u64) -> InterruptStacks {
-        let bound = oer_tools_image_stack::Bound {
-            root: 0,
-            bytes: None,
-            partial,
-            unresolved: Vec::new(),
-            path: Vec::new(),
-            level_drops: Vec::new(),
-            assumptions: BTreeSet::new(),
-            sites: BTreeMap::new(),
-            reached: BTreeSet::new(),
-            predecessors: Default::default(),
-        };
-        let level = oer_tools_image_stack::LevelStack {
-            level: 0,
-            bytes: None,
-            partial,
-            frame: 0,
-            bound,
-        };
-        InterruptStacks {
-            resources: Box::new(crate::stack::budget::resources(0, 0, Default::default())),
-            // The size an image without a proof declares: 0x8000 above the
-            // guard.
-            allocations: BTreeMap::from([(
-                0,
-                LinkedStack {
-                    bottom: u64::from(contract().memory.sram.origin()),
-                    bytes: 0x8000 + 4096,
-                    guard_bytes: 4096,
-                    from_bound: false,
-                },
-            )]),
-            expression_limited_functions: 0,
-            witness_memory_peak: 0,
-            traps: Default::default(),
-            harts: vec![HartStack {
-                core: 0,
-                levels: Vec::new(),
-                exception: level,
-                exception_copies: 1,
-                bytes: None,
-                partial,
-            }],
-            summaries: BTreeSet::new(),
-            handlers: Vec::new(),
-            names: BTreeMap::new(),
             frames: BTreeMap::new(),
             level_writers: Vec::new(),
             handler_code: HandlerCode::default(),

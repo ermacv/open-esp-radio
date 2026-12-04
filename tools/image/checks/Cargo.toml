@@ -31,7 +31,13 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 toml = { workspace = true }
 
+[features]
+# `test_support`: what the strict placement's toolchain test needs of the
+# crate. Only this package's dev-dependency on itself enables it.
+test-support = []
+
 [dev-dependencies]
+oer-tools-image-checks = { path = ".", features = ["test-support"] }
 oer-portable-hot = { path = "../../../portable/hot" }
 oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }

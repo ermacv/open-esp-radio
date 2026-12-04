@@ -37,14 +37,14 @@ impl Contract {
 
 /// The interrupt-stack margin of the tracked chip `id`'s stack policy, for
 /// tests that build a [`Contract`] from a tracked profile.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn tracked_margin(id: &str) -> u32 {
     tracked_policy(id)
         .irq_stack_margin_percent()
         .expect("a margin")
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn tracked_policy(id: &str) -> oer_tools_chip_profile::policy::StackPolicy {
     let text = oer_chips_family_facts::tracked::text(&format!("chips/{id}/facts/stack.toml"))
         .expect("a tracked stack policy");
@@ -54,7 +54,7 @@ fn tracked_policy(id: &str) -> oer_tools_chip_profile::policy::StackPolicy {
 /// The tracked chip `id`'s profile with its stack policy's interrupt guards
 /// written in, as `StackPolicy::runtime_profile` writes them for an image
 /// that places them.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn tracked_profile(id: &str) -> oer_tools_chip_profile::Profile {
     let mut profile = oer_tools_chip_profile::Profile::tracked(id).expect("a tracked profile");
     if let Some(interrupts) = profile.facts.interrupts.as_mut() {

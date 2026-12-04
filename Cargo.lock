@@ -2705,6 +2705,7 @@ dependencies = [
  "oer-tools-analysis-riscv-program",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
+ "oer-tools-image-checks",
  "oer-tools-image-stack",
  "oer-tools-os-clock",
  "oer-tools-os-durable",
