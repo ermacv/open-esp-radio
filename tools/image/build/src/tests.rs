@@ -276,22 +276,55 @@ pub(crate) fn flash_profiles() -> Vec<oer_tools_chip_profile::Profile> {
     profiles
 }
 
+/// The partition table CSV a tracked chip's flash map names at `path`,
+/// from the source.
+fn partition_table_text(path: &str) -> &'static str {
+    match path {
+        "chips/esp32s31/facts/partitions/applications.csv" => {
+            include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv")
+        }
+        other => panic!("the partition table {other:?} of a tracked chip is not in the test"),
+    }
+}
+
 /// A repository at [`ROOT`] holding the partition table of every chip of
 /// [`flash_profiles`], at its flash map's path.
 pub(crate) fn partition_tables() -> Memory {
     let fs = Memory::new();
     for profile in flash_profiles() {
         let path = profile.facts.flash.unwrap().partitions;
-        let text = match path.as_str() {
-            "chips/esp32s31/facts/partitions/applications.csv" => {
-                include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv")
-            }
-            other => panic!("the partition table {other:?} of a tracked chip is not in the test"),
-        };
-        fs.put(&Path::new(ROOT).join(path), text.as_bytes())
-            .unwrap();
+        fs.put(
+            &Path::new(ROOT).join(&path),
+            partition_table_text(&path).as_bytes(),
+        )
+        .unwrap();
     }
     fs
+}
+
+/// Hand `profile`'s partition table to espflash, which reads it from a
+/// path alone (`IdfBootloaderFormat::new`): the CSV's bytes from the
+/// source in a memfd of this process, which `profile`'s flash map then
+/// names as `/proc/self/fd/<n>` (an absolute path, so a root joined to it
+/// leaves it as it is), and in `fs` at that path for the pipeline's own
+/// reads. The memfd lives while the returned file does: the caller holds
+/// it until its encode returns. Linux's `/proc` is the one thing of the
+/// host it reaches.
+pub(crate) fn held_partition_table(
+    fs: &Memory,
+    profile: &mut oer_tools_chip_profile::Profile,
+) -> std::fs::File {
+    use std::{io::Write as _, os::fd::AsRawFd as _};
+    let flash = profile.facts.flash.as_mut().unwrap();
+    let text = partition_table_text(&flash.partitions);
+    let mut memory = std::fs::File::from(
+        rustix::fs::memfd_create("partition-table", rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
+    );
+    memory.write_all(text.as_bytes()).unwrap();
+    flash.partitions = format!("/proc/self/fd/{}", memory.as_raw_fd());
+    fs.put(Path::new(&flash.partitions), text.as_bytes())
+        .unwrap();
+    memory
 }
 
 /// A repository in a temporary directory, for the tests that reach a

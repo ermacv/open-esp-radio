@@ -278,22 +278,43 @@ fn loader_fixture(
     std::fs::read(output).unwrap()
 }
 
+/// Hand `profile`'s partition table `text` to espflash, which reads it
+/// from a path alone: a memfd of this process holding it, which the flash
+/// map then names as `/proc/self/fd/<n>`, and `fs` at that path for the
+/// pipeline's own reads. The memfd lives while the returned file does.
+fn held_partition_table(
+    fs: &oer_tools_os_durable::Memory,
+    profile: &mut oer_tools_chip_profile::Profile,
+    text: &str,
+) -> std::fs::File {
+    use std::os::fd::AsRawFd as _;
+    let mut memory = std::fs::File::from(
+        rustix::fs::memfd_create("partition-table", rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
+    );
+    memory.write_all(text.as_bytes()).unwrap();
+    let flash = profile.facts.flash.as_mut().unwrap();
+    flash.partitions = format!("/proc/self/fd/{}", memory.as_raw_fd());
+    fs.put(Path::new(&flash.partitions), text.as_bytes())
+        .unwrap();
+    memory
+}
+
 #[test]
 fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one() {
-    let profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
+    let mut profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
+    // espflash reads the partition table from a path alone: the chip's
+    // table from the source in a memfd of this process, which the flash
+    // map names as `/proc/self/fd/<n>` (absolute, so the root joined to it
+    // leaves it), open until the encode returns.
+    let fs = oer_tools_os_durable::Memory::new();
+    let _table = held_partition_table(
+        &fs,
+        &mut profile,
+        include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
+    );
     let flash = profile.facts.flash.clone().unwrap();
     for split in [false, true] {
         let directory = build_directory(&format!("loader-mappings-{split}"));
-        // espflash reads the partition table from a path alone: the
-        // chip's table lies in the build directory as the tree's.
-        let root = directory.join("repository");
-        let csv = root.join(&flash.partitions);
-        std::fs::create_dir_all(csv.parent().unwrap()).unwrap();
-        std::fs::write(
-            &csv,
-            include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
-        )
-        .unwrap();
         let bytes = loader_fixture(&directory, &profile, split);
         let bundle = oer_tools_image_bundle::ImageBundle::new(
             &directory,
@@ -306,8 +327,8 @@ fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one()
             }),
         );
         let result = oer_tools_image_build::staged::encode_application(
-            &oer_tools_os_durable::Host,
-            &root,
+            &fs,
+            Path::new("/repository"),
             &profile,
             &bytes,
             &bundle,

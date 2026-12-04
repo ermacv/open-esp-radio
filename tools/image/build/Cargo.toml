@@ -33,6 +33,8 @@ toml = { workspace = true }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 object = { workspace = true, features = ["elf", "std", "write"] }
 oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
+# A memfd for the partition table espflash reads from a path alone.
+rustix = { workspace = true, features = ["fs"] }
 # The tests that still reach a reader of the host's files in another crate.
 tempfile = { workspace = true }
 
