@@ -7,34 +7,15 @@
 //! A board no driver could bring back is not under maintenance but
 //! unavailable (`crate::readiness`).
 
-use serde::{Deserialize, Serialize};
-
-use crate::claims::Claim;
-
-/// The `mac` of a maintenance entry that takes the whole stand out of
-/// service.
-pub const STAND_SERVICE: &str = "stand";
-
-/// One board, or the stand, out of service.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Maintenance {
-    /// The board's MAC, or [`STAND_SERVICE`].
-    pub mac: String,
-    /// The only owner whose requests may claim the board.
-    pub owner: String,
-    pub reason: String,
-    pub since_unix: u64,
-    /// Fields a newer build wrote, kept when this build rewrites the record.
-    #[serde(flatten)]
-    pub unknown: crate::Unknown,
-}
+use oer_tools_lab_records::claims::Claim;
+use oer_tools_lab_records::maintenance::{Maintenance, STAND_SERVICE};
 
 /// Why `owner`'s request for `claims` may not be served while `entries`
 /// keep boards out of service.
 pub fn refusal(entries: &[Maintenance], owner: &str, claims: &[Claim]) -> Option<String> {
     let whole = claims
         .iter()
-        .any(|claim| claim.resource == crate::claims::STAND);
+        .any(|claim| claim.resource == oer_tools_lab_records::claims::STAND);
     entries
         .iter()
         .filter(|entry| entry.owner != owner)

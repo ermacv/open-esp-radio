@@ -10,11 +10,11 @@ description = "Workspace structure rules: names, the unsafe boundary, layer role
 readme = "README.md"
 
 [dev-dependencies]
-cargo-platform = "=0.3.3"
-proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
-syn = { version = "=2.0.119", features = ["full", "visit"] }
-tempfile = "=3.27.0"
-toml = "=1.1.4"
+cargo-platform = { workspace = true }
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+syn = { workspace = true, features = ["full", "visit"] }
+toml = { workspace = true }
 
 [lints]
 workspace = true

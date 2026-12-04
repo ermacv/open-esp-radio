@@ -18,11 +18,11 @@ use std::{
     env,
     ffi::OsString,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use crate::{Result, instrumentation::Instrumentation};
-use oer_tools_os_toolchain::Tool;
+use oer_tools_os_process::{Parent, Program};
+use oer_tools_repository_toolchain::Tool;
 
 /// The image compiler setup of an image under `policy` with the classes of
 /// `instrumentation`, built from the tree at `root` with the image linker's
@@ -52,14 +52,26 @@ pub const ZEROED_INPUTS_ENV: &str = "OER_IMAGE_ZEROED_INPUTS";
 /// Names the host build root instead of the user's cache directory.
 pub const BUILD_ROOT_ENV: &str = "OER_BUILD_ROOT";
 
+/// The variables that place [`host_build_root`], in the order it reads them.
+pub const BUILD_ROOT_VARIABLES: [&str; 3] = [
+    BUILD_ROOT_ENV,
+    oer_tools_os_durable::xdg::Base::Cache.variable(),
+    "HOME",
+];
+
 /// The host's directory of the image build slots: the one place every
 /// checkout of this host shares, since the slots bound the host's load.
 /// Nothing compiled lives here.
 pub fn host_build_root() -> Result<PathBuf> {
-    oer_tools_os_durable::xdg::overridable(
+    host_build_root_in(|name| std::env::var_os(name))
+}
+
+fn host_build_root_in(variable: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<PathBuf> {
+    oer_tools_os_durable::xdg::overridable_in(
         BUILD_ROOT_ENV,
         oer_tools_os_durable::xdg::Base::Cache,
         "build",
+        variable,
     )
     .map_err(|error| error.to_string().into())
 }
@@ -91,7 +103,7 @@ pub fn linker_target(root: &Path) -> PathBuf {
 /// recompiles only what its sources change: Cargo rebuilds a path package
 /// whose sources are newer than its unit, and reuses the units of registry
 /// and git dependencies. Nothing to copy is no error.
-pub fn seed_build_cache(from: &Path, to: &Path) -> Result<()> {
+pub fn seed_build_cache(parent: Parent, from: &Path, to: &Path) -> Result<()> {
     let source = from.join("target/fw");
     if !source.is_dir() {
         return Ok(());
@@ -102,7 +114,8 @@ pub fn seed_build_cache(from: &Path, to: &Path) -> Result<()> {
         return Err(format!("{} already has a build cache", to.display()).into());
     }
     oer_tools_os_process::run(
-        oer_tools_os_process::command("cp")
+        parent,
+        Program::new("cp")
             .args(["-a", "--reflink=auto"])
             .arg(&source)
             .arg(target.join("fw")),
@@ -111,12 +124,14 @@ pub fn seed_build_cache(from: &Path, to: &Path) -> Result<()> {
 }
 
 /// The lock of the compile cache `cache`: one build at a time, the next
-/// waiting for it.
+/// waiting for it. The cache lies in the checkout's `target/`
+/// ([`compile_cache`]).
 pub fn lock_compile_cache(cache: &Path) -> Result<oer_tools_os_process::lock::FileLock> {
     oer_tools_os_process::lock::FileLock::wait(
         &cache.join("build.lock"),
         oer_tools_os_process::lock::Mode::Exclusive,
-        &format!("waiting for another build in {}", cache.display()),
+        oer_tools_os_process::lock::Moved::Checkout,
+        || eprintln!("waiting for another build in {}", cache.display()),
     )
     .map_err(|error| error.to_string().into())
 }
@@ -142,9 +157,14 @@ pub struct ImageCompiler<'a> {
 
 /// Configure `command`, a Cargo build of an image, with the compiler flags
 /// every image shares, building the image linker first.
-pub fn configure(command: &mut Command, compiler: &ImageCompiler<'_>) -> Result<()> {
-    let linker = build_linker(compiler.root, compiler.linker_target)?;
+pub fn configure(
+    parent: Parent,
+    command: &mut Program,
+    compiler: &ImageCompiler<'_>,
+) -> Result<()> {
+    let linker = build_linker(parent, compiler.root, compiler.linker_target)?;
     crate::large_values::configure(
+        parent,
         command,
         compiler.root,
         &compiler.root.join("target/fw/large-values-driver"),
@@ -185,8 +205,9 @@ pub fn configure(command: &mut Command, compiler: &ImageCompiler<'_>) -> Result<
 /// Build the image linker of the tree at `root` for the host into
 /// `target_dir` and return its path. The build leaves the image's compiler
 /// environment behind: it is a host tool.
-pub fn build_linker(root: &Path, target_dir: &Path) -> Result<PathBuf> {
+pub fn build_linker(parent: Parent, root: &Path, target_dir: &Path) -> Result<PathBuf> {
     build_host_tool(
+        parent,
         root,
         target_dir,
         "oer-tools-image-linker",
@@ -195,12 +216,13 @@ pub fn build_linker(root: &Path, target_dir: &Path) -> Result<PathBuf> {
 }
 
 pub(crate) fn build_host_tool(
+    parent: Parent,
     root: &Path,
     target_dir: &Path,
     package: &str,
     binary: &str,
 ) -> Result<PathBuf> {
-    let mut command = oer_tools_os_toolchain::command(Tool::Cargo)?;
+    let mut command = oer_tools_repository_toolchain::command(parent, Tool::Cargo)?;
     command
         .current_dir(root)
         .args(["build", "--quiet", "-p", package, "--bin", binary])
@@ -219,7 +241,7 @@ pub(crate) fn build_host_tool(
     ] {
         command.env_remove(variable);
     }
-    oer_tools_os_process::run(&mut command)
+    oer_tools_os_process::run(parent, &mut command)
         .map_err(|error| format!("building {binary} of {} failed: {error}", root.display()))?;
     Ok(target_dir.join("debug").join(binary))
 }
@@ -241,7 +263,7 @@ fn with_stack_sizes(existing: Option<String>) -> String {
 }
 
 /// Resolve a Cargo command's explicit environment before inherited values.
-fn environment(command: &Command, name: &str) -> Option<OsString> {
+fn environment(command: &Program, name: &str) -> Option<OsString> {
     match command.get_envs().find(|(key, _)| *key == name) {
         Some((_, value)) => value.map(OsString::from),
         None => env::var_os(name),
@@ -249,7 +271,7 @@ fn environment(command: &Command, name: &str) -> Option<OsString> {
 }
 
 fn configure_flags(
-    command: &mut Command,
+    command: &mut Program,
     max_move_bytes: u64,
     linker: &Path,
     instrumentation: &Instrumentation,
@@ -335,6 +357,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_variable_named_as_placing_the_build_root_moves_it() {
+        for name in BUILD_ROOT_VARIABLES {
+            let moved =
+                host_build_root_in(|asked: &str| (asked == name).then(|| "/moved".into())).unwrap();
+            assert!(moved.starts_with("/moved"), "{name}");
+        }
+    }
+
+    #[test]
     fn c_builds_emit_frame_sizes_for_the_image_target() {
         assert_eq!(
             c_flag_variables("riscv32imafc-unknown-none-elf"),
@@ -387,7 +418,11 @@ mod tests {
     fn image_moves_above_the_policy_limit_warn_and_compile() {
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("move_limit.rs");
-        let rustc = oer_tools_os_toolchain::program(oer_tools_os_toolchain::Tool::Rustc).unwrap();
+        let rustc = oer_tools_repository_toolchain::program(
+            Parent::test_owner(),
+            oer_tools_repository_toolchain::Tool::Rustc,
+        )
+        .unwrap();
         for limit in [64, 4096] {
             let flags = rustflags(
                 vec!["-A".into(), "large-assignments".into()],
@@ -411,7 +446,7 @@ mod tests {
                 .unwrap();
                 // Object emission runs code generation's move lint without
                 // invoking the image linker or depending on a chip's inputs.
-                let output = oer_tools_os_process::command(&rustc)
+                let output = std::process::Command::new(&rustc)
                     .env("RUSTC_BOOTSTRAP", "1")
                     .args(["--edition=2024", "--crate-type=lib", "--emit=obj"])
                     .args(["-C", "opt-level=3"])
@@ -470,7 +505,7 @@ mod tests {
     #[test]
     fn cargo_command_pins_encoded_flags_without_losing_argument_boundaries() {
         use oer_tools_image_checks::codegen::CodegenPrecondition;
-        let mut command = Command::new("not-executed");
+        let mut command = Program::new("not-executed");
         command
             .env("RUSTFLAGS", "-C llvm-args=-pick-merged-source-locations")
             .env(
@@ -506,7 +541,7 @@ mod tests {
             ("CARGO_ENCODED_RUSTFLAGS", "-C\x1flink-args=--icf all"),
             ("CARGO_ENCODED_RUSTFLAGS", "-Z\x1fmerge-functions=aliases"),
         ] {
-            let mut command = Command::new("not-executed");
+            let mut command = Program::new("not-executed");
             command
                 .env_remove("RUSTFLAGS")
                 .env_remove("CARGO_ENCODED_RUSTFLAGS")
@@ -540,7 +575,8 @@ mod tests {
         "#,
         )
         .unwrap();
-        let rustc = oer_tools_os_toolchain::program(Tool::Rustc).unwrap();
+        let rustc =
+            oer_tools_repository_toolchain::program(Parent::test_owner(), Tool::Rustc).unwrap();
         for merge_disabled in [false, true] {
             let mut flags = rustflags(
                 Vec::new(),
@@ -553,7 +589,7 @@ mod tests {
                 flags.retain(|flag| flag != "-Zmerge-functions=disabled");
             }
             let object = directory.path().join(format!("origins-{merge_disabled}.o"));
-            let output = oer_tools_os_process::command(&rustc)
+            let output = std::process::Command::new(&rustc)
                 .env("RUSTC_BOOTSTRAP", "1")
                 .args([
                     "--edition=2024",

@@ -16,7 +16,8 @@
 //! stays unresolved. A function's bound is its frame or, if
 //! deeper, a callee's bound below the `sp` of the transfer that reaches it: the
 //! value analysis's depth at that site, or the whole frame at a site it did not
-//! reach. It never underestimates the code it reaches.
+//! reach; a frame the code realigns adds the realignment's slack to its
+//! record. It never underestimates the code it reaches.
 //!
 //! Bounds fail closed: a root has a number only when nothing it reaches is
 //! unresolved. Otherwise [`Bound::reasons`] counts what is, by reason, and
@@ -103,8 +104,6 @@ mod trap;
 mod trap_semantics;
 mod waker_locations;
 mod wakers;
-#[cfg(test)]
-mod write_summary_tests;
 
 use oer_tools_analysis_riscv_model::{
     CallBehavior, CodeRange, Error, ErrorCode, FunctionRecord, JumpDispatch, Ledger, Result,
@@ -115,9 +114,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub use cha::{
-    AddressUseAudit, CallbackLoadField, FunctionPointerAudit, FunctionPointerType, PcRelativeUse,
-    StorageEvidence, TypeFacts, TypedStore, UnknownUse, audit_function_addresses,
-    function_pointer_resolutions, location_queries, typed_function_pointer_resolutions,
+    AddressUseAudit, FunctionPointerAudit, FunctionPointerType, PcRelativeUse, StorageEvidence,
+    TypeFacts, TypedStore, UnknownUse, audit_function_addresses, function_pointer_resolutions,
+    location_queries,
 };
 pub use contexts::{HartStack, LevelStack, Stacks, Vector, exception_copies, interrupt_stacks};
 pub use dwarf::locations::LocationQueries;
@@ -235,6 +234,20 @@ pub struct FunctionFacts {
     pub level_drops: Vec<(u32, LevelDrop)>,
     /// Floating-point instructions and floating-point CSR accesses, by site.
     pub float_sites: Vec<u32>,
+    /// What the analysis could not follow in the function's own code, by
+    /// site, besides its unresolved transfers: an encoding the decoder
+    /// refuses ([`Reason::Undecoded`]), or a resolved target a refused
+    /// summary leaves out ([`Reason::SummaryOmits`]). Each leaves every bound
+    /// that reaches the function partial.
+    pub holes: Vec<(u32, Reason)>,
+    /// Calls that link `t0` (x5), by site in ascending order: the psABI's
+    /// preserved-register contract holds across one only when its callee
+    /// [keeps `sp`](Self::keeps_sp).
+    pub alternate_links: Vec<u32>,
+    /// The complete control-flow graph never moves `sp` from its entry
+    /// value, so the function returns with `sp` where it found it through
+    /// whichever register it returns.
+    pub keeps_sp: bool,
 }
 
 /// How the machine code itself gives an indirect site's targets, with no
@@ -304,6 +317,19 @@ pub enum Reason {
     /// An indirect site whose facts found no target and do not prove it
     /// reaches none: a waker call without vtables, a field without candidates.
     NoCandidate,
+    /// An encoding inside a function the decoder does not know and that is
+    /// not known to transfer no control: it may be a call or a jump the
+    /// sweep cannot see, such as a Zcmt `cm.jalt`.
+    Undecoded,
+    /// A transfer whose target the machine code resolves, which the
+    /// reviewed summary of its function does not name: the summary is
+    /// refused and the function keeps its machine code's facts.
+    SummaryOmits,
+    /// A call outside the psABI's preserved-register contract: one that
+    /// links `t0` (x5), as millicode does (`__riscv_save_N` returns with
+    /// `sp` lowered by its frame), to a callee whose own code does not
+    /// prove it returns with `sp` at its entry value.
+    UnpreservedCall,
 }
 
 impl Reason {
@@ -341,6 +367,14 @@ impl Reason {
             Reason::NoCandidate => {
                 "a fact that names at least one target, or a proof that the site reaches none"
             }
+            Reason::Undecoded => {
+                "the encoding decoded, or a summary of the function that names every callee"
+            }
+            Reason::SummaryOmits => "the target among the calls of the function's summary",
+            Reason::UnpreservedCall => {
+                "a callee whose complete graph never moves `sp`, or a summary of the calling \
+                 function"
+            }
         }
     }
 }
@@ -357,6 +391,9 @@ impl fmt::Display for Reason {
             Reason::Unframed => "function without a frame",
             Reason::Recursion => "recursion",
             Reason::NoCandidate => "indirect site whose facts found no target",
+            Reason::Undecoded => "encoding the decoder does not know",
+            Reason::SummaryOmits => "resolved target its function's summary leaves out",
+            Reason::UnpreservedCall => "call outside the psABI's preserved-register contract",
         })
     }
 }
@@ -480,6 +517,12 @@ pub fn analyze(
 
 /// Analyze with an image-wide illegal-instruction fact, established at Unknown
 /// by [`prove_traps`] before applying Terminal to any function.
+/// An image the analysis' static profile refuses is a refusal of the
+/// request to bound it: the stack tool has no other answer for it.
+pub(crate) fn outside_profile(outside: oer_tools_analysis_riscv_model::OutsideProfile) -> Error {
+    Error::new(ErrorCode::Incompatible, outside.to_string())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn analyze_with_traps(
     image: &ImageFacts<'_>,
@@ -640,7 +683,7 @@ pub fn inspect_function(
     image: &ImageFacts<'_>,
     function: &Function,
     call_behavior: &dyn CallBehavior,
-    options: oer_tools_analysis_riscv_analysis::ResearchOptions<'_>,
+    options: oer_tools_analysis_riscv_analysis::ResearchOptions,
     memory: &WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn oer_tools_analysis_riscv_model::FunctionSink,
@@ -659,38 +702,12 @@ pub fn inspect_function(
     )
 }
 
-/// The same pipeline after a checked terminal-transfer refinement.
-#[allow(clippy::too_many_arguments)]
-pub fn inspect_stack_context(
-    image: &ImageFacts<'_>,
-    function: &Function,
-    call_behavior: &dyn CallBehavior,
-    options: oer_tools_analysis_riscv_analysis::ResearchOptions<'_>,
-    extra: &[KnownJump],
-    memory: &WorkingMemory,
-    control: &mut dyn RunControl,
-    sink: &mut dyn oer_tools_analysis_riscv_model::FunctionSink,
-) -> Result<()> {
-    inspect_function_as(
-        image,
-        function,
-        call_behavior,
-        options,
-        extra,
-        &oer_tools_analysis_riscv_lift::StackRiscvDecoder,
-        TrapSemantics::Unknown,
-        memory,
-        control,
-        sink,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 fn inspect_function_as(
     image: &ImageFacts<'_>,
     function: &Function,
     call_behavior: &dyn CallBehavior,
-    options: oer_tools_analysis_riscv_analysis::ResearchOptions<'_>,
+    options: oer_tools_analysis_riscv_analysis::ResearchOptions,
     extra: &[KnownJump],
     decoder: &dyn oer_tools_analysis_riscv_model::FunctionSemantics,
     traps: TrapSemantics,
@@ -716,7 +733,8 @@ fn inspect_function_as(
         work.push(&mut jumps, table_jump(function, *site, entries), control)?;
     }
     let references = PreparedReferences::empty();
-    let view = ProgramView::new(image.bytes(), image.file(), &[], memory, control)?;
+    let view = ProgramView::new(image.bytes(), image.file(), &[], memory, control)?
+        .map_err(outside_profile)?;
     research_following_tables_with_options(
         FunctionInput {
             traps,
@@ -973,10 +991,28 @@ fn function_facts(
                 ),
             ));
         }
-        (Some(recorded), _) => (Some(recorded), Some(FrameSource::StackSizes)),
+        // The record is the frame below a realigned `sp`; the realignment
+        // may lower it by its slack beyond that, and every site after it
+        // lies that much deeper, as the frame counts them.
+        (Some(recorded), _) => (
+            Some(recorded.checked_add(swept.realignment).ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Integrity,
+                    format!(
+                        "{}: .stack_sizes {recorded} and its realignment overflow",
+                        function.label()
+                    ),
+                )
+            })?),
+            Some(FrameSource::StackSizes),
+        ),
         (None, Some(depth)) if observation.complete => (Some(depth), Some(FrameSource::Observed)),
         (None, _) => (None, None),
     };
+    let mut holes = Vec::new();
+    for &site in &swept.undecoded {
+        work.push(&mut holes, (site, Reason::Undecoded), control)?;
+    }
     let terminal_recursive_callees =
         recursion::terminal_callees(elf, &function, &transfers, &swept.jumps, work, control)?;
     let target_predecessors = if target_loads.is_empty() && open_exit_target_loads.is_empty() {
@@ -1005,6 +1041,9 @@ fn function_facts(
         site_depths: observation.site_depths,
         level_drops: swept.level_drops,
         float_sites: swept.float_sites,
+        holes,
+        alternate_links: swept.alternate_links,
+        keeps_sp: observation.keeps_sp,
     })
 }
 
@@ -1043,6 +1082,8 @@ impl FunctionFacts {
             + self.unresolved_registers.len() * size_of::<(u32, [Option<u32>; 32])>()
             + self.level_drops.capacity() * size_of::<(u32, LevelDrop)>()
             + self.float_sites.capacity() * size_of::<u32>()
+            + self.holes.capacity() * size_of::<(u32, Reason)>()
+            + self.alternate_links.capacity() * size_of::<u32>()
     }
 }
 
@@ -1177,6 +1218,17 @@ impl Analysis {
         Ok(values)
     }
 
+    /// Whether the psABI's preserved-register contract holds across
+    /// `transfer` of `facts`: it links `ra`, or links `t0` to a callee that
+    /// keeps `sp`.
+    pub(crate) fn preserves(&self, facts: &FunctionFacts, transfer: &Transfer) -> bool {
+        facts.alternate_links.binary_search(&transfer.site).is_err()
+            || transfer
+                .target
+                .and_then(|target| self.functions.get(&target))
+                .is_some_and(|callee| callee.keeps_sp)
+    }
+
     fn in_code(&self, address: u32) -> bool {
         self.code
             .iter()
@@ -1229,6 +1281,7 @@ impl Walk<'_, '_, '_> {
             self.unresolved.insert((address, Reason::Unframed));
             0
         });
+        self.unresolved.extend(facts.holes.iter().copied());
         self.stack.push(key);
         // The deepest point of this function alone is its frame.
         let mut deepest = (frame, Vec::new());
@@ -1240,6 +1293,11 @@ impl Walk<'_, '_, '_> {
                 && transfer.target == Some(address)
                 && facts.terminal_recursive_callees;
             if terminal && direct_self {
+                continue;
+            }
+            if !self.analysis.preserves(facts, transfer) {
+                self.unresolved
+                    .insert((transfer.site, Reason::UnpreservedCall));
                 continue;
             }
             let targets: Vec<u32> = match (transfer.target, self.resolutions.get(transfer.site)) {

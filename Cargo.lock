@@ -8,7 +8,7 @@ version = "0.27.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e567177890eb1617b1f774005b66b26b2377afd138a2ca37aae7d8f0c81429d4"
 dependencies = [
- "gimli 0.34.0",
+ "gimli",
  "rustc-demangle",
 ]
 
@@ -113,9 +113,9 @@ checksum = "4c7f02d4ea65f2c1853089ffd8d2787bdbc63de2f0d29dedbcf8ccdfa0ccd4cf"
 
 [[package]]
 name = "base64"
-version = "0.22.1"
+version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
+checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bitflags"
@@ -751,17 +751,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "espflash"
-version = "4.5.0"
+name = "esp-metadata-generated"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5651fc2710ac2e1b1d0f26e19cb68899d05832bf82974acab04e37805499132"
+checksum = "911aadae41ec99104efa865bd0b6e486b4b735999f9b571963748a46d16495ab"
+
+[[package]]
+name = "espflash"
+version = "4.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "470053a0b1671c0d2c47b69000daceb8d79cedf0ad0b13990bf137ef8ddbe5cb"
 dependencies = [
  "base64",
  "bitflags 2.13.1",
  "bytemuck",
  "esp-idf-part",
+ "esp-metadata-generated",
  "flate2",
- "gimli 0.32.3",
+ "gimli",
  "libc",
  "log",
  "md-5 0.11.0",
@@ -778,12 +785,6 @@ dependencies = [
  "thiserror",
  "toml",
 ]
-
-[[package]]
-name = "fallible-iterator"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
 
 [[package]]
 name = "fastrand"
@@ -880,21 +881,13 @@ dependencies = [
 
 [[package]]
 name = "gimli"
-version = "0.32.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e629b9b98ef3dd8afe6ca2bd0f89306cec16d43d907889945bc5d6687f2f13c7"
-dependencies = [
- "fallible-iterator",
- "indexmap",
- "stable_deref_trait",
-]
-
-[[package]]
-name = "gimli"
 version = "0.34.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
 dependencies = [
+ "fnv",
+ "hashbrown",
+ "indexmap",
  "stable_deref_trait",
 ]
 
@@ -1268,16 +1261,14 @@ dependencies = [
 
 [[package]]
 name = "object"
-version = "0.39.1"
+version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
+checksum = "dd229a0361b9d0d4396176e02d65897f487eebeab7caa6d443855ee152ca0b9c"
 dependencies = [
  "crc32fast",
- "flate2",
  "hashbrown",
  "indexmap",
  "memchr",
- "ruzstd",
 ]
 
 [[package]]
@@ -1879,7 +1870,7 @@ dependencies = [
  "aes",
  "heapless",
  "oer-hil-services-aes",
- "oer-protocols-hil-agent",
+ "oer-protocols-hil-protocol",
  "oer-tools-hil-harness",
 ]
 
@@ -1888,7 +1879,7 @@ name = "oer-hil-scenarios-radio-pair"
 version = "0.1.0"
 dependencies = [
  "oer-hil-services-radio-pair",
- "oer-protocols-hil-agent",
+ "oer-protocols-hil-protocol",
  "oer-tools-hil-harness",
  "serde",
  "serde_json",
@@ -1899,7 +1890,7 @@ name = "oer-hil-scenarios-timer-facts"
 version = "0.1.0"
 dependencies = [
  "oer-hil-services-timer-facts",
- "oer-protocols-hil-agent",
+ "oer-protocols-hil-protocol",
  "oer-tools-hil-harness",
  "serde_json",
 ]
@@ -2461,7 +2452,6 @@ name = "oer-tools-analysis-blobray-analysis"
 version = "0.1.0"
 dependencies = [
  "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-riscv-analysis",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
 ]
@@ -2474,8 +2464,8 @@ dependencies = [
  "oer-tools-analysis-blobray-analysis",
  "oer-tools-analysis-blobray-artifacts",
  "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-blobray-verification",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-analysis",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
@@ -2483,7 +2473,6 @@ dependencies = [
  "rustc-demangle",
  "serde",
  "serde_json",
- "tempfile",
  "toml",
 ]
 
@@ -2502,41 +2491,9 @@ dependencies = [
 name = "oer-tools-analysis-blobray-domain"
 version = "0.1.0"
 dependencies = [
+ "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-model",
  "serde",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "oer-tools-analysis-blobray-linker"
-version = "0.1.0"
-dependencies = [
- "object",
- "oer-tools-analysis-blobray-application",
- "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-riscv-model",
- "oer-tools-os-process",
- "rustix",
- "sha2 0.10.9",
- "tempfile",
-]
-
-[[package]]
-name = "oer-tools-analysis-blobray-riscv"
-version = "0.1.0"
-dependencies = [
- "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-riscv-decode",
- "oer-tools-analysis-riscv-lift",
- "oer-tools-analysis-riscv-model",
-]
-
-[[package]]
-name = "oer-tools-analysis-blobray-verification"
-version = "0.1.0"
-dependencies = [
- "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-riscv-model",
 ]
 
 [[package]]
@@ -2548,14 +2505,14 @@ dependencies = [
  "oer-chips-family-facts",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-blobray-riscv",
+ "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
+ "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "serde",
  "serde_json",
  "tempfile",
- "toml",
 ]
 
 [[package]]
@@ -2563,8 +2520,18 @@ name = "oer-tools-analysis-elf"
 version = "0.1.0"
 dependencies = [
  "addr2line",
- "gimli 0.34.0",
+ "gimli",
  "object",
+]
+
+[[package]]
+name = "oer-tools-analysis-function-identity"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "oer-tools-analysis-elf",
+ "serde",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2578,7 +2545,6 @@ dependencies = [
 name = "oer-tools-analysis-riscv-decode"
 version = "0.1.0"
 dependencies = [
- "oer-tools-os-toolchain",
  "rv-asm",
  "tempfile",
 ]
@@ -2632,9 +2598,9 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-tools-os-process",
+ "oer-tools-repository-checkout",
  "rustix",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -2647,14 +2613,16 @@ dependencies = [
  "oer-tools-image-build",
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
- "oer-tools-lab-arbiter",
  "oer-tools-lab-client",
  "oer-tools-lab-model",
+ "oer-tools-lab-records",
+ "oer-tools-os-clock",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
+ "oer-tools-repository-checkout",
  "postcard-schema",
  "serde",
  "serde_json",
- "toml",
 ]
 
 [[package]]
@@ -2662,8 +2630,12 @@ name = "oer-tools-hil-link"
 version = "0.1.0"
 dependencies = [
  "mio",
+ "oer-portable-clock",
  "oer-portable-diagnostics",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
  "oer-protocols-hil-protocol",
+ "oer-tools-os-clock",
  "oer-tools-os-process",
  "postcard",
  "postcard-schema",
@@ -2689,7 +2661,8 @@ dependencies = [
  "oer-tools-image-esp-idf",
  "oer-tools-os-durable",
  "oer-tools-os-process",
- "oer-tools-os-toolchain",
+ "oer-tools-repository-checkout",
+ "oer-tools-repository-toolchain",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2727,8 +2700,8 @@ dependencies = [
  "oer-tools-image-stack",
  "oer-tools-os-durable",
  "oer-tools-os-process",
- "oer-tools-os-toolchain",
  "oer-tools-pins-artifacts",
+ "oer-tools-repository-toolchain",
  "rustc-demangle",
  "serde",
  "serde_json",
@@ -2745,18 +2718,20 @@ dependencies = [
  "oer-chips-family-facts",
  "oer-portable-diagnostics",
  "oer-portable-trace",
- "oer-tools-analysis-elf",
  "oer-tools-chip-profile",
  "oer-tools-hil-link",
  "oer-tools-image-build",
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
  "oer-tools-image-esp-idf",
- "oer-tools-lab-arbiter",
  "oer-tools-lab-client",
  "oer-tools-lab-model",
- "oer-tools-os-command-tree",
+ "oer-tools-lab-records",
+ "oer-tools-os-clock",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
+ "oer-tools-repository-checkout",
+ "oer-tools-repository-command-tree",
  "serde_json",
  "tempfile",
 ]
@@ -2769,6 +2744,7 @@ dependencies = [
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
+ "oer-tools-repository-checkout",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2790,13 +2766,14 @@ name = "oer-tools-image-linker"
 version = "0.1.0"
 dependencies = [
  "oer-tools-image-checks",
+ "oer-tools-os-process",
 ]
 
 [[package]]
 name = "oer-tools-image-stack"
 version = "0.1.0"
 dependencies = [
- "clap",
+ "gimli",
  "object",
  "oer-chips-family-facts",
  "oer-portable-riscv",
@@ -2806,7 +2783,6 @@ dependencies = [
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-analysis-riscv-program",
- "oer-tools-chip-profile",
  "serde",
  "tempfile",
  "toml",
@@ -2817,11 +2793,11 @@ name = "oer-tools-lab-arbiter"
 version = "0.1.0"
 dependencies = [
  "oer-tools-lab-model",
+ "oer-tools-lab-records",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -2829,12 +2805,10 @@ name = "oer-tools-lab-board"
 version = "0.1.0"
 dependencies = [
  "espflash",
- "hex",
  "oer-chips-family-facts",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-lab-model",
- "oer-tools-lab-router",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-os-serial",
@@ -2856,22 +2830,26 @@ dependencies = [
  "oer-tools-lab-client",
  "oer-tools-lab-fixture",
  "oer-tools-lab-model",
- "oer-tools-os-command-tree",
+ "oer-tools-lab-records",
+ "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
- "oer-tools-os-toolchain",
+ "oer-tools-repository-checkout",
+ "oer-tools-repository-command-tree",
+ "oer-tools-repository-toolchain",
  "rustix",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
 name = "oer-tools-lab-client"
 version = "0.1.0"
 dependencies = [
- "oer-tools-lab-arbiter",
  "oer-tools-lab-model",
+ "oer-tools-lab-records",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
+ "oer-tools-repository-checkout",
  "serde",
  "serde_json",
 ]
@@ -2889,6 +2867,7 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "oer-tools-os-durable",
  "oer-tools-os-process",
+ "oer-tools-repository-checkout",
  "rustix",
  "serde",
  "serde_json",
@@ -2900,12 +2879,10 @@ dependencies = [
 name = "oer-tools-lab-fixture-helpers"
 version = "0.1.0"
 dependencies = [
- "clap",
  "libc",
  "oer-tools-lab-fixture",
  "oer-tools-os-process",
  "rustix",
- "serde",
  "serde_json",
 ]
 
@@ -2932,9 +2909,17 @@ dependencies = [
  "oer-tools-os-durable",
  "serde",
  "serde_json",
- "tempfile",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "oer-tools-lab-records"
+version = "0.1.0"
+dependencies = [
+ "oer-tools-lab-model",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2942,15 +2927,13 @@ name = "oer-tools-lab-router"
 version = "0.1.0"
 dependencies = [
  "hex",
- "oer-tools-lab-client",
  "oer-tools-lab-model",
- "oer-tools-os-durable",
+ "oer-tools-lab-records",
  "oer-tools-os-process",
  "rustix",
  "serde",
  "serde_json",
  "shlex",
- "tempfile",
  "toml",
  "zeroize",
 ]
@@ -2965,44 +2948,42 @@ dependencies = [
  "oer-tools-lab-board",
  "oer-tools-lab-client",
  "oer-tools-lab-model",
+ "oer-tools-lab-records",
  "oer-tools-lab-router",
+ "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "rustix",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
-name = "oer-tools-os-command-tree"
+name = "oer-tools-os-clock"
 version = "0.1.0"
 dependencies = [
- "clap",
- "serde",
- "serde_json",
+ "oer-portable-clock",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
 ]
 
 [[package]]
 name = "oer-tools-os-durable"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tempfile",
 ]
 
 [[package]]
 name = "oer-tools-os-process"
 version = "0.1.0"
 dependencies = [
- "clap",
  "libc",
  "rustix",
- "serde_json",
  "signal-hook",
- "tempfile",
 ]
 
 [[package]]
@@ -3010,15 +2991,6 @@ name = "oer-tools-os-serial"
 version = "0.1.0"
 dependencies = [
  "serialport",
-]
-
-[[package]]
-name = "oer-tools-os-toolchain"
-version = "0.1.0"
-dependencies = [
- "oer-tools-os-durable",
- "oer-tools-os-process",
- "tempfile",
 ]
 
 [[package]]
@@ -3039,31 +3011,9 @@ name = "oer-tools-pins-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
- "oer-tools-os-command-tree",
+ "oer-tools-os-process",
  "oer-tools-pins-artifacts",
-]
-
-[[package]]
-name = "oer-tools-probe-codegen"
-version = "0.1.0"
-dependencies = [
- "object",
- "oer-tools-analysis-elf",
- "oer-tools-os-toolchain",
- "proc-macro2",
- "quote",
- "serde",
- "serde_json",
- "syn 2.0.119",
- "tempfile",
-]
-
-[[package]]
-name = "oer-tools-probe-macros"
-version = "0.1.0"
-dependencies = [
- "oer-tools-probe-codegen",
- "syn 2.0.119",
+ "oer-tools-repository-command-tree",
 ]
 
 [[package]]
@@ -3071,9 +3021,10 @@ name = "oer-tools-registers-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
- "oer-tools-os-command-tree",
  "oer-tools-os-process",
  "oer-tools-registers-generate",
+ "oer-tools-repository-checkout",
+ "oer-tools-repository-command-tree",
 ]
 
 [[package]]
@@ -3097,10 +3048,11 @@ dependencies = [
  "oer-tools-analysis-riscv-model",
  "oer-tools-os-durable",
  "oer-tools-os-process",
- "oer-tools-os-toolchain",
  "oer-tools-pins-artifacts",
  "oer-tools-registers-contracts",
  "oer-tools-registers-model",
+ "oer-tools-repository-checkout",
+ "oer-tools-repository-toolchain",
  "serde",
  "serde_json",
  "tempfile",
@@ -3125,6 +3077,33 @@ name = "oer-tools-regulatory-generate"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "oer-tools-os-process",
+ "tempfile",
+]
+
+[[package]]
+name = "oer-tools-repository-checkout"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "oer-tools-os-process",
+ "tempfile",
+]
+
+[[package]]
+name = "oer-tools-repository-command-tree"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-tools-repository-toolchain"
+version = "0.1.0"
+dependencies = [
+ "oer-tools-os-process",
  "tempfile",
 ]
 
@@ -3133,9 +3112,9 @@ name = "oer-tools-test-layers"
 version = "0.1.0"
 dependencies = [
  "cargo-platform",
+ "oer-tools-os-durable",
  "proc-macro2",
  "syn 2.0.119",
- "tempfile",
  "toml",
 ]
 
@@ -3157,17 +3136,16 @@ dependencies = [
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-chip-profile",
- "oer-tools-image-build",
- "oer-tools-os-command-tree",
- "oer-tools-os-durable",
  "oer-tools-os-process",
- "oer-tools-os-toolchain",
  "oer-tools-pins-artifacts",
- "oer-tools-probe-codegen",
  "oer-tools-registers-model",
+ "oer-tools-repository-checkout",
+ "oer-tools-repository-command-tree",
+ "oer-tools-repository-toolchain",
  "oer-tools-vendor-lineage",
  "oer-tools-vendor-provenance",
  "serde",
@@ -3182,7 +3160,7 @@ dependencies = [
  "hex",
  "object",
  "oer-tools-analysis-elf",
- "oer-tools-vendor-provenance",
+ "oer-tools-analysis-function-identity",
  "serde",
  "sha2 0.10.9",
 ]
@@ -3191,49 +3169,14 @@ dependencies = [
 name = "oer-tools-vendor-provenance"
 version = "0.1.0"
 dependencies = [
- "hex",
  "oer-tools-analysis-elf",
+ "oer-tools-analysis-function-identity",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "oer-tools-registers-model",
- "sha2 0.10.9",
+ "oer-tools-repository-checkout",
  "tempfile",
  "toml",
-]
-
-[[package]]
-name = "oer-tools-vendor-scenario"
-version = "0.1.0"
-dependencies = [
- "clap",
- "object",
- "oer-chips-esp32s31-knowledge",
- "oer-tools-analysis-blobray-application",
- "oer-tools-analysis-blobray-domain",
- "oer-tools-analysis-blobray-linker",
- "oer-tools-analysis-blobray-riscv",
- "oer-tools-analysis-blobray-verification",
- "oer-tools-analysis-elf",
- "oer-tools-analysis-riscv-lift",
- "oer-tools-analysis-riscv-model",
- "oer-tools-image-build",
- "oer-tools-image-esp-idf",
- "oer-tools-os-durable",
- "oer-tools-os-process",
- "oer-tools-pins-artifacts",
- "oer-tools-probe-codegen",
- "oer-tools-registers-model",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
-]
-
-[[package]]
-name = "oer-tools-vendor-scenario-cli"
-version = "0.1.0"
-dependencies = [
- "oer-tools-vendor-scenario",
 ]
 
 [[package]]
@@ -3469,15 +3412,6 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
-
-[[package]]
-name = "ruzstd"
-version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
-dependencies = [
- "twox-hash",
-]
 
 [[package]]
 name = "rv-asm"
@@ -3952,12 +3886,6 @@ dependencies = [
  "termcolor",
  "toml",
 ]
-
-[[package]]
-name = "twox-hash"
-version = "2.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "typenum"

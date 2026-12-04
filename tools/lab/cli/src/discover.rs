@@ -9,7 +9,7 @@ mod doctor;
 use discovery as discover;
 
 use crate::Result;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 
 #[derive(clap::Parser)]
 #[command(name = "cargo stand", no_binary_name = true)]
@@ -32,6 +32,7 @@ pub(crate) enum StandCli {
 }
 
 pub(crate) fn stand(
+    parent: oer_tools_os_process::Parent,
     ctx: &Checkout,
     owner: impl FnOnce() -> Result<String>,
     cli: StandCli,
@@ -42,7 +43,7 @@ pub(crate) fn stand(
             blink: Some(target),
             ..
         } => {
-            let stand = Stand::load(&path)?;
+            let stand = Stand::load(&oer_tools_os_durable::Host, &path)?;
             let (hub, port) = blink(&stand, &target, owner()?)?;
             println!(
                 "{}:{port} was off for {} s",
@@ -57,7 +58,7 @@ pub(crate) fn stand(
             // The ROM prints its reset reason before the board's own USB
             // enumerates; the board leaving USB, returning and reading a
             // power-on reset through its JTAG is the proof.
-            let stand = Stand::load(&path)?;
+            let stand = Stand::load(&oer_tools_os_durable::Host, &path)?;
             let after =
                 verify_power(&stand, &board, owner()?).map_err(|why| format!("{board}: {why}"))?;
             println!(
@@ -67,12 +68,12 @@ pub(crate) fn stand(
             );
         }
         StandCli::Discover { .. } => {
-            let stand = Stand::load(&path)?;
+            let stand = Stand::load(&oer_tools_os_durable::Host, &path)?;
             print!("{}", discover::describe(&stand, &discover::report(&stand)?));
         }
         StandCli::Doctor => {
             let mut failed = false;
-            for check in doctor::doctor(&ctx.root, &path) {
+            for check in doctor::doctor(parent, &ctx.root, &path) {
                 match &check.failure {
                     None => println!("PASS {}", check.name),
                     Some(failure) => {
@@ -98,7 +99,7 @@ fn blink<'a>(
     owner: String,
 ) -> Result<(&'a oer_tools_lab_model::Hub, u8)> {
     let (hub, port) = discover::blink_target(stand, target)?;
-    let mut claims = vec![oer_tools_lab_arbiter::claims::Claim::hub_port(
+    let mut claims = vec![oer_tools_lab_records::claims::Claim::hub_port(
         &hub.usb2, port,
     )];
     if let Some(board) = stand.boards.iter().find(|board| {
@@ -107,7 +108,7 @@ fn blink<'a>(
             .as_ref()
             .is_some_and(|place| place.hub == hub.id && place.port == u32::from(port))
     }) {
-        claims.push(oer_tools_lab_arbiter::claims::Claim::board(
+        claims.push(oer_tools_lab_records::claims::Claim::board(
             &board.device_id()?,
         ));
     }
@@ -138,7 +139,7 @@ fn verify_power(
     let mut lease = crate::service::lease(
         owner,
         format!("stand discover --verify-power {query}"),
-        vec![oer_tools_lab_arbiter::claims::Claim::board(
+        vec![oer_tools_lab_records::claims::Claim::board(
             &board.device_id()?,
         )],
     )?;

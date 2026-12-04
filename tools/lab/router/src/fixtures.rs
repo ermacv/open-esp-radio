@@ -24,8 +24,8 @@ fn stand_text(lab: &Path) -> impl Fn(&str, &str) -> Option<String> {
 }
 
 /// The equipment the stand file at `lab` reaches over SSH: the lab router
-/// and the air observer.
-pub fn probe_remote(lab: &Path) -> Vec<Fixture> {
+/// and the air observer, probed by `ssh` under `parent`.
+pub fn probe_remote(parent: oer_tools_os_process::Parent, lab: &Path) -> Vec<Fixture> {
     let text = stand_text(lab);
     let mut hosts = Vec::new();
     if let Some(target) = text("router", "ssh_target") {
@@ -38,7 +38,7 @@ pub fn probe_remote(lab: &Path) -> Vec<Fixture> {
     std::thread::scope(|scope| {
         hosts
             .iter()
-            .map(|(role, target)| scope.spawn(move || openwrt(role, target)))
+            .map(|(role, target)| scope.spawn(move || openwrt(parent, role, target)))
             .collect::<Vec<_>>()
             .into_iter()
             .filter_map(|probe| probe.join().ok())
@@ -46,7 +46,7 @@ pub fn probe_remote(lab: &Path) -> Vec<Fixture> {
     })
 }
 
-fn openwrt(role: &str, target: &str) -> Fixture {
+fn openwrt(parent: oer_tools_os_process::Parent, role: &str, target: &str) -> Fixture {
     let mut fixture = Fixture {
         role: role.to_owned(),
         name: target.to_owned(),
@@ -61,7 +61,8 @@ for i in $(iw dev | awk '$1 == "Interface" {print $2}'); do
   iw dev "$i" info | awk '$1 == "type" || $1 == "channel"'
   iw dev "$i" survey dump
 done"#;
-    let output = crate::ssh::Ssh::new(target).and_then(|ssh| ssh.output(script, SSH_TIMEOUT));
+    let output =
+        crate::ssh::Ssh::new(parent, target).and_then(|ssh| ssh.output(script, SSH_TIMEOUT));
     match output {
         Ok(output) if output.status.success() => {
             let text = String::from_utf8_lossy(&output.stdout);

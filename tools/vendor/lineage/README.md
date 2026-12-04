@@ -25,7 +25,10 @@ repeated `--archive` paths give the revisions in order.
 For each adjacent pair, evidence is applied from strongest to weakest. Every
 step pairs only functions that are still unpaired on both sides:
 
-1. the same symbol name, unique in both revisions;
+1. the same symbol name, unique in both revisions; then the same symbol name
+   in the same archive member, the two unique together among all the
+   functions of each side, so that the statics of one name in several
+   members pair each by its member;
 2. the same normalized body, unique among the unpaired functions;
 3. the call graph: paired callers vote for the callees at corresponding call
    positions. Call lists of equal length correspond position by position.
@@ -37,13 +40,20 @@ step pairs only functions that are still unpaired on both sides:
    `--minimum-similarity-ppm` with a `--similarity-margin-ppm` lead over the
    next candidate in both directions, or else at least
    `--dominant-minimum-ppm` while `--dominance-ratio` times the next
-   candidate in both directions (a rewritten function with no close rival);
+   candidate in both directions (a rewritten function with no close rival).
+   A score the next candidate equals is a tie and pairs nothing, whatever
+   the margin and the ratio. Each function is compared with its prefiltered
+   candidates only: the unpaired functions whose size is comparable (the
+   larger at most twice the smaller and sixteen bytes) and whose
+   four-instruction shingles best overlap its own, six of them and every
+   further one whose overlap equals the sixth's;
 5. the neighbourhood: an unpaired function is expected among the callees of
    its paired callers' counterparts and the callers of its paired callees'
    counterparts. Each such relation supports a candidate. The candidate with
    the most support, then the most similar body of at least
    `--neighbourhood-minimum-ppm`, is accepted only when no other candidate
-   has equal support within the similarity margin, and only as a mutual best.
+   has equal support within the similarity margin, nor equal support and
+   equal similarity whatever the margin, and only as a mutual best.
    This separates identical bodies, such as small getters, by where they are
    called.
 
@@ -52,15 +62,18 @@ the candidate pools, so a later round can pair a function whose closest
 rival has since been paired elsewhere, and a call-graph or neighbourhood vote
 can use pairs found by similarity.
 
-Bodies are compared by the vendor fingerprint of
-[`oer-tools-vendor-provenance`](../provenance/README.md), the one that
+Pairing is the correspondence of
+[`oer-tools-analysis-function-identity`](../../analysis/function-identity/README.md)
+by symbol names, and bodies are compared by its fingerprint, the one that
 registers cited vendor functions: it masks exactly the bits that each RISC-V
 relocation resolves at link time. Opcodes, registers, relocation types and
 branch targets inside the function stay significant; target symbol names do
 not. Similarity is the longest common subsequence of its per-instruction
 tokens relative to both lengths.
 
-Ambiguity is never resolved by choice. Duplicate names or bodies stay
+Ambiguity is never resolved by choice or by place
+([correspondence](../../analysis/function-identity/README.md#correspondence)).
+Duplicate names or bodies stay
 unpaired unless their neighbourhoods tell them apart, and competing votes or
 tied candidates leave functions unpaired. A function that first appears after
 the named revision, or whose chain breaks, has no recovered name and needs a
@@ -80,8 +93,9 @@ identifier.
   evidence and body similarity of every step since that origin (`steps`), and
   its complete pairing chain whether or not a source name exists (`chain`),
   which follows a function across revisions that are all obfuscated;
-- `--names`: compact TOML map from each recovered generated name to its source
-  name, origin revision, weakest evidence and lowest body similarity;
+- `--names`: compact TOML map (schema 2) from each recovered generated name to
+  its source name, origin revision, weakest evidence and lowest body
+  similarity;
 - `--redefine-syms`: `generated source` lines for
   `llvm-objcopy --redefine-syms`, which renames the symbols of the last archive
   for disassembly.

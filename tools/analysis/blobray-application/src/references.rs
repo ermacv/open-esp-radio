@@ -125,9 +125,12 @@ impl<'m> Targets<'m> {
         let end = self
             .entries
             .partition_point(|target| target.address <= address);
+        // INVARIANT: both bounds are partition points of the same sorted
+        // table, so `start <= end <= len`. Removed by a range type made only
+        // from such points.
         self.entries.get(start..end).ok_or_else(|| {
             oer_tools_analysis_riscv_model::Error::new(
-                oer_tools_analysis_riscv_model::ErrorCode::Integrity,
+                oer_tools_analysis_riscv_model::ErrorCode::Invariant,
                 "invalid target index range",
             )
         })

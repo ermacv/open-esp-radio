@@ -99,7 +99,10 @@ fn objects(executable: &Executable) -> Vec<ObjectInventory> {
     oer_tools_analysis_blobray_application::captured::inventory(
         executable,
         &WorkingMemory::new(16 * 1024 * 1024).unwrap(),
-        &mut Limits::new(DEFAULT_WORK_UNITS, std::time::Duration::from_secs(30)),
+        &mut Limits::new(
+            DEFAULT_WORK_UNITS,
+            std::time::Instant::now() + std::time::Duration::from_secs(30),
+        ),
     )
     .unwrap()
     .objects
@@ -123,7 +126,10 @@ fn read(request: &DataRequest, executables: &[Executable], memory: u64) -> Resul
         request,
         executables,
         &WorkingMemory::new(memory).unwrap(),
-        &mut Limits::new(DEFAULT_WORK_UNITS, std::time::Duration::from_secs(30)),
+        &mut Limits::new(
+            DEFAULT_WORK_UNITS,
+            std::time::Instant::now() + std::time::Duration::from_secs(30),
+        ),
     )
 }
 

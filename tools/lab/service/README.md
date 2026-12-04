@@ -6,6 +6,7 @@ holds its queue, its leases and every access to its hardware. `cargo stand`,
 scenarios and their own commands, judge results, and ask the service for
 every lease and every operation on a board, a hub port or the router. They
 build against its protocol and client ([`oer-tools-lab-client`](../client/README.md))
+and the records they exchange ([`oer-tools-lab-records`](../records/README.md))
 only: the service, the board drivers and the router's SSH stay out of their
 builds (`oer-tools-test-layers` checks the lock). The tools are trusted: nothing
 keeps a process from opening a port or the router's SSH itself, and nothing
@@ -83,6 +84,10 @@ releases its lease hears the end once every recovery ended, with each
 resource left unavailable and why; `cargo hil`, `cargo fw` and `cargo stand
 lease` fail on such an end. A recovery has a deadline (180 s); one past it
 leaves the resource unavailable, untouched until the driver returns. A
+driver that panics confirms nothing: its resource is left unavailable for
+that, with an unknown emission, and no longer counts as recovering, so a
+person returns it (`cargo stand devices release <board> --confirm …`) as
+any unavailable resource. A
 driver has returned before its confirmation makes the resource ready, so
 the next lease's end never finds the earlier recovery still running. A grant
 the service could not persist is refused. A restart ends every lease still
@@ -101,9 +106,9 @@ the air, shared at least.
 - **Boards.** Each board has one owner in the service: its operations take
   turns in the order they asked (two operations of one lease never drive one
   board at once). After a lease, a board that resets over its USB
-  Serial/JTAG (`usb-jtag-rts`) is reset into its image, which stops what
-  the lease left running; it is ready again whatever the reset did, and a
-  failed reset is only logged. Any other board (an ESP32-C5, reset only by
+  Serial/JTAG (`usb-jtag-rts`, wherever its ladder lists it) is reset into
+  its image over RTS, which stops what the lease left running; it is ready
+  again whatever the reset did, and a failed reset is only logged. Any other board (an ESP32-C5, reset only by
   JTAG and power) is not reset: it is ready at once. A release that
   answers without an unavailable resource does not confirm a reset.
 

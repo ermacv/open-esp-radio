@@ -129,19 +129,19 @@ impl TableEntries for ReadOnlyTables<'_, '_> {
     }
 }
 
+/// The ULEB128 value at `at`, refused when it does not fit 64 bits: a frame
+/// read with its high bits lost would be a bound too low.
 fn uleb128(bytes: &[u8], at: &mut usize) -> Result<u64> {
-    let mut value = 0u64;
-    for shift in (0..64).step_by(7) {
-        let byte = *bytes
-            .get(*at)
-            .ok_or_else(|| invalid("truncated .stack_sizes entry"))?;
-        *at += 1;
-        value |= u64::from(byte & 0x7f) << shift;
-        if byte & 0x80 == 0 {
-            return Ok(value);
-        }
-    }
-    Err(invalid("oversized .stack_sizes value"))
+    let truncated = || invalid("truncated .stack_sizes entry");
+    let mut rest =
+        gimli::EndianSlice::new(bytes.get(*at..).ok_or_else(truncated)?, gimli::LittleEndian);
+    let before = rest.len();
+    let value = gimli::leb128::read::unsigned(&mut rest).map_err(|error| match error {
+        gimli::Error::BadUnsignedLeb128 => invalid(".stack_sizes value wider than 64 bits"),
+        _ => truncated(),
+    })?;
+    *at += before - rest.len();
+    Ok(value)
 }
 
 /// The compiler's frame record of each function: `.stack_sizes` entries of a
@@ -201,6 +201,9 @@ pub(crate) struct Observation {
     /// The deepest entry-relative `sp`, unless some `sp` value is not entry-relative.
     pub depth: Option<u64>,
     pub complete: bool,
+    /// The complete graph never moves `sp` from its entry value: every
+    /// return leaves it there, whichever register it returns through.
+    pub keeps_sp: bool,
     pub expression_limited: bool,
     pub limit_events: [u64; 2],
     /// Transfers whose target the value analysis resolved.
@@ -274,7 +277,7 @@ impl OpenGraph {
         ledger: &mut Ledger<'_>,
         control: &mut dyn RunControl,
     ) -> Result<()> {
-        if oer_tools_analysis_riscv_analysis::writes::closes_local_graph(record) {
+        if oer_tools_analysis_riscv_analysis::closes_local_graph(record) {
             return Ok(());
         }
         let (site, eligible) = match record {
@@ -303,6 +306,7 @@ impl OpenGraph {
 struct Observer<'l, 'm> {
     ledger: &'l mut Ledger<'m>,
     deepest: i64,
+    shallowest: i64,
     dynamic: bool,
     expression_limited: bool,
     unexpanded: Vec<u32>,
@@ -342,7 +346,10 @@ impl FunctionSink for Observer<'_, '_> {
                 value,
                 ..
             } => match value {
-                AbstractValue::EntryStack { offset } => self.deepest = self.deepest.min(*offset),
+                AbstractValue::EntryStack { offset } => {
+                    self.deepest = self.deepest.min(*offset);
+                    self.shallowest = self.shallowest.max(*offset);
+                }
                 _ => self.dynamic = true,
             },
             FunctionRecord::Transfer {
@@ -452,7 +459,8 @@ pub(crate) fn observing<R>(
     body: impl FnOnce(&mut Observe<'_>, &mut dyn RunControl) -> Result<R>,
 ) -> Result<R> {
     let file = image.file();
-    let view = ProgramView::new(image.bytes(), file, &[], memory, control)?;
+    let view = ProgramView::new(image.bytes(), file, &[], memory, control)?
+        .map_err(crate::outside_profile)?;
     let mut observe = |function: &Function,
                        jumps: &[KnownJump],
                        tables: &Tables<'_>,
@@ -465,6 +473,7 @@ pub(crate) fn observing<R>(
         let mut observer = Observer {
             ledger,
             deepest: 0,
+            shallowest: 0,
             dynamic: false,
             expression_limited: false,
             unexpanded: Vec::new(),
@@ -513,7 +522,9 @@ pub(crate) fn observing<R>(
                 .ledger
                 .push(&mut local_jumps, table.site() as u32, control)?;
         }
+        let keeps_sp = complete && observer.deepest == 0 && observer.shallowest == 0;
         Ok(Observation {
+            keeps_sp,
             expression_limited: observer.expression_limited,
             limit_events: summary.limit_events,
             depth,

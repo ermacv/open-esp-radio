@@ -9,21 +9,19 @@ publish = false
 description = "The stand: its file, its OpenWrt lab router and the SSH that reaches it"
 
 [dependencies]
-shlex = "=2.0.1"
-hex = "=0.4.3"
-oer-tools-lab-client = { path = "../client" }
+shlex = { workspace = true }
+hex = { workspace = true }
+oer-tools-lab-records = { path = "../records" }
 oer-tools-lab-model = { path = "../model" }
 oer-tools-os-process = { path = "../../os/process" }
-oer-tools-os-durable = { path = "../../os/durable" }
-serde_json = "1.0"
-rustix = { version = "=1.1.6", features = ["event"] }
-tempfile = "3"
-serde = { version = "1.0", features = ["derive"] }
-toml = "1.1"
-zeroize = "1.8.1"
+rustix = { workspace = true, features = ["event"] }
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
-tempfile = "=3.27.0"
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

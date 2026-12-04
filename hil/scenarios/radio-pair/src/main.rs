@@ -21,7 +21,6 @@
 )]
 
 use std::{
-    process::ExitCode,
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -32,7 +31,7 @@ use oer_hil_services_radio_pair::{
     Sent, SnapshotCold, SnapshotPage, SnapshotUp, Stall, Stood, Stop, Stopped, Target, Targeted,
     Turn, TurnKind, Turned, TurnedRf, Window, Windowed,
 };
-use oer_protocols_hil_agent::base::Service as _;
+use oer_protocols_hil_protocol::Service as _;
 use oer_tools_hil_harness::{Case, Cx, Failure, Role, Scenario, check};
 
 const RECEIVER: &str = "receiver";
@@ -275,18 +274,27 @@ mod figures;
 mod first_frame;
 mod level_restart;
 mod level_wait;
+mod restore_fields;
 mod ring_full;
 mod take_down;
 mod whole_list;
 
+/// The case of the receiver built with `restore-fields`: the restore
+/// slot's fields at each point of two boots.
+const RESTORE: [Case; 1] = [Case {
+    name: "restore-fields",
+    run: restore_fields::restore_fields,
+}];
+
 /// The scenario's cases by the receiver's build.
-const GROUPS: [oer_tools_hil_harness::Group; 3] = [
+const GROUPS: [oer_tools_hil_harness::Group; 4] = [
     oer_tools_hil_harness::Group::for_role(RECEIVER, &[], &CASES),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
+    oer_tools_hil_harness::Group::for_role(RECEIVER, &["restore-fields"], &RESTORE),
 ];
 
-fn main() -> ExitCode {
+fn main() -> oer_tools_hil_harness::Main {
     oer_tools_hil_harness::main(&SCENARIO, &GROUPS)
 }
 

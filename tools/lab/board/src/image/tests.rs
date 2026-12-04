@@ -1,9 +1,21 @@
+use std::sync::Arc;
+
+use oer_tools_os_durable::Memory;
+
 use super::*;
+
+/// Where the made-up store lies.
+const RECEIPTS: &str = "/data/oer/devices";
 
 const MAC: &str = "02:00:00:00:25:64";
 
 fn device() -> DeviceId {
     DeviceId::parse(MAC).unwrap()
+}
+
+/// The time a test's write begins at.
+fn at() -> SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_000_000)
 }
 
 fn receipt(image: &str) -> Receipt {
@@ -20,7 +32,7 @@ fn receipt(image: &str) -> Receipt {
 /// A write of `image` that the store committed as `Written`, as [`write`]
 /// leaves it once its transport wrote the flash.
 fn written<'a>(store: &'a Store, access: &'a DeviceId, image: &str) -> Written<'a> {
-    let generation = store.begin(access, "test").unwrap();
+    let generation = store.begin(access, "test", at()).unwrap();
     let receipt = receipt(image);
     store
         .commit(
@@ -43,8 +55,7 @@ fn written<'a>(store: &'a Store, access: &'a DeviceId, image: &str) -> Written<'
 
 #[test]
 fn a_confirmation_that_a_later_write_overtook_is_a_stale_write() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::at(directory.path().join("receipts"));
+    let store = Store::at(Arc::new(Memory::new()), RECEIPTS);
     let access = device();
     let a = written(&store, &access, "a");
     let b = written(&store, &access, "b");
@@ -57,11 +68,10 @@ fn a_confirmation_that_a_later_write_overtook_is_a_stale_write() {
 
 #[test]
 fn a_write_whose_flash_a_later_write_began_over_commits_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::at(directory.path().join("receipts"));
+    let store = Store::at(Arc::new(Memory::new()), RECEIPTS);
     let access = device();
-    let first = store.begin(&access, "first").unwrap();
-    let _second = store.begin(&access, "second").unwrap();
+    let first = store.begin(&access, "first", at()).unwrap();
+    let _second = store.begin(&access, "second", at()).unwrap();
     assert!(
         store
             .commit(
@@ -82,8 +92,7 @@ fn a_write_whose_flash_a_later_write_began_over_commits_nothing() {
 
 #[test]
 fn a_started_write_is_confirmed_once() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::at(directory.path().join("receipts"));
+    let store = Store::at(Arc::new(Memory::new()), RECEIPTS);
     let access = device();
     let a = written(&store, &access, "a");
     let generation = a.generation();
@@ -101,13 +110,12 @@ fn a_started_write_is_confirmed_once() {
 
 #[test]
 fn a_write_replaces_a_receipt_of_another_schema() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::at(directory.path().join("receipts"));
     let access = device();
-    std::fs::create_dir_all(directory.path().join("receipts")).unwrap();
-    std::fs::write(store.path(&access), br#"{"schema":1}"#).unwrap();
+    let fs = Memory::new();
+    let store = Store::at(Arc::new(fs.clone()), RECEIPTS);
+    fs.put(&store.path(&access), br#"{"schema":1}"#).unwrap();
     assert!(store.state(&access).is_err());
-    assert_eq!(store.begin(&access, "test").unwrap(), 1);
+    assert_eq!(store.begin(&access, "test", at()).unwrap(), 1);
     assert!(matches!(
         store.state(&access).unwrap(),
         Some(State::Writing { .. })
@@ -116,8 +124,7 @@ fn a_write_replaces_a_receipt_of_another_schema() {
 
 #[test]
 fn a_write_past_the_store_voids_what_the_board_is_said_to_carry() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = Store::at(directory.path());
+    let store = Store::at(Arc::new(Memory::new()), RECEIPTS);
     let access = device();
     written(&store, &access, "image").started().unwrap();
     assert!(matches!(
@@ -142,4 +149,22 @@ fn a_held_usb_write_leaves_the_start_to_its_caller_whatever_the_bundle_says() {
         After::StayInBootloader
     );
     assert_eq!(After::of(usb_start(false, Start::Reset)), After::HardReset);
+}
+
+#[test]
+fn a_clock_that_names_no_time_replaces_no_receipt() {
+    let store = Store::at(Arc::new(Memory::new()), RECEIPTS);
+    let access = device();
+    written(&store, &access, "a").started().unwrap();
+    let before = store.fs.0.read(&store.path(&access)).unwrap();
+    let unnamed = std::time::UNIX_EPOCH - std::time::Duration::from_secs(1);
+    let error = store.begin(&access, "test", unnamed).unwrap_err();
+    assert_eq!(
+        *error
+            .downcast::<oer_tools_os_durable::ClockError>()
+            .unwrap(),
+        oer_tools_os_durable::ClockError::BeforeEpoch(std::time::Duration::from_secs(1))
+    );
+    assert_eq!(store.fs.0.read(&store.path(&access)).unwrap(), before);
+    assert_eq!(store.started(&access).unwrap(), Some(receipt("a")));
 }

@@ -5,7 +5,7 @@
 //! Every supported chip has `chips/<id>/facts/chip.toml`, its chip layer:
 //! it extends the ISA of its harts and its family, and its module and board
 //! extend it. A [`Profile`] is the resolved facts of the chip's board and the
-//! image registry its chip layer holds (`[packages]`, `[[probe]]`).
+//! image registry its chip layer holds (`[packages]`).
 //! Everything else follows the id by convention
 //! (`hil/probes/<id>-<name>`, `chips/<id>/registers`), and a capability exists
 //! where its directory does.
@@ -67,9 +67,6 @@ pub struct Profile {
     pub facts: Facts,
     /// The chip's packages as the repository policies classify them.
     pub packages: Packages,
-    /// The Rust probe images of the chip's vendor comparison, in build
-    /// order (`hil/probes/<id>-*`).
-    pub probe: Vec<Probe>,
 }
 
 /// The image registry of a chip layer: the keys
@@ -79,8 +76,6 @@ pub struct Profile {
 struct Registry {
     #[serde(default)]
     packages: Packages,
-    #[serde(default)]
-    probe: Vec<Probe>,
 }
 
 /// The `[packages]` table: the chip's packages by the role the repository
@@ -110,16 +105,6 @@ pub struct Packages {
     pub bluetooth: Vec<String>,
 }
 
-/// One Rust probe image of the vendor comparison: the artifact role it
-/// serves and its package in `hil/probes/<id>-*`. Every probe
-/// compiles in the host's one firmware compile cache.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct Probe {
-    pub role: String,
-    pub package: String,
-}
-
 /// The repository's files, every read recorded in the caller's inputs.
 struct Tree<'a> {
     root: &'a Path,
@@ -130,7 +115,7 @@ impl Source for Tree<'_> {
     fn read(&mut self, path: &str) -> oer_chips_family_facts::Result<String> {
         let path = self.root.join(path);
         self.inputs
-            .read_to_string(&path)
+            .read_to_string(&oer_tools_os_durable::Host, &path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()).into())
     }
 
@@ -241,7 +226,6 @@ impl Profile {
         Ok(Self {
             facts,
             packages: registry.packages,
-            probe: registry.probe,
         })
     }
 
@@ -460,11 +444,7 @@ mod tests {
         let repository = repository();
         let path = repository.path().join("chips/esp32s31/facts/chip.toml");
         let source = std::fs::read_to_string(&path).unwrap();
-        std::fs::write(
-            &path,
-            source.replacen("[[probe]]\n", "[[probe]]\nimage-names = []\n", 1),
-        )
-        .unwrap();
+        std::fs::write(&path, format!("{source}\n[packages]\nimage-names = []\n")).unwrap();
         let error = Profile::load(repository.path(), "esp32s31")
             .unwrap_err()
             .to_string();

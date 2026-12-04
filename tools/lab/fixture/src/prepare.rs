@@ -12,8 +12,15 @@ use super::{
     SourceIdentity, model::PlannedArtifact,
 };
 use crate::Result;
+use oer_tools_os_process::Parent;
 
-pub fn build_plan(root: &Path, provider: Provider) -> Result<InstallPlan> {
+/// `provider`'s plan for the checkout at `root` in `fs`: which artifacts
+/// are there to prepare.
+pub fn build_plan(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    root: &Path,
+    provider: Provider,
+) -> Result<InstallPlan> {
     let artifacts = provider
         .artifact_specs()
         .iter()
@@ -21,7 +28,10 @@ pub fn build_plan(root: &Path, provider: Provider) -> Result<InstallPlan> {
             let source = root.join(artifact.source);
             PlannedArtifact {
                 role: artifact.role,
-                state: if source.is_file() {
+                state: if fs
+                    .metadata(&source)
+                    .is_ok_and(|source| source.kind == oer_tools_os_durable::Kind::File)
+                {
                     ArtifactState::PresentUnverified
                 } else {
                     ArtifactState::Missing
@@ -56,16 +66,18 @@ pub fn build_plan(root: &Path, provider: Provider) -> Result<InstallPlan> {
     })
 }
 
-pub fn prepare(root: &Path, provider: Provider, operator: &str) -> Result<PathBuf> {
+/// Prepare `provider`'s bundle; its helpers and Git start under `parent`.
+pub fn prepare(parent: Parent, root: &Path, provider: Provider, operator: &str) -> Result<PathBuf> {
     validate_operator(operator)?;
     let output = root.join("target/lab/fixture-install");
     fs::create_dir_all(&output)?;
-    let _lock = oer_tools_os_process::lock::FileLock::acquire(
+    let lock = oer_tools_os_process::lock::FileLock::acquire(
         &output.join("prepare.lock"),
         oer_tools_os_process::lock::Mode::Exclusive,
+        oer_tools_os_process::lock::Moved::Checkout,
     )?;
 
-    let source = source_identity(root)?;
+    let source = source_identity(parent, root)?;
     let temporary = tempfile::Builder::new()
         .prefix(&format!("{}-", provider.as_str()))
         .tempdir_in(&output)?;
@@ -100,7 +112,7 @@ pub fn prepare(root: &Path, provider: Provider, operator: &str) -> Result<PathBu
             mode: spec.mode,
         });
     }
-    validate_prepared_contract(provider, &artifact_directory, &artifacts)?;
+    validate_prepared_contract(parent, provider, &artifact_directory, &artifacts)?;
 
     let mut bundle = Bundle {
         schema: BUNDLE_SCHEMA,
@@ -115,16 +127,19 @@ pub fn prepare(root: &Path, provider: Provider, operator: &str) -> Result<PathBu
     bundle.generation = bundle_identity(&bundle)?;
     let final_directory = output.join(provider.as_str()).join(&bundle.generation);
     if final_directory.exists() {
-        validate_existing_bundle(&final_directory, &bundle)?;
+        validate_existing_bundle(parent, &final_directory, &bundle)?;
+        lock.release()?;
         return Ok(final_directory);
     }
     fs::create_dir_all(final_directory.parent().expect("generation parent"))?;
     write_json(&temporary.path().join("bundle.json"), &bundle)?;
     fs::rename(temporary.keep(), &final_directory)?;
+    lock.release()?;
     Ok(final_directory)
 }
 
 fn validate_prepared_contract(
+    parent: Parent,
     provider: Provider,
     directory: &Path,
     artifacts: &[Artifact],
@@ -161,10 +176,14 @@ fn validate_prepared_contract(
                 );
             }
             require_capabilities(
+                parent,
+                Helper::Prepared,
                 &directory.join("open-radio-net-client"),
                 provider.runtime_contract(),
             )?;
             require_capabilities(
+                parent,
+                Helper::Prepared,
                 &directory.join("open-radio-net"),
                 provider.runtime_contract(),
             )
@@ -172,30 +191,58 @@ fn validate_prepared_contract(
     }
 }
 
-fn require_capabilities(helper: &Path, expected: &str) -> Result<()> {
-    require_capabilities_with_timeout(helper, expected, std::time::Duration::from_secs(5))
+/// How long a helper may take to answer `capabilities`.
+const CAPABILITIES_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Which helper answers `capabilities`: it names the refusal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Helper {
+    /// One in a prepared bundle, before its installation.
+    Prepared,
+    /// One of an installed generation.
+    Installed,
 }
 
-fn require_capabilities_with_timeout(
+/// The `helper`'s runtime contract, `expected`: the thin line of its
+/// start, whose answer [`capabilities`] decides.
+pub(crate) fn require_capabilities(
+    parent: Parent,
+    which: Helper,
     helper: &Path,
     expected: &str,
-    timeout: std::time::Duration,
 ) -> Result<()> {
-    let output = oer_tools_os_process::output(
-        oer_tools_os_process::command(helper).arg("capabilities"),
-        Some(timeout),
-    )?;
+    capabilities(
+        which,
+        helper,
+        expected,
+        oer_tools_os_process::output(
+            parent,
+            oer_tools_os_process::Program::new(helper).arg("capabilities"),
+            CAPABILITIES_DEADLINE,
+        ),
+    )
+}
+
+/// The `helper`'s `answer` to `capabilities`: a success that prints
+/// `expected`; the start's own failure (a deadline passed) stays itself.
+fn capabilities(
+    which: Helper,
+    helper: &Path,
+    expected: &str,
+    answer: Result<std::process::Output>,
+) -> Result<()> {
+    let output = answer?;
     if !output.status.success() || String::from_utf8(output.stdout)?.trim() != expected {
-        return Err(format!(
-            "prepared helper has an incompatible runtime contract: {}",
-            helper.display()
-        )
-        .into());
+        let refusal = match which {
+            Helper::Prepared => "prepared helper has an incompatible runtime contract",
+            Helper::Installed => "installed helper failed non-hardware capabilities verification",
+        };
+        return Err(format!("{refusal}: {}", helper.display()).into());
     }
     Ok(())
 }
 
-fn validate_existing_bundle(directory: &Path, expected: &Bundle) -> Result<()> {
+fn validate_existing_bundle(parent: Parent, directory: &Path, expected: &Bundle) -> Result<()> {
     let actual: Bundle = serde_json::from_slice(&fs::read(directory.join("bundle.json"))?)?;
     if &actual != expected {
         return Err(format!("existing bundle identity mismatch: {}", directory.display()).into());
@@ -206,12 +253,14 @@ fn validate_existing_bundle(directory: &Path, expected: &Bundle) -> Result<()> {
         if !metadata.file_type().is_file()
             || metadata.len() != artifact.size_bytes
             || metadata.permissions().mode() & 0o777 != artifact.mode
-            || oer_tools_os_durable::sha256_file(&path)? != artifact.sha256
+            || oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path)?
+                != artifact.sha256
         {
             return Err(format!("existing bundle artifact mismatch: {}", path.display()).into());
         }
     }
     validate_prepared_contract(
+        parent,
         actual.provider,
         &directory.join("artifacts"),
         &actual.artifacts,
@@ -219,14 +268,16 @@ fn validate_existing_bundle(directory: &Path, expected: &Bundle) -> Result<()> {
     Ok(())
 }
 
-fn source_identity(root: &Path) -> Result<SourceIdentity> {
-    let commit = oer_tools_os_process::git::text(root, ["rev-parse", "HEAD"])?;
-    let state = oer_tools_os_process::git::output(
+fn source_identity(parent: Parent, root: &Path) -> Result<SourceIdentity> {
+    let commit = oer_tools_repository_checkout::git::text(parent, root, ["rev-parse", "HEAD"])?;
+    let state = oer_tools_repository_checkout::git::output(
+        parent,
         root,
         ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
     )
     .map_err(|error| format!("cannot capture repository state for fixture bundle: {error}"))?;
-    let diff = oer_tools_os_process::git::output(
+    let diff = oer_tools_repository_checkout::git::output(
+        parent,
         root,
         ["diff", "--binary", "--no-ext-diff", "HEAD", "--"],
     )
@@ -293,21 +344,61 @@ mod tests {
     use super::*;
 
     #[test]
-    fn helper_capabilities_cannot_hold_preparation_open_indefinitely() {
-        let _serial = crate::tests::serial();
-        let directory = tempfile::tempdir().unwrap();
-        let helper = directory.path().join("helper");
-        fs::write(&helper, "#!/bin/sh\nexec sleep 60\n").unwrap();
-        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
-        let error = require_capabilities_with_timeout(
-            &helper,
-            "expected",
-            std::time::Duration::from_millis(30),
+    fn a_helper_answers_its_contract_by_a_success_that_prints_it() {
+        use std::os::unix::process::ExitStatusExt as _;
+
+        let answer = |code: i32, stdout: &[u8]| -> Result<std::process::Output> {
+            Ok(std::process::Output {
+                status: std::process::ExitStatus::from_raw(code << 8),
+                stdout: stdout.to_vec(),
+                stderr: Vec::new(),
+            })
+        };
+        let helper = Path::new("/prepared/open-radio-net");
+        for which in [Helper::Prepared, Helper::Installed] {
+            assert!(capabilities(which, helper, "schema=1", answer(0, b"schema=1\n")).is_ok());
+            for (code, stdout) in [(1, &b"schema=1\n"[..]), (0, b"schema=2\n"), (0, b"\xff")] {
+                assert!(
+                    capabilities(which, helper, "schema=1", answer(code, stdout)).is_err(),
+                    "{which:?} {code} {stdout:?}"
+                );
+            }
+        }
+        let refused =
+            capabilities(Helper::Prepared, helper, "schema=1", answer(1, b"")).unwrap_err();
+        assert!(
+            refused.to_string()
+                == "prepared helper has an incompatible runtime contract: /prepared/open-radio-net",
+            "{refused}"
+        );
+        let installed =
+            Path::new("/var/lib/open-radio/fixture/linux-net/generations/g/open-radio-net");
+        let refused = capabilities(
+            Helper::Installed,
+            installed,
+            "schema=1",
+            answer(0, b"schema=2\n"),
         )
         .unwrap_err();
         assert!(
-            error.is::<oer_tools_os_process::owned::DeadlineExceeded>(),
-            "{error}"
+            refused.to_string()
+                == format!(
+                    "installed helper failed non-hardware capabilities verification: {}",
+                    installed.display()
+                ),
+            "{refused}"
+        );
+        // A start that passed its deadline is refused as itself.
+        let late = capabilities(
+            Helper::Installed,
+            helper,
+            "schema=1",
+            Err(oer_tools_os_process::owned::DeadlineExceeded.into()),
+        )
+        .unwrap_err();
+        assert!(
+            late.is::<oer_tools_os_process::owned::DeadlineExceeded>(),
+            "{late}"
         );
     }
 }

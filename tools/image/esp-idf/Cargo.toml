@@ -9,17 +9,17 @@ publish = false
 description = "ESP-IDF projects built against a chip's pinned ESP-IDF in the host-wide cache"
 
 [dependencies]
-hex = "=0.4.3"
+hex = { workspace = true }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
+oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "1.0"
-sha2 = "0.10"
-tempfile = "=3.27.0"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 
 [dev-dependencies]
-tempfile = "=3.27.0"
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

@@ -31,7 +31,7 @@ use std::{
 
 use crate::Result;
 use oer_tools_os_process as process;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 
 /// The package the tool installs, `cargo stand`, and the binary it builds.
 const PACKAGE: &str = "oer-tools-lab-cli";
@@ -97,15 +97,17 @@ pub fn unit(binary: &Path, root: &Path, path: &str) -> String {
 }
 
 /// Run `systemctl --user` with `arguments`.
-fn systemctl(arguments: &[&str]) -> Result<()> {
+fn systemctl(parent: oer_tools_os_process::Parent, arguments: &[&str]) -> Result<()> {
     process::run(
-        oer_tools_os_process::command("systemctl")
+        parent,
+        oer_tools_os_process::Program::new("systemctl")
             .arg("--user")
             .args(arguments),
     )
 }
 
-/// Ask a running service to drain: wait until it holds no lease. Nothing to
+/// Ask a running service to drain: wait until it holds no lease and no
+/// driver runs a recovery, one past its deadline included. Nothing to
 /// ask when no service listens; a service of another protocol cannot be
 /// asked, and the update stops.
 fn drain() -> Result<()> {
@@ -139,13 +141,13 @@ fn drain() -> Result<()> {
 /// Install the service's units for `binary` and restart it, once a running
 /// service drained its leases: the stand's earlier records are imported and
 /// a schema 1 stand file rewritten first.
-fn install_service(binary: &Path, root: &Path) -> Result<()> {
+fn install_service(parent: oer_tools_os_process::Parent, binary: &Path, root: &Path) -> Result<()> {
     if std::env::var_os(oer_tools_lab_model::paths::ARBITER_ENV).is_none() {
         let previous =
             oer_tools_os_durable::xdg::path(oer_tools_os_durable::xdg::Base::Cache, "arbiter")?;
         if let Some(imported) = oer_tools_lab_arbiter::import::previous(
             &previous,
-            &oer_tools_lab_arbiter::Arbiter::open()?,
+            &oer_tools_lab_arbiter::Arbiter::open(std::sync::Arc::new(oer_tools_os_durable::Host))?,
         )? {
             println!(
                 "imported the stand's earlier records: {} balance(s), {} board(s) under \
@@ -169,10 +171,10 @@ fn install_service(binary: &Path, root: &Path) -> Result<()> {
     let path = std::env::var("PATH").unwrap_or_default();
     fs::write(directory.join(SOCKET_UNIT), socket_unit())?;
     fs::write(directory.join(UNIT), unit(binary, root, &path))?;
-    systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", SOCKET_UNIT, UNIT])?;
-    systemctl(&["start", SOCKET_UNIT])?;
-    systemctl(&["restart", UNIT])?;
+    systemctl(parent, &["daemon-reload"])?;
+    systemctl(parent, &["enable", SOCKET_UNIT, UNIT])?;
+    systemctl(parent, &["start", SOCKET_UNIT])?;
+    systemctl(parent, &["restart", UNIT])?;
     println!("the LAB service runs as the systemd user units {SOCKET_UNIT} and {UNIT}");
     Ok(())
 }
@@ -190,7 +192,9 @@ pub fn wrapper(binary: &Path, fallback_root: &Path) -> String {
     )
 }
 
-pub fn run(ctx: &Checkout) -> Result<()> {
+/// Build `main` into the tool's directory and install it; Git, Cargo and
+/// `systemctl` start under `parent`.
+pub fn run(parent: oer_tools_os_process::Parent, ctx: &Checkout) -> Result<()> {
     let tool = tool_directory()?;
     // The clone the running service reads its chip profiles from stays as
     // it is until the service drained: the new version is built in a
@@ -199,7 +203,9 @@ pub fn run(ctx: &Checkout) -> Result<()> {
     let stage = tool.join("stage");
     let remote = String::from_utf8(
         process::capture(
-            oer_tools_os_process::git::command(&ctx.root).args(["remote", "get-url", "origin"]),
+            parent,
+            oer_tools_repository_checkout::git::command(&ctx.root)
+                .args(["remote", "get-url", "origin"]),
         )?
         .stdout,
     )?;
@@ -207,17 +213,21 @@ pub fn run(ctx: &Checkout) -> Result<()> {
     if !source.join(".git").exists() {
         fs::create_dir_all(&tool)?;
         process::run(
-            oer_tools_os_process::git::command(&ctx.root)
+            parent,
+            oer_tools_repository_checkout::git::command(&ctx.root)
                 .args(["clone", "--quiet", "--no-checkout", remote])
                 .arg(&source),
         )?;
     }
     process::run(
-        oer_tools_os_process::git::command(&source).args(["fetch", "--quiet", "origin", "main"]),
+        parent,
+        oer_tools_repository_checkout::git::command(&source)
+            .args(["fetch", "--quiet", "origin", "main"]),
     )?;
     let commit = String::from_utf8(
         process::capture(
-            oer_tools_os_process::git::command(&source).args(["rev-parse", "FETCH_HEAD"]),
+            parent,
+            oer_tools_repository_checkout::git::command(&source).args(["rev-parse", "FETCH_HEAD"]),
         )?
         .stdout,
     )?
@@ -225,12 +235,14 @@ pub fn run(ctx: &Checkout) -> Result<()> {
     .to_owned();
     if stage.join(".git").exists() {
         process::run(
-            oer_tools_os_process::git::command(&stage)
+            parent,
+            oer_tools_repository_checkout::git::command(&stage)
                 .args(["checkout", "--quiet", "--detach", &commit]),
         )?;
     } else {
         process::run(
-            oer_tools_os_process::git::command(&source)
+            parent,
+            oer_tools_repository_checkout::git::command(&source)
                 .args(["worktree", "add", "--quiet", "--detach"])
                 .arg(&stage)
                 .arg(&commit),
@@ -241,7 +253,8 @@ pub fn run(ctx: &Checkout) -> Result<()> {
     // rebuilds in seconds where the release profile took minutes.
     let target = tool.join("target");
     process::run(
-        oer_tools_os_toolchain::cargo_in(&ctx.root)
+        parent,
+        oer_tools_repository_toolchain::cargo_in(parent, &ctx.root)
             .current_dir(&stage)
             .env("CARGO_TARGET_DIR", &target)
             .args(["build", "--locked", "-p", PACKAGE, "-p", SERVICE_PACKAGE]),
@@ -264,7 +277,8 @@ pub fn run(ctx: &Checkout) -> Result<()> {
     // the update here.
     drain()?;
     process::run(
-        oer_tools_os_process::git::command(&source)
+        parent,
+        oer_tools_repository_checkout::git::command(&source)
             .args(["checkout", "--quiet", "--detach", &commit]),
     )?;
     for (_, staged, live) in &staged {
@@ -284,7 +298,7 @@ pub fn run(ctx: &Checkout) -> Result<()> {
         "installed oer-tools-lab-cli from main {short} ({})",
         script.display()
     );
-    install_service(&service, &source)
+    install_service(parent, &service, &source)
 }
 
 #[cfg(test)]

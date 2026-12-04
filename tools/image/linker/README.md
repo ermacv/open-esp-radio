@@ -5,6 +5,18 @@ interrupt analysis to select strict SRAM code and each hart's IRQ allocation.
 Every staged runtime link needs the fingerprinted `image-linker.toml` supplied
 by `cargo fw` or `cargo hil`; ordinary and bootstrap links are unaffected.
 
+The zeroed-input check reads every input file and every member of an input
+archive. An input that is not ELF is named on standard error: lld reads it as
+a linker script, and an archive member that is not ELF is no object lld takes.
+An input or member it cannot read (an unreadable archive or member, a
+malformed object, a thin archive's member, LLVM bitcode) fails the link
+before LLD runs, named with its reason.
+
+Its `main` routes the process stub of `oer-tools-os-process`: `rust-lld`,
+and the download of a ROM ELF the store lacks, start under the stub and end
+with the linker. Each `rust-lld` start costs one more exec of the linker
+binary, as the stub, and a socket pair.
+
 ## Code-generation preconditions
 
 Every image link checks its actual arguments after recursively expanding

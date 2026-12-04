@@ -9,6 +9,11 @@ use std::path::Path;
 #[test]
 fn the_committed_register_outputs_are_the_rendered_ones() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    oer_tools_registers_generate::generate(&root, "esp32s31", true)
-        .expect("the committed PAC and linker fragment are the rendered ones");
+    oer_tools_registers_generate::generate(
+        oer_tools_os_process::Parent::test_owner(),
+        &root,
+        "esp32s31",
+        true,
+    )
+    .expect("the committed PAC and linker fragment are the rendered ones");
 }

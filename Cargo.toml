@@ -9,9 +9,7 @@ members = [
     "hil/probes/esp32s31-rx-ring",
     "hil/probes/esp32s31-peer-overdue",
     "hil/probes/esp32s31-timer-facts",
-    "tools/vendor/scenario-cli",
     "tools/vendor/cli",
-    "tools/vendor/scenario",
     "tools/hil/cli",
     "tools/lab/cli",
     "protocols/hil/agent",
@@ -27,10 +25,9 @@ members = [
     "hil/agent",
     "hil/scenarios/radio-pair",
     "hil/scenarios/aes",
-    "tools/probe/codegen",
-    "tools/probe/macros",
     "tools/lab/arbiter",
     "tools/lab/client",
+    "tools/lab/records",
     "tools/lab/service",
     "tools/lab/fixture",
     "tools/lab/fixture-install",
@@ -40,8 +37,9 @@ members = [
     "tools/image/large-values",
     "tools/image/checks",
     "tools/image/esp-idf",
-    "tools/os/toolchain",
+    "tools/repository/toolchain",
     "tools/analysis/elf",
+    "tools/analysis/function-identity",
     "tools/analysis/riscv-analysis",
     "tools/analysis/riscv-decode",
     "tools/analysis/riscv-lift",
@@ -52,9 +50,6 @@ members = [
     "tools/analysis/blobray-application",
     "tools/analysis/blobray-artifacts",
     "tools/analysis/blobray-domain",
-    "tools/analysis/blobray-linker",
-    "tools/analysis/blobray-riscv",
-    "tools/analysis/blobray-verification",
     "tools/analysis/cli",
     "tools/pins/artifacts",
     "tools/pins/cli",
@@ -132,7 +127,9 @@ members = [
     "tools/image/cli",
     "tools/image/linker",
     "tools/registers/cli",
-    "tools/os/command-tree",
+    "tools/repository/checkout",
+    "tools/repository/command-tree",
+    "tools/os/clock",
     "tools/os/durable",
     "tools/os/process",
     "tools/os/serial",
@@ -173,9 +170,7 @@ exclude = [
 ]
 default-members = [
     "chips/esp32s31/knowledge",
-    "tools/vendor/scenario-cli",
     "tools/vendor/cli",
-    "tools/vendor/scenario",
     "tools/hil/cli",
     "tools/lab/cli",
     "protocols/hil/agent",
@@ -191,10 +186,9 @@ default-members = [
     "hil/agent",
     "hil/scenarios/radio-pair",
     "hil/scenarios/aes",
-    "tools/probe/codegen",
-    "tools/probe/macros",
     "tools/lab/arbiter",
     "tools/lab/client",
+    "tools/lab/records",
     "tools/lab/service",
     "tools/lab/fixture",
     "tools/lab/fixture-install",
@@ -203,8 +197,9 @@ default-members = [
     "tools/image/large-values",
     "tools/image/checks",
     "tools/image/esp-idf",
-    "tools/os/toolchain",
+    "tools/repository/toolchain",
     "tools/analysis/elf",
+    "tools/analysis/function-identity",
     "tools/analysis/riscv-analysis",
     "tools/analysis/riscv-decode",
     "tools/analysis/riscv-lift",
@@ -215,9 +210,6 @@ default-members = [
     "tools/analysis/blobray-application",
     "tools/analysis/blobray-artifacts",
     "tools/analysis/blobray-domain",
-    "tools/analysis/blobray-linker",
-    "tools/analysis/blobray-riscv",
-    "tools/analysis/blobray-verification",
     "tools/analysis/cli",
     "tools/pins/artifacts",
     "tools/pins/cli",
@@ -295,7 +287,9 @@ default-members = [
     "tools/image/cli",
     "tools/image/linker",
     "tools/registers/cli",
-    "tools/os/command-tree",
+    "tools/repository/checkout",
+    "tools/repository/command-tree",
+    "tools/os/clock",
     "tools/os/durable",
     "tools/os/process",
     "tools/os/serial",
@@ -336,6 +330,40 @@ oer-protocols-hil-protocol = { path = "protocols/hil/protocol", default-features
 oer-protocols-hil-agent = { path = "protocols/hil/agent", default-features = false }
 oer-chips-family-platform-runtime = { path = "chips/family/platform/runtime" }
 critical-section = "1.2.0"
+# The host tools' shared dependencies.
+addr2line = { version = "0.27.1", default-features = false }
+cargo-platform = "0.3.3"
+clap = "4.5.48"
+gimli = { version = "0.34.0", default-features = false }
+hex = "0.4.3"
+jiff = { version = "0.2.37", default-features = false }
+libc = "0.2.189"
+md-5 = "0.11.0"
+mio = "1.2.2"
+object = { version = "0.40.0", default-features = false }
+postcard = { version = "1.1.3", default-features = false }
+postcard-schema = "0.2.5"
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+rustc-demangle = "0.1.28"
+rustix = "1.1.6"
+# Exact: the decoder's behaviour is part of the analysis identities
+# riscv-lift records (`rv-asm-0.2.1`), and riscv-decode corrects this
+# version's decoding (tools/analysis/riscv-decode/README.md).
+rv-asm = "=0.2.1"
+serde = "1.0.229"
+serde_json = "1.0.151"
+serialport = { version = "4.10.1", default-features = false }
+sha2 = "0.10.9"
+shlex = "2.0.1"
+signal-hook = "0.3.18"
+syn = "2.0.119"
+tempfile = "3.27.0"
+thiserror = "2.0.19"
+toml = "1.1.4"
+toml_edit = "0.25.13"
+trybuild = "1.0.121"
+zeroize = "1.9.0"
 
 [workspace.lints.rust]
 # Lints and the rules: a warning of the compiler or of Clippy in any package
@@ -387,6 +415,10 @@ debug_assert_with_mut_call = "deny"
 # `clippy.toml` lists methods radio code must not call, such as busy waiting
 # instead of yielding; an intentional use carries a local `allow` with a reason.
 disallowed_methods = "deny"
+# `clippy.toml` lists the types product code does not name: `ManuallyDrop`
+# (a guard is never forgotten) and `RefCell` (one owner); a site the rules
+# allow expects the lint with its reason at its unsafe home.
+disallowed_types = "deny"
 # A state is a sum (CLAUDE.md): flags in a struct and a `bool` parameter
 # that selects behaviour are errors. The root `clippy.toml` sets the
 # thresholds for every product crate (the tools' file sets none that fire);
@@ -493,6 +525,8 @@ mutex_atomic = "deny"
 rc_buffer = "deny"
 await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
+# Execution: no wait in a critical section (`clippy.toml` names its guards).
+await_holding_invalid_type = "deny"
 
 [profile.release]
 opt-level = 3

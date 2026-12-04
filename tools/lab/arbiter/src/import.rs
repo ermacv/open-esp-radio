@@ -10,12 +10,11 @@ use std::{collections::BTreeMap, path::Path};
 
 use serde::Deserialize;
 
-use crate::{
-    Arbiter,
-    balance::Balance,
-    readiness::{Emission, Readiness},
-    state::State,
-};
+use oer_tools_lab_records::readiness::{Emission, Readiness};
+
+use oer_tools_os_durable::{FileSystem, Kind};
+
+use crate::{Arbiter, balance::Balance, state::State};
 
 /// The schema of the file-locked arbiter's queue state.
 const PREVIOUS_STATE: u64 = 3;
@@ -63,15 +62,17 @@ struct PreviousEntry {
 
 /// Import `previous`, the file-locked arbiter's directory, into `arbiter`
 /// before its service first starts, then rename `previous` to [`IMPORTED`]
-/// beside it. `None` when there is nothing to import: no such directory, or
-/// a service state already in `arbiter`.
+/// beside it, both in the arbiter's file system. `None` when there is
+/// nothing to import: no such directory, or a service state already in
+/// `arbiter`. A path that cannot be looked at is an error, never absent.
 pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Imported>> {
-    if !previous.is_dir() || arbiter.state_path().exists() {
+    let fs = arbiter.fs();
+    if fs.kind(previous)? != Some(Kind::Directory) || fs.kind(&arbiter.state_path())?.is_some() {
         return Ok(None);
     }
     let mut state = State::default();
     let mut imported = Imported::default();
-    if let Some(old) = read::<PreviousState>(&previous.join("state.json"))? {
+    if let Some(old) = read::<PreviousState>(fs, &previous.join("state.json"))? {
         if old.schema != PREVIOUS_STATE {
             return Err(format!(
                 "{} has schema {}; this build imports schema {PREVIOUS_STATE} only",
@@ -91,7 +92,7 @@ pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Impo
         imported.balances = old.balances.len();
         state.balances = old.balances;
     }
-    if let Some(old) = read::<PreviousBoards>(&previous.join("maintenance.json"))? {
+    if let Some(old) = read::<PreviousBoards>(fs, &previous.join("maintenance.json"))? {
         if old.schema != PREVIOUS_MAINTENANCE {
             return Err(format!(
                 "{} has schema {}; this build imports schema {PREVIOUS_MAINTENANCE} only",
@@ -115,13 +116,15 @@ pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Impo
                 }
                 None | Some("maintenance") => {
                     imported.maintenance += 1;
-                    state.maintenance.push(crate::Maintenance {
-                        mac: entry.mac,
-                        owner: entry.owner,
-                        reason: entry.reason,
-                        since_unix: entry.since_unix,
-                        unknown: Default::default(),
-                    });
+                    state
+                        .maintenance
+                        .push(oer_tools_lab_records::maintenance::Maintenance {
+                            mac: entry.mac,
+                            owner: entry.owner,
+                            reason: entry.reason,
+                            since_unix: entry.since_unix,
+                            unknown: Default::default(),
+                        });
                 }
                 Some(other) => {
                     return Err(format!(
@@ -138,22 +141,34 @@ pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Impo
     for record in RECORDS {
         let from = previous.join(record);
         let to = arbiter.directory().join(record);
-        if from.exists() && !to.exists() {
-            std::fs::copy(&from, &to)?;
+        if fs.kind(&from)?.is_some() && fs.kind(&to)?.is_none() {
+            fs.copy(&from, &to)?;
             imported.records.push(record.to_owned());
         }
     }
-    oer_tools_os_durable::atomic_write(&arbiter.state_path(), &serde_json::to_vec_pretty(&state)?)?;
+    oer_tools_os_durable::atomic_write(
+        fs,
+        &arbiter.state_path(),
+        &serde_json::to_vec_pretty(&state)?,
+    )
+    .map_err(|error| match error {
+        // Not replaced, or replaced and not known to be durable: either
+        // fails this call.
+        error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+        | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+            Box::<dyn std::error::Error + Send + Sync>::from(error)
+        }
+    })?;
     let parent = previous
         .parent()
         .ok_or("the previous arbiter directory has no parent")?;
-    std::fs::rename(previous, parent.join(IMPORTED))?;
+    fs.rename(previous, &parent.join(IMPORTED))?;
     Ok(Some(imported))
 }
 
-/// The JSON at `path`, `None` when there is no such file.
-fn read<T: for<'a> Deserialize<'a>>(path: &Path) -> crate::Result<Option<T>> {
-    match std::fs::read(path) {
+/// The JSON at `path` of `fs`, `None` when there is no such file.
+fn read<T: for<'a> Deserialize<'a>>(fs: &dyn FileSystem, path: &Path) -> crate::Result<Option<T>> {
+    match fs.read(path) {
         Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),

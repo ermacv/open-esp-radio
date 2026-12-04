@@ -49,10 +49,6 @@ enum Command {
         /// Artifact ids; all of the chip's when none is named.
         ids: Vec<String>,
     },
-    /// Fetch the inputs of Blobray's RISC-V conformance test (the
-    /// riscv-arch-test checkout and Sail) at their pins and print where
-    /// they lie.
-    Conformance,
     /// Link `ROOT/target/vendor` to the host-wide vendor artifact store (a
     /// new worktree finds the fetched artifacts).
     LinkStore { root: PathBuf },
@@ -64,11 +60,17 @@ fn root() -> artifacts::Result<PathBuf> {
     Ok(std::fs::canonicalize(manifest.join("../../.."))?)
 }
 
-fn main() -> ExitCode {
-    if oer_tools_os_command_tree::requested() {
-        let tree =
-            oer_tools_os_command_tree::command_tree(&Cli::command(), &[String::from("pins")]);
-        return match oer_tools_os_command_tree::json(&tree) {
+fn main() -> oer_tools_os_process::stub::Role<ExitCode> {
+    oer_tools_os_process::route(tool)
+}
+
+fn tool(parent: oer_tools_os_process::Parent) -> ExitCode {
+    if oer_tools_repository_command_tree::requested() {
+        let tree = oer_tools_repository_command_tree::command_tree(
+            &Cli::command(),
+            &[String::from("pins")],
+        );
+        return match oer_tools_repository_command_tree::json(&tree) {
             Ok(json) => {
                 println!("{json}");
                 ExitCode::SUCCESS
@@ -83,13 +85,7 @@ fn main() -> ExitCode {
     let result = (|| -> artifacts::Result<()> {
         let root = root()?;
         match cli.command {
-            Command::Fetch { chip, ids } => artifacts::run(&root, &chip, &ids),
-            Command::Conformance => {
-                let inputs = artifacts::conformance::fetch(&root)?;
-                println!("riscv-arch-test  {}", inputs.arch_test.display());
-                println!("sail             {}", inputs.sail.display());
-                Ok(())
-            }
+            Command::Fetch { chip, ids } => artifacts::run(parent, &root, &chip, &ids),
             Command::LinkStore { root } => artifacts::link_store(&root, &artifacts::store()?),
         }
     })();

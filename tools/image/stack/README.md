@@ -1,10 +1,5 @@
 # RV32 stack bounds
 
-The opt-in stack-address context
-connects canonical machine setup and call inputs to numerical word-proof
-premises. It is scoped to an image capture and invocation; placement or a
-partial stack budget alone never establishes a current-SP interval.
-
 `oer-tools-image-stack` computes worst-case stack bounds of a static RV32 image from
 its machine code, over the program model of
 [`oer-tools-analysis-riscv-program`](../../analysis/riscv-program/README.md),
@@ -52,7 +47,7 @@ function entry. Both the callback and task-spawn audits retain arithmetic, odd, 
 unknown-role uses, which cannot prove an exact typed materialization.
 They project onto the joint analysis's numerical function catalog without
 interpreting another ELF's section identities. Field-type, executor and
-instruction-pattern proofs remain in their consumers. The callback audit is shared by the global and experimental local resolver.
+instruction-pattern proofs remain in their consumers. The callback audit is the global resolver's.
 
 `analyze` works in the caller's `WorkingMemory` and charges the caller's
 `RunControl`, as Blobray's analyses do: running out of either fails it with
@@ -87,11 +82,10 @@ function with target loads, where a Waker proof joins neighbouring entries.
 Every other location is one each consumer skips on its own conditions, so
 their answers are those of the complete collection.
 `audit_function_addresses` prepares instruction aliases once and audits the
-existing `ImageFacts::address_uses` observations. Both resolvers accept this
-same `FunctionPointerAudit`; neither loads DWARF or rebuilds an ELF/symbol
+existing `ImageFacts::address_uses` observations. The resolver accepts this
+`FunctionPointerAudit`; it loads no DWARF and rebuilds no ELF/symbol
 index. Callers that read no locations leave their code stores unknown to the
-audit. The experimental local resolver requires read local locations. No
-global cache is used.
+audit. No global cache is used.
 
 Local locations preserve exact half-open PC ranges, location-list gaps and
 independent byte-aligned aggregate pieces. Missing or unsupported pieces
@@ -147,8 +141,13 @@ already included above every hart's interrupt levels.
 companion functions the machine code alone does not bound: each names its
 function's address, which must carry that name. A summary of a function the
 image reaches applies: where the analysis bounds the function itself, the
-two must agree on frame and calls, and otherwise the summary stands for it.
-`Analysis::summaries` lists the ones that applied; a summary no image of the
+two must agree on frame and calls, and otherwise the summary stands for it,
+its holes and its calls through `t0` included, with every call it names
+counted below its whole frame, whatever depth the machine code measured at
+the function's entry, unless the machine code resolves a target outside the
+function that the summary does not name: then the summary is refused, the
+function keeps its machine code's facts, and each such site is a
+`Reason::SummaryOmits` hole. `Analysis::summaries` lists the ones that applied; a summary no image of the
 platform uses is stale, which the platform's audit over all its images fails.
 
 `analyze` takes the image and its companions, such as the chip's ROM ELF
@@ -158,7 +157,7 @@ same address. Every function symbol is a function, and so is a global
 untyped symbol in an executable section outside every sized function (an
 assembly entry, the ROM's `__call_*` trampolines); a symbol without a size
 extends to the next one of its section. Its frame is the compiler's `.stack_sizes`
-record, cross-checked with the deepest entry-relative `sp` the value analysis
+record (a ULEB128 size that does not fit 64 bits is an error), cross-checked with the deepest entry-relative `sp` the value analysis
 observes under the psABI's preserved `sp` (a deeper observation is an error);
 without a record, the observed depth counts only when the function's
 local control-flow graph is complete. Calls retain their continuation under
@@ -175,7 +174,10 @@ conditional branch of a linear sweep over its whole extent, which also
 reaches code behind jump tables the graph does not expand, plus the indirect
 transfers whose target the value analysis resolves; an indirect jump whose
 targets the analysis finds inside the function is a jump table, not a
-transfer. A call or jump through `table[index]`, whose base is a constant or a
+transfer. An encoding the sweep's decoder refuses may be a call or a jump
+it cannot see (a Zcmt `cm.jalt`, say): unless it is a trap return, `wfi`
+or `fence.i`, which transfer no control, it is a `Reason::Undecoded` hole
+of the function, whatever its frame. A call or jump through `table[index]`, whose base is a constant or a
 register the value analysis knows at the transfer, reaches each entry of the
 table when its length is exact: the index's bounds check on the path to the
 dispatch (`bltu limit, index` or `bgeu index, limit` against a constant) or
@@ -197,7 +199,24 @@ leaves it.
 A function's bound is its frame or, if deeper, a callee's bound below the
 `sp` of the transfer that reaches it: the analysis's depth at that site, or the
 whole frame at a site it did not reach. The bound never underestimates the
-code it reaches.
+code it reaches. LLVM's record of a frame the code realigns (`andi sp, sp,
+-N`, `N` a power of two above 16) is the frame below the realigned `sp`; the
+realignment may lower `sp` by up to `N - 16` bytes beyond it, so the frame is
+the record plus `N - 16` for the largest such `N`, and every site after the
+realignment, whose `sp` is no entry-relative value, is taken at that whole
+frame. The slack rests on the psABI's 16-byte `sp` alignment at a function's
+entry (RISC-V ELF psABI, Integer Calling Convention: "the stack pointer shall
+be aligned to a 128-bit boundary upon procedure entry"). Our trap entries'
+check does not prove the alignment of the `sp` they call a handler with:
+there it is an assumption. A frame of dynamic size has no record, and its
+`sp` is no entry-relative value: the function is `Reason::Unframed`.
+
+The psABI's preserved-register contract (`sp` and the saved registers
+restored across a call) is assumed only across a call that links `ra`. A
+call that links `t0` (x5), as millicode does (`jal t0, __riscv_save_N`
+returns with `sp` lowered by its frame), is a `Reason::UnpreservedCall` site
+unless its callee's own complete graph never moves `sp` (the machine
+outliner's bodies), or a reviewed summary stands for the calling function.
 An external conditional branch is a tail transfer, like a direct jump out
 of the function: the destination's bound counts below the source's retained
 stack depth, while the fall-through path remains in the local graph.
@@ -207,8 +226,10 @@ unresolved; otherwise `Bound::reasons` counts the unresolved sites and
 functions by `Reason`: indirect calls through a stack slot
 (`core::hint::black_box`), through a loaded pointer or another register,
 indirect tail calls through a pointer, transfers outside the image (ROM) or into
-a function's middle, functions without a frame, recursion, and indirect
-sites whose facts found no target. `Reason::needs` names the proof that would
+a function's middle, functions without a frame, recursion, indirect
+sites whose facts found no target, encodings the decoder does not know,
+resolved targets a refused summary leaves out, and calls through `t0` whose
+callee does not keep `sp`. `Reason::needs` names the proof that would
 resolve each under the rules below, and the report prints it as
 `(needs: …)` after every unresolved site. It is a hint, not a status: the
 site stays unresolved, the bound does not use it, and no stage is promised
@@ -397,12 +418,9 @@ the proof; indirect and mutual recursion remain unresolved.
 `function_pointer_resolutions` discovers fields through absolute globals:
 the sweep's load address, or the value analysis's base register plus the
 load displacement. Merged/split global pieces retain their own DWARF rules.
-`typed_function_pointer_resolutions` separately discovers fields through
-PC-specific pointer/aggregate locations and complete reaching target loads.
-These APIs intentionally recognize different sites; neither discovery rule
-is extended by the shared audit.
+The shared audit does not extend this discovery rule.
 
-Both use `audit_function_addresses` and exactly one candidate rule: a
+It uses `audit_function_addresses` and exactly one candidate rule: a
 function leaves a call site's candidates only when every place that takes its
 address provably keeps its type. Each
 relocated use of a function address retains its original index and either
@@ -433,9 +451,7 @@ arity alone prove no pointer provenance. Empty candidate sets still leave
 `Fact::FieldType` calls unresolved. Memory recovered through an erased
 pointer retains the existing executor-invariant assumption.
 
-The firmware gate continues to use global field discovery. The experimental
-local resolver remains available separately; its current address-use coverage
-leaves candidate sets too broad for useful bounds. It does not model
+The firmware gate uses this global field discovery. It does not model
 interprocedural pointer propagation or constructor summaries.
 
 `interrupt_stacks` bounds each hart's interrupt stack (`Stacks`): one
@@ -517,8 +533,3 @@ gate refuses it, and requires a review for every function without a record.
 ```console
 cargo test -p oer-tools-image-stack
 ```
-
-The optional stack-call research reuses
-`FunctionWrites` and `call_writes` to preserve a captured entry-stack word only
-through complete disjoint effects. Reviewed frame/call
-summaries alone do not establish memory noninterference.

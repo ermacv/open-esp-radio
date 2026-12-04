@@ -1,4 +1,4 @@
-use oer_tools_lab_client::protocol::station_link::{
+use oer_tools_lab_records::station_link::{
     StationLink,
     queue::{Counts, Kind, Observed, Scope, Unit},
 };
@@ -223,7 +223,7 @@ fn the_clock_reads_hundredths_of_seconds() {
 
 #[test]
 fn two_parsed_reads_make_the_client_s_window() {
-    use oer_tools_lab_client::protocol::station_link::queue::{Change, Remainder, window};
+    use oer_tools_lab_records::station_link::queue::{Change, Remainder, window};
     let start = read(&answer(
         "10.00",
         Some("5.000s"),

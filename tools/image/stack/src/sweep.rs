@@ -389,6 +389,13 @@ impl std::fmt::Display for LevelDrop {
     }
 }
 
+/// The words outside the decoder's set that transfer no control: `wfi`
+/// (`0x10500073`, privileged ISA, its own encoding with every other field
+/// zero), which waits and continues at the next instruction, and `fence.i`
+/// (`0x0000100f`, Zifencei, with its reserved fields zero). The trap returns
+/// are [`LevelDrop::Return`].
+const NO_TRANSFER: [u32; 2] = [0x1050_0073, 0x0000_100f];
+
 /// Every call and out-of-function jump of `function` in `elf`.
 /// What a sweep finds in one function.
 pub(crate) struct Swept {
@@ -402,6 +409,38 @@ pub(crate) struct Swept {
     /// Floating-point instructions and accesses of the floating-point CSRs
     /// (`fflags`, `frm`, `fcsr`): each traps while `mstatus.FS` is off.
     pub float_sites: Vec<u32>,
+    /// Encodings the decoder refuses that are not known to carry no
+    /// transfer, by site: each may hide a callee.
+    pub undecoded: Vec<u32>,
+    /// Calls that link `t0` (x5), the alternate link register of millicode
+    /// such as `__riscv_save_N`, by site in ascending order.
+    pub alternate_links: Vec<u32>,
+    /// The bytes an `andi sp, sp, -N` (`N` a power of two above 16) may
+    /// lower `sp` beyond a 16-byte aligned value, `N - 16`, for the largest
+    /// such `N`; zero without one.
+    pub realignment: u64,
+}
+
+/// `sp`'s alignment at a function's entry, which a realignment's slack is
+/// counted from. SOURCE: RISC-V ELF psABI, RISC-V Calling Conventions,
+/// Integer Calling Convention: "the stack pointer shall be aligned to a
+/// 128-bit boundary upon procedure entry" (the ILP32F ABI of our targets).
+const ENTRY_ALIGNMENT: u64 = 16;
+
+/// The slack of `andi sp, sp, imm` beyond [`ENTRY_ALIGNMENT`], when the
+/// mask is `-N` for a power of two `N` above it.
+fn realignment(instruction: &Instruction) -> Option<u64> {
+    let Instruction::Base(Inst::Andi {
+        dest: Reg(2),
+        src1: Reg(2),
+        imm,
+    }) = *instruction
+    else {
+        return None;
+    };
+    let alignment = u64::from(imm.as_i32().unsigned_abs());
+    (imm.as_i32() < 0 && alignment.is_power_of_two() && alignment > ENTRY_ALIGNMENT)
+        .then(|| alignment - ENTRY_ALIGNMENT)
 }
 
 pub(crate) fn transfers(
@@ -424,6 +463,9 @@ pub(crate) fn transfers(
     let mut loads = [None::<Load>; 32];
     let mut level_drops = Vec::new();
     let mut float_sites = Vec::new();
+    let mut undecoded = Vec::new();
+    let mut alternate_links = Vec::new();
+    let mut realigned = 0;
     while offset < bytes.len() {
         let pc = start + offset as u32;
         if merges.contains(&pc) {
@@ -431,14 +473,17 @@ pub(crate) fn transfers(
             loads = [None; 32];
         }
         let Some((instruction, length)) = decode(&bytes[offset..], Extensions::ALL) else {
-            // An encoding outside the decoder's set (a trap return, say) still
-            // has its length in its low bits; it carries no direct transfer,
-            // and the value analysis classifies it.
-            if let Some(word) = bytes.get(offset..offset + 4)
-                && let Some(drop) =
-                    LevelDrop::of_word(u32::from_le_bytes(word.try_into().expect("4 bytes")))
-            {
-                ledger.push(&mut level_drops, (pc, drop), control)?;
+            // An encoding outside the decoder's set has its length in its low
+            // bits. A trap return, `wfi` or `fence.i` carries no direct
+            // transfer; any other may be a call or jump the sweep cannot
+            // see, such as a Zcmt `cm.jalt`, and is recorded as undecoded.
+            let word = bytes
+                .get(offset..offset + 4)
+                .map(|word| u32::from_le_bytes(word.try_into().expect("4 bytes")));
+            match word.and_then(LevelDrop::of_word) {
+                Some(drop) => ledger.push(&mut level_drops, (pc, drop), control)?,
+                None if word.is_some_and(|word| NO_TRANSFER.contains(&word)) => {}
+                None => ledger.push(&mut undecoded, pc, control)?,
             }
             offset += if bytes[offset] & 3 == 3 { 4 } else { 2 };
             previous = None;
@@ -462,6 +507,14 @@ pub(crate) fn transfers(
                 })
         ) {
             ledger.push(&mut float_sites, pc, control)?;
+        }
+        if let Some(slack) = realignment(&instruction) {
+            realigned = realigned.max(slack);
+        }
+        if let Instruction::Base(Inst::Jal { dest: Reg(5), .. } | Inst::Jalr { dest: Reg(5), .. }) =
+            instruction
+        {
+            ledger.push(&mut alternate_links, pc, control)?;
         }
         let resolved = |target: u32, kind| Transfer {
             site: pc,
@@ -669,5 +722,8 @@ pub(crate) fn transfers(
         tables,
         level_drops,
         float_sites,
+        undecoded,
+        alternate_links,
+        realignment: realigned,
     })
 }

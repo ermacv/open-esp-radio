@@ -15,16 +15,20 @@ oer-tools-lab-arbiter = { path = "../arbiter" }
 oer-tools-lab-client = { path = "../client" }
 oer-tools-lab-board = { path = "../board" }
 oer-tools-lab-model = { path = "../model" }
+oer-tools-lab-records = { path = "../records" }
 oer-tools-lab-router = { path = "../router" }
+oer-tools-os-clock = { path = "../../os/clock" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
-rustix = { version = "=1.1.6", features = ["net"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+rustix = { workspace = true, features = ["net"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 
 [dev-dependencies]
+oer-tools-os-clock = { path = "../../os/clock", features = ["test-support"] }
 oer-tools-lab-client = { path = "../client", features = ["testing"] }
-tempfile = "3"
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 
 [lints]
 workspace = true

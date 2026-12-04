@@ -11,10 +11,21 @@ control, visit)` analyzes the selected functions of the given executables in pro
 and visits one `LibraryOutcome` per function, in input, object and symbol
 order:
 
-- `Analyzed`: the function, its records, control-flow coverage and value
-  semantics summary; `complete()` requires both to be complete;
-- `Blocked`: a function that cannot be analyzed, with the error; its behavior
-  is unknown;
+- `Analyzed`: the function, the name of the archive member that defines it
+  (`member`, none for an object that is no member), its records,
+  control-flow coverage and value semantics summary; `complete()` requires
+  both to be complete;
+- `Blocked`: a function that cannot be analyzed, with its `member` and its
+  `FunctionBlock` reason, a fact of the function, its section or its object:
+  `unknown-extent` (a symbol without a size), `extent-outside-section` (an odd
+  start or an extent past its section), `no-file-bytes` (a `NOBITS` section),
+  `relocations` (`non-static-symbol-table`, `several-relocation-sections`,
+  `non-symbol-target`), `mapping-isa` (a mapping symbol beyond RV32) or
+  `object` (`not-rv32-object`, `dynamic-loading`, `runtime-relocations`,
+  `rv32e`, `quad-float-abi`); its behavior is unknown. A function of an object
+  that is not a supported RV32 ELF is both: the object is a `Gap` (no code of
+  it is read) and each function symbol the inventory found in it is `Blocked`
+  with `object`, so a comparison of builds still names it;
 - `Gap`: code no function is selected from, such as an object that is not a
   supported RV32 ELF, an unavailable thin member or an executable section with
   no function symbol.
@@ -24,13 +35,25 @@ list selects every definition. With call summaries, analysis includes the
 transitive callee groups the selected functions need, including every definition
 of an ambiguous callee. Only selected outcomes are emitted, while the work and
 limit events of the analyzed dependencies remain accounted for. The named
-`function-records` query uses this selection.
+`function-records` query always uses this selection, and `register-accesses
+--function NAME --analyze-named` uses it for the names `--function` gives
+([library register accesses](../registers-data/README.md#library-register-accesses)).
+Without call summaries a selected function's calls are calls the analysis
+cannot follow, as in the whole analysis; no caller of a selected function is
+analyzed. The selection is an analysis of its own, not a filter of the whole
+one: a callee that only the unselected code reaches is not analyzed, so no
+answer is promised to equal the whole analysis'.
 
-The in-process `Assumptions.pointer_chains` option retains symbolic values from
-resolved relocated loads and permits field chains rooted in a pointer loaded
-from an absolute address. It is disabled by default and keeps the existing
-expression, depth and operation budgets. Scenario inspection enables it for
-`fields` and `show`; ordinary CLI analysis retains its default behavior.
+`Assumptions.pointer_chains`, `--pointer-chains` on every analysis command
+(`function-records`, `field-accesses`, `callers`, `call-arguments`,
+`register-accesses`, `mmio-diff`), retains symbolic values from resolved
+relocated loads and permits field chains rooted in a pointer loaded from an
+absolute address. It is disabled by default and keeps the existing
+expression, depth and operation budgets; more values stay symbolic, so an
+analysis takes more working memory and can exhaust its budget where it did
+not without the option. Every JSON document then contains
+`pointer_chains: true`; it is absent without the option. Scenario inspection
+enables it for `fields` and `show`.
 
 ### Function records
 
@@ -65,17 +88,18 @@ the operation, and a completed analysis is never discarded for them. A
 relocation to a `.L` local label in a read-only string section
 (`SHF_STRINGS`) shows the escaped text there in quotes; labels of other data,
 such as jump tables, get no text. The JSON document is
-`{"schema":11,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...],"missing":[...]}`:
+`{"schema":13,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`:
 an `analyzed` function carries its coverage, its value-semantics summary,
 `complete` and every record (instructions, blocks, edges, references,
 expressions, values, memory accesses, conditions and return values); a
-`blocked` one carries the error that stopped it. `jump_tables` distinguishes
+`blocked` one carries its `reason`. `jump_tables` distinguishes
 `{kind: "table", site, first_case, entries}` (original index order, including
 duplicates) from `{kind: "target-set", site, targets}` (the complete sorted
 union of possible targets, without entry or case numbers). The human view
 prints table entries/cases only for `table`, and `jump targets` for a set.
-`missing` lists the names no
-input defines, and the command then exits with failure. `--working-memory-mib`,
+A `--function` name that no input defines as a function is refused with
+`not-found` before the analysis, as every query by name is (see
+[names](../interfaces-formats/README.md#names-and-exit-status)). `--working-memory-mib`,
 `--timeout-secs` and `--max-work-units` bound the analysis cooperatively.
 
 ### Field accesses
@@ -123,7 +147,7 @@ or conditional branch) relocation's own offset; a site never takes another
 transfer's state, so a jump the analysis kept no state for has no arguments.
 Both `call-arguments` and `callers` select transfer records against exact
 addresses of named `STT_FUNC` or absolute (`SHN_ABS`, including `PROVIDE`)
-symbols from every executable input, including ROM companions. Function
+symbols from every executable input, a ROM image included. Function
 symbols need not have a size. A matching image-address transfer is `transfer`;
 a matching address in a finite target set is `transfer-may`, with
 `alternatives` giving the full number of possible targets. Tail transfers are
@@ -265,7 +289,7 @@ executable sections of RV32 ET_REL objects or static ET_EXEC images. Aliases
 and occurrences in different tables remain separate functions even when their
 names, addresses and bytes match. ET_REL addresses are section-relative;
 ET_EXEC addresses belong to the image. A nonzero symbol size supplies the
-extent; a zero-sized symbol is blocked with `needs-extent`, and no
+extent; a zero-sized symbol is blocked with `unknown-extent`, and no
 neighboring-symbol heuristic is used. No function boundaries are inferred from
 disassembly.
 
@@ -278,7 +302,7 @@ is no execution or equivalence claim, no interprocedural engine and no
 computation reused between calls.
 
 Domain owns values and the ISA port; artifacts lends captured code and
-structural ELF facts; `oer-tools-analysis-blobray-riscv` interprets instructions and
+structural ELF facts; `oer-tools-analysis-riscv-lift` interprets instructions and
 relocations; `oer-tools-analysis-blobray-analysis` builds local graphs and coverage. Application
 enumerates objects, prepares each object once for all its functions and owns
 the visit. No analysis or backend module opens a path. Graph allocations
@@ -297,8 +321,7 @@ neither writable nor executable, and from writable sections only inside the
 caller's [read-only windows](#read-only-windows), an assertion about the
 chip's memory map that no section flag makes. Single-precision
 instructions are decoded and lifted for their integer and memory effects only;
-the FP register file is not modeled. Concrete execution uses the separate
-[execution contract](../execution/README.md#concrete-execution-and-comparison).
+the FP register file is not modeled.
 
 ### Structural decoding
 
@@ -332,8 +355,10 @@ Named external references need no chosen implementation or final address.
 
 Coverage has independent `decoding`, `control_flow` and `references` fields for
 this local scope. A partial function is an analyzed outcome, not a failure.
-Missing extents (`needs-extent`) and unsupported selections block that function
-only; integrity failures and exhausted limits fail the whole call.
+A fact of the function, its section or its object blocks that function only,
+with its reason. Every error fails the whole call with its own code: an input
+whose bytes break their format (`integrity`), a fault of the tool
+(`invariant`) and exhausted limits.
 
 Memory admission includes one full ELF object, a 1 MiB operation envelope,
 the concrete relocation/symbol structure sizes and retained name capacities,
@@ -481,50 +506,3 @@ signed metadata offsets use checked i64 arithmetic. An overflowing metadata
 expression becomes unknown. Both linked calls and relocation-identified tail
 calls are opaque effects at the transfer instruction; their AUIPC upper alone
 is not a resolved address or an unknown relocation diagnostic.
-
-## Explicit ROM companions
-
-Synthetic linking does not treat a linked ROM ET_EXEC as a relocatable input.
-Instead a `LinkRequest` selects exact ROM functions or data objects as
-external definitions in `companions`, by `SymbolId` in a companion executable
-given beside the link inputs.
-
-`LinkRequest.absent` names at most 64 undefined symbols no given input
-defines, such as a C library routine only a never-reached diagnostic path
-calls. Each resolves to the unmapped `ABSENT_SYMBOL_ADDRESS`, so executing or
-accessing it stops with an execution gap; an absent name that is also a
-companion fails.
-
-At most 64 companion definitions are allowed; undefined symbols, symbols that
-are neither functions nor data objects, duplicate names, collisions with link
-input definitions and addresses inside the synthetic placements fail.
-Definitions are validated against captured executable bytes; no stub
-implementation is emitted. This address-only acquisition checks the exact
-physical symbol table, declared nonzero function extent, allocated code section
-and unique executable file-backed load mapping. Non-executable data sharing the
-virtual address, TLS/dynamic metadata and executable mappings elsewhere in the
-carrier do not become a runtime dependency. A definition neither loads that
-carrier nor proves its code can execute under the static-image profile.
-A data object (`STT_OBJECT`) needs a nonzero extent inside one non-executable,
-non-TLS `PROGBITS`/`NOBITS` section with a nonzero address. ROM interface
-storage is often declared without `SHF_ALLOC` or a load mapping, so neither is
-required: the definition grants the address only, never the data bytes.
-Code placement uses ELF allocation/execution flags, including vendor sections
-whose names are not `.text`. Other unresolved symbols remain linker failures.
-
-`linking::propose_companions` finds the definitions a request needs instead of
-a hand-kept list. It trial-links the request, with its explicit companions
-applied and unresolved names permitted, reads every name the closure leaves
-undefined from the trial image, and resolves each one in the candidate
-executables in the given order. A name resolves to the first candidate that
-defines it. Within that candidate a single global or weak function or data
-object is taken, or a single local one when no global or weak one exists.
-Several definitions of the chosen binding, or none in any candidate, leave the
-name unresolved. Candidates must be distinct executables outside the link
-inputs. The proposal grants nothing: the caller copies the exact selections
-into its link request. A hidden undefined name cannot be left for a companion
-and fails the trial link.
-
-Definitions do not map ROM into writable memory or authorize execution.
-Concrete comparison uses the separate
-[execution contract](../execution/README.md#concrete-execution-and-comparison).

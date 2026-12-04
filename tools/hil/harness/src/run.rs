@@ -5,8 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use oer_protocols_hil_protocol::DecodeCounters;
 use oer_protocols_hil_protocol::base::{GetBootStatus, GetLinkHealth};
-use oer_tools_hil_link::{Boot, Link, LinkError};
+use oer_tools_hil_link::{Boot, BootStats, Health, Link, LinkError};
 
 use crate::dut::{Device, Dut};
 use crate::finish::{Cleanup, Ending};
@@ -16,7 +17,7 @@ use crate::{Case, Cx, DeviceCx, Failure, Role, Scenario, keys};
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long the link may take to answer after a request got no response.
-const LINK_PROBE_TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 5000 });
+const LINK_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What one case, or the stand before any case, came to.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -73,14 +74,125 @@ pub(crate) struct Run {
 
 /// Run `cases` on `duts`, one a role of `scenario` in its order, after
 /// checking that each runs its built image and that the image serves every
-/// service of its role, printing each outcome to `out` as it is known. A
-/// case that sees a reboot fails and the next one runs on the new boot; a
-/// request without a response leaves the remaining cases incomplete.
+/// service of its role, printing each outcome to `out` as it is known and
+/// each device's diagnostic lines to `notes` after each case. A case that
+/// sees a reboot fails and the next one runs on the new boot; a request
+/// without a response leaves the remaining cases incomplete. At the end each
+/// device's lines not printed yet go to `notes`, and what its links counted
+/// that tells of a loss to `out` ([`Counts::lines`]); they decide no verdict.
 pub(crate) fn cases(
     duts: &mut [Dut<'_>],
     scenario: &Scenario,
     cases: &[&Case],
     out: &mut impl Write,
+    notes: &mut impl Write,
+) -> Run {
+    let run = run_cases(duts, scenario, cases, out, notes);
+    let roles = scenario.roles();
+    for (dut, role) in duts.iter_mut().zip(roles) {
+        print_notes(dut, roles, role, notes);
+        for line in dut.counts().lines() {
+            let _ = writeln!(out, "{}: {line}", device_name(roles, role));
+        }
+    }
+    let _ = out.flush();
+    run
+}
+
+/// What the links of a device counted that tells of a loss: each boot with a
+/// message missing from its sequence or one no request waited for, once
+/// however many links counted it, and the frames the decoders discarded.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Counts {
+    /// The boots with a loss, in the order their links saw them.
+    boots: Vec<BootStats>,
+    decoder: DecodeCounters,
+}
+
+impl Counts {
+    /// Add what one link counted.
+    pub(crate) fn add(&mut self, health: &Health) {
+        for boot in health.past.iter().chain(&health.running) {
+            if boot.missing == 0 && boot.unawaited == 0 {
+                continue;
+            }
+            match self
+                .boots
+                .iter_mut()
+                .find(|kept| kept.boot_id == boot.boot_id)
+            {
+                Some(kept) => {
+                    kept.missing = kept.missing.saturating_add(boot.missing);
+                    kept.unawaited = kept.unawaited.saturating_add(boot.unawaited);
+                }
+                None => self.boots.push(*boot),
+            }
+        }
+        let (sum, more) = (&mut self.decoder, &health.counters);
+        for (kept, added) in [
+            (&mut sum.cobs_errors, more.cobs_errors),
+            (&mut sum.too_short, more.too_short),
+            (&mut sum.header_errors, more.header_errors),
+            (&mut sum.message_kind_errors, more.message_kind_errors),
+            (&mut sum.payload_length_errors, more.payload_length_errors),
+            (&mut sum.checksum_errors, more.checksum_errors),
+            (&mut sum.deserialize_errors, more.deserialize_errors),
+            (&mut sum.overflows, more.overflows),
+        ] {
+            *kept = kept.saturating_add(added);
+        }
+    }
+
+    /// A line each: every boot with a loss, then the frames the decoders
+    /// discarded. The decoder's counters of a loss are every frame it began
+    /// and could not take (COBS, too short, header, message kind, payload
+    /// length, checksum, payload decoding, overflow); a frame of another
+    /// framing version ends the link with its own error instead, and bytes
+    /// between frames (the ROM's text, the device's diagnostic lines) are
+    /// never counted. Clean links give no line.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        let mut lines = self
+            .boots
+            .iter()
+            .map(|boot| {
+                format!(
+                    "boot {:016x}: {} messages missing, {} unawaited",
+                    boot.boot_id, boot.missing, boot.unawaited
+                )
+            })
+            .collect::<Vec<_>>();
+        let decoder = &self.decoder;
+        let discarded = [
+            ("cobs_errors", decoder.cobs_errors),
+            ("too_short", decoder.too_short),
+            ("header_errors", decoder.header_errors),
+            ("message_kind_errors", decoder.message_kind_errors),
+            ("payload_length_errors", decoder.payload_length_errors),
+            ("checksum_errors", decoder.checksum_errors),
+            ("deserialize_errors", decoder.deserialize_errors),
+            ("overflows", decoder.overflows),
+        ]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(name, count)| format!("{name} {count}"))
+        .collect::<Vec<_>>();
+        if !discarded.is_empty() {
+            lines.push(format!(
+                "frames the decoder discarded: {}",
+                discarded.join(", ")
+            ));
+        }
+        lines
+    }
+}
+
+/// [`cases`] without what it prints at the end.
+fn run_cases(
+    duts: &mut [Dut<'_>],
+    scenario: &Scenario,
+    cases: &[&Case],
+    out: &mut impl Write,
+    notes: &mut impl Write,
 ) -> Run {
     let roles = scenario.roles();
     let mut outcomes = Vec::new();
@@ -181,7 +293,8 @@ pub(crate) fn cases(
             }
             verdict
         };
-        for (index, (dut, role)) in duts.iter().zip(roles).enumerate() {
+        for (index, (dut, role)) in duts.iter_mut().zip(roles).enumerate() {
+            print_notes(dut, roles, role, notes);
             let Some(link) = dut.link() else {
                 record(
                     Outcome {
@@ -200,7 +313,6 @@ pub(crate) fn cases(
                 );
                 break 'cases;
             };
-            print_notes(link, roles, role);
             if let (Some(Some(request_id)), Some(boot)) = (lost.get(index), boots.get(index)) {
                 print_link_probe(link, boot, *request_id, LINK_PROBE_TIMEOUT, out);
             }
@@ -359,17 +471,24 @@ fn run_results(
     .collect()
 }
 
-/// Print the device's diagnostic lines and how many were lost, each named
-/// by its role when the scenario has several devices.
-fn print_notes(link: &Link, roles: &[Role], role: &Role) {
-    let notes = link.take_notes();
-    let name = if roles.len() > 1 { role.name } else { "device" };
+/// How the lines of `role`'s device are named: by its role when the
+/// scenario has several devices.
+fn device_name<'a>(roles: &[Role], role: &'a Role) -> &'a str {
+    if roles.len() > 1 { role.name } else { "device" }
+}
+
+/// Print to `out` the device's diagnostic lines not printed yet and how many
+/// were lost.
+fn print_notes(dut: &mut Dut<'_>, roles: &[Role], role: &Role, out: &mut dyn Write) {
+    let notes = dut.take_notes();
+    let name = device_name(roles, role);
     for note in notes.lines {
-        eprintln!("{name}: {note}");
+        let _ = writeln!(out, "{name}: {note}");
     }
     if notes.lost > 0 {
-        eprintln!("{name}: {} diagnostic lines lost", notes.lost);
+        let _ = writeln!(out, "{name}: {} diagnostic lines lost", notes.lost);
     }
+    let _ = out.flush();
 }
 
 /// Print to `out` whether the console of `boot` still answers after

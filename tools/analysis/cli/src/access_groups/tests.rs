@@ -1,9 +1,9 @@
 use oer_tools_analysis_blobray_domain::{
-    LibraryFunction, RegisterAccess, RegisterMask, RegisterMaskKind,
+    FunctionBlock, LibraryFunction, RegisterAccess, RegisterMask, RegisterMaskKind,
 };
 use oer_tools_analysis_riscv_model::{
-    AbstractValue, ArtifactId, Error, ErrorCode, FunctionRecord, MemoryKind, ObjectId,
-    ObjectLocation, SymbolId, SymbolTableKind,
+    AbstractValue, ArtifactId, FunctionRecord, MemoryKind, ObjectId, ObjectLocation, SymbolId,
+    SymbolTableKind,
 };
 
 use oer_tools_analysis_blobray_application::access_groups::{
@@ -78,7 +78,7 @@ fn records() -> Vec<RegisterAccess> {
         observation("phy_set_rx_gain_table", MemoryKind::Load, None, None),
         RegisterAccess::Blocked {
             function: function("blocked_leaf"),
-            error: Error::new(ErrorCode::InvalidRequest, "needs-extent"),
+            reason: FunctionBlock::UnknownExtent,
         },
         RegisterAccess::Gap {
             input: 0,

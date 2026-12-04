@@ -17,16 +17,15 @@ use std::{
 use oer_tools_hil_link::Link;
 use oer_tools_image_build::images;
 use oer_tools_image_bundle::ImageBundle;
-use oer_tools_lab_arbiter::{
-    claims::{AIR, Claim},
-    journal::ImageIdentity,
-    readiness::ROUTER,
-};
 use oer_tools_lab_client::{
     client::Client,
     protocol::{FlashVia, LeaseRequest, Operation},
 };
 use oer_tools_lab_model::{BoardRole, Stand};
+use oer_tools_lab_records::{
+    claims::{AIR, Claim},
+    journal::ImageIdentity,
+};
 
 use crate::Scenario;
 use crate::finish::{self, Cleanup, Ending, Waits};
@@ -34,7 +33,7 @@ use crate::finish::{self, Cleanup, Ending, Waits};
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// How finishing waits for the device under test.
-const WAITS: Waits = Waits {
+pub(crate) const WAITS: Waits = Waits {
     probe: Duration::from_secs(2),
 };
 
@@ -124,22 +123,25 @@ impl Session {
     /// chip for a scenario of one) and the stand owner, then
     /// build each role's image, lease the boards, write each image unless its
     /// board runs it, and open each link with a reset. A selection or an
-    /// owner that cannot be resolved fails before the build.
+    /// owner that cannot be resolved fails before the build. Git and the
+    /// image pipeline start under `parent`.
     pub(crate) fn open(
+        parent: oer_tools_os_process::Parent,
         scenario: &Scenario,
         selection: &Selection,
         choice: &Choice,
     ) -> Result<Self> {
-        let root = oer_tools_os_process::Checkout::discover("HIL scenario")?.root;
+        let root = oer_tools_repository_checkout::Checkout::discover("HIL scenario")?.root;
         // Read before the build: the images are built from this checkout.
-        let source = crate::source::Source::read(&root)?;
-        let stand = Stand::load(&oer_tools_lab_model::path()?)?;
+        let source = crate::source::Source::read(parent, &root)?;
+        let stand = Stand::load(&oer_tools_os_durable::Host, &oer_tools_lab_model::path()?)?;
         let (boards, owner) = resolve(&stand, scenario, selection, || {
-            Ok(oer_tools_lab_arbiter::owner::from_environment()?.to_string())
+            Ok(oer_tools_lab_client::owner::from_environment()?.to_string())
         })?;
         let mut bundles = Vec::with_capacity(boards.len());
         for (at, role) in scenario.roles().iter().enumerate() {
             let bundle = build(
+                parent,
                 &root,
                 role.image,
                 choice.features.of(at),
@@ -182,6 +184,7 @@ impl Session {
             boards.iter().zip(scenario.roles()).zip(bundles)
         {
             let stand_board = StandBoard {
+                parent,
                 client: std::rc::Rc::clone(&client),
                 board: board.mac.clone(),
                 owner: owner.clone(),
@@ -248,8 +251,10 @@ impl Session {
     }
 }
 
-/// A leased board, reached through the service.
+/// A leased board, reached through the service; its write asks Git under
+/// `parent`.
 pub(crate) struct StandBoard {
+    parent: oer_tools_os_process::Parent,
     client: std::rc::Rc<Mutex<Client>>,
     /// The board's MAC.
     board: String,
@@ -269,7 +274,9 @@ impl StandBoard {
     /// Write `bundle` unless the board runs it; the service journals it.
     fn write(&self, root: &Path, image: &str, bundle: &ImageBundle) -> Result<()> {
         eprintln!("hil: writing {image} unless the board runs it");
-        let git = |arguments: &[&str]| oer_tools_os_process::git::text(root, arguments).ok();
+        let git = |arguments: &[&str]| {
+            oer_tools_repository_checkout::git::text(self.parent, root, arguments).ok()
+        };
         let written = self.run(Operation::Flash {
             board: self.board.clone(),
             bundle: bundle.directory().display().to_string(),
@@ -299,7 +306,11 @@ impl StandBoard {
         })?;
         let line =
             oer_tools_lab_client::line::bridge(console).map_err(|error| error.to_string())?;
-        Link::start(Box::new(line)).map_err(|error| error.to_string())
+        Link::start(
+            Box::new(line),
+            std::sync::Arc::new(oer_tools_os_clock::HostClock::new()),
+        )
+        .map_err(|error| error.to_string())
     }
 }
 
@@ -315,37 +326,24 @@ impl finish::Board for StandBoard {
     fn connect(&self) -> std::result::Result<Link, String> {
         self.link(false)
     }
-
-    fn router(
-        &self,
-        request: oer_tools_lab_client::protocol::RouterOperation,
-    ) -> std::result::Result<serde_json::Value, String> {
-        self.run(Operation::Router { request })
-    }
 }
 
 /// What a run of `scenario` on the boards with `macs` leases: the boards,
-/// the router exclusively
-/// when its cases use it (they change its network), and the air as the
-/// scenario uses it, at least shared with the router.
+/// and the air as the scenario uses it.
 fn claims(macs: &[String], scenario: &Scenario) -> Vec<Claim> {
     let mut claims = macs.iter().map(|mac| Claim::board(mac)).collect::<Vec<_>>();
-    if scenario.router {
-        claims.push(Claim::exclusive(ROUTER));
-    }
-    match scenario.air {
-        Some(mode) => claims.push(Claim {
+    if let Some(mode) = scenario.air {
+        claims.push(Claim {
             resource: AIR.to_owned(),
             mode,
-        }),
-        None if scenario.router => claims.push(Claim::shared(AIR)),
-        None => {}
+        });
     }
     claims
 }
 
 /// Build `image` through the image pipeline into its bundle.
 fn build(
+    parent: oer_tools_os_process::Parent,
     root: &Path,
     image: &str,
     features: &[String],
@@ -355,7 +353,7 @@ fn build(
     let mut spec = images::spec(root, image, oer_tools_image_checks::Enforced::Reported)?;
     spec.application.features.extend(features.iter().cloned());
     spec.application.default_features = default_features;
-    let bundle = oer_tools_image_build::build(&spec)?;
+    let bundle = oer_tools_image_build::build(parent, &spec)?;
     for warning in &bundle.warnings {
         eprintln!("warning: {warning}");
     }
@@ -553,20 +551,8 @@ mod tests {
             [Claim::board(mac), Claim::shared(AIR)]
         );
         assert_eq!(
-            claims(&macs, &quiet.using_router()),
-            [
-                Claim::board(mac),
-                Claim::exclusive(ROUTER),
-                Claim::shared(AIR)
-            ]
-        );
-        assert_eq!(
-            claims(&macs, &quiet.using_router().using_air_exclusively()),
-            [
-                Claim::board(mac),
-                Claim::exclusive(ROUTER),
-                Claim::exclusive(AIR)
-            ]
+            claims(&macs, &quiet.using_air_exclusively()),
+            [Claim::board(mac), Claim::exclusive(AIR)]
         );
     }
 
@@ -585,19 +571,5 @@ mod tests {
                 Claim::exclusive(AIR)
             ]
         );
-    }
-
-    #[test]
-    fn two_router_runs_on_different_boards_conflict_on_the_router() {
-        use oer_tools_lab_arbiter::claims::{conflict, normalize};
-        let station = Scenario::new("wifi-station", "image", &[]).using_router();
-        let one = normalize(&claims(&["02:00:00:00:00:01".to_owned()], &station));
-        let other = normalize(&claims(&["02:00:00:00:00:02".to_owned()], &station));
-        assert!(conflict(&one, &other), "both change the router's network");
-        let quiet = Scenario::new("aes", "hil-aes", &[]);
-        assert!(!conflict(
-            &one,
-            &normalize(&claims(&["02:00:00:00:00:02".to_owned()], &quiet))
-        ));
     }
 }

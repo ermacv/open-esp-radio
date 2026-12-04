@@ -9,9 +9,14 @@ use crate::Result;
 
 const KEY: &str = "critical-section-hart";
 
-pub(crate) fn declared(root: &Path, package: &str, profile: &Profile) -> Result<u32> {
+pub(crate) fn declared(
+    parent: oer_tools_os_process::Parent,
+    root: &Path,
+    package: &str,
+    profile: &Profile,
+) -> Result<u32> {
     of_metadata(
-        &crate::manifest::workspace_metadata(root)?,
+        &crate::manifest::workspace_metadata(parent, root)?,
         package,
         profile,
     )

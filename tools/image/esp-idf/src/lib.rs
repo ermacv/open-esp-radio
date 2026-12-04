@@ -38,6 +38,7 @@
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+use oer_tools_os_process::Parent;
 use oer_tools_pins_artifacts::GitPin;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -64,17 +65,31 @@ const ARCHIVE_EXTENSION: &str = ".a";
 /// Make `directory` a checkout of `repository` at `revision`, fetching only
 /// that commit. The checkout's `origin` is `repository`, so git resolves
 /// relative submodule URLs against the upstream rather than the directory.
-fn checkout(directory: &Path, repository: &str, revision: &str) -> Result<()> {
-    if oer_tools_os_process::git::text(directory, ["rev-parse", "HEAD"])
+fn checkout(parent: Parent, directory: &Path, repository: &str, revision: &str) -> Result<()> {
+    if oer_tools_repository_checkout::git::text(parent, directory, ["rev-parse", "HEAD"])
         .is_ok_and(|head| head == revision)
         && directory.join(".git").exists()
     {
-        if oer_tools_os_process::git::text(directory, ["remote", "get-url", "origin"]).is_err() {
-            oer_tools_os_process::git::text(directory, ["remote", "add", "origin", repository])?;
+        if oer_tools_repository_checkout::git::text(
+            parent,
+            directory,
+            ["remote", "get-url", "origin"],
+        )
+        .is_err()
+        {
+            oer_tools_repository_checkout::git::text(
+                parent,
+                directory,
+                ["remote", "add", "origin", repository],
+            )?;
             // Submodules initialized without an origin resolved against the
             // directory; take their URLs from `.gitmodules` again.
             if directory.join(".gitmodules").is_file() {
-                oer_tools_os_process::git::text(directory, ["submodule", "sync", "--quiet"])?;
+                oer_tools_repository_checkout::git::text(
+                    parent,
+                    directory,
+                    ["submodule", "sync", "--quiet"],
+                )?;
             }
         }
         return Ok(());
@@ -83,13 +98,22 @@ fn checkout(directory: &Path, repository: &str, revision: &str) -> Result<()> {
         std::fs::remove_dir_all(directory)?;
     }
     std::fs::create_dir_all(directory)?;
-    oer_tools_os_process::git::text(directory, ["init", "--quiet"])?;
-    oer_tools_os_process::git::text(directory, ["remote", "add", "origin", repository])?;
-    oer_tools_os_process::git::text(
+    oer_tools_repository_checkout::git::text(parent, directory, ["init", "--quiet"])?;
+    oer_tools_repository_checkout::git::text(
+        parent,
+        directory,
+        ["remote", "add", "origin", repository],
+    )?;
+    oer_tools_repository_checkout::git::text(
+        parent,
         directory,
         ["fetch", "--quiet", "--depth", "1", "origin", revision],
     )?;
-    oer_tools_os_process::git::text(directory, ["checkout", "--quiet", "FETCH_HEAD"])?;
+    oer_tools_repository_checkout::git::text(
+        parent,
+        directory,
+        ["checkout", "--quiet", "FETCH_HEAD"],
+    )?;
     Ok(())
 }
 
@@ -126,8 +150,9 @@ fn normalize(repository: &str) -> String {
 }
 
 /// Submodule paths of `tree` by resolved upstream repository.
-fn submodules(tree: &Path, repository: &str) -> Result<BTreeMap<String, String>> {
-    let listing = oer_tools_os_process::git::text(
+fn submodules(parent: Parent, tree: &Path, repository: &str) -> Result<BTreeMap<String, String>> {
+    let listing = oer_tools_repository_checkout::git::text(
+        parent,
         tree,
         [
             "config",
@@ -161,14 +186,14 @@ struct Override {
 
 /// Check out the pinned ESP-IDF with its pinned submodules; returns the tree
 /// and the submodules replaced.
-fn prepare_tree(cache: &Path, pins: &[GitPin]) -> Result<(PathBuf, Vec<Override>)> {
+fn prepare_tree(parent: Parent, cache: &Path, pins: &[GitPin]) -> Result<(PathBuf, Vec<Override>)> {
     let idf = pins
         .iter()
         .find(|p| p.id == IDF_SOURCE)
         .ok_or_else(|| format!("no `{IDF_SOURCE}` source pinned"))?;
     let tree = cache.join(tree_name(pins, &idf.revision));
-    checkout(&tree, &idf.repository, &idf.revision)?;
-    let modules = submodules(&tree, &idf.repository)?;
+    checkout(parent, &tree, &idf.repository, &idf.revision)?;
+    let modules = submodules(parent, &tree, &idf.repository)?;
     let mut overrides = vec![];
     for pin in pins.iter().filter(|p| p.id != IDF_SOURCE) {
         let repository = normalize(&pin.repository);
@@ -176,8 +201,9 @@ fn prepare_tree(cache: &Path, pins: &[GitPin]) -> Result<(PathBuf, Vec<Override>
             continue;
         };
         let directory = tree.join(path);
-        checkout(&directory, &pin.repository, &pin.revision)?;
-        oer_tools_os_process::git::text(
+        checkout(parent, &directory, &pin.repository, &pin.revision)?;
+        oer_tools_repository_checkout::git::text(
+            parent,
             &tree,
             [
                 "update-index",
@@ -185,9 +211,16 @@ fn prepare_tree(cache: &Path, pins: &[GitPin]) -> Result<(PathBuf, Vec<Override>
                 &format!("160000,{},{path}", pin.revision),
             ],
         )?;
-        oer_tools_os_process::git::text(&tree, ["submodule", "init", "--quiet", path])?;
+        oer_tools_repository_checkout::git::text(
+            parent,
+            &tree,
+            ["submodule", "init", "--quiet", path],
+        )?;
         for (artifact, sha256) in &pin.artifacts {
-            let actual = oer_tools_os_durable::sha256_file(&directory.join(artifact))?;
+            let actual = oer_tools_os_durable::sha256_file(
+                &oer_tools_os_durable::Host,
+                &directory.join(artifact),
+            )?;
             if &actual != sha256 {
                 return Err(format!("{path}/{artifact}: sha256 {actual}, pinned {sha256}").into());
             }
@@ -201,14 +234,16 @@ fn prepare_tree(cache: &Path, pins: &[GitPin]) -> Result<(PathBuf, Vec<Override>
     Ok((tree, overrides))
 }
 
-fn bash(script: &str, env: &[(&str, &Path)], log: &Path) -> Result<()> {
+/// Run `script` with `env` under `parent`, its output into `log`.
+fn bash(parent: Parent, script: &str, env: &[(&str, &Path)], log: &Path) -> Result<()> {
     let file = std::fs::File::create(log)?;
-    let status = oer_tools_os_process::command("bash")
+    let mut command = oer_tools_os_process::Program::new("bash");
+    command
         .args(["-ec", script])
         .envs(env.iter().map(|(k, v)| (*k, v.as_os_str())))
         .stdout(file.try_clone()?)
-        .stderr(file)
-        .status()?;
+        .stderr(file);
+    let status = oer_tools_os_process::owned::Child::spawn(parent, &mut command)?.wait()?;
     if !status.success() {
         return Err(format!("command failed; see {}", log.display()).into());
     }
@@ -276,12 +311,19 @@ fn tools_marker(tools: &Path, tree: &Path, chip: &str) -> Result<PathBuf> {
 }
 
 /// Install the IDF tools of `tree` for `chip` once per tree.
-fn install_tools(cache: &Path, tree: &Path, chip: &str, revision: &str) -> Result<PathBuf> {
+fn install_tools(
+    parent: Parent,
+    cache: &Path,
+    tree: &Path,
+    chip: &str,
+    revision: &str,
+) -> Result<PathBuf> {
     let tools = cache.join(TOOLS);
     let marker = tools_marker(&tools, tree, chip)?;
     if !marker.is_file() {
         std::fs::create_dir_all(&tools)?;
         bash(
+            parent,
             r#""$IDF_PATH/install.sh" "$OER_CHIP""#,
             &[
                 ("IDF_PATH", tree),
@@ -317,7 +359,13 @@ fn unpinned_archives(map: &str, tree: &Path, pins: &[GitPin]) -> Result<Vec<Stri
             .map(|(_, sha256)| sha256.as_str())
             .collect::<Vec<_>>();
         if !digests.is_empty()
-            && !digests.contains(&oer_tools_os_durable::sha256_file(Path::new(&archive))?.as_str())
+            && !digests.contains(
+                &oer_tools_os_durable::sha256_file(
+                    &oer_tools_os_durable::Host,
+                    Path::new(&archive),
+                )?
+                .as_str(),
+            )
         {
             unpinned.push(archive);
         }
@@ -384,14 +432,15 @@ fn project_recipe(pins: &[GitPin], source: &Path, shared: &[PathBuf]) -> Result<
     files.sort();
     let mut text = format!("tree {}\n", tree_name(pins, revision));
     for file in files {
-        let digest = oer_tools_os_durable::sha256_file(&source.join(&file))?;
+        let digest =
+            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &source.join(&file))?;
         text.push_str(&format!("{digest} {}\n", file.display()));
     }
     let mut shared = shared.to_vec();
     shared.sort();
     for file in shared {
         let path = source.join(&file);
-        let digest = oer_tools_os_durable::sha256_file(&path)
+        let digest = oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path)
             .map_err(|error| format!("shared file {}: {error}", path.display()))?;
         text.push_str(&format!("{digest} shared {}\n", file.display()));
     }
@@ -477,7 +526,7 @@ fn remove_if_present(path: &Path) -> Result<()> {
     }
 }
 
-pub fn build(root: &Path, pins: &str, projects: &[Project]) -> Result<Vec<Build>> {
+pub fn build(parent: Parent, root: &Path, pins: &str, projects: &[Project]) -> Result<Vec<Build>> {
     let recipes = projects
         .iter()
         .map(|project| recipe(root, pins, project))
@@ -485,17 +534,21 @@ pub fn build(root: &Path, pins: &str, projects: &[Project]) -> Result<Vec<Build>
     let pins = oer_tools_pins_artifacts::git_pins(root, pins)?;
     let cache = cache_directory()?;
     std::fs::create_dir_all(&cache)?;
-    use oer_tools_os_process::lock::{FileLock, Mode};
+    use oer_tools_os_process::lock::{FileLock, Mode, Moved};
     // Exclusive while the tree and tools may change, then shared for the
-    // builds; the lock converts in place.
-    let mut lock = FileLock::acquire(&cache.join(".lock"), Mode::Exclusive)?;
-    let (tree, overrides) = prepare_tree(&cache, &pins)?;
-    let revision = oer_tools_os_process::git::text(&tree, ["rev-parse", "HEAD"])?;
+    // builds; the lock is downgraded in place.
+    let mut lock = FileLock::acquire(
+        &cache.join(".lock"),
+        Mode::Exclusive,
+        Moved::Variables(&oer_tools_os_durable::xdg::ESP_IDF_CACHE_VARIABLES),
+    )?;
+    let (tree, overrides) = prepare_tree(parent, &cache, &pins)?;
+    let revision = oer_tools_repository_checkout::git::text(parent, &tree, ["rev-parse", "HEAD"])?;
     let mut tools = PathBuf::new();
     for project in projects {
-        tools = install_tools(&cache, &tree, &project.chip, &revision)?;
+        tools = install_tools(parent, &cache, &tree, &project.chip, &revision)?;
     }
-    lock.convert(Mode::Shared)?;
+    lock.downgrade()?;
     remove_checkout_copies(root);
     let mut builds = Vec::with_capacity(projects.len());
     for (project, recipe) in projects.iter().zip(recipes) {
@@ -514,6 +567,7 @@ pub fn build(root: &Path, pins: &str, projects: &[Project]) -> Result<Vec<Build>
         )?;
         // `--preview`: the pinned IDF lists the chip as a preview target.
         bash(
+            parent,
             r#". "$IDF_PATH/export.sh" >/dev/null
 idf.py --preview -C "$OER_PROJECT" -B "$OER_BUILD" -DIDF_TARGET="$OER_CHIP" -DSDKCONFIG="$OER_SDKCONFIG" build"#,
             &[
@@ -541,7 +595,10 @@ idf.py --preview -C "$OER_PROJECT" -B "$OER_BUILD" -DIDF_TARGET="$OER_CHIP" -DSD
             idf_revision: revision.clone(),
             idf_tree: Some(tree.clone()),
             overrides: overrides.clone(),
-            application_sha256: oer_tools_os_durable::sha256_file(&application)?,
+            application_sha256: oer_tools_os_durable::sha256_file(
+                &oer_tools_os_durable::Host,
+                &application,
+            )?,
             application: application.display().to_string(),
             elf: elf.display().to_string(),
             recipe,
@@ -550,6 +607,11 @@ idf.py --preview -C "$OER_PROJECT" -B "$OER_BUILD" -DIDF_TARGET="$OER_CHIP" -DSD
         bytes.push(b'\n');
         std::fs::write(output.join(BUILD_RECORD), bytes)?;
         builds.push(record);
+    }
+    // The builds and their records stand whatever the release answers: its
+    // failure is reported beside them.
+    if let Err(error) = lock.release() {
+        eprintln!("the ESP-IDF builds are done; their cache's lock was not released: {error}");
     }
     Ok(builds)
 }
@@ -760,7 +822,7 @@ mod tests {
         let digest = |bytes: &[u8]| {
             let path = tree.join("digest");
             std::fs::write(&path, bytes).unwrap();
-            oer_tools_os_durable::sha256_file(&path).unwrap()
+            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &path).unwrap()
         };
         let pins = [GitPin {
             id: "esp-phy-lib".into(),

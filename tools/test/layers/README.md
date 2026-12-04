@@ -5,7 +5,10 @@
 [repository layout](../../../docs/repository-layout.md) from the workspace
 manifests and sources: package names, the unsafe boundary, the sans-IO lint
 catalogue, layer roles and their dependencies, protocol isolation, and the
-HAL's atoms. Every rule has synthetic cases beside it. Dependency rules read
+HAL's atoms. Every rule has synthetic cases beside it. A rule whose cases
+are trees of files reads through the tree its caller passes, an
+`oer-tools-os-durable` `FileSystem`: the checkout through `Host`, a synthetic
+tree through `Memory`, so no case writes a file. Dependency rules read
 normal dependencies, including optional, target-specific, aliased and
 inherited entries; development dependencies are outside them, and build
 dependencies count only where a rule says so.
@@ -174,6 +177,21 @@ are outside this rule; it does not inspect third-party dependency closures.
 protocol sources, including tests, for `bt_hci::controller` paths and grouped
 imports. Comments and strings do not count. This is a lexical check, not Rust
 name resolution.
+
+## Declared dependencies
+
+`tests/declared_dependencies.rs` reads each package under `tools/` and fails
+on a dependency its sources of that kind never name: a normal one by the
+production modules of the library and the binaries (items under `cfg(test)`
+and `cfg(all(test, ...))`, and the files they load, are test code), a
+development one by `tests/`, `benches/`, `examples/` or the test code of
+`src/`, a build one by the build script. A crate is named by its library
+name (`LIBRARY_NAMES` holds the registry packages whose library is not
+their name with `-` as `_`) or a renamed dependency by its new name, at the
+start of a path, after `use` or in `extern crate`, attributes included;
+comments and strings name nothing. No entry is excepted. The scan is
+lexical: a local module that shares a crate's name hides the crate, and
+`include!` is not followed.
 
 ## Terminal-site registry
 

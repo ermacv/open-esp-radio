@@ -31,12 +31,10 @@ impl console::Immediate for EarlyUsb {
     }
 }
 
-/// What the image announces in its Hello: the keys of its services and the
-/// largest request payload it takes.
+/// What the image announces in its Hello: the keys of its services.
 #[derive(Clone, Copy)]
 pub struct Image {
     pub keys: ImageKeySet<'static>,
-    pub maximum_payload_bytes: u16,
 }
 
 /// What the image read before its boot: the base module's boot evidence.
@@ -78,7 +76,6 @@ where
     let intake = Intake::new(
         boot,
         image.keys,
-        image.maximum_payload_bytes,
         oer_chips_family_platform_runtime::layout::payload_crc32(),
     );
     let platform = Platform(records);

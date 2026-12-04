@@ -8,7 +8,10 @@ The filter is the exact list of workspace package manifests from
 `cargo metadata`, matched against Cargo's `CARGO_MANIFEST_DIR`. It also
 requires the image target and code generation. Dependencies outside the
 workspace, build scripts, proc macros, compiler probes and type checks run
-the original rustc with unchanged arguments. `RUSTC_WRAPPER` preserves
+the original rustc with unchanged arguments: the wrapper `exec`s it, so it
+starts no child and its exit is the compiler's own. Its build script runs
+the compiler once for its sysroot with `std`'s `Command`: Cargo is the
+build script's parent. `RUSTC_WRAPPER` preserves
 Cargo's artifact namespace; `RUSTC_WORKSPACE_WRAPPER` changes artifact hashes
 and can change ELF bytes.
 

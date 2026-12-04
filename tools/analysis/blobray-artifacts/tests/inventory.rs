@@ -150,7 +150,7 @@ fn missing_string_table_keeps_raw_symbol_inventory() {
 fn dynamic_symbols_have_distinct_table_kind_and_null_entry() {
     let mut bytes = fixture(Architecture::Riscv32, Endianness::Little);
     let (section, _) = symbol_offsets(&bytes);
-    bytes[section + 4..section + 8].copy_from_slice(&elf::SHT_DYNSYM.to_le_bytes());
+    bytes[section + 4..section + 8].copy_from_slice(&elf::SHT_DYNSYM.0.to_le_bytes());
     let after = inventory(&bytes);
     assert!(after.diagnostics.is_empty(), "{:?}", after.diagnostics);
     let symbols = &after.elf.as_ref().unwrap().symbols;
@@ -170,7 +170,7 @@ fn elf64_big_endian_is_not_narrowed_to_selected_rv32_target() {
     let elf = object.elf.unwrap();
     assert_eq!(elf.bits, 64);
     assert!(!elf.little_endian);
-    assert_eq!(elf.machine, object::elf::EM_PPC64);
+    assert_eq!(elf.machine, object::elf::EM_PPC64.0);
 }
 
 #[test]
@@ -387,10 +387,11 @@ fn captured_preparation_verifies_identity_reuses_metadata_and_releases_admission
     )
     .err()
     .expect("identity mismatch");
-    assert_eq!(error.code, ErrorCode::Integrity);
+    assert_eq!(error.code, ErrorCode::Invariant);
     assert_eq!(memory.used(), 0);
     let mut prepared = prepare_captured(&bytes, &payload, &[], &memory, &mut || Ok(()))
-        .expect("captured metadata");
+        .expect("captured metadata")
+        .expect("inside the profile");
     let mut first = None;
     for _ in 0..2 {
         prepared
@@ -408,7 +409,8 @@ fn captured_preparation_verifies_identity_reuses_metadata_and_releases_admission
                 }
                 Ok(())
             })
-            .expect("reused function view");
+            .expect("reused function view")
+            .expect("not blocked");
     }
     assert!(memory.used() > 0);
     drop(prepared);

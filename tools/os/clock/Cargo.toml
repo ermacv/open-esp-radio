@@ -1,0 +1,24 @@
+[package]
+name = "oer-tools-os-clock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Host waits bounded by a clock the caller passes: the host's monotonic time, or virtual time in a test"
+
+[features]
+# The virtual time (`VirtualTime`) other packages' tests pass.
+test-support = ["dep:oer-portable-time-virtual"]
+
+[dependencies]
+oer-portable-clock = { path = "../../../portable/clock" }
+oer-portable-time = { path = "../../../portable/time" }
+oer-portable-time-virtual = { path = "../../../portable/time-virtual", optional = true }
+
+[dev-dependencies]
+oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
+
+[lints]
+workspace = true

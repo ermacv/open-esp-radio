@@ -23,13 +23,20 @@ use std::{
 };
 
 use oer_tools_lab_arbiter::{
-    HARD_LIMIT, LeaseOutcome, Priority,
+    HARD_LIMIT, Priority,
     balance::MIN_SLICE,
-    claims::{Claim, covers, normalize},
+    journal::{Appended, Kept, Repair},
     process::ProcessIdentity,
     readiness::{Confirmation, Recovery},
     scheduler::{Due, Queued, Scheduler},
 };
+use oer_tools_lab_records::{
+    claims::{Claim, covers, normalize},
+    history::LeaseOutcome,
+};
+
+use oer_tools_os_clock::{Received, WaitClock};
+use oer_tools_os_process::lock::Released;
 
 use oer_tools_lab_client::protocol::{
     Frame, HolderStatus, LeaseRequest, Operation, PROTOCOL, Reply, Request, Status,
@@ -58,10 +65,12 @@ pub trait Drivers: Send + Sync + 'static {
     /// grant reaches its client only after this; an error refuses the lease,
     /// which parks the resource again.
     fn prepare(&self, resource: &str, claims: &[Claim]) -> Result<(), String>;
-    /// The boards attached to the host now, each by its port and MAC.
-    fn attached(&self) -> Vec<(String, String)>;
-    /// The boards attached to the host, with their hub ports.
-    fn inventory(&self) -> Vec<oer_tools_lab_client::protocol::AttachedBoard>;
+    /// The boards attached to the host now, each by its port and MAC, or
+    /// why they could not be enumerated.
+    fn attached(&self) -> Result<Vec<(String, String)>, String>;
+    /// The boards attached to the host, with their hub ports, or why they
+    /// could not be read.
+    fn inventory(&self) -> Result<Vec<oer_tools_lab_client::protocol::AttachedBoard>, String>;
     /// `uhubctl`'s report of the stand's hubs.
     fn hubs(&self) -> Result<String, String>;
     /// The stand's stateful resources as its stand file names them now.
@@ -312,8 +321,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The service's time, in Unix milliseconds.
+/// The service's wall time, in Unix milliseconds: the times its records
+/// name and its leases' slices are measured in, which a person reads beside
+/// the host's other records.
 pub type Clock = Box<dyn Fn() -> u64 + Send + Sync>;
+
+/// The wall-clock time `clock` reads, for the names of the records it keeps.
+fn wall(clock: &Clock) -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_millis(clock())
+}
 
 /// A running service.
 #[derive(Clone)]
@@ -332,15 +348,35 @@ struct Shared {
     history_path: PathBuf,
     /// The directory of the stand's records, and its stand file.
     arbiter: oer_tools_lab_arbiter::Arbiter,
-    recovery_deadline: std::time::Duration,
-    /// A step a recovery worker takes once it published its confirmation,
-    /// before it returns: the tests order other threads against it.
-    #[cfg(test)]
-    published: Mutex<Option<Step>>,
+    /// The time a recovery's wait for its confirmation is bounded by: a
+    /// monotonic span, which a change of the wall clock neither cuts nor
+    /// stretches, and which a test moves itself.
+    wait_clock: Arc<dyn WaitClock>,
+    /// What a recovery's worker does once it published its confirmation.
+    after_confirmation: AfterConfirmation,
 }
 
-#[cfg(test)]
-type Step = Arc<dyn Fn(&Recovery) + Send + Sync>;
+/// What a recovery's worker does once it published its confirmation,
+/// before it returns. The service's caller chooses it at
+/// [`Service::open`].
+pub enum AfterConfirmation {
+    /// The worker returns at once.
+    Returns,
+    /// The worker sends its recovery to the receiver in a [`Held`] and
+    /// returns once the receiver let the `Held` go (or is gone itself), so
+    /// the receiver orders its own work against the worker's return.
+    Reports(mpsc::Sender<Held>),
+}
+
+/// A recovery whose confirmation is published and whose worker waits, until
+/// this value is let go, before it returns.
+pub struct Held {
+    /// The recovery the worker confirmed.
+    pub recovery: Recovery,
+    /// The worker waits on this channel's other end, which hears nothing
+    /// but its close.
+    _release: mpsc::SyncSender<std::convert::Infallible>,
+}
 
 struct Inner {
     scheduler: Scheduler,
@@ -354,15 +390,24 @@ struct Inner {
     connections: BTreeMap<u64, Arc<Outbox>>,
     clients: BTreeMap<u64, ProcessIdentity>,
     /// Resources whose driver still runs a recovery, also one past its
-    /// deadline: nothing else touches them until it returns. A mark leaves
-    /// before its recovery's confirmation can make the resource ready.
+    /// deadline: nothing else touches them until it returns.
     recovering: std::collections::BTreeSet<String>,
     /// Released leases whose client waits for their resources' recoveries.
     closing: BTreeMap<u64, Closing>,
     next_connection: u64,
     next_token: u64,
-    /// No more grants: the service is being replaced.
-    draining: bool,
+    mode: Mode,
+}
+
+/// Whether the service grants.
+enum Mode {
+    Serving,
+    /// No more grants: the service is being replaced. The connections
+    /// that asked for the drain hear it once no lease is held and no
+    /// driver works.
+    Draining {
+        answer: Vec<u64>,
+    },
 }
 
 struct Lease {
@@ -405,29 +450,28 @@ impl Service {
     /// Resume the service whose state lives in `arbiter`'s directory, for
     /// the stand's stateful resources `stand`: leases it held end as
     /// abandoned, and every resource left without a confirmed end state is
-    /// recovered before it is granted.
+    /// recovered before it is granted. `clock` is its wall time, which its
+    /// records name; `wait_clock` bounds its waits for recoveries, and
+    /// `after_confirmation` is what each recovery's worker does once it
+    /// published its confirmation.
     pub fn open(
         arbiter: oer_tools_lab_arbiter::Arbiter,
         stand: Vec<String>,
         drivers: Arc<dyn Drivers>,
         clock: Clock,
-    ) -> oer_tools_lab_arbiter::Result<Self> {
-        Self::open_with(arbiter, stand, drivers, clock, RECOVERY_DEADLINE)
-    }
-
-    fn open_with(
-        arbiter: oer_tools_lab_arbiter::Arbiter,
-        stand: Vec<String>,
-        drivers: Arc<dyn Drivers>,
-        clock: Clock,
-        recovery_deadline: std::time::Duration,
+        wait_clock: Arc<dyn WaitClock>,
+        after_confirmation: AfterConfirmation,
     ) -> oer_tools_lab_arbiter::Result<Self> {
         let state_path = arbiter.state_path();
         let history_path = arbiter.history_path();
-        let (scheduler, resumed) = Scheduler::open(&state_path, stand, clock())?;
-        scheduler.save(&state_path)?;
+        let fs = arbiter.fs();
+        let (scheduler, resumed) = Scheduler::open(fs, &state_path, stand, clock())?;
+        scheduler.save(fs, &state_path)?;
         for record in &resumed.abandoned {
-            oer_tools_lab_arbiter::history::append(&history_path, record)?;
+            report_cut(
+                &history_path,
+                oer_tools_lab_arbiter::history::append(fs, &history_path, record, wall(&clock))?,
+            );
         }
         let service = Self {
             shared: Arc::new(Shared {
@@ -441,7 +485,7 @@ impl Service {
                     recovering: Default::default(),
                     closing: BTreeMap::new(),
                     next_connection: 1,
-                    draining: false,
+                    mode: Mode::Serving,
                     next_token: 1,
                 }),
                 changed: Condvar::new(),
@@ -450,9 +494,8 @@ impl Service {
                 state_path,
                 history_path,
                 arbiter,
-                recovery_deadline,
-                #[cfg(test)]
-                published: Mutex::new(None),
+                wait_clock,
+                after_confirmation,
             }),
         };
         {
@@ -618,9 +661,10 @@ impl Service {
             Request::Status => outbox.push(&Reply::Status {
                 status: self.status(),
             }),
-            Request::Inventory => outbox.push(&Reply::Inventory {
-                boards: self.shared.drivers.inventory(),
-            }),
+            Request::Inventory => match self.shared.drivers.inventory() {
+                Ok(boards) => outbox.push(&Reply::Inventory { boards }),
+                Err(reason) => outbox.push(&Reply::Refused { reason }),
+            },
             Request::Hubs => match self.shared.drivers.hubs() {
                 Ok(report) => outbox.push(&Reply::Hubs { report }),
                 Err(reason) => outbox.push(&Reply::Refused { reason }),
@@ -640,24 +684,27 @@ impl Service {
                 Err(reason) => outbox.push(&Reply::Refused { reason }),
             },
             Request::Drain => {
-                lock(&self.shared.inner).draining = true;
-                let service = self.clone();
-                let outbox = outbox_of(&self.shared, connection);
-                // Drained once no lease is held and no driver works: a
-                // recovery, even one past its deadline, still uses what an
-                // update would replace.
-                std::thread::spawn(move || {
-                    service.wait_until(|status| {
-                        status.holders.is_empty() && status.recovering.is_empty()
-                    });
-                    if let Some(outbox) = outbox {
-                        outbox.push(&Reply::Done { changed: true });
-                    }
-                });
+                let mut inner = lock(&self.shared.inner);
+                if let Mode::Draining { answer } = &mut inner.mode {
+                    answer.push(connection);
+                } else {
+                    inner.mode = Mode::Draining {
+                        answer: vec![connection],
+                    };
+                }
+                answer_drain(&mut inner);
             }
             Request::Report => {
                 let inner = lock(&self.shared.inner);
-                let attached = self.shared.drivers.attached();
+                // Boards that could not be enumerated are not reported as
+                // not attached: the report is refused.
+                let attached = match self.shared.drivers.attached() {
+                    Ok(attached) => attached,
+                    Err(reason) => {
+                        outbox.push(&Reply::Refused { reason });
+                        return;
+                    }
+                };
                 match self.shared.arbiter.status(&inner.scheduler, &attached) {
                     Ok(status) => outbox.push(&Reply::Report {
                         status: Box::new(status),
@@ -671,7 +718,7 @@ impl Service {
                 let mut inner = lock(&self.shared.inner);
                 inner
                     .scheduler
-                    .set_maintenance(oer_tools_lab_arbiter::Maintenance {
+                    .set_maintenance(oer_tools_lab_records::maintenance::Maintenance {
                         mac,
                         owner,
                         reason,
@@ -693,11 +740,16 @@ impl Service {
                 inner.scheduler.merge_owner(&old, &new);
                 self.persist(&inner);
                 match oer_tools_lab_arbiter::history::rename_owner(
+                    self.shared.arbiter.fs(),
                     &self.shared.history_path,
                     &old,
                     &new,
+                    wall(&self.shared.clock),
                 ) {
-                    Ok(()) => outbox.push(&Reply::Done { changed: true }),
+                    Ok(repair) => {
+                        report_cut(&self.shared.history_path, repair);
+                        outbox.push(&Reply::Done { changed: true });
+                    }
                     Err(error) => outbox.push(&Reply::Refused {
                         reason: error.to_string(),
                     }),
@@ -713,14 +765,16 @@ impl Service {
                 let recorded = oer_tools_lab_model::device_id::DeviceId::parse(&mac)
                     .map_err(|error| error.to_string())
                     .and_then(|mac| {
-                        self.shared
-                            .arbiter
-                            .journal()
-                            .record_flash(owner, &mac, &image)
-                            .map_err(|error| error.to_string())?;
+                        let journal = self.shared.arbiter.journal();
+                        report_appended(
+                            journal.path(),
+                            journal
+                                .record_flash(owner, &mac, &image)
+                                .map_err(|error| error.to_string())?,
+                        );
                         // The flash went past the board's crate: no receipt
                         // of an earlier write tells what the board runs.
-                        oer_tools_lab_board::image::Store::open()
+                        oer_tools_lab_board::image::Store::open(self.shared.arbiter.shared_fs())
                             .and_then(|store| store.void(&mac))
                             .map_err(|error| error.to_string())
                     });
@@ -733,17 +787,18 @@ impl Service {
                 owner,
                 device,
                 event,
-            } => match self
-                .shared
-                .arbiter
-                .journal()
-                .record_by(owner, device, event)
-            {
-                Ok(()) => outbox.push(&Reply::Done { changed: true }),
-                Err(error) => outbox.push(&Reply::Refused {
-                    reason: error.to_string(),
-                }),
-            },
+            } => {
+                let journal = self.shared.arbiter.journal();
+                match journal.record_by(owner, device, event) {
+                    Ok(appended) => {
+                        report_appended(journal.path(), appended);
+                        outbox.push(&Reply::Done { changed: true });
+                    }
+                    Err(error) => outbox.push(&Reply::Refused {
+                        reason: error.to_string(),
+                    }),
+                }
+            }
             Request::Preempt { lease, by, reason } => {
                 let mut inner = lock(&self.shared.inner);
                 let now = (self.shared.clock)();
@@ -815,7 +870,7 @@ impl Service {
             && let Some(refusal) = oer_tools_lab_arbiter::maintenance::refusal(
                 inner.scheduler.maintenance(),
                 &request.owner,
-                &oer_tools_lab_arbiter::claims::normalize(&request.claims),
+                &oer_tools_lab_records::claims::normalize(&request.claims),
             )
         {
             outbox.push(&Reply::Refused { reason: refusal });
@@ -826,8 +881,11 @@ impl Service {
             .clone()
             .map(|reason| (request.owner.clone(), reason));
         let divisible = request.divisible;
-        let history =
-            oer_tools_lab_arbiter::history::read(&self.shared.history_path).unwrap_or_default();
+        let history = oer_tools_lab_arbiter::history::read(
+            self.shared.arbiter.fs(),
+            &self.shared.history_path,
+        )
+        .unwrap_or_default();
         let estimate_secs =
             oer_tools_lab_arbiter::estimate(&request.work, &request.scenarios, &history)
                 .0
@@ -1081,13 +1139,19 @@ impl Service {
             return;
         };
         let Some(ended) = inner.scheduler.end(lease, outcome, (self.shared.clock)()) else {
+            // Its lease is gone all the same: a drain may now be answered.
+            answer_drain(inner);
             return;
         };
         self.persist(inner);
-        if let Err(error) =
-            oer_tools_lab_arbiter::history::append(&self.shared.history_path, &ended.record)
-        {
-            eprintln!("lab-service: cannot record lease #{lease}: {error}");
+        match oer_tools_lab_arbiter::history::append(
+            self.shared.arbiter.fs(),
+            &self.shared.history_path,
+            &ended.record,
+            wall(&self.shared.clock),
+        ) {
+            Ok(repair) => report_cut(&self.shared.history_path, repair),
+            Err(error) => eprintln!("lab-service: cannot record lease #{lease}: {error}"),
         }
         inner.closing.insert(
             lease,
@@ -1134,12 +1198,18 @@ impl Service {
         }
     }
 
-    /// Run `recovery` by its driver, for the lease `lease` that left it. A
-    /// driver past the deadline leaves the resource unavailable, and its
-    /// resource stays untouched until the driver returns. The driver's
-    /// confirmation is applied only after its mark in `recovering` left.
+    /// Run `recovery` by its driver, for the lease `lease` that left it.
+    /// Its mark in `recovering` stays while the driver runs, also past the
+    /// deadline: nothing else touches the resource until the driver
+    /// returns. The driver's thread removes the mark and applies the
+    /// confirmation under one lock, so the resource is never ready, and so
+    /// granted and released again, while this recovery still holds it, and
+    /// a drain hears the end only after the confirmation's persist: once
+    /// it is persisted when the write succeeds. A failed write is reported
+    /// on standard error, and the drain is answered all the same. A driver
+    /// past the deadline leaves the resource unavailable.
     fn spawn_recovery(&self, inner: &mut Inner, recovery: Recovery, lease: Option<u64>) {
-        if !inner.recovering.insert(recovery.resource.clone()) {
+        if inner.recovering.contains(&recovery.resource) {
             // The running recovery's result is stale; a person returns the
             // resource once it ends.
             if let Some(lease) = lease {
@@ -1154,61 +1224,134 @@ impl Service {
             }
             return;
         }
-        let (done, confirmed) = mpsc::channel();
+        inner.recovering.insert(recovery.resource.clone());
+        // The driver's thread holds the sender: its end closes the mailbox.
+        let (driving, returned) = oer_tools_os_clock::mailbox::<std::convert::Infallible>();
         let driver = self.clone();
         let running = recovery.clone();
         std::thread::spawn(move || {
-            let confirmation = driver.shared.drivers.recover(&running);
-            // The driver returned: its mark goes before its confirmation, so
-            // the resource is never ready, and so granted and released
-            // again, while this recovery still holds it.
-            lock(&driver.shared.inner)
-                .recovering
-                .remove(&running.resource);
-            driver.shared.changed.notify_all();
-            let _ = done.send(confirmation);
-            #[cfg(test)]
-            driver.published(&running);
+            // A driver that panics confirms nothing: its resource is left
+            // unavailable for that, and its mark goes, so a person can
+            // return it.
+            let confirmation = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                driver.shared.drivers.recover(&running)
+            }))
+            .unwrap_or_else(|_| Confirmation::Unavailable {
+                reason: "its recovery's driver ended without a confirmation".to_owned(),
+                emission: oer_tools_lab_records::readiness::Emission::Unknown,
+            });
+            {
+                let mut inner = lock(&driver.shared.inner);
+                driver.recovered(&mut inner, &running, lease, confirmation);
+            }
+            drop(driving);
+            driver.published(running);
         });
         let service = self.clone();
         std::thread::spawn(move || {
-            let confirmation = confirmed
-                .recv_timeout(service.shared.recovery_deadline)
-                .unwrap_or_else(|_| Confirmation::Unavailable {
-                    reason: format!(
-                        "its recovery did not finish within {}",
-                        oer_tools_lab_arbiter::format_duration(service.shared.recovery_deadline)
-                    ),
-                    emission: oer_tools_lab_arbiter::readiness::Emission::Unknown,
-                });
-            let unavailable = match &confirmation {
-                Confirmation::Ready => None,
-                Confirmation::Unavailable { reason, .. } => Some(reason.clone()),
-            };
-            let mut inner = lock(&service.shared.inner);
-            if inner.scheduler.confirm(&recovery, confirmation) {
-                service.persist(&inner);
+            let clock = &*service.shared.wait_clock;
+            let deadline = clock
+                .now()
+                .saturating_add(oer_tools_os_clock::span(RECOVERY_DEADLINE));
+            match returned.receive(clock, deadline) {
+                Received::Message(never) => match never {},
+                // The driver returned in time and applied its confirmation.
+                Received::Closed => {}
+                Received::Deadline => {
+                    let mut inner = lock(&service.shared.inner);
+                    service.overdue(&mut inner, &recovery, lease);
+                }
             }
-            if let Some(lease) = lease {
-                service.closed(&mut inner, lease, Some((&recovery.resource, unavailable)));
-            }
-            service.pump(&mut inner);
         });
     }
 
-    /// The test's step after a recovery worker published its confirmation.
-    #[cfg(test)]
-    fn published(&self, recovery: &Recovery) {
-        let step = lock(&self.shared.published).clone();
-        if let Some(step) = step {
-            step(recovery);
+    /// The driver of `recovery` returned `confirmation`: its mark goes, and
+    /// the confirmation ends its part of `lease` unless the deadline came
+    /// first and left the resource unavailable.
+    fn recovered(
+        &self,
+        inner: &mut Inner,
+        recovery: &Recovery,
+        lease: Option<u64>,
+        confirmation: Confirmation,
+    ) {
+        inner.recovering.remove(&recovery.resource);
+        self.confirmed(inner, recovery, lease, confirmation);
+        self.shared.changed.notify_all();
+        self.pump(inner);
+    }
+
+    /// The driver of `recovery` did not return within the deadline: its
+    /// resource is left unavailable and its part of `lease` ends, unless
+    /// the driver returned first. The mark stays until the driver returns.
+    fn overdue(&self, inner: &mut Inner, recovery: &Recovery, lease: Option<u64>) {
+        self.confirmed(
+            inner,
+            recovery,
+            lease,
+            Confirmation::Unavailable {
+                reason: format!(
+                    "its recovery did not finish within {}",
+                    oer_tools_lab_records::status::format_duration(RECOVERY_DEADLINE)
+                ),
+                emission: oer_tools_lab_records::readiness::Emission::Unknown,
+            },
+        );
+        self.pump(inner);
+    }
+
+    /// Apply `confirmation` of `recovery`, persisting it before anything
+    /// else hears it (a failed write is reported, and not retried), and end
+    /// its part of `lease`. Only the first of the
+    /// driver's return and the deadline confirms: the scheduler takes one
+    /// confirmation of a generation, and refuses the other.
+    fn confirmed(
+        &self,
+        inner: &mut Inner,
+        recovery: &Recovery,
+        lease: Option<u64>,
+        confirmation: Confirmation,
+    ) {
+        let unavailable = match &confirmation {
+            Confirmation::Ready => None,
+            Confirmation::Unavailable { reason, .. } => Some(reason.clone()),
+        };
+        if !inner.scheduler.confirm(recovery, confirmation) {
+            return;
+        }
+        self.persist(inner);
+        if let Some(lease) = lease {
+            self.closed(inner, lease, Some((&recovery.resource, unavailable)));
+        }
+    }
+
+    /// A recovery worker's step once it published its confirmation of
+    /// `recovery`, before it returns.
+    fn published(&self, recovery: Recovery) {
+        let AfterConfirmation::Reports(reports) = &self.shared.after_confirmation else {
+            return;
+        };
+        let (release, released) = mpsc::sync_channel(0);
+        // A receiver that is gone hears no report and holds no worker: the
+        // worker returns.
+        if reports
+            .send(Held {
+                recovery,
+                _release: release,
+            })
+            .is_ok()
+        {
+            // Nothing is ever sent: the receive returns when the `Held` is
+            // let go.
+            let Err(mpsc::RecvError) = released.recv();
         }
     }
 
     /// Grant what can be granted and tell the waiting clients.
     fn pump(&self, inner: &mut Inner) {
         let now = (self.shared.clock)();
-        if inner.draining {
+        if let Mode::Draining { .. } = inner.mode {
+            answer_drain(inner);
             self.shared.changed.notify_all();
             return;
         }
@@ -1378,7 +1521,7 @@ impl Service {
                     LeaseOutcome::HardLimit,
                     Some(format!(
                         "the lease reached the hard limit of {}",
-                        oer_tools_lab_arbiter::format_duration(HARD_LIMIT)
+                        oer_tools_lab_records::status::format_duration(HARD_LIMIT)
                     )),
                 ),
                 Due::Yield { waiter, balance_ms } => {
@@ -1406,7 +1549,10 @@ impl Service {
 
     /// Persist the scheduler state; false, reported, when it failed.
     fn persist(&self, inner: &Inner) -> bool {
-        match inner.scheduler.save(&self.shared.state_path) {
+        match inner
+            .scheduler
+            .save(self.shared.arbiter.fs(), &self.shared.state_path)
+        {
             Ok(()) => true,
             Err(error) => {
                 eprintln!("lab-service: cannot persist its state: {error}");
@@ -1416,8 +1562,22 @@ impl Service {
     }
 }
 
-fn outbox_of(shared: &Shared, connection: u64) -> Option<Arc<Outbox>> {
-    lock(&shared.inner).connections.get(&connection).cloned()
+/// Answer the drain once no lease is held and no driver works: a recovery,
+/// even one past its deadline, still uses what an update would replace.
+/// Whoever ends the last lease or the last recovery calls it, under the
+/// lock where it ended them.
+fn answer_drain(inner: &mut Inner) {
+    let Mode::Draining { answer } = &mut inner.mode else {
+        return;
+    };
+    if !inner.leases.is_empty() || !inner.recovering.is_empty() {
+        return;
+    }
+    for connection in std::mem::take(answer) {
+        if let Some(outbox) = inner.connections.get(&connection) {
+            outbox.push(&Reply::Done { changed: true });
+        }
+    }
 }
 
 /// Running operation `id` of connection `connection`.
@@ -1482,6 +1642,40 @@ fn status(inner: &Inner) -> Status {
         recovering: inner.recovering.iter().cloned().collect(),
         resources: inner.scheduler.resources(),
     }
+}
+
+/// Report on the service's standard error a torn tail that a write to the
+/// journal or history at `log` cut off and kept beside it. The tail is an
+/// earlier writer's record, not the client's, so no answer carries it.
+pub(crate) fn report_cut(log: &std::path::Path, repair: Repair) {
+    match repair {
+        Repair::Clean => {}
+        Repair::Cut(kept) => eprintln!("{}", cut_report(log, &kept)),
+    }
+}
+
+/// Report on the service's standard error what an append to the board
+/// journal at `log` found beside the event it wrote: a torn tail it cut
+/// ([`report_cut`]) and a release of the journal's lock that failed after
+/// the event was written.
+pub(crate) fn report_appended(log: &std::path::Path, appended: Appended) {
+    report_cut(log, appended.repair);
+    if let Released::NotUnlocked(error) = appended.released {
+        eprintln!(
+            "lab-service: the event is appended to {}; its lock was not released: {error}",
+            log.display()
+        );
+    }
+}
+
+/// The line that reports the cut of `log`'s torn tail into `kept`.
+fn cut_report(log: &std::path::Path, kept: &Kept) -> String {
+    format!(
+        "lab-service: {} ended in a torn tail of {} bytes; it was cut off and kept in {}",
+        log.display(),
+        kept.bytes,
+        kept.path.display()
+    )
 }
 
 #[cfg(test)]

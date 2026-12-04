@@ -9,11 +9,10 @@ publish = false
 description = "RV32 instruction decoding over rv-asm with the F, Zicsr, Zba, Zbb, Zbs, Zcb and Zcmp forms it lacks"
 
 [dependencies]
-rv-asm = "=0.2.1"
+rv-asm = { workspace = true }
 
 [dev-dependencies]
-tempfile = "=3.27.0"
-oer-tools-os-toolchain = { path = "../../os/toolchain" }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

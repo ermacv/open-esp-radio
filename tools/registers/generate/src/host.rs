@@ -3,7 +3,6 @@ use std::{
     fs,
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    process::Stdio,
     time::Duration,
 };
 
@@ -17,21 +16,29 @@ pub(crate) fn destination(path: &Path) -> Result<PathBuf> {
         .canonicalize()?;
     Ok(parent.join(path.file_name().ok_or("output has no filename")?))
 }
-pub(crate) fn format(source: &str, edition: &str) -> Result<String> {
+/// `source` formatted by `rustfmt`, which starts under `parent`.
+pub(crate) fn format(
+    parent: oer_tools_os_process::Parent,
+    source: &str,
+    edition: &str,
+) -> Result<String> {
     // File-backed pipes avoid deadlock and unbounded diagnostic reader threads.
     let mut input = tempfile::tempfile()?;
     input.write_all(source.as_bytes())?;
     input.seek(SeekFrom::Start(0))?;
     let mut output = tempfile::tempfile()?;
     let mut errors = tempfile::tempfile()?;
-    let mut command = oer_tools_os_process::command("rustfmt");
+    let mut command = oer_tools_os_process::Program::new("rustfmt");
     command
         .args(["--edition", edition, "--style-edition", edition])
-        .stdin(Stdio::from(input))
-        .stdout(Stdio::from(output.try_clone()?))
-        .stderr(Stdio::from(errors.try_clone()?));
-    let mut child = oer_tools_os_process::owned::Child::spawn(&mut command)?;
-    let status = child.wait_timeout(Some(Duration::from_secs(60)))?;
+        .stdin(input)
+        .stdout(output.try_clone()?)
+        .stderr(errors.try_clone()?);
+    let mut child = oer_tools_os_process::owned::Child::spawn(parent, &mut command)?;
+    let status = child.wait_until(oer_tools_os_process::deadline::Deadline::after(
+        std::time::Instant::now(),
+        Duration::from_secs(60),
+    ))?;
     if !status.success() {
         errors.seek(SeekFrom::Start(0))?;
         let mut message = String::new();

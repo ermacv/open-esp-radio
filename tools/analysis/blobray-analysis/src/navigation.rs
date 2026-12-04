@@ -35,11 +35,11 @@ mod tests {
         }];
         let memory = WorkingMemory::new(8192).unwrap();
         assert!(
-            matches!(Facts::new(&records, &memory, &mut || Ok(())), Err(e) if e.code == ErrorCode::Integrity)
+            matches!(Facts::new(&records, &memory, &mut || Ok(())), Err(e) if e.code == ErrorCode::Invariant)
         );
         assert_eq!(memory.used(), 0);
         assert!(
-            matches!(Facts::new(&[], &memory, &mut || Err(Error::new(ErrorCode::Cancelled, "stop"))), Err(e) if e.code == ErrorCode::Cancelled)
+            matches!(Facts::new(&[], &memory, &mut || Err(Error::new(ErrorCode::TimedOut, "stop"))), Err(e) if e.code == ErrorCode::TimedOut)
         );
         assert_eq!(memory.used(), 0);
     }

@@ -144,22 +144,27 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
     let source = directory.join("fixture.rs");
     let object = directory.join("fixture.o");
     std::fs::write(&source, "#![no_std]\n#[unsafe(no_mangle)]\n#[unsafe(link_section=\".text.unlikely.actual_section\")]\npub extern \"C\" fn worst_handler() -> u32 { 42 }\n#[unsafe(no_mangle)]\npub extern \"C\" fn other_handler() -> u32 { 43 }\n").unwrap();
-    let result = oer_tools_os_toolchain::command(oer_tools_os_toolchain::Tool::Rustc)
-        .unwrap()
-        .args([
-            "--edition=2024",
-            "--crate-type=lib",
-            "--emit=obj",
-            "--target",
-            "riscv32imac-unknown-none-elf",
-            "-C",
-            "panic=abort",
-        ])
-        .arg(&source)
-        .arg("-o")
-        .arg(&object)
-        .output()
-        .unwrap();
+    let result = std::process::Command::new(
+        oer_tools_repository_toolchain::program(
+            oer_tools_os_process::Parent::test_owner(),
+            oer_tools_repository_toolchain::Tool::Rustc,
+        )
+        .unwrap(),
+    )
+    .args([
+        "--edition=2024",
+        "--crate-type=lib",
+        "--emit=obj",
+        "--target",
+        "riscv32imac-unknown-none-elf",
+        "-C",
+        "panic=abort",
+    ])
+    .arg(&source)
+    .arg("-o")
+    .arg(&object)
+    .output()
+    .unwrap();
     assert!(
         result.status.success(),
         "{}",
@@ -169,16 +174,19 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
     std::fs::write(&script, "ENTRY(worst_handler)\nSECTIONS { .isr.text 0x20000000 : { INCLUDE strict-text.x } .text 0x50000000 : { *(.text .text.*) } }\n").unwrap();
     let output = directory.join("image.elf");
     let link = |input: &Path| {
-        let result = std::process::Command::new(oer_tools_os_toolchain::lld().unwrap())
-            .arg("-L")
-            .arg(directory)
-            .arg("-T")
-            .arg(&script)
-            .arg(input)
-            .arg("-o")
-            .arg(&output)
-            .output()
-            .unwrap();
+        let result = std::process::Command::new(
+            oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner())
+                .unwrap(),
+        )
+        .arg("-L")
+        .arg(directory)
+        .arg("-T")
+        .arg(&script)
+        .arg(input)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .unwrap();
         assert!(
             result.status.success(),
             "{}",
@@ -222,7 +230,9 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
             }
         });
         let code = crate::interrupts::same_level_handler_placement(handlers.clone());
-        let (_, sections) = crate::linker::inspect_inputs(&[input.into()], &[]).unwrap();
+        let sections = crate::linker::inspect_inputs(&[input.into()], &[])
+            .unwrap()
+            .sections;
         let requests: Vec<_> = code
             .strict_cached()
             .map(|(address, size)| {

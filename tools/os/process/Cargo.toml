@@ -7,24 +7,23 @@ license.workspace = true
 publish = false
 
 [features]
-clap = ["dep:clap"]
-# The Linux socket addresses and options rustix does not model
-# (`linux_socket`); the HIL fixtures enable it, the root fixture installer
-# does not.
-linux-socket = ["rustix/net"]
-# Child setup only tests use: the unprivileged user namespace.
-
-[dependencies]
-clap = { version = "=4.5.48", features = ["derive"], optional = true }
-serde_json = "=1.0.151"
+# The Linux socket address rustix does not model (`linux_socket`); the HIL
+# fixtures enable it, the root fixture installer does not.
+linux-socket = []
+# The test owner (`stub::Parent::test_owner`) for other packages' tests:
+# they turn it on under `[dev-dependencies]`, and no product build does.
+test-support = []
 
 [target.'cfg(unix)'.dependencies]
-signal-hook = "=0.3.18"
-libc = "=0.2.189"
-rustix = { version = "=1.1.6", features = ["fs", "param", "process"] }
+signal-hook = { workspace = true }
+libc = { workspace = true }
+rustix = { workspace = true, features = ["event", "fs", "net", "pipe", "process", "time"] }
 
-[dev-dependencies]
-tempfile = "=3.27.0"
+# The stub's own tests: their `main` routes the stub first, so this test
+# binary is the tool, the stub and the runner of the cases.
+[[test]]
+name = "stub"
+harness = false
 
 [lints]
 workspace = true

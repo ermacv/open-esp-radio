@@ -3,12 +3,7 @@
 //! goes over stdin, so no value of the stand file but the target itself is
 //! ever in an argument list (local or remote `ps`).
 
-use std::{
-    fmt,
-    io::{Read as _, Write as _},
-    process::Stdio,
-    time::Duration,
-};
+use std::{fmt, io::Write as _, time::Duration};
 
 mod record;
 pub use record::{CommandLog, CommandObservation, CommandRecord, Stderr, read_stderr};
@@ -31,8 +26,9 @@ pub trait Remote {
 
 /// `ssh -o BatchMode=yes -o ConnectTimeout=5 <target> sh -s`, the script
 /// on its stdin: never prompts, never waits longer than
-/// [`COMMAND_TIMEOUT`].
+/// [`COMMAND_TIMEOUT`]; `ssh` starts under `parent`.
 pub struct Ssh {
+    parent: oer_tools_os_process::Parent,
     target: String,
     log: Option<CommandLog>,
 }
@@ -46,7 +42,7 @@ impl fmt::Debug for Ssh {
 impl Ssh {
     /// SSH to `target`: letters, digits, `.`, `_`, `-` and `@`, not starting
     /// with `-`.
-    pub fn new(target: &str) -> Result<Self> {
+    pub fn new(parent: oer_tools_os_process::Parent, target: &str) -> Result<Self> {
         if !token(target) {
             return Err(
                 "[router].ssh_target holds characters other than letters, digits, \
@@ -55,6 +51,7 @@ impl Ssh {
             );
         }
         Ok(Self {
+            parent,
             target: target.to_owned(),
             log: None,
         })
@@ -68,6 +65,7 @@ impl Ssh {
     /// Another command connection to the same host, with the same run sink.
     pub fn parallel(&self) -> Self {
         Self {
+            parent: self.parent,
             target: self.target.clone(),
             log: self.log.clone(),
         }
@@ -78,60 +76,66 @@ impl Ssh {
     }
 
     /// The command; the script is not in it.
-    fn command(&self) -> std::process::Command {
-        let mut ssh = oer_tools_os_process::command("ssh");
+    fn command(&self) -> oer_tools_os_process::Program {
+        use oer_tools_os_process::Stream;
+        let mut ssh = oer_tools_os_process::Program::new("ssh");
         ssh.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
             .arg(&self.target)
             .args(["sh", "-s"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stdin(Stream::piped())
+            .stdout(Stream::piped())
+            .stderr(Stream::piped());
         ssh
     }
 
     /// `script`'s run on the host within `timeout`, whatever its exit
     /// status: what a caller that reads the status or the error output
-    /// itself takes.
+    /// itself takes. The crate's capture reads both streams: a wait that
+    /// ends `ssh` (a timeout, a cancellation) or fails to keeps what was
+    /// read, and no reader outlives the answer.
     pub fn output(&self, script: &str, timeout: Duration) -> Result<std::process::Output> {
-        let mut child = self.start(script)?;
-        let mut stdout = child.take_stdout().ok_or("ssh has no stdout")?;
-        let stderr = child.take_stderr().ok_or("ssh has no stderr")?;
-        let diagnostics = std::thread::spawn(move || read_stderr(stderr, |_| {}));
-        let output = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            stdout.read_to_end(&mut bytes).map(|_| bytes)
-        });
-        let waited = child.wait_timeout(Some(timeout)).map_err(|error| {
-            if error.to_string().contains("deadline") {
-                format!("no answer within {} s", timeout.as_secs())
-            } else {
-                format!("ssh failed: {error}")
+        use oer_tools_os_process::ending::Outcome;
+        let captured = self
+            .start(script)?
+            .wait_with_output_or_end(oer_tools_os_process::deadline::Deadline::after(
+                std::time::Instant::now(),
+                timeout,
+            ))
+            .map_err(|error| format!("cannot read ssh's output: {error}"));
+        let oer_tools_os_process::Captured {
+            answer,
+            stdout,
+            stderr,
+        } = match captured {
+            Ok(captured) => captured,
+            Err(error) => {
+                self.observe(script).finish(None, "", Some(&error));
+                return Err(error);
             }
-        });
-        // wait_timeout stops the owned process on error; both readers still
-        // drain their pipes, retaining diagnostics from a timeout/cancellation.
-        let status = child.try_wait().ok().flatten();
-        let diagnostics = diagnostics.join().unwrap_or_else(|_| Stderr {
-            text: String::new(),
-            error: Some("router stderr reader panicked".into()),
-        });
-        let output = output
-            .join()
-            .map_err(|_| "router stdout reader panicked".to_owned())
-            .and_then(|result| result.map_err(|_| "cannot read router stdout".to_owned()));
-        let error = diagnostics
-            .error
-            .as_deref()
-            .or_else(|| waited.as_ref().err().map(String::as_str))
-            .or_else(|| output.as_ref().err().map(String::as_str));
+        };
+        let diagnostics = read_stderr(stderr.bytes.as_slice(), |_| {});
+        let (status, waited) = match answer {
+            Ok(Outcome::Exited(status)) => (Some(status), Ok(status)),
+            Ok(Outcome::EndedBefore(ending)) => (Some(ending.status()), Ok(ending.status())),
+            Ok(Outcome::DeadlinePassed(ending)) => (
+                Some(ending.status()),
+                Err(format!("no answer within {} s", timeout.as_secs())),
+            ),
+            Ok(Outcome::Cancelled(ending)) => (
+                Some(ending.status()),
+                Err(format!("ssh failed: {}", oer_tools_os_process::Cancelled)),
+            ),
+            Err(failed) => (failed.exited(), Err(format!("ssh failed: {failed}"))),
+        };
+        let error = failure(diagnostics.error.as_deref(), &waited, &stdout, &stderr);
         self.observe(script)
-            .finish(status, &diagnostics.text, error);
+            .finish(status, &diagnostics.text, error.as_deref());
         if let Some(error) = error {
-            return Err(error.to_owned());
+            return Err(error);
         }
         Ok(std::process::Output {
             status: waited?,
-            stdout: output?,
+            stdout: stdout.bytes,
             stderr: diagnostics.text.into_bytes(),
         })
     }
@@ -139,8 +143,8 @@ impl Ssh {
     /// Start a script with piped output, owned by the caller until stopped.
     /// Streaming observers consume and filter both streams in memory.
     pub fn start(&self, script: &str) -> Result<oer_tools_os_process::owned::Child> {
-        let mut child =
-            oer_tools_os_process::owned::Child::spawn(&mut self.command()).map_err(|error| {
+        let mut child = oer_tools_os_process::owned::Child::spawn(self.parent, &mut self.command())
+            .map_err(|error| {
                 let error = format!("cannot run ssh: {error}");
                 self.observe(script).finish(None, "", Some(&error));
                 error
@@ -154,7 +158,7 @@ impl Ssh {
             .write_all(script.as_bytes())
             .map_err(|error| format!("cannot hand ssh the script: {error}"));
         if let Err(error) = written {
-            let _ = child.kill();
+            let _ = child.stop();
             let diagnostics = child
                 .take_stderr()
                 .map(|reader| read_stderr(reader, |_| {}));
@@ -168,6 +172,28 @@ impl Ssh {
             return Err(error);
         }
         Ok(child)
+    }
+}
+
+/// Why a run of `ssh` is no output: what its stderr diagnosed, else its
+/// failed wait, else a stream not read to its end after the exit, which
+/// keeps the exit's status beside the reader's error; none for an output.
+fn failure(
+    diagnosed: Option<&str>,
+    waited: &Result<std::process::ExitStatus>,
+    stdout: &oer_tools_os_process::StreamRead,
+    stderr: &oer_tools_os_process::StreamRead,
+) -> Option<String> {
+    let unread = [("stderr", stderr), ("stdout", stdout)]
+        .into_iter()
+        .find_map(|(name, read)| read.stopped.as_ref().map(|stopped| (name, stopped)));
+    match (diagnosed, waited, unread) {
+        (Some(diagnosed), _, _) => Some(diagnosed.to_owned()),
+        (None, Err(waited), _) => Some(waited.clone()),
+        (None, Ok(status), Some((name, stopped))) => Some(format!(
+            "cannot read router {name} to its end ({stopped}); ssh exited with {status}"
+        )),
+        (None, Ok(_), None) => None,
     }
 }
 
@@ -229,9 +255,38 @@ mod tests {
     const TARGET: &str = "made-up-router.lab";
 
     #[test]
+    fn a_stream_not_read_to_its_end_after_the_exit_keeps_the_status_in_the_failure() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let read = |stopped: Option<std::io::Error>| oer_tools_os_process::StreamRead {
+            bytes: b"half".to_vec(),
+            stopped,
+        };
+        let exited = Ok(std::process::ExitStatus::from_raw(0));
+        let cut = failure(
+            None,
+            &exited,
+            &read(None),
+            &read(Some(std::io::Error::other("a read failed"))),
+        )
+        .unwrap();
+        assert!(
+            cut.contains("stderr") && cut.contains("a read failed"),
+            "{cut}"
+        );
+        assert!(cut.contains("exit status: 0"), "{cut}");
+        assert_eq!(failure(None, &exited, &read(None), &read(None)), None);
+        assert_eq!(
+            failure(Some("refused"), &exited, &read(None), &read(None)).as_deref(),
+            Some("refused")
+        );
+    }
+
+    #[test]
     fn the_argument_list_holds_the_target_and_no_other_value() {
         // Not run: only its command line is checked.
-        let command = Ssh::new(TARGET).unwrap().command();
+        let command = Ssh::new(oer_tools_os_process::Parent::test_owner(), TARGET)
+            .unwrap()
+            .command();
         assert_eq!(command.get_program(), "ssh");
         assert_eq!(
             command
@@ -261,13 +316,26 @@ mod tests {
 
     #[test]
     fn the_target_is_a_plain_token_and_never_shown() {
-        assert!(Ssh::new("-oProxyCommand=x").is_err());
-        assert!(Ssh::new("host name").is_err());
-        assert!(Ssh::new("").is_err());
-        assert!(Ssh::new("user@lab-router.local").is_ok());
-        let ssh = Ssh::new(TARGET).unwrap();
+        assert!(
+            Ssh::new(
+                oer_tools_os_process::Parent::test_owner(),
+                "-oProxyCommand=x"
+            )
+            .is_err()
+        );
+        assert!(Ssh::new(oer_tools_os_process::Parent::test_owner(), "host name").is_err());
+        assert!(Ssh::new(oer_tools_os_process::Parent::test_owner(), "").is_err());
+        assert!(
+            Ssh::new(
+                oer_tools_os_process::Parent::test_owner(),
+                "user@lab-router.local"
+            )
+            .is_ok()
+        );
+        let ssh = Ssh::new(oer_tools_os_process::Parent::test_owner(), TARGET).unwrap();
         assert!(!format!("{ssh:?}").contains("made-up"));
-        let error = Ssh::new("made-up router").unwrap_err();
+        let error =
+            Ssh::new(oer_tools_os_process::Parent::test_owner(), "made-up router").unwrap_err();
         assert!(!error.contains("made-up"), "{error}");
     }
 }

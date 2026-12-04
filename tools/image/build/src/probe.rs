@@ -1,5 +1,5 @@
-//! The probe images of the vendor comparison: the packages of
-//! `hil/probes/`, built with `cfg(oer_probe)`.
+//! The probe images: the packages of `hil/probes/`, built with
+//! `cfg(oer_probe)`.
 //!
 //! Only this build sets `cfg(oer_probe)`, only for a verification package,
 //! and in its own target directory (`target/fw-probe`), so the production
@@ -9,8 +9,9 @@
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
-    process::Command,
 };
+
+use oer_tools_os_process::{Parent, Program};
 
 use crate::{Result, strict};
 
@@ -47,12 +48,12 @@ pub fn chip_of<'a>(package: &str, chips: &'a [String]) -> Result<&'a str> {
 /// after the image compiler's flags, in the probe target directory.
 /// Refuses a command without the checked image compiler flags.
 pub fn command(
-    mut command: Command,
+    mut command: Program,
     root: &Path,
     package: &str,
     rust_target: &str,
     jobs: Option<usize>,
-) -> Result<Command> {
+) -> Result<Program> {
     let existing = command
         .get_envs()
         .find(|(name, _)| *name == "CARGO_ENCODED_RUSTFLAGS")
@@ -110,7 +111,7 @@ pub fn image(root: &Path, package: &str, rust_target: &str) -> PathBuf {
 ///
 /// `package` is not a verification package of a supported chip, or the
 /// build failed.
-pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf> {
+pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf> {
     let chips: Vec<String> = oer_tools_chip_profile::Profile::all(root)?
         .into_iter()
         .map(|profile| profile.facts.id)
@@ -121,7 +122,7 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
         root,
         package,
         &profile,
-        &crate::manifest::workspace_metadata(root)?,
+        &crate::manifest::workspace_metadata(parent, root)?,
     )?;
     // The stacks of the harts the probe declares, as an image's: the build
     // script and the image linker size them alike.
@@ -132,12 +133,13 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
             .with_image_irq_stack_guard(analysis.irq_stack_guard);
     let target = profile.facts.rust_target.as_str();
     let cache = target_dir(root);
-    let _cache = crate::compiler::lock_compile_cache(&cache)?;
+    let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
     let output = root.join("target/fw/probes").join(package);
     std::fs::create_dir_all(&output)?;
     // The image compiler of the chip, as every image build of it applies it.
-    let mut cargo = crate::cargo::command();
+    let mut cargo = crate::cargo::command(parent);
     crate::compiler::configure(
+        parent,
         &mut cargo,
         &crate::compiler::ImageCompiler {
             root,
@@ -154,24 +156,27 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
     let mut cargo = command(cargo, root, package, target, jobs)?;
     let images = RefCell::new(Vec::new());
     let values = RefCell::new(crate::large_values::Report::new(policy.max_move_bytes));
-    let log = crate::BuildLog::create(&output.join("build.log"))?;
+    let log = crate::BuildLog::create(parent, &output.join("build.log"))?;
     strict::build_with_retry(
         |invalidate| {
             if invalidate {
-                let status = crate::cargo::command()
-                    .current_dir(root)
-                    .args([
-                        "clean",
-                        "--locked",
-                        "--profile",
-                        PROFILE,
-                        "--target",
-                        target,
-                        "-p",
-                        package,
-                    ])
-                    .env("CARGO_TARGET_DIR", &cache)
-                    .status()?;
+                let status = oer_tools_os_process::owned::Child::spawn(
+                    parent,
+                    crate::cargo::command(parent)
+                        .current_dir(root)
+                        .args([
+                            "clean",
+                            "--locked",
+                            "--profile",
+                            PROFILE,
+                            "--target",
+                            target,
+                            "-p",
+                            package,
+                        ])
+                        .env("CARGO_TARGET_DIR", &cache),
+                )?
+                .wait()?;
                 if !status.success() {
                     return Err(
                         format!("invalidate probe link -p {package} failed ({status})").into(),
@@ -179,6 +184,7 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
                 }
             }
             *values.borrow_mut() = crate::large_values::build(
+                parent,
                 &mut cargo,
                 &log,
                 &crate::large_values::CargoBuild {
@@ -210,6 +216,7 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
     for elf in images.borrow().iter() {
         let name = elf.file_name().ok_or("probe executable has no file name")?;
         if let Err(error) = oer_tools_image_checks::stack::reachability::probe(
+            parent,
             root,
             &profile,
             &policy,
@@ -222,6 +229,7 @@ pub fn build(root: &Path, package: &str, jobs: Option<usize>) -> Result<PathBuf>
             );
         }
     }
+    cache_lock.release()?;
     Ok(image(root, package, target))
 }
 
@@ -341,7 +349,7 @@ mod tests {
     fn only_a_verification_package_of_a_known_chip_is_a_probe() {
         let chips = chips();
         assert_eq!(
-            chip_of("oer-hil-probes-esp32s31-radio", &chips).unwrap(),
+            chip_of("oer-hil-probes-esp32s31-rx-ring", &chips).unwrap(),
             "esp32s31"
         );
         assert_eq!(
@@ -392,10 +400,17 @@ mod tests {
     #[test]
     fn a_probe_build_adds_the_cfg_in_its_own_target_directory() {
         let root = Path::new("/checkout");
-        let mut compiler = Command::new("cargo");
+        let mut compiler = Program::new("cargo");
         let pinned = "-Zmerge-functions=disabled\x1f-Cllvm-args=-enable-machine-outliner=never\x1f-C\x1flinker=image-linker";
         compiler.env("CARGO_ENCODED_RUSTFLAGS", pinned);
-        let command = command(compiler, root, "oer-hil-probes-esp32s31-radio", "rv", None).unwrap();
+        let command = command(
+            compiler,
+            root,
+            "oer-hil-probes-esp32s31-rx-ring",
+            "rv",
+            None,
+        )
+        .unwrap();
         let env: Vec<_> = command.get_envs().collect();
         assert!(env.contains(&(
             std::ffi::OsStr::new("CARGO_TARGET_DIR"),
@@ -409,7 +424,7 @@ mod tests {
         // The image compiler's flags stay; the probe cfg follows them.
         assert_eq!(flags, format!("{pinned}\x1f--cfg\x1f{PROBE_CFG}").as_str());
         assert!(env.contains(&(std::ffi::OsStr::new("RUSTFLAGS"), None)));
-        assert!(super::command(Command::new("cargo"), root, "probe", "rv", None).is_err());
+        assert!(super::command(Program::new("cargo"), root, "probe", "rv", None).is_err());
     }
 
     #[test]
@@ -471,11 +486,20 @@ mod tests {
         );
         let placement = Placement {
             fingerprint: Some(Fingerprint {
-                elf_sha256: oer_tools_os_durable::sha256_file(&runtime).unwrap(),
-                linker_sha256: oer_tools_os_durable::sha256_file(&linker).unwrap(),
+                elf_sha256: oer_tools_os_durable::sha256_file(
+                    &oer_tools_os_durable::Host,
+                    &runtime,
+                )
+                .unwrap(),
+                linker_sha256: oer_tools_os_durable::sha256_file(
+                    &oer_tools_os_durable::Host,
+                    &linker,
+                )
+                .unwrap(),
                 inputs: [(
                     specification.clone(),
-                    oer_tools_os_durable::sha256_file(&specification).unwrap(),
+                    oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &specification)
+                        .unwrap(),
                 )]
                 .into(),
             }),

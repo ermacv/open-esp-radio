@@ -3,9 +3,11 @@
 The stand's OpenWrt lab router, which serves the stand's access point, and
 the SSH that reaches it; the stand file's description of the stand; the
 probe of the equipment reached over SSH. Only the LAB service
-(`oer-tools-lab-service`) and the board drivers build against this crate: the
-service owns the router's SSH, and its clients reach the router through
-the service's operations (`oer_tools_lab_client::protocol::RouterOperation`).
+(`oer-tools-lab-service`) builds against this crate: the service owns the
+router's SSH, and its clients reach the router through the service's
+operations (`oer_tools_lab_records::router::RouterOperation`). The boards
+attached to the host and the hub ports that power them are
+`oer-tools-lab-board`'s (its `boards` and `hub`).
 
 ## The stand
 
@@ -47,7 +49,7 @@ usb-serial = "02:00:00:00:00:01"   # its MAC: how the board is found on USB
 chip = "esp32s31"
 radios = ["wifi-2g4", "ble"]       # HIL: a subset of the chip's radios
 roles = ["dut"]                    # HIL: dut (our image) or peer (ESP-IDF)
-reset = ["usb-jtag-rts", "jtag", "power"]   # HIL: the reset ladder, in order
+reset = ["usb-jtag-rts", "jtag", "power"]   # HIL: the reset ladder, its first the reset into the image
 
 [station]
 ipv4 = { mode = "dhcp" }     # HIL: how the stand's station takes its address
@@ -85,7 +87,7 @@ is managed, and a run generates the SSID and passphrase it sets on both
 or passphrase an older file still holds is never deserialized.
 
 A board's hub port is not written in the file: it is found on the host
-(`oer_tools_lab_router::hub`). The board's USB location in sysfs names its hub and port
+(`oer_tools_lab_board::hub`). The board's USB location in sysfs names its hub and port
 (`3-8.3.4.4` is port 4 of hub `3-8.3.4`), and `uhubctl` confirms that the hub
 switches power per port and has that port. A port is switched off only when
 the one device below it is the board itself (no hub, nothing behind it, and
@@ -300,29 +302,6 @@ prefix. No observer silently discards its diagnostics.
 Facts of the stand's Linux hosts, from stand use 2026-09 to 2026-10 (records
 outside this repository). `oer-tools-lab-router` does not use them.
 
-### Hub port power without sudo
-
-The stand's hubs are a cascade of Realtek RTS5423/RTS5411 hubs (USB 2 and
-USB 3 halves). This rule lets the `uucp` group run `uhubctl` on them and
-nothing else; install it as `/etc/udev/rules.d/52-oer-uhubctl.rules` with
-sudo and reload udev:
-
-```udev
-SUBSYSTEM=="usb", DRIVER=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="5423|5411|0423|0411", MODE="0660", GROUP="uucp"
-SUBSYSTEM=="usb", DRIVER=="hub", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="5423|5411|0423|0411", RUN+="/bin/sh -c 'chgrp uucp $sys$devpath/*-port*/disable; chmod g+w $sys$devpath/*-port*/disable'"
-```
-
-- After a port returns, udev took up to 1 s to give it back to the group;
-  a board took up to 15 s to re-enumerate after a reset.
-- **Port 2 of the top hub** (USB 2 location `3-8`) reports `off` but keeps
-  its power (checked 2026-10-02): mark it `keeps-power`. A power cycle there
-  fails with "did not cut power". Not rechecked with a board in it.
-- A wedged ESP32-C5 USB console (EPIPE on writes and on RTS/DTR, the device
-  enumerated as `303a:1001` without string descriptors) recovered only by
-  cycling that board's port (2026-10-03).
-- There is no UART bridge to EN/BOOT: recovery is a port power cycle and a
-  quick entry into USB-JTAG download mode.
-
 ### NetworkManager and the host radio
 
 Linux fixtures (station, monitor, legacy BSS) own the host's Wi-Fi
@@ -453,8 +432,8 @@ are those of mac80211 in backports v6.18.26, the router's
 - the radio's values are every station's and never one station's.
 
 The record (`StationLink`, its rates, survey and queues) is the client
-protocol's answer type, `oer_tools_lab_client::protocol::station_link`:
-this crate runs the commands and parses their text into it. The client's
+protocol's answer type, `oer_tools_lab_records::station_link`: this crate
+runs the commands and parses their text into it. The records'
 `station_link::queue::window` takes two such reads: each value's change, or
 why there is none (a read lacks it, the router's boot clock went back
 between the reads, the station associated again, its association time is

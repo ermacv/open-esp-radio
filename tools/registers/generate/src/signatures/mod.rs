@@ -10,7 +10,7 @@ mod source;
 mod types;
 
 use crate::Result;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -58,8 +58,13 @@ fn write(path: &std::path::Path, content: &str, check: bool) -> Result<()> {
 /// Record the signature tests' compiler trees again with `clang` into
 /// `src/signatures/fixtures/` of this crate (`cargo registers
 /// signature-fixtures`).
-pub fn record_fixtures(clang: &std::ffi::OsStr) -> Result<()> {
+/// The compiler starts under `parent`.
+pub fn record_fixtures(
+    parent: oer_tools_os_process::Parent,
+    clang: &std::ffi::OsStr,
+) -> Result<()> {
     headers::record_cases(
+        parent,
         clang,
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/signatures/fixtures"),
     )
@@ -68,7 +73,8 @@ pub fn record_fixtures(clang: &std::ffi::OsStr) -> Result<()> {
 /// Capture all externally linked named call targets in every pinned binary,
 /// qualify their prototypes against the pinned ESP-IDF headers and publish
 /// only supported, unambiguous facts. Reports and raw captures stay ignored.
-pub fn run(ctx: &Checkout, options: Options) -> Result<()> {
+/// Git and Blobray start under `parent`.
+pub fn run(parent: oer_tools_os_process::Parent, ctx: &Checkout, options: Options) -> Result<()> {
     if options.chip != "esp32s31" {
         return Err("signature generation supports esp32s31".into());
     }
@@ -78,7 +84,8 @@ pub fn run(ctx: &Checkout, options: Options) -> Result<()> {
         oer_tools_pins_artifacts::Source::Firmware(_) => None,
     }
     .ok_or("ESP-IDF has no revision pin")?;
-    let actual = oer_tools_os_process::git::text(&options.idf, ["rev-parse", "HEAD"])?;
+    let actual =
+        oer_tools_repository_checkout::git::text(parent, &options.idf, ["rev-parse", "HEAD"])?;
     if actual != revision {
         return Err(format!("ESP-IDF is {actual}, pinned revision is {revision}").into());
     }
@@ -88,10 +95,11 @@ pub fn run(ctx: &Checkout, options: Options) -> Result<()> {
             .join(&options.chip)
     });
     fs::create_dir_all(&output)?;
-    let config_hash = oer_tools_os_durable::sha256_file(&options.sdkconfig)?;
-    let corpus = corpus::capture(ctx, &options.chip, &output)?;
+    let config_hash =
+        oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &options.sdkconfig)?;
+    let corpus = corpus::capture(parent, ctx, &options.chip, &output)?;
     let names: BTreeSet<_> = corpus.calls.keys().cloned().collect();
-    let findings = headers::inspect(&options, &names, revision, &output)?;
+    let findings = headers::inspect(parent, &options, &names, revision, &output)?;
     let mut reasons = BTreeMap::<String, usize>::new();
     let mut uncovered = BTreeMap::new();
     for name in &names {
@@ -156,12 +164,14 @@ pub fn run(ctx: &Checkout, options: Options) -> Result<()> {
             function: [signature],
         })?);
     }
-    if oer_tools_os_durable::sha256_file(&options.sdkconfig)? != config_hash
-        || oer_tools_os_process::git::text(&options.idf, ["rev-parse", "HEAD"])? != revision
+    if oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &options.sdkconfig)?
+        != config_hash
+        || oer_tools_repository_checkout::git::text(parent, &options.idf, ["rev-parse", "HEAD"])?
+            != revision
     {
         return Err("source revision or sdkconfig changed during generation".into());
     }
-    source::verify(&options.idf, &findings.headers, revision)?;
+    source::verify(parent, &options.idf, &findings.headers, revision)?;
     let provenance = Provenance {
         schema: 1,
         chip: &options.chip,

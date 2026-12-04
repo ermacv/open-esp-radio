@@ -10,10 +10,12 @@
 //! runs the cases and releases the stand: the link first, then the board,
 //! then the lease, also on an error or a cancellation.
 //!
-//! The harness knows no scenario, service or stored result. A case talks
-//! to the device through [`Cx`] and decides its own verdict; the harness
-//! prints each case's outcome as it is known and the device's diagnostic
-//! lines, finishes the device under the lease, and exits with
+//! The harness knows no scenario or service. The one file it writes is the
+//! run's results file (`target/hil/results/`), after the lease is released.
+//! A case talks to the device through [`Cx`] and decides its own verdict;
+//! the harness prints each case's outcome as it is known, the device's
+//! diagnostic lines and, after the cases, the link's counters that tell of
+//! a loss, finishes the device under the lease, and exits with
 //! the scenario's verdict: 0 when every case passed, 1 when one failed, 2
 //! when one could not finish (the stand, the link, an unconfirmed request
 //! or a cancellation) and none failed, or when the finish was not clean.
@@ -32,13 +34,6 @@
 #![expect(
     let_underscore_drop,
     reason = "host tool: the rule covers the code an image reaches"
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::else_if_without_else,
-        reason = "host tool: the rule covers the code an image reaches"
-    )
 )]
 #![cfg_attr(
     test,
@@ -69,8 +64,8 @@
 
 use std::{process::ExitCode, time::Duration};
 
-use oer_protocols_hil_protocol::{Endpoint, Key, Message};
-use oer_tools_hil_link::{Boot, CallError, Completeness, Cursor, Health, Link, Posted, Received};
+use oer_protocols_hil_protocol::{Endpoint, Key};
+use oer_tools_hil_link::{Boot, CallError, Link, Posted};
 
 mod build;
 mod dut;
@@ -85,8 +80,11 @@ mod stand;
 pub use build::{Build, Group};
 pub use finish::Cleanup;
 pub use oer_tools_image_bundle::BuildChoice;
-pub use oer_tools_lab_client::protocol::{RouterChannelWidth, RouterOperation};
 pub use run::{Outcome, Verdict};
+
+/// What a scenario's `main` returns: this process as the scenario's tool,
+/// or as the stub of one of its children.
+pub type Main = oer_tools_os_process::stub::Role<ExitCode>;
 
 /// One device under test of a scenario: its role, the image it runs
 /// (`oer_tools_image_build::images`) and the services that image must serve
@@ -132,10 +130,7 @@ pub struct Scenario {
     /// command, so a scenario that never commands one leases the board
     /// alone), shared when they turn a radio on, exclusive when they
     /// measure it.
-    pub(crate) air: Option<oer_tools_lab_arbiter::claims::Mode>,
-    /// Whether its cases use the lab router ([`Cx::router`]): its lease
-    /// then holds the router and the air, shared.
-    pub(crate) router: bool,
+    pub(crate) air: Option<oer_tools_lab_records::claims::Mode>,
 }
 
 impl Scenario {
@@ -151,7 +146,6 @@ impl Scenario {
             name,
             devices: Devices::One(Role::new("dut", image, services)),
             air: None,
-            router: false,
         }
     }
 
@@ -162,7 +156,6 @@ impl Scenario {
             name,
             devices: Devices::Roles(roles),
             air: None,
-            router: false,
         }
     }
 
@@ -177,7 +170,7 @@ impl Scenario {
     /// This scenario, whose cases turn a radio on.
     pub const fn using_air(self) -> Self {
         Self {
-            air: Some(oer_tools_lab_arbiter::claims::Mode::Shared),
+            air: Some(oer_tools_lab_records::claims::Mode::Shared),
             ..self
         }
     }
@@ -186,15 +179,7 @@ impl Scenario {
     /// runs beside it.
     pub const fn using_air_exclusively(self) -> Self {
         Self {
-            air: Some(oer_tools_lab_arbiter::claims::Mode::Exclusive),
-            ..self
-        }
-    }
-
-    /// This scenario, whose cases use the lab router.
-    pub const fn using_router(self) -> Self {
-        Self {
-            router: true,
+            air: Some(oer_tools_lab_records::claims::Mode::Exclusive),
             ..self
         }
     }
@@ -230,7 +215,7 @@ pub fn check(condition: bool, what: impl Into<String>) -> Result<(), Failure> {
 }
 
 /// A case's access to the devices under test and the stand's equipment.
-/// Its own requests, resets and events go to a scenario's one device; in a
+/// Its own requests, resets and counters go to a scenario's one device; in a
 /// scenario of several roles they leave the case incomplete, and
 /// [`Cx::device`] reaches each device by its role.
 pub struct Cx<'a> {
@@ -323,36 +308,6 @@ impl<'a> Cx<'a> {
         self.only_mut()?.call(request, timeout)
     }
 
-    /// [`DeviceCx::events`] on the device.
-    pub fn events(&self) -> Result<Cursor, Failure> {
-        self.only()?.events()
-    }
-
-    /// [`DeviceCx::take_message`] on the device.
-    pub fn take_message(
-        &self,
-        cursor: &mut Cursor,
-        matches: impl Fn(&Received) -> bool,
-        timeout: Duration,
-    ) -> Result<Option<Received>, Failure> {
-        self.only()?.take_message(cursor, matches, timeout)
-    }
-
-    /// [`DeviceCx::event`] on the device.
-    pub fn event<M: Message>(&self, cursor: &mut Cursor, timeout: Duration) -> Result<M, Failure> {
-        self.only()?.event(cursor, timeout)
-    }
-
-    /// [`DeviceCx::completeness`] on the device.
-    pub fn completeness(&self, cursor: &Cursor) -> Result<Completeness, Failure> {
-        self.only()?.completeness(cursor)
-    }
-
-    /// [`DeviceCx::health`] on the device.
-    pub fn health(&self) -> Result<Health, Failure> {
-        self.only()?.health()
-    }
-
     /// [`DeviceCx::reset`] on the device.
     pub fn reset(&mut self) -> Result<&Boot, Failure> {
         self.only_mut()?.reset()
@@ -375,16 +330,6 @@ impl<'a> Cx<'a> {
         let name = name.into();
         println!("  measure {name}: {value}");
         self.measurements.push((name, value));
-    }
-
-    /// Run `request` on the lab router under the run's lease (a scenario
-    /// [`Scenario::using_router`]): its result as the operation returns it.
-    /// A router that does not answer leaves the case incomplete.
-    pub fn router(&self, request: RouterOperation) -> Result<serde_json::Value, Failure> {
-        self.first
-            .dut
-            .router(request)
-            .map_err(|error| Failure::Incomplete(format!("the lab router: {error}")))
     }
 }
 
@@ -479,61 +424,6 @@ impl<'a> DeviceCx<'a> {
         result.map_err(failure)
     }
 
-    /// A cursor over the running boot's messages from now on: made before
-    /// a request, it sees the request's events, also those that come
-    /// before its response.
-    pub fn events(&self) -> Result<Cursor, Failure> {
-        Ok(self.link()?.cursor(&self.boot))
-    }
-
-    /// The first message `cursor` has not read that `matches` accepts,
-    /// waiting up to `timeout`; `None` when none came. The cursor moves past
-    /// the messages it refused; another cursor reads them on its own.
-    pub fn take_message(
-        &self,
-        cursor: &mut Cursor,
-        matches: impl Fn(&Received) -> bool,
-        timeout: Duration,
-    ) -> Result<Option<Received>, Failure> {
-        self.link()?.take(cursor, matches, timeout).map_err(failure)
-    }
-
-    /// The first `M` `cursor` has not read, waiting up to `timeout`. None came:
-    /// the case fails when the cursor's interval is complete and is
-    /// incomplete when a message of it was lost, which may have been the
-    /// `M`.
-    pub fn event<M: Message>(&self, cursor: &mut Cursor, timeout: Duration) -> Result<M, Failure> {
-        if let Some(message) = self.take_message(cursor, Received::is::<M>, timeout)? {
-            return message
-                .decode::<M>()
-                .unwrap_or(Err(CallError::Payload { path: M::PATH }))
-                .map_err(failure);
-        }
-        match self.completeness(cursor)? {
-            Completeness::Complete => {
-                Err(Failure::Fail(format!("no {} within {timeout:?}", M::PATH)))
-            }
-            Completeness::Lossy => Err(Failure::Incomplete(format!(
-                "no {} within {timeout:?}, and a message of the interval was lost",
-                M::PATH
-            ))),
-            Completeness::Ended { boot_id } => Err(Failure::Fail(format!(
-                "the device rebooted into boot {boot_id:016x} before {}",
-                M::PATH
-            ))),
-        }
-    }
-
-    /// Whether every message of `cursor`'s interval arrived and was kept.
-    pub fn completeness(&self, cursor: &Cursor) -> Result<Completeness, Failure> {
-        Ok(self.link()?.completeness(cursor))
-    }
-
-    /// What the link observed of the wire.
-    pub fn health(&self) -> Result<Health, Failure> {
-        Ok(self.link()?.health())
-    }
-
     /// Reset the device through its board and continue on the new boot of
     /// the same image; its earlier boot's requests end.
     pub fn reset(&mut self) -> Result<&Boot, Failure> {
@@ -618,8 +508,17 @@ struct Arguments {
 }
 
 /// Run the cases of `scenario`'s `groups` that are for this run's build on
-/// the stand, and exit with its verdict.
-pub fn main(scenario: &Scenario, groups: &[Group]) -> ExitCode {
+/// the stand, and exit with its verdict: a scenario's `main`, which routes
+/// the stub of `oer-tools-os-process` first.
+pub fn main(scenario: &Scenario, groups: &[Group]) -> Main {
+    oer_tools_os_process::route(|parent| scenario_main(parent, scenario, groups))
+}
+
+fn scenario_main(
+    parent: oer_tools_os_process::Parent,
+    scenario: &Scenario,
+    groups: &[Group],
+) -> ExitCode {
     let arguments = <Arguments as clap::Parser>::parse();
     if arguments.list {
         for group in groups {
@@ -659,7 +558,7 @@ pub fn main(scenario: &Scenario, groups: &[Group]) -> ExitCode {
     let selection = stand::Selection {
         boards: arguments.boards.clone(),
     };
-    let (outcomes, cleanup) = match stand::Session::open(scenario, &selection, &choice) {
+    let (outcomes, cleanup) = match stand::Session::open(parent, scenario, &selection, &choice) {
         Ok(mut session) => {
             let links = session
                 .devices()
@@ -677,10 +576,17 @@ pub fn main(scenario: &Scenario, groups: &[Group]) -> ExitCode {
                             device.board(),
                             device.image_crc32(),
                             device.built().clone(),
+                            dut::RECONNECT,
                         )
                     })
                     .collect::<Vec<_>>();
-                let run = run::cases(&mut duts, scenario, &selected, &mut out);
+                let run = run::cases(
+                    &mut duts,
+                    scenario,
+                    &selected,
+                    &mut out,
+                    &mut std::io::stderr(),
+                );
                 (
                     run,
                     duts.into_iter()

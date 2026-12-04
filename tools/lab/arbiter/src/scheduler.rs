@@ -11,12 +11,18 @@
 
 use std::{path::Path, time::Duration};
 
-use crate::{
-    balance,
+use oer_tools_os_durable::FileSystem;
+
+use oer_tools_lab_records::{
     claims::{Claim, conflict, normalize},
     history::{GrantReason, LeaseOutcome, LeaseRecord, OwnerBalance},
+    readiness::Readiness,
+};
+
+use crate::{
+    balance,
     process::ProcessIdentity,
-    readiness::{self, Confirmation, Readiness, Recovery},
+    readiness::{self, Confirmation, Recovery},
     state::{Holder, Priority, STATE_SCHEMA, State, Ticket},
 };
 
@@ -127,10 +133,15 @@ impl Scheduler {
         )
     }
 
-    /// Resume from the state persisted at `path`, a new one when there is
-    /// none (see [`Scheduler::resume`]).
-    pub fn open(path: &Path, stand: Vec<String>, now_ms: u64) -> crate::Result<(Self, Resumed)> {
-        let state = match std::fs::read(path) {
+    /// Resume from the state persisted at `path` of `fs`, a new one when
+    /// there is none (see [`Scheduler::resume`]).
+    pub fn open(
+        fs: &dyn FileSystem,
+        path: &Path,
+        stand: Vec<String>,
+        now_ms: u64,
+    ) -> crate::Result<(Self, Resumed)> {
+        let state = match fs.read(path) {
             Ok(bytes) => {
                 let value: serde_json::Value = serde_json::from_slice(&bytes)?;
                 let schema = value.get("schema").cloned().unwrap_or_default();
@@ -145,9 +156,17 @@ impl Scheduler {
         Ok(Self::resume(state, stand, now_ms))
     }
 
-    /// Persist the state at `path`, atomically.
-    pub fn save(&self, path: &Path) -> crate::Result<()> {
-        oer_tools_os_durable::atomic_write(path, &serde_json::to_vec_pretty(&self.state)?)?;
+    /// Persist the state at `path` of `fs`, atomically.
+    pub fn save(&self, fs: &dyn FileSystem, path: &Path) -> crate::Result<()> {
+        oer_tools_os_durable::atomic_write(fs, path, &serde_json::to_vec_pretty(&self.state)?)
+            .map_err(|error| match error {
+                // Not replaced, or replaced and not known to be durable: either
+                // fails this call.
+                error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+                | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+                    Box::<dyn std::error::Error + Send + Sync>::from(error)
+                }
+            })?;
         Ok(())
     }
 
@@ -183,13 +202,13 @@ impl Scheduler {
     }
 
     /// The boards, or the stand, owners took out of service.
-    pub fn maintenance(&self) -> &[crate::Maintenance] {
+    pub fn maintenance(&self) -> &[oer_tools_lab_records::maintenance::Maintenance] {
         &self.state.maintenance
     }
 
     /// Take `entry.mac` (a board's MAC, or the stand) out of service for
     /// every owner but `entry.owner`, replacing an earlier entry for it.
-    pub fn set_maintenance(&mut self, entry: crate::Maintenance) {
+    pub fn set_maintenance(&mut self, entry: oer_tools_lab_records::maintenance::Maintenance) {
         self.state
             .maintenance
             .retain(|known| known.mac != entry.mac);
@@ -510,11 +529,11 @@ impl Scheduler {
         };
         holder
             .preempted
-            .get_or_insert_with(|| crate::preempt::Preemption {
+            .get_or_insert_with(|| oer_tools_lab_records::preempt::Preemption {
                 by: by.to_owned(),
                 reason: reason.to_owned(),
                 unix_ms: now_ms,
-                unknown: crate::Unknown::default(),
+                unknown: oer_tools_lab_records::unknown::Unknown::default(),
             });
         Ok(())
     }

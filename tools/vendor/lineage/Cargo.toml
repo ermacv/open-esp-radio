@@ -10,14 +10,14 @@ description = "Recover vendor function names across obfuscated archive revisions
 readme = "README.md"
 
 [dependencies]
-hex = "=0.4.3"
-oer-tools-vendor-provenance = { path = "../provenance" }
-serde = { version = "=1.0.229", features = ["derive"] }
-sha2 = "=0.10.9"
+hex = { workspace = true }
+oer-tools-analysis-function-identity = { path = "../../analysis/function-identity" }
+serde = { workspace = true, features = ["derive"] }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
-object = { version = "=0.39.1", default-features = false, features = ["archive", "elf", "read_core", "std", "write"] }
+object = { workspace = true, features = ["archive", "elf", "read_core", "std", "write"] }
 
 [lints]
 workspace = true

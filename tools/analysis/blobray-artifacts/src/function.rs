@@ -19,6 +19,20 @@ fn invalid(message: impl Into<String>) -> Error {
 fn parse(error: object::Error) -> Error {
     Error::new(ErrorCode::Integrity, error.to_string())
 }
+/// The input's bytes break the ELF format they declare.
+fn malformed(message: &str) -> Error {
+    Error::new(ErrorCode::Integrity, message)
+}
+/// The tool's own contract between two of its modules broke; each caller
+/// names the step that removes it.
+fn invariant(message: &str) -> Error {
+    Error::new(ErrorCode::Invariant, message)
+}
+// Offsets and sizes of bytes held in memory are `u64` in the ELF views and
+// `usize` in the slices: on the 64-bit hosts the tool builds for, the one
+// converts to the other without loss.
+#[cfg(not(target_pointer_width = "64"))]
+compile_error!("the function views convert u64 offsets of in-memory bytes to usize");
 pub struct PreparedObject<'a, 'm> {
     /// The verified bytes the views below read.
     bytes: &'a [u8],
@@ -52,7 +66,8 @@ fn reserved<T>(count: usize) -> Result<Vec<T>> {
 }
 /// Own captured bytes in this callback scope; parsed views cannot escape it.
 /// A linked image's sections inside `read_only` hold constants whatever
-/// their flags say ([`ReadOnlyWindow`]).
+/// their flags say ([`ReadOnlyWindow`]). An object outside the profile is
+/// the inner refusal, and `consume` does not run.
 pub fn with_prepared_object<T>(
     source: &dyn ByteSource,
     payload: &ArtifactId,
@@ -60,31 +75,35 @@ pub fn with_prepared_object<T>(
     memory: &WorkingMemory,
     control: &mut dyn RunControl,
     consume: impl FnOnce(&mut PreparedObject<'_, '_>, &mut dyn RunControl) -> Result<T>,
-) -> Result<T> {
+) -> Result<std::result::Result<T, OutsideProfile>> {
     control.phase(RunPhase::PrepareObject)?;
-    let size =
-        usize::try_from(source.len()).map_err(|_| invalid("object exceeds host address space"))?;
-    let mut bytes = memory.bytes(size, control.position())?;
+    // Lossless on the 64-bit host (the `compile_error!` above).
+    let mut bytes = memory.bytes(source.len() as usize, control.position())?;
     source.read_at(0, &mut bytes, control)?;
-    let mut object = prepare_captured(&bytes, payload, read_only, memory, control)?;
-    consume(&mut object, control)
+    match prepare_captured(&bytes, payload, read_only, memory, control)? {
+        Ok(mut object) => consume(&mut object, control).map(Ok),
+        Err(outside) => Ok(Err(outside)),
+    }
 }
 
 /// Prepare caller-owned immutable captured bytes for repeated function visits.
 /// The payload digest is verified before views are exposed. The caller keeps
 /// the bytes alive; this value owns and admits only its metadata and indexes.
+/// A well-formed object outside the profile is the inner refusal.
 pub fn prepare_captured<'a>(
     bytes: &'a [u8],
     payload: &ArtifactId,
     read_only: &[ReadOnlyWindow],
     memory: &'a WorkingMemory,
     control: &mut dyn RunControl,
-) -> Result<PreparedObject<'a, 'a>> {
+) -> Result<std::result::Result<PreparedObject<'a, 'a>, OutsideProfile>> {
     control.phase(RunPhase::PrepareObject)?;
     let actual = ArtifactId::of_bytes_controlled(bytes, control)?;
+    // INVARIANT: `payload` is the digest an inventory of these same bytes
+    // computed. Removed by a prepared payload that carries its digest.
     if actual != *payload {
         return Err(Error::new(
-            ErrorCode::Integrity,
+            ErrorCode::Invariant,
             "function payload differs from captured inventory",
         ));
     }
@@ -99,10 +118,7 @@ pub fn prepare_captured<'a>(
             object::ObjectKind::Relocatable | object::ObjectKind::Executable
         )
     {
-        return Err(Error::new(
-            ErrorCode::Incompatible,
-            "function analysis requires little-endian RV32 ET_REL or ET_EXEC",
-        ));
+        return Ok(Err(OutsideProfile::NotRv32Object));
     }
     let object::File::Elf32(elf) = &file else {
         unreachable!()
@@ -119,47 +135,48 @@ pub fn prepare_captured<'a>(
         }
     }
     if static_tables > 1 || dynamic_tables > 1 {
-        return Err(invalid("ambiguous physical symbol tables"));
+        // The ELF gABI allows one section of each symbol table type.
+        return Err(malformed("ambiguous physical symbol tables"));
     }
     let image = if file.kind() == object::ObjectKind::Executable {
-        Some(oer_tools_analysis_riscv_program::ProgramView::new(
+        match oer_tools_analysis_riscv_program::ProgramView::new(
             bytes, &view, read_only, memory, control,
-        )?)
+        )? {
+            Ok(image) => Some(image),
+            Err(outside) => return Ok(Err(outside)),
+        }
     } else {
         None
     };
-    let abi = oer_tools_analysis_riscv_program::abi(&view)
-        .map_err(|e| Error::new(ErrorCode::Incompatible, e.message))?;
+    let abi = match oer_tools_analysis_riscv_program::abi(&view) {
+        Ok(abi) => abi,
+        Err(outside) => return Ok(Err(outside)),
+    };
     let object::File::Elf32(elf) = &file else {
         unreachable!()
     };
     let symbols = elf.elf_symbol_table().symbols().len();
     let section_count = elf.elf_section_table().len();
+    // A saturated amount is more than any working memory: the reservation
+    // refuses it as a spent budget.
     let _capacity = memory.reserve(
         (symbols as u64)
-            .checked_mul(
+            .saturating_mul(
                 (std::mem::size_of::<Option<std::sync::Arc<ReferenceTarget>>>()
                     + 2 * std::mem::size_of::<MemoryReservation<'_>>()) as u64,
             )
-            .and_then(|n| {
-                n.checked_add(
-                    (section_count as u64)
-                        .checked_mul(std::mem::size_of::<Option<PreparedSection<'_>>>() as u64)?,
-                )
-            })
-            .ok_or_else(|| invalid("object metadata overflow"))?,
+            .saturating_add(
+                (section_count as u64)
+                    .saturating_mul(std::mem::size_of::<Option<PreparedSection<'_>>>() as u64),
+            ),
         control.position(),
     )?;
     let mut targets = reserved(symbols)?;
     targets.resize_with(symbols, || None);
     let mut sections = reserved(section_count)?;
     sections.resize_with(section_count, || None);
-    let target_capacity = reserved(
-        symbols
-            .checked_mul(2)
-            .ok_or_else(|| invalid("symbol capacity overflow"))?,
-    )?;
-    Ok(PreparedObject {
+    let target_capacity = reserved(symbols.saturating_mul(2))?;
+    Ok(Ok(PreparedObject {
         bytes,
         file,
         elf: view,
@@ -171,7 +188,7 @@ pub fn prepare_captured<'a>(
         target_capacity,
         sections,
         _capacity,
-    })
+    }))
 }
 impl<'data> PreparedObject<'data, '_> {
     /// Exact executable bytes for an ISA consumer; no instruction semantics here.
@@ -188,12 +205,13 @@ impl<'data> PreparedObject<'data, '_> {
     }
 
     /// Validate physical table kind, section and index without a name lookup or
-    /// interpreting one table's index in another table.
+    /// interpreting one table's index in another table: none when `symbol`
+    /// names no entry of this object's physical table.
     fn selected_symbol(
         &self,
         occurrence: &ObjectId,
         symbol: &SymbolId,
-    ) -> Result<object::Symbol<'data, '_>> {
+    ) -> Result<Option<object::Symbol<'data, '_>>> {
         let object::File::Elf32(elf) = &self.file else {
             unreachable!()
         };
@@ -204,19 +222,17 @@ impl<'data> PreparedObject<'data, '_> {
                 self.file.dynamic_symbol_table(),
             ),
         };
-        if symbol.object != *occurrence
-            || physical.0 == 0
-            || symbol.table_section as usize != physical.0
-        {
-            return Err(invalid(
-                "symbol belongs to another object or physical table",
-            ));
-        }
+        let Some(table) = table.filter(|_| {
+            symbol.object == *occurrence
+                && physical.0 != 0
+                && symbol.table_section as usize == physical.0
+        }) else {
+            return Ok(None);
+        };
         table
-            .ok_or_else(|| invalid("missing selected symbol table"))?
-            .symbol_by_index(object::SymbolIndex(
-                usize::try_from(symbol.index).map_err(|_| invalid("symbol index overflow"))?,
-            ))
+            // Lossless on the 64-bit host (the `compile_error!` above).
+            .symbol_by_index(object::SymbolIndex(symbol.index as usize))
+            .map(Some)
             .map_err(parse)
     }
 
@@ -225,7 +241,7 @@ impl<'data> PreparedObject<'data, '_> {
         section_index: object::SectionIndex,
         occurrence: &ObjectId,
         control: &mut dyn RunControl,
-    ) -> Result<()> {
+    ) -> Result<std::result::Result<(), FunctionBlock>> {
         let file = &self.file;
         let memory = self.memory;
         let section = file.section_by_index(section_index).map_err(parse)?;
@@ -238,13 +254,13 @@ impl<'data> PreparedObject<'data, '_> {
             let mut count = 0usize;
             for _ in section.relocations() {
                 control.checkpoint(1)?;
-                count = count
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("relocation count overflow"))?;
+                // An iterator yields fewer than `usize::MAX` items.
+                count = count.saturating_add(1);
             }
-            let amount = (count as u64)
-                .checked_mul(std::mem::size_of::<FunctionRelocation>() as u64)
-                .ok_or_else(|| invalid("metadata capacity overflow"))?;
+            // A saturated amount is more than any working memory: the
+            // reservation refuses it as a spent budget.
+            let amount =
+                (count as u64).saturating_mul(std::mem::size_of::<FunctionRelocation>() as u64);
             let _metadata = memory.reserve(amount, control.position())?;
             let mut relocations = Vec::new();
             relocations.try_reserve_exact(count).map_err(|_| {
@@ -270,19 +286,17 @@ impl<'data> PreparedObject<'data, '_> {
                         && hdr.2 == section_index.0 as u32
                     {
                         if hdr.1 != table_section {
-                            return Err(Error::new(
-                                ErrorCode::Incompatible,
-                                "relocations using a non-static symbol table require a dynamic relocation profile",
-                            ));
+                            return Ok(Err(FunctionBlock::Relocations(
+                                RelocationProfile::NonStaticSymbolTable,
+                            )));
                         }
                         if relocation_section
                             .replace((s.index().0 as u32, hdr.0))
                             .is_some()
                         {
-                            return Err(Error::new(
-                                ErrorCode::Incompatible,
-                                "multiple relocation sections for code section",
-                            ));
+                            return Ok(Err(FunctionBlock::Relocations(
+                                RelocationProfile::SeveralRelocationSections,
+                            )));
                         }
                     }
                 }
@@ -295,14 +309,13 @@ impl<'data> PreparedObject<'data, '_> {
                     object::RelocationTarget::Symbol(index) => index,
                     object::RelocationTarget::Absolute => object::SymbolIndex(0),
                     _ => {
-                        return Err(Error::new(
-                            ErrorCode::Incompatible,
-                            "non-symbol ELF relocation target",
-                        ));
+                        return Ok(Err(FunctionBlock::Relocations(
+                            RelocationProfile::NonSymbolTarget,
+                        )));
                     }
                 };
                 if target.0 >= self.targets.len() {
-                    return Err(invalid("relocation target outside symbol table"));
+                    return Err(malformed("relocation target outside symbol table"));
                 }
                 let target_info = if let Some(existing) = &self.targets[target.0] {
                     existing.clone()
@@ -325,15 +338,15 @@ impl<'data> PreparedObject<'data, '_> {
                             .elf_symbol_table()
                             .symbols()
                             .first()
-                            .ok_or_else(|| invalid("missing ELF null symbol"))?;
+                            .ok_or_else(|| malformed("missing ELF null symbol"))?;
                         if zero.st_name(elf.endian()) != 0
                             || zero.st_value(elf.endian()) != 0
                             || zero.st_size(elf.endian()) != 0
-                            || zero.st_info() != 0
-                            || zero.st_other() != 0
-                            || zero.st_shndx(elf.endian()) != 0
+                            || zero.st_info().0 != 0
+                            || zero.st_other().0 != 0
+                            || zero.st_shndx(elf.endian()).0 != 0
                         {
-                            return Err(invalid("invalid ELF null symbol"));
+                            return Err(malformed("invalid ELF null symbol"));
                         }
                         ReferenceTarget {
                             symbol: symbol_id,
@@ -363,7 +376,7 @@ impl<'data> PreparedObject<'data, '_> {
                             section: symbol.section_index().map(|s| s.0 as u32),
                             offset: symbol.address(),
                             binding: match symbol.flags() {
-                                object::SymbolFlags::Elf { st_info, .. } => st_info >> 4,
+                                object::SymbolFlags::Elf { st_info, .. } => st_info.st_bind().0,
                                 _ => 0,
                             },
                             definition: match symbol.section() {
@@ -374,7 +387,7 @@ impl<'data> PreparedObject<'data, '_> {
                                 _ => SymbolDefinition::Other,
                             },
                             symbol_type: match symbol.flags() {
-                                object::SymbolFlags::Elf { st_info, .. } => st_info & 15,
+                                object::SymbolFlags::Elf { st_info, .. } => st_info.st_type().0,
                                 _ => 0,
                             },
                         }
@@ -384,16 +397,21 @@ impl<'data> PreparedObject<'data, '_> {
                     self.target_capacity.push(charge);
                     shared
                 };
+                // INVARIANT: `object` reads an ELF file's relocations with
+                // ELF flags, from the one section whose `sh_info` names this
+                // one. Removed by reading the relocation entries from that
+                // section's raw ELF32 table, which gives both at once.
                 let object::RelocationFlags::Elf { r_type } = relocation.flags() else {
-                    return Err(invalid("non-ELF relocation"));
+                    return Err(invariant("non-ELF relocation"));
                 };
                 let (rel_section, kind) =
-                    relocation_section.ok_or_else(|| invalid("relocation section missing"))?;
+                    // INVARIANT: as above.
+                    relocation_section.ok_or_else(|| invariant("relocation section missing"))?;
                 relocations.push(FunctionRelocation {
                     section: rel_section,
                     index: index as u64,
                     offset,
-                    relocation_type: r_type,
+                    relocation_type: r_type.0,
                     addend: if kind == object::elf::SHT_RELA {
                         Some(relocation.addend())
                     } else {
@@ -406,19 +424,22 @@ impl<'data> PreparedObject<'data, '_> {
                 (count as u64).saturating_mul(u64::from(usize::BITS - count.leading_zeros())),
             )?;
             relocations.sort_unstable_by_key(|r| (r.offset, r.section, r.index));
-            let mappings = oer_tools_analysis_riscv_program::mapping::data_ranges(
+            let Ok(mappings) = oer_tools_analysis_riscv_program::mapping::data_ranges(
                 &self.elf,
                 section_index.0,
                 memory,
                 control,
-            )?;
+            )?
+            else {
+                return Ok(Err(FunctionBlock::MappingIsa));
+            };
             self.sections[section_index.0] = Some(PreparedSection {
                 relocations,
                 mappings,
                 _capacity: _metadata,
             });
         }
-        Ok(())
+        Ok(Ok(()))
     }
 
     /// The object's bytes, verified against its payload identity, for
@@ -427,42 +448,51 @@ impl<'data> PreparedObject<'data, '_> {
         self.bytes
     }
 
-    /// The function `symbol` defines, over its declared size.
+    /// The function `symbol` defines, over its declared size. A fact of the
+    /// function, its section or its object that blocks its analysis is the
+    /// inner refusal, and `consume` does not run.
     pub fn with_function<T>(
         &mut self,
         symbol: &SymbolId,
         control: &mut dyn RunControl,
         consume: impl FnOnce(FunctionView<'_>, &mut dyn RunControl) -> Result<T>,
-    ) -> Result<T> {
+    ) -> Result<std::result::Result<T, FunctionBlock>> {
         let occurrence = &symbol.object;
+        // INVARIANT: a prepared object serves the functions of the one
+        // occurrence its caller prepared it for. Removed by the
+        // selected-function token the prepared object issues per symbol.
         if self.occurrence.as_ref().is_some_and(|id| id != occurrence) {
-            return Err(invalid("prepared object belongs to another occurrence"));
+            return Err(invariant("prepared object belongs to another occurrence"));
         }
         self.occurrence = Some(occurrence.clone());
         let file = &self.file;
-        let symbol = self.selected_symbol(occurrence, symbol)?;
+        // INVARIANT: the selection hands over a symbol of this object's
+        // physical table, which the inventory read. Removed by the
+        // selected-function token the prepared object issues per symbol.
+        let symbol = self
+            .selected_symbol(occurrence, symbol)?
+            .ok_or_else(|| invariant("symbol belongs to another object or physical table"))?;
+        // INVARIANT: the selection chose the symbol by its executable
+        // section. Removed by the selected-function token.
         let section_index = symbol
             .section_index()
-            .ok_or_else(|| invalid("function symbol has no defined section"))?;
+            .ok_or_else(|| invariant("function symbol has no defined section"))?;
         if symbol.size() == 0 {
-            return Err(Error::new(
-                ErrorCode::NeedsExtent,
-                "symbol size is unknown, so the function has no extent",
-            ));
+            return Ok(Err(FunctionBlock::UnknownExtent));
         }
         let extent = CodeRange {
             start: symbol.address(),
             length: symbol.size(),
         };
         let section = file.section_by_index(section_index).map_err(parse)?;
-        if !matches!(section.flags(),object::SectionFlags::Elf{sh_flags} if sh_flags&u64::from(object::elf::SHF_EXECINSTR)!=0)
+        if !matches!(section.flags(), object::SectionFlags::Elf { sh_flags, .. } if sh_flags.intersects(object::elf::SHF_EXECINSTR))
         {
-            return Err(invalid("function selection is not in executable code"));
+            // INVARIANT: as above. Removed by the selected-function token.
+            return Err(invariant("function selection is not in executable code"));
         }
-        let end = extent
-            .start
-            .checked_add(extent.length)
-            .ok_or_else(|| invalid("function extent overflow"))?;
+        // A saturated end lies past every section's end, so it leaves its
+        // section as an overflowing one would.
+        let end = extent.start.saturating_add(extent.length);
         if !extent.start.is_multiple_of(2)
             || extent.length == 0
             || extent.start < section.address()
@@ -471,22 +501,21 @@ impl<'data> PreparedObject<'data, '_> {
                 .checked_add(section.size())
                 .is_none_or(|limit| end > limit)
         {
-            return Err(invalid(
-                "function extent must be aligned and stay in its section",
-            ));
+            return Ok(Err(FunctionBlock::ExtentOutsideSection));
         }
-        self.prepare_section(section_index, occurrence, control)?;
+        if let Err(block) = self.prepare_section(section_index, occurrence, control)? {
+            return Ok(Err(block));
+        }
         let section = self.file.section_by_index(section_index).map_err(parse)?;
         let image = &self.image;
         let data = section.data().map_err(parse)?;
-        let code = data
-            .get(
-                usize::try_from(extent.start - section.address())
-                    .map_err(|_| invalid("extent overflow"))?
-                    ..usize::try_from(end - section.address())
-                        .map_err(|_| invalid("extent overflow"))?,
-            )
-            .ok_or_else(|| invalid("function has no file-backed bytes"))?;
+        // `start <= end`, both inside the section (checked above); lossless
+        // on the 64-bit host (the `compile_error!` above).
+        let Some(code) = data
+            .get((extent.start - section.address()) as usize..(end - section.address()) as usize)
+        else {
+            return Ok(Err(FunctionBlock::NoFileBytes));
+        };
         if let Some(image) = &image {
             image.code(extent.start, code, control)?;
         }
@@ -509,6 +538,7 @@ impl<'data> PreparedObject<'data, '_> {
             },
             control,
         )
+        .map(Ok)
     }
 }
 

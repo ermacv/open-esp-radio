@@ -1,9 +1,5 @@
 //! Finite root-owned client profile, DHCP hook and bounded DHCP/ping session.
 #![expect(
-    clippy::use_debug,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
     clippy::print_stdout,
     reason = "host tool: the rule covers the code an image reaches"
 )]
@@ -26,14 +22,20 @@
 use oer_tools_lab_fixture::network_client::{
     Hook, Ipv4, Lease, Ping, Profile, SessionCommand, SessionState,
 };
-use oer_tools_os_process::{self as process, owned::Child};
+use oer_tools_os_process::{
+    self as process, Parent, Program, Stream,
+    deadline::{Bound, Deadline},
+    ending::Ending,
+    grace,
+    owned::Child,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::fs::MetadataExt,
     path::Path,
-    process::{ExitCode, Stdio},
+    process::ExitCode,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -43,8 +45,12 @@ const STATE: &str = "/run/open-radio-net";
 const LEASE: &str = "/run/open-radio-net/client-lease.json";
 const PID: &str = "/run/open-radio-net/client-session.json";
 
-fn main() -> ExitCode {
-    match run() {
+fn main() -> process::stub::Role<ExitCode> {
+    process::route(helper)
+}
+
+fn helper(parent: Parent) -> ExitCode {
+    match run(parent) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("linux-net client operation failed: {error}");
@@ -52,7 +58,7 @@ fn main() -> ExitCode {
         }
     }
 }
-fn run() -> Result<()> {
+fn run(parent: Parent) -> Result<()> {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
     let [operation] = arguments.as_slice() else {
         return Err("station helper takes one finite operation".into());
@@ -70,30 +76,11 @@ fn run() -> Result<()> {
     }
     match operation.as_str() {
         "profile" => profile(),
-        "dhcp" => session(),
-        "stop-dhcp" => stop(),
-        "bound" | "renew" | "deconfig" | "leasefail" | "nak" => hook(operation),
+        "dhcp" => session(parent),
+        "stop-dhcp" => stop(parent),
+        "bound" | "renew" | "deconfig" | "leasefail" | "nak" => hook(parent, operation),
         _ => Err("unknown station helper operation".into()),
     }
-}
-/// The host's clock cannot name the instant a wait would end at.
-#[derive(Debug, Eq, PartialEq)]
-struct DeadlineBeyondClock {
-    wait: Duration,
-}
-impl std::fmt::Display for DeadlineBeyondClock {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "the host's clock cannot name the end of a wait of {:?}",
-            self.wait
-        )
-    }
-}
-impl std::error::Error for DeadlineBeyondClock {}
-/// The instant `wait` after `start`.
-fn deadline(start: Instant, wait: Duration) -> std::result::Result<Instant, DeadlineBeyondClock> {
-    start.checked_add(wait).ok_or(DeadlineBeyondClock { wait })
 }
 fn now() -> Result<u64> {
     // DHCP hooks and the session share one suspend-aware monotonic epoch.
@@ -114,19 +101,20 @@ fn remove(path: impl AsRef<Path>) -> Result<()> {
         Err(e) => Err(e.into()),
     }
 }
-fn ip(arguments: &[&str]) -> Result<()> {
+fn ip(parent: Parent, arguments: &[&str]) -> Result<()> {
     let output = process::output(
-        process::command("/usr/bin/ip").args(arguments),
-        Some(Duration::from_secs(5)),
+        parent,
+        Program::new("/usr/bin/ip").args(arguments),
+        Duration::from_secs(5),
     )?;
     if !output.status.success() {
         return Err("station address operation failed".into());
     }
     Ok(())
 }
-fn deconfig() -> Result<()> {
+fn deconfig(parent: Parent) -> Result<()> {
     remove(LEASE)?;
-    ip(&["-4", "address", "flush", "dev", "wlan0"])
+    ip(parent, &["-4", "address", "flush", "dev", "wlan0"])
 }
 fn profile() -> Result<()> {
     let mut input = String::new();
@@ -143,18 +131,18 @@ fn profile() -> Result<()> {
     print!("{}", p.setup());
     Ok(())
 }
-fn hook(event: &str) -> Result<()> {
+fn hook(parent: Parent, event: &str) -> Result<()> {
     let value = |name: &str| std::env::var(name).map_err(|_| "missing DHCP option");
     let event = Hook::parse(event, &value("interface")?)?;
     match event {
-        Hook::Deconfig | Hook::LeaseFail | Hook::Nak => deconfig(),
+        Hook::Deconfig | Hook::LeaseFail | Hook::Nak => deconfig(parent),
         Hook::Bound | Hook::Renew => {
             // All untrusted DHCP fields are validated before any address change.
             let parsed = (|| -> Result<Lease> { Ok(Lease::from_hook_options(now()?, value)?) })();
             let lease = match parsed {
                 Ok(l) => l,
                 Err(e) => {
-                    deconfig()?;
+                    deconfig(parent)?;
                     return Err(e);
                 }
             };
@@ -165,10 +153,10 @@ fn hook(event: &str) -> Result<()> {
             };
             if previous.is_none_or(|old| (old.address, old.prefix) != (lease.address, lease.prefix))
             {
-                deconfig()?;
+                deconfig(parent)?;
             }
             let cidr = format!("{}/{}", lease.address, lease.prefix);
-            ip(&["-4", "address", "replace", &cidr, "dev", "wlan0"])?;
+            ip(parent, &["-4", "address", "replace", &cidr, "dev", "wlan0"])?;
             write_private(LEASE, &serde_json::to_vec(&lease)?)?;
             Ok(())
         }
@@ -198,59 +186,53 @@ struct Owner {
     start_ticks: u64,
 }
 
+/// A DHCP session; udhcpc and the programs of its close start under
+/// `parent`.
 struct Session {
+    parent: Parent,
     child: Child,
-    _lock: process::lock::FileLock,
     closed: bool,
 }
 impl Session {
-    fn start() -> Result<Self> {
-        let _lock = process::lock::FileLock::try_acquire(
-            &Path::new(STATE).join("client-session.lock"),
-            process::lock::Mode::Exclusive,
-        )?
-        .ok_or("another station DHCP session is running")?;
+    /// Start the session; [`session`] holds its lock from before the start
+    /// until after the close.
+    fn start(parent: Parent) -> Result<Self> {
         let config: Ipv4 =
             serde_json::from_slice(&fs::read(Path::new(STATE).join("client-network.json"))?)?;
         if !matches!(config, Ipv4::Dhcp {}) {
             return Err("station profile does not request DHCP".into());
         }
-        deconfig()?;
+        deconfig(parent)?;
         let exe = std::env::current_exe()?;
         let generation = exe.parent().ok_or("station helper has no generation")?;
-        let mut cmd = process::command(generation.join("udhcpc"));
+        let mut cmd = Program::new(generation.join("udhcpc"));
         cmd.args([
             "-f", "-R", "-n", "-t", "5", "-T", "3", "-A", "1", "-i", "wlan0", "-s",
         ])
         .arg(&exe)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-        let child = Child::spawn_with_shutdown_grace(&mut cmd, Duration::from_secs(5))?;
-        let session = Self {
+        .stdin(Stream::null())
+        .stdout(Stream::null())
+        .stderr(Stream::null());
+        // BusyBox releases its lease on SIGTERM with -R.
+        let child = Child::spawn_with_grace(parent, &mut cmd, grace::RELEASES_ON_SIGTERM)?;
+        Ok(Self {
+            parent,
             child,
-            _lock,
             closed: false,
-        };
-        let owner = Owner {
-            pid: std::process::id(),
-            start_ticks: process::proc::start_ticks(std::process::id())
-                .ok_or("cannot identify station session")?,
-        };
-        write_private(PID, &serde_json::to_vec(&owner)?)?;
-        Ok(session)
+        })
     }
+    /// End udhcpc, then flush the address, remove the marker and
+    /// disconnect, whatever came before; fail with the first failure.
     fn close(&mut self) -> Result<()> {
         if self.closed {
             return Ok(());
         }
         self.closed = true;
-        let child = self.child.kill();
-        // BusyBox releases on SIGTERM with -R. Flush even if the hook failed.
-        let address = deconfig();
+        let child = self.child.stop();
+        let address = deconfig(self.parent);
         let marker = remove(PID);
-        let disconnect = disconnect();
-        child?;
+        let disconnect = disconnect(self.parent);
+        released(child?)?;
         address?;
         marker?;
         disconnect?;
@@ -258,22 +240,89 @@ impl Session {
     }
 }
 
-fn disconnect() -> Result<()> {
+/// The close's verdict on udhcpc's end: one killed after its grace may not
+/// have sent its DHCP release, and the close fails naming it.
+fn released(ending: Ending) -> Result<()> {
+    match ending {
+        Ending::Killed { grace, .. } => Err(format!(
+            "udhcpc did not end within its grace of {} s and was killed: its DHCP release \
+             is not known to have been sent",
+            grace.duration().as_secs()
+        )
+        .into()),
+        Ending::Unseen {
+            grace, unlisted, ..
+        } => Err(format!(
+            "udhcpc's group could not be listed ({}) and was killed at the end of its grace \
+             of {} s: its DHCP release is not known to have been sent",
+            unlisted.error(),
+            grace.duration().as_secs()
+        )
+        .into()),
+        Ending::ExitedBefore(_) | Ending::WithinGrace(_) => Ok(()),
+    }
+}
+
+/// How a session's body left it.
+#[derive(Debug, PartialEq, Eq)]
+enum Leave {
+    /// The caller asked to disconnect, or closed its input.
+    Disconnected,
+    /// The input reader is gone without a word.
+    InputGone,
+}
+
+/// A session's body and its close both failed.
+#[derive(Debug)]
+struct BodyAndClose {
+    body: Box<dyn std::error::Error + Send + Sync>,
+    close: Box<dyn std::error::Error + Send + Sync>,
+}
+impl std::fmt::Display for BodyAndClose {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}; and closing the session failed: {}",
+            self.body, self.close
+        )
+    }
+}
+impl std::error::Error for BodyAndClose {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&*self.body)
+    }
+}
+
+/// What a session answers from its body's result and its close's: each
+/// failure that happened, both where both did.
+fn ended<T>(body: Result<T>, close: Result<()>) -> Result<T> {
+    match (body, close) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(body), Ok(())) => Err(body),
+        (Ok(_), Err(close)) => Err(close),
+        (Err(body), Err(close)) => Err(BodyAndClose { body, close }.into()),
+    }
+}
+
+fn disconnect(parent: Parent) -> Result<()> {
     let result = process::output(
-        process::command("/usr/bin/wpa_cli").args([
+        parent,
+        Program::new("/usr/bin/wpa_cli").args([
             "-p",
             "/run/open-radio-wpa-control",
             "-i",
             "wlan0",
             "disconnect",
         ]),
-        Some(Duration::from_secs(5)),
+        Duration::from_secs(5),
     )?;
     if !result.status.success() || String::from_utf8_lossy(&result.stdout).trim() != "OK" {
         return Err("station deauthentication failed".into());
     }
     Ok(())
 }
+/// The last resort, reached only by a panic: [`session`] closes on every
+/// path it returns by.
 impl Drop for Session {
     fn drop(&mut self) {
         if process::cleanup(|| self.close()).is_err() {
@@ -282,10 +331,37 @@ impl Drop for Session {
     }
 }
 
-fn session() -> Result<()> {
+/// A session's life is this call: its body, then its close on every path,
+/// in the cleanup scope so that a cancellation does not refuse it.
+fn session(parent: Parent) -> Result<()> {
     let _signals = process::install_signal_handlers()?;
-    let mut session = Session::start()?;
-    let deadline = deadline(Instant::now(), Duration::from_secs(30))?;
+    // Declared before the session, so that a panic's unwinding closes the
+    // session before the lock's destructor gives the lock back.
+    let lock = process::lock::FileLock::try_acquire(
+        &Path::new(STATE).join("client-session.lock"),
+        process::lock::Mode::Exclusive,
+        process::lock::Moved::Fixed,
+    )?
+    .ok_or("another station DHCP session is running")?;
+    let mut session = Session::start(parent)?;
+    let body = serve(&mut session);
+    let close = process::cleanup(|| session.close());
+    if ended(body, close)? == Leave::Disconnected {
+        emit(serde_json::json!({"event":"disconnected"}))?;
+    }
+    lock.release()?;
+    Ok(())
+}
+
+/// The session's body: the marker, the lease, then the caller's commands.
+fn serve(session: &mut Session) -> Result<Leave> {
+    let owner = Owner {
+        pid: std::process::id(),
+        start_ticks: process::proc::start_ticks(std::process::id())
+            .ok_or("cannot identify station session")?,
+    };
+    write_private(PID, &serde_json::to_vec(&owner)?)?;
+    let deadline = Deadline::after(Instant::now(), Duration::from_secs(30));
     loop {
         process::check_cancelled()?;
         if session.child.try_wait()?.is_some() {
@@ -295,7 +371,7 @@ fn session() -> Result<()> {
             emit(serde_json::json!({"event":"bound","lease":current}))?;
             break;
         }
-        if Instant::now() >= deadline {
+        if deadline.has_passed(Instant::now()) {
             return Err("station DHCP acquisition timed out".into());
         }
         process::sleep(Duration::from_millis(100))?;
@@ -335,10 +411,11 @@ fn session() -> Result<()> {
                 let remaining = state.command(SessionCommand::Ping, elapsed())?;
                 let before = lease()?;
                 let output = process::output(
-                    process::command("/usr/bin/ping")
+                    session.parent,
+                    Program::new("/usr/bin/ping")
                         .args(["-n", "-c", "100", "-i", "1", "-W", "1", "-I", "wlan0"])
                         .arg(before.router.to_string()),
-                    Some(Duration::from_micros(remaining.min(115_000_000))),
+                    Duration::from_micros(remaining.min(115_000_000)),
                 )?;
                 let text = std::str::from_utf8(&output.stdout)
                     .map_err(|_| "invalid station ping output")?;
@@ -354,18 +431,16 @@ fn session() -> Result<()> {
             }
             Ok(Ok(Some(SessionCommand::Disconnect))) | Ok(Ok(None)) => {
                 state.command(SessionCommand::Disconnect, elapsed())?;
-                session.close()?;
-                emit(serde_json::json!({"event":"disconnected"}))?;
-                return Ok(());
+                return Ok(Leave::Disconnected);
             }
             Ok(Err(e)) => return Err(e.into()),
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(Leave::InputGone),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
 }
 
-fn stop() -> Result<()> {
+fn stop(parent: Parent) -> Result<()> {
     let record = match fs::read(PID) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -397,16 +472,16 @@ fn stop() -> Result<()> {
                     Err(e) => return Err(e.into()),
                 }
             }
-            let end = deadline(Instant::now(), Duration::from_secs(20))?;
+            let end = Bound::after(Instant::now(), Duration::from_secs(20));
             while !exited(&fd)? {
-                if Instant::now() >= end {
+                if end.has_passed(Instant::now()) {
                     return Err("station session did not clean up".into());
                 }
                 process::sleep(Duration::from_millis(100))?;
             }
         }
     }
-    deconfig()?;
+    deconfig(parent)?;
     remove(PID)?;
     Ok(())
 }
@@ -426,16 +501,58 @@ fn exited(fd: &std::os::fd::OwnedFd) -> Result<bool> {
 mod tests {
     use super::*;
 
+    fn failure(text: &str) -> Result<()> {
+        Err(text.into())
+    }
+
     #[test]
-    fn a_wait_the_clock_cannot_end_is_refused_and_one_it_can_is_its_end() {
-        let start = Instant::now();
-        let wait = Duration::from_secs(30);
-        assert_eq!(deadline(start, wait).unwrap().duration_since(start), wait);
+    fn a_session_answers_each_failure_of_its_body_and_its_close() {
         assert_eq!(
-            deadline(start, Duration::MAX),
-            Err(DeadlineBeyondClock {
-                wait: Duration::MAX
-            })
+            ended(Ok(Leave::Disconnected), Ok(())).unwrap(),
+            Leave::Disconnected
+        );
+        let body = ended(failure("the lease expired"), Ok(())).unwrap_err();
+        assert_eq!(body.to_string(), "the lease expired");
+        let close = ended(Ok(Leave::InputGone), failure("udhcpc was killed")).unwrap_err();
+        assert_eq!(close.to_string(), "udhcpc was killed");
+        let both = ended(failure("the lease expired"), failure("udhcpc was killed")).unwrap_err();
+        assert_eq!(
+            both.to_string(),
+            "the lease expired; and closing the session failed: udhcpc was killed"
+        );
+        let both = both.downcast::<BodyAndClose>().unwrap();
+        assert_eq!(both.close.to_string(), "udhcpc was killed");
+    }
+
+    #[test]
+    fn a_udhcpc_killed_after_its_grace_fails_the_close_naming_the_release() {
+        use std::os::unix::process::ExitStatusExt;
+        let status = std::process::ExitStatus::from_raw(0);
+        assert!(released(Ending::WithinGrace(status)).is_ok());
+        assert!(released(Ending::ExitedBefore(status)).is_ok());
+        let killed = released(Ending::Killed {
+            status,
+            grace: grace::RELEASES_ON_SIGTERM,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            killed.contains("5 s") && killed.contains("DHCP release"),
+            "{killed}"
+        );
+        let unseen = released(Ending::Unseen {
+            status,
+            exited_before: true,
+            grace: grace::RELEASES_ON_SIGTERM,
+            unlisted: oer_tools_os_process::ending::Unlisted::of(&std::io::Error::other(
+                "the members cannot be listed",
+            )),
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            unseen.contains("5 s") && unseen.contains("DHCP release"),
+            "{unseen}"
         );
     }
 }

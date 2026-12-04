@@ -19,14 +19,17 @@ pub struct Choice {
 
 /// Build `image` into its bundle.
 pub fn build(
+    parent: oer_tools_os_process::Parent,
     root: &Path,
     image: &str,
     enforced: Enforced,
     binary: Option<&str>,
     choice: &Choice,
 ) -> Result<ImageBundle> {
-    let bundle =
-        oer_tools_image_build::build(&specification(root, image, enforced, binary, choice)?)?;
+    let bundle = oer_tools_image_build::build(
+        parent,
+        &specification(root, image, enforced, binary, choice)?,
+    )?;
     for warning in &bundle.warnings {
         eprintln!("warning: {warning}");
     }
@@ -97,8 +100,8 @@ mod tests {
                 "oer-hil-probes-esp32s31-boot-smoke",
             ),
             (
-                "hil/probes/esp32s31-radio-root",
-                "oer-hil-probes-esp32s31-radio-root",
+                "hil/probes/esp32s31-timer-facts",
+                "oer-hil-probes-esp32s31-timer-facts",
             ),
         ] {
             let manifest = directory.path().join(directory_name).join("Cargo.toml");
@@ -240,7 +243,7 @@ mod tests {
         let directory = repository();
         let root = directory.path();
         let profile = oer_tools_chip_profile::Profile::load(root, CHIP).unwrap();
-        let output = output(root, "esp32s31-radio-root");
+        let output = output(root, "esp32s31-timer-facts");
         let staging = oer_tools_image_bundle::staging_directory(&output).unwrap();
         for purpose in [Purpose::Analysis, Purpose::Flash] {
             std::fs::create_dir_all(&staging).unwrap();
@@ -257,7 +260,7 @@ mod tests {
             built.publish(&output).unwrap();
             // Both commands' write_image uses this loader, then the common
             // board writer requests a flash snapshot before writing.
-            let loaded = bundle(root, "esp32s31-radio-root").unwrap();
+            let loaded = bundle(root, "esp32s31-timer-facts").unwrap();
             let snapshot = loaded.snapshot();
             if purpose == Purpose::Analysis {
                 assert!(

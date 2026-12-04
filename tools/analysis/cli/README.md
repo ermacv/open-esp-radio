@@ -1,12 +1,10 @@
 # Blobray CLI: in-process operations over captured executables
 
 `oer-tools-analysis-cli` is the `blobray` command line and the JSON wire types in
-`oer_tools_analysis_cli::wire`; the Linux linker adapters live in
-[`oer-tools-analysis-blobray-linker`](../blobray-linker/src/lib.rs). Every operation runs
+`oer_tools_analysis_cli::wire`. Every operation runs
 in the calling process over executables given as bytes and identified by
-content: inventory, whole-library analysis and register accesses, synthetic
-linking with explicit ROM companions, exact data export, final-image target
-audits and in-process execution and comparison. Nothing is imported, stored or
+content: inventory, whole-library analysis and register accesses, exact data
+export and final-image target audits. Nothing is imported, stored or
 published. `cargo blobray` runs this CLI.
 
 The CLI owns arguments, file reads, JSON envelopes and human rendering.
@@ -22,9 +20,8 @@ The [architecture](../blobray-docs/design/architecture.md) owns module authority
 resource rules; [workflows](../blobray-docs/design/workflows.md) lists the supported
 scenarios. This page indexes the current references.
 
-An operation's success is separate from its research coverage and from any
-comparison verdict: a returned result can describe partial research or a
-`DIFF`/`INCOMPLETE` comparison. See [result assessment](../blobray-docs/design/contracts.md#result-assessment).
+An operation's success is separate from its research coverage: a returned
+result can describe partial research. See [result assessment](../blobray-docs/design/contracts.md#result-assessment).
 Unsupported ISA semantics remain explicit gaps. There is no general
 equivalence proof, TUI or allocation-free core.
 
@@ -42,10 +39,8 @@ tracked tree differs from the command line; run it with
 
 | Reference | Use it to |
 | --- | --- |
-| [Inventory and linked images](reference/inventory-linking/README.md) | Inventory captured executables and link images from their objects. |
+| [Inventory](reference/inventory/README.md) | Inventory captured executables and list their symbols and strings. |
 | [Function and library analysis](reference/analysis/README.md) | Analyze captured code and inspect coverage, symbolic values and explicit gaps; audit final images. |
 | [Registers and captured data](reference/registers-data/README.md) | Report library register accesses and export exact captured data. |
-| [Concrete execution and comparison](reference/execution/README.md) | Run explicit RV32 scenarios with selected inputs, device models and comparison observations. |
-| [Comparison relations](reference/comparison/README.md) | Choose call, memory, branch, layout and effect relations. |
 | [Resources and limits](reference/resources/README.md) | Bound an operation's work, time and working memory, and read its failures. |
 | [Interfaces, identities and formats](reference/interfaces-formats/README.md) | Reference application owners, content identities and native formats. |

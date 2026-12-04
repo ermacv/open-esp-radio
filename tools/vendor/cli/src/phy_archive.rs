@@ -4,8 +4,9 @@
 #![forbid(unsafe_code)]
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+use oer_tools_analysis_elf::{NotObject, Reason};
 use oer_tools_os_process as process;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -20,44 +21,53 @@ struct Symbols {
 
 /// Audit the PHY archive at `path`, whose source-only code may call into
 /// the crates `sources` (by crate name); fails naming the first symbol
-/// outside the policy.
-pub fn audit_phy(ctx: &Checkout, path: &Path, sources: &[String]) -> Result<()> {
+/// outside the policy. `llvm-nm` starts under `parent`.
+pub fn audit_phy(
+    parent: oer_tools_os_process::Parent,
+    ctx: &Checkout,
+    path: &Path,
+    sources: &[String],
+) -> Result<()> {
     let bytes = std::fs::read(path)
         .map_err(|error| format!("cannot read PHY archive {}: {error}", path.display()))?;
-    let symbols = archive_symbols(ctx, &bytes)?;
+    let symbols = archive_symbols(parent, ctx, &bytes)?;
     check_symbols(&symbols, sources)?;
     println!("source-only PHY archive symbols passed: {}", path.display());
     Ok(())
 }
 
-fn archive_symbols(ctx: &Checkout, bytes: &[u8]) -> Result<Symbols> {
-    let members = oer_tools_analysis_elf::members(bytes)
+fn archive_symbols(
+    parent: oer_tools_os_process::Parent,
+    ctx: &Checkout,
+    bytes: &[u8],
+) -> Result<Symbols> {
+    let members = oer_tools_analysis_elf::objects(bytes)
         .map_err(|error| format!("PHY archive must contain its own members: {error}"))?;
     let mut symbols = Symbols::default();
     let mut code_members = 0;
     let mut llvm_nm = None;
     let temporary = tempfile::tempdir()?;
-    for (index, (name, data)) in members.iter().enumerate() {
-        let (name, data) = (name.as_str(), *data);
-        let metadata = matches!(name, "lib.rmeta" | "lib.rmeta-link");
-        if data.starts_with(b"\x7fELF") {
-            elf_symbols(data, &mut symbols, !metadata)
-                .map_err(|error| format!("invalid ELF member {name}: {error}"))?;
-        } else if is_bitcode(data) {
-            let tool = match &llvm_nm {
-                Some(tool) => tool,
-                None => llvm_nm.insert(matched_llvm_nm()?),
-            };
-            // Never interpret archive names as extraction paths.
-            let input = temporary.path().join(format!("member-{index}.bc"));
-            std::fs::write(&input, data)?;
-            bitcode_symbols(ctx, tool, &input, &mut symbols)
-                .map_err(|error| format!("cannot inspect bitcode member {name}: {error}"))?;
-        } else {
-            return Err(format!(
-                "unrecognized PHY archive member {name}; no symbols were assumed absent"
-            )
-            .into());
+    for member in members {
+        let (index, metadata) = match &member {
+            Ok(object) => (object.index, is_metadata(&object.member)),
+            Err(not) => (not.index, is_metadata(&not.member)),
+        };
+        match member {
+            Ok(object) => elf_symbols(&object.elf, &mut symbols, !metadata)
+                .map_err(|error| format!("invalid ELF member {}: {error}", object.member))?,
+            Err(not) => {
+                let data = bitcode(&not)?;
+                let tool = match &llvm_nm {
+                    Some(tool) => tool,
+                    None => llvm_nm.insert(matched_llvm_nm(parent)?),
+                };
+                // Never interpret archive names as extraction paths.
+                let input = temporary.path().join(format!("member-{index}.bc"));
+                std::fs::write(&input, data)?;
+                bitcode_symbols(parent, ctx, tool, &input, &mut symbols).map_err(|error| {
+                    format!("cannot inspect bitcode member {}: {error}", not.member)
+                })?;
+            }
         }
         if !metadata {
             code_members += 1;
@@ -69,8 +79,29 @@ fn archive_symbols(ctx: &Checkout, bytes: &[u8]) -> Result<Symbols> {
     Ok(symbols)
 }
 
-fn elf_symbols(bytes: &[u8], symbols: &mut Symbols, require_table: bool) -> Result<()> {
-    let file = oer_tools_analysis_elf::Elf::parse(bytes)?;
+/// Whether the member `name` is the rlib's Rust metadata, which needs no
+/// symbol table.
+fn is_metadata(name: &str) -> bool {
+    matches!(name, "lib.rmeta" | "lib.rmeta-link")
+}
+
+/// What the audit does with a member that is no ELF object: a bitcode
+/// member's bytes go to `llvm-nm`; every other member is refused by name,
+/// since no symbol of it is assumed absent.
+fn bitcode<'data>(not: &NotObject<'data>) -> std::result::Result<&'data [u8], String> {
+    match not.reason {
+        Reason::Bitcode(data) => Ok(data),
+        Reason::NotElf | Reason::Thin | Reason::Malformed(_) | Reason::Unreadable(_) => Err(
+            format!("PHY archive member {not}; no symbols were assumed absent"),
+        ),
+    }
+}
+
+fn elf_symbols(
+    file: &oer_tools_analysis_elf::Elf<'_>,
+    symbols: &mut Symbols,
+    require_table: bool,
+) -> Result<()> {
     if !file.is_relocatable() {
         return Err("expected a relocatable ELF archive member".into());
     }
@@ -96,23 +127,29 @@ fn elf_symbols(bytes: &[u8], symbols: &mut Symbols, require_table: bool) -> Resu
     Ok(())
 }
 
-fn is_bitcode(bytes: &[u8]) -> bool {
-    // LLVM raw bitcode and the documented bitcode wrapper magic.
-    bytes.starts_with(b"BC\xc0\xde") || bytes.starts_with(&[0xde, 0xc0, 0x17, 0x0b])
-}
-
 /// The `llvm-nm` of the active Rust toolchain: an LLVM on `PATH` need not
 /// read the compiler's bitcode.
-fn matched_llvm_nm() -> Result<PathBuf> {
-    Ok(oer_tools_os_toolchain::program(oer_tools_os_toolchain::Tool::LlvmNm)?.into())
+fn matched_llvm_nm(parent: oer_tools_os_process::Parent) -> Result<PathBuf> {
+    Ok(oer_tools_repository_toolchain::program(
+        parent,
+        oer_tools_repository_toolchain::Tool::LlvmNm,
+    )?
+    .into())
 }
 
-fn bitcode_symbols(ctx: &Checkout, tool: &Path, input: &Path, symbols: &mut Symbols) -> Result<()> {
+fn bitcode_symbols(
+    parent: oer_tools_os_process::Parent,
+    ctx: &Checkout,
+    tool: &Path,
+    input: &Path,
+    symbols: &mut Symbols,
+) -> Result<()> {
     for (mode, destination) in [
         ("--defined-only", &mut symbols.defined),
         ("--undefined-only", &mut symbols.undefined),
     ] {
         let output = process::capture(
+            parent,
             ctx.command(tool)
                 .args([mode, "--just-symbol-name", "--no-demangle"])
                 .arg(input),

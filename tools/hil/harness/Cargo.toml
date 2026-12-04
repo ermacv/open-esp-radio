@@ -14,18 +14,20 @@ oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-tools-image-build = { path = "../../image/build" }
 oer-tools-image-bundle = { path = "../../image/bundle" }
 oer-tools-image-checks = { path = "../../image/checks" }
-oer-tools-lab-arbiter = { path = "../../lab/arbiter" }
 oer-tools-lab-model = { path = "../../lab/model" }
+oer-tools-lab-records = { path = "../../lab/records" }
 oer-tools-lab-client = { path = "../../lab/client" }
+oer-tools-os-clock = { path = "../../os/clock" }
+oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
-clap = { version = "4.5", features = ["derive"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+oer-tools-repository-checkout = { path = "../../repository/checkout" }
+clap = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 oer-tools-hil-link = { path = "../link", features = ["test-support"] }
-postcard-schema = { version = "0.2.5", features = ["derive"] }
-toml = "1.1"
+postcard-schema = { workspace = true, features = ["derive"] }
 
 [lints]
 workspace = true

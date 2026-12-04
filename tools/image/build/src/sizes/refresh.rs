@@ -7,13 +7,18 @@ use std::{collections::BTreeMap, path::Path};
 
 /// Regenerate summaries in a separate output tree, retaining original build
 /// provenance. `root` supplies the original image configuration, not binaries.
-pub fn refresh(input: &Path, output: &Path, root: &Path) -> Result<usize> {
+pub fn refresh(
+    parent: oer_tools_os_process::Parent,
+    input: &Path,
+    output: &Path,
+    root: &Path,
+) -> Result<usize> {
     let input = input.canonicalize()?;
     let output = prospective_path(output)?;
     if output.starts_with(&input) || input.starts_with(&output) {
         return Err("sizes-refresh: input and output trees must be separate".into());
     }
-    let count = visit(&input, &output, root)?;
+    let count = visit(parent, &input, &output, root)?;
     if count == 0 {
         return Err(format!("no sizes.json in {}", input.display()).into());
     }
@@ -24,10 +29,14 @@ pub fn refresh(input: &Path, output: &Path, root: &Path) -> Result<usize> {
 /// schema 1 or 2, which did not record them) describes: what `root`'s
 /// manifest declares for its package and features, `root` being the
 /// original configuration the refresh is given.
-fn recorded_classes(provenance: &serde_json::Value, root: &Path) -> Result<Vec<String>> {
+fn recorded_classes(
+    parent: oer_tools_os_process::Parent,
+    provenance: &serde_json::Value,
+    root: &Path,
+) -> Result<Vec<String>> {
     let application = recorded_application(provenance)?;
     Ok(
-        crate::instrumentation::Instrumentation::declared(root, &application)?
+        crate::instrumentation::Instrumentation::declared(parent, root, &application)?
             .classes()
             .map(|class| class.name().to_owned())
             .collect(),
@@ -78,9 +87,14 @@ fn prospective_path(path: &Path) -> Result<std::path::PathBuf> {
     ))
 }
 
-fn visit(input: &Path, output: &Path, root: &Path) -> Result<usize> {
+fn visit(
+    parent: oer_tools_os_process::Parent,
+    input: &Path,
+    output: &Path,
+    root: &Path,
+) -> Result<usize> {
     if input.join(FILE).is_file() {
-        one(input, output, root)?;
+        one(parent, input, output, root)?;
         return Ok(1);
     }
     if input.join(oer_tools_image_bundle::MANIFEST).is_file() {
@@ -95,13 +109,18 @@ fn visit(input: &Path, output: &Path, root: &Path) -> Result<usize> {
     let mut count = 0;
     for entry in entries {
         if entry.file_type()?.is_dir() && !entry.file_name().to_string_lossy().starts_with('.') {
-            count += visit(&entry.path(), &output.join(entry.file_name()), root)?;
+            count += visit(parent, &entry.path(), &output.join(entry.file_name()), root)?;
         }
     }
     Ok(count)
 }
 
-fn one(input: &Path, output: &Path, root: &Path) -> Result<()> {
+fn one(
+    parent: oer_tools_os_process::Parent,
+    input: &Path,
+    output: &Path,
+    root: &Path,
+) -> Result<()> {
     let old: serde_json::Value = serde_json::from_slice(&std::fs::read(input.join(FILE))?)?;
     let schema = old["schema"].as_u64();
     if !matches!(schema, Some(1..=3)) || old["type_min_bytes"].as_u64() != Some(TYPE_MIN_BYTES) {
@@ -109,11 +128,13 @@ fn one(input: &Path, output: &Path, root: &Path) -> Result<()> {
     }
     let mut provenance = old["provenance"].clone();
     if schema != Some(SCHEMA.into()) {
-        provenance["instrumentation"] = recorded_classes(&provenance, root)?.into();
+        provenance["instrumentation"] = recorded_classes(parent, &provenance, root)?.into();
     }
     let provenance: Provenance = serde_json::from_value(provenance)?;
     for (name, hash) in &provenance.stack_policy_sources {
-        if oer_tools_os_durable::sha256_file(&root.join(name))? != *hash {
+        if oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &root.join(name))?
+            != *hash
+        {
             return Err(format!("sizes-refresh: configuration {name} differs; --source-root must supply the original image configuration").into());
         }
     }
@@ -136,7 +157,14 @@ fn one(input: &Path, output: &Path, root: &Path) -> Result<()> {
         };
         elfs.insert(
             name.clone(),
-            Measurements::remeasure(root, &profile, &policy, &input.join(file), bootstrap)?,
+            Measurements::remeasure(
+                parent,
+                root,
+                &profile,
+                &policy,
+                &input.join(file),
+                bootstrap,
+            )?,
         );
     }
     if elfs.is_empty() {
@@ -152,7 +180,15 @@ fn one(input: &Path, output: &Path, root: &Path) -> Result<()> {
     };
     summary.contents(input)?;
     std::fs::create_dir_all(output)?;
-    oer_tools_os_durable::atomic_json(&output.join(FILE), &summary)?;
+    oer_tools_os_durable::atomic_json(&oer_tools_os_durable::Host, &output.join(FILE), &summary)
+        .map_err(|error| match error {
+            // Not replaced, or replaced and not known to be durable: either
+            // fails this call.
+            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+                Box::<dyn std::error::Error + Send + Sync>::from(error)
+            }
+        })?;
     eprintln!("sizes-refresh: {} → {}", input.display(), output.display());
     Ok(())
 }

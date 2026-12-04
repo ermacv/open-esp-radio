@@ -95,9 +95,8 @@ fn with_audit_of(
     .unwrap();
 }
 
-fn assert_both(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candidate: bool) {
+fn assert_global(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candidate: bool) {
     let global = function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
-    let typed = typed_function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
     let site = |name| {
         analysis.functions[&named(analysis, name)]
             .transfers
@@ -107,8 +106,6 @@ fn assert_both(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candid
             .site
     };
     let global = global.get(site("global")).expect("global field");
-    let typed = typed.get(site("_start")).expect("local field");
-    assert_eq!(global.targets, typed.targets);
     assert_eq!(
         global.targets.contains(&named(analysis, "different")),
         candidate
@@ -149,27 +146,16 @@ fn a_pc_relative_address_reaches_a_typed_word_store() {
             assert_eq!(proof.stores.len(), 1);
             assert!(proof.barrier.is_none());
         }
-        assert_both(analysis, audit, false);
+        assert_global(analysis, audit, false);
         Ok(())
     });
 }
 
-/// Everything the audit and both resolvers answer, in one comparable form.
-fn answers(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>) -> String {
+/// Everything the audit and the resolver answer, in one comparable form.
+fn answers(audit: &FunctionPointerAudit<'_, '_>) -> String {
     let global = function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
-    let typed = typed_function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
-    let mut loads = Vec::new();
-    for facts in analysis.functions.values() {
-        for load in facts.target_loads.values().flatten() {
-            loads.push(
-                audit
-                    .load_field(facts.function.address, load.site, &mut || Ok(()))
-                    .unwrap(),
-            );
-        }
-    }
     format!(
-        "{:?}\n{:?}\n{global:?}\n{typed:?}\n{loads:?}",
+        "{:?}\n{:?}\n{global:?}",
         audit.uses().collect::<Vec<_>>(),
         audit.pc_relative_uses()
     )
@@ -213,12 +199,12 @@ fn a_store_through_a_moved_base_keeps_the_location_of_its_alias() {
                 .flatten()
                 .any(|location| { location.start <= store.site && store.site < location.end })
         );
-        filtered = answers(analysis, audit);
+        filtered = answers(audit);
         Ok(())
     });
     let (_, every) = every_pc_debug(&elf);
-    with_audit_of(&elf, &every, |_, analysis, audit| {
-        assert_eq!(answers(analysis, audit), filtered);
+    with_audit_of(&elf, &every, |_, _, audit| {
+        assert_eq!(answers(audit), filtered);
         Ok(())
     });
 }
@@ -246,7 +232,7 @@ fn pair_bytes(elf: &[u8]) -> PairBytes {
             file.relocations(s.index)
                 .ok()?
                 .find(|r| {
-                    r.r_type == rv32::R_RISCV_PCREL_HI20
+                    r.r_type == rv32::R_RISCV_PCREL_HI20.0
                         && r.target == oer_tools_analysis_elf::Target::Symbol(function.index)
                 })
                 .map(|r| (s, r))
@@ -256,7 +242,7 @@ fn pair_bytes(elf: &[u8]) -> PairBytes {
         .relocations(section.index)
         .unwrap()
         .find(|r| {
-            r.r_type == rv32::R_RISCV_PCREL_LO12_I
+            r.r_type == rv32::R_RISCV_PCREL_LO12_I.0
                 && match r.target {
                     oer_tools_analysis_elf::Target::Symbol(index) => {
                         file.symbol_at(index).unwrap().address == high.at
@@ -353,7 +339,7 @@ fn assert_barrier(elf: &[u8], reason: UnknownUse) {
                 .any(|u| matches!(u.evidence, StorageEvidence::Typed(_))),
             "known static storage must remain alongside the unknown use"
         );
-        assert_both(analysis, audit, true);
+        assert_global(analysis, audit, true);
         Ok(())
     });
 }
@@ -369,7 +355,7 @@ fn label_identity_pairs_nonadjacent_uses_even_with_equal_symbol_names() {
         let file = oer_tools_analysis_elf::Elf::parse(&elf).unwrap();
         file.relocations(p.section)
             .unwrap()
-            .filter(|r| r.r_type == rv32::R_RISCV_PCREL_LO12_I)
+            .filter(|r| r.r_type == rv32::R_RISCV_PCREL_LO12_I.0)
             .find_map(|r| match r.target {
                 oer_tools_analysis_elf::Target::Symbol(index) if index != p.label => Some(index),
                 _ => None,
@@ -394,7 +380,7 @@ fn label_identity_pairs_nonadjacent_uses_even_with_equal_symbol_names() {
                 > image.address_uses()[p.high.unwrap()].relocation.at + 4
         );
         assert_eq!(p.target, Some(function));
-        assert_both(analysis, audit, false);
+        assert_global(analysis, audit, false);
         Ok(())
     });
 }
@@ -406,7 +392,7 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
     for variant in 0..5 {
         let mut elf = original.clone();
         match variant {
-            0 => elf[p.high + 4] = rv32::R_RISCV_NONE as u8,
+            0 => elf[p.high + 4] = rv32::R_RISCV_NONE.0 as u8,
             1 => {
                 let copy = elf[p.high..p.high + 12].to_vec();
                 elf[p.spare..p.spare + 12].copy_from_slice(&copy);
@@ -421,7 +407,7 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
                 set_u32(
                     &mut elf,
                     p.low + 4,
-                    (wrong as u32) << 8 | rv32::R_RISCV_PCREL_LO12_I,
+                    (wrong as u32) << 8 | rv32::R_RISCV_PCREL_LO12_I.0,
                 );
             }
             3 => {
@@ -444,7 +430,7 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
                 audit.uses().all(|(function, _)| function != owner),
                 "an AUIPC label is not an address use of its containing function"
             );
-            assert_both(analysis, audit, true);
+            assert_global(analysis, audit, true);
             Ok(())
         });
     }
@@ -513,7 +499,7 @@ fn addends_and_interior_symbols_keep_the_original_function_possible() {
     set_u32(
         &mut interior,
         p.high + 4,
-        (index as u32) << 8 | rv32::R_RISCV_PCREL_HI20,
+        (index as u32) << 8 | rv32::R_RISCV_PCREL_HI20.0,
     );
     set_materialized_target(&mut interior, &p, p.target + 2);
     assert_barrier(&interior, UnknownUse::NonExactAddress);
@@ -547,7 +533,7 @@ fn an_unknown_store_or_another_unknown_use_blocks_both_resolvers_exclusion() {
             uses.iter()
                 .any(|u| matches!(u.evidence, StorageEvidence::Unknown(_)))
         );
-        assert_both(analysis, audit, true);
+        assert_global(analysis, audit, true);
         Ok(())
     });
 }
@@ -576,7 +562,7 @@ fn equal_numeric_addresses_in_distinct_elfs_cannot_share_pair_or_type_facts() {
     })
     .unwrap();
     with_audit(&second, |_, analysis, audit| {
-        assert_both(analysis, audit, false);
+        assert_global(analysis, audit, false);
         Ok(())
     });
 }
@@ -626,7 +612,7 @@ fn normalization_and_proof_temporary_storage_obey_resource_limits() {
                         checkpoints += 1;
                         if checkpoints == stop {
                             Err(oer_tools_analysis_riscv_model::Error::new(
-                                ErrorCode::Cancelled,
+                                ErrorCode::TimedOut,
                                 "cancelled",
                             ))
                         } else {
@@ -635,7 +621,7 @@ fn normalization_and_proof_temporary_storage_obey_resource_limits() {
                     })
                     .err()
                     .expect("cancelled audit");
-                assert_eq!(error.code, ErrorCode::Cancelled);
+                assert_eq!(error.code, ErrorCode::TimedOut);
             }
             assert_eq!(memory.used(), 0);
         }

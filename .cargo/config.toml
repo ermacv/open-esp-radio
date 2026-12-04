@@ -17,8 +17,8 @@ regdb = "run --quiet --profile tools -p oer-tools-regulatory-generate --"
 stand = "run --quiet --profile tools -p oer-tools-lab-cli --"
 # HIL scenarios: list and run them (tools/hil/cli).
 hil = "run --quiet --profile tools -p oer-tools-hil-cli --"
-# The vendor comparison: provenance, scenarios and the probe
-# images (tools/vendor/cli).
+# The vendor checks: pins, provenance, copies, lineage and the PHY
+# archive (tools/vendor/cli).
 vendor-check = "run --quiet --profile tools -p oer-tools-vendor-cli --"
 
 [net]

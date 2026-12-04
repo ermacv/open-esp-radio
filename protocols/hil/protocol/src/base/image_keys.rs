@@ -1,5 +1,4 @@
-//! What an image serves: the keys of its endpoints, of the topics it
-//! publishes and of its properties.
+//! What an image serves: the keys of its endpoints and of their responses.
 
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
@@ -19,8 +18,6 @@ pub struct Hello {
     /// FNV-1a 64 over the sorted keys: equal digests mean equal capability
     /// sets, so a host may reuse the set it paged in before.
     pub keys_digest: u64,
-    pub maximum_payload_bytes: u16,
-    pub maximum_wire_frame_bytes: u16,
     /// The image's identity: its build's payload checksum (on a staged
     /// image, the stage-two payload CRC-32 the bootstrap checked). The host
     /// compares it with the image it wrote.
@@ -87,12 +84,10 @@ impl<'a> ImageKeySet<'a> {
     }
 
     /// The Hello of an image of identity `image_crc32` serving this set.
-    pub fn hello(&self, maximum_payload_bytes: u16, image_crc32: u32) -> Hello {
+    pub fn hello(&self, image_crc32: u32) -> Hello {
         Hello {
             keys: self.count.to_u16(),
             keys_digest: digest(self.keys),
-            maximum_payload_bytes,
-            maximum_wire_frame_bytes: crate::framing::MAX_WIRE_FRAME_COUNT,
             image_crc32,
         }
     }
@@ -472,7 +467,7 @@ mod tests {
     fn the_pages_of_a_set_pass_the_check_of_its_hello() {
         let keys = ascending(100);
         let set = ImageKeySet::new(&keys).unwrap();
-        let hello = set.hello(0, 0);
+        let hello = set.hello(0);
         let mut check = ImageKeysCheck::new(&hello);
         let mut received = heapless::Vec::<Key, 128>::new();
         while let Some(first) = check.next_first() {
@@ -482,7 +477,7 @@ mod tests {
         }
         assert_eq!(check.finish(), Ok(()));
         assert_eq!(received, keys);
-        let empty = ImageKeySet::new(&[]).unwrap().hello(0, 0);
+        let empty = ImageKeySet::new(&[]).unwrap().hello(0);
         assert_eq!(ImageKeysCheck::new(&empty).next_first(), None);
         assert_eq!(ImageKeysCheck::new(&empty).finish(), Ok(()));
     }
@@ -490,7 +485,7 @@ mod tests {
     #[test]
     fn a_set_other_than_the_announced_one_is_refused() {
         let keys = ascending(4);
-        let hello = ImageKeySet::new(&keys).unwrap().hello(0, 0);
+        let hello = ImageKeySet::new(&keys).unwrap().hello(0);
         let other = ascending(5);
         assert_eq!(
             check(&hello, &[page(0, 4, &other[1..])]),
@@ -524,7 +519,7 @@ mod tests {
     #[test]
     fn pages_that_do_not_tile_the_set_are_refused() {
         let keys = ascending(4);
-        let hello = ImageKeySet::new(&keys).unwrap().hello(0, 0);
+        let hello = ImageKeySet::new(&keys).unwrap().hello(0);
         let five = ascending(5);
         assert_eq!(
             check(&hello, &[page(0, 4, &keys[..2]), page(2, 4, &five[2..])]),

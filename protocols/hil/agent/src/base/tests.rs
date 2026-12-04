@@ -35,7 +35,7 @@ impl Feeder {
 
 fn intake() -> Feeder {
     Feeder {
-        intake: Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0, 0),
+        intake: Intake::new(BOOT, ImageKeySet::new(&SERVED).unwrap(), 0),
         decoder: oer_protocols_hil_protocol::FrameDecoder::new(),
     }
 }
@@ -190,17 +190,16 @@ crate::__requests! {
     #[expect(dead_code, reason = "the test mounts the service for its keys alone")]
     enum Mounted (sessions = false) {
         Watchdog(Probe),
+        Again(crate::test_messages::Retrigger),
         #[cfg(any())]
         Absent(crate::test_messages::Switch),
     }
-    publishes [Triggered, #[cfg(any())] crate::test_messages::Switched]
 }
 
 crate::__requests! {
     enum Sharing (sessions = false) {
         Reset(Trigger),
     }
-    publishes [Triggered]
 }
 
 crate::image_keys! {
@@ -208,9 +207,12 @@ crate::image_keys! {
 }
 
 #[test]
-fn a_service_reports_its_endpoints_their_responses_and_what_it_publishes() {
-    use crate::test_messages::ProbeArmed;
-    assert_eq!(Mounted::KEYS, [Probe::KEY, ProbeArmed::KEY, Triggered::KEY]);
+fn a_service_reports_its_endpoints_and_their_responses() {
+    use crate::test_messages::{ProbeArmed, Retrigger};
+    assert_eq!(
+        Mounted::KEYS,
+        [Probe::KEY, ProbeArmed::KEY, Retrigger::KEY, Triggered::KEY]
+    );
 }
 
 #[test]
@@ -233,9 +235,15 @@ fn a_mounted_request_is_served_and_rejects_foreign_boots_and_sessions() {
 
 #[test]
 fn an_image_reports_the_base_module_and_each_shared_key_once() {
-    use crate::test_messages::ProbeArmed;
+    use crate::test_messages::{ProbeArmed, Retrigger};
     let mut expected: Vec<Key> = Base::KEYS.to_vec();
-    expected.extend([Probe::KEY, ProbeArmed::KEY, Trigger::KEY, Triggered::KEY]);
+    expected.extend([
+        Probe::KEY,
+        ProbeArmed::KEY,
+        Retrigger::KEY,
+        Trigger::KEY,
+        Triggered::KEY,
+    ]);
     expected.sort();
     assert_eq!(MOUNTED.keys(), expected.as_slice());
     assert!(!MOUNTED.contains(crate::test_messages::Switch::KEY));

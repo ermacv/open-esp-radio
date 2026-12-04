@@ -11,7 +11,7 @@ use std::{os::unix::net::UnixListener, path::PathBuf, sync::Arc};
 use oer_tools_lab_arbiter::Arbiter;
 use oer_tools_os_process::{
     launch_handoff::LaunchHandoff,
-    lock::{FileLock, Mode},
+    lock::{FileLock, Mode, Moved},
 };
 
 use crate::{service::Service, stand::StandDrivers};
@@ -38,17 +38,53 @@ fn activated() -> Result<Option<UnixListener>> {
     Ok(Some(UnixListener::from(std::os::fd::OwnedFd::from(socket))))
 }
 
+/// The exit code of the service's own failure: what `main` gives an error
+/// of [`serve`] (`ExitCode::FAILURE`).
+const FAILED: i32 = 1;
+
+/// The service's clock: the wall clock's Unix milliseconds. A clock that
+/// stops naming a time while the service runs is a failure of the
+/// service's own state, not of a request: continuing would store stamps
+/// that are wrong, and refusing where a request can be refused while the
+/// lease's end, the grant and the tick have no place for it would give one
+/// cause two behaviours. So the process ends here with the cause on
+/// standard error and the code `main` gives the service's own error, as
+/// the watcher thread of [`serve`] ends it on a stop; the next start
+/// refuses by the same cause, and a later good start recovers the held
+/// leases as abandoned. The exit from whatever thread reads the clock goes
+/// with the stage's task 8 (the service's end through `main`).
+fn clock() -> u64 {
+    match time_or_cause(oer_tools_os_durable::unix_millis()) {
+        Ok(unix_millis) => unix_millis,
+        Err(cause) => {
+            eprintln!("{cause}");
+            std::process::exit(FAILED);
+        }
+    }
+}
+
+/// The time the service's clock answers, or the line it prints before the
+/// process ends.
+fn time_or_cause(
+    read: std::result::Result<u64, oer_tools_os_durable::ClockError>,
+) -> std::result::Result<u64, String> {
+    read.map_err(|error| format!("lab-service: {error}"))
+}
+
 /// Serve the stand until the process ends. `root` is the repository the
 /// service was built from: its chip profiles describe the boards. Call it
 /// first in `main`, before any thread starts: it takes the socket systemd
 /// handed over.
-pub fn serve(root: PathBuf) -> Result<()> {
+pub fn serve(parent: oer_tools_os_process::Parent, root: PathBuf) -> Result<()> {
     let handed = activated()?;
     let _signals = oer_tools_os_process::install_signal_handlers()?;
-    let arbiter = Arbiter::open()?;
-    let _instance =
-        FileLock::try_acquire(&arbiter.directory().join("service.lock"), Mode::Exclusive)?
-            .ok_or("another LAB service runs for this stand")?;
+    let arbiter = Arbiter::open(Arc::new(oer_tools_os_durable::Host))?;
+    let instance = FileLock::try_acquire(
+        &arbiter.directory().join("service.lock"),
+        Mode::Exclusive,
+        Moved::Variables(&oer_tools_lab_model::paths::ARBITER_VARIABLES),
+    )?
+    .ok_or("another LAB service runs for this stand")?;
     let socket = oer_tools_lab_model::paths::socket()?;
     let listener = match handed {
         Some(listener) => listener,
@@ -68,6 +104,8 @@ pub fn serve(root: PathBuf) -> Result<()> {
         }
     };
     let drivers = Arc::new(StandDrivers::new(
+        parent,
+        arbiter.shared_fs(),
         root,
         arbiter.stand_file().to_owned(),
         arbiter.journal(),
@@ -75,11 +113,18 @@ pub fn serve(root: PathBuf) -> Result<()> {
     // Before `cargo stand init` wrote the stand file the stand has no
     // resource; `Request::Reload` reads it once it exists.
     let resources = crate::service::Drivers::resources(&*drivers)?;
+    // A service whose wall clock names no time does not start: the cause
+    // leaves through `main` as every other start failure does.
+    oer_tools_os_durable::unix_millis()?;
+    // Records name the wall time; a recovery's deadline is a span of the
+    // host's monotonic time.
     let service = Service::open(
         arbiter,
         resources,
         drivers,
-        Box::new(oer_tools_os_durable::unix_millis),
+        Box::new(clock),
+        Arc::new(oer_tools_os_clock::HostClock::new()),
+        crate::service::AfterConfirmation::Returns,
     )?;
     eprintln!("lab-service: serving {}", socket.display());
     // A stop (SIGTERM from systemd) ends the service at once: its state is
@@ -92,5 +137,22 @@ pub fn serve(root: PathBuf) -> Result<()> {
         std::process::exit(0);
     });
     service.serve(listener)?;
+    instance.release()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clock_answers_its_time_or_the_line_that_ends_the_service() {
+        assert_eq!(time_or_cause(Ok(1_700_000_000_000)), Ok(1_700_000_000_000));
+        let before =
+            oer_tools_os_durable::ClockError::BeforeEpoch(std::time::Duration::from_secs(2));
+        assert_eq!(
+            time_or_cause(Err(before)),
+            Err("lab-service: the wall clock is set 2000 ms before the Unix epoch".to_owned())
+        );
+    }
 }

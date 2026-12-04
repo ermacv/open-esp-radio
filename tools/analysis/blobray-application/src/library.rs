@@ -5,6 +5,8 @@ use crate::*;
 use oer_tools_analysis_blobray_analysis::navigation::Facts;
 use oer_tools_analysis_elf::{SymbolKind, classify as elf};
 use std::collections::BTreeSet;
+#[cfg(test)]
+mod blocked_tests;
 mod queries;
 #[cfg(test)]
 mod selection_tests;
@@ -18,6 +20,9 @@ pub use queries::{
 pub struct AnalyzedFunction<'a> {
     pub limits: FunctionLimits,
     pub function: &'a LibraryFunction,
+    /// The name of the archive member that defines it; none for an object
+    /// that is no member or a member without a name.
+    pub member: Option<&'a [u8]>,
     pub records: &'a [FunctionRecord],
     pub coverage: FunctionCoverage,
     pub semantics: SemanticSummary,
@@ -78,11 +83,14 @@ impl AnalyzedFunction<'_> {
 /// One outcome of a library analysis. With summaries, analyzed functions
 /// arrive in callee-first SCC order; otherwise in input, object and symbol order.
 pub enum LibraryOutcome<'a> {
-    Analyzed(AnalyzedFunction<'a>),
+    /// Boxed: the outcome of a blocked function or a gap is a few words.
+    Analyzed(Box<AnalyzedFunction<'a>>),
     /// A function that cannot be analyzed; its behavior is unknown.
     Blocked {
         function: &'a LibraryFunction,
-        error: &'a Error,
+        /// As [`AnalyzedFunction::member`].
+        member: Option<&'a [u8]>,
+        reason: FunctionBlock,
     },
     /// Code no function is selected or analyzed from.
     Gap {
@@ -93,17 +101,6 @@ pub enum LibraryOutcome<'a> {
 }
 
 type Visit<'v> = dyn FnMut(LibraryOutcome<'_>, &mut dyn RunControl) -> Result<()> + 'v;
-
-/// Errors that block one function's analysis without failing the others.
-fn blocks_function(error: &Error) -> bool {
-    matches!(
-        error.code,
-        ErrorCode::NeedsExtent
-            | ErrorCode::Incompatible
-            | ErrorCode::InvalidRequest
-            | ErrorCode::Unavailable
-    )
-}
 
 /// Analyze every captured function. With call summaries, the first analysis
 /// records the direct-call graph; the second emits final records in callee-first
@@ -238,7 +235,7 @@ fn function_facts<'a, 'm>(
     control: &mut dyn RunControl,
 ) -> Result<Facts<'a, 'm>> {
     Facts::new(records, memory, control).map_err(|mut error| {
-        if error.code == ErrorCode::Integrity {
+        if error.code == ErrorCode::Invariant {
             error.message = format!(
                 "function {:?}, name {:?}: {}",
                 function.symbol,
@@ -409,7 +406,10 @@ impl ElfSink for Selection {
     fn section(&mut self, r: &SectionRecord, c: &mut dyn RunControl) -> Result<()> {
         if elf::SectionFlags(r.flags).executable() && r.size != 0 {
             match self.executable.binary_search(&r.index) {
-                Ok(_) => return Err(Error::new(ErrorCode::Integrity, "duplicate section index")),
+                // INVARIANT: the ELF reader gives each section its own
+                // index. Removed by a section index type that reader issues
+                // once per section.
+                Ok(_) => return Err(Error::new(ErrorCode::Invariant, "duplicate section index")),
                 Err(i) => self.executable.insert(i, r.index),
             }
         }
@@ -435,7 +435,8 @@ impl ElfSink for Selection {
 
 /// Research the function `symbol` defines in the prepared `object` into
 /// `sink`. `references` keeps each section's prepared relocations for the
-/// object's other functions.
+/// object's other functions. A fact of the function that blocks its
+/// analysis is the inner refusal; every error ends the operation.
 #[allow(clippy::too_many_arguments)]
 fn research_function<'m>(
     object: &mut oer_tools_analysis_blobray_artifacts::PreparedObject<'_, '_>,
@@ -457,10 +458,15 @@ fn research_function<'m>(
     memory: &'m WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
-) -> Result<(
-    oer_tools_analysis_riscv_analysis::AnalysisSummary,
-    oer_tools_analysis_riscv_analysis::ProvenTables<'m, JumpDispatch>,
-)> {
+) -> Result<
+    std::result::Result<
+        (
+            oer_tools_analysis_riscv_analysis::AnalysisSummary,
+            oer_tools_analysis_riscv_analysis::ProvenTables<'m, JumpDispatch>,
+        ),
+        FunctionBlock,
+    >,
+> {
     let mut position = RunPosition {
         phase: RunPhase::AnalyzeFunction,
         input: Some(input),
@@ -544,6 +550,7 @@ fn analyze_object(
     visit: &mut Visit<'_>,
 ) -> Result<()> {
     let object = member.id;
+    let defined = member.name;
     let mut selection = Selection::default();
     let (bytes, payload, elf) = match member.bytes {
         Ok(bytes) => {
@@ -622,15 +629,13 @@ fn analyze_object(
     if functions.is_empty() {
         return Ok(());
     }
-    let mut entered = false;
-    let result = oer_tools_analysis_blobray_artifacts::with_prepared_object(
+    let prepared = oer_tools_analysis_blobray_artifacts::with_prepared_object(
         bytes,
         &payload,
         read_only,
         memory,
         control,
         |prepared, c| {
-            entered = true;
             let bytes = prepared.bytes();
             let mut unreadable = |error: Error, c: &mut dyn RunControl| {
                 if error.code != ErrorCode::Integrity {
@@ -693,11 +698,12 @@ fn analyze_object(
                     c,
                     &mut sink,
                 );
-                match researched {
+                match researched? {
                     Ok((summary, found)) => visit(
-                        LibraryOutcome::Analyzed(AnalyzedFunction {
+                        LibraryOutcome::Analyzed(Box::new(AnalyzedFunction {
                             limits: FunctionLimits::value_events(summary.limit_events),
                             function,
+                            member: defined,
                             records: &records,
                             coverage: summary.coverage,
                             semantics: summary.semantics,
@@ -708,37 +714,36 @@ fn analyze_object(
                             summary_outcome: None,
                             rom_signature_summary_outcome: None,
                             signature_audit_outcome: None,
-                        }),
+                        })),
                         c,
                     )?,
-                    Err(error) if blocks_function(&error) => visit(
+                    Err(reason) => visit(
                         LibraryOutcome::Blocked {
                             function,
-                            error: &error,
+                            member: defined,
+                            reason,
                         },
                         c,
                     )?,
-                    Err(error) => return Err(error),
                 }
             }
             Ok(())
         },
-    );
-    match result {
-        Err(error) if !entered && blocks_function(&error) => {
-            for function in &functions {
-                visit(
-                    LibraryOutcome::Blocked {
-                        function,
-                        error: &error,
-                    },
-                    control,
-                )?;
-            }
-            Ok(())
+    )?;
+    // An object outside the profile blocks each of its functions.
+    if let Err(outside) = prepared {
+        for function in &functions {
+            visit(
+                LibraryOutcome::Blocked {
+                    function,
+                    member: defined,
+                    reason: FunctionBlock::Object(outside),
+                },
+                control,
+            )?;
         }
-        other => other,
     }
+    Ok(())
 }
 
 fn summary_failure(
@@ -822,8 +827,11 @@ pub fn register_accesses(
             if !assumptions.selects(analyzed.function.name.as_deref()) {
                 input_limits
                     .get_mut(analyzed.function.input as usize)
+                    // INVARIANT: an outcome's input is the position the
+                    // analysis itself enumerated. Removed by an outcome that
+                    // carries its input's limits.
                     .ok_or_else(|| {
-                        Error::new(ErrorCode::Integrity, "analyzed function has no input")
+                        Error::new(ErrorCode::Invariant, "analyzed function has no input")
                     })?
                     .function(&analyzed.limits);
                 return Ok(());
@@ -873,7 +881,7 @@ pub fn register_accesses(
                 }
                 conflict_memory.admit(
                     serde_json::to_vec(&failure)
-                        .map_err(|e| Error::new(ErrorCode::Integrity, e.to_string()))?
+                        .map_err(summaries::serialized)?
                         .len(),
                     c,
                 )?;
@@ -882,7 +890,7 @@ pub fn register_accesses(
             for conflict in analyzed.conflicts {
                 conflict_memory.admit(
                     serde_json::to_vec(conflict)
-                        .map_err(|e| Error::new(ErrorCode::Integrity, e.to_string()))?
+                        .map_err(summaries::serialized)?
                         .len(),
                     c,
                 )?;
@@ -891,7 +899,7 @@ pub fn register_accesses(
             for diagnostic in analyzed.rom_signature_diagnostics {
                 conflict_memory.admit(
                     serde_json::to_vec(diagnostic)
-                        .map_err(|e| Error::new(ErrorCode::Integrity, e.to_string()))?
+                        .map_err(summaries::serialized)?
                         .len(),
                     c,
                 )?;
@@ -964,14 +972,17 @@ pub fn register_accesses(
             }
             input_limits
                 .get_mut(analyzed.function.input as usize)
-                .ok_or_else(|| Error::new(ErrorCode::Integrity, "analyzed function has no input"))?
+                // INVARIANT: as above, the input is one the analysis enumerated.
+                .ok_or_else(|| Error::new(ErrorCode::Invariant, "analyzed function has no input"))?
                 .function(&function_limits);
             let [direct, may] = reads.contract_narrowed_bits();
             summary.contract_narrowed_bits += direct;
             summary.contract_may_narrowed_bits += may;
             Ok(())
         }
-        LibraryOutcome::Blocked { function, error } => {
+        LibraryOutcome::Blocked {
+            function, reason, ..
+        } => {
             if !assumptions.selects(function.name.as_deref()) {
                 return Ok(());
             }
@@ -979,7 +990,7 @@ pub fn register_accesses(
             emit(
                 &RegisterAccess::Blocked {
                     function: function.clone(),
-                    error: error.clone(),
+                    reason,
                 },
                 c,
             )
@@ -1069,7 +1080,7 @@ mod tests {
     }
 
     #[test]
-    fn navigation_integrity_errors_name_the_physical_function_and_records() {
+    fn navigation_invariant_errors_name_the_physical_function_and_records() {
         let mut function = function();
         function.name = Some(b"mixed_targets".to_vec());
         let records = [1, 2].map(|value| FunctionRecord::CallInputs {
@@ -1081,7 +1092,7 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("duplicate inputs must fail"),
         };
-        assert_eq!(error.code, ErrorCode::Integrity);
+        assert_eq!(error.code, ErrorCode::Invariant);
         for expected in [
             format!("function {:?}", function.symbol),
             "mixed_targets".into(),
@@ -1104,6 +1115,7 @@ mod tests {
         AnalyzedFunction {
             limits: FunctionLimits::default(),
             function: &function,
+            member: None,
             records,
             coverage,
             semantics: SemanticSummary {

@@ -64,7 +64,7 @@ fn bin_reports_follow_the_elf_when_cargo_uplifts_a_cached_feature_variant() {
         }
         fs::hard_link(hashed, &binary).expect("Cargo uplift");
         let facts = serde_json::json!({"schema":2,"driver_id":"current","manifest":manifest,
-            "metadata_hash":hash,"max_move_bytes":4096,"records":[],"binary_sha256":oer_tools_os_durable::sha256_file(&binary).expect("digest")});
+            "metadata_hash":hash,"max_move_bytes":4096,"records":[],"binary_sha256":oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &binary).expect("digest")});
         fs::write(
             release.join(format!("deps/fixture-{hash}.large-values.json")),
             facts.to_string(),
@@ -93,9 +93,14 @@ fn a_plain_cargo_cache_is_repaired_and_then_produces_identical_reports() {
     let directory = tempfile::tempdir().expect("temporary fixture");
     let root = directory.path();
     let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let binary =
-        crate::compiler::build_host_tool(&source_root, &root.join("driver"), BINARY, BINARY)
-            .expect("build the pinned compiler driver in the test's own directory");
+    let binary = crate::compiler::build_host_tool(
+        oer_tools_os_process::Parent::test_owner(),
+        &source_root,
+        &root.join("driver"),
+        BINARY,
+        BINARY,
+    )
+    .expect("build the pinned compiler driver in the test's own directory");
     for (path, contents) in [
         (
             ".cargo/config.toml",
@@ -142,7 +147,7 @@ fn a_plain_cargo_cache_is_repaired_and_then_produces_identical_reports() {
     }
     let cache = root.join("cache");
     let target = "riscv32imafc-unknown-none-elf";
-    let mut command = crate::cargo::command();
+    let mut command = crate::cargo::command(oer_tools_os_process::Parent::test_owner());
     command
         .current_dir(root)
         .args([
@@ -158,10 +163,14 @@ fn a_plain_cargo_cache_is_repaired_and_then_produces_identical_reports() {
         .env("CARGO_TARGET_DIR", &cache)
         .env_remove("RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER");
-    let log = BuildLog::create(&root.join("build.log")).expect("fixture log");
+    let log = BuildLog::create(
+        oer_tools_os_process::Parent::test_owner(),
+        &root.join("build.log"),
+    )
+    .expect("fixture log");
     log.run(&mut command, "plain compiler cache")
         .expect("ordinary rustc build");
-    let manifests: Vec<_> = workspace(root, &cache)
+    let manifests: Vec<_> = workspace(oer_tools_os_process::Parent::test_owner(), root, &cache)
         .expect("metadata")
         .packages
         .into_iter()
@@ -177,9 +186,11 @@ fn a_plain_cargo_cache_is_repaired_and_then_produces_identical_reports() {
         )
         .env(
             "OER_LARGE_VALUES_DRIVER_ID",
-            oer_tools_os_durable::sha256_file(&binary).expect("driver digest"),
+            oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &binary)
+                .expect("driver digest"),
         );
     let mut first = build(
+        oer_tools_os_process::Parent::test_owner(),
         &mut command,
         &log,
         &CargoBuild {
@@ -218,6 +229,7 @@ fn a_plain_cargo_cache_is_repaired_and_then_produces_identical_reports() {
             .any(|record| record["instance"] == "external::generic::<[u8; 8192]>")
     }));
     let mut second = build(
+        oer_tools_os_process::Parent::test_owner(),
         &mut command,
         &log,
         &CargoBuild {
@@ -259,7 +271,8 @@ fn a_plain_cargo_cache_is_repaired_and_then_produces_identical_reports() {
     }
     // The explicit metadata filter excludes the external dependency even
     // though its source is below the same root, and excludes host units.
-    let metadata = workspace(root, &cache).expect("configured metadata");
+    let metadata = workspace(oer_tools_os_process::Parent::test_owner(), root, &cache)
+        .expect("configured metadata");
     assert_eq!(metadata.build_directory, root.join("intermediates"));
     assert_eq!(report_files(&cache), 0);
     assert_eq!(report_files(&metadata.build_directory), 2);
@@ -280,7 +293,7 @@ fn a_plain_cargo_cache_is_repaired_and_then_produces_identical_reports() {
         "#![no_std]\n#[inline(never)] pub fn run() { helper::small(); }",
     )
     .expect("changed source");
-    let mut plain = crate::cargo::command();
+    let mut plain = crate::cargo::command(oer_tools_os_process::Parent::test_owner());
     plain
         .current_dir(root)
         .args([
@@ -299,6 +312,7 @@ fn a_plain_cargo_cache_is_repaired_and_then_produces_identical_reports() {
     log.run(&mut plain, "ordinary rebuild after source change")
         .expect("ordinary rebuild");
     let repaired = build(
+        oer_tools_os_process::Parent::test_owner(),
         &mut command,
         &log,
         &CargoBuild {
@@ -401,7 +415,7 @@ fn copied_uplifts_in_a_separate_build_directory_require_unique_matching_outputs(
         let sidecar = deps.join("fixture-0123456789abcdef.large-values.json");
         let facts = serde_json::json!({"schema":2,"driver_id":"current","manifest":manifest,
             "metadata_hash":"0123456789abcdef","max_move_bytes":4096,"records":[],
-            "binary_sha256":oer_tools_os_durable::sha256_file(&hashed).expect("digest")});
+            "binary_sha256":oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &hashed).expect("digest")});
         fs::write(&sidecar, facts.to_string()).expect("compiler facts");
         let uplift = release.join(name);
         fs::copy(&hashed, &uplift).expect("Cargo copy across filesystems");

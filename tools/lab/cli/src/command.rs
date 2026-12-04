@@ -5,7 +5,7 @@ use std::{ffi::OsString, path::Path};
 
 use crate::Result;
 use oer_tools_lab_client::protocol::Request;
-use oer_tools_os_process::Checkout;
+use oer_tools_repository_checkout::Checkout;
 
 #[derive(clap::Args)]
 pub(crate) struct OwnerCli {
@@ -22,17 +22,20 @@ enum OwnerCommand {
 
 /// `cargo stand owner [set NAME | merge OLD NEW | forget NAME]`.
 pub(crate) fn owner(ctx: &Checkout, cli: OwnerCli) -> Result<std::process::ExitCode> {
-    let owners = oer_tools_lab_arbiter::owner::Owners::open()?;
-    let parse = |name: &str| oer_tools_lab_arbiter::owner::Owner::new(name);
+    let owners = oer_tools_lab_client::owner::Owners::open(&oer_tools_os_durable::Host)?;
+    let parse = |name: &str| oer_tools_lab_records::owner::Owner::new(name);
     match cli.command {
         None => match owners.of(&ctx.root)? {
             Some(owner) => println!("{owner}"),
-            None => return Err(oer_tools_lab_arbiter::owner::NoOwner(ctx.root.clone()).into()),
+            None => return Err(oer_tools_lab_client::owner::NoOwner(ctx.root.clone()).into()),
         },
         Some(OwnerCommand::Set { name }) => {
             let owner = parse(&name)?;
-            owners.set(&ctx.root, owner.clone())?;
+            let released = owners.set(&ctx.root, owner.clone())?;
             println!("{} is owned by {owner}", ctx.root.display());
+            if let oer_tools_os_process::lock::Released::NotUnlocked(error) = released {
+                eprintln!("stand: the owner is registered; its lock was not released: {error}");
+            }
         }
         Some(OwnerCommand::Merge { old, new }) => {
             let new = parse(&new)?;
@@ -109,7 +112,10 @@ pub(crate) struct WaitCli {
 /// boards (every board when none is named) or the stand out of service and
 /// none of them is unavailable.
 pub(crate) fn wait_for_service(cli: WaitCli) -> Result<std::process::ExitCode> {
-    let stand = oer_tools_lab_model::Stand::load(&oer_tools_lab_model::paths::stand_file()?)?;
+    let stand = oer_tools_lab_model::Stand::load(
+        &oer_tools_os_durable::Host,
+        &oer_tools_lab_model::paths::stand_file()?,
+    )?;
     let macs = cli
         .boards
         .iter()
@@ -124,13 +130,13 @@ pub(crate) fn wait_for_service(cli: WaitCli) -> Result<std::process::ExitCode> {
             .iter()
             .filter(|entry| {
                 macs.is_empty()
-                    || entry.mac == oer_tools_lab_arbiter::STAND_SERVICE
+                    || entry.mac == oer_tools_lab_records::maintenance::STAND_SERVICE
                     || macs.contains(&entry.mac)
             })
             .map(|entry| {
                 format!(
                     "{} is under maintenance by {}: {}",
-                    if entry.mac == oer_tools_lab_arbiter::STAND_SERVICE {
+                    if entry.mac == oer_tools_lab_records::maintenance::STAND_SERVICE {
                         "the stand"
                     } else {
                         entry.mac.as_str()
@@ -142,7 +148,7 @@ pub(crate) fn wait_for_service(cli: WaitCli) -> Result<std::process::ExitCode> {
             .collect::<Vec<_>>();
         out.extend(status.resources.iter().filter_map(|(resource, readiness)| {
             let mac = resource.strip_prefix("board:")?;
-            let oer_tools_lab_arbiter::readiness::Readiness::Unavailable { reason, .. } = readiness
+            let oer_tools_lab_records::readiness::Readiness::Unavailable { reason, .. } = readiness
             else {
                 return None;
             };
@@ -168,12 +174,12 @@ const SERVICE_POLL: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How a lease command uses the radio environment; `None` claims no air.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct AirArg(Option<oer_tools_lab_arbiter::claims::Mode>);
+struct AirArg(Option<oer_tools_lab_records::claims::Mode>);
 
 fn parse_air(text: &str) -> std::result::Result<AirArg, String> {
     match text {
-        "shared" => Ok(AirArg(Some(oer_tools_lab_arbiter::claims::Mode::Shared))),
-        "exclusive" => Ok(AirArg(Some(oer_tools_lab_arbiter::claims::Mode::Exclusive))),
+        "shared" => Ok(AirArg(Some(oer_tools_lab_records::claims::Mode::Shared))),
+        "exclusive" => Ok(AirArg(Some(oer_tools_lab_records::claims::Mode::Exclusive))),
         "none" => Ok(AirArg(None)),
         _ => Err(String::from("use `shared`, `exclusive` or `none`")),
     }
@@ -186,9 +192,9 @@ fn lease_claims(
     air: Option<AirArg>,
     stand: bool,
     file: &oer_tools_lab_model::Stand,
-) -> Result<Vec<oer_tools_lab_arbiter::claims::Claim>> {
+) -> Result<Vec<oer_tools_lab_records::claims::Claim>> {
     match (stand, boards.is_empty() && air.is_none()) {
-        (true, true) => return Ok(vec![oer_tools_lab_arbiter::claims::Claim::stand()]),
+        (true, true) => return Ok(vec![oer_tools_lab_records::claims::Claim::stand()]),
         (true, false) => return Err("--stand claims everything; drop --board and --air".into()),
         // A whole-stand lease blocks every other owner, so it is never the
         // accidental result of naming nothing.
@@ -204,18 +210,18 @@ fn lease_claims(
     let mut claims = boards
         .iter()
         .map(|board| {
-            Ok(oer_tools_lab_arbiter::claims::Claim::board(
+            Ok(oer_tools_lab_records::claims::Claim::board(
                 &file.resolve(board)?.device_id()?,
             ))
         })
         .collect::<Result<Vec<_>>>()?;
     // Boards use the air shared unless told otherwise.
     if let Some(mode) = air.map_or(
-        Some(oer_tools_lab_arbiter::claims::Mode::Shared),
+        Some(oer_tools_lab_records::claims::Mode::Shared),
         |AirArg(mode)| mode,
     ) {
-        claims.push(oer_tools_lab_arbiter::claims::Claim {
-            resource: oer_tools_lab_arbiter::claims::AIR.to_owned(),
+        claims.push(oer_tools_lab_records::claims::Claim {
+            resource: oer_tools_lab_records::claims::AIR.to_owned(),
             mode,
         });
     }
@@ -321,7 +327,9 @@ impl FlashedArgs {
             return Ok(None);
         };
         let sha256 = match (&self.application, &self.sha256) {
-            (Some(application), None) => oer_tools_os_durable::sha256_file(application)?,
+            (Some(application), None) => {
+                oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, application)?
+            }
             (None, Some(hash)) => hash.clone(),
             _ => return Err("a recorded flash needs --application or --sha256".into()),
         };
@@ -333,7 +341,7 @@ impl FlashedArgs {
         Ok(Some(Request::RecordFlash {
             owner,
             mac: mac.to_string(),
-            image: oer_tools_lab_arbiter::journal::ImageIdentity {
+            image: oer_tools_lab_records::journal::ImageIdentity {
                 name: image.clone(),
                 sha256,
                 commit: self.commit.clone(),
@@ -394,6 +402,7 @@ fn switches_hub_power(command: &[OsString]) -> Option<String> {
 /// The command is stopped when the service ends the lease, at the hard limit
 /// every lease has or on a preemption.
 pub(crate) fn lease(
+    parent: oer_tools_os_process::Parent,
     ctx: &Checkout,
     outer: crate::Options,
     cli: LeaseCli,
@@ -416,14 +425,17 @@ pub(crate) fn lease(
         .map(|argument| argument.to_string_lossy())
         .collect::<Vec<_>>()
         .join(" ");
-    let owner = options.owner(ctx)?;
-    let stand = oer_tools_lab_model::Stand::load(&oer_tools_lab_model::paths::stand_file()?)?;
+    let owner = options.owner(parent, ctx)?;
+    let stand = oer_tools_lab_model::Stand::load(
+        &oer_tools_os_durable::Host,
+        &oer_tools_lab_model::paths::stand_file()?,
+    )?;
     let mut client = crate::service::lease(
         owner.clone(),
         work.clone(),
         lease_claims(&cli.boards, cli.air, cli.stand, &stand)?,
     )?;
-    let ended = crate::service::command(&client, ctx, &cli.command, &owner)?;
+    let ended = crate::service::command(parent, &client, ctx, &cli.command, &owner)?;
     let (code, succeeded) = match ended {
         crate::service::Ended::Exited(code, succeeded) => (code, succeeded),
         crate::service::Ended::Revoked(reason) => {
@@ -453,12 +465,13 @@ pub(crate) fn lease(
 
 /// `cargo stand board reset|check|console|soak`.
 pub(crate) fn board(
+    parent: oer_tools_os_process::Parent,
     ctx: &Checkout,
     options: &crate::Options,
     cli: BoardCli,
 ) -> Result<std::process::ExitCode> {
     let BoardCli { command } = cli;
-    crate::board::board(ctx, options.owner(ctx)?, command)
+    crate::board::board(ctx, options.owner(parent, ctx)?, command)
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -472,12 +485,16 @@ enum ConfirmArg {
 
 /// `cargo stand devices [--json]` and its board commands.
 pub(crate) fn devices(
+    parent: oer_tools_os_process::Parent,
     ctx: &Checkout,
     options: &crate::Options,
     cli: DevicesCli,
 ) -> Result<std::process::ExitCode> {
     let stand = || -> Result<oer_tools_lab_model::Stand> {
-        oer_tools_lab_model::Stand::load(&oer_tools_lab_model::paths::stand_file()?)
+        oer_tools_lab_model::Stand::load(
+            &oer_tools_os_durable::Host,
+            &oer_tools_lab_model::paths::stand_file()?,
+        )
     };
     let mut client = crate::service::client()?;
     match cli.command {
@@ -489,7 +506,7 @@ pub(crate) fn devices(
             let (board, mac) = match (board, whole) {
                 (_, true) => (
                     String::from("the stand"),
-                    String::from(oer_tools_lab_arbiter::STAND_SERVICE),
+                    String::from(oer_tools_lab_records::maintenance::STAND_SERVICE),
                 ),
                 (Some(board), false) => {
                     let mac = stand()?.resolve(&board)?.device_id()?.to_string();
@@ -497,19 +514,19 @@ pub(crate) fn devices(
                 }
                 (None, false) => return Err("name a board or pass --stand".into()),
             };
-            let owner = options.owner(ctx)?;
+            let owner = options.owner(parent, ctx)?;
             client.administer(Request::Maintain {
                 mac: mac.clone(),
                 owner: owner.clone(),
                 reason,
             })?;
             println!("{board} ({mac}) is under maintenance by {owner}");
-            let claim = if mac == oer_tools_lab_arbiter::STAND_SERVICE {
-                oer_tools_lab_arbiter::claims::Claim::stand()
+            let claim = if mac == oer_tools_lab_records::maintenance::STAND_SERVICE {
+                oer_tools_lab_records::claims::Claim::stand()
             } else {
-                oer_tools_lab_arbiter::claims::Claim::board(&mac)
+                oer_tools_lab_records::claims::Claim::board(&mac)
             };
-            let claims = oer_tools_lab_arbiter::describe_claims(&[claim]);
+            let claims = oer_tools_lab_records::status::describe_claims(&[claim]);
             for holder in client.report()?.holders {
                 if holder.claims == claims || claims == "the whole stand" {
                     println!(
@@ -526,7 +543,7 @@ pub(crate) fn devices(
             ..
         }) => {
             if client.administer(Request::EndMaintenance {
-                mac: oer_tools_lab_arbiter::STAND_SERVICE.to_owned(),
+                mac: oer_tools_lab_records::maintenance::STAND_SERVICE.to_owned(),
             })? {
                 println!("the stand is back in service");
             } else {
@@ -536,9 +553,9 @@ pub(crate) fn devices(
         }
         Some(DevicesCommand::Release {
             board: Some(board), ..
-        }) if board == oer_tools_lab_arbiter::readiness::ROUTER => {
+        }) if board == oer_tools_lab_records::readiness::ROUTER => {
             // Its recovery checks the radio again: nothing to confirm.
-            client.return_resource(oer_tools_lab_arbiter::readiness::ROUTER)?;
+            client.return_resource(oer_tools_lab_records::readiness::ROUTER)?;
             println!("the router is being recovered");
             return Ok(std::process::ExitCode::SUCCESS);
         }
@@ -554,7 +571,7 @@ pub(crate) fn devices(
                     name == resource
                         && matches!(
                             readiness,
-                            oer_tools_lab_arbiter::readiness::Readiness::Unavailable { .. }
+                            oer_tools_lab_records::readiness::Readiness::Unavailable { .. }
                         )
                 });
             if unavailable {
@@ -562,12 +579,12 @@ pub(crate) fn devices(
                     "the board is unavailable: reset or power-cycle it, then pass --confirm \
                      reset|power-cycle; --confirm rom-answers tries the stand's own reset first",
                 )? {
-                    ConfirmArg::Reset => oer_tools_lab_arbiter::journal::Confirmation::Reset,
+                    ConfirmArg::Reset => oer_tools_lab_records::journal::Confirmation::Reset,
                     ConfirmArg::PowerCycle => {
-                        oer_tools_lab_arbiter::journal::Confirmation::PowerCycle
+                        oer_tools_lab_records::journal::Confirmation::PowerCycle
                     }
                     ConfirmArg::RomAnswers => {
-                        oer_tools_lab_arbiter::journal::Confirmation::RomAnswers
+                        oer_tools_lab_records::journal::Confirmation::RomAnswers
                     }
                 };
                 client.return_resource(&resource)?;
@@ -580,17 +597,17 @@ pub(crate) fn devices(
                         .map(|(_, readiness)| readiness);
                     if !matches!(
                         readiness,
-                        Some(oer_tools_lab_arbiter::readiness::Readiness::Recovering { .. })
+                        Some(oer_tools_lab_records::readiness::Readiness::Recovering { .. })
                     ) {
                         break readiness;
                     }
                     oer_tools_os_process::sleep(std::time::Duration::from_secs(1))?;
                 };
                 let check = match &readiness {
-                    Some(oer_tools_lab_arbiter::readiness::Readiness::Ready { .. }) => {
+                    Some(oer_tools_lab_records::readiness::Readiness::Ready { .. }) => {
                         String::from("the LAB service confirmed its end state")
                     }
-                    Some(oer_tools_lab_arbiter::readiness::Readiness::Unavailable {
+                    Some(oer_tools_lab_records::readiness::Readiness::Unavailable {
                         reason,
                         ..
                     }) => {
@@ -601,9 +618,9 @@ pub(crate) fn devices(
                     other => format!("{other:?}"),
                 };
                 client.administer(Request::Record {
-                    owner: options.owner(ctx)?,
+                    owner: options.owner(parent, ctx)?,
                     device: Some(mac.clone()),
-                    event: oer_tools_lab_arbiter::journal::BoardEventKind::QuarantineReleased {
+                    event: oer_tools_lab_records::journal::BoardEventKind::QuarantineReleased {
                         confirmation,
                         check: check.clone(),
                     },
@@ -791,7 +808,7 @@ mod tests {
 
     #[test]
     fn a_lease_claims_its_boards_and_the_air_or_explicitly_the_whole_stand() {
-        use oer_tools_lab_arbiter::claims::{AIR, Claim, Mode};
+        use oer_tools_lab_records::claims::{AIR, Claim, Mode};
         let devices = oer_tools_lab_model::Stand::parse(TEST_STAND).unwrap();
         assert_eq!(
             lease_claims(&[], None, true, &devices).unwrap(),

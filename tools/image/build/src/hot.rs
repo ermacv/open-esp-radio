@@ -32,8 +32,12 @@ pub(crate) fn of_metadata(metadata: &Value, package: &str) -> Result<Option<Leve
 }
 
 /// The highest hot level `package` takes, from the workspace at `root`.
-pub(crate) fn declared(root: &std::path::Path, package: &str) -> Result<Option<Level>> {
-    of_metadata(&crate::manifest::workspace_metadata(root)?, package)
+pub(crate) fn declared(
+    parent: oer_tools_os_process::Parent,
+    root: &std::path::Path,
+    package: &str,
+) -> Result<Option<Level>> {
+    of_metadata(&crate::manifest::workspace_metadata(parent, root)?, package)
 }
 
 #[cfg(test)]

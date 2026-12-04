@@ -68,7 +68,7 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("portable/memory/src/lib.rs", 1),
         ("portable/memory/src/waking_spsc.rs", 13),
         ("portable/sync/src/lib.rs", 5),
-        ("portable/waker/src/lib.rs", 8),
+        ("portable/waker/src/lib.rs", 7),
         ("portable/waker/src/model.rs", 3),
         ("protocols/network/runtime/src/local.rs", 3),
         ("protocols/network/runtime/src/returns.rs", 3),

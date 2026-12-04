@@ -18,9 +18,11 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 /// The name of the package at `path`: `oer-` and its whole path, the root
@@ -69,8 +71,6 @@ fn the_name_follows_the_path() {
         ),
         ("tools/image/build", "oer-tools-image-build"),
         ("tools/image/bundle", "oer-tools-image-bundle"),
-        ("tools/vendor/scenario", "oer-tools-vendor-scenario"),
-        ("tools/vendor/scenario-cli", "oer-tools-vendor-scenario-cli"),
         ("tools/image/cli", "oer-tools-image-cli"),
         ("tools/image/large-values", "oer-tools-image-large-values"),
     ] {
@@ -149,7 +149,7 @@ fn the_boundary_is_named_by_package_or_domain() {
         "chips/esp32s31/hal",
         "chips/family/platform/runtime",
         "tools/os/serial",
-        "hil/probes/esp32s31-radio",
+        "hil/probes/esp32s31-case-c-sender",
     ] {
         assert!(below_the_boundary(package), "{package}");
     }
@@ -205,6 +205,31 @@ fn root() -> PathBuf {
         .join("../../..")
         .canonicalize()
         .expect("repository root")
+}
+
+/// What `path` names in the tree `fs` holds, through a symbolic link; `None`
+/// where nothing answers.
+fn kind(fs: &dyn FileSystem, path: &Path) -> Option<Kind> {
+    fs.metadata(path).ok().map(|metadata| metadata.kind)
+}
+
+/// The text of the file `path` in the tree `fs` holds.
+fn read_to_string(fs: &dyn FileSystem, path: &Path) -> io::Result<String> {
+    String::from_utf8(fs.read(path)?)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+/// The synthetic trees' root.
+const TREE: &str = "/tree";
+
+/// A tree of `files`, each a path below [`TREE`] with its text.
+fn tree(files: &[(&str, &str)]) -> Memory {
+    let fs = Memory::new();
+    for (path, text) in files {
+        fs.put(&Path::new(TREE).join(path), text.as_bytes())
+            .expect("fixture file");
+    }
+    fs
 }
 
 fn read_toml(path: &Path) -> toml::Value {
@@ -661,6 +686,130 @@ fn a_local_clippy_configuration_is_the_exception_and_names_its_step() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The lists of a `clippy.toml` whose entries are bans.
+const BAN_LISTS: [&str; 4] = [
+    "disallowed-methods",
+    "disallowed-macros",
+    "disallowed-types",
+    "await-holding-invalid-types",
+];
+
+/// The bans a configuration holds, each as `list: path`.
+fn bans(config: &toml::Value) -> BTreeSet<String> {
+    BAN_LISTS
+        .iter()
+        .flat_map(|list| {
+            lint_paths(config, list)
+                .into_iter()
+                .map(move |path| std::format!("{list}: {path}"))
+        })
+        .collect()
+}
+
+/// The paths a local file's first line names as its debt, each written in
+/// backticks. The first line is the file's leading comment, continued over
+/// its `#` lines up to the first line that is not a comment.
+fn named_debts(text: &str) -> BTreeSet<String> {
+    let first = text
+        .lines()
+        .take_while(|line| line.starts_with('#'))
+        .map(|line| line.trim_start_matches('#'))
+        .collect::<Vec<_>>()
+        .join(" ");
+    first
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The root's bans a local file lacks and its first line does not name as
+/// its debt.
+fn unnamed_lost_bans(local: &str, root: &toml::Value) -> BTreeSet<String> {
+    let config: toml::Value = toml::from_str(local).expect("valid clippy.toml");
+    let debts = named_debts(local);
+    bans(root)
+        .difference(&bans(&config))
+        .filter(|ban| {
+            let path = ban.split_once(": ").map_or(ban.as_str(), |(_, path)| path);
+            !debts.contains(path)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Clippy reads the nearest `clippy.toml` and never merges two, so a local
+/// file of a product package carries every ban of the root's: a ban it
+/// lacks is named in its first line as its debt, with the step that removes
+/// it. The tools read `tools/clippy.toml`, which is outside this rule.
+#[test]
+fn every_local_clippy_config_carries_every_root_ban_or_names_it_as_debt() {
+    let root = root();
+    let common = read_toml(&root.join("clippy.toml"));
+    let mut configs = Vec::new();
+    clippy_configs(&root, &mut configs);
+    let lost = configs
+        .into_iter()
+        .filter(|path| *path != root.join("clippy.toml") && !path.starts_with(root.join("tools")))
+        .filter_map(|path| {
+            let text = std::fs::read_to_string(&path).expect("read clippy.toml");
+            let lost = unnamed_lost_bans(&text, &common);
+            (!lost.is_empty()).then(|| std::format!("{}: {lost:?}", path.display()))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        lost.is_empty(),
+        "root bans a local clippy.toml lacks without naming them as debt:\n{}",
+        lost.join("\n")
+    );
+}
+
+#[test]
+fn a_lost_root_ban_fails_unless_the_first_line_names_it() {
+    let root: toml::Value = toml::from_str(
+        "disallowed-macros = ['core::assert']\n\
+         disallowed-types = [{ path = 'core::cell::RefCell', reason = 'one owner' }]\n\
+         await-holding-invalid-types = [\n\
+             { path = 'critical_section::CriticalSection', reason = 'no wait' },\n\
+         ]",
+    )
+    .expect("root config");
+    let body = "await-holding-invalid-types = ['critical_section::CriticalSection']";
+    let lacking = std::format!("# Removed by step 9.\n{body}");
+    assert_eq!(
+        unnamed_lost_bans(&lacking, &root),
+        BTreeSet::from([
+            "disallowed-macros: core::assert".to_owned(),
+            "disallowed-types: core::cell::RefCell".to_owned(),
+        ]),
+        "a ban the file lacks and does not name"
+    );
+    let named = std::format!(
+        "# Removed by step 9: its `core::assert`s and its\n# `core::cell::RefCell`.\n{body}"
+    );
+    assert!(
+        unnamed_lost_bans(&named, &root).is_empty(),
+        "the first line, over two comment lines, names both as debt"
+    );
+    let later =
+        std::format!("# Removed by step 9.\n\n# `core::assert` `core::cell::RefCell`\n{body}");
+    assert_eq!(
+        unnamed_lost_bans(&later, &root).len(),
+        2,
+        "a comment after the first line names no debt"
+    );
+    let complete = std::format!(
+        "# Removed by step 9.\n\
+         disallowed-macros = ['core::assert']\n\
+         disallowed-types = ['core::cell::RefCell']\n{body}"
+    );
+    assert!(
+        unnamed_lost_bans(&complete, &root).is_empty(),
+        "a file with every ban, written as plain strings, lacks none"
+    );
 }
 
 #[test]
@@ -1472,7 +1621,7 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
         "chips/esp32s31/radio/phy",
         "chips/family/drivers/watchdog",
         "chips/family/radio/power",
-        "hil/probes/esp32s31-radio",
+        "hil/probes/esp32s31-case-c-sender",
         "portable/time-virtual",
     ] {
         assert!(of(&[hardware]).is_empty(), "{hardware}");
@@ -1996,7 +2145,14 @@ enum Nesting {
     Inline,
 }
 
-fn walk(tokens: TokenStream, directory: &Path, file: &Path, nesting: Nesting, visit: &mut Visit) {
+fn walk(
+    fs: &dyn FileSystem,
+    tokens: TokenStream,
+    directory: &Path,
+    file: &Path,
+    nesting: Nesting,
+    visit: &mut Visit,
+) {
     let tokens = tokens.into_iter().collect::<Vec<_>>();
     let mut index = 0;
     let mut attributes = Vec::new();
@@ -2042,6 +2198,7 @@ fn walk(tokens: TokenStream, directory: &Path, file: &Path, nesting: Nesting, vi
                 match body {
                     TokenTree::Group(inline) if inline.delimiter() == Delimiter::Brace => {
                         walk(
+                            fs,
                             inline.stream(),
                             &directory.join(name.to_string()),
                             file,
@@ -2055,12 +2212,14 @@ fn walk(tokens: TokenStream, directory: &Path, file: &Path, nesting: Nesting, vi
                                 file.parent().unwrap_or(directory).join(path)
                             }
                             Some(path) => directory.join(path),
-                            None if directory.join(format!("{name}.rs")).is_file() => {
+                            None if kind(fs, &directory.join(format!("{name}.rs")))
+                                == Some(Kind::File) =>
+                            {
                                 directory.join(format!("{name}.rs"))
                             }
                             None => directory.join(name.to_string()).join("mod.rs"),
                         };
-                        walk_file(&child, visit);
+                        walk_file(fs, &child, visit);
                     }
                 }
                 continue;
@@ -2089,15 +2248,15 @@ fn walk(tokens: TokenStream, directory: &Path, file: &Path, nesting: Nesting, vi
         visit(file, Seen::Token(&tokens, index - 1));
         // Item bodies (`impl`, `fn`, blocks) skip their test-only items too.
         if let TokenTree::Group(group) = token {
-            walk(group.stream(), directory, file, Nesting::Inline, visit);
+            walk(fs, group.stream(), directory, file, Nesting::Inline, visit);
         }
     }
 }
 
 /// Walk a module file: `lib.rs` and `mod.rs` own their directory; another
 /// file `name.rs` owns `name/`.
-fn walk_file(file: &Path, visit: &mut Visit) {
-    let tokens = std::fs::read_to_string(file)
+fn walk_file(fs: &dyn FileSystem, file: &Path, visit: &mut Visit) {
+    let tokens = read_to_string(fs, file)
         .ok()
         .and_then(|source| source.parse::<TokenStream>().ok());
     let (Some(tokens), Some(stem), Some(parent)) = (tokens, file.file_stem(), file.parent()) else {
@@ -2111,20 +2270,20 @@ fn walk_file(file: &Path, visit: &mut Visit) {
     } else {
         parent.join(stem.as_ref())
     };
-    walk(tokens, &directory, file, Nesting::FileTop, visit);
+    walk(fs, tokens, &directory, file, Nesting::FileTop, visit);
 }
 
 /// Walk a crate root: it owns its directory, whatever its name (a binary's
 /// `src/hardware.rs` declares its modules beside it).
-fn walk_crate_root(file: &Path, visit: &mut Visit) {
-    let tokens = std::fs::read_to_string(file)
+fn walk_crate_root(fs: &dyn FileSystem, file: &Path, visit: &mut Visit) {
+    let tokens = read_to_string(fs, file)
         .ok()
         .and_then(|source| source.parse::<TokenStream>().ok());
     let (Some(tokens), Some(parent)) = (tokens, file.parent()) else {
         visit(file, Seen::Unreadable);
         return;
     };
-    walk(tokens, parent, file, Nesting::FileTop, visit);
+    walk(fs, tokens, parent, file, Nesting::FileTop, visit);
 }
 
 /// The identifiers `marker` accepts in a walk, each with its file; a module
@@ -2170,13 +2329,18 @@ fn markers<'m>(marker: &'m Marker, found: &'m mut Vec<String>) -> impl FnMut(&Pa
 
 /// The identifiers `marker` accepts in the production module `file` and the
 /// modules it reaches.
-fn production_file_markers(file: &Path, marker: &Marker, found: &mut Vec<String>) {
-    walk_file(file, &mut markers(marker, found));
+fn production_file_markers(
+    fs: &dyn FileSystem,
+    file: &Path,
+    marker: &Marker,
+    found: &mut Vec<String>,
+) {
+    walk_file(fs, file, &mut markers(marker, found));
 }
 
 /// The identifiers `marker` accepts from a crate root.
-fn crate_root_markers(file: &Path, marker: &Marker, found: &mut Vec<String>) {
-    walk_crate_root(file, &mut markers(marker, found));
+fn crate_root_markers(fs: &dyn FileSystem, file: &Path, marker: &Marker, found: &mut Vec<String>) {
+    walk_crate_root(fs, file, &mut markers(marker, found));
 }
 
 fn waiting(word: &str) -> bool {
@@ -2194,7 +2358,7 @@ fn protocol_cores_never_wait_outside_their_tests() {
     {
         cores += 1;
         for crate_root in crate_roots(&root.join(&path), &manifest) {
-            found.extend(marker_counts(&root, &crate_root, &waiting));
+            found.extend(marker_counts(&Host, &root, &crate_root, &waiting));
         }
     }
     // The rule takes the cores the tree has today, and more as they come.
@@ -2239,12 +2403,15 @@ fn every_protocol_package_but_runtimes_ports_models_and_tests_must_not_wait() {
 
 #[test]
 fn the_waiting_scan_skips_tests_and_follows_production_modules() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("src");
-    std::fs::create_dir_all(source.join("machine")).expect("module directory");
-    std::fs::write(
-        source.join("lib.rs"),
-        r#"
+    let fs = Memory::new();
+    let source = Path::new(TREE).join("src");
+    fs.create_dir(Path::new(TREE)).expect("tree");
+    fs.create_dir(&source).expect("source directory");
+    fs.create_dir(&source.join("machine"))
+        .expect("module directory");
+    fs.put(
+        &source.join("lib.rs"),
+        br#"
 pub mod machine;
 #[cfg(test)]
 mod tests;
@@ -2257,20 +2424,23 @@ pub const NAME: &str = "async";
 "#,
     )
     .expect("root");
-    std::fs::write(
-        source.join("machine.rs"),
-        "pub struct StaTxContext;\nmod inner { pub async fn wait() {} }\n#[path = \"beside.rs\"]\npub(crate) mod beside;\n#[cfg(test)]\npub mod checks { async fn f() {} }\nimpl StaTxContext {\n    #[cfg(test)]\n    pub(crate) fn fixture() { loop {} }\n    pub fn live(&self) -> Poll { todo!() }\n}\n",
+    fs.put(
+        &source.join("machine.rs"),
+        b"pub struct StaTxContext;\nmod inner { pub async fn wait() {} }\n#[path = \"beside.rs\"]\npub(crate) mod beside;\n#[cfg(test)]\npub mod checks { async fn f() {} }\nimpl StaTxContext {\n    #[cfg(test)]\n    pub(crate) fn fixture() { loop {} }\n    pub fn live(&self) -> Poll { todo!() }\n}\n",
     )
     .expect("module");
-    std::fs::write(source.join("beside.rs"), "pub fn poll_beside() -> Poll {}")
-        .expect("module beside its parent");
-    std::fs::write(
-        source.join("tests.rs"),
-        "fn poll() -> core::task::Poll<()> { core::task::Poll::Pending }",
+    fs.put(
+        &source.join("beside.rs"),
+        b"pub fn poll_beside() -> Poll {}",
+    )
+    .expect("module beside its parent");
+    fs.put(
+        &source.join("tests.rs"),
+        b"fn poll() -> core::task::Poll<()> { core::task::Poll::Pending }",
     )
     .expect("tests");
     let mut found = Vec::new();
-    production_file_markers(&source.join("lib.rs"), &waiting, &mut found);
+    production_file_markers(&fs, &source.join("lib.rs"), &waiting, &mut found);
     assert_eq!(
         found,
         [
@@ -2294,16 +2464,17 @@ struct Member {
 
 /// Whether the package has a binary target: `src/main.rs`, `src/bin/*` or a
 /// `[[bin]]` entry.
-fn has_binary(directory: &Path, manifest: &toml::Value) -> bool {
+fn has_binary(fs: &dyn FileSystem, directory: &Path, manifest: &toml::Value) -> bool {
     let autobins = manifest
         .get("package")
         .and_then(|package| package.get("autobins"))
         .and_then(toml::Value::as_bool)
         != Some(false);
     let automatic = autobins
-        && (directory.join("src/main.rs").is_file()
-            || std::fs::read_dir(directory.join("src/bin"))
-                .is_ok_and(|mut entries| entries.next().is_some()));
+        && (kind(fs, &directory.join("src/main.rs")) == Some(Kind::File)
+            || fs
+                .read_dir(&directory.join("src/bin"))
+                .is_ok_and(|entries| !entries.is_empty()));
     automatic
         || manifest
             .get("bin")
@@ -2320,7 +2491,7 @@ fn workspace_members() -> Vec<Member> {
     packages(&root)
         .into_iter()
         .map(|(path, manifest)| Member {
-            executable: has_binary(&root.join(&path), &manifest),
+            executable: has_binary(&Host, &root.join(&path), &manifest),
             name: manifest
                 .get("package")
                 .and_then(|package| package.get("name"))
@@ -2802,7 +2973,10 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ),
         (
             "trouble-host",
-            vec!["portable/embassy/trouble", "hil/probes/esp32s31-radio-root"],
+            vec![
+                "portable/embassy/trouble",
+                "hil/probes/esp32s31-peer-overdue",
+            ],
         ),
         ("bt-hci", vec![]),
     ] {
@@ -2864,7 +3038,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/network/testing/model", true),
         ("portable/cooperate", true),
         ("portable/embassy/net", true),
-        ("hil/probes/esp32s31-radio-root", true),
+        ("hil/probes/esp32s31-peer-overdue", true),
         ("tools/lab/fixture-helpers", true),
     ] {
         assert_eq!(
@@ -3024,16 +3198,15 @@ fn the_name_rule_tells_libraries_from_programs_by_their_binary_targets() {
 
 #[test]
 fn a_binary_target_is_found_by_auto_discovery_and_by_manifest_entries() {
-    let directory = tempfile::tempdir().expect("temporary directory");
+    let fs = Memory::new();
     let package = |name: &str, files: &[&str], extra: &str| {
-        let path = directory.path().join(name);
+        let path = Path::new(TREE).join(name);
         for file in files {
-            std::fs::create_dir_all(path.join(file).parent().expect("parent")).expect("directory");
-            std::fs::write(path.join(file), "").expect("file");
+            fs.put(&path.join(file), b"").expect("file");
         }
         let manifest: toml::Value =
             toml::from_str(&format!("[package]\nname = \"{name}\"\n{extra}")).expect("manifest");
-        has_binary(&path, &manifest)
+        has_binary(&fs, &path, &manifest)
     };
     assert!(!package("lib", &["src/lib.rs"], ""));
     assert!(package("main", &["src/lib.rs", "src/main.rs"], ""));
@@ -3181,7 +3354,7 @@ fn the_edge_rules_see_optional_target_and_aliased_dependencies_and_judge_by_path
 [dependencies]
 hal = { package = "oer-chips-esp32s31-hal", version = "1", optional = true }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-app = { package = "oer-hil-probes-esp32s31-radio-root", version = "1" }
+app = { package = "oer-hil-probes-esp32s31-peer-overdue", version = "1" }
 [dev-dependencies]
 tool = { package = "oer-tool-pins", version = "1" }
 "#,
@@ -3200,8 +3373,8 @@ tool = { package = "oer-tool-pins", version = "1" }
             &[],
         ),
         member(
-            "hil/probes/esp32s31-radio-root",
-            "oer-hil-probes-esp32s31-radio-root",
+            "hil/probes/esp32s31-peer-overdue",
+            "oer-hil-probes-esp32s31-peer-overdue",
             Built::Executable,
             &[],
         ),
@@ -3237,7 +3410,7 @@ tool = { package = "oer-tool-pins", version = "1" }
         BTreeSet::from([
             edge(
                 "chips/family/platform/executor",
-                "hil/probes/esp32s31-radio-root"
+                "hil/probes/esp32s31-peer-overdue"
             ),
             edge("tools/image/checks", "tools/pins"),
         ])
@@ -3512,7 +3685,7 @@ fn only_a_composition_assembles_runtimes_and_backends() {
             (Role::Pac, "chips/esp32s31/pac", false),
             (Role::HilAgent, "protocols/hil/agent", false),
             (Role::HilImage, "hil/images/aes", false),
-            (Role::Image, "hil/probes/esp32s31-radio-root", false),
+            (Role::Image, "hil/probes/esp32s31-peer-overdue", false),
         ],
     );
     assert!(!keeps_the_backend_rule(Role::Composition));
@@ -3655,7 +3828,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_behind_the_entry() {
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", false),
             (PROTOCOL_PORT, "protocols/ieee80211/contracts/port", false),
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
-            (Role::Image, "hil/probes/esp32s31-radio-root", false),
+            (Role::Image, "hil/probes/esp32s31-peer-overdue", false),
         ],
     );
 }
@@ -3786,7 +3959,7 @@ fn a_hil_image_without_the_entry_is_named_and_another_image_is_not() {
             &["oer-chips-esp32s31-platform-runtime"],
         ),
         member(
-            "hil/probes/esp32s31-radio-root",
+            "hil/probes/esp32s31-peer-overdue",
             "radio-root",
             Built::Executable,
             &["oer-chips-esp32s31-platform-runtime"],
@@ -3920,30 +4093,27 @@ fn firmware_paths(tokens: TokenStream, root: &Path, file: &Path, found: &mut BTr
 /// The inclusions of image sources in the Rust files below `directory`; an
 /// unreadable entry or a file that does not tokenize is an error.
 fn firmware_inclusions(
+    fs: &dyn FileSystem,
     root: &Path,
     directory: &Path,
     found: &mut BTreeSet<Inclusion>,
 ) -> Result<(), String> {
-    let entries = std::fs::read_dir(directory)
+    let entries = fs
+        .read_dir(directory)
         .map_err(|error| format!("{}: {error}", directory.display()))?;
-    for entry in entries {
-        let path = entry
-            .map_err(|error| format!("{}: {error}", directory.display()))?
-            .path();
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        if path.is_dir() {
-            if ![".git", "target"].contains(&name.as_deref().unwrap_or_default()) {
-                firmware_inclusions(root, &path, found)?;
+    for name in entries {
+        let path = directory.join(&name);
+        if kind(fs, &path) == Some(Kind::Directory) {
+            if ![".git", "target"].contains(&name.to_string_lossy().as_ref()) {
+                firmware_inclusions(fs, root, &path, found)?;
             }
             continue;
         }
         if path.extension().is_none_or(|extension| extension != "rs") {
             continue;
         }
-        let source = std::fs::read_to_string(&path)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let source =
+            read_to_string(fs, &path).map_err(|error| format!("{}: {error}", path.display()))?;
         if !source.contains("path") {
             continue;
         }
@@ -3964,7 +4134,7 @@ fn no_package_outside_firmware_includes_an_image_source() {
     let root = root();
     let mut found = BTreeSet::new();
     for directory in ["protocols", "portable", "chips", "tools", "oer"] {
-        firmware_inclusions(&root, &root.join(directory), &mut found)
+        firmware_inclusions(&Host, &root, &root.join(directory), &mut found)
             .expect("the sources are readable");
     }
     let differences = deviation_differences(&found, FIRMWARE_SOURCES_INCLUDED);
@@ -3973,13 +4143,12 @@ fn no_package_outside_firmware_includes_an_image_source() {
 
 #[test]
 fn the_inclusion_scan_resolves_nested_path_attributes_into_firmware() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let root = directory.path();
+    let fs = Memory::new();
+    let root = Path::new(TREE);
     let tests = root.join("tools/example/tests");
-    std::fs::create_dir_all(&tests).expect("test directory");
-    std::fs::write(
-        tests.join("cases.rs"),
-        r##"
+    fs.put(
+        &tests.join("cases.rs"),
+        br##"
 #[path = "../../../hil/images/image/src/cache.rs"]
 mod cache;
 mod nested {
@@ -3994,7 +4163,8 @@ const TEXT: &str = "#[path = \"../../../hil/probes/esp32s31-boot-smoke/src/strin
     )
     .expect("source");
     let mut found = BTreeSet::new();
-    firmware_inclusions(root, &root.join("tools"), &mut found).expect("the sources are readable");
+    firmware_inclusions(&fs, root, &root.join("tools"), &mut found)
+        .expect("the sources are readable");
     let inclusion = |included: &str| {
         (
             "tools/example/tests/cases.rs".to_owned(),
@@ -4141,45 +4311,69 @@ fn enables_feature_where(
         })
 }
 
-/// A right of the radio's life is made only by the port contract's key,
-/// which only an installation's mint hands out; the one door around it,
-/// `forge`, exists only with the contract's `test-support` feature. No
-/// normal or build dependency of any package turns that feature on, the
-/// contract's own defaults neither, so no image reaches `forge`; a
-/// dev-dependency does (the installation machine's tests), so the scan
-/// reads the manifests it names.
+/// A right is made only by its owner; each door around it exists only with
+/// its package's `test-support` feature:
+///
+/// - a right of the radio's life is made only by the port contract's key,
+///   which only an installation's mint hands out; the door is `forge`;
+/// - a parent of a child process is only what `oer-tools-os-process`'s
+///   `route` hands a tool's `main`; the door is `Parent::test_owner`, and
+///   `declared_dependencies.rs` finds no name of it outside test code.
+///
+/// No normal or build dependency of any package turns a door's feature on,
+/// directly or through a feature of its own that forwards to it, and no
+/// package turns such a feature on by default; a dev-dependency does (the
+/// tests), so the scan reads the manifests it names.
 #[test]
 fn a_right_is_forged_only_by_tests() {
-    const CONTRACT: &str = "oer-protocols-ieee80211-contracts-port";
-    const FEATURE: &str = "test-support";
+    const DOORS: [(&str, &str); 2] = [
+        ("oer-protocols-ieee80211-contracts-port", "test-support"),
+        ("oer-tools-os-process", "test-support"),
+    ];
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
     let workspace = &workspace["workspace"];
-    let mut found = Vec::new();
-    let mut tests = 0;
-    for (path, manifest) in packages(&root) {
-        for table in ["dependencies", "build-dependencies"] {
-            if enables_feature(&manifest, workspace, table, CONTRACT, FEATURE) {
-                found.push(format!("{path} [{table}]"));
+    let packages = packages(&root);
+    for door in DOORS {
+        let reaching = features_reaching(&packages, door);
+        let mut found = Vec::new();
+        let mut tests = 0;
+        for (path, manifest) in &packages {
+            for (package, feature) in &reaching {
+                for table in ["dependencies", "build-dependencies"] {
+                    if enables_feature(manifest, workspace, table, package, feature) {
+                        found.push(format!("{path} [{table}] {package}/{feature}"));
+                    }
+                }
+                if enables_feature(manifest, workspace, "dev-dependencies", package, feature) {
+                    tests += 1;
+                }
+                if manifest["package"]["name"].as_str() == Some(package.as_str()) {
+                    let defaults = manifest
+                        .get("features")
+                        .and_then(|features| features.get("default"))
+                        .and_then(toml::Value::as_array);
+                    assert!(
+                        !defaults.is_some_and(|defaults| defaults
+                            .iter()
+                            .any(|f| f.as_str() == Some(feature.as_str()))),
+                        "{package} turns {feature}, which reaches {}/{}, on by default",
+                        door.0,
+                        door.1
+                    );
+                }
             }
         }
-        if enables_feature(&manifest, workspace, "dev-dependencies", CONTRACT, FEATURE) {
-            tests += 1;
-        }
-        if manifest["package"]["name"].as_str() == Some(CONTRACT) {
-            let defaults = manifest
-                .get("features")
-                .and_then(|features| features.get("default"))
-                .and_then(toml::Value::as_array);
-            assert!(
-                !defaults
-                    .is_some_and(|defaults| defaults.iter().any(|f| f.as_str() == Some(FEATURE))),
-                "the contract turns its forging feature on by default"
-            );
-        }
+        found.sort();
+        found.dedup();
+        assert!(tests > 0, "no test turns {}/{} on", door.0, door.1);
+        assert!(
+            found.is_empty(),
+            "a product reaches {}/{}: {found:?}",
+            door.0,
+            door.1
+        );
     }
-    assert!(tests > 0, "no test turns the forging feature on");
-    assert!(found.is_empty(), "a product reaches `forge`: {found:?}");
 }
 
 /// The package a manifest's dependency `alias` names, in any of its tables.
@@ -4509,9 +4703,14 @@ fn a_feature_turned_on_by_an_inherited_or_a_target_entry_is_found() {
 
 /// Marker counts of the production files reachable from `crate_root`, by
 /// path below `root`.
-fn marker_counts(root: &Path, crate_root: &Path, marker: &Marker) -> BTreeMap<String, usize> {
+fn marker_counts(
+    fs: &dyn FileSystem,
+    root: &Path,
+    crate_root: &Path,
+    marker: &Marker,
+) -> BTreeMap<String, usize> {
     let mut found = Vec::new();
-    crate_root_markers(crate_root, marker, &mut found);
+    crate_root_markers(fs, crate_root, marker, &mut found);
     let unreadable = found
         .iter()
         .filter(|entry| entry.ends_with(": unreadable module"))
@@ -4565,7 +4764,12 @@ fn hal_production_code_gains_no_waits_or_sequences() {
         .expect("the HAL is a workspace member");
     let mut found = BTreeMap::new();
     for crate_root in crate_roots(&root.join(package), &manifest) {
-        found.extend(marker_counts(&root, &crate_root, &hal_sequence_marker));
+        found.extend(marker_counts(
+            &Host,
+            &root,
+            &crate_root,
+            &hal_sequence_marker,
+        ));
     }
     let known = HAL_SEQUENCES
         .iter()
@@ -4611,10 +4815,10 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 382, WIFI_DMA),
     ("radio/ieee80211/dma/receive.rs", 842, RX_RING_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
-    ("radio/ieee80211/dma/tx_storage.rs", 537, WIFI_DMA),
+    ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
     ("radio/phy/i2c.rs", 537, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 528, PHY_DRIVER),
-    ("radio/phy/restore.rs", 361, PHY_DRIVER),
+    ("radio/phy/restore.rs", 252, PHY_DRIVER),
     ("radio/phy/temperature.rs", 159, PHY_DRIVER),
     ("radio/phy/temperature/", 79, PHY_DRIVER),
 ];
@@ -4626,7 +4830,7 @@ const HAL_DECISION_FILE_ROOTS: &[&str] = &["radio/ieee80211/dma/"];
 /// The production files reachable from `crate_root`, by path below `root`:
 /// every module the production tree follows, its test modules skipped.
 fn production_files(root: &Path, crate_root: &Path) -> BTreeSet<String> {
-    marker_counts(root, crate_root, &|_: &str| true)
+    marker_counts(&Host, root, crate_root, &|_: &str| true)
         .into_keys()
         .collect()
 }
@@ -4636,6 +4840,7 @@ fn production_files(root: &Path, crate_root: &Path) -> BTreeSet<String> {
 /// directory's production files summed; and each production file below a
 /// file root that has no entry of its own, by itself.
 fn decision_lines(
+    fs: &dyn FileSystem,
     root: &Path,
     prefix: &str,
     files: &BTreeSet<String>,
@@ -4643,7 +4848,7 @@ fn decision_lines(
     file_roots: &[&str],
 ) -> BTreeMap<String, usize> {
     let lines = |file: &str| {
-        std::fs::read_to_string(root.join(file)).map_or(0, |source| source.lines().count())
+        read_to_string(fs, &root.join(file)).map_or(0, |source| source.lines().count())
     };
     let mut found = BTreeMap::new();
     for (entry, _, _) in known {
@@ -4688,6 +4893,7 @@ fn hal_code_that_decides_is_listed_and_only_shrinks() {
         files.extend(production_files(&root, &crate_root));
     }
     let found = decision_lines(
+        &Host,
         &root,
         "chips/esp32s31/hal/src/",
         &files,
@@ -4704,8 +4910,8 @@ fn hal_code_that_decides_is_listed_and_only_shrinks() {
 
 #[test]
 fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file_root() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let root = directory.path();
+    let fs = Memory::new();
+    let root = Path::new(TREE);
     for (file, lines) in [
         ("src/dma/ring.rs", 3),
         ("src/dma/new.rs", 2),
@@ -4713,9 +4919,8 @@ fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file
         ("src/engine/b/c.rs", 5),
         ("src/other.rs", 7),
     ] {
-        let path = root.join(file);
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("directory");
-        std::fs::write(path, "x\n".repeat(lines)).expect("file");
+        fs.put(&root.join(file), "x\n".repeat(lines).as_bytes())
+            .expect("file");
     }
     let files = [
         "src/dma/ring.rs",
@@ -4728,7 +4933,7 @@ fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file
     .map(str::to_owned)
     .collect::<BTreeSet<_>>();
     let known: &[(&str, usize, &str)] = &[("dma/ring.rs", 3, "x"), ("engine/", 9, "y")];
-    let found = decision_lines(root, "src/", &files, known, &["dma/"]);
+    let found = decision_lines(&fs, root, "src/", &files, known, &["dma/"]);
     let known = known
         .iter()
         .map(|(entry, lines, _)| (*entry, *lines))
@@ -4817,15 +5022,13 @@ fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
     ] {
         assert!(!reaches_images(other), "{other}");
     }
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("lib.rs");
-    std::fs::write(
-        &source,
+    let fs = tree(&[(
+        "lib.rs",
         "pub fn run(f: &mut dyn FnMut()) {}\n#[cfg(test)]\nmod tests { fn t(_: &dyn Fn()) {} }\n// a dyn in a comment\n",
-    )
-    .expect("source");
+    )]);
+    let source = Path::new(TREE).join("lib.rs");
     let mut found = Vec::new();
-    production_file_markers(&source, &trait_object, &mut found);
+    production_file_markers(&fs, &source, &trait_object, &mut found);
     assert_eq!(found, [format!("{}: dyn", source.display())]);
 }
 
@@ -4838,7 +5041,7 @@ fn library_code_holds_no_trait_object() {
         .filter(|(path, _)| reaches_images(path))
     {
         for crate_root in crate_roots(&root.join(&path), &manifest) {
-            found.extend(marker_counts(&root, &crate_root, &trait_object));
+            found.extend(marker_counts(&Host, &root, &crate_root, &trait_object));
         }
     }
     let known = TRAIT_OBJECTS
@@ -4976,7 +5179,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "predicate: whether the port ended the frame",
     ),
     ("FrameSource::register", PHASE_C),
-    ("Io::ready", SAMPLED_BIT),
     ("Local::again", PHASE_C),
     ("Local::deliver", PHASE_C),
     ("Local::offers", PHASE_C),
@@ -5103,36 +5305,28 @@ fn hal_markers_name_waits_and_leave_settles_and_const_iteration() {
     ] {
         assert!(!hal_sequence_marker(word), "{word}");
     }
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("src");
-    std::fs::create_dir_all(source.join("boot")).expect("module directory");
-    std::fs::write(
-        source.join("lib.rs"),
-        "pub mod boot;\npub mod atoms;\n#[cfg(test)]\nmod tests;\n",
-    )
-    .expect("root");
-    std::fs::write(
-        source.join("boot.rs"),
-        "pub mod wait;\npub fn select(deadline: &BootDeadline) { loop {} }\n",
-    )
-    .expect("boot");
-    std::fs::write(
-        source.join("boot/wait.rs"),
-        "pub async fn ready() { poll().await }\n",
-    )
-    .expect("wait");
-    std::fs::write(
-        source.join("atoms.rs"),
-        "pub const fn mask(v: &[u8]) { let mut i = 0; while i < v.len() { i += 1; } }\n",
-    )
-    .expect("atoms");
-    std::fs::write(source.join("tests.rs"), "async fn fixture() {}").expect("tests");
-    assert_eq!(
-        marker_counts(
-            directory.path(),
-            &source.join("lib.rs"),
-            &hal_sequence_marker
+    let fs = tree(&[
+        (
+            "src/lib.rs",
+            "pub mod boot;\npub mod atoms;\n#[cfg(test)]\nmod tests;\n",
         ),
+        (
+            "src/boot.rs",
+            "pub mod wait;\npub fn select(deadline: &BootDeadline) { loop {} }\n",
+        ),
+        (
+            "src/boot/wait.rs",
+            "pub async fn ready() { poll().await }\n",
+        ),
+        (
+            "src/atoms.rs",
+            "pub const fn mask(v: &[u8]) { let mut i = 0; while i < v.len() { i += 1; } }\n",
+        ),
+        ("src/tests.rs", "async fn fixture() {}"),
+    ]);
+    let root = Path::new(TREE);
+    assert_eq!(
+        marker_counts(&fs, root, &root.join("src/lib.rs"), &hal_sequence_marker),
         BTreeMap::from([("src/boot.rs".into(), 3), ("src/boot/wait.rs".into(), 2)])
     );
 }
@@ -5437,7 +5631,7 @@ fn scan_hits(
             continue;
         }
         for crate_root in crate_roots(&root.join(&path), &manifest) {
-            walk_crate_root(&crate_root, &mut |file: &Path, seen: Seen<'_>| {
+            walk_crate_root(&Host, &crate_root, &mut |file: &Path, seen: Seen<'_>| {
                 let file = file.strip_prefix(&root).map_or_else(
                     |_| file.display().to_string(),
                     |file| file.display().to_string(),
@@ -6029,11 +6223,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ),
     ("chips/esp32s31/hal/src/system/cores.rs", 2, BY_PUMP),
     (
-        "chips/esp32s31/radio/phy/src/analog/crystal_duty.rs",
-        5,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/analog/i2c.rs",
         1,
         BY_PHY_PROGRAMS,
@@ -6054,11 +6243,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/phy/src/calibration/estimator.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/calibration/registration.rs",
         1,
         BY_PHY_PROGRAMS,
@@ -6070,22 +6254,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/lifecycle.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/rx/dc_offset.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    ("chips/esp32s31/radio/phy/src/rx/iq.rs", 7, BY_PHY_PROGRAMS),
-    (
-        "chips/esp32s31/radio/phy/src/rx/saturation.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/rx/signal_power.rs",
         1,
         BY_PHY_PROGRAMS,
     ),
@@ -6120,32 +6288,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/phy/src/tx/calibration.rs",
-        5,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/dc_offset.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/dc_power_detector.rs",
-        2,
-        BY_PHY_PROGRAMS,
-    ),
-    ("chips/esp32s31/radio/phy/src/tx/iq.rs", 6, BY_PHY_PROGRAMS),
-    (
-        "chips/esp32s31/radio/phy/src/tx/power.rs",
-        2,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/power_detector.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/family/drivers/watchdog/src/policy.rs",
         1,
         BY_UNOWNED_ROWS,
@@ -6170,11 +6312,6 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
 /// count of failure variants. The list only shrinks.
 const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
-        "chips/esp32s31/radio/phy/src/analog/crystal_duty.rs",
-        5,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/calibration/baseband.rs",
         2,
         BY_PHY_PROGRAMS,
@@ -6182,11 +6319,6 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/calibration/bluetooth.rs",
         3,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/calibration/estimator.rs",
-        1,
         BY_PHY_PROGRAMS,
     ),
     (
@@ -6205,49 +6337,7 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
         BY_PHY_PROGRAMS,
     ),
     (
-        "chips/esp32s31/radio/phy/src/rx/dc_offset.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    ("chips/esp32s31/radio/phy/src/rx/iq.rs", 6, BY_PHY_PROGRAMS),
-    (
-        "chips/esp32s31/radio/phy/src/rx/signal_power.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tracking/observation/health.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/calibration.rs",
-        5,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/dc_offset.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/dc_power_detector.rs",
-        2,
-        BY_PHY_PROGRAMS,
-    ),
-    ("chips/esp32s31/radio/phy/src/tx/iq.rs", 5, BY_PHY_PROGRAMS),
-    (
-        "chips/esp32s31/radio/phy/src/tx/power.rs",
-        2,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/power_detector.rs",
         1,
         BY_PHY_PROGRAMS,
     ),
@@ -6607,12 +6697,12 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 const KEPT_OUT: &[(&str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
-        5,
+        4,
         BY_TRANSMIT,
     ),
     ("chips/family/platform/executor/src/executor.rs", 2, BY_PUMP),
-    ("chips/family/platform/executor/src/fault.rs", 5, BY_PUMP),
-    ("chips/family/platform/executor/src/task.rs", 6, BY_PUMP),
+    ("chips/family/platform/executor/src/fault.rs", 4, BY_PUMP),
+    ("chips/family/platform/executor/src/task.rs", 5, BY_PUMP),
     (
         "chips/family/platform/executor/src/time_driver.rs",
         4,
@@ -6620,7 +6710,7 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/family/platform/interrupt-table/src/binding.rs",
-        10,
+        9,
         BY_PUMP,
     ),
     (
@@ -6650,7 +6740,6 @@ const KEPT_OUT: &[(&str, usize, &str)] = &[
     ),
     ("portable/memory/src/init_in_place.rs", 1, IN_ITS_HOME),
     ("portable/memory/src/placed.rs", 1, IN_ITS_HOME),
-    ("portable/waker/src/lib.rs", 4, IN_ITS_HOME),
 ];
 /// S7: compatibility layers (`#[serde(default)]`, `#[serde(alias)]`,
 /// `#[deprecated]`, a renamed re-export `pub use … as …`), by file with
@@ -6885,11 +6974,12 @@ fn the_rule_lists_name_their_removers() {
 #[test]
 fn a_named_discard_is_found_and_a_rename_is_a_new_one() {
     let found = |source: &str| {
-        let directory = tempfile::tempdir().expect("temporary directory");
-        let file = directory.path().join("lib.rs");
-        std::fs::write(&file, source).expect("source");
+        let fs = tree(&[("lib.rs", source)]);
         let mut hits = Vec::new();
-        walk_file(&file, &mut |_: &Path, seen: Seen<'_>| {
+        walk_file(&fs, &Path::new(TREE).join("lib.rs"), &mut |_: &Path,
+                                                              seen: Seen<
+            '_,
+        >| {
             if let Seen::Token(tokens, at) = seen
                 && let Some(name) = named_discard_at(tokens, at)
             {
@@ -6941,11 +7031,11 @@ fn a_named_discard_is_found_and_a_rename_is_a_new_one() {
 /// hold.
 #[test]
 fn the_rule_scans_find_their_shapes_and_skip_tests() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("lib.rs");
-    std::fs::write(
+    let fs = Memory::new();
+    let source = Path::new(TREE).join("lib.rs");
+    fs.put(
         &source,
-        r#"
+        br#"
 pub enum StartError { AlreadyRunning, NotStarted, Device }
 pub enum PollStep { Done, Failed }
 pub enum Quiet { Running }
@@ -6985,7 +7075,7 @@ mod tests {
         ("registers", &raw_register_at),
         ("bytes", &raw_bytes_at),
     ];
-    walk_file(&source, &mut |_: &Path, seen: Seen<'_>| match seen {
+    walk_file(&fs, &source, &mut |_: &Path, seen: Seen<'_>| match seen {
         Seen::Token(tokens, at) => {
             for (name, find) in &finders {
                 if let Some(hit) = find(tokens, at) {
@@ -7347,7 +7437,7 @@ fn crate_hits(select: &Select, find: &Finder) -> Vec<Vec<(String, String)>> {
         }
         for crate_root in crate_roots(&root.join(&path), &manifest) {
             let mut hits = Vec::new();
-            walk_crate_root(&crate_root, &mut |file: &Path, seen: Seen<'_>| {
+            walk_crate_root(&Host, &crate_root, &mut |file: &Path, seen: Seen<'_>| {
                 let file = file.strip_prefix(&root).map_or_else(
                     |_| file.display().to_string(),
                     |file| file.display().to_string(),
@@ -7954,11 +8044,11 @@ fn option_slots_are_listed_and_only_shrink() {
 /// The K0 finders on a source of each shape, its tests skipped.
 #[test]
 fn the_state_scans_find_their_shapes_and_skip_tests() {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let source = directory.path().join("lib.rs");
-    std::fs::write(
+    let fs = Memory::new();
+    let source = Path::new(TREE).join("lib.rs");
+    fs.put(
         &source,
-        r#"
+        br#"
 pub struct Plain { a: bool, b: bool }
 pub struct Hidden { running: Option<bool>, stopping: core::cell::Cell<bool>, one: bool }
 pub struct Tuple(bool, [bool; 2]);
@@ -7982,7 +8072,7 @@ mod tests {
     let mut flags = Vec::new();
     let mut parameters = Vec::new();
     let mut uses = Vec::new();
-    walk_file(&source, &mut |_: &Path, seen: Seen<'_>| {
+    walk_file(&fs, &source, &mut |_: &Path, seen: Seen<'_>| {
         if let Seen::Token(tokens, at) = seen {
             flags.extend(state_flags_at(tokens, at));
             parameters.extend(bool_parameter_at(tokens, at));
@@ -8714,6 +8804,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
+        "clippy::disallowed_types",
+        4,
+        "leaked lease: removed by step 12",
+    ),
+    (
+        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
         "unsafe_code",
         2,
         "publication token retains the initialized software-owned descriptor / start token is exposed only after the owner records hardware ownership",
@@ -8771,12 +8867,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "a host-test root claims the typed blocks of its fictitious chip",
-    ),
-    (
-        "chips/esp32s31/knowledge/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
     ),
     (
         "chips/esp32s31/pac/src/lib.rs",
@@ -8840,12 +8930,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/calibration/registration.rs",
-        "clippy::large_enum_variant",
-        1,
-        "the heap-free registration owner retains exactly one complete calibration phase",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/calibration/registration.rs",
         "clippy::result_large_err",
         1,
         "failure must return the unique allocation-free registration owner",
@@ -8888,12 +8972,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         BY_PHY_PROGRAMS,
@@ -8913,32 +8991,14 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
         "clippy::result_large_err",
-        3,
-        "the pending variant must return the allocation-free bounded calibration owner / the pending variant must return the allocation-free complete channel owner / the pending variant must return the non-allocating linear table owner",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tracking/parameters.rs",
-        "clippy::result_large_err",
         1,
-        "the pending variant must retain the allocation-free calibration outcome and live state owner",
+        "the pending variant must return the allocation-free complete channel owner",
     ),
     (
         "chips/esp32s31/radio/phy/src/tracking/parameters.rs",
         "dead_code",
         1,
         "the pinned ESP32-S31 policy disables diagnostic printing",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/dc_power_detector.rs",
-        "clippy::large_enum_variant",
-        1,
-        "the allocation-free calibration root retains one bounded search transition",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/power.rs",
-        "clippy::enum_variant_names",
-        1,
-        "each completion names the tone action it answers: ConfigureTone, ToneSar, StopTone",
     ),
     (
         "chips/family/app/src/lib.rs",
@@ -9067,6 +9127,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "board linker owns this exported executor core-state section / the executor's signal context contract / zero wake flags are zero bytes",
     ),
     (
+        "chips/family/platform/executor/src/fault.rs",
+        "clippy::disallowed_types",
+        3,
+        "kept owners: removed by step 17",
+    ),
+    (
         "chips/family/platform/executor/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
@@ -9098,6 +9164,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/family/platform/executor/src/task.rs",
+        "clippy::disallowed_types",
+        3,
+        "a union's field with drop glue is `ManuallyDrop` by the language's rule: the stage forgets no guard, its start is taken out before its future is written",
+    ),
+    (
+        "chips/family/platform/executor/src/task.rs",
         "unsafe_code",
         1,
         "task slots hold their futures in static storage polled in place, and the executor's one waker vtable",
@@ -9113,6 +9185,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "an atomic pointer is the lock-free form of a static reference",
+    ),
+    (
+        "chips/family/platform/interrupt-table/src/binding.rs",
+        "clippy::disallowed_types",
+        4,
+        "kept binding: removed by step 17",
     ),
     (
         "chips/family/platform/layout/src/build.rs",
@@ -9215,6 +9293,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::panic",
         1,
         "fail-stop: an interrupt without a handler is an image defect; the panic handler records it",
+    ),
+    (
+        "chips/family/platform/runtime/src/interrupts.rs",
+        "clippy::disallowed_types",
+        1,
+        "kept binding: removed by step 17",
     ),
     (
         "chips/family/platform/runtime/src/layout.rs",
@@ -9644,6 +9728,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "portable/memory/src/placed.rs",
+        "clippy::disallowed_types",
+        1,
+        "the loan passes the value's destruction to its caller with the pointer: nothing is forgotten",
+    ),
+    (
+        "portable/memory/src/placed.rs",
         "clippy::expect_used",
         1,
         "internal invariant: the placement macros project fields of a live parent, whose pointers are non-null",
@@ -9753,8 +9843,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "portable/waker/src/lib.rs",
         "unsafe_code",
-        6,
-        "the caller holds the cell / the destructor holds the cell exclusively / the waker is reached only under the state word / the winning exchange holds the waker / the winning fetch holds the waker",
+        5,
+        "the caller holds the cell / the waker is reached only under the state word / the winning exchange holds the waker / the winning fetch holds the waker",
     ),
     (
         "portable/wire/src/lib.rs",
@@ -10069,12 +10159,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/blobray-application/src/code_coverage.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
         "tools/analysis/blobray-application/src/lib.rs",
         "clippy::allow_attributes",
         1,
@@ -10130,33 +10214,9 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-application/src/lib.rs",
-        "clippy::option_option",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-application/src/lib.rs",
         "clippy::string_slice",
         1,
         "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-application/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-application/src/lib.rs",
-        "clippy::unwrap_in_result",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-application/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
     ),
     (
         "tools/analysis/blobray-application/src/lib.rs",
@@ -10189,18 +10249,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unknown, to read",
     ),
     (
-        "tools/analysis/blobray-application/src/linking.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/blobray-application/src/linking/proposal.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
         "tools/analysis/blobray-application/src/mmio_diff.rs",
         "clippy::too_many_arguments",
         2,
@@ -10226,12 +10274,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-artifacts/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-artifacts/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
@@ -10256,12 +10298,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-domain/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-domain/src/lib.rs",
         "clippy::cast_sign_loss",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -10269,12 +10305,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/analysis/blobray-domain/src/lib.rs",
         "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-domain/src/lib.rs",
-        "clippy::indexing_slicing",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
@@ -10286,156 +10316,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/blobray-domain/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-domain/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-domain/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "clippy::unwrap_in_result",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-linker/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::cast_lossless",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-riscv/src/lib.rs",
-        "trivial_numeric_casts",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::cast_lossless",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/blobray-verification/src/lib.rs",
         "clippy::wildcard_imports",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -10592,12 +10472,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/analysis/riscv-analysis/src/lib.rs",
-        "clippy::match_wildcard_for_single_variants",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/lib.rs",
         "clippy::too_many_arguments",
         2,
         "unknown, to read",
@@ -10645,12 +10519,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/analysis/riscv-analysis/src/stack_context.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
         "tools/analysis/riscv-analysis/src/tables.rs",
         "clippy::too_many_arguments",
         2,
@@ -10672,36 +10540,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "tools/analysis/riscv-analysis/src/values/alignment/relations.rs",
         "clippy::too_many_arguments",
         4,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/values/contextual.rs",
-        "clippy::too_many_arguments",
-        2,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/values/word.rs",
-        "clippy::too_many_arguments",
-        2,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/writes.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/writes/context.rs",
-        "clippy::too_many_arguments",
-        3,
-        "unknown, to read",
-    ),
-    (
-        "tools/analysis/riscv-analysis/src/writes/word.rs",
-        "clippy::too_many_arguments",
-        5,
         "unknown, to read",
     ),
     (
@@ -10833,12 +10671,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/analysis/riscv-program/src/lib.rs",
         "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/analysis/riscv-program/src/lib.rs",
-        "clippy::unwrap_used",
         1,
         "host tool: the ban covers the code an image reaches",
     ),
@@ -11126,18 +10958,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/image/large-values/src/main.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/image/large-values/src/main.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/image/large-values/src/main.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
@@ -11229,7 +11049,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/image/stack/src/lib.rs",
         "clippy::too_many_arguments",
-        3,
+        2,
         "unknown, to read",
     ),
     (
@@ -11300,12 +11120,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/lab/arbiter/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/arbiter/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         "host tool: the ban covers the code an image reaches",
@@ -11313,24 +11127,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/lab/arbiter/src/lib.rs",
         "clippy::trivially_copy_pass_by_ref",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/arbiter/src/lib.rs",
-        "clippy::use_debug",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/arbiter/src/lib.rs",
-        "let_underscore_drop",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/lab/board/src/lib.rs",
-        "clippy::as_underscore",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
@@ -11527,12 +11323,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the rule covers the code an image reaches",
     ),
     (
-        "tools/lab/fixture-install/src/bin/open-radio-net-client.rs",
-        "clippy::use_debug",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "tools/lab/fixture/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
@@ -11720,37 +11510,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/os/process/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/os/process/src/lib.rs",
-        "clippy::host_endian_bytes",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/os/process/src/lib.rs",
         "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/os/process/src/lib.rs",
-        "clippy::multiple_unsafe_ops_per_block",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/os/process/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/os/process/src/lib.rs",
-        "clippy::unwrap_in_result",
         1,
         "host tool: the rule covers the code an image reaches",
     ),
@@ -11763,8 +11523,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "tools/os/process/src/lib.rs",
         "unsafe_code",
-        4,
-        "adopts the inherited lease descriptor and clears its variable / forks the guardian process over a pipe / pre-exec child setup calls async-signal-safe libc / signals the owned process group",
+        1,
+        "adopts the inherited lease descriptor and clears its variable",
     ),
     (
         "tools/os/process/src/lib.rs",
@@ -11773,16 +11533,10 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "host tool: the ban covers the code an image reaches",
     ),
     (
-        "tools/os/process/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
         "tools/os/process/src/linux_socket.rs",
         "unsafe_code",
-        6,
-        "rustix binds foreign address types through SocketAddrArg / rustix has no Bluetooth socket options / rustix has no SO_BINDTODEVICE option / rustix has no SO_MEMINFO option",
+        1,
+        "rustix binds foreign address types through SocketAddrArg",
     ),
     (
         "tools/os/serial/src/lib.rs",
@@ -11797,18 +11551,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "adopts the port descriptor serialport hands over",
     ),
     (
-        "tools/pins/artifacts/src/artifacts/conformance.rs",
-        "dead_code",
-        1,
-        "the test assembles each suite for it",
-    ),
-    (
-        "tools/pins/artifacts/src/lib.rs",
-        "clippy::allow_attributes",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
         "tools/pins/artifacts/src/lib.rs",
         "clippy::else_if_without_else",
         1,
@@ -11828,12 +11570,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/pins/cli/src/main.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/probe/codegen/src/lib.rs",
         "clippy::print_stdout",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12086,12 +11822,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "tools/vendor/provenance/src/lib.rs",
-        "clippy::cast_precision_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/provenance/src/lib.rs",
         "clippy::else_if_without_else",
         1,
         "host tool: the rule covers the code an image reaches",
@@ -12119,137 +11849,5 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "clippy::type_complexity",
         1,
         "read once and split by the survey",
-    ),
-    (
-        "tools/vendor/scenario/src/esp32s31/phy/i2c.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::allow_attributes",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::allow_attributes_without_reason",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::cast_precision_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::else_if_without_else",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::float_arithmetic",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::let_underscore_must_use",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::arithmetic_side_effects",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::indexing_slicing",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::panic",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::panic_in_result_fn",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::print_stderr",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::print_stdout",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::string_slice",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::unreachable",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::unwrap_used",
-        1,
-        "host tool: the ban covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/lib.rs",
-        "clippy::wildcard_imports",
-        1,
-        "host tool: the rule covers the code an image reaches",
-    ),
-    (
-        "tools/vendor/scenario/src/phy/mod.rs",
-        "clippy::too_many_arguments",
-        1,
-        "unknown, to read",
     ),
 ];

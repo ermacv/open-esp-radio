@@ -18,12 +18,15 @@ use object::{
     write::{Object, Relocation, Symbol, SymbolSection},
 };
 use oer_tools_analysis_elf::{Code, Reference, Site};
+use oer_tools_analysis_function_identity::{
+    correspond::{self, Evidence, Names, Outcome, Policy},
+    fingerprint::Function,
+};
 use oer_tools_vendor_lineage::{
     archive::{Revision, read_archive},
-    correspond::{Evidence, Policy, correlate},
     lineage::{NameClass, trace},
 };
-use oer_tools_vendor_provenance::fingerprint::Function;
+use std::convert::Infallible;
 
 const R_RISCV_CALL: u32 = 18;
 const RET: [u8; 2] = [0x82, 0x80];
@@ -48,10 +51,50 @@ fn function(name: &str, bytes: &[u8], callees: &[&str]) -> Function {
         .collect();
     Function::of(&Code {
         member: "0.o".to_owned(),
+        symbol: 1,
         name,
         bytes,
         sites,
     })
+}
+
+/// One pair by the places of its functions. Its `Debug` text is the one
+/// the digest of the space of revisions holds.
+#[derive(Clone, Copy, Debug)]
+struct Pair {
+    left: usize,
+    right: usize,
+    evidence: Evidence,
+    identical: bool,
+    similarity_ppm: u32,
+}
+
+/// The pairs of two archive revisions, by symbol name as lineage pairs them,
+/// in the order of their right places.
+fn correlate(left: &Revision, right: &Revision, policy: Policy) -> Vec<Pair> {
+    let Ok(correspondence) = correspond::correlate::<Infallible, _>(
+        &left.functions,
+        &right.functions,
+        Names::Symbols,
+        policy,
+        &mut |_| Ok(()),
+    );
+    let mut pairs: Vec<Pair> = correspondence
+        .left()
+        .iter()
+        .filter_map(|answer| match &answer.outcome {
+            Outcome::Paired(paired) => Some(Pair {
+                left: answer.function.place(),
+                right: paired.counterpart.place(),
+                evidence: paired.evidence,
+                identical: paired.identical,
+                similarity_ppm: paired.similarity_ppm,
+            }),
+            Outcome::Unpaired { .. } => None,
+        })
+        .collect();
+    pairs.sort_by_key(|pair| pair.right);
+    pairs
 }
 
 fn revision(label: &str, functions: Vec<Function>) -> Revision {
@@ -232,7 +275,7 @@ fn archive_reader_extracts_functions_and_their_calls() {
                 symbol: callee,
                 addend: 0,
                 flags: RelocationFlags::Elf {
-                    r_type: R_RISCV_CALL,
+                    r_type: object::elf::RelocationType(R_RISCV_CALL),
                 },
             },
         )
@@ -452,6 +495,7 @@ fn the_pairing_chain_crosses_revisions_without_source_names() {
 fn body(name: &str, tokens: &[u64], calls: &[&str]) -> Function {
     Function {
         member: "0.o".to_owned(),
+        symbol: 1,
         name: name.to_owned(),
         size: 2 * tokens.len(),
         code: format!("{tokens:?}"),
@@ -1240,7 +1284,7 @@ fn the_correspondence_and_the_lineage_of_a_space_of_revisions_are_held() {
     let class = NameClass::Prefixes(vec!["g".to_owned(), "h".to_owned()]);
     let mut numbers = Numbers(0x1eaf);
     let mut digest = 0xcbf2_9ce4_8422_2325;
-    let mut evidence = [0_usize; 6];
+    let mut evidence = [0_usize; 7];
     for _ in 0..1500 {
         let family = Family::new(&mut numbers);
         let revisions = [
@@ -1254,11 +1298,15 @@ fn the_correspondence_and_the_lineage_of_a_space_of_revisions_are_held() {
                 for pair in &pairs {
                     evidence[match pair.evidence {
                         Evidence::SameName => 0,
-                        Evidence::ExactBody => 1,
-                        Evidence::CallGraph => 2,
-                        Evidence::Similar { .. } => 3,
-                        Evidence::Dominant { .. } => 4,
-                        Evidence::Neighbourhood { .. } => 5,
+                        Evidence::SameMemberName => 1,
+                        Evidence::SameDemangledName => {
+                            panic!("archive revisions pair by symbol names alone")
+                        }
+                        Evidence::ExactBody => 2,
+                        Evidence::CallGraph => 3,
+                        Evidence::Similar { .. } => 4,
+                        Evidence::Dominant { .. } => 5,
+                        Evidence::Neighbourhood { .. } => 6,
                     }] += 1;
                 }
                 digest = fnv(digest, format!("{pairs:?}\n").as_bytes());
@@ -1267,6 +1315,6 @@ fn the_correspondence_and_the_lineage_of_a_space_of_revisions_are_held() {
             digest = fnv(digest, format!("{lineage:?}\n").as_bytes());
         }
     }
-    assert_eq!(evidence, [18417, 8439, 7852, 4084, 6677, 760]);
-    assert_eq!(digest, 0x060e_c873_bc6d_611e, "{digest:#018x}");
+    assert_eq!(evidence, [18417, 0, 8441, 8130, 4135, 5159, 1069]);
+    assert_eq!(digest, 0xf43c_45cb_b45f_9aa9, "{digest:#018x}");
 }

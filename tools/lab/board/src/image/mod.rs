@@ -48,7 +48,10 @@
 //! receipt of another schema carries nothing, and the next write replaces
 //! it.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 use crate::Result;
 
@@ -92,27 +95,25 @@ pub struct Receipt {
 }
 
 impl Receipt {
-    /// The receipt a write of `snapshot` as `image` by `by` publishes: the
-    /// digests of exactly the bytes the write puts into flash.
-    pub fn of(snapshot: &Snapshot, image: &str, by: &str) -> Self {
-        let segments = snapshot
-            .segments
-            .iter()
-            .map(|segment| SegmentDigest {
-                offset: segment.offset,
-                description: segment.description.to_owned(),
-                sha256: segment.sha256.clone(),
-                bytes: segment.data.len() as u64,
-            })
-            .collect::<Vec<_>>();
-        Self {
+    /// The receipt a write of `snapshot` as `image` by `by` at `now`
+    /// publishes: the digests of exactly the bytes the write puts into
+    /// flash. A wall clock that names no time gives no receipt.
+    pub fn of(
+        snapshot: &Snapshot,
+        image: &str,
+        by: &str,
+        now: SystemTime,
+    ) -> std::result::Result<Self, oer_tools_os_durable::ClockError> {
+        let unix_millis = oer_tools_os_durable::unix_millis_at(now)?;
+        let segments = segments_of(snapshot);
+        Ok(Self {
             chip: snapshot.chip.clone(),
             image: image.to_owned(),
             digest: digest_of(&snapshot.chip, &segments),
             segments,
             by: by.to_owned(),
-            unix_millis: oer_tools_os_durable::unix_millis(),
-        }
+            unix_millis,
+        })
     }
 
     /// The digest of the segment `description` (`application`, ...).
@@ -121,6 +122,20 @@ impl Receipt {
             .iter()
             .find(|segment| segment.description == description)
     }
+}
+
+/// The segments of `snapshot`, each by its digest.
+fn segments_of(snapshot: &Snapshot) -> Vec<SegmentDigest> {
+    snapshot
+        .segments
+        .iter()
+        .map(|segment| SegmentDigest {
+            offset: segment.offset,
+            description: segment.description.to_owned(),
+            sha256: segment.sha256.clone(),
+            bytes: segment.data.len() as u64,
+        })
+        .collect()
 }
 
 /// The digest of a bundle of `chip` with `segments`: what [`carries`]
@@ -168,23 +183,28 @@ static COMMIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// The receipts of every board, in one directory.
 #[derive(Clone, Debug)]
 pub struct Store {
+    fs: crate::host::Files,
     directory: PathBuf,
 }
 
 impl Store {
-    /// The store in `directory`: a test's own.
-    pub fn at(directory: impl Into<PathBuf>) -> Self {
+    /// The store in `directory` of `fs`.
+    pub fn at(
+        fs: std::sync::Arc<dyn oer_tools_os_durable::FileSystem>,
+        directory: impl Into<PathBuf>,
+    ) -> Self {
         Self {
+            fs: crate::host::Files(fs),
             directory: directory.into(),
         }
     }
 
-    /// The user's store, `devices/` in the XDG data directory.
-    pub fn open() -> Result<Self> {
-        Ok(Self::at(oer_tools_os_durable::xdg::path(
-            oer_tools_os_durable::xdg::Base::Data,
-            "devices",
-        )?))
+    /// The user's store, `devices/` in the XDG data directory of `fs`.
+    pub fn open(fs: std::sync::Arc<dyn oer_tools_os_durable::FileSystem>) -> Result<Self> {
+        Ok(Self::at(
+            fs,
+            oer_tools_os_durable::xdg::path(oer_tools_os_durable::xdg::Base::Data, "devices")?,
+        ))
     }
 
     fn path(&self, id: &DeviceId) -> PathBuf {
@@ -194,7 +214,7 @@ impl Store {
     /// Forget the receipt of `id`: something wrote its flash past this
     /// crate, so what it runs is unknown and the next write replaces it.
     pub fn void(&self, id: &DeviceId) -> Result<()> {
-        match std::fs::remove_file(self.path(id)) {
+        match self.fs.0.remove_file(&self.path(id)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         }
@@ -209,7 +229,7 @@ impl Store {
 
     fn file(&self, id: &DeviceId) -> Result<Option<File>> {
         let path = self.path(id);
-        let bytes = match std::fs::read(&path) {
+        let bytes = match self.fs.0.read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
@@ -231,7 +251,7 @@ impl Store {
     /// Whether board `id`'s receipt is a JSON object of a schema other than
     /// [`SCHEMA`].
     fn of_another_schema(&self, id: &DeviceId) -> Result<bool> {
-        let bytes = match std::fs::read(self.path(id)) {
+        let bytes = match self.fs.0.read(&self.path(id)) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.into()),
@@ -250,9 +270,12 @@ impl Store {
         })
     }
 
-    /// Begin a write of the board `device`: publish [`State::Writing`]
-    /// with the board's next generation, which the write commits with.
-    fn begin(&self, device: &DeviceId, by: &str) -> Result<u64> {
+    /// Begin a write of the board `device` at `now`: publish
+    /// [`State::Writing`] with the board's next generation, which the write
+    /// commits with. A wall clock that names no time is refused before the
+    /// state is replaced.
+    fn begin(&self, device: &DeviceId, by: &str, now: SystemTime) -> Result<u64> {
+        let unix_millis = oer_tools_os_durable::unix_millis_at(now)?;
         let _commit = COMMIT
             .lock()
             .map_err(|_| "the receipt commit lock is poisoned")?;
@@ -274,7 +297,7 @@ impl Store {
             generation,
             State::Writing {
                 by: by.to_owned(),
-                unix_millis: oer_tools_os_durable::unix_millis(),
+                unix_millis,
             },
         )?;
         Ok(generation)
@@ -306,8 +329,10 @@ impl Store {
     }
 
     fn replace(&self, device: &DeviceId, generation: u64, state: State) -> Result<()> {
-        std::fs::create_dir_all(&self.directory)?;
+        // The replacement creates the receipts' directory, each new link
+        // synced.
         oer_tools_os_durable::atomic_json(
+            self.fs.0.as_ref(),
             &self.path(device),
             &File {
                 schema: SCHEMA,
@@ -315,7 +340,15 @@ impl Store {
                 generation,
                 state,
             },
-        )?;
+        )
+        .map_err(|error| match error {
+            // Not replaced, or replaced and not known to be durable: either
+            // fails this call.
+            error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+            | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+                Box::<dyn std::error::Error + Send + Sync>::from(error)
+            }
+        })?;
         Ok(())
     }
 }
@@ -391,8 +424,10 @@ fn usb_start(hold: bool, bundle: Start) -> Start {
 
 /// Write `bundle`, known as `image`, into the board `device` through
 /// `transport` for the command `by`: snapshot, invalidate, write the
-/// snapshot, publish the receipt. The one write of a board's flash.
+/// snapshot, publish the receipt. The one write of a board's flash; OpenOCD
+/// starts under `parent`.
 pub fn write<'a>(
+    parent: oer_tools_os_process::Parent,
     store: &'a Store,
     device: &'a DeviceId,
     bundle: &ImageBundle,
@@ -402,10 +437,13 @@ pub fn write<'a>(
 ) -> Result<Written<'a>> {
     // The bytes the receipt names are the bytes written: one read.
     let snapshot = bundle.snapshot()?;
-    let receipt = Receipt::of(&snapshot, image, by);
+    // The write's one read of the wall clock, for its receipt and its
+    // `Writing` state: a clock that names no time refuses before either.
+    let now = SystemTime::now();
+    let receipt = Receipt::of(&snapshot, image, by, now)?;
     // Before the flash changes: from here until the receipt, the board
     // carries nothing anyone may rely on.
-    let generation = store.begin(device, by)?;
+    let generation = store.begin(device, by, now)?;
     let pending = match transport {
         Transport::Usb {
             port,
@@ -421,7 +459,7 @@ pub fn write<'a>(
             // this write uses.
             let staging = tempfile::tempdir()?;
             let files = snapshot.materialize(staging.path())?;
-            crate::openocd::Openocd::locate()?.program(chip, device, &files)?;
+            crate::openocd::Openocd::locate(parent)?.program(chip, device, &files)?;
             Start::Reset
         }
     };
@@ -446,7 +484,8 @@ pub fn write<'a>(
 /// `Started` with the digest of the whole bundle, read once. The only basis
 /// for skipping a flash.
 pub fn carries(store: &Store, device: &DeviceId, bundle: &ImageBundle) -> Result<Option<Receipt>> {
-    let wanted = Receipt::of(&bundle.snapshot()?, "", "");
+    let snapshot = bundle.snapshot()?;
+    let wanted_digest = digest_of(&snapshot.chip, &segments_of(&snapshot));
     // A receipt of another schema (an older tool's) claims nothing this
     // store can compare: the board carries no known image, and the next
     // write replaces it. A damaged receipt stays an error.
@@ -455,7 +494,7 @@ pub fn carries(store: &Store, device: &DeviceId, bundle: &ImageBundle) -> Result
     }
     Ok(match store.state(device)? {
         Some(State::Started { receipt })
-            if receipt.chip == wanted.chip && receipt.digest == wanted.digest =>
+            if receipt.chip == snapshot.chip && receipt.digest == wanted_digest =>
         {
             Some(receipt)
         }

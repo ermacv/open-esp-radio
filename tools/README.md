@@ -6,7 +6,9 @@ its libraries and its program; the layout and its rules are
 
 ```text
 tools/
-  os/         operating-system bindings: processes, serial ports, durable files, toolchains
+  os/         operating-system bindings: processes, serial ports, durable files
+  repository/ what a tool knows of this repository: its checkout and Git, the pinned
+              toolchain's programs, the command tree every tool prints
   test/       the layer test (names, unsafe boundary) and the compile-fail test support
   analysis/   binary analysis: ELF, RV32 decoding, lifting, the program model;
               cli/ is `blobray`
@@ -14,23 +16,50 @@ tools/
   pins/       the vendor pins: artifacts/ reads and fetches them, cli/ is `cargo pins`
   regulatory/ `cargo regdb`: generate the regulatory domain tables from wireless-regdb
   registers/  the register model and its generation; cli/ is `cargo registers`
-  probe/      probe code generation and macros
   image/      the image pipeline: bundle format, build, checks, stack analysis, ESP-IDF; cli/ is `cargo fw`,
               linker/ the image linker rustc runs
-  lab/        the stand: boards, leases, power, router, fixtures; cli/ is `cargo stand`,
+  lab/        the stand: board/ the boards (their USB place, hub port, power, consoles,
+              writes), router/ the lab router and its SSH, leases, fixtures, records/ the
+              records the stand's programs exchange and store; cli/ is `cargo stand`,
               fixture/ the Linux fixture contract (a library), fixture-install/ the
               privileged installer and launchers, fixture-helpers/ the Linux helper
               programs, linux-net/ their provider
-  hil/        the host end of the HIL core: link/ the board's serial link, harness/ a
-              scenario program's life cycle, cli/ is `cargo hil` (scenarios: hil/scenarios/)
-  vendor/     the vendor comparison, lineage, provenance and the PHY archive audit; cli/ is
-              `cargo vendor-check`, scenario-cli/ the typed vendor scenarios and reviewer commands
+  hil/        link/ the host end of the HIL core, harness/ a scenario program's run,
+              cli/ is `cargo hil` (scenarios: hil/scenarios/)
+  vendor/     the ROM and library copies, lineage, provenance and the PHY archive audit; cli/ is
+              `cargo vendor-check`
 ```
 
 A program is one package: `main.rs` and its own modules. Code moves into a
 library of its domain only when a second program or a library needs it. A
 program called by name (a privileged helper, the linker) keeps that name
 with `[[bin]] name`. The aliases in `.cargo/config.toml` run the programs.
+
+A tool takes a registry crate as `<name> = { workspace = true }`, with its
+own `features` and `optional` beside it; the root manifest's
+`[workspace.dependencies]` states the crate once, under "The host tools'
+shared dependencies.", as an ordinary requirement of the locked version, or
+an exact one with its reason. `espflash` alone is stated by its two tools,
+as an ordinary requirement, because the layer test
+`the_workspace_has_no_esp_dependencies` keeps `esp*` crates out of the root
+manifest; any other version is updated by `cargo update -p <name>` and that
+one line of the table, and the lock is committed with it.
+
+## Dependency check
+
+[`deny.toml`](../deny.toml) states what the whole workspace may depend on:
+every advisory and yanked version is an error unless ignored with what
+removes it, each duplicate version is listed with who asks it, and crates
+come from crates.io alone. CI runs it on the `host` job; locally:
+
+```sh
+cargo install cargo-deny --locked --version 0.22.3 --root <dir>
+<dir>/bin/cargo-deny check -D warnings advisories bans sources
+```
+
+`-D warnings` turns a stale entry of `deny.toml`'s lists into an error. The
+advisory database is fetched into `$CARGO_HOME/advisory-dbs`, the default
+`deny.toml` keeps. Licences are not checked.
 
 ## Choose a task
 
@@ -43,13 +72,12 @@ with `[[bin]] name`. The aliases in `.cargo/config.toml` run the programs.
 | Audit a source-only PHY archive | [PHY archive audit](vendor/cli/PHY_ARCHIVE.md) |
 | Fetch pinned vendor inputs | [Pins library](pins/artifacts/README.md), `cargo pins` |
 | Share the stand: queue, leases, boards | [Arbiter](lab/arbiter/README.md), [board I/O](lab/board/STAND.md), `cargo stand --help` |
+| Read or change a record of the stand (a claim, a journal event, the status, a router operation) | [Lab records](lab/records/README.md) |
 | Run a HIL scenario | [`cargo hil`](hil/cli/README.md), [scenarios](../hil/README.md) |
 | Install Linux fixture software | [Fixture contract](lab/fixture/README.md) |
 | Report the missed mutants of a sans-IO pull request | [Mutation testing](#mutation-testing) |
 
-The typed vendor scenario library is `vendor/scenario/`; its CLI is
-`vendor/scenario-cli/` (`oer-tools-vendor-scenario-cli`). Host package paths
-are listed in the [workspace inventory](../docs/repository-layout.md#workspace-packages).
+Host package paths are listed in the [workspace inventory](../docs/repository-layout.md#workspace-packages).
 
 ## Mutation testing
 

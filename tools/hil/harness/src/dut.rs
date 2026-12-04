@@ -10,68 +10,77 @@
 //! one, and its line closes. That close is the restart itself, so the
 //! console is opened again, a bounded number of times, until another boot
 //! answers.
+//!
+//! A link the device lets go takes its diagnostic lines and its counters
+//! with it, so every link it lets go goes through [`Dut::let_go`], which
+//! keeps them for the runner: the lines until it prints the case's notes,
+//! the counters until it prints them at the end.
 
 use std::time::Duration;
 
-use oer_tools_hil_link::{Boot, Link, LinkError};
+use oer_tools_hil_link::{Boot, DeviceNotes, Link, LinkError};
 
 use crate::finish::Board;
+use crate::run::Counts;
 
-/// How long a reset boot may take to say Hello.
-const RESET_HELLO: Duration = Duration::from_secs(10);
-/// How often the console is opened again after a device's own restart,
-/// and the pause before each: the bound of a USB re-enumeration (a stand
-/// board comes back on USB 1.6 s after its power) many times over.
-const RESTART_REOPENS: usize = 20;
-const RESTART_PAUSE: Duration = Duration::from_millis(500);
+/// How the console of a stand's board is waited for after a reset or a
+/// restart: a reset boot may take 10 s to say Hello; after a device's own
+/// restart the console is opened again 20 times with 500 ms before each,
+/// the bound of a USB re-enumeration (a stand board comes back on USB 1.6 s
+/// after its power) many times over.
+pub(crate) const RECONNECT: Reconnect = Reconnect {
+    hello: Duration::from_secs(10),
+    reopens: 20,
+    pause: Duration::from_millis(500),
+};
+
+/// How a device's console is waited for after a reset or a restart.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reconnect {
+    /// How long a new boot may take to say Hello.
+    pub hello: Duration,
+    /// How often the console is opened again after a device's own restart,
+    /// and the pause before each.
+    pub reopens: usize,
+    pub pause: Duration,
+}
 
 pub(crate) struct Dut<'a> {
     link: Option<Link>,
+    /// The diagnostic lines of the links let go that the runner has not
+    /// taken yet, in order, and how many of them were lost.
+    notes: DeviceNotes,
+    /// What every link let go counted.
+    counts: Counts,
     /// The last boot seen while no link shows one.
     seen: Option<u64>,
     board: &'a dyn Board,
     image_crc32: u32,
     /// What the run's image was built with.
     built: oer_tools_image_bundle::BuildChoice,
-    hello: Duration,
-    /// The reopenings a device's own restart may take, and the pause
-    /// before each.
-    reopens: usize,
-    pause: Duration,
+    reconnect: Reconnect,
 }
 
 impl<'a> Dut<'a> {
     /// The device on `link` of `board`, running the image of `image_crc32`
-    /// built with `built`.
+    /// built with `built`, whose console is waited for as `reconnect` says.
     pub(crate) fn new(
         link: Option<Link>,
         board: &'a dyn Board,
         image_crc32: u32,
         built: oer_tools_image_bundle::BuildChoice,
+        reconnect: Reconnect,
     ) -> Self {
         Self {
             link,
+            notes: DeviceNotes::default(),
+            counts: Counts::default(),
             seen: None,
             board,
             image_crc32,
             built,
-            hello: RESET_HELLO,
-            reopens: RESTART_REOPENS,
-            pause: RESTART_PAUSE,
+            reconnect,
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_reopens(mut self, reopens: usize, pause: Duration) -> Self {
-        self.reopens = reopens;
-        self.pause = pause;
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_hello(mut self, hello: Duration) -> Self {
-        self.hello = hello;
-        self
     }
 
     pub(crate) fn image_crc32(&self) -> u32 {
@@ -89,6 +98,46 @@ impl<'a> Dut<'a> {
     pub(crate) fn into_link(self) -> Option<Link> {
         self.link
     }
+
+    /// The diagnostic lines not taken yet, in the order the device wrote
+    /// them: those of the links let go, then the running link's.
+    pub(crate) fn take_notes(&mut self) -> DeviceNotes {
+        let mut notes = std::mem::take(&mut self.notes);
+        if let Some(link) = &self.link {
+            append(&mut notes, link.take_notes());
+        }
+        notes
+    }
+
+    /// What every link of the device counted: those let go and the running
+    /// one.
+    pub(crate) fn counts(&self) -> Counts {
+        let mut counts = self.counts.clone();
+        if let Some(link) = &self.link {
+            counts.add(&link.health());
+        }
+        counts
+    }
+
+    /// Let `link` go, keeping its diagnostic lines and its counters for the
+    /// runner. Every link the device lets go goes through here.
+    fn let_go(&mut self, link: Link) {
+        append(&mut self.notes, link.take_notes());
+        self.counts.add(&link.health());
+    }
+
+    /// Let the running link go, if there is one.
+    fn let_go_running(&mut self) {
+        if let Some(link) = self.link.take() {
+            self.let_go(link);
+        }
+    }
+}
+
+/// `more` after `notes`.
+fn append(notes: &mut DeviceNotes, more: DeviceNotes) {
+    notes.lines.extend(more.lines);
+    notes.lost = notes.lost.saturating_add(more.lost);
 }
 
 /// Why a console's reopening did not continue on the running boot.
@@ -116,11 +165,6 @@ pub(crate) trait Device {
     /// opened again without a restart (its USB enumerated anew), and the
     /// reopenings that found no console before it.
     fn reopen_console(&mut self) -> Result<(Boot, usize), Reopening>;
-    /// Run `request` on the lab router under the run's lease.
-    fn router(
-        &self,
-        request: oer_tools_lab_client::protocol::RouterOperation,
-    ) -> Result<serde_json::Value, String>;
     /// What the image the device runs was built with.
     fn built(&self) -> &oer_tools_image_bundle::BuildChoice;
 }
@@ -138,7 +182,7 @@ impl Device for Dut<'_> {
         let previous = self.last_boot();
         self.seen = previous;
         // The rung needs the console the link holds.
-        self.link = None;
+        self.let_go_running();
         self.board.reset()?;
         self.reconnect(previous, "the reset")
     }
@@ -147,7 +191,7 @@ impl Device for Dut<'_> {
         let previous = self.last_boot();
         self.seen = previous;
         // The console opens again on the device's new boot.
-        self.link = None;
+        self.let_go_running();
         let what = "the device's restart";
         let (link, answered, _) = self.reopen(what)?;
         self.take(link, answered, previous, what)
@@ -156,10 +200,32 @@ impl Device for Dut<'_> {
     fn reopen_console(&mut self) -> Result<(Boot, usize), Reopening> {
         let previous = self.last_boot().ok_or(Reopening::NoRunningBoot)?;
         self.seen = Some(previous);
-        self.link = None;
+        self.let_go_running();
         let what = "the console's reopening";
         let (link, answered, reopenings) = self.reopen(what).map_err(Reopening::NoConsole)?;
         self.seen = link.running_boot_id().or(Some(previous));
+        match self.continued(answered, previous, what) {
+            Ok(boot) => {
+                self.link = Some(link);
+                Ok((boot, reopenings))
+            }
+            Err(refused) => {
+                self.let_go(link);
+                Err(refused)
+            }
+        }
+    }
+}
+
+impl Dut<'_> {
+    /// Whether `answered` on a reopened console is the running boot
+    /// `previous` of the built image.
+    fn continued(
+        &self,
+        answered: Result<Boot, LinkError>,
+        previous: u64,
+        what: &str,
+    ) -> Result<Boot, Reopening> {
         let boot =
             answered.map_err(|error| Reopening::NoConsole(format!("after {what}: {error}")))?;
         if boot.boot_id != previous {
@@ -174,46 +240,37 @@ impl Device for Dut<'_> {
                 boot.hello.image_crc32, self.image_crc32
             )));
         }
-        self.link = Some(link);
-        Ok((boot, reopenings))
+        Ok(boot)
     }
 
-    fn router(
-        &self,
-        request: oer_tools_lab_client::protocol::RouterOperation,
-    ) -> Result<serde_json::Value, String> {
-        self.board.router(request)
-    }
-}
-
-impl Dut<'_> {
     /// Open the console again, a bounded number of times with a pause before
     /// each, until one answers anything but a closed line: a board away from
     /// USB has no console to open yet, and a line that closes is the old
     /// console's. The link, what it answered, and the reopenings before it.
     fn reopen(&mut self, what: &str) -> Result<(Link, Result<Boot, LinkError>, usize), String> {
         let mut last = String::from("no reopening was made");
-        for reopening in 0..self.reopens {
+        for reopening in 0..self.reconnect.reopens {
             let link = match self.board.connect() {
                 Ok(link) => link,
                 Err(error) => {
                     last = error;
-                    std::thread::sleep(self.pause);
+                    std::thread::sleep(self.reconnect.pause);
                     continue;
                 }
             };
-            let answered = link.boot(self.hello);
+            let answered = link.boot(self.reconnect.hello);
             if let Err(error @ LinkError::Transport(_)) = &answered {
                 self.seen = link.running_boot_id().or(self.seen);
                 last = error.to_string();
-                std::thread::sleep(self.pause);
+                self.let_go(link);
+                std::thread::sleep(self.reconnect.pause);
                 continue;
             }
             return Ok((link, answered, reopening));
         }
         Err(format!(
             "after {what}: no console answered within {} reopenings: {last}",
-            self.reopens
+            self.reconnect.reopens
         ))
     }
 
@@ -221,7 +278,7 @@ impl Dut<'_> {
     /// when another boot answers than `previous` and runs the built image.
     fn reconnect(&mut self, previous: Option<u64>, what: &str) -> Result<Boot, String> {
         let link = self.board.connect()?;
-        let answered = link.boot(self.hello);
+        let answered = link.boot(self.reconnect.hello);
         self.take(link, answered, previous, what)
     }
 
@@ -236,7 +293,13 @@ impl Dut<'_> {
     ) -> Result<Boot, String> {
         // A frame names its boot also when the boot's Hello does not come.
         self.seen = link.running_boot_id().or(previous);
-        let boot = answered.map_err(|error| format!("after {what}: {error}"))?;
+        let boot = match answered {
+            Ok(boot) => boot,
+            Err(error) => {
+                self.let_go(link);
+                return Err(format!("after {what}: {error}"));
+            }
+        };
         if previous == Some(boot.boot_id) {
             // The device runs on: its link serves the cases that follow.
             self.link = Some(link);
@@ -246,6 +309,7 @@ impl Dut<'_> {
             ));
         }
         if boot.hello.image_crc32 != self.image_crc32 {
+            self.let_go(link);
             return Err(format!(
                 "after {what} the board runs image {:08x}, not the built {:08x}",
                 boot.hello.image_crc32, self.image_crc32

@@ -10,16 +10,19 @@ description = "The Linux fixture contract of the HIL stand: versioned provisioni
 
 [dependencies]
 oer-tools-os-durable = { path = "../../os/durable" }
-clap = { version = "4.5", features = ["derive"] }
-libc = "0.2"
-rustix = { version = "1.1.6", features = ["fs", "process", "event", "time"] }
+clap = { workspace = true, features = ["derive"] }
+libc = { workspace = true }
+rustix = { workspace = true, features = ["fs", "process", "event", "time"] }
 oer-tools-os-process = { path = "../../os/process" }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-sha2 = "0.10"
-tempfile = "3"
+oer-tools-repository-checkout = { path = "../../repository/checkout" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
 
 [dev-dependencies]
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 oer-portable-clock = { path = "../../../portable/clock" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }

@@ -74,16 +74,16 @@ enum Check {
         output: Option<PathBuf>,
     },
 }
-fn run() -> oer_tools_registers_generate::Result<()> {
+fn run(parent: oer_tools_os_process::Parent) -> oer_tools_registers_generate::Result<()> {
     let _signals = oer_tools_os_process::install_signal_handlers()?;
-    let ctx = oer_tools_os_process::Checkout::discover("registers")?;
+    let ctx = oer_tools_repository_checkout::Checkout::discover("registers")?;
     match Cli::parse().command {
         Command::Validate { chip } => {
             oer_tools_registers_generate::validate(&ctx.root, &chip)?;
             println!("register model of {chip} valid");
         }
         Command::Generate { chip, check } => {
-            oer_tools_registers_generate::generate(&ctx.root, &chip, check)?;
+            oer_tools_registers_generate::generate(parent, &ctx.root, &chip, check)?;
             println!(
                 "register outputs of {chip} {}",
                 if check { "verified" } else { "written" }
@@ -99,6 +99,7 @@ fn run() -> oer_tools_registers_generate::Result<()> {
             output,
         } => {
             oer_tools_registers_generate::signatures::run(
+                parent,
                 &ctx,
                 oer_tools_registers_generate::signatures::Options {
                     chip,
@@ -112,7 +113,7 @@ fn run() -> oer_tools_registers_generate::Result<()> {
             )?;
         }
         Command::SignatureFixtures { clang } => {
-            oer_tools_registers_generate::signatures::record_fixtures(&clang)?;
+            oer_tools_registers_generate::signatures::record_fixtures(parent, &clang)?;
             println!("signature fixtures recorded");
         }
         Command::Check(Check::Inventory { chip, output }) => {
@@ -121,12 +122,18 @@ fn run() -> oer_tools_registers_generate::Result<()> {
     }
     Ok(())
 }
-fn main() -> std::process::ExitCode {
-    if oer_tools_os_command_tree::requested() {
+fn main() -> oer_tools_os_process::stub::Role<std::process::ExitCode> {
+    oer_tools_os_process::route(registers)
+}
+
+fn registers(parent: oer_tools_os_process::Parent) -> std::process::ExitCode {
+    if oer_tools_repository_command_tree::requested() {
         use clap::CommandFactory as _;
-        let tree =
-            oer_tools_os_command_tree::command_tree(&Cli::command(), &[String::from("registers")]);
-        return match oer_tools_os_command_tree::json(&tree) {
+        let tree = oer_tools_repository_command_tree::command_tree(
+            &Cli::command(),
+            &[String::from("registers")],
+        );
+        return match oer_tools_repository_command_tree::json(&tree) {
             Ok(json) => {
                 println!("{json}");
                 std::process::ExitCode::SUCCESS
@@ -137,7 +144,7 @@ fn main() -> std::process::ExitCode {
             }
         };
     }
-    match run() {
+    match run(parent) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("register publication failed: {e}");

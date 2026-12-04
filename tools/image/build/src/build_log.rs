@@ -5,14 +5,17 @@ use std::{
     error::Error,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
 };
+
+use oer_tools_os_process::{Parent, Program, Stream};
 
 use crate::Result;
 
 /// The log of one image build: every step's standard error, as the terminal
 /// also shows it, so a failure's cause survives the caller's terminal.
 pub struct BuildLog {
+    /// The parent of the steps it runs.
+    parent: Parent,
     path: PathBuf,
 }
 
@@ -35,9 +38,10 @@ impl Error for BuildStepFailed {}
 
 impl BuildLog {
     /// Start an empty log at `path`.
-    pub fn create(path: &Path) -> Result<Self> {
+    pub fn create(parent: Parent, path: &Path) -> Result<Self> {
         fs::write(path, b"")?;
         Ok(Self {
+            parent,
             path: path.to_owned(),
         })
     }
@@ -55,12 +59,12 @@ impl BuildLog {
 
     /// Run `command` as the step `description`, copying its standard error
     /// to the terminal and the log.
-    pub fn run(&self, command: &mut Command, description: &str) -> Result<()> {
+    pub fn run(&self, command: &mut Program, description: &str) -> Result<()> {
         use std::io::BufRead as _;
         eprintln!("==> {description}");
         self.append(&format!("==> {description}\n"))?;
-        command.stderr(Stdio::piped());
-        let mut child = oer_tools_os_process::owned::Child::spawn(command)?;
+        command.stderr(Stream::piped());
+        let mut child = oer_tools_os_process::owned::Child::spawn(self.parent, command)?;
         let stderr = child
             .take_stderr()
             .ok_or("the build step has no standard error")?;
@@ -81,7 +85,10 @@ impl BuildLog {
             }
             lines
         });
-        let status = child.wait_timeout(Some(std::time::Duration::from_secs(30 * 60)))?;
+        let status = child.wait_until(oer_tools_os_process::deadline::Deadline::after(
+            std::time::Instant::now(),
+            std::time::Duration::from_secs(30 * 60),
+        ))?;
         let lines = copier.join().unwrap_or_default();
         if !status.success() {
             return Err(BuildStepFailed {

@@ -50,7 +50,8 @@ whole-word reset writes are not uses. Unknown reset or stored value remains
 unknown unless an explicit replacement mask establishes use.
 
 The check writes `target/register-inventory/<chip>/report.txt` and `report.json`
-before failing on used bits without fields. The JSON envelope is schema 1;
+before failing on used bits without fields. The JSON envelope is schema 2 (a
+blocked function's coverage gap carries its `reason`);
 `analysis_resources` records the `register-inventory` profile, effective limits,
 work and admitted-memory usage, and typed affected events, functions and records.
 Counters are merged across disjoint inputs while call summaries still see the

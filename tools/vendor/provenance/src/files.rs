@@ -26,18 +26,18 @@ pub struct Files {
 
 impl Files {
     /// The Git checkout at `root` when it holds `.git`, otherwise every file
-    /// below `root`.
-    pub fn load(root: &Path) -> Result<Self> {
+    /// below `root`; Git starts under `parent`.
+    pub fn load(parent: oer_tools_os_process::Parent, root: &Path) -> Result<Self> {
         if root.join(".git").exists() {
-            Self::from_git(root)
+            Self::from_git(parent, root)
         } else {
             Self::from_dir(root)
         }
     }
 
-    fn from_git(root: &Path) -> Result<Self> {
+    fn from_git(parent: oer_tools_os_process::Parent, root: &Path) -> Result<Self> {
         let list = |arguments: &[&str]| -> Result<Vec<String>> {
-            let output = oer_tools_os_process::git::output(root, arguments)
+            let output = oer_tools_repository_checkout::git::output(parent, root, arguments)
                 .map_err(|error| format!("git ls-files failed: {error}"))?;
             let listing = String::from_utf8(output)
                 .map_err(|_| "git ls-files printed a non-UTF-8 path".to_owned())?;

@@ -157,18 +157,22 @@ impl Application {
 
 /// Build `spec`: the staged pipeline of its chip, with the instrumentation
 /// classes and the task-stack declaration its application makes.
-pub fn build(spec: &ImageSpec) -> Result<oer_tools_image_bundle::ImageBundle> {
+pub fn build(
+    parent: oer_tools_os_process::Parent,
+    spec: &ImageSpec,
+) -> Result<oer_tools_image_bundle::ImageBundle> {
     let profile = profile(&spec.root, &spec.chip)?;
     let instrumentation =
-        instrumentation::Instrumentation::declared(&spec.root, &spec.application)?;
-    let task_stack = task_stack::declared(&spec.root, &spec.application.package)?;
+        instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
+    let task_stack = task_stack::declared(parent, &spec.root, &spec.application.package)?;
     let critical_section_hart =
-        critical_section::declared(&spec.root, &spec.application.package, &profile)?;
-    let harts = harts::declared(&spec.root, &spec.application, &profile)?;
-    let irq_stacks = irq_stack::declared(&spec.root, &spec.application.package, &profile)?;
-    let panics = panic_budget::declared(&spec.root, &spec.application.package)?;
-    let hot = hot::declared(&spec.root, &spec.application.package)?;
+        critical_section::declared(parent, &spec.root, &spec.application.package, &profile)?;
+    let harts = harts::declared(parent, &spec.root, &spec.application, &profile)?;
+    let irq_stacks = irq_stack::declared(parent, &spec.root, &spec.application.package, &profile)?;
+    let panics = panic_budget::declared(parent, &spec.root, &spec.application.package)?;
+    let hot = hot::declared(parent, &spec.root, &spec.application.package)?;
     staged::build(
+        parent,
         spec,
         &profile,
         staged::Declared {
@@ -180,7 +184,7 @@ pub fn build(spec: &ImageSpec) -> Result<oer_tools_image_bundle::ImageBundle> {
             panics: &panics,
             hot,
         },
-        staged::cargo,
+        |input, bundle| staged::cargo(parent, input, bundle),
     )
 }
 
@@ -204,20 +208,25 @@ impl RuntimeCheck {
 /// image build's target, features and compiler configuration, without code
 /// generation, in its compile cache. Lints that need monomorphization
 /// (`large_assignments`) and the link-time gates still need [`build`].
-pub fn check(spec: &ImageSpec, check: RuntimeCheck) -> Result<()> {
+pub fn check(
+    parent: oer_tools_os_process::Parent,
+    spec: &ImageSpec,
+    check: RuntimeCheck,
+) -> Result<()> {
     // A type check makes no ELF: a requested check would pass unexamined.
     if spec.checks.is_some() {
         return Err("a runtime check builds no image; its gates need a build".into());
     }
     let profile = profile(&spec.root, &spec.chip)?;
-    let harts = harts::declared(&spec.root, &spec.application, &profile)?;
+    let harts = harts::declared(parent, &spec.root, &spec.application, &profile)?;
     let policy = StackPolicy::load(&spec.root.join(&spec.stack_policy))?.for_image(&harts)?;
     let instrumentation =
-        instrumentation::Instrumentation::declared(&spec.root, &spec.application)?;
+        instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
     let cache = compile_cache(&spec.root, &instrumentation);
     // The image linker the flags name is this checkout's.
-    let _cache = crate::compiler::lock_compile_cache(&cache)?;
+    let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
     let mut command = runtime_command(
+        parent,
         spec,
         &profile,
         check.subcommand(),
@@ -225,16 +234,17 @@ pub fn check(spec: &ImageSpec, check: RuntimeCheck) -> Result<()> {
         &instrumentation,
     )?;
     command.env("CARGO_TARGET_DIR", &cache);
-    cargo::ensure_fetched(&spec.root)?;
+    cargo::ensure_fetched(parent, &spec.root)?;
     // Through the shared runner, so a caller's output policy (xtask logs
     // child output by default) applies to the type check too.
-    oer_tools_os_process::run(&mut command).map_err(|error| {
+    oer_tools_os_process::run(parent, &mut command).map_err(|error| {
         format!(
             "the {} runtime {} failed: {error}",
             spec.application.package,
             check.subcommand()
         )
     })?;
+    cache_lock.release()?;
     Ok(())
 }
 
@@ -254,14 +264,15 @@ pub fn profile(root: &Path, chip: &str) -> Result<oer_tools_chip_profile::Profil
 /// application package for the chip's target with the firmware profile, its
 /// features alone, against the committed pins.
 fn runtime_command(
+    parent: oer_tools_os_process::Parent,
     spec: &ImageSpec,
     profile: &oer_tools_chip_profile::Profile,
     subcommand: &str,
     policy: &StackPolicy,
     instrumentation: &instrumentation::Instrumentation,
-) -> Result<std::process::Command> {
+) -> Result<oer_tools_os_process::Program> {
     let application = &spec.application;
-    let mut command = cargo::command();
+    let mut command = cargo::command(parent);
     command
         .current_dir(&spec.root)
         .arg(subcommand)
@@ -291,6 +302,7 @@ fn runtime_command(
     }
     zeroed_inputs(&mut command, profile);
     crate::compiler::configure(
+        parent,
         &mut command,
         &crate::compiler::of_policy(
             policy,
@@ -307,7 +319,7 @@ fn runtime_command(
 /// Hand the image linker the chip's runtime layout of an image on the
 /// application entry, whose build script names no chip: the arguments a
 /// chip's layout crate prints for a probe or the bootstrap.
-fn runtime_link(command: &mut std::process::Command, spec: &ImageSpec) -> Result<()> {
+fn runtime_link(command: &mut oer_tools_os_process::Program, spec: &ImageSpec) -> Result<()> {
     let entry_feature = format!("oer/{}", spec.chip);
     if !spec.application.features.contains(&entry_feature) {
         return Ok(());
@@ -350,7 +362,7 @@ fn runtime_link(command: &mut std::process::Command, spec: &ImageSpec) -> Result
 /// Hand the image linker the input sections the chip's staged boot zeroes,
 /// which it refuses initialized bytes in.
 pub(crate) fn zeroed_inputs(
-    command: &mut std::process::Command,
+    command: &mut oer_tools_os_process::Program,
     profile: &oer_tools_chip_profile::Profile,
 ) {
     command.env(crate::compiler::ZEROED_INPUTS_ENV, profile.zeroed_inputs());
@@ -363,7 +375,7 @@ pub fn host_build_root() -> Result<PathBuf> {
     // never into the host's shared build root.
     #[cfg(test)]
     if std::env::var_os(crate::compiler::BUILD_ROOT_ENV).is_none_or(|root| root.is_empty()) {
-        return Ok(oer_tools_os_process::built_root().join("target/test-build-root"));
+        return Ok(oer_tools_repository_checkout::built_root().join("target/test-build-root"));
     }
     crate::compiler::host_build_root()
 }
@@ -383,6 +395,22 @@ pub(crate) fn linker_cache(root: &Path) -> PathBuf {
 }
 
 pub use crate::compiler::seed_build_cache;
+
+/// The output of `command`, a program that ends by itself, without
+/// interpreting its status: its standard input closed, both outputs read
+/// whole.
+pub(crate) fn output(
+    parent: oer_tools_os_process::Parent,
+    command: &mut oer_tools_os_process::Program,
+) -> Result<std::process::Output> {
+    use oer_tools_os_process::Stream;
+    command
+        .stdin(Stream::null())
+        .stdout(Stream::piped())
+        .stderr(Stream::piped());
+    oer_tools_os_process::owned::Child::spawn(parent, command)?
+        .wait_with_output_until(oer_tools_os_process::deadline::Deadline::never())
+}
 
 /// Copy `source` to `target` unless `target` already holds the same bytes, so
 /// that an unchanged file keeps the timestamp Cargo compares.
@@ -466,8 +494,17 @@ pub(crate) fn apply_outcome(
         return Ok(());
     }
     oer_tools_os_durable::atomic_json(
+        &oer_tools_os_durable::Host,
         &bundle.path(oer_tools_image_bundle::files::CHECKS),
         &bundle.checks,
-    )?;
+    )
+    .map_err(|error| match error {
+        // Not replaced, or replaced and not known to be durable: either
+        // fails this call.
+        error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
+        | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
+            Box::<dyn std::error::Error + Send + Sync>::from(error)
+        }
+    })?;
     Err(format!("requested checks did not pass: {}", failed.join("; ")).into())
 }

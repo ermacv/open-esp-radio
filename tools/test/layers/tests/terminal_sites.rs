@@ -21,9 +21,11 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::{Attribute, ReturnType, Type, spanned::Spanned, visit::Visit};
 
@@ -91,17 +93,25 @@ fn never(output: &ReturnType) -> bool {
     matches!(output, ReturnType::Type(_, ty) if matches!(**ty, Type::Never(_)))
 }
 
-fn sources(directory: &Path, files: &mut Vec<PathBuf>) {
-    if !directory.exists() {
+/// What `path` names, through a symbolic link; `None` where nothing answers.
+fn kind(fs: &dyn FileSystem, path: &Path) -> Option<Kind> {
+    fs.metadata(path).ok().map(|metadata| metadata.kind)
+}
+
+fn read_to_string(fs: &dyn FileSystem, path: &Path) -> io::Result<String> {
+    String::from_utf8(fs.read(path)?)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+fn sources(fs: &dyn FileSystem, directory: &Path, files: &mut Vec<PathBuf>) {
+    if kind(fs, directory).is_none() {
         return;
     }
-    for entry in std::fs::read_dir(directory).expect("read source directory") {
-        let entry = entry.expect("source entry");
-        let path = entry.path();
-        if path.is_dir() {
-            if !["target", ".git", "tests"].contains(&entry.file_name().to_string_lossy().as_ref())
-            {
-                sources(&path, files);
+    for name in fs.read_dir(directory).expect("read source directory") {
+        let path = directory.join(&name);
+        if kind(fs, &path) == Some(Kind::Directory) {
+            if !["target", ".git", "tests"].contains(&name.to_string_lossy().as_ref()) {
+                sources(fs, &path, files);
             }
         } else if path.extension().is_some_and(|extension| extension == "rs")
             && path
@@ -592,6 +602,7 @@ fn pattern_name(pat: &syn::Pat) -> String {
 }
 
 fn modules(
+    fs: &dyn FileSystem,
     items: &[syn::Item],
     module_dir: &Path,
     path_dir: &Path,
@@ -618,7 +629,7 @@ fn modules(
             scope.push(item.ident.to_string());
             if let Some((_, items)) = &item.content {
                 let directory = module_dir.join(item.ident.to_string());
-                modules(items, &directory, &directory, &scope, found);
+                modules(fs, items, &directory, &directory, &scope, found);
             } else {
                 let explicit = item.attrs.iter().find_map(|attr| {
                     if let syn::Meta::NameValue(meta) = &attr.meta
@@ -635,14 +646,14 @@ fn modules(
                 });
                 let path = explicit.unwrap_or_else(|| {
                     let file = module_dir.join(format!("{}.rs", item.ident));
-                    if file.exists() {
+                    if kind(fs, &file).is_some() {
                         file
                     } else {
                         module_dir.join(item.ident.to_string()).join("mod.rs")
                     }
                 });
                 // Generated modules are outside this source inventory.
-                if path.is_file() && !path.ends_with("pac/src/generated.rs") {
+                if kind(fs, &path) == Some(Kind::File) && !path.ends_with("pac/src/generated.rs") {
                     found.push((path, None, scope));
                 }
             }
@@ -661,30 +672,31 @@ fn image_file(path: &str) -> bool {
         || path.starts_with("chips/esp32s31/platform/bootstrap/")
 }
 
-fn scan(root: &Path) -> ScannedSites {
-    let root = root.canonicalize().expect("source root");
+/// The terminal sites of the tree `fs` holds below `root`.
+fn scan(fs: &dyn FileSystem, root: &Path) -> ScannedSites {
+    let root = fs.canonicalize(root).expect("source root");
     let mut files = Vec::new();
     for directory in ["chips", "examples", "hil", "oer", "portable", "protocols"] {
-        sources(&root.join(directory), &mut files);
+        sources(fs, &root.join(directory), &mut files);
     }
     let packages: BTreeSet<_> = files
         .iter()
         .filter_map(|path| {
             path.ancestors()
                 .skip(1)
-                .find(|directory| directory.join("Cargo.toml").is_file())
+                .find(|directory| kind(fs, &directory.join("Cargo.toml")) == Some(Kind::File))
                 .map(Path::to_path_buf)
         })
         .collect();
     let mut pending = Vec::new();
     for package in packages {
         let manifest: toml::Table = toml::from_str(
-            &std::fs::read_to_string(package.join("Cargo.toml")).expect("package manifest"),
+            &read_to_string(fs, &package.join("Cargo.toml")).expect("package manifest"),
         )
         .expect("manifest parses");
         for name in ["src/lib.rs", "src/main.rs"] {
             let file = package.join(name);
-            if file.is_file() {
+            if kind(fs, &file) == Some(Kind::File) {
                 let directory = file.parent().expect("crate root directory").to_path_buf();
                 pending.push((file, Some(directory), vec!["crate".into()]));
             }
@@ -711,7 +723,7 @@ fn scan(root: &Path) -> ScannedSites {
     let mut sites = ScannedSites::new();
     let mut visited = BTreeSet::new();
     while let Some((path, included_module_dir, scope)) = pending.pop() {
-        let path = path.canonicalize().expect("module path");
+        let path = fs.canonicalize(&path).expect("module path");
         if !visited.insert((path.clone(), scope.clone())) {
             continue;
         }
@@ -719,7 +731,7 @@ fn scan(root: &Path) -> ScannedSites {
             .strip_prefix(&root)
             .expect("source below root")
             .to_string_lossy();
-        let source = std::fs::read_to_string(&path).expect("read Rust source");
+        let source = read_to_string(fs, &path).expect("read Rust source");
         let parsed = syn::parse_file(&source).unwrap_or_else(|error| panic!("{file}: {error}"));
         if test_only(&parsed.attrs) {
             continue;
@@ -735,7 +747,7 @@ fn scan(root: &Path) -> ScannedSites {
         } else {
             parent.join(path.file_stem().expect("source stem"))
         };
-        modules(&parsed.items, &module_dir, parent, &scope, &mut pending);
+        modules(fs, &parsed.items, &module_dir, parent, &scope, &mut pending);
         let mut imports = Imports::default();
         imports.visit_file(&parsed);
         let mut scanner = Scanner {
@@ -863,7 +875,7 @@ fn differences(actual: &ScannedSites, recorded: &Sites) -> Vec<String> {
 #[test]
 fn terminal_registry_matches_source() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let actual = scan(&root);
+    let actual = scan(&Host, &root);
     let recorded =
         registry(include_str!("../terminal-sites.toml")).expect("valid terminal registry");
     assert_eq!(
@@ -905,11 +917,11 @@ fn every_hardware_proof_is_cited_at_its_site_and_every_citation_has_a_proof() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut files = Vec::new();
     for directory in ["chips", "hil", "oer", "portable", "protocols"] {
-        sources(&root.join(directory), &mut files);
+        sources(&Host, &root.join(directory), &mut files);
     }
     let cited = files
         .iter()
-        .flat_map(|file| cited_proofs(&std::fs::read_to_string(file).expect("readable source")))
+        .flat_map(|file| cited_proofs(&read_to_string(&Host, file).expect("readable source")))
         .collect();
     let document: toml::Value =
         toml::from_str(include_str!("../terminal-sites.toml")).expect("valid terminal registry");
@@ -1007,7 +1019,7 @@ fn metadata_requires_an_admitted_owner_and_fault_class() {
         "{ owner = 'hil/probes/esp32s31-boot-smoke', classes = [] }",
         "{ owner = 'hil/probes/esp32s31-boot-smoke', classes = ['impossible-because-named-fault'] }",
         "{ owner = 'hil/probes/esp32s31-boot-smoke', classes = ['hardware-impossible'] }",
-        "{ owner = 'hil/probes/esp32s31-radio-root', classes = ['rust-panic'] }",
+        "{ owner = 'hil/probes/esp32s31-peer-overdue', classes = ['rust-panic'] }",
     ] {
         assert!(registry(&format!("version = 1\n[sites]\n'hil/probes/esp32s31-boot-smoke/src/main.rs:crate::run:panic-macro:panic:1' = {metadata}\n")).is_err());
     }
@@ -1016,28 +1028,31 @@ fn metadata_requires_an_admitted_owner_and_fault_class() {
 
 #[test]
 fn source_addition_deletion_and_file_removal_require_registry_changes() {
-    let root = tempfile::tempdir().expect("source fixture");
-    let package = root.path().join("examples/fixture");
-    std::fs::create_dir_all(package.join("src")).expect("fixture source directory");
-    std::fs::write(package.join("Cargo.toml"), "[package]\nname = 'fixture'\n")
-        .expect("fixture manifest");
-    std::fs::write(
-        package.join("src/main.rs"),
-        "include!(\"entry.rs\");\n#[cfg(test)] mod tests;\n",
+    let fs = Memory::new();
+    let root = Path::new("/tree");
+    let package = root.join("examples/fixture");
+    fs.put(
+        &package.join("Cargo.toml"),
+        b"[package]\nname = 'fixture'\n",
+    )
+    .expect("fixture manifest");
+    fs.put(
+        &package.join("src/main.rs"),
+        b"include!(\"entry.rs\");\n#[cfg(test)] mod tests;\n",
     )
     .expect("root");
-    std::fs::write(
-        package.join("src/tests.rs"),
-        "fn excluded() { panic!(\"test\"); }",
+    fs.put(
+        &package.join("src/tests.rs"),
+        b"fn excluded() { panic!(\"test\"); }",
     )
     .expect("test module");
     let source = package.join("src/entry.rs");
-    std::fs::write(
+    fs.put(
         &source,
-        "fn end() -> ! { runtime::reset_recording::<Port>(|_| ()) }\n",
+        b"fn end() -> ! { runtime::reset_recording::<Port>(|_| ()) }\n",
     )
     .expect("terminal source");
-    let original_scan = scan(root.path());
+    let original_scan = scan(&fs, root);
     let original: Sites = original_scan.keys().cloned().collect();
     assert_eq!(
         original.len(),
@@ -1045,28 +1060,30 @@ fn source_addition_deletion_and_file_removal_require_registry_changes() {
         "literal include is scanned, test module is excluded"
     );
     assert!(differences(&original_scan, &original).is_empty());
-    std::fs::write(
+    fs.put(
         &source,
-        "\n    fn end() -> ! { runtime::reset_recording::<Port>(|_| ()) }\n",
+        b"\n    fn end() -> ! { runtime::reset_recording::<Port>(|_| ()) }\n",
     )
     .expect("shift line and column above the sites");
-    let shifted = scan(root.path());
+    let shifted = scan(&fs, root);
     assert!(differences(&shifted, &original).is_empty());
     assert_ne!(
         shifted, original_scan,
         "navigation coordinates stay current"
     );
-    std::fs::write(&source, "fn end() -> ! { runtime::reset_recording::<Port>(|_| ()) }\nfn extra() { runtime::reset_recording::<Port>(|_| ()); }\n").expect("new site");
-    let added = differences(&scan(root.path()), &original);
+    fs.put(&source, b"fn end() -> ! { runtime::reset_recording::<Port>(|_| ()) }\nfn extra() { runtime::reset_recording::<Port>(|_| ()); }\n").expect("new site");
+    let added = differences(&scan(&fs, root), &original);
     assert_eq!(added.len(), 1);
     assert!(added[0].starts_with("unregistered:"));
-    std::fs::write(&source, "fn end() -> ! { loop {} }\n").expect("remove call");
-    let removed = differences(&scan(root.path()), &original);
+    fs.put(&source, b"fn end() -> ! { loop {} }\n")
+        .expect("remove call");
+    let removed = differences(&scan(&fs, root), &original);
     assert_eq!(removed.len(), 1);
     assert!(removed[0].starts_with("stale:"));
-    std::fs::write(package.join("src/main.rs"), "fn main() {}\n").expect("remove inclusion");
-    std::fs::remove_file(source).expect("remove terminal source");
-    assert_eq!(differences(&scan(root.path()), &original).len(), 2);
+    fs.put(&package.join("src/main.rs"), b"fn main() {}\n")
+        .expect("remove inclusion");
+    fs.remove_file(&source).expect("remove terminal source");
+    assert_eq!(differences(&scan(&fs, root), &original).len(), 2);
 }
 
 #[test]
@@ -1192,26 +1209,31 @@ fn enclosing_items_distinguish_methods_and_number_only_identical_sites() {
 
 #[test]
 fn module_paths_follow_inline_modules_path_attributes_and_includes() {
-    let root = tempfile::tempdir().expect("source fixture");
-    let package = root.path().join("examples/fixture");
+    let fs = Memory::new();
+    let root = Path::new("/tree");
+    let package = root.join("examples/fixture");
     let src = package.join("src");
-    std::fs::create_dir_all(src.join("outer")).expect("module directory");
-    std::fs::write(package.join("Cargo.toml"), "[package]\nname = 'fixture'\n")
-        .expect("fixture manifest");
-    std::fs::write(
-        src.join("main.rs"),
-        "mod outer; mod inline { fn run() { panic!(); } }",
+    fs.put(
+        &package.join("Cargo.toml"),
+        b"[package]\nname = 'fixture'\n",
+    )
+    .expect("fixture manifest");
+    fs.put(
+        &src.join("main.rs"),
+        b"mod outer; mod inline { fn run() { panic!(); } }",
     )
     .expect("crate root");
-    std::fs::write(
-        src.join("outer.rs"),
-        "#[path = \"different.rs\"] mod named;",
+    fs.put(
+        &src.join("outer.rs"),
+        b"#[path = \"different.rs\"] mod named;",
     )
     .expect("out-of-line module");
-    std::fs::write(src.join("different.rs"), "include!(\"included.rs\");")
+    fs.put(&src.join("different.rs"), b"include!(\"included.rs\");")
         .expect("explicit module path");
-    std::fs::write(src.join("included.rs"), "fn run() { panic!(); }").expect("included source");
-    let actual = scan(root.path());
+    fs.put(&src.join("included.rs"), b"fn run() { panic!(); }")
+        .expect("included source");
+    fs.create_dir(&src.join("outer")).expect("module directory");
+    let actual = scan(&fs, root);
     assert_eq!(
         actual.into_keys().collect::<Sites>(),
         Sites::from([

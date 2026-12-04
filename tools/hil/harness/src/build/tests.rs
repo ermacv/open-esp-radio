@@ -114,8 +114,8 @@ fn a_bare_feature_is_refused_for_several_devices_and_kept_for_one() {
 
 #[test]
 fn a_feature_for_a_role_the_scenario_lacks_is_refused() {
-    let refused = features(&["router=small-ring"]).unwrap_err();
-    assert!(refused.contains("no role `router`"), "{refused}");
+    let refused = features(&["relay=small-ring"]).unwrap_err();
+    assert!(refused.contains("no role `relay`"), "{refused}");
     let refused = RoleFeatures::parse(&ONE, &["receiver=x".to_owned()]).unwrap_err();
     assert!(refused.contains("no role `receiver`"), "{refused}");
 }

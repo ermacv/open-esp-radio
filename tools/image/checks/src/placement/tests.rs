@@ -238,27 +238,29 @@ fn bootstrap_fixture(
     let output = directory.join("bootstrap.elf");
     let linker_scripts =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chips/family/platform/layout/linker");
-    let result = std::process::Command::new(oer_tools_os_toolchain::lld().unwrap())
-        .arg("-L")
-        .arg(linker_scripts)
-        .arg("-T")
-        .arg(script)
-        .args([
-            "--defsym=MMU_PAGE_BYTES=4096",
-            "--defsym=IMAGE_SEGMENT_HEADER_BYTES=32",
-            "--defsym=FLASH_TUNING_REFERENCE_BYTES=32",
-            "--defsym=RETAINED_ORIGIN=0x21000000",
-        ])
-        .arg(format!(
-            "--defsym=SECOND_STAGE_LOADER_START={}",
-            u64::from(SRAM.origin()) + u64::from(SRAM.length())
-        ))
-        .arg(input)
-        .arg(other)
-        .arg("-o")
-        .arg(&output)
-        .output()
-        .unwrap();
+    let result = std::process::Command::new(
+        oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner()).unwrap(),
+    )
+    .arg("-L")
+    .arg(linker_scripts)
+    .arg("-T")
+    .arg(script)
+    .args([
+        "--defsym=MMU_PAGE_BYTES=4096",
+        "--defsym=IMAGE_SEGMENT_HEADER_BYTES=32",
+        "--defsym=FLASH_TUNING_REFERENCE_BYTES=32",
+        "--defsym=RETAINED_ORIGIN=0x21000000",
+    ])
+    .arg(format!(
+        "--defsym=SECOND_STAGE_LOADER_START={}",
+        u64::from(SRAM.origin()) + u64::from(SRAM.length())
+    ))
+    .arg(input)
+    .arg(other)
+    .arg("-o")
+    .arg(&output)
+    .output()
+    .unwrap();
     assert!(
         result.status.success(),
         "{}",

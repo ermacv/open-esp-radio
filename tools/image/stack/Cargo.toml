@@ -9,6 +9,8 @@ publish = false
 description = "Worst-case stack bounds of a static RV32 image from its machine code"
 
 [dependencies]
+# The ULEB128 reader of `.stack_sizes` records.
+gimli = { workspace = true, features = ["read-core"] }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-analysis-riscv-analysis = { path = "../../analysis/riscv-analysis" }
 oer-tools-analysis-riscv-decode = { path = "../../analysis/riscv-decode" }
@@ -16,15 +18,13 @@ oer-tools-analysis-riscv-lift = { path = "../../analysis/riscv-lift" }
 oer-tools-analysis-riscv-model = { path = "../../analysis/riscv-model" }
 oer-tools-analysis-riscv-program = { path = "../../analysis/riscv-program" }
 oer-portable-riscv = { path = "../../../portable/riscv" }
-serde = { version = "=1.0.229", features = ["derive"] }
-toml = "=1.1.4"
+serde = { workspace = true, features = ["derive"] }
+toml = { workspace = true }
 
 [dev-dependencies]
-oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
-tempfile = "=3.27.0"
-clap = { version = "4.5", features = ["derive"] }
-object = { version = "=0.39.1", default-features = false, features = ["elf", "std", "write"] }
+tempfile = { workspace = true }
+object = { workspace = true, features = ["elf", "std", "write"] }
 
 [lints]
 workspace = true

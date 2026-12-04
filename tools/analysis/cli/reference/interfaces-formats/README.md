@@ -10,11 +10,8 @@ Reference application owners, content identities, result assessment and native f
 | --- | --- |
 | [domain](../../../blobray-domain/README.md) | Identities, records, limits and portable control/stream ports |
 | [artifacts](../../../blobray-artifacts/README.md) | ELF/AR inventory over borrowed captured bytes |
-| [verification](../../../blobray-verification/README.md) | Concrete observation comparison and verdicts |
-| [analysis](../../../blobray-analysis/README.md) | Code closure and register navigation over the shared function analysis |
-| [riscv](../../../blobray-riscv/README.md) | Concrete RV32 execution over the shared decoder and lifter |
-| [application](../../../blobray-application/README.md) | Operations over given executables: inventory, library analysis, linking, data and in-process comparison |
-| [linker](../../../blobray-linker/src/lib.rs) | Linux adapters of the external ELF linkers behind `LinkerHost` |
+| [analysis](../../../blobray-analysis/README.md) | Register-access recognition and navigation over the shared function analysis |
+| [application](../../../blobray-application/README.md) | Operations over given executables: inventory, library analysis and data |
 | [cli](../../src/main.rs) | CLI rendering and host composition |
 
 Which crate may depend on which, the `oer-riscv-*` crates of the
@@ -25,8 +22,7 @@ Every operation is a function call over `oer_tools_analysis_blobray_application:
 values, a `WorkingMemory` and a `RunControl`; the
 [contracts](../../../blobray-docs/design/contracts.md#operations-in-process) list them.
 Libraries do not discover executables, install signal handlers or change
-process-global state. The host supplies the decoder/executor and the linker
-adapter.
+process-global state. The host supplies the decoder.
 
 ## Identity and schema 1
 
@@ -41,7 +37,7 @@ Inventory retains sections, static/dynamic symbols including null/local/weak/
 common/undefined entries, raw metadata and REL/RELA references. Malformed names,
 invalid references, unreadable members and unknown remaining membership are
 explicit diagnostics. Packed RELR decoding and nested archive expansion are
-unsupported. Inventory never chooses linker definitions or proves equivalence.
+unsupported. Inventory never chooses linker definitions.
 The initial interpretation target is `riscv32-ilp32`; structural ELF32/64 reading
 is independent of target execution support.
 
@@ -56,16 +52,14 @@ schema.
 
 | Document | Schema | Shape |
 | --- | --- | --- |
-| `register-accesses` | `REGISTER_ACCESSES_SCHEMA` 13 | `{schema, analysis_resources, inputs, abi, call_summaries, read_only, records, groups?, summary}`, records streamed; `groups` only with `--group-by`; a store observation carries `stored`, a load its typed bit classes in `reads` (`uses`, `unknown`, `preserved`, `unused`); a `call-argument` sink carries nullable `callee: {address, function, name}`; an unresolved observation carries its `indexed` progression when it has one; `summary` (its own `schema` 4) carries `partial_causes`, `indexed_addresses` both `contract_narrowed_bits` / `contract_may_narrowed_bits`, all `signature_conflicts` and `signature_audit_incomplete` |
-| `function-records` | `FUNCTION_RECORDS_SCHEMA` 11 | `{schema, analysis_resources, inputs, abi, call_summaries, read_only, functions, missing}`; an analyzed function carries every record of its analysis (a table dispatch as a `dispatch` record: `{offset, base, index, scale, displacement}`) and `jump_tables` it followed: tagged `table` with ordered `entries`/`first_case`, or `target-set` with `targets` and no index mapping |
-| `mmio-diff` | `MMIO_DIFF_SCHEMA` 6 | `{schema, analysis_resources, old, new, abi, call_summaries, read_only, ranges, functions, changes, uncertain, blocked, gaps}`, each gap `{input, object, reason}`; each uncertain function `{function, state, complete}`; each change `{function, state, complete, removed, added, unresolved}`, `state` the old and new build's `analyzed`, `blocked` or `absent`, an access `{location, operation, width?, mask?, reads?, stored?}`, a load's `reads` masks `{used, preserved, unknown, unused}` omit sinks and limit reasons; a stored run `{low, width, source}` with `source` `constant` (`{value, symbol?: {name, offset}}`), `entry-register`, `load` or `unknown` |
-| `field-accesses` | `FIELD_ACCESSES_SCHEMA` 7 | `{schema, analysis_resources, inputs, abi, call_summaries, read_only, offset, width, functions, blocked, partial, partial_causes, gaps, unknown_addresses}` |
-| `callers` | `CALLERS_SCHEMA` 6 | `{schema, analysis_resources, inputs, abi, call_summaries, read_only, symbols, callers, stored, scan, functions, blocked, partial, partial_causes, gaps}`; references carry `kind`, `destination`, `relocation_kind`, `alternatives`, `offset` and `site`; `stored` carries candidate `stored-word` / `materialized` records, never call proof |
-| `call-arguments` | `CALL_ARGUMENTS_SCHEMA` 7 | `{schema, analysis_resources, inputs, abi, call_summaries, read_only, symbols, callers, blocked, partial, partial_causes, gaps}`; each site carries `kind`, `destination` and `alternatives` alongside `offset`, `target`, `arguments` |
+| `register-accesses` | `REGISTER_ACCESSES_SCHEMA` 14 | `{schema, analysis_resources, inputs, abi, call_summaries, read_only, symbolic_stores?, pointer_chains?, analyzed_functions?, call_results?, records, groups?, summary}`, records streamed; `groups` only with `--group-by`; a store observation carries `stored`, a load its typed bit classes in `reads` (`uses`, `unknown`, `preserved`, `unused`); a `call-argument` sink carries nullable `callee: {address, function, name}`; a `blocked` record carries `{function, reason}`; an unresolved observation carries its `indexed` progression when it has one; `summary` (its own `schema` 4) carries `partial_causes`, `indexed_addresses` both `contract_narrowed_bits` / `contract_may_narrowed_bits`, all `signature_conflicts` and `signature_audit_incomplete` |
+| `function-records` | `FUNCTION_RECORDS_SCHEMA` 13 | `{schema, analysis_resources, inputs, abi, call_summaries, pointer_chains?, read_only, functions}`; a blocked function carries `{function, reason}`; an analyzed function carries every record of its analysis (a table dispatch as a `dispatch` record: `{offset, base, index, scale, displacement}`) and `jump_tables` it followed: tagged `table` with ordered `entries`/`first_case`, or `target-set` with `targets` and no index mapping |
+| `mmio-diff` | `MMIO_DIFF_SCHEMA` 8 | `{schema, analysis_resources, old, new, abi, call_summaries, pointer_chains?, read_only, ranges, functions, changes, uncertain, ambiguous, blocked, gaps}`, each gap `{input, object, reason}`; a function `{input, member, symbol, name}` by its place, `symbol` its `{object, table, table_section, index}` and `name` its symbol name; `evidence` tagged `kind` `same-name`, `same-member-name`, `same-demangled-name`, `exact-body`, `call-graph`, `similar` (`ppm`), `dominant` (`ppm`, `runner_up_ppm`) or `neighbourhood` (`support`, `ppm`); each uncertain pair `{old, new, evidence, state, complete}`; each change `{counterparts, state, complete, removed, added, unresolved}`, `counterparts` tagged `kind` `pair` (`{old, new, evidence}`), `old` or `new` (`{function}`); each ambiguous function `{function, build, state, complete, accesses, unresolved, candidates}`; `state` the old and new build's `analyzed`, `blocked` or `absent`, an access `{location, operation, width?, mask?, reads?, stored?}`, a load's `reads` masks `{used, preserved, unknown, unused}` omit sinks and limit reasons; a stored run `{low, width, source}` with `source` `constant` (`{value, symbol?: {name, offset}}`), `entry-register`, `load` or `unknown` |
+| `field-accesses` | `FIELD_ACCESSES_SCHEMA` 7 | `{schema, analysis_resources, inputs, abi, call_summaries, pointer_chains?, read_only, offset, width, functions, blocked, partial, partial_causes, gaps, unknown_addresses}` |
+| `callers` | `CALLERS_SCHEMA` 6 | `{schema, analysis_resources, inputs, abi, call_summaries, pointer_chains?, read_only, symbols, callers, stored, scan, functions, blocked, partial, partial_causes, gaps}`; references carry `kind`, `destination`, `relocation_kind`, `alternatives`, `offset` and `site`; `stored` carries candidate `stored-word` / `materialized` records, never call proof |
+| `call-arguments` | `CALL_ARGUMENTS_SCHEMA` 7 | `{schema, analysis_resources, inputs, abi, call_summaries, pointer_chains?, read_only, symbols, callers, blocked, partial, partial_causes, gaps}`; each site carries `kind`, `destination` and `alternatives` alongside `offset`, `target`, `arguments` |
 | `symbols` | `SYMBOLS_SCHEMA` 2 | `{schema, analysis_resources, inputs, symbols}` |
 | `strings` | `STRINGS_SCHEMA` 2 | `{schema, analysis_resources, inputs, strings}` |
-| Linked image manifest | 4 | `ImageManifest` |
-| Execution request | `EXECUTION_SCHEMA` 25 | `ExecutionRequest` |
 | Errors | 1 | `{schema:1, error:{code, message, memory}}` on stderr |
 
 `partial_causes` is `{decoding, control_flow, references, opaque_calls,
@@ -83,6 +77,34 @@ causes as `(by cause: …)`.
 
 Partial research exits 0. Failures print the error document and exit nonzero.
 Error codes are machine interfaces; descriptive prose is not a parsing key.
+A command writes its document only once it has succeeded: a failure after the
+first record leaves stdout empty, in both formats.
+
+### Names and exit status
+
+A name a command takes as a query must be held by some input, or the command
+refuses it with `not-found` before the analysis, naming every absent name by
+its option. `--function` (`register-accesses`, `function-records`) needs a
+function symbol defined in a nonempty executable section; `--symbol`
+(`callers`, `call-arguments`) and `--call-results` need any symbol table
+entry, defined or referenced; `strings --object` needs an archive member of
+that name. `symbols --match` is a search, and its empty answer is an answer;
+the names of a `--signatures` file are a dictionary, not a query.
+
+| Exit | Meaning | Error codes |
+| --- | --- | --- |
+| 0 | The answer, partial research included | |
+| 1 | The request cannot be answered as asked | `invalid-request`, `not-found`, `incompatible`, `unavailable`, `needs-extent`, `conflict` |
+| 2 | The command line does not parse | (clap) |
+| 3 | An input is not what it claims, or the file system failed | `integrity`, `io`, `disk-full` |
+| 4 | The work units or the working memory are spent | `resource-limited`, `local-budget-exceeded` |
+| 5 | The deadline passed | `timed-out` |
+| 70 | The tool's own invariant broke | `invariant` |
+
+`--width` takes 1, 2 or 4, the widths of a load or store, and
+`--min-length` at least 1. `--timeout-secs` refuses a timeout whose
+milliseconds the report cannot hold or whose deadline the clock cannot
+represent.
 
 ```console
 cargo test --manifest-path tools/analysis/cli/Cargo.toml --workspace

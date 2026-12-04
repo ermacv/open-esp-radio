@@ -11,22 +11,24 @@ description = "The generated outputs of a chip's register model and the register
 [dependencies]
 oer-tools-registers-model = { path = "../model" }
 oer-tools-os-process = { path = "../../os/process" }
+oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-os-durable = { path = "../../os/durable" }
-oer-tools-os-toolchain = { path = "../../os/toolchain" }
+oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-analysis-blobray-domain = { path = "../../analysis/blobray-domain" }
 oer-tools-analysis-blobray-application = { path = "../../analysis/blobray-application" }
 oer-tools-analysis-riscv-lift = { path = "../../analysis/riscv-lift" }
 oer-tools-analysis-riscv-model = { path = "../../analysis/riscv-model" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.151"
-toml = "=1.1.4"
-tempfile = "=3.27.0"
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+toml = { workspace = true }
+tempfile = { workspace = true }
 
 [dev-dependencies]
+oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 oer-tools-registers-contracts = { path = "../contracts" }
-tempfile = "=3.27.0"
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

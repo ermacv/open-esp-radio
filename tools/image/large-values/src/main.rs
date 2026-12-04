@@ -3,14 +3,6 @@
     clippy::print_stderr,
     reason = "host tool: the rule covers the code an image reaches"
 )]
-#![expect(
-    clippy::cast_possible_truncation,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
-#![expect(
-    clippy::cast_sign_loss,
-    reason = "host tool: the rule covers the code an image reaches"
-)]
 #![feature(rustc_private)]
 #![forbid(unsafe_code)]
 #![expect(
@@ -38,13 +30,13 @@ fn main() -> ExitCode {
     // Cargo also invokes wrappers for dependencies, host build scripts, macros,
     // compiler probes and type checks: those run the original compiler.
     let Some(configuration) = configuration else {
-        return match std::process::Command::new(rustc).args(arguments).status() {
-            Ok(status) => ExitCode::from(status.code().unwrap_or(1) as u8),
-            Err(error) => {
-                eprintln!("run rustc: {error}");
-                ExitCode::FAILURE
-            }
-        };
+        // EXEC: the wrapper replaces itself with the compiler, so it starts
+        // no child: what ends this process ends the compiler, and its exit
+        // is the compiler's own. Only a failed exec returns.
+        use std::os::unix::process::CommandExt as _;
+        let error = std::process::Command::new(rustc).args(arguments).exec();
+        eprintln!("run rustc: {error}");
+        return ExitCode::FAILURE;
     };
     let arguments: Result<Vec<_>, _> = std::iter::once(executable)
         .chain(arguments)

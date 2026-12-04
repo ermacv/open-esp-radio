@@ -262,6 +262,65 @@ pub struct LibraryFunction {
     pub name: Option<Vec<u8>>,
 }
 
+/// Why one function cannot be analyzed: a fact of the function, or of the
+/// section or object it lies in. Never a fault of the request, the input's
+/// bytes or the tool, which end the operation with their own error.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FunctionBlock {
+    /// Its symbol has no size, so the function has no extent.
+    UnknownExtent,
+    /// Its extent starts at an odd address or leaves its section.
+    ExtentOutsideSection,
+    /// Its section holds no file bytes (`SHT_NOBITS`).
+    NoFileBytes,
+    /// Its section's relocations are outside the static profile.
+    Relocations(RelocationProfile),
+    /// A mapping symbol of its section names an ISA beyond RV32.
+    MappingIsa,
+    /// The object it lies in is outside the profile.
+    Object(OutsideProfile),
+}
+impl std::fmt::Display for FunctionBlock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownExtent => f.write_str("its symbol size is unknown, so it has no extent"),
+            Self::ExtentOutsideSection => {
+                f.write_str("its extent is misaligned or leaves its section")
+            }
+            Self::NoFileBytes => f.write_str("its section has no file-backed bytes"),
+            Self::Relocations(profile) => write!(f, "its section's relocations: {profile}"),
+            Self::MappingIsa => {
+                f.write_str("a mapping symbol of its section names an ISA beyond RV32")
+            }
+            Self::Object(profile) => write!(f, "its object: {profile}"),
+        }
+    }
+}
+
+/// Relocations of a code section the static profile does not read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RelocationProfile {
+    /// They name a symbol table other than the static one.
+    NonStaticSymbolTable,
+    /// The section has several relocation sections.
+    SeveralRelocationSections,
+    /// One targets something other than a symbol.
+    NonSymbolTarget,
+}
+impl std::fmt::Display for RelocationProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NonStaticSymbolTable => {
+                "relocations using a non-static symbol table require a dynamic relocation profile"
+            }
+            Self::SeveralRelocationSections => "multiple relocation sections for code section",
+            Self::NonSymbolTarget => "non-symbol ELF relocation target",
+        })
+    }
+}
+
 /// One argument register's value at a call site.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -339,7 +398,7 @@ pub enum RegisterAccess {
     /// A function that cannot be analyzed; its accesses are unknown.
     Blocked {
         function: LibraryFunction,
-        error: Error,
+        reason: FunctionBlock,
     },
     /// Code no function is selected or analyzed from.
     Gap {

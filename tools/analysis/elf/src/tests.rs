@@ -94,12 +94,12 @@ fn relocatable_code_carries_its_relocation_sites() {
         [
             Site {
                 offset: 0,
-                r_type: rv32::R_RISCV_HI20,
+                r_type: rv32::R_RISCV_HI20.0,
                 reference: Reference::Symbol("data".into()),
             },
             Site {
                 offset: 4,
-                r_type: rv32::R_RISCV_LO12_I,
+                r_type: rv32::R_RISCV_LO12_I.0,
                 reference: Reference::Symbol("data".into()),
             },
         ]
@@ -108,18 +108,142 @@ fn relocatable_code_carries_its_relocation_sites() {
     assert!(h.sites.is_empty());
 }
 
+/// A GNU archive of `members` after `magic`, in memory; a thin archive's
+/// headers carry their sizes and no data.
+fn archive(magic: &[u8], members: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut bytes = magic.to_vec();
+    for (name, data) in members {
+        let header = format!(
+            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+            format!("{name}/"),
+            0,
+            0,
+            0,
+            644,
+            data.len()
+        );
+        bytes.extend_from_slice(header.as_bytes());
+        if magic == b"!<arch>\n" {
+            bytes.extend_from_slice(data);
+            if data.len() % 2 == 1 {
+                bytes.push(b'\n');
+            }
+        }
+    }
+    bytes
+}
+
+/// Each item of [`objects`] as its index, its name and either `None` for an
+/// object or the reason it is none.
+fn items(bytes: &[u8]) -> Vec<(usize, String, Option<Reason<'_>>)> {
+    objects(bytes)
+        .unwrap()
+        .map(|item| match item {
+            Ok(object) => (object.index, object.member, None),
+            Err(not) => (not.index, not.member, Some(not.reason)),
+        })
+        .collect()
+}
+
 #[test]
 fn a_single_object_is_its_own_member_and_text_is_not_binary() {
     let bytes = object();
     assert!(is_binary(&bytes));
     assert!(!is_binary(b"#include <stdint.h>\n"));
-    let objects = objects(&bytes).unwrap();
-    assert_eq!(objects.len(), 1);
-    assert_eq!(objects[0].0, "");
+    assert_eq!(items(&bytes), [(0, String::new(), None)]);
     assert!(
         Elf::executable(&bytes).is_err(),
         "a relocatable object is no image"
     );
+}
+
+#[test]
+fn a_single_file_that_is_no_object_is_named_with_its_reason() {
+    assert_eq!(
+        items(b"#include <stdint.h>\n"),
+        [(0, String::new(), Some(Reason::NotElf))]
+    );
+    let malformed = b"\x7fELF\x01";
+    let Some(Reason::Malformed(_)) = items(malformed).remove(0).2 else {
+        panic!("an ELF magic without an ELF file is malformed");
+    };
+}
+
+#[test]
+fn objects_reports_each_member_it_does_not_yield() {
+    let good = object();
+    let raw_bitcode: &[u8] = b"BC\xc0\xde\x35\x14\x00\x00";
+    let wrapped_bitcode: &[u8] = &[0xde, 0xc0, 0x17, 0x0b, 0, 0, 0, 0];
+    let bytes = archive(
+        b"!<arch>\n",
+        &[
+            ("lib.rmeta", b"rust metadata"),
+            ("raw.bc", raw_bitcode),
+            ("broken.o", b"\x7fELF\x01\x01"),
+            ("good.o", &good),
+            ("wrapped.bc", wrapped_bitcode),
+        ],
+    );
+    let items = items(&bytes);
+    let names = items
+        .iter()
+        .map(|(index, name, _)| (*index, name.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            (0, "lib.rmeta"),
+            (1, "raw.bc"),
+            (2, "broken.o"),
+            (3, "good.o"),
+            (4, "wrapped.bc")
+        ]
+    );
+    assert_eq!(items[0].2, Some(Reason::NotElf));
+    assert_eq!(items[1].2, Some(Reason::Bitcode(raw_bitcode)));
+    assert!(matches!(items[2].2, Some(Reason::Malformed(_))));
+    assert_eq!(items[3].2, None);
+    assert_eq!(items[4].2, Some(Reason::Bitcode(wrapped_bitcode)));
+}
+
+#[test]
+fn a_thin_archive_names_each_member_it_cannot_read() {
+    let good = object();
+    let bytes = archive(b"!<thin>\n", &[("a.o", &good), ("b.o", &good)]);
+    assert_eq!(
+        items(&bytes),
+        [
+            (0, "a.o".to_owned(), Some(Reason::Thin)),
+            (1, "b.o".to_owned(), Some(Reason::Thin))
+        ]
+    );
+}
+
+#[test]
+fn an_unreadable_member_is_reported_and_ends_the_archive() {
+    let good = object();
+    let mut bytes = archive(b"!<arch>\n", &[("good.o", &good), ("cut.o", &good)]);
+    bytes.truncate(bytes.len() - good.len() / 2);
+    let items = items(&bytes);
+    assert_eq!(items.len(), 2, "nothing after the unreadable member");
+    assert_eq!(
+        (items[0].0, items[0].1.as_str(), &items[0].2),
+        (0, "good.o", &None)
+    );
+    assert_eq!(items[1].0, 1);
+    assert!(matches!(items[1].2, Some(Reason::Unreadable(_))));
+}
+
+#[test]
+fn an_archive_whose_header_cannot_be_read_is_refused() {
+    assert!(objects(b"!<arch>\nnot a member header").is_err());
+}
+
+#[test]
+fn a_member_that_is_no_object_becomes_an_error_naming_it() {
+    let bytes = archive(b"!<arch>\n", &[("script.ld", b"SECTIONS {}\n")]);
+    let not = objects(&bytes).unwrap().next().unwrap().err().unwrap();
+    assert_eq!(Error::from(not).to_string(), "script.ld: not an ELF object");
 }
 
 #[test]
@@ -223,26 +347,26 @@ fn each_field_masks_exactly_its_immediate_bits() {
     };
     let word = |bytes: &[u8]| u32::from_le_bytes(bytes[..4].try_into().unwrap());
     let half = |bytes: &[u8]| u16::from_le_bytes(bytes[..2].try_into().unwrap());
-    assert_eq!(word(&masked(rv32::R_RISCV_HI20, 4)), 0x0000_0fff);
-    assert_eq!(word(&masked(rv32::R_RISCV_JAL, 4)), 0x0000_0fff);
-    assert_eq!(word(&masked(rv32::R_RISCV_LO12_I, 4)), 0x000f_ffff);
-    assert_eq!(word(&masked(rv32::R_RISCV_LO12_S, 4)), 0x01ff_f07f);
-    assert_eq!(word(&masked(rv32::R_RISCV_BRANCH, 4)), 0x01ff_f07f);
-    let call = masked(rv32::R_RISCV_CALL, 8);
+    assert_eq!(word(&masked(rv32::R_RISCV_HI20.0, 4)), 0x0000_0fff);
+    assert_eq!(word(&masked(rv32::R_RISCV_JAL.0, 4)), 0x0000_0fff);
+    assert_eq!(word(&masked(rv32::R_RISCV_LO12_I.0, 4)), 0x000f_ffff);
+    assert_eq!(word(&masked(rv32::R_RISCV_LO12_S.0, 4)), 0x01ff_f07f);
+    assert_eq!(word(&masked(rv32::R_RISCV_BRANCH.0, 4)), 0x01ff_f07f);
+    let call = masked(rv32::R_RISCV_CALL.0, 8);
     assert_eq!((word(&call), word(&call[4..])), (0x0000_0fff, 0x000f_ffff));
-    assert_eq!(half(&masked(rv32::R_RISCV_RVC_BRANCH, 2)), 0xe383);
-    assert_eq!(half(&masked(rv32::R_RISCV_RVC_JUMP, 2)), 0xe003);
-    assert_eq!(half(&masked(rv32::R_RISCV_RVC_LUI, 2)), 0xef83);
-    assert_eq!(masked(rv32::R_RISCV_SET6, 2), [0xc0, 0xff]);
-    assert_eq!(masked(rv32::R_RISCV_ADD16, 4), [0, 0, 0xff, 0xff]);
-    assert_eq!(masked(rv32::R_RISCV_32, 4), [0; 4]);
-    assert_eq!(masked(rv32::R_RISCV_RELAX, 4), [0xff; 4]);
+    assert_eq!(half(&masked(rv32::R_RISCV_RVC_BRANCH.0, 2)), 0xe383);
+    assert_eq!(half(&masked(rv32::R_RISCV_RVC_JUMP.0, 2)), 0xe003);
+    assert_eq!(half(&masked(rv32::R_RISCV_RVC_LUI.0, 2)), 0xef83);
+    assert_eq!(masked(rv32::R_RISCV_SET6.0, 2), [0xc0, 0xff]);
+    assert_eq!(masked(rv32::R_RISCV_ADD16.0, 4), [0, 0, 0xff, 0xff]);
+    assert_eq!(masked(rv32::R_RISCV_32.0, 4), [0; 4]);
+    assert_eq!(masked(rv32::R_RISCV_RELAX.0, 4), [0xff; 4]);
     assert_eq!(masked(42, 4), [0; 4], "an unknown type masks its word");
     let mut leb = vec![0xff, 0xff, 0x7f, 0xff];
-    rv32::mask(&mut leb, 0, rv32::R_RISCV_SET_ULEB128);
+    rv32::mask(&mut leb, 0, rv32::R_RISCV_SET_ULEB128.0);
     assert_eq!(leb, [0x80, 0x80, 0x00, 0xff]);
     let mut short = vec![0xff; 3];
-    rv32::mask(&mut short, 0, rv32::R_RISCV_HI20);
+    rv32::mask(&mut short, 0, rv32::R_RISCV_HI20.0);
     assert_eq!(short, [0xff; 3], "a part past the end is left alone");
 }
 
@@ -379,8 +503,11 @@ fn every_symbol_type_matches_the_object_reader_and_both_symbol_views() {
             weak: false,
             section: SymbolSection::Section(text),
             flags: SymbolFlags::Elf {
-                st_info: (object::elf::STB_GLOBAL << 4) | st_type,
-                st_other: object::elf::STV_DEFAULT,
+                st_info: object::elf::SymbolInfo::new(
+                    object::elf::STB_GLOBAL,
+                    object::elf::SymbolType(st_type),
+                ),
+                st_other: object::elf::STV_DEFAULT.into(),
             },
         });
     }
@@ -570,7 +697,7 @@ fn a_local_reference_is_its_offset_from_the_function_or_a_refusal() {
     };
     let site = |local| Site {
         offset: 4,
-        r_type: rv32::R_RISCV_32,
+        r_type: rv32::R_RISCV_32.0,
         reference: Reference::Local(local),
     };
     // The section's start is eight bytes before the function.

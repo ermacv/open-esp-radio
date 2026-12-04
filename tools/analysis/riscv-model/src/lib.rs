@@ -89,26 +89,22 @@ pub use source::*;
 pub enum ErrorCode {
     InvalidRequest,
     NotFound,
-    AlreadyExists,
-    Busy,
     Incompatible,
+    /// The input is not what it claims: its bytes break the format they
+    /// declare. A caller may report it as a gap of that input.
     Integrity,
-    SourceChanged,
-    DigestMismatch,
+    /// The tool's own invariant broke: a contract between two of its
+    /// modules that no type proves yet. Never a gap of the input. No site
+    /// is added; each existing one names the step that removes it.
+    Invariant,
     Io,
-    Storage,
     DiskFull,
-    WorkerExited,
-    WorkerProtocol,
-    DiagnosticChannel,
     Unavailable,
-    Cancelled,
+    /// The operation's wall-clock deadline passed.
     TimedOut,
+    /// The operation's work units or working memory are spent.
     ResourceLimited,
     LocalBudgetExceeded(LocalBudgetExceeded),
-    RecoveryRequired,
-    LinkBlocked,
-    LinkFailed,
     NeedsExtent,
     Conflict,
 }
@@ -133,6 +129,36 @@ impl Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// A well-formed object outside the profile the analysis reads: the reason
+/// its functions are not analyzed. A fact of the input, never an error.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OutsideProfile {
+    /// Not a little-endian RV32 relocatable object or static executable.
+    NotRv32Object,
+    /// A static image that declares dynamic loading.
+    DynamicLoading,
+    /// A static image with allocated runtime relocation sections.
+    RuntimeRelocations,
+    /// RV32E: outside the RV32 integer-register profile.
+    Rv32e,
+    /// The quad-precision floating-point calling convention.
+    QuadFloatAbi,
+}
+impl fmt::Display for OutsideProfile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotRv32Object => "the object is not a little-endian RV32 ET_REL or ET_EXEC",
+            Self::DynamicLoading => "dynamic loading is outside the static image profile",
+            Self::RuntimeRelocations => {
+                "runtime relocation sections are outside the static image profile"
+            }
+            Self::Rv32e => "RV32E is outside the RV32 integer-register profile",
+            Self::QuadFloatAbi => "the quad-float ABI is outside the profile",
+        })
+    }
+}
 
 macro_rules! identity {
     ($name:ident) => {
@@ -196,10 +222,15 @@ impl ArtifactId {
             control.checkpoint(1)?;
             digest.update(chunk);
         }
-        format!("{:x}", digest.finalize()).parse()
+        Ok(Self::of_digest(digest.finalize()))
+    }
+    /// The identity of a finished SHA-256 digest: its 64 lowercase
+    /// hexadecimal digits, which `{:x}` of 32 bytes always writes.
+    pub(crate) fn of_digest(digest: sha2::digest::Output<sha2::Sha256>) -> Self {
+        Self(format!("{digest:x}"))
     }
     pub fn of_bytes(bytes: &[u8]) -> Self {
-        Self(format!("{:x}", Sha256::digest(bytes)))
+        Self::of_digest(Sha256::digest(bytes))
     }
 }
 

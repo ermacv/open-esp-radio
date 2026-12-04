@@ -5,8 +5,11 @@ through; nothing else parses `llvm-nm` or `llvm-objdump` output or walks
 `object` for symbols, sections or relocations.
 
 - `Elf::parse` (any ELF), `Elf::executable` (a static little-endian RV32
-  image), `objects(bytes)` (each ELF member of an archive, or the one file)
-  and `is_binary`.
+  image), `objects(bytes)` and `is_binary`. `objects` yields every member
+  of an archive, or the one file with an empty name, in order: an `Object`,
+  or a `NotObject` naming its `Reason` (`NotElf`, `Bitcode`, `Thin`,
+  `Malformed`, `Unreadable`); no member is dropped, and each caller decides
+  what each reason means to it. An unreadable member ends the archive.
 - `SymbolKind::of_type` and `SectionKind::of` classify raw symbol and section
   types into the same types the parsed views use. Symbol classification
   matches `object`, including common data and GNU indirect functions.
@@ -45,11 +48,13 @@ through; nothing else parses `llvm-nm` or `llvm-objdump` output or walks
   An unknown type masks its whole word. The vendor fingerprints, the stack
   analysis, the lifter and the vendor report all classify relocations
   through it; a test pins every row.
-- `code(member)`: the defined functions of a relocatable object with their
-  bytes and relocation `Site`s, each target resolved to an offset in the
-  function's own section (`Reference::Local`), a named symbol, an anonymous
-  section, or nothing. The vendor fingerprints are computed over it
-  ([`oer-tools-vendor-provenance`](../../vendor/provenance/README.md)).
+- `code(member)`: the defined, sized, named functions of a relocatable
+  object with their symbol index, bytes and relocation `Site`s, each target
+  resolved to an offset in the function's own section (`Reference::Local`),
+  a named symbol, an anonymous section, or nothing; `every_code(member)`
+  the same with unnamed functions included. The code fingerprints are
+  computed over them
+  ([`oer-tools-analysis-function-identity`](../function-identity/README.md)).
 - `dwarf::Symbolizer::frames(address)`: the inline chain at an address with
   each frame's demangled function, file and line. `Symbolizer::new` copies
   each debug section; `Symbolizer::shared` reads them as ranges of the ELF's

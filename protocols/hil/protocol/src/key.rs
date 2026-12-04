@@ -72,6 +72,16 @@ pub trait Endpoint: Message {
     type Response: Message;
 }
 
+/// What a mounted service puts on the wire: the keys of the endpoints it
+/// serves and of their responses. An image's key set is the union of its
+/// services' keys, and a scenario requires the keys of the services it uses.
+pub trait Service {
+    const KEYS: &'static [Key];
+    /// The keys of the endpoints it serves: no two services of an image
+    /// serve the same one (the agent's `image_keys!` checks it).
+    const REQUESTS: &'static [Key];
+}
+
 /// Declares a module's messages: their paths, how they are used and the
 /// module's `KEYS`.
 ///
@@ -79,12 +89,11 @@ pub trait Endpoint: Message {
 /// messages! {
 ///     endpoint GetBootStatus = "core/boot/get" => BootEvidence;
 ///     topic BootEvidence = "core/boot";
-///     property UdpMultiFlow = "network/udp-multi-flow";
 /// }
 /// ```
 ///
-/// An endpoint and a topic name an existing type; a property declares its
-/// own unit marker type.
+/// An endpoint and a topic name an existing type: an endpoint is a request
+/// the host sends, a topic what the device answers it with.
 #[macro_export]
 macro_rules! messages {
     ($($(#[$meta:meta])* $kind:ident $name:ident = $path:literal $(=> $response:ty)?;)*) => {
@@ -115,31 +124,31 @@ macro_rules! __message {
             const PATH: &'static str = $path;
         }
     };
-    ($(#[$meta:meta])* property $name:ident = $path:literal) => {
-        $(#[$meta])*
-        #[derive(
-            Clone, Copy, Debug, Eq, PartialEq,
-            ::serde::Serialize, ::serde::Deserialize, $crate::postcard_schema::Schema,
-        )]
-        #[postcard(crate = $crate::postcard_schema)]
-        pub struct $name;
-        impl $crate::Message for $name {
-            const PATH: &'static str = $path;
-        }
-    };
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Key, Message};
 
+    /// A topic, declared through the crate's own paths.
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        serde::Serialize,
+        serde::Deserialize,
+        postcard_schema::Schema,
+    )]
+    struct Declared;
+
     crate::messages! {
-        /// A property, declared through the crate's own paths.
-        property Declared = "test/declared";
+        topic Declared = "test/declared";
     }
 
     #[test]
-    fn a_property_is_a_message_of_its_path() {
+    fn a_topic_is_a_message_of_its_path() {
         assert_eq!(KEYS, [Declared::KEY]);
         assert_eq!(Declared::KEY, Key::of::<Declared>("test/declared"));
         assert_ne!(Declared::KEY, Key::of::<Declared>("test/other"));

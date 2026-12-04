@@ -1,7 +1,7 @@
 //! Image proof made with unknown trap behavior, before terminal traps can
 //! close any function. Platform callers supply every hart's exception entry.
 use crate::{Analysis, TrapEntry, TrapSemantics, inspect_function_as, trap_entry};
-use oer_tools_analysis_riscv_analysis::{KnownJump, ResearchOptions, writes::closes_local_graph};
+use oer_tools_analysis_riscv_analysis::{KnownJump, ResearchOptions, closes_local_graph};
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;

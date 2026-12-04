@@ -1,6 +1,15 @@
-use super::{Device, Dut};
-use crate::fakes::{FakeBoard, HELLO, IMAGE, rts, unmoved};
+use super::{Device, Dut, RECONNECT, Reconnect};
+use crate::fakes::{FakeBoard, IMAGE, rts, unmoved};
 use crate::finish::Board;
+
+/// [`RECONNECT`] with `reopens` reopenings and no pause before each.
+fn reopening(reopens: usize) -> Reconnect {
+    Reconnect {
+        reopens,
+        pause: std::time::Duration::ZERO,
+        ..RECONNECT
+    }
+}
 
 /// The build of a test's image: the package's defaults.
 fn defaults() -> oer_tools_image_bundle::BuildChoice {
@@ -16,8 +25,8 @@ fn a_reset_counts_only_when_another_boot_answers() {
     let board = FakeBoard::new(vec![unmoved(rts(true, true))]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
-    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults()).with_hello(HELLO);
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
     let refused = dut.reset();
     assert!(
         refused
@@ -38,7 +47,7 @@ fn a_reset_into_a_new_boot_of_the_image_continues_on_it() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults()).with_hello(HELLO);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
     assert_eq!(dut.reset().map(|boot| boot.boot_id), Ok(101));
 }
 
@@ -47,8 +56,8 @@ fn a_failed_reset_keeps_the_boot_a_later_reset_must_leave() {
     let board = FakeBoard::new(vec![unmoved(rts(true, true))]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
-    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults()).with_hello(HELLO);
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
     // The console stays silent past the wait: the reset fails without a link.
     board.image_up.set(false);
     assert!(dut.reset().is_err());
@@ -69,8 +78,8 @@ fn a_boot_seen_without_its_hello_is_the_one_a_later_reset_must_leave() {
     let board = FakeBoard::new(vec![unmoved(rts(true, true))]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
-    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults()).with_hello(HELLO);
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
     // The device restarts into boot 101 during the reset, whose Hello is lost.
     board.boots.set(101);
     board.hellos_lost.set(1);
@@ -91,8 +100,8 @@ fn a_restart_of_the_device_continues_on_its_new_boot_without_a_board_reset() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
-    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults()).with_hello(HELLO);
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
     // The device restarts by itself into boot 101.
     board.boots.set(101);
     assert_eq!(dut.follow_restart().map(|boot| boot.boot_id), Ok(101));
@@ -104,8 +113,8 @@ fn a_device_that_did_not_restart_keeps_its_boot_and_link() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
-    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults()).with_hello(HELLO);
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
     let refused = dut.follow_restart();
     assert!(
         refused
@@ -129,10 +138,8 @@ fn a_restart_whose_first_console_closes_continues_on_the_reopened_one() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
-    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
-        .with_hello(HELLO)
-        .with_reopens(5, std::time::Duration::ZERO);
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(5));
     board.boots.set(101);
     board.closing_links.set(1);
     board.absent.set(2);
@@ -149,9 +156,7 @@ fn a_restart_no_console_answers_is_refused_at_the_bound() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
-        .with_hello(HELLO)
-        .with_reopens(3, std::time::Duration::ZERO);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(3));
     board.boots.set(101);
     board.closing_links.set(2);
     board.absent.set(5);
@@ -174,10 +179,8 @@ fn a_reopened_console_continues_on_the_running_boot() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
-    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
-        .with_hello(HELLO)
-        .with_reopens(5, std::time::Duration::ZERO);
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(5));
     board.closing_links.set(1);
     board.absent.set(1);
     let reopened = dut.reopen_console();
@@ -199,10 +202,8 @@ fn a_reopened_console_on_another_boot_is_refused_as_a_restart() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
-    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
-        .with_hello(HELLO)
-        .with_reopens(5, std::time::Duration::ZERO);
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(5));
     board.boots.set(101);
     let refused = dut.reopen_console();
     assert!(
@@ -217,9 +218,7 @@ fn a_reopened_console_on_another_boot_is_refused_as_a_restart() {
 fn a_reopening_with_no_running_boot_known_is_refused() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
-    let mut dut = Dut::new(None, &board, IMAGE, defaults())
-        .with_hello(HELLO)
-        .with_reopens(5, std::time::Duration::ZERO);
+    let mut dut = Dut::new(None, &board, IMAGE, defaults(), reopening(5));
     // A connection would take this refusal: it stays untaken.
     board.absent.set(1);
     assert_eq!(dut.reopen_console(), Err(super::Reopening::NoRunningBoot));
@@ -234,10 +233,8 @@ fn a_console_that_does_not_come_back_is_refused_at_the_bound() {
     let board = FakeBoard::new(vec![rts(true, true)]);
     board.image_up.set(true);
     let link = board.connect().unwrap();
-    assert_eq!(link.boot(HELLO).unwrap().boot_id, 100);
-    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults())
-        .with_hello(HELLO)
-        .with_reopens(3, std::time::Duration::ZERO);
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(3));
     board.absent.set(5);
     let refused = dut.reopen_console();
     assert!(
@@ -245,4 +242,48 @@ fn a_console_that_does_not_come_back_is_refused_at_the_bound() {
         "{refused:?}"
     );
     assert!(dut.link().is_none());
+}
+
+/// A link on boot 100 whose device sent a message nobody asked for before
+/// its Hello, which the link has read.
+fn link_with_an_unasked_message() -> oer_tools_hil_link::Link {
+    use oer_protocols_hil_protocol::base::{RejectReason, Rejected};
+    let (mut device, link) = oer_tools_hil_link::test_support::Device::new(100);
+    device.send(0, Rejected(RejectReason::Busy));
+    device.send(0, crate::fakes::hello());
+    std::thread::spawn(move || crate::fakes::answer(device, crate::fakes::Behavior::Mute));
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    link
+}
+
+#[test]
+fn what_the_link_before_a_restart_counted_is_kept() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = link_with_an_unasked_message();
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
+    board.boots.set(101);
+    assert_eq!(dut.follow_restart().map(|boot| boot.boot_id), Ok(101));
+    assert_eq!(
+        dut.counts().lines(),
+        ["boot 0000000000000064: 0 messages missing, 1 unawaited"]
+    );
+}
+
+#[test]
+fn what_the_link_before_a_reopened_console_counted_is_kept_once_for_its_boot() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    board.image_up.set(true);
+    let link = link_with_an_unasked_message();
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), reopening(5));
+    board.closing_links.set(1);
+    assert_eq!(
+        dut.reopen_console()
+            .map(|(boot, reopenings)| (boot.boot_id, reopenings)),
+        Ok((100, 1))
+    );
+    assert_eq!(
+        dut.counts().lines(),
+        ["boot 0000000000000064: 0 messages missing, 1 unawaited"]
+    );
 }
