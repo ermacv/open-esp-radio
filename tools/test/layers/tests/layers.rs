@@ -5001,7 +5001,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "predicate: whether the port ended the frame",
     ),
     ("FrameSource::register", PHASE_C),
-    ("Io::ready", SAMPLED_BIT),
     ("Local::again", PHASE_C),
     ("Local::deliver", PHASE_C),
     ("Local::offers", PHASE_C),
@@ -6177,11 +6176,6 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/radio/phy/src/rx/iq.rs", 6, BY_PHY_PROGRAMS),
     (
         "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tracking/observation/health.rs",
         1,
         BY_PHY_PROGRAMS,
     ),

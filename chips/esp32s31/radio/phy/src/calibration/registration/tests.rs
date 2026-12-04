@@ -429,8 +429,6 @@ fn success_tail_releases_the_radio_and_gives_the_cache() {
         PhyRegisterLocalStep::Complete(PhyRegisterOutcome {
             #[cfg(oer_trace)]
             rf_calibration: diagnostics,
-            #[cfg(oer_trace)]
-            ready_waits: super::ReadyWaitDiagnostics::default(),
             full_calibration_performed: true,
             calibration_path: PhyCalibrationPath::FullForCache,
         })

@@ -24,7 +24,4 @@ pub enum PhyFault {
     /// The TX DC comparators did not report their measurement ready within
     /// their poll.
     TxDcReady,
-    /// The HAL's restore slot refused a capture or a restore. Debt: it
-    /// leaves with the slot.
-    RestoreSlot,
 }

@@ -552,7 +552,6 @@ pub enum Transaction {
     EstimatorReady,
     SarReady,
     TxDcReady,
-    RestoreSlot,
 }
 
 /// An operation's waits by kind (the PHY's `executor::wait::Waited`), and

@@ -199,8 +199,7 @@ impl PhyPbusClearOutcome {
                 | PhyFault::TemperatureDac
                 | PhyFault::EstimatorReady
                 | PhyFault::SarReady
-                | PhyFault::TxDcReady
-                | PhyFault::RestoreSlot,
+                | PhyFault::TxDcReady,
             ) => Self::ForceTestTimedOut,
         }
     }

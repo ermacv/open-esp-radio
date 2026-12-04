@@ -7,8 +7,6 @@
 //! an optional observer; they must not reconstruct the recovered hardware
 //! contract.
 
-#[cfg(test)]
-use crate::executor::wait::delay_observed;
 use crate::executor::wait::{Kind, PhyShortDelay, Polled, delay, polled};
 use oer_portable_cooperate::CooperativeTimer as Timer;
 
@@ -18,16 +16,6 @@ pub mod calibration;
 pub mod rfpll;
 mod step;
 
-#[cfg(test)]
-use crate::tx::{
-    dc_offset::{PhyTxDcAction, PhyTxDcCompletion, PhyTxDcExternalBinding},
-    dc_power_detector::{
-        PhyTxDcPwdetCompletion, PhyTxDcPwdetExternalBinding, PhyTxDcPwdetSearchCompletion,
-        PhyTxDcPwdetSearchExternalBinding,
-    },
-    power::{PhyPowerControlPointCompletion, PhyPowerControlPointExternalBinding},
-    power_detector::{PhyPwdetCompletion, PhyPwdetExternalBinding},
-};
 use crate::{
     HARDWARE_EDGE_LIMIT, PhyParamTrackingRunError, PhyRegisterRunError,
     analog::i2c::{PhyRfInitPrefixAction, PhyRfInitPrefixCompletion},
@@ -187,10 +175,6 @@ impl<'o, O> ObserverSlot<'o, O> {
 }
 
 pub trait PhyTargetObserver {
-    #[cfg(feature = "radio-health")]
-    const OBSERVE_HEALTH: bool = false;
-    #[cfg(feature = "radio-health")]
-    fn pwdet_completed(&mut self, _observation: crate::tracking::observation::health::Pwdet) {}
     fn rfpll_engine_trace(
         &mut self,
     ) -> Option<&mut crate::tracking::observation::RfpllEngineTrace> {
@@ -259,15 +243,6 @@ pub trait PhyTargetObserver {
     fn channel_completed(&mut self, _outcome: PhyChipChannelOutcome, _operations: u32) {}
     fn channel_failed(&mut self, _failure: PhyChipChannelFailure, _operations: u32) {}
     fn mac_channel_restarted(&mut self, _channel_or_frequency: u16, _cbw: u8, _link: u8) {}
-    fn tx_dc_entry(&mut self) {}
-    fn tx_dc_comparator(&mut self, _gain_index: u8, _iteration: u8, _comparator_high: [bool; 2]) {}
-    fn power_detector_sample(
-        &mut self,
-        _measurement_index: u8,
-        _sample_index: u8,
-        _sample_value: u16,
-    ) {
-    }
     fn rf_boundary(&mut self, _boundary: PhyRfBoundary) {}
 }
 
@@ -477,23 +452,6 @@ impl<
         }
     }
 
-    #[cfg(test)]
-    async fn complete_power_control_point(
-        &self,
-        binding: PhyPowerControlPointExternalBinding,
-        registers: &mut impl SharedPhyAccess,
-    ) -> Result<PhyPowerControlPointCompletion, PhyTargetPortError> {
-        match binding {
-            PhyPowerControlPointExternalBinding::Mmio(binding) => {
-                Ok(binding.execute_target(registers))
-            }
-            PhyPowerControlPointExternalBinding::ToneSar(binding) => {
-                let completion = self.complete_tone_sar(binding, registers).await?;
-                Ok(PhyPowerControlPointCompletion::ToneSar(completion))
-            }
-        }
-    }
-
     async fn complete_bluetooth_tx_power(
         &self,
         binding: PhyBluetoothTxPowerExternalBinding,
@@ -632,109 +590,6 @@ impl<
                 let completion = self.complete_tone_sar(binding, registers).await?;
                 Ok(PhyPowerAttenuationCompletion::ToneSar(completion))
             }
-        }
-    }
-
-    #[cfg(test)]
-    async fn complete_tx_dc_pwdet_search<O: PhyTargetObserver>(
-        &self,
-        binding: PhyTxDcPwdetSearchExternalBinding,
-        registers: &mut impl SharedPhyAccess,
-        observer: &ObserverSlot<'_, O>,
-        record: &mut PhyRecord,
-    ) -> Result<PhyTxDcPwdetSearchCompletion, PhyTargetPortError> {
-        use crate::executor::wait::{Kind, tx::Scope};
-        let delay = |scope, kind, micros| {
-            delay_observed::<D, _>(self.timer, kind, micros, O::OBSERVE_DELAYS, move |event| {
-                observer.with(|observer| observer.tx_wait(scope, kind, event))
-            })
-        };
-        match binding {
-            PhyTxDcPwdetSearchExternalBinding::Pbus(binding) => {
-                Ok(crate::analog::pbus::force_for_parent(
-                    self.timer,
-                    registers,
-                    binding,
-                    record,
-                    WaitSite::TxDcPowerDetectorSearch,
-                ))
-            }
-            PhyTxDcPwdetSearchExternalBinding::Timer(binding) => {
-                delay(Scope::Search, Kind::Settle, u64::from(binding.micros())).await?;
-                Ok(binding.into_completion())
-            }
-            PhyTxDcPwdetSearchExternalBinding::ToneSar(binding) => {
-                let completion = self
-                    .complete_tone_sar_with(binding, registers, |phase, micros| {
-                        let scope = match phase {
-                            crate::tx::calibration::PhyToneSarDelayPhase::ToneArmed => Scope::Tone,
-                            crate::tx::calibration::PhyToneSarDelayPhase::SarTriggered => {
-                                Scope::Sar
-                            }
-                        };
-                        delay(scope, Kind::Settle, micros)
-                    })
-                    .await?;
-                if let PhyToneSarCompletion::ReadySampled { ready, .. } = completion {
-                    observer.with(|observer| observer.tx_sar_ready(ready));
-                }
-                Ok(PhyTxDcPwdetSearchCompletion::ToneSar(completion))
-            }
-        }
-    }
-
-    #[cfg(test)]
-    async fn complete_tx_dc_pwdet(
-        &self,
-        binding: PhyTxDcPwdetExternalBinding,
-        registers: &mut impl SharedPhyContext,
-        record: &mut PhyRecord,
-    ) -> Result<PhyTxDcPwdetCompletion, PhyTargetPortError> {
-        let mut observer = NoopPhyTargetObserver;
-        self.complete_tx_dc_pwdet_with(
-            binding,
-            registers,
-            &ObserverSlot::new(&mut observer),
-            record,
-        )
-        .await
-    }
-
-    #[cfg(test)]
-    async fn complete_tx_dc_pwdet_with<O: PhyTargetObserver>(
-        &self,
-        binding: PhyTxDcPwdetExternalBinding,
-        registers: &mut impl SharedPhyContext,
-        observer: &ObserverSlot<'_, O>,
-        record: &mut PhyRecord,
-    ) -> Result<PhyTxDcPwdetCompletion, PhyTargetPortError> {
-        use crate::executor::wait::{Kind, tx::Scope};
-        let delay = |scope, kind, micros| {
-            delay_observed::<D, _>(self.timer, kind, micros, O::OBSERVE_DELAYS, move |event| {
-                observer.with(|observer| observer.tx_wait(scope, kind, event))
-            })
-        };
-        match binding {
-            PhyTxDcPwdetExternalBinding::Mmio(binding) => binding
-                .execute_target(registers)
-                .map_err(|_| PhyTargetPortError::HardwareInvariant),
-            PhyTxDcPwdetExternalBinding::Pbus(binding) => {
-                Ok(crate::analog::pbus::force_for_parent(
-                    self.timer,
-                    registers,
-                    binding,
-                    record,
-                    WaitSite::TxDcPowerDetector,
-                ))
-            }
-            PhyTxDcPwdetExternalBinding::Timer(binding) => {
-                delay(Scope::Root, Kind::Settle, u64::from(binding.micros())).await?;
-                Ok(binding.into_completion())
-            }
-            PhyTxDcPwdetExternalBinding::Search(binding) => Ok(PhyTxDcPwdetCompletion::Search(
-                self.complete_tx_dc_pwdet_search(binding, registers, observer, record)
-                    .await?,
-            )),
         }
     }
 
@@ -1220,108 +1075,6 @@ impl<
             delay::<D, _>(self.timer, Kind::Completion, 1).await?;
         }
         Err(PhyTargetPortError::HardwareEdgeTimedOut)
-    }
-
-    #[cfg(test)]
-    async fn complete_tx_dc<O: PhyTargetObserver>(
-        &self,
-        binding: PhyTxDcExternalBinding,
-        registers: &mut impl SharedPhyContext,
-        observer: &mut O,
-        record: &mut PhyRecord,
-    ) -> Result<PhyTxDcCompletion, PhyTargetPortError> {
-        match binding {
-            PhyTxDcExternalBinding::Mmio(binding) => {
-                if binding.action() == PhyTxDcAction::ConfigurePbusDebugMode {
-                    observer.tx_dc_entry();
-                }
-                let completion = binding.execute_target(registers);
-                if let PhyTxDcCompletion::ComparatorsRead {
-                    gain_index,
-                    iteration,
-                    comparator_high,
-                } = completion
-                {
-                    observer.tx_dc_comparator(gain_index, iteration, comparator_high);
-                }
-                Ok(completion)
-            }
-            PhyTxDcExternalBinding::Ready(binding) => {
-                Ok(binding.execute_target(registers, self.timer))
-            }
-            PhyTxDcExternalBinding::Timer(binding) => {
-                delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
-                Ok(binding.into_completion())
-            }
-            PhyTxDcExternalBinding::Pbus(binding) => Ok(crate::analog::pbus::force_for_parent(
-                self.timer,
-                registers,
-                binding,
-                record,
-                WaitSite::TxDcOffset,
-            )),
-        }
-    }
-
-    #[cfg(test)]
-    async fn complete_pwdet<O: PhyTargetObserver>(
-        &self,
-        binding: PhyPwdetExternalBinding,
-        registers: &mut impl SharedPhyContext,
-        observer: &mut O,
-        record: &mut PhyRecord,
-    ) -> Result<PhyPwdetCompletion, PhyTargetPortError> {
-        #[cfg(feature = "radio-health")]
-        let health_start = if O::OBSERVE_HEALTH {
-            self.timer.now().as_micros()
-        } else {
-            0
-        };
-        match binding {
-            PhyPwdetExternalBinding::Mmio(binding) => {
-                let completion = binding.execute_target(registers);
-                if let PhyPwdetCompletion::SarSampled {
-                    measurement_index,
-                    sample_index,
-                    value,
-                    ..
-                } = completion
-                {
-                    observer.power_detector_sample(measurement_index, sample_index, value);
-                }
-                #[cfg(feature = "radio-health")]
-                self.observe_pwdet(observer, health_start, completion);
-                Ok(completion)
-            }
-            PhyPwdetExternalBinding::Ready(binding) => {
-                let completion = polled(
-                    self.timer,
-                    Polled::PwdetReady,
-                    || binding.execute_target(registers, self.timer),
-                    |completion| match completion {
-                        PhyPwdetCompletion::SarReadyObserved {
-                            not_ready_samples, ..
-                        } => Some((u32::from(*not_ready_samples).saturating_add(1), true)),
-                        PhyPwdetCompletion::SarReadyDeadlineElapsed { .. } => Some((0, false)),
-                        _ => None,
-                    },
-                );
-                #[cfg(feature = "radio-health")]
-                self.observe_pwdet(observer, health_start, completion);
-                Ok(completion)
-            }
-            PhyPwdetExternalBinding::Timer(binding) => {
-                delay::<D, _>(self.timer, Kind::Settle, u64::from(binding.micros())).await?;
-                Ok(binding.into_completion())
-            }
-            PhyPwdetExternalBinding::Pbus(binding) => Ok(crate::analog::pbus::force_for_parent(
-                self.timer,
-                registers,
-                binding,
-                record,
-                WaitSite::TxPowerDetector,
-            )),
-        }
     }
 
     async fn complete_baseband<P, O: PhyTargetObserver>(
@@ -2167,24 +1920,4 @@ pub(crate) async fn switch_phy_channel_with_hal_and_mac_restart<
     TargetCompleter::<D, _>::new(timer)
         .switch_channel_hal_with_mac_restart(state, channel_or_frequency, cbw, channel, observer)
         .await
-}
-
-#[cfg(all(test, feature = "radio-health"))]
-impl<D: PhyShortDelay, T: Timer> TargetCompleter<'_, D, T> {
-    fn observe_pwdet<O: PhyTargetObserver>(
-        &self,
-        observer: &mut O,
-        started_micros: u64,
-        completion: PhyPwdetCompletion,
-    ) {
-        if O::OBSERVE_HEALTH
-            && let Some(observation) = crate::tracking::observation::health::Pwdet::observed(
-                started_micros,
-                self.timer.now().as_micros(),
-                completion,
-            )
-        {
-            observer.pwdet_completed(observation);
-        }
-    }
 }

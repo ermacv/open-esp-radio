@@ -1,6 +1,4 @@
 use super::*;
-use crate::analog::i2c::analog_i2c;
-use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 
 fn tone_sar_completion(action: PhyToneSarAction, value: u16) -> PhyToneSarCompletion {
     match action {
@@ -313,90 +311,5 @@ fn tone_sar_observation_budget_restarts_for_each_conversion() {
     assert!(matches!(
         transition.action(),
         PhyToneSarAction::Complete(PhyToneSarOutcome { sample: 123, .. })
-    ));
-}
-
-#[test]
-fn tx_cap_lowering_covers_every_nested_operation_class() {
-    let field = routed!(analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_LOW, 3);
-    assert!(matches!(
-        PhyTxCapExternalBinding::lower(PhyTxCapAction::Environment(
-            PhyTxCalibrationEnvironmentAction::ConfigurePbusDebugMode
-        )),
-        Ok(PhyTxCapExternalBinding::Environment(
-            PhyTxCalibrationEnvironmentExternalBinding::Mmio(_)
-        ))
-    ));
-    assert!(matches!(
-        PhyTxCalibrationEnvironmentExternalBinding::lower(
-            PhyTxCalibrationEnvironmentAction::ForcePbus(ForceTest::new(
-                PbusPoint::new(Selector::Bb, PbusPath::First),
-                0
-            ))
-        ),
-        Ok(PhyTxCalibrationEnvironmentExternalBinding::Pbus(_))
-    ));
-    assert!(matches!(
-        PhyTxCalibrationEnvironmentExternalBinding::lower(
-            PhyTxCalibrationEnvironmentAction::DelayMicros {
-                phase: PhyTxCalibrationEnvironmentDelayPhase::PbusWorkMode,
-                micros: 1,
-            }
-        ),
-        Ok(PhyTxCalibrationEnvironmentExternalBinding::Timer(_))
-    ));
-    assert!(matches!(
-        PhyTxCapExternalBinding::lower(PhyTxCapAction::Rfpll(
-            crate::analog::rfpll::table_frequency!(2_412)
-        )),
-        Ok(PhyTxCapExternalBinding::Rfpll(frequency))
-            if frequency == crate::analog::rfpll::table_frequency!(2_412)
-    ));
-    assert!(matches!(
-        PhyTxCapExternalBinding::lower(PhyTxCapAction::WriteField(field)),
-        Ok(PhyTxCapExternalBinding::Field(_))
-    ));
-    assert!(matches!(
-        PhyTxCapExternalBinding::lower(PhyTxCapAction::Attenuation(
-            PhyPowerAttenuationAction::ConfigureTone {
-                iteration: 0,
-                selector: 0x80,
-                attenuation: 1,
-            }
-        )),
-        Ok(PhyTxCapExternalBinding::Attenuation(
-            PhyPowerAttenuationExternalBinding::Mmio(_)
-        ))
-    ));
-    assert!(matches!(
-        PhyTxCapExternalBinding::lower(PhyTxCapAction::Search(PhyTxCapSearchAction::WriteField(
-            field
-        ))),
-        Ok(PhyTxCapExternalBinding::Search(
-            PhyTxCapSearchExternalBinding::Field(_)
-        ))
-    ));
-    assert!(matches!(
-        PhyToneSarExternalBinding::lower(PhyToneSarAction::PollReady {
-            measurement: 0,
-            sample: 0,
-        }),
-        Ok(PhyToneSarExternalBinding::Mmio(_))
-    ));
-    assert!(matches!(
-        PhyToneSarExternalBinding::lower(PhyToneSarAction::DelayMicros {
-            measurement: 0,
-            sample: 0,
-            phase: PhyToneSarDelayPhase::ToneArmed,
-            micros: 2,
-        }),
-        Ok(PhyToneSarExternalBinding::Timer(_))
-    ));
-    assert!(matches!(
-        PhyTxCapExternalBinding::lower(PhyTxCapAction::Complete(PhyTxCapOutcome {
-            capacitance: [0; 6],
-            attenuation: 0,
-        })),
-        Err(PhyTxCapExternalBindingError::UnsupportedAction)
     ));
 }
