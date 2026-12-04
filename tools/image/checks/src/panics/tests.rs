@@ -336,7 +336,12 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    let profile = oer_tools_chip_profile::Profile::load(directory.path(), "esp32s31").unwrap();
+    let profile = oer_tools_chip_profile::Profile::load(
+        &oer_tools_os_durable::Host,
+        directory.path(),
+        "esp32s31",
+    )
+    .unwrap();
     let mut image = program();
     image.stack_sizes.insert(UNREACHED, 4097);
     let mut contract = Contract::default();

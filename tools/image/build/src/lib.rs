@@ -160,7 +160,7 @@ pub fn build(
     parent: oer_tools_os_process::Parent,
     spec: &ImageSpec,
 ) -> Result<oer_tools_image_bundle::ImageBundle> {
-    let profile = profile(&spec.root, &spec.chip)?;
+    let profile = profile(&oer_tools_os_durable::Host, &spec.root, &spec.chip)?;
     let instrumentation =
         instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
     let task_stack = task_stack::declared(parent, &spec.root, &spec.application.package)?;
@@ -221,9 +221,13 @@ pub fn check(
     if spec.checks.is_some() {
         return Err("a runtime check builds no image; its gates need a build".into());
     }
-    let profile = profile(&spec.root, &spec.chip)?;
+    let profile = profile(&oer_tools_os_durable::Host, &spec.root, &spec.chip)?;
     let harts = harts::declared(parent, &spec.root, &spec.application, &profile)?;
-    let policy = StackPolicy::load(&spec.root.join(&spec.stack_policy))?.for_image(&harts)?;
+    let policy = StackPolicy::load(
+        &oer_tools_os_durable::Host,
+        &spec.root.join(&spec.stack_policy),
+    )?
+    .for_image(&harts)?;
     let instrumentation =
         instrumentation::Instrumentation::declared(parent, &spec.root, &spec.application)?;
     let cache = compile_cache(&spec.root, &instrumentation);
@@ -252,9 +256,13 @@ pub fn check(
     Ok(())
 }
 
-/// The profile of `chip` at `root`, which must name its flash map.
-pub fn profile(root: &Path, chip: &str) -> Result<oer_tools_chip_profile::Profile> {
-    let profile = oer_tools_chip_profile::Profile::load(root, chip)?;
+/// The profile of `chip` at `root` in `fs`, which must name its flash map.
+pub fn profile(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    root: &Path,
+    chip: &str,
+) -> Result<oer_tools_chip_profile::Profile> {
+    let profile = oer_tools_chip_profile::Profile::load(fs, root, chip)?;
     if profile.facts.flash.is_none() {
         return Err(
             format!("chips/{chip}/facts/chip.toml names no [flash] map for its images").into(),

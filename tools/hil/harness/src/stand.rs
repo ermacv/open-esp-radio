@@ -351,7 +351,7 @@ fn build(
 ) -> Result<ImageBundle> {
     eprintln!("hil: building {image}");
     // The tree is the host's.
-    let profile = oer_tools_image_build::profile(root, images::CHIP)?;
+    let profile = oer_tools_image_build::profile(&oer_tools_os_durable::Host, root, images::CHIP)?;
     let mut spec = images::spec(
         &oer_tools_os_durable::Host,
         root,

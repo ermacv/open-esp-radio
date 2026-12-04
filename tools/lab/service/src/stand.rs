@@ -237,7 +237,8 @@ impl StandDrivers {
     /// The chip of every attached board, its ROM asked when no earlier
     /// answer is known, on each board's turn.
     fn detect(&self, stop: &AtomicBool) -> Result<serde_json::Value> {
-        let chips = oer_tools_chip_profile::Profile::all(&self.root).map_err(text)?;
+        let chips = oer_tools_chip_profile::Profile::all(&oer_tools_os_durable::Host, &self.root)
+            .map_err(text)?;
         let mut found = Vec::new();
         for device in oer_tools_lab_board::devices().map_err(text)? {
             let mac = device.mac.to_string();

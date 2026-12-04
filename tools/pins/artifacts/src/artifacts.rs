@@ -467,10 +467,15 @@ fn selected(artifacts: Vec<Artifact>, only: &[String]) -> Result<Vec<Artifact>> 
         .collect())
 }
 
+/// The repository's root in a test's file system.
 #[cfg(test)]
-pub(crate) fn repository() -> tempfile::TempDir {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
+pub(crate) const ROOT: &str = "/repository";
+
+/// A repository at [`ROOT`] holding the tracked chip files and the pins of
+/// the chips with them.
+#[cfg(test)]
+pub(crate) fn repository() -> oer_tools_os_durable::Memory {
+    let fs = oer_tools_os_durable::Memory::new();
     for (path, text) in oer_chips_family_facts::tracked::FILES
         .iter()
         .copied()
@@ -493,11 +498,10 @@ pub(crate) fn repository() -> tempfile::TempDir {
             ),
         ])
     {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        fs.put(&Path::new(ROOT).join(path), text.as_bytes())
+            .unwrap();
     }
-    directory
+    fs
 }
 
 #[cfg(test)]

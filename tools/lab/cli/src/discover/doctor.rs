@@ -32,7 +32,7 @@ fn check(name: &'static str, result: Result<()>) -> Check {
 pub fn doctor(parent: oer_tools_os_process::Parent, root: &Path, path: &Path) -> Vec<Check> {
     let stand = Stand::load(&oer_tools_os_durable::Host, path);
     let stand_check = match &stand {
-        Ok(stand) => oer_tools_chip_profile::Profile::all(root)
+        Ok(stand) => oer_tools_chip_profile::Profile::all(&oer_tools_os_durable::Host, root)
             .map_err(|error| error.to_string().into())
             .and_then(|chips| stand.validate_chips(&chips)),
         Err(error) => Err(error.to_string().into()),
