@@ -266,6 +266,7 @@ impl Image {
         })?;
         let rom_path = oer_tools_pins_artifacts::artifacts::ensure_with_inputs(
             parent,
+            fs,
             root,
             &profile.facts.id,
             &rom.elf,

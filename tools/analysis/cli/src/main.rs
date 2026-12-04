@@ -1335,8 +1335,14 @@ impl Inputs for HostInputs {
             Location::Pin { chip, id } => {
                 let root = root()?;
                 chip_facts::check(&oer_tools_os_durable::Host, &root, &chip)?;
-                oer_tools_pins_artifacts::artifacts::ensure(self.parent, &root, &chip, &id)
-                    .map_err(|error| invalid(&format!("pin {chip}/{id}: {error}")))?
+                oer_tools_pins_artifacts::artifacts::ensure(
+                    self.parent,
+                    &oer_tools_os_durable::Host,
+                    &root,
+                    &chip,
+                    &id,
+                )
+                .map_err(|error| invalid(&format!("pin {chip}/{id}: {error}")))?
             }
             Location::Path(path) => {
                 refuse_store_path(&path)?;

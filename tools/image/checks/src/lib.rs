@@ -293,6 +293,7 @@ fn rom_code(
     };
     let bytes = fs.read(&oer_tools_pins_artifacts::artifacts::ensure(
         parent,
+        fs,
         root,
         &profile.facts.id,
         &rom.elf,

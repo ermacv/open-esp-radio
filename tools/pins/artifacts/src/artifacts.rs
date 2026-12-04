@@ -186,10 +186,11 @@ fn after_cleanup(refusal: String, left: &Path, cleanup: std::io::Result<()>) -> 
 }
 
 /// The artifact of `source` pinned as `pin`, fetched into the checkout's
-/// cache unless it already lies there as pinned; `curl` and `tar` start
-/// under `parent`.
+/// cache unless it already lies there as pinned in `fs`; `curl` and `tar`
+/// start under `parent` and write the host's files.
 fn fetch(
     parent: Parent,
+    fs: &dyn FileSystem,
     root: &Path,
     artifact: &Artifact,
     source: &FetchedSource,
@@ -197,7 +198,7 @@ fn fetch(
 ) -> Result<PathBuf> {
     let directory = cache_directory(&root.join(CACHE), source)?;
     let destination = directory.join(&artifact.path);
-    if verified(&destination, pin)? {
+    if verified_in(fs, &destination, pin)? {
         return Ok(destination);
     }
     let repository = source
@@ -225,14 +226,13 @@ fn fetch(
                 .sha256
                 .as_deref()
                 .ok_or_else(|| format!("{} lacks `sha256`", source.id))?;
-            if !verified(&tarball, expected)? {
+            if !verified_in(fs, &tarball, expected)? {
                 download(
                     parent,
                     &format!("{repository}/releases/download/{revision}/{asset}"),
                     &tarball,
                 )?;
-                let actual =
-                    oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &tarball)?;
+                let actual = oer_tools_os_durable::sha256_file(fs, &tarball)?;
                 if actual != expected {
                     return Err(format!("{asset}: sha256 {actual}, pinned {expected}").into());
                 }
@@ -249,7 +249,7 @@ fn fetch(
             }
         }
     }
-    let actual = oer_tools_os_durable::sha256_file(&oer_tools_os_durable::Host, &destination)?;
+    let actual = oer_tools_os_durable::sha256_file(fs, &destination)?;
     if actual != pin {
         return Err(format!("{}: fetched sha256 {actual}, pinned {pin}", artifact.id).into());
     }
@@ -299,7 +299,7 @@ pub fn fetch_vendor_sources(parent: Parent, root: &Path, chip: &str) -> Result<(
         let Origin::Fetched { source, sha256 } = &artifact.origin else {
             continue;
         };
-        if let Err(error) = fetch(parent, root, artifact, source, sha256) {
+        if let Err(error) = fetch(parent, &Host, root, artifact, source, sha256) {
             failures.push(format!("{}: {error}", artifact.id));
         }
     }
@@ -314,12 +314,19 @@ pub fn fetch_vendor_sources(parent: Parent, root: &Path, chip: &str) -> Result<(
     }
 }
 
-/// The pinned fetched artifact `id` of `chip`, downloaded into the store
-/// first when it is missing or differs from its pin; the download starts
-/// under `parent`.
-pub fn ensure(parent: Parent, root: &Path, chip: &str, id: &str) -> Result<PathBuf> {
+/// The pinned fetched artifact `id` of `chip`, its pins read in `fs`,
+/// downloaded into the store first when it is missing or differs from its
+/// pin; the download starts under `parent`.
+pub fn ensure(
+    parent: Parent,
+    fs: &dyn FileSystem,
+    root: &Path,
+    chip: &str,
+    id: &str,
+) -> Result<PathBuf> {
     ensure_with_inputs(
         parent,
+        fs,
         root,
         chip,
         id,
@@ -330,18 +337,19 @@ pub fn ensure(parent: Parent, root: &Path, chip: &str, id: &str) -> Result<PathB
 /// Resolve the artifact while recording the pins used by the caller's analysis.
 pub fn ensure_with_inputs(
     parent: Parent,
+    fs: &dyn FileSystem,
     root: &Path,
     chip: &str,
     id: &str,
     inputs: &mut oer_tools_os_durable::inputs::Inputs,
 ) -> Result<PathBuf> {
-    link_store(root, &store()?)?;
-    let manifest = Manifest::load_with_inputs(root, chip, inputs)?;
+    link_store_in(fs, root, &store()?)?;
+    let manifest = Manifest::load_in(fs, root, chip, inputs)?;
     let artifact = manifest.artifact(id)?;
     let Origin::Fetched { source, sha256 } = &artifact.origin else {
         return Err(format!("`{id}` is a firmware build output, not a fetched artifact").into());
     };
-    fetch(parent, root, artifact, source, sha256)
+    fetch(parent, fs, root, artifact, source, sha256)
 }
 
 /// The firmware catalog images whose outputs `chip` pins, in pin order:
@@ -435,7 +443,9 @@ pub fn run(parent: Parent, root: &Path, chip: &str, only: &[String]) -> Result<(
                 }
                 Ok(path)
             }
-            Origin::Fetched { source, sha256 } => fetch(parent, root, artifact, source, sha256),
+            Origin::Fetched { source, sha256 } => {
+                fetch(parent, &Host, root, artifact, source, sha256)
+            }
         };
         match result {
             Ok(path) => println!("{:<16} {}", artifact.id, path.display()),

@@ -42,12 +42,16 @@ impl<'a> BuildLog<'a> {
     /// Start an empty log at `path` in `fs`: a new file, or the one already
     /// there emptied.
     pub fn create(parent: Parent, fs: &'a dyn FileSystem, path: &Path) -> Result<Self> {
+        let named = |error: std::io::Error| format!("{}: {error}", path.display());
         match fs.open_append(path, Creation::New) {
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                fs.open_append(path, Creation::Existing)?.set_len(0)?;
+                fs.open_append(path, Creation::Existing)
+                    .map_err(named)?
+                    .set_len(0)
+                    .map_err(named)?;
             }
-            Err(error) => return Err(format!("{}: {error}", path.display()).into()),
+            Err(error) => return Err(named(error).into()),
         }
         Ok(Self {
             parent,
@@ -168,6 +172,15 @@ mod tests {
         assert!(
             BuildLog::create(Parent::test_owner(), &fs, Path::new("/absent/build.log")).is_err()
         );
+        // A directory under the log's name is refused, and the refusal
+        // names it.
+        fs.put(Path::new("/out/held.log/kept"), b"k").unwrap();
+        let Err(error) = BuildLog::create(Parent::test_owner(), &fs, Path::new("/out/held.log"))
+        else {
+            panic!("a directory is no log");
+        };
+        assert!(error.to_string().starts_with("/out/held.log: "), "{error}");
+        assert_eq!(fs.read(Path::new("/out/held.log/kept")).unwrap(), b"k");
     }
 
     #[test]

@@ -537,12 +537,26 @@ fn configure_recipe(fs: &dyn FileSystem, output: &Path, recipe: &str) -> Result<
     if read_text(fs, &marker).as_deref() != Some(recipe) {
         remove_if_present(fs, &output.join("sdkconfig"))?;
     }
-    // In place of the marker already there (as `std::fs::write`, with a new
-    // file for the old one's name).
-    remove_if_present(fs, &marker)?;
-    fs.create_new(&marker, oer_tools_os_durable::NEW_FILE_MODE)?
-        .write_all(recipe.as_bytes())?;
-    Ok(())
+    write(fs, &marker, recipe.as_bytes())
+}
+
+/// Write `bytes` as the file `path` in `fs`, a plain write as
+/// `std::fs::write` makes: a new file, or the one already there emptied and
+/// written. A directory under the name is refused.
+fn write(fs: &dyn FileSystem, path: &Path, bytes: &[u8]) -> Result<()> {
+    let named = |error: std::io::Error| format!("{}: {error}", path.display());
+    let mut file = match fs.open_append(path, oer_tools_os_durable::Creation::New) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let mut file = fs
+                .open_append(path, oer_tools_os_durable::Creation::Existing)
+                .map_err(named)?;
+            file.set_len(0).map_err(named)?;
+            file
+        }
+        Err(error) => return Err(named(error).into()),
+    };
+    Ok(file.write_all(bytes).map_err(named)?)
 }
 
 /// Remove the directory or file `path`; nothing there is no error.
@@ -784,6 +798,24 @@ mod tests {
         configure_recipe(&fs, output, "old").unwrap();
         assert_eq!(kind("sdkconfig"), None);
         assert_eq!(fs.read(&path(CONFIGURED_RECIPE)).unwrap(), b"old");
+    }
+
+    #[test]
+    fn the_recipe_marker_is_written_over_and_a_directory_under_its_name_is_refused() {
+        let fs = Memory::new();
+        let output = Path::new("/target/vendor-firmware/chip-a/p");
+        let marker = output.join(CONFIGURED_RECIPE);
+        configure_recipe(&fs, output, "a longer recipe").unwrap();
+        // A shorter recipe leaves nothing of the longer one.
+        configure_recipe(&fs, output, "short").unwrap();
+        assert_eq!(fs.read(&marker).unwrap(), b"short");
+        // A directory under the marker's name stays, with what it holds.
+        fs.remove_file(&marker).unwrap();
+        fs.put(&marker.join("kept"), b"k").unwrap();
+        let error = configure_recipe(&fs, output, "short").unwrap_err();
+        assert!(error.to_string().contains(CONFIGURED_RECIPE), "{error}");
+        assert_eq!(fs.kind(&marker).unwrap(), Some(Kind::Directory));
+        assert_eq!(fs.read(&marker.join("kept")).unwrap(), b"k");
     }
 
     #[test]
