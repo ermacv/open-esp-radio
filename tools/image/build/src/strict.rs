@@ -2,7 +2,7 @@
 
 use crate::Result;
 use oer_tools_image_checks::linker::strict::{
-    FRAGMENT, Fingerprint, PLACEMENT, Placement, SPEC_ENV, SPEC_FILE, Spec,
+    FRAGMENT, PLACEMENT, Placement, SPEC_ENV, SPEC_FILE, Spec,
 };
 use oer_tools_os_durable::{FileSystem, Kind};
 use oer_tools_os_process::Program;
@@ -82,7 +82,7 @@ pub(crate) fn restore_if_matching(
     } else {
         published
     };
-    let placement = match placement(fs, source) {
+    let placement = match Placement::read(fs, source) {
         Ok(placement) => placement,
         Err(error) => {
             eprintln!("runtime placement record cannot validate the link: {error}");
@@ -92,7 +92,7 @@ pub(crate) fn restore_if_matching(
     let Some(fingerprint) = &placement.fingerprint else {
         return Ok(false);
     };
-    if !fingerprint_matches(fs, fingerprint, elf, specification, linker)? {
+    if !fingerprint.matches(fs, elf, specification, linker)? {
         return Ok(false);
     }
     let fragment = match fs.read(&source.join(FRAGMENT)) {
@@ -111,63 +111,10 @@ pub(crate) fn restore_if_matching(
     Ok(true)
 }
 
-/// The placement record in `directory` in `fs`, the empty one where there
-/// is none (as `Placement::read` reads the host's).
-fn placement(fs: &dyn FileSystem, directory: &Path) -> Result<Placement> {
-    match fs.read(&directory.join(PLACEMENT)) {
-        Ok(bytes) => Ok(toml::from_str(std::str::from_utf8(&bytes)?)?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Placement::default()),
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// Whether `fingerprint` names `specification` and every file it names
-/// (`elf`, `linker` and its inputs) still has its digest in `fs`; a file
-/// that is gone does not match (as `Fingerprint::matches` reads the
-/// host's).
-fn fingerprint_matches(
-    fs: &dyn FileSystem,
-    fingerprint: &Fingerprint,
-    elf: &Path,
-    specification: &Path,
-    linker: &Path,
-) -> Result<bool> {
-    if !fingerprint
-        .inputs
-        .contains_key(&std::path::absolute(specification)?)
-    {
-        return Ok(false);
-    }
-    for (path, expected) in [
-        (elf, &fingerprint.elf_sha256),
-        (linker, &fingerprint.linker_sha256),
-    ]
-    .into_iter()
-    .chain(
-        fingerprint
-            .inputs
-            .iter()
-            .map(|(path, digest)| (path.as_path(), digest)),
-    ) {
-        match oer_tools_os_durable::sha256_file(fs, path) {
-            Ok(digest) if &digest == expected => {}
-            Ok(_) => return Ok(false),
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                return Ok(false);
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_tools_image_checks::linker::strict::Fingerprint;
     use oer_tools_os_durable::Memory;
 
     #[test]
@@ -209,7 +156,7 @@ mod tests {
         }
         configure(&fs, &mut command, &spec, root, false).unwrap();
         assert_eq!(fs.read(&root.join(FRAGMENT)).unwrap(), b"");
-        assert!(placement(&fs, root).unwrap().functions.is_empty());
+        assert!(Placement::read(&fs, root).unwrap().functions.is_empty());
         // A policy that is not there is refused before anything is written.
         let missing = Spec {
             stack_policy: "gone.toml".into(),
@@ -274,7 +221,7 @@ mod tests {
             placed.fragment().as_bytes()
         );
         assert_eq!(
-            placement(&fs, &output).unwrap().functions[0].other_symbols,
+            Placement::read(&fs, &output).unwrap().functions[0].other_symbols,
             ["neighbour"]
         );
         // Another ELF, another linker, a gone input or another

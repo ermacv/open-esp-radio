@@ -352,7 +352,8 @@ impl Gates {
         let mut image_profile = input.policy.runtime_profile(input.profile)?;
         // The image linker sized a proven task stack; its range is exactly
         // that size.
-        let linked_task_stack = linker::strict::Placement::read(input.output)?.task_stacks;
+        let linked_task_stack =
+            linker::strict::Placement::read(&oer_tools_os_durable::Host, input.output)?.task_stacks;
         for allocation in &linked_task_stack {
             StackPolicy::set_task_stack_bytes(
                 &mut image_profile,
@@ -513,7 +514,10 @@ impl Gates {
                             let placement = crate::interrupts::InterruptPlacement::of(
                                 &image, &stacks, profile,
                             )?;
-                            let linked = crate::linker::strict::Placement::read(input.output)?;
+                            let linked = crate::linker::strict::Placement::read(
+                                &oer_tools_os_durable::Host,
+                                input.output,
+                            )?;
                             std::fs::write(
                                 input.output.join(crate::interrupts::INTERRUPT_REPORT),
                                 format!(

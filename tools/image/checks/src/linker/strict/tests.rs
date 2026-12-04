@@ -133,7 +133,7 @@ fn missing_and_ambiguous_definitions_are_errors() {
 fn malformed_selection_metadata_is_not_silently_ignored() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join(PLACEMENT), "not a placement record").unwrap();
-    assert!(Placement::read(directory.path()).is_err());
+    assert!(Placement::read(&oer_tools_os_durable::Host, directory.path()).is_err());
 }
 
 /// Only the pinned compiler and its LLD run, each in this test's own directory.
