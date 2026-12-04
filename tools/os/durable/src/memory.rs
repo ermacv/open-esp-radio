@@ -14,7 +14,14 @@
 //! [`MAX_LINKS`]. Where it differs from the host: a relative path starts at
 //! the root, there are no owners or other processes, a directory's names
 //! come sorted, and a directory is refused at its opening (`EISDIR`) where
-//! the host refuses its first read.
+//! the host refuses its first read. Three more, which no caller reaches:
+//!
+//! - `.`, `..` or a trailing `/` after a file: `/d/f/..` names `/d` and
+//!   `/d/f/` the file, where the kernel refuses both (`ENOTDIR`);
+//! - [`FileSystem::copy`] onto a dangling link replaces the link by a file,
+//!   where the kernel creates the link's target;
+//! - [`Memory::put`] and [`Memory::symlink`] refuse a link on their way
+//!   (`ENOTDIR`), where the kernel follows it.
 
 use std::{
     collections::{BTreeMap, VecDeque},

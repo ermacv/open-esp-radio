@@ -60,7 +60,9 @@ pub enum Via {
 #[derive(Clone, Debug)]
 pub struct Board {
     parent: oer_tools_os_process::Parent,
-    /// Where the board's port and its hub's sysfs are looked for.
+    /// Where the board's last port and its hub's sysfs are looked for. A
+    /// port that returns is waited for on the host's serial ports, and
+    /// OpenOCD is located in the host's ESP-IDF tools.
     fs: crate::host::Files,
     pub reference: BoardRef,
     /// Where the board was last seen; a reset or power cycle can move it.
@@ -258,9 +260,10 @@ impl std::ops::Deref for BoardLines {
 }
 
 impl Board {
-    /// The board's port now: where it was while that exists, else its port
-    /// once it is attached again within `within`; absent when it did not
-    /// return. A port or an enumeration that could not be read is the error.
+    /// The board's port now: where it was while that exists in the board's
+    /// file system, else its port once it is attached again within `within`,
+    /// enumerated on the host; absent when it did not return. A port or an
+    /// enumeration that could not be read is the error.
     pub fn current_port(&self, within: Duration) -> crate::stand::Result<Option<PathBuf>> {
         if crate::host::required(&self.port, self.fs.0.kind(&self.port))?.is_some() {
             return Ok(Some(self.port.clone()));

@@ -43,8 +43,10 @@ const POLL: Duration = Duration::from_millis(50);
 /// start under `parent`.
 pub struct StandDrivers {
     parent: oer_tools_os_process::Parent,
-    /// The file system the stand file, the receipts, the device cache and
-    /// the sysfs are read in.
+    /// The file system the stand file, the receipts and the inventory's
+    /// sysfs are read in and the device cache is written in. A board's
+    /// recorded chip is read, and its ports enumerated, on the host
+    /// (`oer_tools_lab_board::devices`).
     fs: Arc<dyn oer_tools_os_durable::FileSystem>,
     /// The repository the service was built from: the chip profiles.
     root: PathBuf,

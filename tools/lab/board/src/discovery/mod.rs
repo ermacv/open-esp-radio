@@ -112,9 +112,9 @@ fn mac_of_in(fs: &dyn FileSystem, path: &Path) -> Result<Option<DeviceId>, Unrea
     Ok(None)
 }
 
-/// The link in `directory` of `fs` that names the USB Serial/JTAG port of the board
-/// with `mac`; absent when there is none, the directory included: udev makes
-/// it with its first link.
+/// The link in `directory` of `fs` that names the USB Serial/JTAG port of
+/// the board with `mac`; absent when there is none, the directory included:
+/// udev makes it with its first link.
 fn by_id(fs: &dyn FileSystem, directory: &Path, mac: &str) -> Result<Option<PathBuf>, Unreadable> {
     let Some(entries) = host::entries_if_present(fs, directory)? else {
         return Ok(None);

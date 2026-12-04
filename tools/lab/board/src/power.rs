@@ -70,9 +70,8 @@ impl std::fmt::Display for PortUnknown {
 
 /// What powers `board` of `stand`: no `power` step in its reset ladder; the
 /// switchable hub port it is attached to, found in the sysfs of `fs`, when
-/// the hub
-/// switches it and the stand's hub policy allows it; or why that port is
-/// not known.
+/// the hub switches it and the stand's hub policy allows it; or why that
+/// port is not known.
 pub fn hub_port(
     parent: oer_tools_os_process::Parent,
     fs: &dyn oer_tools_os_durable::FileSystem,

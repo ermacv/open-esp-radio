@@ -129,9 +129,7 @@ pub(crate) fn text_if_present(
     fs: &dyn FileSystem,
     path: &Path,
 ) -> Result<Option<String>, Unreadable> {
-    present(path, fs.read(path).and_then(utf8))?
-        .map(|text| text.trim().to_owned())
-        .map_or(Ok(None), |text| Ok(Some(text)))
+    Ok(present(path, fs.read(path).and_then(utf8))?.map(|text| text.trim().to_owned()))
 }
 
 /// The trimmed text of the file at `path` of `fs`, which must exist.
