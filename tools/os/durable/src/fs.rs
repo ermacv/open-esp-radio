@@ -11,6 +11,7 @@
 //! the handle's own.
 
 use std::{
+    ffi::OsString,
     fs::{self, OpenOptions},
     io::{self, Read as _, Write as _},
     os::unix::fs::{FileExt as _, OpenOptionsExt as _, PermissionsExt as _},
@@ -35,6 +36,15 @@ pub trait FileSystem: Send + Sync {
     /// `path` made absolute, with every `.`, `..` and symbolic link
     /// resolved; it must exist.
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf>;
+
+    /// The names in the directory `path`, through a symbolic link, without
+    /// `.` and `..`, in the order the file system gives them: a reader that
+    /// depends on the order sorts them.
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<OsString>>;
+
+    /// The target of the symbolic link `path`, which is not followed;
+    /// anything else is refused (`EINVAL`).
+    fn read_link(&self, path: &Path) -> io::Result<PathBuf>;
 
     /// Create the directory `path`, whose parent exists.
     fn create_dir(&self, path: &Path) -> io::Result<()>;
@@ -162,6 +172,16 @@ impl FileSystem for Host {
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         fs::canonicalize(path)
+    }
+
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<OsString>> {
+        fs::read_dir(path)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect()
+    }
+
+    fn read_link(&self, path: &Path) -> io::Result<PathBuf> {
+        fs::read_link(path)
     }
 
     fn create_dir(&self, path: &Path) -> io::Result<()> {

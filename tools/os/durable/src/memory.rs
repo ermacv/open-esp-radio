@@ -6,13 +6,18 @@
 //! What it models: names, contents, the permission bits (a new file or
 //! directory takes its mode less a umask of [`UMASK`]) and what is durable.
 //! A file's content is durable once a handle synced it; a directory's names
-//! once the directory was synced. A crash keeps only what is durable. Where
-//! it differs from the host: `..` is resolved by name, there are no links,
-//! owners or other processes, and a directory is refused at its opening
-//! (`EISDIR`) where the host refuses its first read.
+//! once the directory was synced. A crash keeps only what is durable.
+//! Symbolic links ([`Memory::symlink`]) are followed as the kernel follows
+//! them: on every component of a path, and on its last unless the operation
+//! names the link itself (`read_link`, `rename`, `remove_file`, a creation),
+//! with `..` taken from the directory reached, and refused (`ELOOP`) past
+//! [`MAX_LINKS`]. Where it differs from the host: a relative path starts at
+//! the root, there are no owners or other processes, a directory's names
+//! come sorted, and a directory is refused at its opening (`EISDIR`) where
+//! the host refuses its first read.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     ffi::OsString,
     io,
     path::{Component, Path, PathBuf},
@@ -32,6 +37,11 @@ const NEW_DIRECTORY_MODE: u32 = 0o777;
 /// The root directory's node.
 const ROOT: u64 = 0;
 
+/// The symbolic links one resolution follows; one more is refused
+/// (`ELOOP`). SOURCE: path_resolution(7), "a maximum of 40 symbolic
+/// links".
+pub const MAX_LINKS: usize = 40;
+
 /// An operation of [`FileSystem`] or [`File`], as [`Memory`] records and
 /// fails it.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -40,6 +50,8 @@ pub enum Operation {
     Open,
     Metadata,
     Canonicalize,
+    ReadDir,
+    ReadLink,
     CreateDir,
     CreateNew,
     OpenAppend,
@@ -103,6 +115,47 @@ enum Node {
         durable: BTreeMap<OsString, u64>,
         mode: u32,
     },
+    /// A symbolic link; its target is resolved where it is followed.
+    Link { target: PathBuf },
+}
+
+/// Whether a resolution follows a symbolic link that is its last component.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Last {
+    Follow,
+    Name,
+}
+
+/// One step of a path's resolution.
+enum Step {
+    Root,
+    Parent,
+    Name(OsString),
+}
+
+/// What a path resolves to: the node, and the names that lead to it from
+/// the root with no link among them.
+struct Resolved {
+    node: u64,
+    names: Vec<OsString>,
+}
+
+/// The steps of `path`; the empty path names nothing.
+fn steps(path: &Path) -> io::Result<VecDeque<Step>> {
+    if path.as_os_str().is_empty() {
+        return Err(refused(Errno::NOENT));
+    }
+    let mut steps = VecDeque::new();
+    for component in path.components() {
+        match component {
+            Component::RootDir => steps.push_back(Step::Root),
+            Component::CurDir => {}
+            Component::ParentDir => steps.push_back(Step::Parent),
+            Component::Normal(name) => steps.push_back(Step::Name(name.to_owned())),
+            Component::Prefix(_) => return Err(refused(Errno::INVAL)),
+        }
+    }
+    Ok(steps)
 }
 
 /// What a handle may do.
@@ -124,26 +177,6 @@ struct Handle {
 
 fn refused(errno: Errno) -> io::Error {
     io::Error::from_raw_os_error(errno.raw_os_error())
-}
-
-/// `path`'s names from the root, `.` and `..` resolved by name; the empty
-/// path names nothing.
-fn names(path: &Path) -> io::Result<Vec<OsString>> {
-    if path.as_os_str().is_empty() {
-        return Err(refused(Errno::NOENT));
-    }
-    let mut names = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::RootDir | Component::CurDir => {}
-            Component::ParentDir => {
-                names.pop();
-            }
-            Component::Normal(name) => names.push(name.to_owned()),
-            Component::Prefix(_) => return Err(refused(Errno::INVAL)),
-        }
-    }
-    Ok(names)
 }
 
 /// The absolute path of `names`.
@@ -195,25 +228,10 @@ impl Memory {
     /// directory is made, and the file and every name on its way are
     /// durable. Nothing is recorded or failed.
     pub fn put(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        let names = names(path)?;
+        let names = plain_names(path)?;
         let (name, directories) = names.split_last().ok_or_else(|| refused(Errno::ISDIR))?;
         let mut tree = self.lock();
-        let mut directory = ROOT;
-        for next in directories {
-            directory = match tree.entry(directory, next)? {
-                Some(node) => node,
-                None => tree.link(
-                    directory,
-                    next,
-                    Node::Directory {
-                        entries: BTreeMap::new(),
-                        durable: BTreeMap::new(),
-                        mode: NEW_DIRECTORY_MODE & !UMASK,
-                    },
-                )?,
-            };
-            tree.make_durable(directory);
-        }
+        let directory = tree.directories(directories)?;
         let file = match tree.entry(directory, name)? {
             Some(node) => node,
             None => tree.link(
@@ -229,18 +247,33 @@ impl Memory {
         match tree.nodes.get_mut(&file) {
             Some(Node::File { data, .. }) => bytes.clone_into(data),
             Some(Node::Directory { .. }) => return Err(refused(Errno::ISDIR)),
+            Some(Node::Link { .. }) => return Err(refused(Errno::EXIST)),
             None => return Err(refused(Errno::NOENT)),
         }
         tree.make_durable(file);
-        let mut directory = ROOT;
-        tree.make_durable(directory);
-        for next in directories {
-            directory = tree
-                .entry(directory, next)?
-                .ok_or_else(|| refused(Errno::NOENT))?;
-            tree.make_durable(directory);
+        tree.make_durable_on_the_way(directories)
+    }
+
+    /// Place a symbolic link at `link` that names `target`, as one already
+    /// on the disk: every missing directory is made, and the link and every
+    /// name on its way are durable. A name already there is refused
+    /// (`EEXIST`). Nothing is recorded or failed.
+    pub fn symlink(&self, target: &Path, link: &Path) -> io::Result<()> {
+        let names = plain_names(link)?;
+        let (name, directories) = names.split_last().ok_or_else(|| refused(Errno::EXIST))?;
+        let mut tree = self.lock();
+        let directory = tree.directories(directories)?;
+        if tree.entry(directory, name)?.is_some() {
+            return Err(refused(Errno::EXIST));
         }
-        Ok(())
+        tree.link(
+            directory,
+            name,
+            Node::Link {
+                target: target.to_owned(),
+            },
+        )?;
+        tree.make_durable_on_the_way(directories)
     }
 
     /// Fail every later call of `operation` with `fault`, until
@@ -280,6 +313,7 @@ impl Memory {
                 Node::Directory {
                     entries, durable, ..
                 } => durable.clone_into(entries),
+                Node::Link { .. } => {}
             }
         }
     }
@@ -287,12 +321,8 @@ impl Memory {
     /// The names in the directory `path`, in order.
     pub fn names(&self, path: &Path) -> io::Result<Vec<OsString>> {
         let tree = self.lock();
-        let node = tree.find(&names(path)?)?;
-        match tree.nodes.get(&node) {
-            Some(Node::Directory { entries, .. }) => Ok(entries.keys().cloned().collect()),
-            Some(Node::File { .. }) => Err(refused(Errno::NOTDIR)),
-            None => Err(refused(Errno::NOENT)),
-        }
+        let node = tree.resolve(path, Last::Follow)?.node;
+        tree.entries(node)
     }
 
     /// Record `operation` on `path` and answer its fault, if it fails.
@@ -315,15 +345,13 @@ impl Memory {
     /// A new file at `path` with `mode`, in a directory that exists.
     fn create(&self, operation: Operation, path: &Path, mode: u32) -> io::Result<u64> {
         let mut tree = self.ask(operation, path)?;
-        let names = names(path)?;
-        let (name, directory) = names.split_last().ok_or_else(|| refused(Errno::EXIST))?;
-        let directory = tree.find(directory)?;
-        if tree.entry(directory, name)?.is_some() {
+        let (directory, _, name) = tree.holder(path, Errno::EXIST)?;
+        if tree.entry(directory, &name)?.is_some() {
             return Err(refused(Errno::EXIST));
         }
         tree.link(
             directory,
-            name,
+            &name,
             Node::File {
                 data: Vec::new(),
                 durable: Vec::new(),
@@ -331,6 +359,19 @@ impl Memory {
             },
         )
     }
+}
+
+/// `path`'s names, for a placement that resolves nothing: `..`, a prefix
+/// or the empty path is refused.
+fn plain_names(path: &Path) -> io::Result<Vec<OsString>> {
+    steps(path)?
+        .into_iter()
+        .filter_map(|step| match step {
+            Step::Root => None,
+            Step::Parent => Some(Err(refused(Errno::INVAL))),
+            Step::Name(name) => Some(Ok(name)),
+        })
+        .collect()
 }
 
 fn lock(tree: &Mutex<Tree>) -> MutexGuard<'_, Tree> {
@@ -360,24 +401,112 @@ impl Tree {
     fn entry(&self, directory: u64, name: &OsString) -> io::Result<Option<u64>> {
         match self.nodes.get(&directory) {
             Some(Node::Directory { entries, .. }) => Ok(entries.get(name).copied()),
-            Some(Node::File { .. }) => Err(refused(Errno::NOTDIR)),
+            Some(Node::File { .. } | Node::Link { .. }) => Err(refused(Errno::NOTDIR)),
             None => Err(refused(Errno::NOENT)),
         }
     }
 
-    /// The node `names` lead to from the root.
-    fn find(&self, names: &[OsString]) -> io::Result<u64> {
-        names.iter().try_fold(ROOT, |directory, name| {
-            self.entry(directory, name)?
-                .ok_or_else(|| refused(Errno::NOENT))
+    /// The names in the directory `node`, sorted.
+    fn entries(&self, node: u64) -> io::Result<Vec<OsString>> {
+        match self.nodes.get(&node) {
+            Some(Node::Directory { entries, .. }) => Ok(entries.keys().cloned().collect()),
+            Some(Node::File { .. } | Node::Link { .. }) => Err(refused(Errno::NOTDIR)),
+            None => Err(refused(Errno::NOENT)),
+        }
+    }
+
+    /// What `path` resolves to, as the kernel resolves it: from the root
+    /// (a relative path too), each link followed where it stands (its last
+    /// component only for [`Last::Follow`]), and `..` taken from the
+    /// directory reached, the root's own being the root.
+    fn resolve(&self, path: &Path, last: Last) -> io::Result<Resolved> {
+        let mut pending = steps(path)?;
+        // The directories reached below the root, each with its name.
+        let mut reached: Vec<(u64, OsString)> = Vec::new();
+        let mut links = 0_usize;
+        while let Some(step) = pending.pop_front() {
+            match step {
+                Step::Root => reached.clear(),
+                Step::Parent => {
+                    reached.pop();
+                }
+                Step::Name(name) => {
+                    let directory = reached.last().map_or(ROOT, |(node, _)| *node);
+                    let node = self
+                        .entry(directory, &name)?
+                        .ok_or_else(|| refused(Errno::NOENT))?;
+                    match self.nodes.get(&node) {
+                        Some(Node::Link { target })
+                            if !pending.is_empty() || last == Last::Follow =>
+                        {
+                            links = links.saturating_add(1);
+                            if links > MAX_LINKS {
+                                return Err(refused(Errno::LOOP));
+                            }
+                            let mut followed = steps(target)?;
+                            followed.append(&mut pending);
+                            pending = followed;
+                        }
+                        _ => reached.push((node, name)),
+                    }
+                }
+            }
+        }
+        Ok(Resolved {
+            node: reached.last().map_or(ROOT, |(node, _)| *node),
+            names: reached.into_iter().map(|(_, name)| name).collect(),
         })
     }
 
-    /// The directory that holds the last of `names`, and that name; the
-    /// root has none.
-    fn holder<'a>(&self, names: &'a [OsString]) -> io::Result<(u64, &'a OsString)> {
-        let (name, directory) = names.split_last().ok_or_else(|| refused(Errno::BUSY))?;
-        Ok((self.find(directory)?, name))
+    /// The directory that holds the last component of `path`, resolved
+    /// through links, its names, and that component, which is not
+    /// resolved; a path that ends in no name (the root, `..`) answers
+    /// `none`.
+    fn holder(&self, path: &Path, none: Errno) -> io::Result<(u64, Vec<OsString>, OsString)> {
+        if path.as_os_str().is_empty() {
+            return Err(refused(Errno::NOENT));
+        }
+        let name = path.file_name().ok_or_else(|| refused(none))?;
+        let parent = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("/"),
+        };
+        let Resolved { node, names } = self.resolve(parent, Last::Follow)?;
+        Ok((node, names, name.to_owned()))
+    }
+
+    /// The directories `names` lead to from the root, each made where
+    /// missing; a link on the way is refused (`ENOTDIR`).
+    fn directories(&mut self, names: &[OsString]) -> io::Result<u64> {
+        let mut directory = ROOT;
+        for next in names {
+            directory = match self.entry(directory, next)? {
+                Some(node) => node,
+                None => self.link(
+                    directory,
+                    next,
+                    Node::Directory {
+                        entries: BTreeMap::new(),
+                        durable: BTreeMap::new(),
+                        mode: NEW_DIRECTORY_MODE & !UMASK,
+                    },
+                )?,
+            };
+        }
+        Ok(directory)
+    }
+
+    /// Make the root and every directory `names` lead to durable.
+    fn make_durable_on_the_way(&mut self, names: &[OsString]) -> io::Result<()> {
+        let mut directory = ROOT;
+        self.make_durable(directory);
+        for next in names {
+            directory = self
+                .entry(directory, next)?
+                .ok_or_else(|| refused(Errno::NOENT))?;
+            self.make_durable(directory);
+        }
+        Ok(())
     }
 
     /// Add `node` to the directory `directory` as `name`.
@@ -388,7 +517,7 @@ impl Tree {
             Some(Node::Directory { entries, .. }) => {
                 entries.insert(name.clone(), id);
             }
-            Some(Node::File { .. }) => return Err(refused(Errno::NOTDIR)),
+            Some(Node::File { .. } | Node::Link { .. }) => return Err(refused(Errno::NOTDIR)),
             None => return Err(refused(Errno::NOENT)),
         }
         self.nodes.insert(id, node);
@@ -407,23 +536,26 @@ impl Tree {
             Some(Node::Directory {
                 entries, durable, ..
             }) => entries.clone_into(durable),
-            None => {}
+            Some(Node::Link { .. }) | None => {}
         }
     }
 
-    fn kind(&self, node: u64) -> io::Result<Kind> {
+    /// Whether `node` is a directory; a link is not.
+    fn is_directory(&self, node: u64) -> io::Result<bool> {
         match self.nodes.get(&node) {
-            Some(Node::File { .. }) => Ok(Kind::File),
-            Some(Node::Directory { .. }) => Ok(Kind::Directory),
+            Some(Node::Directory { .. }) => Ok(true),
+            Some(Node::File { .. } | Node::Link { .. }) => Ok(false),
             None => Err(refused(Errno::NOENT)),
         }
     }
 
-    /// The content of the file `node`; a directory is refused.
+    /// The content of the file `node`; a directory is refused, and a
+    /// link, which a resolution that follows links never ends on, too.
     fn data(&self, node: u64) -> io::Result<&Vec<u8>> {
         match self.nodes.get(&node) {
             Some(Node::File { data, .. }) => Ok(data),
             Some(Node::Directory { .. }) => Err(refused(Errno::ISDIR)),
+            Some(Node::Link { .. }) => Err(refused(Errno::LOOP)),
             None => Err(refused(Errno::NOENT)),
         }
     }
@@ -432,6 +564,7 @@ impl Tree {
         match self.nodes.get_mut(&node) {
             Some(Node::File { data, .. }) => Ok(data),
             Some(Node::Directory { .. }) => Err(refused(Errno::ISDIR)),
+            Some(Node::Link { .. }) => Err(refused(Errno::LOOP)),
             None => Err(refused(Errno::NOENT)),
         }
     }
@@ -444,14 +577,14 @@ impl Tree {
 impl FileSystem for Memory {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         let tree = self.ask(Operation::Read, path)?;
-        let node = tree.find(&names(path)?)?;
+        let node = tree.resolve(path, Last::Follow)?.node;
         tree.data(node).cloned()
     }
 
     fn open(&self, path: &Path) -> io::Result<Box<dyn File>> {
         let node = {
             let tree = self.ask(Operation::Open, path)?;
-            let node = tree.find(&names(path)?)?;
+            let node = tree.resolve(path, Last::Follow)?.node;
             tree.data(node)?;
             node
         };
@@ -460,7 +593,7 @@ impl FileSystem for Memory {
 
     fn metadata(&self, path: &Path) -> io::Result<Metadata> {
         let tree = self.ask(Operation::Metadata, path)?;
-        let node = tree.find(&names(path)?)?;
+        let node = tree.resolve(path, Last::Follow)?.node;
         match tree.nodes.get(&node) {
             Some(Node::File { data, mode, .. }) => Ok(Metadata {
                 kind: Kind::File,
@@ -472,28 +605,40 @@ impl FileSystem for Memory {
                 len: 0,
                 mode: *mode,
             }),
+            Some(Node::Link { .. }) => Err(refused(Errno::LOOP)),
             None => Err(refused(Errno::NOENT)),
         }
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         let tree = self.ask(Operation::Canonicalize, path)?;
-        let names = names(path)?;
-        tree.find(&names)?;
-        Ok(absolute(&names))
+        Ok(absolute(&tree.resolve(path, Last::Follow)?.names))
+    }
+
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<OsString>> {
+        let tree = self.ask(Operation::ReadDir, path)?;
+        let node = tree.resolve(path, Last::Follow)?.node;
+        tree.entries(node)
+    }
+
+    fn read_link(&self, path: &Path) -> io::Result<PathBuf> {
+        let tree = self.ask(Operation::ReadLink, path)?;
+        match tree.nodes.get(&tree.resolve(path, Last::Name)?.node) {
+            Some(Node::Link { target }) => Ok(target.clone()),
+            Some(Node::File { .. } | Node::Directory { .. }) => Err(refused(Errno::INVAL)),
+            None => Err(refused(Errno::NOENT)),
+        }
     }
 
     fn create_dir(&self, path: &Path) -> io::Result<()> {
         let mut tree = self.ask(Operation::CreateDir, path)?;
-        let names = names(path)?;
-        let (name, directory) = names.split_last().ok_or_else(|| refused(Errno::EXIST))?;
-        let directory = tree.find(directory)?;
-        if tree.entry(directory, name)?.is_some() {
+        let (directory, _, name) = tree.holder(path, Errno::EXIST)?;
+        if tree.entry(directory, &name)?.is_some() {
             return Err(refused(Errno::EXIST));
         }
         tree.link(
             directory,
-            name,
+            &name,
             Node::Directory {
                 entries: BTreeMap::new(),
                 durable: BTreeMap::new(),
@@ -513,7 +658,7 @@ impl FileSystem for Memory {
             Creation::New => self.create(Operation::OpenAppend, path, NEW_FILE_MODE)?,
             Creation::Existing => {
                 let tree = self.ask(Operation::OpenAppend, path)?;
-                let node = tree.find(&names(path)?)?;
+                let node = tree.resolve(path, Last::Follow)?.node;
                 tree.data(node)?;
                 node
             }
@@ -523,28 +668,35 @@ impl FileSystem for Memory {
 
     fn copy(&self, from: &Path, to: &Path) -> io::Result<u64> {
         let mut tree = self.ask(Operation::Copy, from)?;
-        let source = tree.find(&names(from)?)?;
+        let source = tree.resolve(from, Last::Follow)?.node;
         let (bytes, source_mode) = match tree.nodes.get(&source) {
             Some(Node::File { data, mode, .. }) => (data.clone(), *mode),
             Some(Node::Directory { .. }) => return Err(refused(Errno::INVAL)),
+            Some(Node::Link { .. }) => return Err(refused(Errno::LOOP)),
             None => return Err(refused(Errno::NOENT)),
         };
         let copied = length(bytes.len())?;
-        let names = names(to)?;
-        let (directory, name) = tree.holder(&names)?;
-        match tree.entry(directory, name)? {
+        // The target is opened through a link, as the kernel's open does.
+        let target = match tree.resolve(to, Last::Follow) {
+            Ok(resolved) => Some(resolved.node),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        match target {
             Some(target) => match tree.nodes.get_mut(&target) {
                 Some(Node::File { data, mode, .. }) => {
                     *data = bytes;
                     *mode = source_mode;
                 }
                 Some(Node::Directory { .. }) => return Err(refused(Errno::ISDIR)),
+                Some(Node::Link { .. }) => return Err(refused(Errno::LOOP)),
                 None => return Err(refused(Errno::NOENT)),
             },
             None => {
+                let (directory, _, name) = tree.holder(to, Errno::ISDIR)?;
                 tree.link(
                     directory,
-                    name,
+                    &name,
                     Node::File {
                         data: bytes,
                         durable: Vec::new(),
@@ -558,13 +710,14 @@ impl FileSystem for Memory {
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         let mut tree = self.ask(Operation::Rename, from)?;
-        let (from_names, to_names) = (names(from)?, names(to)?);
-        let (from_directory, from_name) = tree.holder(&from_names)?;
+        let (from_directory, mut from_names, from_name) = tree.holder(from, Errno::BUSY)?;
         let moved = tree
-            .entry(from_directory, from_name)?
+            .entry(from_directory, &from_name)?
             .ok_or_else(|| refused(Errno::NOENT))?;
-        let (to_directory, to_name) = tree.holder(&to_names)?;
-        let replaced = tree.entry(to_directory, to_name)?;
+        let (to_directory, mut to_names, to_name) = tree.holder(to, Errno::BUSY)?;
+        let replaced = tree.entry(to_directory, &to_name)?;
+        from_names.push(from_name.clone());
+        to_names.push(to_name.clone());
         if from_names == to_names {
             return Ok(());
         }
@@ -572,43 +725,42 @@ impl FileSystem for Memory {
             return Err(refused(Errno::INVAL));
         }
         if let Some(replaced) = replaced {
-            match (tree.kind(moved)?, tree.kind(replaced)?) {
-                (Kind::Directory, Kind::Directory) if !tree.is_empty_directory(replaced) => {
+            match (tree.is_directory(moved)?, tree.is_directory(replaced)?) {
+                (true, true) if !tree.is_empty_directory(replaced) => {
                     return Err(refused(Errno::NOTEMPTY));
                 }
-                (Kind::Directory, Kind::File) => return Err(refused(Errno::NOTDIR)),
-                (Kind::File, Kind::Directory) => return Err(refused(Errno::ISDIR)),
+                (true, false) => return Err(refused(Errno::NOTDIR)),
+                (false, true) => return Err(refused(Errno::ISDIR)),
                 _ => {}
             }
         }
-        tree.unlink(from_directory, from_name);
+        tree.unlink(from_directory, &from_name);
         match tree.nodes.get_mut(&to_directory) {
             Some(Node::Directory { entries, .. }) => {
-                entries.insert(to_name.clone(), moved);
+                entries.insert(to_name, moved);
                 Ok(())
             }
-            Some(Node::File { .. }) => Err(refused(Errno::NOTDIR)),
+            Some(Node::File { .. } | Node::Link { .. }) => Err(refused(Errno::NOTDIR)),
             None => Err(refused(Errno::NOENT)),
         }
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         let mut tree = self.ask(Operation::RemoveFile, path)?;
-        let names = names(path)?;
-        let (directory, name) = tree.holder(&names)?;
+        let (directory, _, name) = tree.holder(path, Errno::BUSY)?;
         let node = tree
-            .entry(directory, name)?
+            .entry(directory, &name)?
             .ok_or_else(|| refused(Errno::NOENT))?;
-        if tree.kind(node)? == Kind::Directory {
+        if tree.is_directory(node)? {
             return Err(refused(Errno::ISDIR));
         }
-        tree.unlink(directory, name);
+        tree.unlink(directory, &name);
         Ok(())
     }
 
     fn sync_directory(&self, path: &Path) -> io::Result<()> {
         let mut tree = self.ask(Operation::SyncDirectory, path)?;
-        let node = tree.find(&names(path)?)?;
+        let node = tree.resolve(path, Last::Follow)?.node;
         tree.make_durable(node);
         Ok(())
     }
@@ -778,6 +930,13 @@ mod tests {
         );
         assert_eq!(errno(fs.canonicalize(Path::new("/d/g"))), Errno::NOENT);
         assert_eq!(errno(fs.sync_directory(Path::new("/e"))), Errno::NOENT);
+        // `..` is taken from the directory reached: one that is not there
+        // cannot be left.
+        assert_eq!(
+            errno(fs.canonicalize(Path::new("d/./x/../f"))),
+            Errno::NOENT
+        );
+        fs.create_dir(Path::new("/d/x")).unwrap();
         assert_eq!(
             fs.canonicalize(Path::new("d/./x/../f")).unwrap(),
             Path::new("/d/f")
@@ -795,6 +954,101 @@ mod tests {
         assert_eq!(fs.kind(Path::new("/d/g")).unwrap(), None);
         // Only an absent name is none: a path through a file is refused.
         assert_eq!(errno(fs.kind(Path::new("/d/f/g"))), Errno::NOTDIR);
+    }
+
+    #[test]
+    fn a_link_is_followed_wherever_it_stands_and_named_where_the_operation_names_it() {
+        let fs = Memory::new();
+        fs.put(Path::new("/real/dir/f"), b"data").unwrap();
+        fs.symlink(Path::new("/real/dir"), Path::new("/by-id/dir"))
+            .unwrap();
+        fs.symlink(Path::new("dir/f"), Path::new("/real/f"))
+            .unwrap();
+        fs.symlink(Path::new("../real/f"), Path::new("/by-id/relative"))
+            .unwrap();
+        // Through a link on the way and at the end.
+        assert_eq!(fs.read(Path::new("/by-id/dir/f")).unwrap(), b"data");
+        assert_eq!(fs.read(Path::new("/real/f")).unwrap(), b"data");
+        assert_eq!(fs.read(Path::new("/by-id/relative")).unwrap(), b"data");
+        assert_eq!(
+            fs.kind(Path::new("/by-id/dir")).unwrap(),
+            Some(Kind::Directory)
+        );
+        assert_eq!(fs.metadata(Path::new("/real/f")).unwrap().len, 4);
+        assert_eq!(fs.read_dir(Path::new("/by-id/dir")).unwrap(), ["f"]);
+        let opened = fs.open(Path::new("/by-id/relative")).unwrap();
+        assert_eq!(opened.size().unwrap(), 4);
+        // `..` leaves the directory the link reached, not the link's own.
+        assert_eq!(
+            fs.canonicalize(Path::new("/by-id/dir/../dir/f")).unwrap(),
+            Path::new("/real/dir/f")
+        );
+        assert_eq!(
+            fs.canonicalize(Path::new("/by-id/relative")).unwrap(),
+            Path::new("/real/dir/f")
+        );
+        // The link itself: its target, and its own name to remove.
+        assert_eq!(
+            fs.read_link(Path::new("/by-id/relative")).unwrap(),
+            Path::new("../real/f")
+        );
+        assert_eq!(errno(fs.read_link(Path::new("/real/dir/f"))), Errno::INVAL);
+        assert_eq!(errno(fs.read_link(Path::new("/by-id/none"))), Errno::NOENT);
+        assert_eq!(
+            errno(fs.create_new(Path::new("/real/f"), 0o600)),
+            Errno::EXIST
+        );
+        fs.remove_file(Path::new("/by-id/dir")).unwrap();
+        assert_eq!(fs.read(Path::new("/real/dir/f")).unwrap(), b"data");
+        assert_eq!(fs.kind(Path::new("/by-id/dir")).unwrap(), None);
+        // A link to nothing names nothing.
+        fs.symlink(Path::new("/gone"), Path::new("/dangling"))
+            .unwrap();
+        assert_eq!(fs.kind(Path::new("/dangling")).unwrap(), None);
+        assert_eq!(
+            fs.read_link(Path::new("/dangling")).unwrap(),
+            Path::new("/gone")
+        );
+    }
+
+    #[test]
+    fn a_resolution_follows_forty_links_and_refuses_the_next() {
+        let fs = Memory::new();
+        fs.put(Path::new("/target"), b"end").unwrap();
+        fs.symlink(Path::new("/target"), Path::new("/l0")).unwrap();
+        for link in 1..=MAX_LINKS {
+            let previous = format!("/l{}", link - 1);
+            fs.symlink(Path::new(&previous), Path::new(&format!("/l{link}")))
+                .unwrap();
+        }
+        // `/l39` is 40 links from its file, `/l40` 41.
+        assert_eq!(fs.read(Path::new("/l39")).unwrap(), b"end");
+        assert_eq!(errno(fs.read(Path::new("/l40"))), Errno::LOOP);
+        fs.symlink(Path::new("/itself"), Path::new("/itself"))
+            .unwrap();
+        assert_eq!(errno(fs.kind(Path::new("/itself"))), Errno::LOOP);
+        assert_eq!(errno(fs.canonicalize(Path::new("/itself"))), Errno::LOOP);
+        assert_eq!(errno(fs.read_dir(Path::new("/itself"))), Errno::LOOP);
+        assert_eq!(errno(fs.open(Path::new("/itself/x"))), Errno::LOOP);
+        // Named, not followed: the link answers.
+        assert_eq!(
+            fs.read_link(Path::new("/itself")).unwrap(),
+            Path::new("/itself")
+        );
+    }
+
+    #[test]
+    fn a_directory_lists_its_names_and_anything_else_is_refused() {
+        let fs = Memory::new();
+        fs.put(Path::new("/d/b"), b"").unwrap();
+        fs.put(Path::new("/d/a/x"), b"").unwrap();
+        assert_eq!(fs.read_dir(Path::new("/d")).unwrap(), ["a", "b"]);
+        assert_eq!(errno(fs.read_dir(Path::new("/d/b"))), Errno::NOTDIR);
+        assert_eq!(errno(fs.read_dir(Path::new("/e"))), Errno::NOENT);
+        fs.fail(Operation::ReadDir, Fault::Refuse(Errno::ACCESS));
+        assert_eq!(errno(fs.read_dir(Path::new("/d"))), Errno::ACCESS);
+        fs.fail(Operation::ReadLink, Fault::Refuse(Errno::ACCESS));
+        assert_eq!(errno(fs.read_link(Path::new("/d"))), Errno::ACCESS);
     }
 
     #[test]
