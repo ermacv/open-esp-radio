@@ -187,7 +187,11 @@ impl Metadata {
     }
 }
 
-/// The operating system's file system.
+/// The operating system's file system. Each method is the one system call
+/// of std or the kernel that its name says, and nothing else: the thin line
+/// to the host's disk, which no test reaches (a test creates no file); what
+/// a caller does with its answers is tested on `Memory` (feature
+/// `test-support`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Host;
 

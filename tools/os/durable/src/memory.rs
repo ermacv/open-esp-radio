@@ -1148,6 +1148,14 @@ mod tests {
         assert_eq!((link.mode, link.uid, link.gid), (0o777, 0, 0));
         fs.create_symlink(Path::new("missing"), Path::new("/d/dangling"))
             .unwrap();
+        // `kind` follows the link: a dangling one names nothing; only
+        // `symlink_metadata` answers the link.
+        assert_eq!(fs.kind(Path::new("/d/dangling")).unwrap(), None);
+        assert_eq!(fs.kind(Path::new("/d/l")).unwrap(), Some(Kind::File));
+        assert_eq!(
+            fs.symlink_metadata(Path::new("/d/dangling")).unwrap().kind,
+            Kind::Link
+        );
         assert_eq!(
             errno(fs.set_mode(Path::new("/d/dangling"), 0o600)),
             Errno::NOENT
