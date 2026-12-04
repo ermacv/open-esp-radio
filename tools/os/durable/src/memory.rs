@@ -512,6 +512,28 @@ impl Tree {
         Ok((node, names, name.to_owned()))
     }
 
+    /// The path a creation through `path` makes, as the kernel's `O_CREAT`
+    /// without `O_EXCL` makes it: `path` itself, or the target its dangling
+    /// link names, followed to the name no entry holds.
+    fn created(&self, path: &Path) -> io::Result<PathBuf> {
+        let mut path = path.to_path_buf();
+        for _ in 0..=MAX_LINKS {
+            let (directory, _, name) = self.holder(&path, Errno::ISDIR)?;
+            match self
+                .entry(directory, &name)?
+                .map(|node| self.nodes.get(&node))
+            {
+                Some(Some(Node::Link { target })) => {
+                    // A relative target is taken from the link's directory;
+                    // an absolute one replaces the path.
+                    path = path.parent().unwrap_or(Path::new("/")).join(target);
+                }
+                _ => return Ok(path),
+            }
+        }
+        Err(refused(Errno::LOOP))
+    }
+
     /// The directories `names` lead to from the root, each made where
     /// missing; a link on the way is refused (`ENOTDIR`).
     fn directories(&mut self, names: &[OsString]) -> io::Result<u64> {
@@ -783,7 +805,8 @@ impl FileSystem for Memory {
                 resolved.node
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let (directory, _, name) = tree.holder(path, Errno::ISDIR)?;
+                let created = tree.created(path)?;
+                let (directory, _, name) = tree.holder(&created, Errno::ISDIR)?;
                 tree.link(
                     directory,
                     &name,
@@ -1473,6 +1496,24 @@ mod tests {
         assert_eq!(fs.metadata(Path::new("/h")).unwrap().mode, 0o644);
         assert_eq!(errno(fs.create(Path::new("/"), 0o666)), Errno::ISDIR);
         assert_eq!(errno(fs.create(Path::new("/none/f"), 0o666)), Errno::NOENT);
+        // Through a dangling link it makes the link's target and keeps the
+        // link, a relative target taken from the link's directory.
+        fs.create_dir(Path::new("/d")).unwrap();
+        fs.symlink(Path::new("t"), Path::new("/d/relative"))
+            .unwrap();
+        fs.symlink(Path::new("/d/relative"), Path::new("/absolute"))
+            .unwrap();
+        fs.create(Path::new("/absolute"), 0o666)
+            .unwrap()
+            .write_all(b"through")
+            .unwrap();
+        assert_eq!(fs.read(Path::new("/d/t")).unwrap(), b"through");
+        for link in ["/absolute", "/d/relative"] {
+            assert_eq!(
+                fs.symlink_metadata(Path::new(link)).unwrap().kind,
+                Kind::Link
+            );
+        }
         // A copy takes the content and the mode, and replaces a file.
         fs.put(Path::new("/g"), b"old").unwrap();
         assert_eq!(fs.copy(path, Path::new("/g")).unwrap(), 3);
