@@ -412,18 +412,19 @@ pub fn copies(
     })
 }
 
-/// The copy sites a build wrote to `path` ([`RUNTIME_JSON`]).
+/// The copy sites a build wrote to `path` ([`RUNTIME_JSON`]) on the host:
+/// a thin line over [`parse`], whose path signature wifi-load reads.
 pub fn read(path: &Path) -> Result<Copies> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let copies: Copies =
-        serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    parse(&bytes).map_err(|error| format!("{}: {error}", path.display()).into())
+}
+
+/// The copy sites of the [`RUNTIME_JSON`] bytes `bytes`; a record of
+/// another schema is refused.
+pub fn parse(bytes: &[u8]) -> Result<Copies> {
+    let copies: Copies = serde_json::from_slice(bytes)?;
     if copies.schema != SCHEMA {
-        return Err(format!(
-            "{}: schema {}, this reader takes {SCHEMA}",
-            path.display(),
-            copies.schema
-        )
-        .into());
+        return Err(format!("schema {}, this reader takes {SCHEMA}", copies.schema).into());
     }
     Ok(copies)
 }

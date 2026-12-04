@@ -39,6 +39,7 @@ use oer_tools_image_stack::{
 use oer_tools_os_process::Parent;
 
 use crate::stack::budget::{Budget, LIMITS};
+use oer_portable_clock::Clock;
 
 pub use coverage::{Coverage, CoverageCategory, CoveragePolicy, CoverageReview};
 #[cfg(test)]
@@ -155,20 +156,26 @@ pub struct Image {
     /// The family's selectors, which apply even when an image supplies its
     /// own stack layout.
     pub observed_functions: Vec<String>,
+    /// The clock every analysis of the image is timed on, which its
+    /// constructor's caller passes.
+    pub clock: Rc<dyn Clock>,
 }
 
 impl Image {
     /// The analysis of `elf` with the chip's pinned ROM ELF and its
     /// reviewed summaries (`[rom]` of the chip profile).
-    /// A missing ROM ELF is fetched by programs started under `parent`.
+    /// A missing ROM ELF is fetched by programs started under `parent`; the
+    /// analysis' deadline is on `clock`.
     pub fn read(
         parent: Parent,
+        clock: &Rc<dyn Clock>,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
     ) -> Result<Self> {
         Self::read_with_inputs(
             parent,
+            clock,
             root,
             profile,
             elf,
@@ -180,6 +187,7 @@ impl Image {
     /// after the final link, since placement can change its first-pass bytes.
     pub fn read_with_inputs(
         parent: Parent,
+        clock: &Rc<dyn Clock>,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: &Path,
@@ -187,7 +195,7 @@ impl Image {
     ) -> Result<Self> {
         let elf = std::fs::read(elf)
             .map_err(|error| format!("cannot read {}: {error}", elf.display()))?;
-        Self::of_bytes_with_inputs(parent, root, profile, elf, inputs)
+        Self::of_bytes_with_inputs(parent, clock, root, profile, elf, inputs)
     }
 
     /// Hold the interrupt stacks to `policy`'s margin: the image's own, where
@@ -207,12 +215,14 @@ impl Image {
     /// [`Self::read`] of the ELF bytes `elf`.
     pub fn of_bytes(
         parent: Parent,
+        clock: &Rc<dyn Clock>,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
     ) -> Result<Self> {
         Self::of_bytes_with_inputs(
             parent,
+            clock,
             root,
             profile,
             elf,
@@ -222,6 +232,7 @@ impl Image {
 
     fn of_bytes_with_inputs(
         parent: Parent,
+        clock: &Rc<dyn Clock>,
         root: &Path,
         profile: &oer_tools_chip_profile::Profile,
         elf: Vec<u8>,
@@ -257,24 +268,22 @@ impl Image {
             }
             _ => None,
         };
-        let mut image = Self::new(elf, &[&rom_elf], &summaries, contract)?;
+        let mut image = Self::new(clock, elf, &[&rom_elf], &summaries, contract)?;
         image.observed_functions = profile.facts.observed_functions.clone();
         Ok(image)
     }
 
     /// The analysis of `elf` with its `companions` and their `summaries`,
-    /// within the [`budget`] of one image analysis.
+    /// within the [`budget`] of one image analysis on `clock`.
     fn new(
+        clock: &Rc<dyn Clock>,
         elf: Vec<u8>,
         companions: &[&[u8]],
         summaries: &[Summary],
         contract: Option<Contract>,
     ) -> Result<Self> {
         let memory = WorkingMemory::new(LIMITS.working_memory_bytes)?;
-        let mut control = Budget::new(
-            LIMITS.work_units,
-            std::time::Duration::from_millis(LIMITS.timeout_ms),
-        );
+        let mut control = Budget::of_image(&**clock)?;
         // The image's and its companions' bytes are the analysis's too: its
         // DWARF reads borrow them.
         let input = elf.len()
@@ -396,6 +405,7 @@ impl Image {
             resources: Box::new(budget::resources(0, 0, Default::default())),
             retained_bytes: 0,
             observed_functions: Vec::new(),
+            clock: Rc::clone(clock),
         };
         let mut limited = oer_tools_analysis_riscv_model::AnalysisLimited::default();
         for (&address, function) in &image.analysis.functions {
@@ -416,13 +426,10 @@ impl Image {
     /// existing limits. Bounds outlive their builder's operation, like Image.
     pub(crate) fn with_bounds<T>(
         &self,
-        build: impl FnOnce(&mut Ledger<'_>, &mut Budget) -> Result<T>,
+        build: impl FnOnce(&mut Ledger<'_>, &mut Budget<'_>) -> Result<T>,
     ) -> Result<(T, u64)> {
         let memory = WorkingMemory::new(LIMITS.working_memory_bytes)?;
-        let mut control = Budget::new(
-            LIMITS.work_units,
-            std::time::Duration::from_millis(LIMITS.timeout_ms),
-        );
+        let mut control = Budget::of_image(&*self.clock)?;
         let _retained = memory.reserve(self.retained_bytes, control.position())?;
         let mut keep = Ledger::new(&memory, &mut control)?;
         let value = build(&mut keep, &mut control)?;

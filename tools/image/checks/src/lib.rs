@@ -116,6 +116,8 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 
 /// What a check of one of an image's ELF files reads.
 pub struct CheckInput<'a> {
+    /// The clock the image's analysis is timed on.
+    pub clock: &'a std::rc::Rc<dyn oer_portable_clock::Clock>,
     /// The tree the image is built from.
     pub root: &'a Path,
     pub profile: &'a Profile,
@@ -403,12 +405,11 @@ impl Gates {
         }
         {
             // One analysis serves the frame, task-stack and interrupt checks.
-            match crate::stack::Image::read(parent, input.root, profile, input.elf).and_then(
-                |mut image| {
+            match crate::stack::Image::read(parent, input.clock, input.root, profile, input.elf)
+                .and_then(|mut image| {
                     image.hold_irq_stacks_to(input.policy)?;
                     Ok(image)
-                },
-            ) {
+                }) {
                 Ok(image) => {
                     // These are memory-safety prerequisites, independent of optional
                     // product/diagnostic checks and their reporting policy.
@@ -728,7 +729,13 @@ impl Gates {
             }
             return Ok(outcome);
         }
-        let image = match crate::stack::Image::read(parent, input.root, input.profile, input.elf) {
+        let image = match crate::stack::Image::read(
+            parent,
+            input.clock,
+            input.root,
+            input.profile,
+            input.elf,
+        ) {
             Ok(image) => image,
             Err(error) => {
                 for name in self.requested(CheckedElf::Bootstrap) {
@@ -803,7 +810,10 @@ impl Gates {
                                 );
                             }
                         };
-                        Some(image.end_path_at_stage_two(symbol, stage_two, top)?)
+                        let stage_two = std::fs::read(stage_two).map_err(|error| {
+                            format!("cannot read {}: {error}", stage_two.display())
+                        })?;
+                        Some(image.end_path_at_stage_two(symbol, &stage_two, top)?)
                     }
                     None => None,
                 };

@@ -131,9 +131,20 @@ fn missing_and_ambiguous_definitions_are_errors() {
 
 #[test]
 fn malformed_selection_metadata_is_not_silently_ignored() {
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join(PLACEMENT), "not a placement record").unwrap();
-    assert!(Placement::read(&oer_tools_os_durable::Host, directory.path()).is_err());
+    let fs = oer_tools_os_durable::Memory::new();
+    let directory = Path::new("/target/image");
+    // No record is no placement.
+    assert!(
+        Placement::read(&fs, directory)
+            .unwrap()
+            .functions
+            .is_empty()
+    );
+    fs.put(&directory.join(PLACEMENT), b"not a placement record")
+        .unwrap();
+    assert!(Placement::read(&fs, directory).is_err());
+    fs.put(&directory.join(PLACEMENT), &[0xff]).unwrap();
+    assert!(Placement::read(&fs, directory).is_err());
 }
 
 /// Only the pinned compiler and its LLD run, each in this test's own directory.
@@ -230,9 +241,10 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
             }
         });
         let code = crate::interrupts::same_level_handler_placement(handlers.clone());
-        let sections = crate::linker::inspect_inputs(&[input.into()], &[])
-            .unwrap()
-            .sections;
+        let sections =
+            crate::linker::inspect_inputs(&oer_tools_os_durable::Host, &[input.into()], &[])
+                .unwrap()
+                .sections;
         let requests: Vec<_> = code
             .strict_cached()
             .map(|(address, size)| {

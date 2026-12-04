@@ -159,6 +159,8 @@ fn one(
             name.clone(),
             Measurements::remeasure(
                 parent,
+                &(std::rc::Rc::new(oer_tools_os_clock::HostClock::new())
+                    as std::rc::Rc<dyn oer_portable_clock::Clock>),
                 root,
                 &profile,
                 &policy,

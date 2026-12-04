@@ -17,8 +17,8 @@
 //! The runtime and bootstrap stack reports state the original image-analysis
 //! usage; the separate reachability reports include the peak with witnesses.
 //! The interrupt check reads its image facts within the same limits.
+use oer_portable_clock::Clock;
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl, RunPosition};
-use std::time::{Duration, Instant};
 
 pub const LIMITS: oer_tools_analysis_riscv_model::OperationLimits =
     oer_tools_analysis_riscv_model::AnalysisProfile::ImageChecks.limits();
@@ -54,24 +54,42 @@ pub fn header(
 /// Checkpoints between wall-clock checks.
 const DEADLINE_INTERVAL: u32 = 256;
 
-/// The work units and deadline of one image analysis.
-pub struct Budget {
+/// The work units and deadline of one image analysis, on the clock the
+/// caller passes.
+pub struct Budget<'c> {
     units: u64,
     limit: u64,
-    deadline: Instant,
+    clock: &'c dyn Clock,
+    deadline: oer_portable_time::Instant,
     checks: u32,
     position: RunPosition,
 }
 
-impl Budget {
-    pub fn new(units: u64, timeout: Duration) -> Self {
+impl<'c> Budget<'c> {
+    /// A budget of `units` until `deadline` on `clock`, which the caller
+    /// makes from its timeout with `Clock::deadline_after`.
+    pub fn new(units: u64, clock: &'c dyn Clock, deadline: oer_portable_time::Instant) -> Self {
         Self {
             units: 0,
             limit: units,
-            deadline: Instant::now() + timeout,
+            clock,
+            deadline,
             checks: 0,
             position: RunPosition::default(),
         }
+    }
+
+    /// The budget of one image analysis ([`LIMITS`]) starting now on
+    /// `clock`; a timeout the clock cannot represent is refused.
+    pub fn of_image(clock: &'c dyn Clock) -> Result<Self> {
+        let timeout = oer_tools_os_clock::span(std::time::Duration::from_millis(LIMITS.timeout_ms));
+        let deadline = clock.deadline_after(timeout).map_err(|_| {
+            Error::new(
+                ErrorCode::ResourceLimited,
+                "the image analysis' time limit is past the clock's end",
+            )
+        })?;
+        Ok(Self::new(LIMITS.work_units, clock, deadline))
     }
 
     /// The work units charged so far.
@@ -80,7 +98,7 @@ impl Budget {
     }
 }
 
-impl RunControl for Budget {
+impl RunControl for Budget<'_> {
     fn position(&self) -> RunPosition {
         self.position
     }
@@ -98,7 +116,7 @@ impl RunControl for Budget {
         self.checks += 1;
         if self.checks == DEADLINE_INTERVAL {
             self.checks = 0;
-            if Instant::now() > self.deadline {
+            if self.clock.now() > self.deadline {
                 return Err(Error::new(
                     ErrorCode::TimedOut,
                     "the image analysis exceeds its time limit",
@@ -106,5 +124,50 @@ impl RunControl for Budget {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oer_portable_time_virtual::VirtualClock;
+
+    #[test]
+    fn the_deadline_is_on_the_clock_passed_and_checked_every_interval() {
+        let clock = VirtualClock::<1>::new();
+        let mut budget = Budget::of_image(&clock).unwrap();
+        for _ in 0..DEADLINE_INTERVAL {
+            budget.checkpoint(1).unwrap();
+        }
+        // The time limit reached but not passed is not timed out.
+        clock
+            .advance(oer_tools_os_clock::span(std::time::Duration::from_millis(
+                LIMITS.timeout_ms,
+            )))
+            .unwrap();
+        for _ in 0..DEADLINE_INTERVAL {
+            budget.checkpoint(1).unwrap();
+        }
+        clock
+            .advance(oer_portable_time::Duration::from_micros(1))
+            .unwrap();
+        for _ in 1..DEADLINE_INTERVAL {
+            budget.checkpoint(1).unwrap();
+        }
+        let error = budget.checkpoint(1).unwrap_err();
+        assert_eq!(error.code, ErrorCode::TimedOut);
+        assert_eq!(budget.used(), u64::from(DEADLINE_INTERVAL) * 3);
+    }
+
+    #[test]
+    fn spent_work_units_are_resource_limited_and_a_deadline_past_the_clock_refused() {
+        let clock = VirtualClock::<1>::new();
+        let mut budget = Budget::new(2, &clock, clock.now());
+        budget.checkpoint(2).unwrap();
+        let error = budget.checkpoint(1).unwrap_err();
+        assert_eq!(error.code, ErrorCode::ResourceLimited);
+        let end = VirtualClock::<1>::starting_at(oer_portable_time::Instant::from_micros(u64::MAX));
+        let error = Budget::of_image(&end).err().unwrap();
+        assert_eq!(error.code, ErrorCode::ResourceLimited);
     }
 }

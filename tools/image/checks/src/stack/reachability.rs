@@ -15,13 +15,14 @@ pub const INTERRUPT_REPORT: &str = "interrupt-reachability.txt";
 /// boot entry (deduplicating aliases), without introducing a build verdict.
 pub fn probe(
     parent: oer_tools_os_process::Parent,
+    clock: &std::rc::Rc<dyn oer_portable_clock::Clock>,
     root: &std::path::Path,
     profile: &oer_tools_chip_profile::Profile,
     policy: &StackPolicy,
     elf: &std::path::Path,
     output: &std::path::Path,
 ) -> super::Result<()> {
-    let image = Image::read(parent, root, profile, elf)?;
+    let image = Image::read(parent, clock, root, profile, elf)?;
     let report = Report::new(&image, policy);
     let (mut body, mut peak) = image.with_bounds(|keep, control| {
         let mut body = String::new();

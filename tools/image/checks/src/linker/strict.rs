@@ -58,15 +58,18 @@ pub struct Spec {
 }
 
 impl Spec {
-    pub fn read(path: &Path, inputs: &mut Inputs) -> Result<Self> {
-        Ok(toml::from_str(
-            &inputs.read_to_string(&oer_tools_os_durable::Host, path)?,
-        )?)
+    pub fn read(
+        fs: &dyn oer_tools_os_durable::FileSystem,
+        path: &Path,
+        inputs: &mut Inputs,
+    ) -> Result<Self> {
+        Ok(toml::from_str(&inputs.read_to_string(fs, path)?)?)
     }
 
     fn image(
         &self,
         parent: oer_tools_os_process::Parent,
+        clock: &std::rc::Rc<dyn oer_portable_clock::Clock>,
         elf: &Path,
         inputs: &mut Inputs,
     ) -> Result<Option<(Image, oer_tools_chip_profile::Profile, StackPolicy)>> {
@@ -84,7 +87,7 @@ impl Spec {
         .with_image_irq_stack_guard(self.irq_stack_guard)
         .with_image_task_stack_reserve(self.task_stack_reserve_bytes);
         let profile = policy.runtime_profile(&profile)?;
-        let mut image = Image::read_with_inputs(parent, &self.root, &profile, elf, inputs)?;
+        let mut image = Image::read_with_inputs(parent, clock, &self.root, &profile, elf, inputs)?;
         image.hold_irq_stacks_to(&policy)?;
         Ok(Some((image, profile, policy)))
     }
@@ -319,12 +322,13 @@ pub(super) fn script_name(name: &str, function: &str, file: bool) -> Result<()> 
 /// stack is not a failed analysis and its known strict subset is still placed.
 pub(super) fn analyze(
     parent: oer_tools_os_process::Parent,
+    clock: &std::rc::Rc<dyn oer_portable_clock::Clock>,
     spec: &Spec,
     output: &Path,
     sections: &[InputSection],
     inputs: &mut Inputs,
 ) -> Result<Placement> {
-    let Some((image, profile, policy)) = spec.image(parent, output, inputs)? else {
+    let Some((image, profile, policy)) = spec.image(parent, clock, output, inputs)? else {
         if spec.task_stack_proven {
             return Err("the image declares its task stack proven, but its chip has no memory map and interrupt contract".into());
         }
@@ -394,12 +398,13 @@ pub(super) fn free_after_stacks(
 /// The second link is final: verify its bounds and linked allocations before fingerprinting.
 pub(super) fn verify(
     parent: oer_tools_os_process::Parent,
+    clock: &std::rc::Rc<dyn oer_portable_clock::Clock>,
     spec: &Spec,
     output: &Path,
     placement: &Placement,
     inputs: &mut Inputs,
 ) -> Result<()> {
-    let Some((image, _, policy)) = spec.image(parent, output, inputs)? else {
+    let Some((image, _, policy)) = spec.image(parent, clock, output, inputs)? else {
         return Ok(());
     };
     super::irq_stacks::verify(&interrupt_stacks_of(&image)?, &placement.irq_stacks)?;
@@ -412,6 +417,7 @@ pub(super) fn verify(
 
 /// Finish the selection record after at most one additional link.
 pub(super) fn save(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     mut placement: Placement,
     directory: &Path,
     output: &Path,
@@ -421,11 +427,16 @@ pub(super) fn save(
         placement.final_sizes(output)?;
     }
     placement.fingerprint = Some(Fingerprint::capture(
+        fs,
         output,
         &std::env::current_exe()?,
         inputs,
     )?);
-    std::fs::write(directory.join(PLACEMENT), toml::to_string(&placement)?)?;
+    super::write_over(
+        fs,
+        &directory.join(PLACEMENT),
+        toml::to_string(&placement)?.as_bytes(),
+    )?;
     Ok(())
 }
 

@@ -19,8 +19,10 @@ oer-chips-family-facts = { path = "../../../chips/family/facts" }
 # application entry.
 oer-chips-esp32s31-platform-layout = { path = "../../../chips/esp32s31/platform/layout", features = ["build"] }
 oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
+oer-tools-os-clock = { path = "../../os/clock" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
+oer-portable-clock = { path = "../../../portable/clock" }
 oer-portable-wire = { path = "../../../portable/wire" }
 espflash = { version = "4.7.0", default-features = false }
 md-5 = { workspace = true }

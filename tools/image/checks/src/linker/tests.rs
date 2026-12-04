@@ -1,5 +1,7 @@
 use std::ffi::OsString;
 
+use oer_tools_os_durable::{Host, Memory};
+
 use object::{
     Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
     write::{Object as WriteObject, Symbol, SymbolSection},
@@ -112,11 +114,11 @@ fn archive(members: &[(&str, &[u8])]) -> Vec<u8> {
 
 #[test]
 fn an_initializer_in_a_zeroed_region_fails_with_its_file_and_symbols() {
-    let temporary = tempdir();
-    let directory = temporary.path();
-    let object = directory.join("bad.o");
-    fs::write(&object, object_with_initialized_zeroed_sections()).unwrap();
-    let violations = check_inputs(&[OsString::from(&object)], &zeroed()).unwrap();
+    let fs = Memory::new();
+    let object = Path::new("/link/bad.o");
+    fs.put(object, &object_with_initialized_zeroed_sections())
+        .unwrap();
+    let violations = check_inputs(&fs, &[OsString::from(object)], &zeroed()).unwrap();
     assert_eq!(violations.len(), 2, "{violations:?}");
     assert_eq!(violations[0].section, ".psram.bss.data_in_zeroed");
     assert_eq!(violations[0].nonzero_bytes, 4);
@@ -130,35 +132,40 @@ fn an_initializer_in_a_zeroed_region_fails_with_its_file_and_symbols() {
 
 #[test]
 fn zero_initializers_and_sections_outside_zeroed_regions_pass() {
-    let temporary = tempdir();
-    let directory = temporary.path();
-    let object = directory.join("good.o");
-    fs::write(&object, object_without_initialized_zeroed_sections()).unwrap();
+    let fs = Memory::new();
+    let object = Path::new("/link/good.o");
+    fs.put(object, &object_without_initialized_zeroed_sections())
+        .unwrap();
     assert_eq!(
-        check_inputs(&[OsString::from(&object)], &zeroed()).unwrap(),
+        check_inputs(&fs, &[OsString::from(object)], &zeroed()).unwrap(),
         []
     );
 }
 
 #[test]
 fn archive_members_found_on_the_library_path_are_checked() {
-    let temporary = tempdir();
-    let directory = temporary.path();
+    let fs = Memory::new();
+    let directory = Path::new("/link");
     let bad = object_with_initialized_zeroed_sections();
     let good = object_without_initialized_zeroed_sections();
-    fs::write(
-        directory.join("libvendor.a"),
-        archive(&[("good.o", &good), ("bad.o", &bad)]),
+    fs.put(
+        &directory.join("libvendor.a"),
+        &archive(&[("good.o", &good), ("bad.o", &bad)]),
     )
     .unwrap();
+    // A library of the same name earlier on the path that is a directory
+    // is no input.
+    fs.create_dir(Path::new("/empty")).unwrap();
+    fs.create_dir(Path::new("/empty/libvendor.a")).unwrap();
     let arguments = [
+        OsString::from("-L/empty"),
         OsString::from("-L"),
-        OsString::from(&directory),
+        OsString::from(directory),
         OsString::from("-lvendor"),
         OsString::from("-o"),
         OsString::from(directory.join("image.elf")),
     ];
-    let violations = check_inputs(&arguments, &zeroed()).unwrap();
+    let violations = check_inputs(&fs, &arguments, &zeroed()).unwrap();
     // Both of the bad member's sections, none of the good member's.
     assert_eq!(violations.len(), 2, "{violations:?}");
     assert!(
@@ -274,23 +281,31 @@ fn an_input_that_is_no_elf_is_noted_as_a_script_and_checks_nothing() {
 
 #[test]
 fn response_files_expand_with_gnu_quoting_and_nesting() {
-    let temporary = tempdir();
-    let directory = temporary.path();
-    let inner = directory.join("inner.rsp");
-    fs::write(&inner, "-Tlink.x\n").unwrap();
-    let outer = directory.join("outer.rsp");
-    fs::write(
-        &outer,
-        format!("-L\n/tmp/a\\ b\n\"quoted arg\"\n@{}\n", inner.display()),
+    let fs = Memory::new();
+    fs.put(Path::new("/link/inner.rsp"), b"-Tlink.x\n").unwrap();
+    fs.put(
+        Path::new("/link/outer.rsp"),
+        b"-L\n/tmp/a\\ b\n\"quoted arg\"\n@/link/inner.rsp\n",
     )
     .unwrap();
-    let expanded =
-        expand_response_files(vec![OsString::from(format!("@{}", outer.display()))]).unwrap();
+    let expanded = expand_response_files(&fs, vec![OsString::from("@/link/outer.rsp")]).unwrap();
     assert_eq!(expanded, ["-L", "/tmp/a b", "quoted arg", "-Tlink.x"]);
+    // A response file that names itself ends at the nesting limit.
+    fs.put(Path::new("/link/loop.rsp"), b"@/link/loop.rsp")
+        .unwrap();
+    let error = expand_response_files(&fs, vec![OsString::from("@/link/loop.rsp")]).unwrap_err();
+    assert!(error.contains("deeper than 16"), "{error}");
+    let error = expand_response_files(&fs, vec![OsString::from("@/link/gone.rsp")]).unwrap_err();
+    assert!(error.contains("/link/gone.rsp"), "{error}");
 }
 
 fn tempdir() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
+}
+
+/// The clock of a test's link, which no analysis it reaches waits on.
+fn clock() -> Rc<dyn Clock> {
+    Rc::new(oer_portable_time_virtual::VirtualClock::<1>::new())
 }
 
 /// A `.bss.x` that LLVM emitted as `PROGBITS` with an initializer.
@@ -303,23 +318,41 @@ fn object_with_initialized_bss() -> Vec<u8> {
 
 #[test]
 fn an_initialized_bss_section_fails_the_link_before_the_real_linker_runs() {
-    let temporary = tempdir();
-    let directory = temporary.path();
-    let object = directory.join("x.o");
-    fs::write(&object, object_with_initialized_bss()).unwrap();
-    let output = directory.join("image.elf");
-    // `rust-lld` would write the output; a refused link never reaches it.
+    let fs = Memory::new();
+    let object = Path::new("/link/x.o");
+    fs.put(object, &object_with_initialized_bss()).unwrap();
+    let output = Path::new("/link/image.elf");
+    // `rust-lld` would start under the test's parent and write the output;
+    // a refused link never reaches it.
+    let parent = oer_tools_os_process::Parent::test_owner();
     let status = crate::linker::run(
-        oer_tools_os_process::Parent::test_owner(),
+        parent,
+        &clock(),
+        &fs,
         vec![
-            OsString::from(&object),
+            OsString::from(object),
             OsString::from("-o"),
-            OsString::from(&output),
+            OsString::from(output),
         ],
         &zeroed(),
+        &Handed::default(),
     );
     assert_eq!(status, 1);
-    assert!(!output.exists());
+    assert_eq!(fs.kind(output).unwrap(), None);
+}
+
+#[test]
+fn the_handed_runtime_link_file_adds_its_arguments_and_a_missing_one_is_refused() {
+    let fs = Memory::new();
+    let file = Path::new("/target/runtime-link.args");
+    fs.put(file, b"-Tlink.x\n\n-L/layout\n").unwrap();
+    let mut arguments = vec![OsString::from("x.o")];
+    runtime_link(&fs, None, &mut arguments).unwrap();
+    assert_eq!(arguments, ["x.o"]);
+    runtime_link(&fs, Some(file), &mut arguments).unwrap();
+    assert_eq!(arguments, ["x.o", "-Tlink.x", "-L/layout"]);
+    let error = runtime_link(&fs, Some(Path::new("/target/gone")), &mut arguments).unwrap_err();
+    assert!(error.contains("/target/gone"), "{error}");
 }
 
 fn zeroed() -> Vec<String> {
@@ -337,24 +370,30 @@ fn zeroed() -> Vec<String> {
 
 #[test]
 fn a_runtime_link_without_a_specification_fails_naming_the_bin() {
-    let temporary = tempdir();
-    let output = temporary.path().join("probe-dma");
+    let fs = Memory::new();
+    let directory = Path::new("/link");
+    let output = directory.join("probe-dma");
     for script in [
         vec!["-Truntime/link.x"],
         vec!["-T", "runtime/link.x"],
         vec!["--script=runtime/link.x"],
         vec!["--script", "/checkout/linker/runtime/link.x"],
     ] {
-        let response = temporary.path().join("link.rsp");
-        fs::write(&response, script.join(" ")).unwrap();
-        let mut arguments = expand_response_files(vec![
-            format!("@{}", response.display()).into(),
-            "-o".into(),
-            output.clone().into(),
-        ])
+        let response = directory.join("link.rsp");
+        fs.put(&response, script.join(" ").as_bytes()).unwrap();
+        let mut arguments = expand_response_files(
+            &fs,
+            vec![
+                format!("@{}", response.display()).into(),
+                "-o".into(),
+                output.clone().into(),
+            ],
+        )
         .unwrap();
         let error = link(
             oer_tools_os_process::Parent::test_owner(),
+            &clock(),
+            &fs,
             &mut arguments,
             &[],
             None,
@@ -372,34 +411,21 @@ fn a_runtime_link_without_a_specification_fails_naming_the_bin() {
             assert!(error.contains(required), "{error}");
         }
     }
-    assert!(!output.exists());
-    assert!(!temporary.path().join(strict::FRAGMENT).exists());
+    // Only the response file is in the directory: no output, no fragment.
+    assert_eq!(fs.names(directory).unwrap(), ["link.rsp"]);
 }
 
 #[test]
 fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
-    let temporary = tempdir();
-    let directory = temporary.path();
+    let fs = Memory::new();
+    let directory = Path::new("/link");
     let input = directory.join("ordinary.o");
-    let mut object = WriteObject::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
-    let text = object.add_section(Vec::new(), b".text".to_vec(), SectionKind::Text);
-    object.append_section_data(text, &0x00008067_u32.to_le_bytes(), 4); // ret
-    object.add_symbol(Symbol {
-        name: b"_start".to_vec(),
-        value: 0,
-        size: 4,
-        kind: SymbolKind::Text,
-        scope: SymbolScope::Linkage,
-        weak: false,
-        section: SymbolSection::Section(text),
-        flags: SymbolFlags::None,
-    });
-    fs::write(&input, object.write().unwrap()).unwrap();
-    fs::create_dir(directory.join("bootstrap")).unwrap();
+    fs.put(&input, &object_without_initialized_zeroed_sections())
+        .unwrap();
     let script = directory.join("bootstrap/link.x");
-    fs::write(
+    fs.put(
         &script,
-        "ENTRY(_start)\nSECTIONS { .text 0x20000000 : { *(.text) } }\n",
+        b"ENTRY(_start)\nSECTIONS { .text 0x20000000 : { *(.text) } }\n",
     )
     .unwrap();
     let output = directory.join("ordinary.elf");
@@ -408,8 +434,9 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
     // second bin of a package or a bootstrap using a different script.
     for contents in [None, Some("not an analysis specification")] {
         if let Some(contents) = contents {
-            fs::write(&specification, contents).unwrap();
+            fs.put(&specification, contents.as_bytes()).unwrap();
         }
+        let before = fs.names(directory).unwrap();
         let mut arguments = vec![
             input.clone().into(),
             "-T".into(),
@@ -418,39 +445,25 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
             output.clone().into(),
         ];
         let original = arguments.clone();
+        let mut links = Vec::new();
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
+            &clock(),
+            &fs,
             &mut arguments,
             &[],
             Some(&specification),
             |arguments| {
-                let result = std::process::Command::new(
-                    oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner())
-                        .unwrap(),
-                )
-                .args(arguments)
-                .output()
-                .unwrap();
-                assert!(
-                    result.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&result.stderr)
-                );
-                result.status.code().unwrap()
+                links.push(arguments.to_vec());
+                0
             },
         )
         .unwrap();
         assert_eq!(status, 0);
+        // One link with the arguments as given, and nothing written.
+        assert_eq!(links, std::slice::from_ref(&original));
         assert_eq!(arguments, original);
-        let bytes = fs::read(&output).unwrap();
-        assert_eq!(
-            oer_tools_analysis_elf::Elf::parse(&bytes)
-                .unwrap()
-                .address("_start"),
-            Some(0x20000000)
-        );
-        assert!(!directory.join(strict::FRAGMENT).exists());
-        assert!(!directory.join(strict::PLACEMENT).exists());
+        assert_eq!(fs.names(directory).unwrap(), before);
     }
 }
 
@@ -461,11 +474,11 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
         let root = directory.path();
         for (path, text) in oer_chips_family_facts::tracked::FILES {
             let path = root.join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
         }
         let spec = root.join(strict::SPEC_FILE);
-        fs::write(
+        std::fs::write(
             &spec,
             toml::to_string(&strict::Spec {
                 root: root.to_owned(),
@@ -489,6 +502,8 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
         ];
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
+            &clock(),
+            &Host,
             &mut arguments,
             &[],
             Some(&spec),
@@ -524,11 +539,11 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
         let root = directory.path();
         for (path, text) in oer_chips_family_facts::tracked::FILES {
             let path = root.join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
         }
         let spec = root.join(strict::SPEC_FILE);
-        fs::write(
+        std::fs::write(
             &spec,
             toml::to_string(&strict::Spec {
                 root: root.to_owned(),
@@ -553,13 +568,15 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
         let fragment = root.join(hot::FRAGMENT);
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
+            &clock(),
+            &Host,
             &mut arguments,
             &[],
             Some(&spec),
             |_| {
                 // The fragment is in the linker's search path before the first
                 // pass: the levels the image takes, and no other.
-                let text = fs::read_to_string(&fragment).unwrap();
+                let text = std::fs::read_to_string(&fragment).unwrap();
                 for (level, taken) in (1..).zip(expected) {
                     assert_eq!(
                         text.contains(&format!(".hot.{level}.text :")),
@@ -578,10 +595,10 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
 #[test]
 fn folding_and_llvm_overrides_in_response_files_fail_before_lld_runs() {
     use crate::codegen::CodegenPrecondition;
-    let directory = tempdir();
-    let response = directory.path().join("nested.rsp");
-    let outer = directory.path().join("outer.rsp");
-    fs::write(&outer, format!("@{}", response.display())).unwrap();
+    let fs = Memory::new();
+    let response = Path::new("/link/nested.rsp");
+    fs.put(Path::new("/link/outer.rsp"), b"@/link/nested.rsp")
+        .unwrap();
     for flag in [
         "--icf=all",
         "--icf none",
@@ -589,11 +606,12 @@ fn folding_and_llvm_overrides_in_response_files_fail_before_lld_runs() {
         "--mllvm -pick-merged-source-locations",
         "--plugin-opt=-enable-machine-outliner=always",
     ] {
-        fs::write(&response, flag).unwrap();
-        let mut arguments =
-            expand_response_files(vec![format!("@{}", outer.display()).into()]).unwrap();
+        fs.put(response, flag.as_bytes()).unwrap();
+        let mut arguments = expand_response_files(&fs, vec!["@/link/outer.rsp".into()]).unwrap();
         let error = link(
             oer_tools_os_process::Parent::test_owner(),
+            &clock(),
+            &fs,
             &mut arguments,
             &[],
             None,
@@ -616,6 +634,8 @@ fn ordinary_link_arguments_pass_through_the_codegen_guard() {
     assert_eq!(
         link(
             oer_tools_os_process::Parent::test_owner(),
+            &clock(),
+            &Memory::new(),
             &mut arguments,
             &[],
             None,

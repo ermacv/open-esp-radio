@@ -134,6 +134,7 @@ impl Measurements {
     /// No compilation, linking or check reports are produced.
     pub fn remeasure(
         parent: oer_tools_os_process::Parent,
+        clock: &std::rc::Rc<dyn oer_portable_clock::Clock>,
         root: &std::path::Path,
         profile: &Profile,
         policy: &oer_tools_chip_profile::policy::StackPolicy,
@@ -147,7 +148,7 @@ impl Measurements {
             runtime = policy.runtime_profile(profile)?;
             &runtime
         };
-        let image = Image::read(parent, root, profile, elf)?;
+        let image = Image::read(parent, clock, root, profile, elf)?;
         let mut measured = Self::of(&image, profile)?;
         let tasks = if bootstrap {
             policy

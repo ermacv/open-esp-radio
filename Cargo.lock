@@ -2659,12 +2659,14 @@ dependencies = [
  "object",
  "oer-chips-esp32s31-platform-layout",
  "oer-chips-family-facts",
+ "oer-portable-clock",
  "oer-portable-wire",
  "oer-tools-analysis-elf",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
  "oer-tools-image-esp-idf",
+ "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-repository-toolchain",
@@ -2693,8 +2695,11 @@ version = "0.1.0"
 dependencies = [
  "object",
  "oer-chips-family-facts",
+ "oer-portable-clock",
  "oer-portable-hot",
  "oer-portable-riscv",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-lift",
@@ -2703,6 +2708,7 @@ dependencies = [
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-image-stack",
+ "oer-tools-os-clock",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
@@ -2751,24 +2757,26 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tempfile",
 ]
 
 [[package]]
 name = "oer-tools-image-large-values"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tempfile",
 ]
 
 [[package]]
 name = "oer-tools-image-linker"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-clock",
  "oer-tools-image-checks",
+ "oer-tools-os-clock",
+ "oer-tools-os-durable",
  "oer-tools-os-process",
 ]
 

@@ -14,7 +14,6 @@
 //! Anything else stays a hole, as before.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use oer_tools_analysis_elf::Elf;
 use oer_tools_analysis_riscv_decode::{Extensions, Inst, Instruction, decode};
@@ -48,16 +47,16 @@ impl Handoff {
 
 impl Image {
     /// End the stack path of every jump out of this (bootstrap) image whose
-    /// register holds the address of `symbol` in `stage_two`, after verifying
-    /// that the entry installs `stack_top` as its stack pointer first.
+    /// register holds the address of `symbol` in the stage-two ELF bytes
+    /// `stage_two`, after verifying that the entry installs `stack_top` as
+    /// its stack pointer first.
     pub fn end_path_at_stage_two(
         &mut self,
         symbol: &str,
-        stage_two: &Path,
+        stage_two: &[u8],
         stack_top: &str,
     ) -> Result<Handoff> {
-        let bytes = std::fs::read(stage_two)?;
-        let elf = Elf::executable(&bytes)?;
+        let elf = Elf::executable(stage_two)?;
         let entry = u32::try_from(elf.address(symbol).ok_or_else(|| {
             format!("the stage-two ELF has no `{symbol}`, the bootstrap policy's handoff")
         })?)?;
