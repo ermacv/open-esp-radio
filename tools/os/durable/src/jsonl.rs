@@ -346,7 +346,7 @@ fn cut_beside<'a>(
 
 /// Replace the log at `path` with `text`.
 fn replace(fs: &dyn FileSystem, path: &Path, text: &[u8]) -> crate::Result<()> {
-    crate::atomic_write(fs, path, text).map_err(|error| match error {
+    crate::atomic_write(fs, path, text, crate::NEW_FILE_MODE).map_err(|error| match error {
         // Not replaced, or replaced and not known to be durable: either
         // fails the rewrite, as it fails every caller of a replacement.
         error @ (crate::ReplaceError::NotReplaced(_) | crate::ReplaceError::NotKnownDurable(_)) => {

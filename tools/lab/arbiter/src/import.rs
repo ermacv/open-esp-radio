@@ -150,6 +150,7 @@ pub fn previous(previous: &Path, arbiter: &Arbiter) -> crate::Result<Option<Impo
         fs,
         &arbiter.state_path(),
         &serde_json::to_vec_pretty(&state)?,
+        oer_tools_os_durable::NEW_FILE_MODE,
     )
     .map_err(|error| match error {
         // Not replaced, or replaced and not known to be durable: either

@@ -114,6 +114,7 @@ impl<'a> Owners<'a> {
             self.fs,
             &self.path,
             &serde_json::to_vec_pretty(&registry)?,
+            oer_tools_os_durable::NEW_FILE_MODE,
         )
         .map_err(|error| match error {
             // Not replaced, or replaced and not known to be durable: either

@@ -415,7 +415,7 @@ const REPLACED_FILE_MODE: u32 = 0o600;
 
 /// Copy `source` to `target` in `fs` unless `target` already holds the same
 /// bytes, so that an unchanged file keeps the timestamp Cargo compares. A
-/// changed one is replaced atomically and durably, with
+/// changed one is replaced atomically and durably, a file created at
 /// [`REPLACED_FILE_MODE`].
 fn replace_if_changed(
     fs: &dyn oer_tools_os_durable::FileSystem,
@@ -426,8 +426,12 @@ fn replace_if_changed(
     if fs.read(target).is_ok_and(|existing| existing == bytes) {
         return Ok(());
     }
-    oer_tools_os_durable::atomic_write(fs, target, &bytes)?;
-    Ok(fs.set_mode(target, REPLACED_FILE_MODE)?)
+    Ok(oer_tools_os_durable::atomic_write(
+        fs,
+        target,
+        &bytes,
+        REPLACED_FILE_MODE,
+    )?)
 }
 
 /// What `path` itself names, without following a link: `None` when nothing

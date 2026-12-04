@@ -147,18 +147,19 @@ pub fn atomic_json(
     let mut bytes = serde_json::to_vec_pretty(value)
         .map_err(|error| ReplaceError::NotReplaced(error.into()))?;
     bytes.push(b'\n');
-    atomic_write(fs, path, &bytes)
+    atomic_write(fs, path, &bytes, NEW_FILE_MODE)
 }
 
-/// Replace `path` atomically with `bytes`: a reader sees the old or the new
-/// content, never a part, and the new content survives a crash once this
-/// returns `Ok`. Creates the parent directory and every missing ancestor,
+/// Replace `path` atomically with `bytes`, a file created at `mode` (less
+/// the umask): a reader sees the old or the new content, never a part, and
+/// the new content survives a crash once this returns `Ok`. Creates the parent directory and every missing ancestor,
 /// each made durable. An error is [`ReplaceError::NotReplaced`] before the
 /// rename and [`ReplaceError::NotKnownDurable`] after it.
 pub fn atomic_write(
     fs: &dyn FileSystem,
     path: &Path,
     bytes: &[u8],
+    mode: u32,
 ) -> std::result::Result<(), ReplaceError> {
     let file_name = path
         .file_name()
@@ -171,7 +172,7 @@ pub fn atomic_write(
     let counter = UNIQUE_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temporary = parent.join(format!(".{file_name}.tmp-{}-{counter}", std::process::id()));
     let staged = (|| -> Result<()> {
-        let mut file = fs.create_new(&temporary, NEW_FILE_MODE)?;
+        let mut file = fs.create_new(&temporary, mode)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         fs.rename(&temporary, path)?;
@@ -331,6 +332,29 @@ mod tests {
     }
 
     #[test]
+    fn a_replacement_s_temporary_is_created_at_the_mode_asked() {
+        let fs = Memory::new();
+        let path = Path::new("/state/runtime.bin");
+        // The rename and its cleanup fail: the temporary stays, as created.
+        fs.fail(Operation::Rename, Fault::Refuse(Errno::IO));
+        fs.fail(Operation::RemoveFile, Fault::Refuse(Errno::IO));
+        assert!(atomic_write(&fs, path, b"bytes", 0o600).is_err());
+        let created = fs.asked(Operation::CreateNew);
+        assert_eq!(created.len(), 1, "{created:?}");
+        let temporary = created.first().unwrap();
+        assert_eq!(fs.metadata(temporary).unwrap().mode & 0o7777, 0o600);
+        fs.heal();
+        // The replaced file is the temporary: its mode, less the umask.
+        atomic_write(&fs, path, b"bytes", 0o600).unwrap();
+        assert_eq!(fs.metadata(path).unwrap().mode & 0o7777, 0o600);
+        atomic_write(&fs, path, b"other", NEW_FILE_MODE).unwrap();
+        assert_eq!(
+            fs.metadata(path).unwrap().mode & 0o7777,
+            NEW_FILE_MODE & !UMASK
+        );
+    }
+
+    #[test]
     fn file_and_byte_digests_agree() {
         let fs = Memory::new();
         let path = Path::new("/file");
@@ -386,7 +410,9 @@ mod tests {
         fs.fail(Operation::CreateNew, Fault::Refuse(Errno::NAMETOOLONG));
         fs.fail(Operation::RemoveFile, Fault::Refuse(Errno::NAMETOOLONG));
         let path = Path::new("/state/state.json");
-        let error = atomic_write(&fs, path, b"bytes").unwrap_err().to_string();
+        let error = atomic_write(&fs, path, b"bytes", NEW_FILE_MODE)
+            .unwrap_err()
+            .to_string();
         let temporary = format!("/state/.state.json.tmp-{}-", std::process::id());
         assert!(
             error.contains("; its temporary ")
@@ -402,7 +428,7 @@ mod tests {
         let fs = Memory::new();
         fs.put(Path::new("/state/blocked/inside"), b"").unwrap();
         let ReplaceError::NotReplaced(error) =
-            atomic_write(&fs, Path::new("/state/blocked"), b"bytes").unwrap_err()
+            atomic_write(&fs, Path::new("/state/blocked"), b"bytes", NEW_FILE_MODE).unwrap_err()
         else {
             panic!("a refused rename is not \"not replaced\"");
         };
@@ -417,17 +443,17 @@ mod tests {
     fn a_failure_before_the_rename_leaves_the_old_file_and_one_after_it_the_new() {
         let fs = Memory::new();
         let path = Path::new("/state/state.json");
-        atomic_write(&fs, path, b"old").unwrap();
+        atomic_write(&fs, path, b"old", NEW_FILE_MODE).unwrap();
         fs.fail(Operation::Write, Fault::Refuse(Errno::NOSPC));
         assert!(matches!(
-            atomic_write(&fs, path, b"new"),
+            atomic_write(&fs, path, b"new", NEW_FILE_MODE),
             Err(ReplaceError::NotReplaced(_))
         ));
         assert_eq!(fs.read(path).unwrap(), b"old");
         assert_eq!(names(&fs, "/state"), ["state.json"]);
         fs.heal();
         fs.fail(Operation::SyncDirectory, Fault::Refuse(Errno::IO));
-        let error = atomic_write(&fs, path, b"new").unwrap_err();
+        let error = atomic_write(&fs, path, b"new", NEW_FILE_MODE).unwrap_err();
         assert!(matches!(error, ReplaceError::NotKnownDurable(_)), "{error}");
         assert_eq!(fs.read(path).unwrap(), b"new");
         assert_eq!(names(&fs, "/state"), ["state.json"]);
@@ -437,17 +463,17 @@ mod tests {
     fn a_replacement_survives_a_crash_once_it_answers_and_before_it_the_old_does() {
         let fs = Memory::new();
         let path = Path::new("/state/state.json");
-        atomic_write(&fs, path, b"old").unwrap();
+        atomic_write(&fs, path, b"old", NEW_FILE_MODE).unwrap();
         fs.crash();
         assert_eq!(fs.read(path).unwrap(), b"old");
         // A crash before the directory's sync loses the rename, never the
         // old content.
         fs.fail(Operation::SyncDirectory, Fault::Refuse(Errno::IO));
-        assert!(atomic_write(&fs, path, b"new").is_err());
+        assert!(atomic_write(&fs, path, b"new", NEW_FILE_MODE).is_err());
         fs.crash();
         assert_eq!(fs.read(path).unwrap(), b"old");
         fs.heal();
-        atomic_write(&fs, path, b"new").unwrap();
+        atomic_write(&fs, path, b"new", NEW_FILE_MODE).unwrap();
         fs.crash();
         assert_eq!(fs.read(path).unwrap(), b"new");
     }
@@ -467,7 +493,7 @@ mod tests {
         for path in ["", ".."] {
             assert!(
                 matches!(
-                    atomic_write(&fs, Path::new(path), b"new"),
+                    atomic_write(&fs, Path::new(path), b"new", NEW_FILE_MODE),
                     Err(ReplaceError::NotReplaced(_))
                 ),
                 "{path:?}"
@@ -479,7 +505,13 @@ mod tests {
     fn a_replacement_syncs_each_directory_it_created_and_its_own() {
         let fs = Memory::new();
         fs.put(Path::new("/state/x"), b"").unwrap();
-        atomic_write(&fs, Path::new("/state/a/b/state.json"), b"new").unwrap();
+        atomic_write(
+            &fs,
+            Path::new("/state/a/b/state.json"),
+            b"new",
+            NEW_FILE_MODE,
+        )
+        .unwrap();
         assert_eq!(
             fs.asked(Operation::SyncDirectory),
             [
