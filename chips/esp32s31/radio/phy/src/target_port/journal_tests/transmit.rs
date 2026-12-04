@@ -454,6 +454,63 @@ mod bounds {
             assert!(micros <= bound, "{mode:?}: {micros} µs > {bound} µs");
         }
     }
+
+    /// Each declared bound is its exact sum, written out from the counts
+    /// and limits it names: a force test's 20 µs, a tone conversion's
+    /// 1 + 2 + 39, a reference conversion's 1 + 2 + 20, a field write's
+    /// four observation settles and a byte write's two.
+    #[test]
+    fn each_bound_is_its_exact_sum() {
+        use crate::tx::{calibration, dc_offset, dc_power_detector, power, power_detector, sar};
+        let micros = |bound: oer_portable_time::Duration| bound.as_micros();
+        let tone = 1 + 2 + 39;
+        assert_eq!(micros(sar::TONE_CONVERSION_BOUND), tone);
+        assert_eq!(micros(sar::REFERENCE_CONVERSION_BOUND), 1 + 2 + 20);
+        let enter = 15 * 20;
+        let exit = 7 * 20 + 1 + 2;
+        assert_eq!(micros(calibration::ENTER_TX_CALIBRATION_BOUND), enter);
+        assert_eq!(micros(calibration::EXIT_TX_CALIBRATION_BOUND), exit);
+        assert_eq!(micros(calibration::POWER_ATTENUATION_BOUND), 6 * 2 * tone);
+        // Eight and fourteen candidates, each a field write and a
+        // conversion; each bank's best written.
+        assert_eq!(
+            micros(calibration::TX_CAP_SEARCH_BOUND),
+            (8 + 14) * (4 * 20 + tone) + 2 * 4 * 20
+        );
+        let point = 10 * 4 * tone;
+        assert_eq!(micros(power::POWER_CONTROL_POINT_BOUND), point);
+        // Three channels, each its table frequency (1 + 10 + 9 999), its
+        // byte write and its point; the two reference codes' two
+        // measurements of two conversions.
+        assert_eq!(
+            micros(power::TX_POWER_BOUND),
+            enter + exit + 3 * ((1 + 10 + 9_999) + 2 * 20 + point) + 2 * 4 * tone
+        );
+        assert_eq!(
+            micros(power_detector::PWDET_BOUND),
+            enter + exit + 2 * 4 * (1 + 2 + 20)
+        );
+        // Eleven force tests in, five gains of three, twelve iterations of
+        // two force tests, 2 µs and the ready poll's 20, two and 5 µs; seven
+        // out and the work mode's two settles.
+        let gain = 3 * 20 + 12 * (2 * 20 + 2 + 20) + 2 * 20 + 5;
+        assert_eq!(
+            micros(dc_offset::TX_DC_BOUND),
+            11 * 20 + 5 * gain + 7 * 20 + 1 + 2
+        );
+        // Two components of two prechecks of two and two scans of fifty,
+        // each measurement four force tests, 10 µs and two conversions;
+        // the commit's four force tests.
+        let search = 2 * (2 * 2 + 2 * 50) * (4 * 20 + 10 + 2 * tone) + 4 * 20;
+        assert_eq!(micros(dc_power_detector::TX_DC_PWDET_SEARCH_BOUND), search);
+        // Bluetooth's entry: 5 + 3 + 11 + 2 force tests and the tone's
+        // 1 µs; three rows of two force tests and the search; nine force
+        // tests out and the work mode's two settles.
+        assert_eq!(
+            micros(dc_power_detector::TX_DC_PWDET_BOUND),
+            21 * 20 + 1 + 3 * (2 * 20 + search) + 9 * 20 + 1 + 2
+        );
+    }
 }
 
 mod order;

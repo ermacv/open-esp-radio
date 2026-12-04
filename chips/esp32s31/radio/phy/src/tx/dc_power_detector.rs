@@ -557,3 +557,26 @@ pub(crate) fn tx_dc_pwdet<
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    /// `phy_txdc_cal_pwdet_new`'s result of a component: each scan's head
+    /// takes the lesser of itself and the next point, every other point
+    /// the greater of itself and the one before; the band is the lesser
+    /// head's plus their difference, at least 20; the result is the middle
+    /// of the last codes within it each way.
+    #[test]
+    fn a_component_s_result_is_the_middle_of_its_band_over_the_smoothed_scans() {
+        let mut samples = [0_u16; super::MEASUREMENT_CAPACITY];
+        // Up from 266: 200, 100, 150, 110; down from 246: 100, 120, 300.
+        for (place, sample) in samples.iter_mut().zip([200, 100, 150, 110, 100, 120, 300]) {
+            *place = sample;
+        }
+        // Smoothed: 100, 100, 150, 150 and 100, 120, 300; the band up to
+        // 120 reaches 267 up and 245 down: their middle, rounded up, 256.
+        assert_eq!(
+            super::component_result(&mut samples, 7, 3, 256, 10, 10),
+            256
+        );
+    }
+}

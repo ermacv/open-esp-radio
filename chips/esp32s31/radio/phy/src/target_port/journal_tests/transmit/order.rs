@@ -264,6 +264,44 @@ mod sar {
         }
     }
 
+    /// A watcher is told a conversion's poll from the trigger's settle's
+    /// end: on a clock a microsecond a read, ready at the first read is one
+    /// microsecond, whatever came before it.
+    #[test]
+    fn a_watcher_is_told_the_poll_from_the_trigger_s_settle() {
+        struct Seen(std::vec::Vec<crate::tx::sar::Readiness>);
+        impl crate::tx::sar::Watch for Seen {
+            const WATCHES: bool = true;
+            fn conversion(&mut self, readiness: crate::tx::sar::Readiness) {
+                self.0.push(readiness);
+            }
+        }
+        let mut seen = Seen(std::vec::Vec::new());
+        let (result, _, _) = traced(
+            answers(ReadyAfter::After(0), IDLE),
+            |counter, registers, record| {
+                convert::<RomShortDelay, _, _>(
+                    counter,
+                    registers,
+                    ReadyPoll::Tone,
+                    ToneArm::Kept,
+                    &mut seen,
+                    record,
+                    WaitSite::TxCap,
+                )
+            },
+        );
+        assert_eq!(result, Ok(moving_sample(0)));
+        assert_eq!(
+            seen.0,
+            std::vec![crate::tx::sar::Readiness {
+                elapsed_micros: 1,
+                observations: 1,
+                ready: true,
+            }]
+        );
+    }
+
     /// The power detector's reference conversion polls by one observation
     /// settle: its bound, then reads until ready.
     #[test]
@@ -689,6 +727,12 @@ mod power_attenuation {
         assert_eq!(
             attenuate(40, &[4, 4, 0]),
             (ended(48, 3), std::vec![40, 44, 48])
+        );
+        // An attenuation held at its limit did not rise: a rising power
+        // keeps it.
+        assert_eq!(
+            attenuate(120, &[10, 11, 0]),
+            (ended(120, 3), std::vec![120, 120, 120])
         );
     }
 
@@ -1201,8 +1245,14 @@ mod power_control_point {
     fn the_attenuation_s_limits_end_the_point() {
         assert_eq!(point(0, 0, &[-5]), (ended(0, 0, 1), std::vec![0]));
         assert_eq!(point(90, 10, &[5]), (ended(90, 100, 1), std::vec![100]));
-        // The limit with an error toward it goes on.
+        // The limit with an error toward it goes on, and so does the
+        // limit with no error at the first iteration.
         assert_eq!(point(0, 0, &[5, 0]), (ended(0, 4, 2), std::vec![0, 4]));
+        assert_eq!(point(0, 0, &[0]), (ended(0, 0, 2), std::vec![0, 0]));
+        assert_eq!(
+            point(90, 10, &[0]),
+            (ended(90, 100, 2), std::vec![100, 100])
+        );
     }
 
     /// The serial error is ROM's i16: a base of 100 and a serial error of
@@ -1884,8 +1934,15 @@ mod tx_dc {
     /// 0, 128 and 256; the others keep their initial codes.
     #[test]
     fn bluetooth_s_graph_prepares_its_path_and_searches_three_gains() {
+        // The baseband's first result with its bit 1 set, as it is set.
+        for first in [0x81, 0x83] {
+            bluetooth_s_graph_over(first);
+        }
+    }
+
+    fn bluetooth_s_graph_over(first: u16) {
         let answers = BasebandFirstResult {
-            first: 0x81,
+            first,
             rest: by_iteration(|_| [false, true]),
         };
         let (result, record, steps) = run(answers, BLUETOOTH);
@@ -2147,6 +2204,54 @@ mod tx_dc_pwdet {
         same(&steps, &alone_of(flat(0)));
     }
 
+    /// A precheck narrows a step only past 15: a power 15 above on the
+    /// upper side of the first component, or on the lower side of the
+    /// second, ends the prechecks at their first, as a flat power does.
+    #[test]
+    fn a_precheck_difference_of_fifteen_narrows_no_step() {
+        let (result, _, _) = search(DcoSamples {
+            sample: |[a, b]: [u16; 2]| 100 + 15 * u16::from(a == 0x10a) + 15 * u16::from(b == 0xf6),
+            rest: answers(ReadyAfter::After(0), IDLE),
+        });
+        assert_eq!(
+            result,
+            Ok(PhyTxDcPwdetSearchOutcome {
+                identity: 1,
+                dco: INITIAL,
+                measurements: 204,
+            })
+        );
+    }
+
+    /// A scan ends at a power more than 30 above its least, from its
+    /// seventh point on; 30 above goes on. The boundary is the upward
+    /// scan's last point, its result the middle of the codes within 20 of
+    /// the least.
+    #[test]
+    fn a_scan_ends_past_thirty_above_its_least_and_its_upward_end_is_the_boundary() {
+        let (result, _, _) = search(DcoSamples {
+            // Up from 0x10a: six at the least, then 30 above, then 31;
+            // down from 0xf6: three at the least, three 25 above, then 31.
+            sample: |[a, _]: [u16; 2]| match a {
+                0x110 => 130,
+                0x111 | 0xf0 => 131,
+                0xf1..=0xf3 => 125,
+                _ => 100,
+            },
+            rest: answers(ReadyAfter::After(0), IDLE),
+        });
+        // The first: eight up, seven down; the codes within the band reach
+        // 0x10f up and 0xf4 down, their middle 0x102. The second is flat.
+        assert_eq!(
+            result,
+            Ok(PhyTxDcPwdetSearchOutcome {
+                identity: 1,
+                dco: [0x100, 0x100, 0x102, 0x100],
+                measurements: 2 + 8 + 7 + 2 + 100,
+            })
+        );
+    }
+
     /// The steps of a search over a flat power, the tone at `step`.
     fn flat(step: u8) -> std::vec::Vec<Step> {
         let mut codes = std::vec![0x10a, 0xf6];
@@ -2278,21 +2383,18 @@ mod tx_dc_pwdet {
     /// 0x1e7) and the gain forced, then the row's search.
     #[test]
     fn the_rows_are_searched_in_their_path() {
-        for (mode, bluetooth) in [
-            (PhyTxDcPwdetMode::Wifi, false),
-            (PhyTxDcPwdetMode::Bluetooth { tx_path_value: 5 }, true),
+        // Bluetooth's baseband first result with its bit 1 set, as it is
+        // set.
+        for (mode, bluetooth, first) in [
+            (PhyTxDcPwdetMode::Wifi, false, 0x81),
+            (PhyTxDcPwdetMode::Bluetooth { tx_path_value: 5 }, true, 0x81),
+            (PhyTxDcPwdetMode::Bluetooth { tx_path_value: 5 }, true, 0x83),
         ] {
             let flat = DcoSamples {
                 sample: |_| 100,
                 rest: answers(ReadyAfter::After(0), IDLE),
             };
-            let (result, record, steps) = run(
-                BasebandFirstResult {
-                    first: 0x81,
-                    rest: flat,
-                },
-                mode,
-            );
+            let (result, record, steps) = run(BasebandFirstResult { first, rest: flat }, mode);
             assert_eq!(record, PhyRecord::Clean);
             assert_eq!(
                 result,
