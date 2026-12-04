@@ -149,7 +149,13 @@ pub fn run(ctx: &Checkout, chip: &str, output: Option<PathBuf>) -> Result<()> {
             .map(|entry| (entry.artifact, entry.symbol))
             .collect();
     report.prioritize(&cited);
-    write_report(&directory, chip, &report, &resources)
+    write_report(
+        &oer_tools_os_durable::Host,
+        &directory,
+        chip,
+        &report,
+        &resources,
+    )
 }
 
 /// The inventory's two reports and its verdict over them.
@@ -204,17 +210,22 @@ pub(super) fn reports(
     })
 }
 
-/// Write the [`reports`] of `report` to `directory`, then answer their
-/// verdict.
-fn write_report(
+/// Write the [`reports`] of `report` to `directory` in `fs`, then answer
+/// their verdict: a refusal comes only after both reports are written.
+pub(super) fn write_report(
+    fs: &dyn oer_tools_os_durable::FileSystem,
     directory: &Path,
     chip: &str,
     report: &inventory::uses::Report,
     resources: &AnalysisResources,
 ) -> Result<()> {
     let reports = reports(directory, chip, report, resources)?;
-    fs::write(directory.join("report.txt"), &reports.text)?;
-    fs::write(directory.join("report.json"), &reports.json)?;
+    for (name, contents) in [
+        ("report.txt", &reports.text),
+        ("report.json", &reports.json),
+    ] {
+        crate::host::write(fs, &directory.join(name), contents)?;
+    }
     print!(
         "{}",
         reports

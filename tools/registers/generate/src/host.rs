@@ -1,20 +1,16 @@
 //! The generator's reach of the host: `rustfmt` over memory files, and
-//! the publication of the outputs through the file system its caller
+//! the plain write of the outputs through the file system its caller
 //! passes.
 use crate::Result;
-use oer_tools_os_durable::{FileSystem, Kind};
+use oer_tools_os_durable::{Creation, FileSystem, Kind, NEW_FILE_MODE};
 use oer_tools_os_process::deadline::Deadline;
+use std::time::{Duration, Instant};
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
-/// The mode a temporary output is created at, until it is complete.
-const TEMPORARY_MODE: u32 = 0o600;
-/// The mode of a published output: readable under the ordinary repository
-/// policy.
-const OUTPUT_MODE: u32 = 0o644;
 /// The largest formatted source the generator takes.
 const MAX_SOURCE_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -44,13 +40,13 @@ fn memory(name: &str) -> Result<File> {
 }
 
 /// `source` formatted by `rustfmt`, which starts under `parent` and must
-/// end by `deadline`. Its input, output and diagnostics are memory files,
+/// end within `limit` of its spawn. Its input, output and diagnostics are memory files,
 /// so no pipe can fill and no reader thread is needed.
 pub(crate) fn format(
     parent: oer_tools_os_process::Parent,
     source: &str,
     edition: &str,
-    deadline: Deadline,
+    limit: Duration,
 ) -> Result<String> {
     let mut input = memory("rustfmt-input")?;
     input.write_all(source.as_bytes())?;
@@ -64,7 +60,7 @@ pub(crate) fn format(
         .stdout(output.try_clone()?)
         .stderr(errors.try_clone()?);
     let mut child = oer_tools_os_process::owned::Child::spawn(parent, &mut command)?;
-    let status = child.wait_until(deadline)?;
+    let status = child.wait_until(Deadline::after(Instant::now(), limit))?;
     if !status.success() {
         errors.seek(SeekFrom::Start(0))?;
         let mut message = String::new();
@@ -80,55 +76,29 @@ pub(crate) fn format(
     Ok(text)
 }
 
-/// The temporary of the output `path` that is `index`th of its
-/// publication: `.<file>.tmp-<pid>-<index>` beside it.
-fn temporary(path: &Path, index: usize) -> Result<PathBuf> {
-    let parent = path.parent().ok_or("output has no parent")?;
-    let name = path.file_name().ok_or("output has no filename")?;
-    Ok(parent.join(format!(
-        ".{}.tmp-{}-{index}",
-        name.to_string_lossy(),
-        std::process::id()
-    )))
+/// Write `contents` to the file `path` in `fs`: the file there cut to
+/// nothing and written, keeping its mode, or a new one at
+/// [`NEW_FILE_MODE`] less the umask. A plain write: no temporary, rename
+/// or sync.
+pub(crate) fn write(fs: &dyn FileSystem, path: &Path, contents: &str) -> std::io::Result<()> {
+    let mut file = match fs.open_append(path, Creation::Existing) {
+        Ok(mut file) => {
+            file.set_len(0)?;
+            file
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs.create_new(path, NEW_FILE_MODE)?
+        }
+        Err(error) => return Err(error),
+    };
+    file.write_all(contents.as_bytes())
 }
 
-/// Write the temporary `path` in `fs`: created at [`TEMPORARY_MODE`], its
-/// bytes written and synced, then at [`OUTPUT_MODE`].
-fn prepare(fs: &dyn FileSystem, path: &Path, contents: &str) -> Result<()> {
-    let mut file = fs.create_new(path, TEMPORARY_MODE)?;
-    file.write_all(contents.as_bytes())?;
-    fs.set_mode(path, OUTPUT_MODE)?;
-    file.sync_all()?;
-    Ok(())
-}
-
-/// Remove the temporaries `paths` in `fs` after a refusal `error`: the
-/// error itself, or with the temporaries that stay.
-fn refused(
-    fs: &dyn FileSystem,
-    paths: &[PathBuf],
-    error: Box<dyn std::error::Error + Send + Sync>,
-) -> Box<dyn std::error::Error + Send + Sync> {
-    let left: Vec<_> = paths
-        .iter()
-        .filter(|path| {
-            fs.remove_file(path)
-                .is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound)
-        })
-        .map(|path| path.display().to_string())
-        .collect();
-    if left.is_empty() {
-        error
-    } else {
-        format!("{error}; temporaries not removed: {}", left.join(", ")).into()
-    }
-}
-
-/// Publish `outputs` in `fs`, or with `check` compare them with the files
-/// as they are. Every temporary is written and synced before the first
-/// rename; a refusal before that leaves the outputs as they were and
-/// removes the temporaries made. Each rename is followed by its
-/// directory's sync.
+/// Write `outputs` in `fs`, in order, or with `check` compare them with
+/// the files as they are. The outputs live in git and are rendered whole:
+/// a file a refused write leaves partly written shows in `git diff`, and
+/// the next run writes it again. A refusal names its file and the outputs
+/// written before it.
 pub(crate) fn publish(
     fs: &dyn FileSystem,
     outputs: &[(&PathBuf, String)],
@@ -150,35 +120,19 @@ pub(crate) fn publish(
         }
         return Ok(());
     }
-    let mut pending = Vec::new();
-    for (index, (path, contents)) in outputs.iter().enumerate() {
+    for (written, (path, contents)) in outputs.iter().enumerate() {
+        oer_tools_os_process::check_cancelled()?;
         if is_link(fs, path) {
-            return Err(refused(
-                fs,
-                &pending,
-                "publication destination became a symlink".into(),
-            ));
-        }
-        let temporary = temporary(path, index).map_err(|error| refused(fs, &pending, error))?;
-        let prepared = prepare(fs, &temporary, contents);
-        pending.push(temporary);
-        prepared.map_err(|error| refused(fs, &pending, error))?;
-    }
-    oer_tools_os_process::check_cancelled().map_err(|error| refused(fs, &pending, error))?;
-    for (index, ((path, _), temporary)) in outputs.iter().zip(&pending).enumerate() {
-        let parent = path.parent().ok_or("output has no parent")?;
-        fs.rename(temporary, path).map_err(|error| {
-            refused(
-                fs,
-                pending.get(index..).unwrap_or_default(),
-                format!("incomplete publication after {index} files: {error}").into(),
+            return Err(format!(
+                "publication destination became a symlink: {} ({written} outputs written before it)",
+                path.display()
             )
-        })?;
-        fs.sync_directory(parent).map_err(|error| {
-            refused(
-                fs,
-                pending.get(index.saturating_add(1)..).unwrap_or_default(),
-                format!("incomplete publication after {index} files: {error}").into(),
+            .into());
+        }
+        write(fs, path, contents).map_err(|error| {
+            format!(
+                "write {}: {error} ({written} outputs written before it)",
+                path.display()
             )
         })?;
     }
@@ -207,28 +161,10 @@ mod tests {
     }
 
     #[test]
-    fn check_and_failed_preparation_do_not_write_outputs() {
-        let fs = Memory::new();
-        let dir = Path::new("/out");
-        let a = dir.join("a");
-        let b = dir.join("missing/b");
-        fs.put(&a, b"old").unwrap();
-        let outputs = [(&a, "new".into()), (&b, "new".into())];
-        assert!(publish(&fs, &outputs, true).is_err());
-        assert_eq!(text(&fs, &a), "old");
-        assert!(publish(&fs, &outputs, false).is_err());
-        assert_eq!(text(&fs, &a), "old");
-        assert_eq!(fs.kind(&b).unwrap(), None);
-        // The temporary of `a`, made before `b` was refused, is removed.
-        assert_eq!(names(&fs, dir), ["a"]);
-    }
-
-    #[test]
-    fn a_check_accepts_equal_outputs_and_names_each_that_differs() {
+    fn a_check_writes_nothing_and_names_each_output_that_differs_or_is_missing() {
         let fs = Memory::new();
         let (a, b) = (PathBuf::from("/out/a"), PathBuf::from("/out/b"));
         fs.put(&a, b"same").unwrap();
-        fs.put(&b, b"old").unwrap();
         publish(&fs, &[(&a, "same".into())], true).unwrap();
         let error = publish(&fs, &[(&a, "same".into()), (&b, "new".into())], true)
             .unwrap_err()
@@ -237,68 +173,65 @@ mod tests {
             error.contains("/out/b") && !error.contains("/out/a"),
             "{error}"
         );
+        fs.put(&b, b"old").unwrap();
+        let error = publish(&fs, &[(&a, "other".into()), (&b, "new".into())], true)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("/out/a") && error.contains("/out/b"),
+            "{error}"
+        );
+        assert_eq!(
+            (text(&fs, &a), text(&fs, &b)),
+            ("same".into(), "old".into())
+        );
+        assert_eq!(names(&fs, Path::new("/out")), ["a", "b"]);
     }
 
     #[test]
-    fn a_publication_writes_every_output_at_its_mode_through_temporaries() {
+    fn a_publication_writes_every_output() {
         let fs = Memory::new();
         let (a, b) = (PathBuf::from("/out/a.rs"), PathBuf::from("/out/b.x"));
-        fs.put(&a, b"old").unwrap();
+        fs.put(&a, b"an older and longer text").unwrap();
+        fs.set_mode(&a, 0o600).unwrap();
         publish(&fs, &[(&a, "new a".into()), (&b, "new b".into())], false).unwrap();
         assert_eq!(text(&fs, &a), "new a");
         assert_eq!(text(&fs, &b), "new b");
-        for path in [&a, &b] {
-            assert_eq!(fs.metadata(path).unwrap().mode & 0o777, OUTPUT_MODE);
-        }
+        // An existing file keeps its mode; a new one is made at the
+        // ordinary mode less the umask.
+        assert_eq!(fs.metadata(&a).unwrap().mode & 0o777, 0o600);
+        assert_eq!(
+            fs.metadata(&b).unwrap().mode & 0o777,
+            NEW_FILE_MODE & !oer_tools_os_durable::UMASK
+        );
         assert_eq!(names(&fs, Path::new("/out")), ["a.rs", "b.x"]);
-        // Each output is renamed from its own temporary.
-        assert_eq!(
-            fs.asked(Operation::Rename),
-            [temporary(&a, 0).unwrap(), temporary(&b, 1).unwrap()]
-        );
-        assert_eq!(
-            temporary(&a, 1).unwrap(),
-            Path::new(&format!("/out/.a.rs.tmp-{}-1", std::process::id()))
-        );
     }
 
     #[test]
-    fn a_refused_write_or_rename_leaves_no_temporary() {
+    fn a_refused_write_names_its_file_and_the_outputs_written_before_it() {
         let fs = Memory::new();
         let (a, b) = (PathBuf::from("/out/a"), PathBuf::from("/out/b"));
         fs.put(&a, b"old a").unwrap();
-        fs.put(&b, b"old b").unwrap();
         let outputs = [(&a, "new a".into()), (&b, "new b".into())];
-        // The second temporary cannot be made: nothing is renamed.
-        fs.fail_after(Operation::CreateNew, 1, Fault::Refuse(Errno::IO));
-        assert!(publish(&fs, &outputs, false).is_err());
-        fs.heal();
-        assert_eq!(
-            (text(&fs, &a), text(&fs, &b)),
-            ("old a".into(), "old b".into())
-        );
-        assert_eq!(names(&fs, Path::new("/out")), ["a", "b"]);
-        // The second temporary is made but its sync is refused: both
-        // temporaries are removed and nothing is renamed.
-        fs.fail_after(Operation::SyncAll, 1, Fault::Refuse(Errno::IO));
-        assert!(publish(&fs, &outputs, false).is_err());
-        fs.heal();
-        assert_eq!(
-            (text(&fs, &a), text(&fs, &b)),
-            ("old a".into(), "old b".into())
-        );
-        assert_eq!(names(&fs, Path::new("/out")), ["a", "b"]);
-        // The second rename is refused: the first output is published,
-        // the second keeps its old bytes and its temporary is removed.
-        fs.fail_after(Operation::Rename, 1, Fault::Refuse(Errno::IO));
+        // The second output's file cannot be made.
+        fs.fail_after(Operation::CreateNew, 0, Fault::Refuse(Errno::IO));
         let error = publish(&fs, &outputs, false).unwrap_err().to_string();
         fs.heal();
-        assert!(error.contains("after 1 files"), "{error}");
-        assert_eq!(
-            (text(&fs, &a), text(&fs, &b)),
-            ("new a".into(), "old b".into())
+        assert!(
+            error.contains("write /out/b") && error.contains("1 outputs written before it"),
+            "{error}"
         );
-        assert_eq!(names(&fs, Path::new("/out")), ["a", "b"]);
+        assert_eq!(text(&fs, &a), "new a");
+        assert_eq!(fs.kind(&b).unwrap(), None);
+        // A missing directory refuses the first output.
+        let missing = PathBuf::from("/missing/c");
+        let error = publish(&fs, &[(&missing, "c".into())], false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("write /missing/c") && error.contains("0 outputs written before it"),
+            "{error}"
+        );
     }
 
     #[test]

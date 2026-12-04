@@ -897,7 +897,43 @@ fn signature_conflicts_fail_only_after_complete_reports_are_written() {
             },
         })
         .to_vec();
+    // Both reports are written whole before the refusal comes.
+    use oer_tools_os_durable::FileSystem as _;
+    let directory = std::path::Path::new("/reports");
+    let fs = oer_tools_os_durable::Memory::new();
+    fs.create_dir(directory).unwrap();
+    let refusal = crate::checks::inventory::run::write_report(
+        &fs,
+        directory,
+        "fixture",
+        &report,
+        &resources(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refusal.contains("2 signature conflicts"), "{refusal}");
     let reports = reports(&report, &resources());
+    let written = |name: &str| String::from_utf8(fs.read(&directory.join(name)).unwrap()).unwrap();
+    assert_eq!(written("report.txt"), reports.text);
+    assert_eq!(written("report.json"), reports.json);
+    // A refused write of the second report is the answer, not the verdict.
+    let fs = oer_tools_os_durable::Memory::new();
+    fs.create_dir(directory).unwrap();
+    fs.fail_after(
+        oer_tools_os_durable::Operation::CreateNew,
+        1,
+        oer_tools_os_durable::Fault::Refuse(oer_tools_os_durable::Errno::IO),
+    );
+    let refusal = crate::checks::inventory::run::write_report(
+        &fs,
+        directory,
+        "fixture",
+        &report,
+        &resources(),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(!refusal.contains("signature conflicts"), "{refusal}");
     let error = reports.verdict.unwrap_err();
     assert!(error.contains("2 signature conflicts"), "{error}");
     assert!(error.contains("/reports/report.json"), "{error}");

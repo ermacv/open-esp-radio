@@ -44,7 +44,6 @@
 use std::path::{Path, PathBuf};
 
 use oer_tools_os_durable::FileSystem;
-use oer_tools_os_process::deadline::Deadline;
 use oer_tools_registers_model::Chip;
 
 pub mod checks;
@@ -90,13 +89,14 @@ pub struct Rendered {
 }
 
 /// Render every output of `chip` from its model below the checkout `root`
-/// in `fs`. `rustfmt` starts under `parent` and must end by `deadline`.
+/// in `fs`. `rustfmt` starts under `parent` and must end within
+/// `rustfmt_limit` of its spawn.
 pub fn render(
     parent: oer_tools_os_process::Parent,
     fs: &dyn FileSystem,
     root: &Path,
     chip: &str,
-    deadline: Deadline,
+    rustfmt_limit: std::time::Duration,
 ) -> Result<Rendered> {
     let loaded = Chip::load(fs, root, chip)?;
     let policy = loaded.policy(fs)?;
@@ -108,7 +108,7 @@ pub fn render(
              // chips/{chip}/registers; do not edit.\n\n{rust}"
         ),
         "2024",
-        deadline,
+        rustfmt_limit,
     )?;
     let linker = oer_tools_registers_model::chip_render::dma_window(&loaded.model)?;
     Ok(Rendered { pac, linker })
@@ -123,10 +123,10 @@ pub fn generate(
     root: &Path,
     chip: &str,
     check: bool,
-    deadline: Deadline,
+    rustfmt_limit: std::time::Duration,
 ) -> Result<()> {
     let outputs = Outputs::of(root, chip);
-    let rendered = render(parent, fs, root, chip, deadline)?;
+    let rendered = render(parent, fs, root, chip, rustfmt_limit)?;
     let pac_path = host::destination(fs, &outputs.pac)?;
     let linker_path = host::destination(fs, &outputs.linker)?;
     host::publish(

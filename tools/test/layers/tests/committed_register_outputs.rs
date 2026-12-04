@@ -8,7 +8,6 @@
 //! in memory and formats with the pinned `rustfmt` (`rust-toolchain.toml`):
 //! the committed PAC is that program's output on our rendering, so the
 //! test runs it, over memory files, and writes nothing.
-#![allow(clippy::expect_used, reason = "test code: a test may panic")]
 
 use std::path::Path;
 
@@ -25,7 +24,8 @@ fn the_committed_register_outputs_are_the_rendered_ones() {
         &Host,
         &root,
         "esp32s31",
-        oer_tools_os_process::deadline::Deadline::never(),
+        // No limit of the test's own: one the clock cannot name is never.
+        std::time::Duration::MAX,
     )
     .expect("the S31 model renders");
     let outputs = Outputs::of(&root, "esp32s31");

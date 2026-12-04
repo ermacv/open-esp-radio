@@ -20,12 +20,15 @@ cargo registers generate --chip esp32s31 --check
 | `chips/<chip>/pac/src/generated.rs` | The thin PAC (`chip_render::render`): typed blocks, field accessors, value domains, typed pointers, interrupt sources, instances, ownership parts and partitions, the irreducible policy items, memory layouts and the analog-I2C dictionary |
 | `chips/<chip>/platform/layout/linker/dma-window.x` | The DMA window and the low address bits its pointers keep (`chip_render::dma_window`), which the images' link checks DMA storage against |
 
-Every output is rendered (`render`) before any is written. Each is written
-to its temporary `.<file>.tmp-<pid>-<n>` beside it, created at 0600, set to
-0644 and synced; only then is each renamed into place and its directory
-synced. A refusal before the first rename leaves the outputs as they were
-and removes the temporaries made. `rustfmt` runs over memory files and must
-end by the deadline the caller gives. `--check` writes nothing and fails if
+Every output is rendered (`render`) before any is written. Then each is
+written in place, in order, by a plain write: the file there is cut and
+written and keeps its mode, a new one is made at 0666 less the umask. The
+outputs live in git and are rendered whole, so a file a refused write
+leaves partly written shows in `git diff` and the next run writes it
+again; the refusal names its file and the outputs written before it. A
+destination that is a link is refused. `rustfmt` runs over memory files
+and must end within the limit the caller gives, counted from its spawn
+(`cargo registers generate`: 60 s). `--check` writes nothing and fails if
 an output is missing or differs. The layer test `committed_register_outputs`
 (`tools/test/layers`) renders the S31's outputs and compares them with the
 committed files, so the host tests fail when a committed output differs from

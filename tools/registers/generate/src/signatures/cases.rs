@@ -117,7 +117,11 @@ pub(super) fn materialize(
     clang: &std::ffi::OsStr,
 ) -> Result<Options> {
     let put = |path: &str, content: &str| -> Result<()> {
-        oer_tools_os_durable::atomic_write(fs, &root.join(path), content.as_bytes(), 0o644)?;
+        let path = root.join(path);
+        if let Some(parent) = path.parent() {
+            oer_tools_os_durable::create_directories(fs, parent, Durability::Cached)?;
+        }
+        crate::host::write(fs, &path, content)?;
         Ok(())
     };
     oer_tools_os_durable::create_directories(

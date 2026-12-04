@@ -83,18 +83,16 @@ fn run(parent: oer_tools_os_process::Parent) -> oer_tools_registers_generate::Re
             println!("register model of {chip} valid");
         }
         Command::Generate { chip, check } => {
-            // rustfmt formats the whole PAC well within a minute.
-            let deadline = oer_tools_os_process::deadline::Deadline::after(
-                std::time::Instant::now(),
-                std::time::Duration::from_secs(60),
-            );
+            // rustfmt formats the whole PAC well within a minute of its
+            // spawn.
+            let rustfmt_limit = std::time::Duration::from_secs(60);
             oer_tools_registers_generate::generate(
                 parent,
                 &oer_tools_os_durable::Host,
                 &ctx.root,
                 &chip,
                 check,
-                deadline,
+                rustfmt_limit,
             )?;
             println!(
                 "register outputs of {chip} {}",
