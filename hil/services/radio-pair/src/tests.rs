@@ -248,6 +248,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             dc_iq_readiness: poll,
             tone_sar_ready: poll,
             pwdet_ready: poll,
+            tx_dc_ready: poll,
             frequency_ready: poll,
             rfpll_lock: poll,
             bus_command: poll,

@@ -35,16 +35,20 @@ pub enum WaitSite {
     RxDcOffset,
     /// A force test of the TX calibration's environment.
     TxCalibrationEnvironment,
-    /// A force test of the TX DC offset.
+    /// A force test or the comparators' ready poll of the TX DC offset.
     TxDcOffset,
     /// A force test of the TX DC by the power detector.
     TxDcPowerDetector,
-    /// A force test of the TX DC power detector's search.
+    /// A force test or a conversion of the TX DC power detector's search.
     TxDcPowerDetectorSearch,
     /// A force test of the TX IQ.
     TxIq,
-    /// A force test of the TX power detector.
+    /// A force test or a conversion of the TX power detector.
     TxPowerDetector,
+    /// A conversion of the TX capacitance calibration.
+    TxCap,
+    /// A conversion of the TX power calibration.
+    TxPower,
     /// A force test of the Bluetooth TX power.
     BluetoothTxPower,
     /// A field write of the RX gain.
@@ -134,6 +138,12 @@ pub enum Transaction {
     TemperatureDac(u8),
     /// The DC/IQ estimator did not report ready within its poll.
     EstimatorReady,
+    /// The power detector's SAR did not report a conversion ready within
+    /// its poll.
+    SarReady,
+    /// The TX DC comparators did not report their measurement ready within
+    /// their poll.
+    TxDcReady,
     /// The HAL's restore slot refused a capture or a restore. Debt: it
     /// leaves with the slot.
     RestoreSlot,

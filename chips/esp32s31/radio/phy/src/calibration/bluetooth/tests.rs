@@ -111,23 +111,13 @@ fn bluetooth_power_root_preserves_vendor_prefix_and_bt_child_mode() {
         let completion = complete_i2c_control(transition.action());
         transition.advance(completion).unwrap();
     }
-    while let PhyBluetoothTxPowerAction::Prepare(action) = transition.action() {
-        use crate::tx::calibration::{
-            PhyTxCalibrationEnvironmentAction as Action,
-            PhyTxCalibrationEnvironmentCompletion as Completion,
-        };
-        let completion = match action {
-            Action::ConfigurePbusDebugMode => Completion::PbusDebugModeConfigured,
-            Action::ForcePbus(transaction) => Completion::PbusCompleted(transaction),
-            Action::ConfigureTxClock { state } => Completion::TxClockConfigured { state },
-            Action::ConfigurePowerDetector => Completion::PowerDetectorConfigured,
-            Action::ConfigureCalibrationMode => Completion::CalibrationModeConfigured,
-            terminal => panic!("unexpected prepare action {terminal:?}"),
-        };
-        transition
-            .advance(PhyBluetoothTxPowerCompletion::Prepare(completion))
-            .unwrap();
-    }
+    assert_eq!(
+        transition.action(),
+        PhyBluetoothTxPowerAction::Prepare(power_parameters().calibration.environment)
+    );
+    transition
+        .advance(PhyBluetoothTxPowerCompletion::Prepare(Ok(())))
+        .unwrap();
 
     for expected in [
         ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1c7),
@@ -167,40 +157,26 @@ fn bluetooth_power_root_preserves_vendor_prefix_and_bt_child_mode() {
             .advance(PhyBluetoothTxPowerCompletion::PbusCompleted(expected))
             .unwrap();
     }
-    assert!(matches!(
+    assert_eq!(
         transition.action(),
-        PhyBluetoothTxPowerAction::Calibration(crate::tx::power::PhyTxPowerAction::WriteI2c {
-            value: 0xc3,
-            ..
-        })
-    ));
+        PhyBluetoothTxPowerAction::Calibration {
+            parameters: power_parameters().calibration,
+            tone_selector: power_parameters().tone_selector,
+        }
+    );
 }
 
 #[test]
 fn bluetooth_prepare_failure_restores_pac_owned_i2c_control_before_terminal_failure() {
-    use crate::tx::calibration::{
-        PhyTxCalibrationEnvironmentAction as Action,
-        PhyTxCalibrationEnvironmentCompletion as Completion,
-    };
-
     let mut transition = PhyBluetoothTxPowerTransition::new(power_parameters());
     for _ in 0..2 {
         let completion = complete_i2c_control(transition.action());
         transition.advance(completion).unwrap();
     }
     transition
-        .advance(PhyBluetoothTxPowerCompletion::Prepare(
-            Completion::PbusDebugModeConfigured,
-        ))
-        .unwrap();
-    let PhyBluetoothTxPowerAction::Prepare(Action::ForcePbus(transaction)) = transition.action()
-    else {
-        panic!("Bluetooth prepare did not enter its first PBus command");
-    };
-    transition
-        .advance(PhyBluetoothTxPowerCompletion::Prepare(
-            Completion::PbusTimedOut(transaction),
-        ))
+        .advance(PhyBluetoothTxPowerCompletion::Prepare(Err(
+            crate::fault::PhyFault::Pbus,
+        )))
         .unwrap();
 
     assert!(matches!(
@@ -209,6 +185,81 @@ fn bluetooth_prepare_failure_restores_pac_owned_i2c_control_before_terminal_fail
             oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation::Restore
         )
     ));
+    let completion = complete_i2c_control(transition.action());
+    transition.advance(completion).unwrap();
+    assert_eq!(
+        transition.action(),
+        PhyBluetoothTxPowerAction::Cleanup(power_parameters().calibration.environment)
+    );
+    // The environment's fault is kept over a take-down that ends well.
+    transition
+        .advance(PhyBluetoothTxPowerCompletion::Cleanup(None))
+        .unwrap();
+    assert_eq!(
+        transition.action(),
+        PhyBluetoothTxPowerAction::Failed(PhyBluetoothTxPowerFailure::Calibration(
+            crate::fault::PhyFault::Pbus
+        ))
+    );
+}
+
+#[test]
+fn bluetooth_power_body_fault_is_kept_over_the_take_down_fault() {
+    let mut transition = PhyBluetoothTxPowerTransition {
+        parameters: power_parameters(),
+        step: PhyBluetoothTxPowerStep::Calibration,
+    };
+    transition
+        .advance(PhyBluetoothTxPowerCompletion::Calibration(Err(
+            crate::fault::PhyFault::SarReady,
+        )))
+        .unwrap();
+    let completion = complete_i2c_control(transition.action());
+    transition.advance(completion).unwrap();
+    transition
+        .advance(PhyBluetoothTxPowerCompletion::Cleanup(Some(
+            crate::fault::PhyFault::Pbus,
+        )))
+        .unwrap();
+    assert_eq!(
+        transition.action(),
+        PhyBluetoothTxPowerAction::Failed(PhyBluetoothTxPowerFailure::Calibration(
+            crate::fault::PhyFault::SarReady
+        ))
+    );
+}
+
+#[test]
+fn bluetooth_power_take_down_fault_fails_a_good_body() {
+    let mut transition = PhyBluetoothTxPowerTransition {
+        parameters: power_parameters(),
+        step: PhyBluetoothTxPowerStep::Calibration,
+    };
+    let outcome = crate::tx::power::PhyTxPowerOutcome {
+        reference_codes: [80, 120],
+        power_curve: [1, 2, 3],
+        point_corrections: [0; 3],
+        power_adjustment: 0,
+        final_attenuation: 4,
+        current_channel: 0,
+        calibration_performed: true,
+    };
+    transition
+        .advance(PhyBluetoothTxPowerCompletion::Calibration(Ok(outcome)))
+        .unwrap();
+    let completion = complete_i2c_control(transition.action());
+    transition.advance(completion).unwrap();
+    transition
+        .advance(PhyBluetoothTxPowerCompletion::Cleanup(Some(
+            crate::fault::PhyFault::Pbus,
+        )))
+        .unwrap();
+    assert_eq!(
+        transition.action(),
+        PhyBluetoothTxPowerAction::Failed(PhyBluetoothTxPowerFailure::Calibration(
+            crate::fault::PhyFault::Pbus
+        ))
+    );
 }
 
 #[test]
@@ -276,16 +327,14 @@ fn retained_bluetooth_calibration_skips_only_expensive_children() {
         .already_calibrated = true;
     transition.step = PhyBluetoothTxGainInitStep::TxCap;
 
-    let PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::TxCap(
-        crate::tx::power::PhyTxPowerAction::WriteI2c { address, value },
-    )) = transition.step_local().unwrap()
-    else {
-        panic!("Bluetooth parent did not publish channel-six TX-cap first");
-    };
-    transition
-        .advance_external(PhyBluetoothTxGainInitCompletion::TxCap(
-            crate::tx::power::PhyTxPowerCompletion::I2cWritten { address, value },
+    assert_eq!(
+        transition.step_local().unwrap(),
+        PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::TxCap(
+            transition.parameters.capacitance
         ))
+    );
+    transition
+        .advance_external(PhyBluetoothTxGainInitCompletion::TxCap(Ok(())))
         .unwrap();
 
     assert_eq!(
@@ -294,7 +343,7 @@ fn retained_bluetooth_calibration_skips_only_expensive_children() {
     );
     assert!(matches!(
         transition.step_local().unwrap(),
-        PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::TxDcPwdet(_))
+        PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::TxDcPwdet { .. })
     ));
 }
 

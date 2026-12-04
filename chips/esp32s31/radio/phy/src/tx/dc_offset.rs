@@ -38,12 +38,14 @@ pub struct PhyTxDcOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxDcFailure {
     PbusTimedOut(ForceTest),
     ReadyDeadlineElapsed { gain_index: u8, iteration: u8 },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxDcDelayPhase {
     ComparatorSettle { gain_index: u8, iteration: u8 },
     ToneStop,
@@ -52,6 +54,7 @@ pub enum PhyTxDcDelayPhase {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxDcAction {
     ConfigurePbusDebugMode,
     ReadPbus(crate::analog::pbus::PbusPoint),
@@ -87,6 +90,7 @@ pub enum PhyTxDcAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxDcCompletion {
     PbusDebugModeConfigured,
     PbusRead {
@@ -135,12 +139,14 @@ pub enum PhyTxDcCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxDcTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum Terminal {
     Complete(PhyTxDcOutcome),
     Failed(PhyTxDcFailure),
@@ -202,6 +208,7 @@ const fn bluetooth_tx_path_transaction(tx_path_value: u8) -> ForceTest {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum Step {
     ConfigurePbusDebugMode,
     EnterPbus { index: u8 },
@@ -235,10 +242,33 @@ enum Step {
     Failed(PhyTxDcFailure),
 }
 
+/// Which graph of `phy_txdc_cal` runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyTxDcMode {
+pub(crate) enum PhyTxDcMode {
+    /// `phy_txdc_cal_init`'s: five gains.
     Wifi,
+    /// `phy_bt_txdc_cal_new`'s: three gains, after the Bluetooth path's
+    /// PBUS preparation.
     Bluetooth { tx_path_value: u8 },
+}
+
+impl PhyTxDcMode {
+    const fn gain_count(self) -> u8 {
+        match self {
+            Self::Wifi => PHY_TX_DC_GAIN_COUNT,
+            Self::Bluetooth { .. } => 3,
+        }
+    }
+
+    const fn selected_gain(self, gain_index: u8) -> u16 {
+        match self {
+            Self::Wifi => tx_bb_gain(gain_index),
+            Self::Bluetooth { .. } => {
+                crate::calibration::bluetooth::bluetooth_gain_index_to_baseband(gain_index as u32)
+                    as u16
+            }
+        }
+    }
 }
 
 pub const fn tx_bb_gain(index: u8) -> u16 {
@@ -289,6 +319,7 @@ const fn exit_pbus_transaction(index: u8, parameters: PhyTxDcParameters) -> Forc
     }
 }
 
+#[cfg(test)]
 const fn terminal_step(terminal: Terminal) -> Step {
     match terminal {
         Terminal::Complete(outcome) => Step::Complete(outcome),
@@ -296,6 +327,7 @@ const fn terminal_step(terminal: Terminal) -> Step {
     }
 }
 
+#[cfg(test)]
 const fn preserve_failure(terminal: Terminal, transaction: ForceTest) -> Terminal {
     match terminal {
         Terminal::Complete(_) => Terminal::Failed(PhyTxDcFailure::PbusTimedOut(transaction)),
@@ -304,6 +336,7 @@ const fn preserve_failure(terminal: Terminal, transaction: ForceTest) -> Termina
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxDcTransition {
     parameters: PhyTxDcParameters,
     mode: PhyTxDcMode,
@@ -311,7 +344,9 @@ pub struct PhyTxDcTransition {
     step: Step,
 }
 
+#[cfg(test)]
 impl PhyTxDcTransition {
+    #[cfg(test)]
     pub const fn new(parameters: PhyTxDcParameters) -> Self {
         Self {
             parameters,
@@ -325,6 +360,7 @@ impl PhyTxDcTransition {
     ///
     /// It reuses the same ROM `phy_txdc_cal` search for the three canonical
     /// Bluetooth baseband gains while retaining the BT-only PBus preparation.
+    #[cfg(test)]
     pub const fn new_bluetooth(parameters: PhyTxDcParameters, tx_path_value: u8) -> Self {
         Self {
             parameters,
@@ -334,23 +370,15 @@ impl PhyTxDcTransition {
         }
     }
 
+    #[cfg(test)]
     const fn gain_count(self) -> u8 {
-        match self.mode {
-            PhyTxDcMode::Wifi => PHY_TX_DC_GAIN_COUNT,
-            PhyTxDcMode::Bluetooth { .. } => 3,
-        }
+        self.mode.gain_count()
     }
-
+    #[cfg(test)]
     const fn selected_gain(self, gain_index: u8) -> u16 {
-        match self.mode {
-            PhyTxDcMode::Wifi => tx_bb_gain(gain_index),
-            PhyTxDcMode::Bluetooth { .. } => {
-                crate::calibration::bluetooth::bluetooth_gain_index_to_baseband(gain_index as u32)
-                    as u16
-            }
-        }
+        self.mode.selected_gain(gain_index)
     }
-
+    #[cfg(test)]
     pub const fn action(self) -> PhyTxDcAction {
         match self.step {
             Step::ConfigurePbusDebugMode => PhyTxDcAction::ConfigurePbusDebugMode,
@@ -449,6 +477,7 @@ impl PhyTxDcTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(&mut self, completion: PhyTxDcCompletion) -> Result<(), PhyTxDcTransitionError> {
         self.step = match (self.step, completion) {
             (Step::ConfigurePbusDebugMode, PhyTxDcCompletion::PbusDebugModeConfigured) => {
@@ -836,19 +865,379 @@ impl PhyTxDcTransition {
     }
 }
 
+/// The 2 µs before each comparator measurement.
+const COMPARATOR_SETTLE: oer_portable_settle::SettleLimit =
+    crate::executor::wait::SETTLE_TWO_MICROS;
+/// The 5 µs after the tone stops.
+const TONE_STOP_MICROS: u64 = 5;
+const TONE_STOP_SETTLE: oer_portable_settle::SettleLimit =
+    match oer_portable_settle::SettleLimit::new(oer_portable_time::Duration::from_micros(
+        TONE_STOP_MICROS,
+    )) {
+        Some(limit) => limit,
+        None => panic!("the tone's stop settle lies within the longest a settle may wait"),
+    };
+
+/// The longest [`tx_dc`] spins, its Wi-Fi graph the longer: the entry's
+/// eleven force tests; each gain's three force tests, its twelve
+/// iterations of two force tests, the 2 µs and the ready poll's
+/// observation settle, its two final force tests and its tone's 5 µs; the
+/// exit's seven force tests and the work mode's two settles.
+#[cfg(test)]
+pub(crate) const TX_DC_BOUND: oer_portable_time::Duration = {
+    let force = crate::analog::pbus::FORCE_TEST_BOUND.as_micros();
+    let iteration = 2 * force + 2 + crate::executor::wait::poll::OBSERVATION_MICROS;
+    let gain =
+        3 * force + PHY_TX_DC_ITERATION_COUNT as u64 * iteration + 2 * force + TONE_STOP_MICROS;
+    oer_portable_time::Duration::from_micros(
+        ENTER_PBUS_COUNT as u64 * force
+            + PHY_TX_DC_GAIN_COUNT as u64 * gain
+            + EXIT_PBUS_COUNT as u64 * force
+            + 1
+            + 2,
+    )
+};
+
+/// PBUS in its debug mode with the entry's force tests, and in
+/// Bluetooth's graph its path's preparation, a level run by
+/// [`crate::scope::within`]: the work mode with its pulse its take-down.
+struct Entered<'a, D, K: ?Sized, R> {
+    counter: &'a K,
+    registers: &'a mut R,
+    record: &'a mut crate::record::PhyRecord,
+    mode: PhyTxDcMode,
+    site: crate::record::WaitSite,
+    delay: core::marker::PhantomData<D>,
+}
+
+impl<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+> crate::scope::Level for Entered<'_, D, K, R>
+{
+    fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
+        oer_chips_family_radio_phy::pbus::configure_debug_mode(
+            &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
+        );
+        for index in 0..ENTER_PBUS_COUNT {
+            crate::analog::pbus::force(
+                self.counter,
+                self.registers,
+                enter_pbus_transaction(index),
+                self.record,
+                self.site,
+            )?;
+        }
+        if let PhyTxDcMode::Bluetooth { tx_path_value } = self.mode {
+            let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(
+                self.registers,
+                crate::analog::pbus::BB_FIRST,
+            );
+            for command in [
+                ForceTest::new(crate::analog::pbus::BB_FIRST, value | 2),
+                bluetooth_tx_path_transaction(tx_path_value),
+            ] {
+                crate::analog::pbus::force(
+                    self.counter,
+                    self.registers,
+                    command,
+                    self.record,
+                    self.site,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
+        crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
+        None
+    }
+}
+
+impl<D, K: ?Sized, R> Entered<'_, D, K, R> {
+    fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+/// The exit's seven force tests, a level run by [`crate::scope::within`]
+/// inside [`Entered`], with nothing to set up.
+struct Exiting<'a, K: ?Sized, R> {
+    counter: &'a K,
+    registers: &'a mut R,
+    record: &'a mut crate::record::PhyRecord,
+    parameters: PhyTxDcParameters,
+    site: crate::record::WaitSite,
+}
+
+impl<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+> crate::scope::Level for Exiting<'_, K, R>
+{
+    fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
+        let mut first = None;
+        for index in 0..EXIT_PBUS_COUNT {
+            if let Err(fault) = crate::analog::pbus::force(
+                self.counter,
+                self.registers,
+                exit_pbus_transaction(index, self.parameters),
+                self.record,
+                self.site,
+            ) {
+                first = first.or(Some(fault));
+            }
+        }
+        first
+    }
+}
+
+impl<K: ?Sized, R> Exiting<'_, K, R> {
+    fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+/// A gain's tone, a level run by [`crate::scope::within`]: the tone at
+/// 600 and 120 its set-up; the tone's stop and its 5 µs its take-down,
+/// which cannot fail.
+struct Tone<'a, D, K: ?Sized, R> {
+    counter: &'a K,
+    registers: &'a mut R,
+    record: &'a mut crate::record::PhyRecord,
+    delay: core::marker::PhantomData<D>,
+}
+
+impl<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + ?Sized,
+    R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+> crate::scope::Level for Tone<'_, D, K, R>
+{
+    fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
+        // Rev0 ROM `phy_txdc_cal+0x56` calls the original
+        // `phy_start_tx_tone_step`, not the archive `_new` replacement. The
+        // original leaf deliberately leaves DAC scale and TX-gain
+        // compensation disabled while the comparator search is active.
+        crate::hardware::configure_phy_power_control_tone(self.registers, TONE_SELECTOR, TONE_STEP);
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
+        // The selector and path write of `phy_start_tx_tone_step(0, ...)`,
+        // then the stop controls and the DAC scale restored.
+        crate::hardware::configure_phy_calibration_tone_wide(
+            self.registers,
+            false,
+            TONE_SELECTOR,
+            TONE_STEP,
+        );
+        crate::hardware::stop_phy_power_detector_tone(self.registers);
+        D::settle(self.counter, TONE_STOP_SETTLE);
+        None
+    }
+}
+
+impl<D, K: ?Sized, R> Tone<'_, D, K, R> {
+    fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+/// The comparators' ready poll: one observation settle of reads, tallied
+/// as [`crate::executor::wait::Polled::TxDcReady`].
+///
+/// # Errors
+///
+/// [`crate::fault::PhyFault::TxDcReady`]: no read saw ready; the record
+/// keeps `site`.
+fn await_ready<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<(), crate::fault::PhyFault> {
+    use crate::executor::wait::poll::{poll_ended, poll_started, settled};
+    let started = poll_started(counter);
+    let mut reads = 0_u32;
+    let ready = settled(counter, || {
+        reads = reads.saturating_add(1);
+        crate::hardware::read_phy_tx_dc_ready_status(registers).then_some(())
+    })
+    .is_ok();
+    poll_ended(
+        counter,
+        crate::executor::wait::Polled::TxDcReady,
+        started,
+        reads,
+        ready,
+    );
+    if ready {
+        Ok(())
+    } else {
+        record.exhausted(site, crate::record::Transaction::TxDcReady);
+        Err(crate::fault::PhyFault::TxDcReady)
+    }
+}
+
+/// `phy_txdc_cal`, whole, in `mode`'s graph: PBUS in its debug mode with
+/// the entry's force tests ([`Entered`]), the exit's force tests on every
+/// way out after it ([`Exiting`]), and for each gain its force tests, the
+/// TX clock and its tone ([`Tone`]) around twelve comparator iterations,
+/// the found codes forced and the measurement cleared.
+///
+/// SOURCE: rev0 ROM `phy_txdc_cal` at `0x2f82_abbe`, libphy
+/// `phy_txdc_cal_init` and `phy_bt_txdc_cal_new`.
+///
+/// # Errors
+///
+/// [`crate::fault::PhyFault::Pbus`]: a force test ran out, the record
+/// keeping its command and `site`; [`crate::fault::PhyFault::TxDcReady`]:
+/// the comparators never reported ready, the record keeping `site`.
+pub(crate) fn tx_dc<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+    parameters: PhyTxDcParameters,
+    mode: PhyTxDcMode,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<PhyTxDcOutcome, crate::fault::PhyFault> {
+    use crate::analog::pbus::force;
+    const {
+        if (D::MAX_MICROS as u64) < TONE_STOP_MICROS {
+            panic!("the backend completes the tone's stop settle");
+        }
+    }
+    crate::scope::within(
+        Entered::<D, K, _> {
+            counter,
+            registers,
+            record,
+            mode,
+            site,
+            delay: core::marker::PhantomData,
+        },
+        |entered| {
+            let (registers, record) = entered.parts();
+            crate::scope::within(
+                Exiting {
+                    counter,
+                    registers,
+                    record,
+                    parameters,
+                    site,
+                },
+                |exiting| {
+                    let (registers, record) = exiting.parts();
+                    let mut dco = [[INITIAL_DCO; 4]; PHY_TX_DC_GAIN_COUNT as usize];
+                    let mut gain = Some(GainPosition::FIRST);
+                    while let Some(this) = gain.filter(|gain| gain.get() < mode.gain_count()) {
+                        for command in [
+                            ForceTest::new(
+                                PbusPoint::new(Selector::Bb, PbusPath::Second),
+                                mode.selected_gain(this.get()),
+                            ),
+                            ForceTest::new(
+                                PbusPoint::new(Selector::DcoA, PbusPath::Second),
+                                INITIAL_DCO,
+                            ),
+                            ForceTest::new(
+                                PbusPoint::new(Selector::DcoB, PbusPath::Second),
+                                INITIAL_DCO,
+                            ),
+                        ] {
+                            force(counter, registers, command, record, site)?;
+                        }
+                        oer_chips_esp32s31_hal::radio::phy::pbus::configure_tx_clock(
+                            registers,
+                            PhyClockPair::Enabled,
+                        );
+                        *this.slot(&mut dco) = crate::scope::within(
+                            Tone::<D, K, _> {
+                                counter,
+                                registers,
+                                record,
+                                delay: core::marker::PhantomData,
+                            },
+                            |tone| {
+                                let (registers, record) = tone.parts();
+                                let mut search = Search::new(this);
+                                while search.iteration < PHY_TX_DC_ITERATION_COUNT {
+                                    for command in [
+                                        ForceTest::new(
+                                            PbusPoint::new(Selector::DcoB, PbusPath::First),
+                                            search.q,
+                                        ),
+                                        ForceTest::new(
+                                            PbusPoint::new(Selector::DcoA, PbusPath::First),
+                                            search.i,
+                                        ),
+                                    ] {
+                                        force(counter, registers, command, record, site)?;
+                                    }
+                                    D::settle(counter, COMPARATOR_SETTLE);
+                                    crate::hardware::trigger_phy_tx_dc_measurement(registers);
+                                    await_ready(counter, registers, record, site)?;
+                                    search.apply_comparators(
+                                        crate::hardware::read_phy_tx_dc_comparator_status(
+                                            registers,
+                                        ),
+                                    );
+                                }
+                                let [i, q] = search.average();
+                                for command in [
+                                    ForceTest::new(
+                                        PbusPoint::new(Selector::DcoB, PbusPath::First),
+                                        q,
+                                    ),
+                                    ForceTest::new(
+                                        PbusPoint::new(Selector::DcoA, PbusPath::First),
+                                        i,
+                                    ),
+                                ] {
+                                    force(counter, registers, command, record, site)?;
+                                }
+                                crate::hardware::clear_phy_tx_dc_measurement(registers);
+                                Ok([i, q, INITIAL_DCO, INITIAL_DCO])
+                            },
+                        )?;
+                        gain = this.next();
+                    }
+                    Ok(PhyTxDcOutcome { dco })
+                },
+            )
+        },
+    )
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxDcBindingError {
     NotDirectMmio,
     NotReadyPoll,
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxDcReadyBinding {
     gain_index: u8,
     iteration: u8,
 }
 
+#[cfg(test)]
 impl PhyTxDcReadyBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxDcAction) -> Result<Self, PhyTxDcBindingError> {
         match action {
             PhyTxDcAction::PollReady {
@@ -862,6 +1251,7 @@ impl PhyTxDcReadyBinding {
         }
     }
 
+    #[cfg(test)]
     pub fn execute_target<
         C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
     >(
@@ -890,6 +1280,7 @@ impl PhyTxDcReadyBinding {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyTxDcMmioAction {
     ConfigurePbusDebugMode,
     ReadPbus(crate::analog::pbus::PbusPoint),
@@ -914,11 +1305,14 @@ enum PhyTxDcMmioAction {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxDcMmioBinding {
     action: PhyTxDcMmioAction,
 }
 
+#[cfg(test)]
 impl PhyTxDcMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxDcAction) -> Result<Self, PhyTxDcBindingError> {
         let action = match action {
             PhyTxDcAction::ConfigurePbusDebugMode => PhyTxDcMmioAction::ConfigurePbusDebugMode,
@@ -958,6 +1352,7 @@ impl PhyTxDcMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> PhyTxDcAction {
         match self.action {
             PhyTxDcMmioAction::ConfigurePbusDebugMode => PhyTxDcAction::ConfigurePbusDebugMode,
@@ -995,6 +1390,7 @@ impl PhyTxDcMmioBinding {
         }
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -1085,6 +1481,7 @@ impl PhyTxDcMmioBinding {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxDcExternalBindingError {
     UnsupportedAction,
 }
@@ -1092,11 +1489,14 @@ pub enum PhyTxDcExternalBindingError {
 /// The force test of one action: its command, and the parent's two
 /// inputs, done or its wait run out.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxDcPbusBinding {
     transaction: ForceTest,
 }
 
+#[cfg(test)]
 impl PhyTxDcPbusBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxDcAction) -> Result<Self, PhyTxDcExternalBindingError> {
         let PhyTxDcAction::ForcePbus(transaction) = action else {
             return Err(PhyTxDcExternalBindingError::UnsupportedAction);
@@ -1105,6 +1505,7 @@ impl PhyTxDcPbusBinding {
     }
 }
 
+#[cfg(test)]
 impl crate::analog::pbus::ParentForceTest for PhyTxDcPbusBinding {
     type Completion = PhyTxDcCompletion;
 
@@ -1122,12 +1523,15 @@ impl crate::analog::pbus::ParentForceTest for PhyTxDcPbusBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxDcTimerBinding {
     phase: PhyTxDcDelayPhase,
     micros: u32,
 }
 
+#[cfg(test)]
 impl PhyTxDcTimerBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxDcAction) -> Result<Self, PhyTxDcExternalBindingError> {
         match action {
             PhyTxDcAction::DelayMicros { phase, micros } => Ok(Self { phase, micros }),
@@ -1135,10 +1539,12 @@ impl PhyTxDcTimerBinding {
         }
     }
 
+    #[cfg(test)]
     pub const fn micros(&self) -> u32 {
         self.micros
     }
 
+    #[cfg(test)]
     pub const fn into_completion(self) -> PhyTxDcCompletion {
         PhyTxDcCompletion::DelayElapsed {
             phase: self.phase,
@@ -1149,6 +1555,7 @@ impl PhyTxDcTimerBinding {
 
 /// Exhaustive lowering of every non-terminal TX-DC child action.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxDcExternalBinding {
     Mmio(PhyTxDcMmioBinding),
     Ready(PhyTxDcReadyBinding),
@@ -1156,7 +1563,9 @@ pub enum PhyTxDcExternalBinding {
     Timer(PhyTxDcTimerBinding),
 }
 
+#[cfg(test)]
 impl PhyTxDcExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyTxDcAction) -> Result<Self, PhyTxDcExternalBindingError> {
         if let Ok(binding) = PhyTxDcMmioBinding::new(action) {
             return Ok(Self::Mmio(binding));

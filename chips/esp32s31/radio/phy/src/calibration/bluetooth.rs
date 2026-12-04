@@ -288,24 +288,6 @@ impl PhyBluetoothTxGainChild {
     }
 }
 
-/// Rust-owned implementation of archive `phy_bt_txdc_cal_new`.
-///
-/// The common comparator search remains in `phy_txdc`; this wrapper gives the
-/// Bluetooth graph an explicit type instead of disguising it as Wi-Fi state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyBluetoothTxDcTransition {
-    inner: crate::tx::dc_offset::PhyTxDcTransition,
-}
-
-/// Bluetooth-owned use of the shared power-detector TX-DC calibration.
-///
-/// This keeps archive `phy_txdc_cal_pwdet_init(1, 0, 1)` distinct from the
-/// Wi-Fi invocation while reusing its protocol-independent search engine.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyBluetoothTxDcPwdetTransition {
-    inner: crate::tx::dc_power_detector::PhyTxDcPwdetTransition,
-}
-
 /// Owned inputs of archive `phy_bt_tx_pwctrl_init`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyBluetoothTxPowerParameters {
@@ -324,7 +306,9 @@ pub struct PhyBluetoothTxPowerOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxPowerFailure {
     PbusTimedOut(crate::analog::pbus::ForceTest),
-    Calibration(crate::tx::power::PhyTxPowerFailure),
+    /// The TX calibration's environment or the TX power; the record keeps
+    /// the site.
+    Calibration(crate::fault::PhyFault),
 }
 
 /// The forced path the TX power calibration reads and restores.
@@ -336,11 +320,20 @@ const FORCED_PATH: crate::analog::pbus::PbusPoint = crate::analog::pbus::PbusPoi
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxPowerAction {
     I2cControl(oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation),
-    Prepare(crate::tx::calibration::PhyTxCalibrationEnvironmentAction),
+    /// The TX calibration's environment entered, whole: its driver runs
+    /// [`crate::tx::calibration::enter_tx_calibration`].
+    Prepare(crate::tx::calibration::PhyTxCalibrationParameters),
     ForcePbus(crate::analog::pbus::ForceTest),
     ReadPbus(crate::analog::pbus::PbusPoint),
-    Calibration(crate::tx::power::PhyTxPowerAction),
-    Cleanup(crate::tx::calibration::PhyTxCalibrationEnvironmentAction),
+    /// The TX power in its Bluetooth mode, whole: its driver runs
+    /// [`crate::tx::power::tx_power`].
+    Calibration {
+        parameters: crate::tx::power::PhyTxPowerParameters,
+        tone_selector: u16,
+    },
+    /// The TX calibration's environment left, whole: its driver runs
+    /// [`crate::tx::calibration::exit_tx_calibration`].
+    Cleanup(crate::tx::calibration::PhyTxCalibrationParameters),
     Complete(PhyBluetoothTxPowerOutcome),
     Failed(PhyBluetoothTxPowerFailure),
 }
@@ -348,15 +341,16 @@ pub enum PhyBluetoothTxPowerAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxPowerCompletion {
     I2cControl(oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlCompletion),
-    Prepare(crate::tx::calibration::PhyTxCalibrationEnvironmentCompletion),
+    Prepare(Result<(), crate::fault::PhyFault>),
     PbusCompleted(crate::analog::pbus::ForceTest),
     PbusTimedOut(crate::analog::pbus::ForceTest),
     PbusRead {
         point: crate::analog::pbus::PbusPoint,
         value: u16,
     },
-    Calibration(crate::tx::power::PhyTxPowerCompletion),
-    Cleanup(crate::tx::calibration::PhyTxCalibrationEnvironmentCompletion),
+    Calibration(Result<crate::tx::power::PhyTxPowerOutcome, crate::fault::PhyFault>),
+    /// The environment's take-down, with the first of its faults.
+    Cleanup(Option<crate::fault::PhyFault>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -375,21 +369,16 @@ enum PhyBluetoothTxPowerTerminal {
 enum PhyBluetoothTxPowerStep {
     PrepareI2cControlRestore,
     ConfigureI2cControl,
-    Prepare(crate::tx::calibration::PhyTxCalibrationEnvironmentTransition),
+    Prepare,
     ForcePowerPath,
     ForceRxPath,
     ReadForcedPath,
-    RestoreForcedPath {
-        value: u16,
-    },
+    RestoreForcedPath { value: u16 },
     ForceTxPath,
     ProgramDco(u8),
-    Calibration(crate::tx::power::PhyTxPowerTransition),
+    Calibration,
     RestoreI2cControl(PhyBluetoothTxPowerTerminal),
-    Cleanup {
-        terminal: PhyBluetoothTxPowerTerminal,
-        transition: crate::tx::calibration::PhyTxCalibrationEnvironmentTransition,
-    },
+    Cleanup(PhyBluetoothTxPowerTerminal),
     Complete(PhyBluetoothTxPowerOutcome),
     Failed(PhyBluetoothTxPowerFailure),
 }
@@ -448,8 +437,8 @@ impl PhyBluetoothTxPowerTransition {
             PhyBluetoothTxPowerStep::ConfigureI2cControl => PhyBluetoothTxPowerAction::I2cControl(
                 oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation::ConfigureCalibration,
             ),
-            PhyBluetoothTxPowerStep::Prepare(transition) => {
-                PhyBluetoothTxPowerAction::Prepare(transition.action())
+            PhyBluetoothTxPowerStep::Prepare => {
+                PhyBluetoothTxPowerAction::Prepare(self.parameters.calibration.environment)
             }
             PhyBluetoothTxPowerStep::ForcePowerPath => {
                 PhyBluetoothTxPowerAction::ForcePbus(ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First),
@@ -475,14 +464,15 @@ impl PhyBluetoothTxPowerTransition {
             PhyBluetoothTxPowerStep::ProgramDco(index) => PhyBluetoothTxPowerAction::ForcePbus(
                 bluetooth_dco_transaction(self.parameters.dco, index),
             ),
-            PhyBluetoothTxPowerStep::Calibration(transition) => {
-                PhyBluetoothTxPowerAction::Calibration(transition.action())
-            }
+            PhyBluetoothTxPowerStep::Calibration => PhyBluetoothTxPowerAction::Calibration {
+                parameters: self.parameters.calibration,
+                tone_selector: self.parameters.tone_selector,
+            },
             PhyBluetoothTxPowerStep::RestoreI2cControl(_) => PhyBluetoothTxPowerAction::I2cControl(
                 oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation::Restore,
             ),
-            PhyBluetoothTxPowerStep::Cleanup { transition, .. } => {
-                PhyBluetoothTxPowerAction::Cleanup(transition.action())
+            PhyBluetoothTxPowerStep::Cleanup(_) => {
+                PhyBluetoothTxPowerAction::Cleanup(self.parameters.calibration.environment)
             }
             PhyBluetoothTxPowerStep::Complete(outcome) => {
                 PhyBluetoothTxPowerAction::Complete(outcome)
@@ -507,31 +497,16 @@ impl PhyBluetoothTxPowerTransition {
                 PhyBluetoothTxPowerCompletion::I2cControl(
                     oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlCompletion::CalibrationConfigured,
                 ),
-            ) => PhyBluetoothTxPowerStep::Prepare(
-                crate::tx::calibration::PhyTxCalibrationEnvironmentTransition::enter(
-                    self.parameters.calibration.environment,
-                ),
-            ),
-            (
-                PhyBluetoothTxPowerStep::Prepare(mut transition),
-                PhyBluetoothTxPowerCompletion::Prepare(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyBluetoothTxPowerTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    crate::tx::calibration::PhyTxCalibrationEnvironmentAction::Complete(
-                        crate::tx::calibration::PhyTxCalibrationEnvironment::Debug,
-                    ) => PhyBluetoothTxPowerStep::ForcePowerPath,
-                    crate::tx::calibration::PhyTxCalibrationEnvironmentAction::Failed(failure) => {
+            ) => PhyBluetoothTxPowerStep::Prepare,
+            (PhyBluetoothTxPowerStep::Prepare, PhyBluetoothTxPowerCompletion::Prepare(result)) => {
+                match result {
+                    Ok(()) => PhyBluetoothTxPowerStep::ForcePowerPath,
+                    Err(fault) => {
                         self.cleanup(PhyBluetoothTxPowerTerminal::Failed(
-                            PhyBluetoothTxPowerFailure::Calibration(
-                                crate::tx::power::PhyTxPowerFailure::Environment(failure),
-                            ),
+                            PhyBluetoothTxPowerFailure::Calibration(fault),
                         ));
                         return Ok(());
                     }
-                    _ => PhyBluetoothTxPowerStep::Prepare(transition),
                 }
             }
             (PhyBluetoothTxPowerStep::ForcePowerPath, completion) => self.force_next(
@@ -569,82 +544,44 @@ impl PhyBluetoothTxPowerTransition {
                 completion,
                 bluetooth_dco_transaction(self.parameters.dco, index),
                 if index == 3 {
-                    PhyBluetoothTxPowerStep::Calibration(
-                        crate::tx::power::PhyTxPowerTransition::new_bluetooth(
-                            self.parameters.calibration,
-                            self.parameters.tone_selector,
-                        ),
-                    )
+                    PhyBluetoothTxPowerStep::Calibration
                 } else {
                     PhyBluetoothTxPowerStep::ProgramDco(index + 1)
                 },
             )?,
             (
-                PhyBluetoothTxPowerStep::Calibration(mut transition),
-                PhyBluetoothTxPowerCompletion::Calibration(completion),
+                PhyBluetoothTxPowerStep::Calibration,
+                PhyBluetoothTxPowerCompletion::Calibration(result),
             ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyBluetoothTxPowerTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    crate::tx::power::PhyTxPowerAction::Complete(outcome) => {
-                        self.cleanup(PhyBluetoothTxPowerTerminal::Complete(outcome));
-                        return Ok(());
-                    }
-                    crate::tx::power::PhyTxPowerAction::Failed(failure) => {
-                        self.cleanup(PhyBluetoothTxPowerTerminal::Failed(
-                            PhyBluetoothTxPowerFailure::Calibration(failure),
-                        ));
-                        return Ok(());
-                    }
-                    _ => PhyBluetoothTxPowerStep::Calibration(transition),
-                }
+                self.cleanup(match result {
+                    Ok(outcome) => PhyBluetoothTxPowerTerminal::Complete(outcome),
+                    Err(fault) => PhyBluetoothTxPowerTerminal::Failed(
+                        PhyBluetoothTxPowerFailure::Calibration(fault),
+                    ),
+                });
+                return Ok(());
             }
             (
                 PhyBluetoothTxPowerStep::RestoreI2cControl(terminal),
                 PhyBluetoothTxPowerCompletion::I2cControl(
                     oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlCompletion::Restored,
                 ),
-            ) => PhyBluetoothTxPowerStep::Cleanup {
-                terminal,
-                transition: crate::tx::calibration::PhyTxCalibrationEnvironmentTransition::exit(
-                    self.parameters.calibration.environment,
-                ),
-            },
+            ) => PhyBluetoothTxPowerStep::Cleanup(terminal),
+            // The body's fault is kept over the take-down's.
             (
-                PhyBluetoothTxPowerStep::Cleanup {
-                    terminal,
-                    mut transition,
-                },
-                PhyBluetoothTxPowerCompletion::Cleanup(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyBluetoothTxPowerTransitionError::WrongCompletion)?;
-                match transition.action() {
-                    crate::tx::calibration::PhyTxCalibrationEnvironmentAction::Complete(
-                        crate::tx::calibration::PhyTxCalibrationEnvironment::Work,
-                    ) => match terminal {
-                        PhyBluetoothTxPowerTerminal::Complete(calibration) => {
-                            PhyBluetoothTxPowerStep::Complete(PhyBluetoothTxPowerOutcome {
-                                calibration,
-                            })
-                        }
-                        PhyBluetoothTxPowerTerminal::Failed(failure) => {
-                            PhyBluetoothTxPowerStep::Failed(failure)
-                        }
-                    },
-                    crate::tx::calibration::PhyTxCalibrationEnvironmentAction::Failed(failure) => {
-                        PhyBluetoothTxPowerStep::Failed(PhyBluetoothTxPowerFailure::Calibration(
-                            crate::tx::power::PhyTxPowerFailure::Environment(failure),
-                        ))
-                    }
-                    _ => PhyBluetoothTxPowerStep::Cleanup {
-                        terminal,
-                        transition,
-                    },
+                PhyBluetoothTxPowerStep::Cleanup(terminal),
+                PhyBluetoothTxPowerCompletion::Cleanup(fault),
+            ) => match (terminal, fault) {
+                (PhyBluetoothTxPowerTerminal::Failed(failure), _) => {
+                    PhyBluetoothTxPowerStep::Failed(failure)
                 }
-            }
+                (PhyBluetoothTxPowerTerminal::Complete(_), Some(fault)) => {
+                    PhyBluetoothTxPowerStep::Failed(PhyBluetoothTxPowerFailure::Calibration(fault))
+                }
+                (PhyBluetoothTxPowerTerminal::Complete(calibration), None) => {
+                    PhyBluetoothTxPowerStep::Complete(PhyBluetoothTxPowerOutcome { calibration })
+                }
+            },
             (PhyBluetoothTxPowerStep::Complete(_) | PhyBluetoothTxPowerStep::Failed(_), _) => {
                 return Err(PhyBluetoothTxPowerTransitionError::AlreadyComplete);
             }
@@ -673,56 +610,6 @@ impl PhyBluetoothTxPowerTransition {
             }
             _ => Err(PhyBluetoothTxPowerTransitionError::WrongCompletion),
         }
-    }
-}
-
-impl PhyBluetoothTxDcTransition {
-    pub const fn new(
-        parameters: crate::tx::dc_offset::PhyTxDcParameters,
-        tx_path_value: u8,
-    ) -> Self {
-        Self {
-            inner: crate::tx::dc_offset::PhyTxDcTransition::new_bluetooth(
-                parameters,
-                tx_path_value,
-            ),
-        }
-    }
-
-    pub const fn action(self) -> crate::tx::dc_offset::PhyTxDcAction {
-        self.inner.action()
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: crate::tx::dc_offset::PhyTxDcCompletion,
-    ) -> Result<(), crate::tx::dc_offset::PhyTxDcTransitionError> {
-        self.inner.advance(completion)
-    }
-}
-
-impl PhyBluetoothTxDcPwdetTransition {
-    pub const fn new(
-        parameters: crate::tx::dc_power_detector::PhyTxDcPwdetParameters,
-        tx_path_value: u8,
-    ) -> Self {
-        Self {
-            inner: crate::tx::dc_power_detector::PhyTxDcPwdetTransition::new_bluetooth(
-                parameters,
-                tx_path_value,
-            ),
-        }
-    }
-
-    pub const fn action(&self) -> crate::tx::dc_power_detector::PhyTxDcPwdetAction {
-        self.inner.action()
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: crate::tx::dc_power_detector::PhyTxDcPwdetCompletion,
-    ) -> Result<(), crate::tx::dc_power_detector::PhyTxDcPwdetTransitionError> {
-        self.inner.advance(completion)
     }
 }
 
@@ -755,9 +642,16 @@ pub enum PhyBluetoothTxGainInitFailure {
     /// The direct frequency; the record keeps
     /// [`crate::record::WaitSite::BluetoothTxGainFrequency`].
     Rfpll(crate::fault::PhyFault),
-    TxDc(crate::tx::dc_offset::PhyTxDcFailure),
+    /// Channel six's TX capacitance; the record keeps
+    /// [`crate::record::WaitSite::TxCalibrationField`].
+    TxCap(crate::fault::PhyFault),
+    /// The TX DC offset; the record keeps
+    /// [`crate::record::WaitSite::TxDcOffset`].
+    TxDc(crate::fault::PhyFault),
     TxPower(PhyBluetoothTxPowerFailure),
-    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetFailure),
+    /// The TX DC through the power detector; the record keeps
+    /// [`crate::record::WaitSite::TxDcPowerDetector`] or its search's.
+    TxDcPwdet(crate::fault::PhyFault),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -765,10 +659,23 @@ pub enum PhyBluetoothTxGainInitAction {
     /// The direct frequency, whole: its driver runs
     /// [`crate::analog::rfpll::set_frequency`].
     Rfpll(crate::analog::rfpll::RfpllFrequencyRequest),
-    TxCap(crate::tx::power::PhyTxPowerAction),
-    TxDc(crate::tx::dc_offset::PhyTxDcAction),
+    /// Channel six's TX capacitance, whole: its driver runs
+    /// [`crate::tx::power::bluetooth_tx_cap`].
+    TxCap([u8; 6]),
+    /// The TX DC offset in its Bluetooth graph, whole: its driver runs
+    /// [`crate::tx::dc_offset::tx_dc`].
+    TxDc {
+        parameters: crate::tx::dc_offset::PhyTxDcParameters,
+        tx_path_value: u8,
+    },
     TxPower(PhyBluetoothTxPowerAction),
-    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetAction),
+    /// The TX DC through the power detector in its Bluetooth use, whole,
+    /// the restore slot's fields around it: its driver runs
+    /// [`crate::tx::dc_power_detector::tx_dc_pwdet`].
+    TxDcPwdet {
+        parameters: crate::tx::dc_power_detector::PhyTxDcPwdetParameters,
+        tx_path_value: u8,
+    },
     /// The force or the release of the gain child's
     /// `phy_force_txrx_off_new` pair, whole.
     ForceTxRx(crate::analog::pbus::ForceTxRx),
@@ -778,10 +685,10 @@ pub enum PhyBluetoothTxGainInitAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxGainInitCompletion {
     Rfpll(Result<crate::analog::rfpll::RfpllFrequencyOutcome, crate::fault::PhyFault>),
-    TxCap(crate::tx::power::PhyTxPowerCompletion),
-    TxDc(crate::tx::dc_offset::PhyTxDcCompletion),
+    TxCap(Result<(), crate::fault::PhyFault>),
+    TxDc(Result<crate::tx::dc_offset::PhyTxDcOutcome, crate::fault::PhyFault>),
     TxPower(PhyBluetoothTxPowerCompletion),
-    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetCompletion),
+    TxDcPwdet(Result<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome, crate::fault::PhyFault>),
     TxRxForced(crate::analog::pbus::ForceTxRx),
     Published(PhyBluetoothTxGainPublication),
 }
@@ -804,9 +711,9 @@ pub enum PhyBluetoothTxGainInitTransitionError {
 enum PhyBluetoothTxGainInitStep {
     Rfpll,
     TxCap,
-    TxDc(PhyBluetoothTxDcTransition),
+    TxDc,
     TxPower(PhyBluetoothTxPowerTransition),
-    TxDcPwdet(PhyBluetoothTxDcPwdetTransition),
+    TxDcPwdet,
     Gain(PhyBluetoothTxGainChild),
     Complete(PhyBluetoothTxGainInitOutcome),
     Failed(PhyBluetoothTxGainInitFailure),
@@ -864,10 +771,10 @@ impl PhyBluetoothTxGainInitTransition {
         PhyBluetoothTxPowerTransition::new(parameters)
     }
 
-    fn tx_dc_pwdet_transition(&self) -> PhyBluetoothTxDcPwdetTransition {
+    fn tx_dc_pwdet_parameters(&self) -> crate::tx::dc_power_detector::PhyTxDcPwdetParameters {
         let mut parameters = self.parameters.tx_dc_pwdet;
         parameters.dco = self.dco;
-        PhyBluetoothTxDcPwdetTransition::new(parameters, self.parameters.tx_path_value)
+        parameters
     }
 
     pub fn step_local(
@@ -881,31 +788,15 @@ impl PhyBluetoothTxGainInitTransition {
                     offset: 0,
                 }),
             ),
-            PhyBluetoothTxGainInitStep::TxCap => {
-                PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::TxCap(
-                    crate::tx::power::bluetooth_tx_cap_action(self.parameters.capacitance),
-                ))
+            PhyBluetoothTxGainInitStep::TxCap => PhyBluetoothTxGainInitLocalStep::External(
+                PhyBluetoothTxGainInitAction::TxCap(self.parameters.capacitance),
+            ),
+            PhyBluetoothTxGainInitStep::TxDc => {
+                PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::TxDc {
+                    parameters: self.parameters.tx_dc,
+                    tx_path_value: self.parameters.tx_path_value,
+                })
             }
-            PhyBluetoothTxGainInitStep::TxDc(transition) => match transition.action() {
-                crate::tx::dc_offset::PhyTxDcAction::Complete(outcome) => {
-                    let mut row = 0;
-                    while row != self.dco.len() {
-                        self.dco[row] = outcome.dco[row];
-                        row += 1;
-                    }
-                    self.step = PhyBluetoothTxGainInitStep::TxPower(self.tx_power_transition());
-                    PhyBluetoothTxGainInitLocalStep::StateAdvanced
-                }
-                crate::tx::dc_offset::PhyTxDcAction::Failed(failure) => {
-                    self.step = PhyBluetoothTxGainInitStep::Failed(
-                        PhyBluetoothTxGainInitFailure::TxDc(failure),
-                    );
-                    PhyBluetoothTxGainInitLocalStep::StateAdvanced
-                }
-                action => PhyBluetoothTxGainInitLocalStep::External(
-                    PhyBluetoothTxGainInitAction::TxDc(action),
-                ),
-            },
             PhyBluetoothTxGainInitStep::TxPower(transition) => match transition.action() {
                 PhyBluetoothTxPowerAction::Complete(outcome) => {
                     if outcome.calibration.calibration_performed {
@@ -917,8 +808,7 @@ impl PhyBluetoothTxGainInitTransition {
                         self.gain.correction = outcome.calibration.power_adjustment;
                     }
                     self.power = Some(outcome);
-                    self.step =
-                        PhyBluetoothTxGainInitStep::TxDcPwdet(self.tx_dc_pwdet_transition());
+                    self.step = PhyBluetoothTxGainInitStep::TxDcPwdet;
                     PhyBluetoothTxGainInitLocalStep::StateAdvanced
                 }
                 PhyBluetoothTxPowerAction::Failed(failure) => {
@@ -931,28 +821,12 @@ impl PhyBluetoothTxGainInitTransition {
                     PhyBluetoothTxGainInitAction::TxPower(action),
                 ),
             },
-            PhyBluetoothTxGainInitStep::TxDcPwdet(transition) => match transition.action() {
-                crate::tx::dc_power_detector::PhyTxDcPwdetAction::Complete(outcome) => {
-                    self.dco = outcome.dco;
-                    self.gain.seed = Self::packed_seed(self.dco);
-                    let publication =
-                        PhyBluetoothTxGainPublication::new(calculate_bluetooth_tx_gain(self.gain));
-                    self.step = PhyBluetoothTxGainInitStep::Gain(PhyBluetoothTxGainChild::new(
-                        publication,
-                        self.depth,
-                    ));
-                    PhyBluetoothTxGainInitLocalStep::StateAdvanced
-                }
-                crate::tx::dc_power_detector::PhyTxDcPwdetAction::Failed(failure) => {
-                    self.step = PhyBluetoothTxGainInitStep::Failed(
-                        PhyBluetoothTxGainInitFailure::TxDcPwdet(failure),
-                    );
-                    PhyBluetoothTxGainInitLocalStep::StateAdvanced
-                }
-                action => PhyBluetoothTxGainInitLocalStep::External(
-                    PhyBluetoothTxGainInitAction::TxDcPwdet(action),
-                ),
-            },
+            PhyBluetoothTxGainInitStep::TxDcPwdet => {
+                PhyBluetoothTxGainInitLocalStep::External(PhyBluetoothTxGainInitAction::TxDcPwdet {
+                    parameters: self.tx_dc_pwdet_parameters(),
+                    tx_path_value: self.parameters.tx_path_value,
+                })
+            }
             PhyBluetoothTxGainInitStep::Gain(child) => match child.action() {
                 PhyBluetoothTxGainChildAction::Complete => {
                     let power = self
@@ -1004,29 +878,30 @@ impl PhyBluetoothTxGainInitTransition {
             },
             (
                 PhyBluetoothTxGainInitStep::TxCap,
-                PhyBluetoothTxGainInitCompletion::TxCap(
-                    crate::tx::power::PhyTxPowerCompletion::I2cWritten { address, value },
-                ),
-            ) if crate::tx::power::bluetooth_tx_cap_action(self.parameters.capacitance)
-                == crate::tx::power::PhyTxPowerAction::WriteI2c { address, value } =>
-            {
-                if self.parameters.tx_dc_calibrated {
+                PhyBluetoothTxGainInitCompletion::TxCap(result),
+            ) => match result {
+                Ok(()) if self.parameters.tx_dc_calibrated => {
                     PhyBluetoothTxGainInitStep::TxPower(self.tx_power_transition())
-                } else {
-                    PhyBluetoothTxGainInitStep::TxDc(PhyBluetoothTxDcTransition::new(
-                        self.parameters.tx_dc,
-                        self.parameters.tx_path_value,
-                    ))
                 }
-            }
-            (
-                PhyBluetoothTxGainInitStep::TxDc(mut transition),
-                PhyBluetoothTxGainInitCompletion::TxDc(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyBluetoothTxGainInitTransitionError::WrongCompletion)?;
-                PhyBluetoothTxGainInitStep::TxDc(transition)
+                Ok(()) => PhyBluetoothTxGainInitStep::TxDc,
+                Err(fault) => {
+                    PhyBluetoothTxGainInitStep::Failed(PhyBluetoothTxGainInitFailure::TxCap(fault))
+                }
+            },
+            (PhyBluetoothTxGainInitStep::TxDc, PhyBluetoothTxGainInitCompletion::TxDc(result)) => {
+                match result {
+                    Ok(outcome) => {
+                        let mut row = 0;
+                        while row != self.dco.len() {
+                            self.dco[row] = outcome.dco[row];
+                            row += 1;
+                        }
+                        PhyBluetoothTxGainInitStep::TxPower(self.tx_power_transition())
+                    }
+                    Err(fault) => PhyBluetoothTxGainInitStep::Failed(
+                        PhyBluetoothTxGainInitFailure::TxDc(fault),
+                    ),
+                }
             }
             (
                 PhyBluetoothTxGainInitStep::TxPower(mut transition),
@@ -1038,14 +913,23 @@ impl PhyBluetoothTxGainInitTransition {
                 PhyBluetoothTxGainInitStep::TxPower(transition)
             }
             (
-                PhyBluetoothTxGainInitStep::TxDcPwdet(mut transition),
-                PhyBluetoothTxGainInitCompletion::TxDcPwdet(completion),
-            ) => {
-                transition
-                    .advance(completion)
-                    .map_err(|_| PhyBluetoothTxGainInitTransitionError::WrongCompletion)?;
-                PhyBluetoothTxGainInitStep::TxDcPwdet(transition)
-            }
+                PhyBluetoothTxGainInitStep::TxDcPwdet,
+                PhyBluetoothTxGainInitCompletion::TxDcPwdet(result),
+            ) => match result {
+                Ok(outcome) => {
+                    self.dco = outcome.dco;
+                    self.gain.seed = Self::packed_seed(self.dco);
+                    let publication =
+                        PhyBluetoothTxGainPublication::new(calculate_bluetooth_tx_gain(self.gain));
+                    PhyBluetoothTxGainInitStep::Gain(PhyBluetoothTxGainChild::new(
+                        publication,
+                        self.depth,
+                    ))
+                }
+                Err(fault) => PhyBluetoothTxGainInitStep::Failed(
+                    PhyBluetoothTxGainInitFailure::TxDcPwdet(fault),
+                ),
+            },
             (
                 PhyBluetoothTxGainInitStep::Gain(mut child),
                 PhyBluetoothTxGainInitCompletion::Published(published),
@@ -1219,11 +1103,14 @@ impl PhyBluetoothPbusReadBinding {
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxPowerExternalBinding {
     I2c(PhyBluetoothI2cBinding),
-    Prepare(crate::tx::calibration::PhyTxCalibrationEnvironmentExternalBinding),
-    Cleanup(crate::tx::calibration::PhyTxCalibrationEnvironmentExternalBinding),
+    Prepare(crate::tx::calibration::PhyTxCalibrationParameters),
+    Cleanup(crate::tx::calibration::PhyTxCalibrationParameters),
     Pbus(PhyBluetoothPbusBinding),
     ReadPbus(PhyBluetoothPbusReadBinding),
-    Calibration(crate::tx::power::PhyTxPowerExternalBinding),
+    Calibration {
+        parameters: crate::tx::power::PhyTxPowerParameters,
+        tone_selector: u16,
+    },
 }
 
 impl PhyBluetoothTxPowerExternalBinding {
@@ -1234,27 +1121,21 @@ impl PhyBluetoothTxPowerExternalBinding {
             PhyBluetoothTxPowerAction::I2cControl(operation) => {
                 Ok(Self::I2c(PhyBluetoothI2cBinding::new(operation)))
             }
-            PhyBluetoothTxPowerAction::Prepare(action) => {
-                crate::tx::calibration::PhyTxCalibrationEnvironmentExternalBinding::lower(action)
-                    .map(Self::Prepare)
-                    .map_err(|_| PhyBluetoothExternalBindingError::UnsupportedAction)
-            }
-            PhyBluetoothTxPowerAction::Cleanup(action) => {
-                crate::tx::calibration::PhyTxCalibrationEnvironmentExternalBinding::lower(action)
-                    .map(Self::Cleanup)
-                    .map_err(|_| PhyBluetoothExternalBindingError::UnsupportedAction)
-            }
+            PhyBluetoothTxPowerAction::Prepare(parameters) => Ok(Self::Prepare(parameters)),
+            PhyBluetoothTxPowerAction::Cleanup(parameters) => Ok(Self::Cleanup(parameters)),
             PhyBluetoothTxPowerAction::ForcePbus(transaction) => {
                 Ok(Self::Pbus(PhyBluetoothPbusBinding::new(transaction)))
             }
             PhyBluetoothTxPowerAction::ReadPbus(point) => {
                 Ok(Self::ReadPbus(PhyBluetoothPbusReadBinding::new(point)))
             }
-            PhyBluetoothTxPowerAction::Calibration(action) => {
-                crate::tx::power::PhyTxPowerExternalBinding::lower(action)
-                    .map(Self::Calibration)
-                    .map_err(|_| PhyBluetoothExternalBindingError::UnsupportedAction)
-            }
+            PhyBluetoothTxPowerAction::Calibration {
+                parameters,
+                tone_selector,
+            } => Ok(Self::Calibration {
+                parameters,
+                tone_selector,
+            }),
             PhyBluetoothTxPowerAction::Complete(_) | PhyBluetoothTxPowerAction::Failed(_) => {
                 Err(PhyBluetoothExternalBindingError::UnsupportedAction)
             }
@@ -1284,10 +1165,16 @@ impl PhyBluetoothTxGainPublicationBinding {
 #[derive(Debug, Eq, PartialEq)]
 pub enum PhyBluetoothTxGainInitExternalBinding {
     Rfpll(crate::analog::rfpll::RfpllFrequencyRequest),
-    TxCap(crate::tx::power::PhyTxPowerExternalBinding),
-    TxDc(crate::tx::dc_offset::PhyTxDcExternalBinding),
+    TxCap([u8; 6]),
+    TxDc {
+        parameters: crate::tx::dc_offset::PhyTxDcParameters,
+        tx_path_value: u8,
+    },
     TxPower(PhyBluetoothTxPowerExternalBinding),
-    TxDcPwdet(crate::tx::dc_power_detector::PhyTxDcPwdetExternalBinding),
+    TxDcPwdet {
+        parameters: crate::tx::dc_power_detector::PhyTxDcPwdetParameters,
+        tx_path_value: u8,
+    },
     /// The force or the release of TX/RX, whole: its driver runs
     /// [`crate::analog::pbus::force_txrx`].
     ForceTxRx(crate::analog::pbus::ForceTxRx),
@@ -1300,24 +1187,24 @@ impl PhyBluetoothTxGainInitExternalBinding {
     ) -> Result<Self, PhyBluetoothExternalBindingError> {
         match action {
             PhyBluetoothTxGainInitAction::Rfpll(request) => Ok(Self::Rfpll(request)),
-            PhyBluetoothTxGainInitAction::TxCap(action) => {
-                crate::tx::power::PhyTxPowerExternalBinding::lower(action)
-                    .map(Self::TxCap)
-                    .map_err(|_| PhyBluetoothExternalBindingError::UnsupportedAction)
-            }
-            PhyBluetoothTxGainInitAction::TxDc(action) => {
-                crate::tx::dc_offset::PhyTxDcExternalBinding::lower(action)
-                    .map(Self::TxDc)
-                    .map_err(|_| PhyBluetoothExternalBindingError::UnsupportedAction)
-            }
+            PhyBluetoothTxGainInitAction::TxCap(capacitance) => Ok(Self::TxCap(capacitance)),
+            PhyBluetoothTxGainInitAction::TxDc {
+                parameters,
+                tx_path_value,
+            } => Ok(Self::TxDc {
+                parameters,
+                tx_path_value,
+            }),
             PhyBluetoothTxGainInitAction::TxPower(action) => {
                 PhyBluetoothTxPowerExternalBinding::lower(action).map(Self::TxPower)
             }
-            PhyBluetoothTxGainInitAction::TxDcPwdet(action) => {
-                crate::tx::dc_power_detector::PhyTxDcPwdetExternalBinding::lower(action)
-                    .map(Self::TxDcPwdet)
-                    .map_err(|_| PhyBluetoothExternalBindingError::UnsupportedAction)
-            }
+            PhyBluetoothTxGainInitAction::TxDcPwdet {
+                parameters,
+                tx_path_value,
+            } => Ok(Self::TxDcPwdet {
+                parameters,
+                tx_path_value,
+            }),
             PhyBluetoothTxGainInitAction::ForceTxRx(force) => Ok(Self::ForceTxRx(force)),
             PhyBluetoothTxGainInitAction::Publish(publication) => Ok(Self::Publish(
                 PhyBluetoothTxGainPublicationBinding::new(publication),

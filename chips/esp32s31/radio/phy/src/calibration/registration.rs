@@ -219,10 +219,6 @@ enum TailStep {
     Release,
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "the heap-free registration owner retains exactly one complete calibration phase"
-)]
 enum Phase {
     Prelude(PreludeStep),
     ApplyProfile,

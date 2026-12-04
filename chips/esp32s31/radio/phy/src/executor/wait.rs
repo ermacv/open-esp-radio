@@ -199,8 +199,10 @@ pub enum Polled {
     DcIqReadiness,
     /// A tone conversion's SAR ready word (`PollReady`).
     ToneSarReady,
-    /// The power detector's SAR ready word, read inside one short settle.
+    /// The power detector's SAR ready word in a reference measurement.
     PwdetReady,
+    /// The TX DC comparators' ready bit.
+    TxDcReady,
     /// The frequency control's ready word after a table frequency's switch
     /// (`phy_wait_freq_set_busy`): its samples.
     FrequencyReady,

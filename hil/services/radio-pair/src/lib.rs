@@ -448,8 +448,10 @@ pub struct ReadinessPolls {
     pub dc_iq_readiness: ReadinessPoll,
     /// A tone conversion's SAR ready word.
     pub tone_sar_ready: ReadinessPoll,
-    /// The power detector's SAR ready word, inside one short settle.
+    /// The power detector's SAR ready word in a reference measurement.
     pub pwdet_ready: ReadinessPoll,
+    /// The TX DC comparators' ready bit.
+    pub tx_dc_ready: ReadinessPoll,
     /// The frequency control's ready word after a table frequency's switch.
     pub frequency_ready: ReadinessPoll,
     /// The RFPLL calibration's lock status.
@@ -501,6 +503,8 @@ pub enum WaitSite {
     TxDcPowerDetectorSearch,
     TxIq,
     TxPowerDetector,
+    TxCap,
+    TxPower,
     BluetoothTxPower,
     RxGainField,
     TrackingField,
@@ -546,6 +550,8 @@ pub enum Transaction {
     ChargePumpLock,
     TemperatureDac,
     EstimatorReady,
+    SarReady,
+    TxDcReady,
     RestoreSlot,
 }
 

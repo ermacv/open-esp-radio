@@ -22,71 +22,62 @@ fn short_settle<D: PhyShortDelay, K: oer_portable_settle::SettleCounter + ?Sized
     Ok(())
 }
 
-/// Execute the complete TX-DC/PWDET root as one admitted transaction,
-/// including measurement and restoration. SAR conversions run inline
-/// on the caller's timer; every other child remains local. Returning a target error or a
-/// typed failed action does not establish a safe RF state.
-#[inline(never)]
-pub async fn tx_dc_pwdet_init<D: PhyShortDelay, O: PhyTargetObserver>(
-    child: &mut crate::tx::dc_power_detector::PhyTxDcPwdetTransition,
-    physical: &mut oer_chips_esp32s31_hal::radio::domain::PhyLoan<'_>,
-    observer: &super::ObserverSlot<'_, O>,
-    clock: &(
-         impl oer_portable_cooperate::CooperativeTimer
-         + oer_portable_settle::SettleCounter
-         + crate::executor::wait::WaitTally
-     ),
+/// The TX DC through the power detector, whole, between the restore
+/// slot's two fields prepared and restored: the slot is the HAL's, and
+/// the procedure's answer is kept over the restore's.
+///
+/// # Errors
+///
+/// [`PhyTargetPortError::HardwareInvariant`]: the slot refused its
+/// preparation (the sensor not held, or another field kept) or its
+/// restore; the procedure's own fault is the inner answer.
+pub(crate) fn tx_dc_pwdet<
+    D: PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    W: crate::tx::sar::Watch,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+    parameters: crate::tx::dc_power_detector::PhyTxDcPwdetParameters,
+    mode: crate::tx::dc_power_detector::PhyTxDcPwdetMode,
+    watch: &mut W,
     record: &mut crate::record::PhyRecord,
-) -> Result<(), PhyTargetPortError> {
-    child
-        .execute_target_direct::<D>(
-            clock,
-            physical,
-            |scope, micros| tx_settle::<D, O>(observer, clock, scope, micros),
-            |elapsed, observations, ready| {
-                observer.with(|observer| observer.tx_sar_wait(elapsed, observations, ready))
-            },
-            record,
-        )
-        .await
+) -> Result<
+    Result<crate::tx::dc_power_detector::PhyTxDcPwdetOutcome, crate::fault::PhyFault>,
+    PhyTargetPortError,
+> {
+    use oer_chips_esp32s31_hal::radio::phy::power_detector;
+    power_detector::prepare_txdc_calibration(registers)
+        .map_err(|_| PhyTargetPortError::HardwareInvariant)?;
+    let result = crate::tx::dc_power_detector::tx_dc_pwdet::<D, K, W>(
+        counter,
+        registers,
+        parameters,
+        mode,
+        watch,
+        record,
+        crate::record::WaitSite::TxDcPowerDetector,
+    );
+    power_detector::restore_txdc_calibration(registers)
+        .map_err(|_| PhyTargetPortError::HardwareInvariant)?;
+    Ok(result)
 }
 
-fn tx_settle<D: PhyShortDelay, O: PhyTargetObserver>(
-    observer: &super::ObserverSlot<'_, O>,
-    clock: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter),
-    scope: crate::executor::wait::tx::Scope,
-    micros: u32,
-) -> Result<(), PhyTargetPortError> {
-    use crate::executor::wait::{Event, Kind};
-    let started = O::OBSERVE_DELAYS.then(|| clock.now());
-    if O::OBSERVE_DELAYS {
-        observer.with(|observer| {
-            observer.tx_wait(
-                scope,
-                Kind::Settle,
-                Event::Started {
-                    requested_micros: u64::from(micros),
-                },
+/// The observer's conversions: each one the search's polls end, told as
+/// [`PhyTargetObserver::tx_sar_wait`].
+pub(crate) struct Conversions<'s, 'o, O>(pub(crate) &'s super::ObserverSlot<'o, O>);
+
+impl<O: PhyTargetObserver> crate::tx::sar::Watch for Conversions<'_, '_, O> {
+    const WATCHES: bool = true;
+    fn conversion(&mut self, readiness: crate::tx::sar::Readiness) {
+        self.0.with(|observer| {
+            observer.tx_sar_wait(
+                readiness.elapsed_micros,
+                readiness.observations,
+                readiness.ready,
             )
         });
     }
-    let result = short_settle::<D, _>(clock, micros);
-    // A failed settle reports no completion, which leaves the evidence
-    // incomplete.
-    if let (Ok(()), Some(started)) = (&result, started) {
-        let elapsed_micros = clock.now().saturating_duration_since(started).as_micros();
-        observer.with(|observer| {
-            observer.tx_wait(
-                scope,
-                Kind::Settle,
-                Event::Completed {
-                    elapsed_micros,
-                    lateness_micros: elapsed_micros.saturating_sub(u64::from(micros)),
-                },
-            )
-        });
-    }
-    result
 }
 
 // Restore the operating channel without acquiring or releasing physical access.

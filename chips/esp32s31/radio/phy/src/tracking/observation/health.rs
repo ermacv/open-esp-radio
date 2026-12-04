@@ -78,6 +78,7 @@ pub struct Pwdet {
     pub value: Option<u16>,
 }
 impl Pwdet {
+    #[cfg(test)]
     pub(crate) fn observed(
         started_micros: u64,
         finished_micros: u64,

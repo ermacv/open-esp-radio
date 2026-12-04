@@ -9,18 +9,20 @@
 //! executor.
 
 use crate::ordinal::Ordinal;
+#[cfg(test)]
+use crate::tx::calibration::{
+    PhyToneSarAction, PhyToneSarCompletion, PhyToneSarFailure, PhyToneSarRequest,
+    PhyToneSarTransition, PhyTxCalibrationEnvironment, PhyTxCalibrationEnvironmentAction,
+    PhyTxCalibrationEnvironmentCompletion, PhyTxCalibrationEnvironmentFailure,
+    PhyTxCalibrationEnvironmentTransition,
+};
 use crate::{
     analog::{
         i2c::{Address, analog_i2c},
         rfpll::{TableFrequency, table_frequency},
     },
     fault::PhyFault,
-    tx::calibration::{
-        PhyToneSarAction, PhyToneSarCompletion, PhyToneSarFailure, PhyToneSarRequest,
-        PhyToneSarTransition, PhyTxCalibrationEnvironment, PhyTxCalibrationEnvironmentAction,
-        PhyTxCalibrationEnvironmentCompletion, PhyTxCalibrationEnvironmentFailure,
-        PhyTxCalibrationEnvironmentTransition, PhyTxCalibrationParameters, phy_tx_power_db,
-    },
+    tx::calibration::{PhyTxCalibrationParameters, phy_tx_power_db},
 };
 
 /// Number of signed quarter-unit targets consumed by the rev0 rate mapping.
@@ -157,13 +159,29 @@ const fn tx_cap_value(capacitance: [u8; 6], channel_code: u16) -> u8 {
     capacitance[index] | 0xc0
 }
 
-/// Direct channel-six TX-cap publication used by vendor
-/// `phy_bt_tx_gain_init` before its Bluetooth calibration children.
-pub(crate) const fn bluetooth_tx_cap_action(capacitance: [u8; 6]) -> PhyTxPowerAction {
-    PhyTxPowerAction::WriteI2c {
-        address: TX_CAP_ADDRESS,
-        value: tx_cap_value(capacitance, 6),
-    }
+/// Channel six's TX capacitance written, whole, as vendor
+/// `phy_bt_tx_gain_init` does before its Bluetooth calibration children.
+///
+/// # Errors
+///
+/// [`PhyFault::AnalogBus`]: the write's bus wait ran out; the record keeps
+/// [`crate::record::WaitSite::TxCalibrationField`].
+pub(crate) fn bluetooth_tx_cap<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    capacitance: [u8; 6],
+    record: &mut crate::record::PhyRecord,
+) -> Result<(), PhyFault> {
+    crate::analog::i2c::write_byte(
+        counter,
+        registers,
+        TX_CAP_BYTE,
+        tx_cap_value(capacitance, 6),
+        record,
+        crate::record::WaitSite::TxCalibrationField,
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -187,6 +205,7 @@ pub struct PhyPowerControlPointOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPowerControlPointAction {
     ConfigureTone {
         identity: u8,
@@ -207,6 +226,7 @@ pub enum PhyPowerControlPointAction {
     clippy::enum_variant_names,
     reason = "each completion names the tone action it answers: ConfigureTone, ToneSar, StopTone"
 )]
+#[cfg(test)]
 pub enum PhyPowerControlPointCompletion {
     ToneConfigured {
         identity: u8,
@@ -221,12 +241,14 @@ pub enum PhyPowerControlPointCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPowerControlPointTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PointStep {
     ConfigureTone,
     Measure {
@@ -239,6 +261,7 @@ enum PointStep {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyPowerControlPointTransition {
     request: PhyPowerControlPointRequest,
     step: PointStep,
@@ -249,7 +272,9 @@ pub struct PhyPowerControlPointTransition {
     first_power: i16,
 }
 
+#[cfg(test)]
 impl PhyPowerControlPointTransition {
+    #[cfg(test)]
     pub const fn new(request: PhyPowerControlPointRequest) -> Self {
         Self {
             request,
@@ -262,6 +287,7 @@ impl PhyPowerControlPointTransition {
         }
     }
 
+    #[cfg(test)]
     const fn requested_attenuation(&self) -> u8 {
         crate::calibration::math::saturate_signed(
             self.request
@@ -272,6 +298,7 @@ impl PhyPowerControlPointTransition {
         ) as u8
     }
 
+    #[cfg(test)]
     const fn measurement_identity(&self, phase: u8) -> u8 {
         self.request
             .identity
@@ -280,6 +307,7 @@ impl PhyPowerControlPointTransition {
             .wrapping_add(phase)
     }
 
+    #[cfg(test)]
     fn measurement(&self, phase: u8) -> PhyToneSarTransition {
         PhyToneSarTransition::new(PhyToneSarRequest {
             measurement: self.measurement_identity(phase),
@@ -289,6 +317,7 @@ impl PhyPowerControlPointTransition {
         .expect("two samples are nonzero")
     }
 
+    #[cfg(test)]
     const fn outcome(&self) -> PhyPowerControlPointOutcome {
         // Complete ROM `phy_rfcal_pwrctrl` saturates only values below -24.
         // Wi-Fi's baseline 52 naturally caps the positive side at 48, while
@@ -307,6 +336,7 @@ impl PhyPowerControlPointTransition {
         }
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> PhyPowerControlPointAction {
         match self.step {
             PointStep::ConfigureTone => PhyPowerControlPointAction::ConfigureTone {
@@ -326,6 +356,7 @@ impl PhyPowerControlPointTransition {
         }
     }
 
+    #[cfg(test)]
     fn finish_measurement(&mut self, second_power: i16) {
         let measured = average_measured_power(self.first_power, second_power);
         let error = crate::calibration::math::saturate_signed(
@@ -354,6 +385,7 @@ impl PhyPowerControlPointTransition {
         self.step = PointStep::ConfigureTone;
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyPowerControlPointCompletion,
@@ -455,6 +487,7 @@ pub struct PhyTxPowerOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxPowerFailure {
     Environment(PhyTxCalibrationEnvironmentFailure),
     /// The point's table frequency; the record keeps
@@ -464,6 +497,7 @@ pub enum PhyTxPowerFailure {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxPowerAction {
     Environment(PhyTxCalibrationEnvironmentAction),
     /// The point's table frequency, whole: its driver runs
@@ -488,6 +522,7 @@ pub enum PhyTxPowerAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxPowerCompletion {
     Environment(PhyTxCalibrationEnvironmentCompletion),
     Rfpll(Result<(), PhyFault>),
@@ -508,28 +543,34 @@ pub enum PhyTxPowerCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxPowerTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum TxPowerTerminal {
     Complete,
     Failed(PhyTxPowerFailure),
 }
 
 /// One of the two reference samples.
+#[cfg(test)]
 type ReferencePhase = Ordinal<2>;
 
 /// The reference control word before a sample, or after the last one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum ReferenceControl {
     Sample(ReferencePhase),
     Last,
 }
 
+#[cfg(test)]
 impl ReferenceControl {
+    #[cfg(test)]
     const fn value(self) -> u16 {
         match self {
             Self::Sample(phase) if phase.get() == 0 => 0,
@@ -540,6 +581,7 @@ impl ReferenceControl {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum TxPowerStep {
     Enter(PhyTxCalibrationEnvironmentTransition),
     Rfpll,
@@ -561,9 +603,15 @@ enum TxPowerStep {
     Failed(PhyTxPowerFailure),
 }
 
+/// Which branch of `phy_tx_pwctrl_init_cal_new` runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyTxPowerMode {
+pub(crate) enum PhyTxPowerMode {
+    /// Mode zero, `phy_tx_pwctrl_init`'s: in its own environment, the
+    /// reference codes measured, the TX capacitance of each channel.
     Wifi,
+    /// Mode one, `phy_bt_tx_pwctrl_init`'s: the parent owns the
+    /// environment; channel six's capacitance once, the reference codes
+    /// given.
     Bluetooth { tone_selector: u16 },
 }
 
@@ -598,6 +646,7 @@ impl PhyTxPowerMode {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxPowerTransition {
     parameters: PhyTxPowerParameters,
     mode: PhyTxPowerMode,
@@ -610,17 +659,21 @@ pub struct PhyTxPowerTransition {
     attenuation: u8,
 }
 
+#[cfg(test)]
 impl PhyTxPowerTransition {
+    #[cfg(test)]
     pub const fn new(parameters: PhyTxPowerParameters) -> Self {
         Self::new_for_mode(parameters, PhyTxPowerMode::Wifi)
     }
 
     /// Construct the mode-one branch of archive
     /// `phy_tx_pwctrl_init_cal_new`, used by `phy_bt_tx_pwctrl_init`.
+    #[cfg(test)]
     pub const fn new_bluetooth(parameters: PhyTxPowerParameters, tone_selector: u16) -> Self {
         Self::new_for_mode(parameters, PhyTxPowerMode::Bluetooth { tone_selector })
     }
 
+    #[cfg(test)]
     const fn new_for_mode(parameters: PhyTxPowerParameters, mode: PhyTxPowerMode) -> Self {
         let step = if parameters.already_calibrated {
             TxPowerStep::Complete
@@ -648,6 +701,7 @@ impl PhyTxPowerTransition {
         }
     }
 
+    #[cfg(test)]
     const fn outcome(&self) -> PhyTxPowerOutcome {
         PhyTxPowerOutcome {
             reference_codes: self.reference_codes,
@@ -667,6 +721,7 @@ impl PhyTxPowerTransition {
         }
     }
 
+    #[cfg(test)]
     fn exit(&mut self, terminal: TxPowerTerminal) {
         self.step = match self.mode {
             PhyTxPowerMode::Wifi => TxPowerStep::Exit {
@@ -682,14 +737,17 @@ impl PhyTxPowerTransition {
         };
     }
 
+    #[cfg(test)]
     fn fail(&mut self, failure: PhyTxPowerFailure) {
         self.exit(TxPowerTerminal::Failed(failure));
     }
 
+    #[cfg(test)]
     const fn frequency(&self) -> TableFrequency {
         self.channel.at(&CHANNEL_FREQUENCIES)
     }
 
+    #[cfg(test)]
     const fn tx_cap_channel_code(&self) -> u16 {
         match self.mode {
             PhyTxPowerMode::Wifi => self.channel.at(&CHANNEL_CODES),
@@ -697,6 +755,7 @@ impl PhyTxPowerTransition {
         }
     }
 
+    #[cfg(test)]
     fn reference_sample(&self, phase: u8) -> PhyToneSarTransition {
         PhyToneSarTransition::new(PhyToneSarRequest {
             measurement: 0x60 + phase,
@@ -706,6 +765,7 @@ impl PhyTxPowerTransition {
         .expect("four samples are nonzero")
     }
 
+    #[cfg(test)]
     fn point(&self) -> PhyPowerControlPointTransition {
         let base_attenuation = self.mode.base_attenuation();
         PhyPowerControlPointTransition::new(PhyPowerControlPointRequest {
@@ -722,6 +782,7 @@ impl PhyTxPowerTransition {
         })
     }
 
+    #[cfg(test)]
     fn finish_points(&mut self) {
         let first = i16::from(self.power_curve[0]);
         let adjustment = if !self.mode.accepted_first_power().contains(&first) {
@@ -746,6 +807,7 @@ impl PhyTxPowerTransition {
         self.exit(TxPowerTerminal::Complete);
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> PhyTxPowerAction {
         match self.step {
             TxPowerStep::Enter(transition) | TxPowerStep::Exit { transition, .. } => {
@@ -773,6 +835,7 @@ impl PhyTxPowerTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyTxPowerCompletion,
@@ -936,13 +999,376 @@ impl PhyTxPowerTransition {
     }
 }
 
+/// The SAR's reference control before each reference measurement and
+/// after the last.
+const REFERENCE_CONTROLS: [u16; 3] = [0, 0x5555, 0xaaaa];
+
+/// The four tone conversions of a reference code.
+const FOUR_SAMPLES: core::num::NonZeroU8 = match core::num::NonZeroU8::new(4) {
+    Some(samples) => samples,
+    None => panic!("four is not zero"),
+};
+
+/// The two tone conversions of each of a point's two measurements.
+const TWO_SAMPLES: core::num::NonZeroU8 = match core::num::NonZeroU8::new(2) {
+    Some(samples) => samples,
+    None => panic!("two is not zero"),
+};
+
+/// The TX capacitance's byte, written whole.
+const TX_CAP_BYTE: crate::analog::i2c::Byte = routed_byte!(TX_CAP_ADDRESS);
+
+/// The attenuation a point asks for: its base and its serial error,
+/// within 0 to 100.
+const fn requested_attenuation(base_attenuation: i16, serial_error: i16) -> u8 {
+    crate::calibration::math::saturate_signed(
+        base_attenuation.wrapping_add(serial_error) as i32,
+        100,
+        0,
+    ) as u8
+}
+
+/// The longest [`power_control_point`] spins: its iterations, each two
+/// measurements of two tone conversions.
+#[cfg(test)]
+pub(crate) const POWER_CONTROL_POINT_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        POWER_CONTROL_MAX_ITERATIONS as u64 * 4 * crate::tx::sar::TONE_CONVERSION_BOUND.as_micros(),
+    );
+
+/// One point of `phy_rfcal_pwrctrl`, whole: up to ten iterations of the
+/// tone at the requested attenuation and two measurements of two tone
+/// conversions each, the serial error moved by the measured error until it
+/// converges or the attenuation reaches its limit; then the tone stopped.
+///
+/// SOURCE: complete rev0 ROM `phy_rfcal_pwrctrl`, 462 bytes.
+///
+/// # Errors
+///
+/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the tone
+/// is not stopped and the record keeps `site`.
+pub(crate) fn power_control_point<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    request: PhyPowerControlPointRequest,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<PhyPowerControlPointOutcome, PhyFault> {
+    let arm = crate::tx::calibration::tone_arm(request.clear_tone_after_ready);
+    let mut serial_error = request.initial_serial_error;
+    let mut previous_error = 2_i16;
+    let mut iteration = 0_u8;
+    loop {
+        let requested = requested_attenuation(request.base_attenuation, serial_error);
+        crate::hardware::configure_phy_power_control_tone(
+            registers,
+            request.tone_selector,
+            requested,
+        );
+        let mut powers = [0_i16; 2];
+        for power in &mut powers {
+            let sample = crate::tx::sar::tone_sar::<D, K>(
+                counter,
+                registers,
+                TWO_SAMPLES,
+                crate::tx::sar::ReadyPoll::Tone,
+                arm,
+                record,
+                site,
+            )?;
+            *power = phy_tx_power_db(sample, request.reference_codes, request.power_offset);
+        }
+        let [first, second] = powers;
+        let error = crate::calibration::math::saturate_signed(
+            i32::from(average_measured_power(first, second).wrapping_sub(request.target)),
+            24,
+            -24,
+        ) as i16;
+        let converged = (error == 0 && iteration != 0) || (error == -1 && previous_error == 1);
+        let hit_limit = (requested == 0 && error < 0) || (requested == 100 && error > 0);
+        if converged || hit_limit || iteration.wrapping_add(1) == POWER_CONTROL_MAX_ITERATIONS {
+            crate::hardware::stop_phy_power_detector_tone(registers);
+            // Complete ROM `phy_rfcal_pwrctrl` saturates only values below
+            // -24. Wi-Fi's baseline 52 naturally caps the positive side at
+            // 48, while Bluetooth's baseline 8 legitimately reaches 92.
+            let raw = i16::from(requested).wrapping_sub(request.base_attenuation);
+            return Ok(PhyPowerControlPointOutcome {
+                identity: request.identity,
+                correction: raw.max(-24) as i8,
+                attenuation: requested,
+                iterations: iteration.wrapping_add(1),
+            });
+        }
+        let mut serial = serial_error.wrapping_add(error);
+        if !(-2..=2).contains(&error) {
+            serial = serial.wrapping_sub(error >> 2);
+        }
+        serial_error = serial;
+        previous_error = error;
+        iteration = iteration.wrapping_add(1);
+    }
+}
+
+/// The longest [`tx_power`]'s calibration spins: the environment's two
+/// ends, each channel's table frequency, capacitance write and point, and
+/// the two reference codes.
+#[cfg(test)]
+pub(crate) const TX_POWER_BOUND: oer_portable_time::Duration = {
+    let byte_write =
+        crate::analog::i2c::COMMAND_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS;
+    oer_portable_time::Duration::from_micros(
+        crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros()
+            + crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND.as_micros()
+            + CHANNEL_CODES.len() as u64
+                * (crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
+                    + byte_write
+                    + POWER_CONTROL_POINT_BOUND.as_micros())
+            + 2 * 4 * crate::tx::sar::TONE_CONVERSION_BOUND.as_micros(),
+    )
+};
+
+/// What the points of a calibration found so far.
+struct Points {
+    reference_codes: [i16; 2],
+    power_curve: [i8; 3],
+    point_corrections: [i8; 3],
+    attenuation: u8,
+}
+
+/// `phy_tx_pwctrl_init`, whole: nothing when the parameters say the PHY is
+/// already calibrated; otherwise `phy_tx_pwctrl_init_cal_new` in `mode`.
+/// Wi-Fi in the TX calibration's environment
+/// ([`crate::tx::calibration::TxCalibration`]): for each of channels 1, 6
+/// and 11 its table frequency and its capacitance, on the first the two
+/// reference codes, then its point ([`power_control_point`]). Bluetooth,
+/// in its parent's environment: channel six's capacitance, then for each
+/// channel its table frequency and its point. Then the power adjustment
+/// from the first point.
+///
+/// # Errors
+///
+/// [`PhyFault::Pbus`]: a force test of the environment ran out;
+/// [`PhyFault::FrequencyReady`] or [`PhyFault::AnalogBus`]: a table
+/// frequency or the capacitance's write; [`PhyFault::SarReady`]: a
+/// conversion, the record keeping `site`. The environment is left on
+/// every way out.
+pub(crate) fn tx_power<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+    parameters: PhyTxPowerParameters,
+    mode: PhyTxPowerMode,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<PhyTxPowerOutcome, PhyFault> {
+    let points = if parameters.already_calibrated {
+        Points {
+            reference_codes: parameters.reference_codes,
+            power_curve: [0; 3],
+            point_corrections: [0; 3],
+            attenuation: parameters.initial_attenuation,
+        }
+    } else {
+        match mode {
+            PhyTxPowerMode::Wifi => crate::scope::within(
+                crate::tx::calibration::TxCalibration::<D, K, _>::new(
+                    counter,
+                    registers,
+                    record,
+                    parameters.environment,
+                ),
+                |environment| {
+                    let (registers, record) = environment.parts();
+                    calibrate::<D, K>(counter, registers, parameters, mode, record, site)
+                },
+            )?,
+            PhyTxPowerMode::Bluetooth { .. } => {
+                calibrate::<D, K>(counter, registers, parameters, mode, record, site)?
+            }
+        }
+    };
+    // The first point outside the mode's accepted range shifts every
+    // point and the adjustment by its distance from the mode's centre.
+    let (power_curve, power_adjustment) = if parameters.already_calibrated {
+        (points.power_curve, 0)
+    } else {
+        let shift = shift_of(mode, points.power_curve[0]);
+        (
+            points.power_curve.map(|point| point.wrapping_sub(shift)),
+            56_i16
+                .wrapping_sub(i16::from(parameters.target_adjustment))
+                .wrapping_add(i16::from(shift)) as i8,
+        )
+    };
+    Ok(PhyTxPowerOutcome {
+        reference_codes: points.reference_codes,
+        power_curve,
+        point_corrections: points.point_corrections,
+        power_adjustment,
+        final_attenuation: points.attenuation,
+        // The Wi-Fi calibration publishes its final channel into the
+        // shared PHY state. The vendor Bluetooth wrapper reuses the
+        // three-channel calibration search without publishing that
+        // implementation detail into the same field.
+        current_channel: match (parameters.already_calibrated, mode) {
+            (true, _) | (false, PhyTxPowerMode::Bluetooth { .. }) => 0,
+            (false, PhyTxPowerMode::Wifi) => 11,
+        },
+        calibration_performed: !parameters.already_calibrated,
+    })
+}
+
+/// The shift of every point when the first lies outside the mode's
+/// accepted range: its distance from the mode's centre, within ±40.
+fn shift_of(mode: PhyTxPowerMode, first: i8) -> i8 {
+    let first = i16::from(first);
+    if mode.accepted_first_power().contains(&first) {
+        0
+    } else {
+        crate::calibration::math::saturate_signed(
+            i32::from(first.wrapping_sub(mode.adjustment_center())),
+            40,
+            -40,
+        ) as i8
+    }
+}
+
+/// `phy_tx_pwctrl_init_cal_new`'s channels, in the environment its mode
+/// names.
+fn calibrate<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    parameters: PhyTxPowerParameters,
+    mode: PhyTxPowerMode,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<Points, PhyFault> {
+    use crate::record::WaitSite;
+    let mut points = Points {
+        reference_codes: parameters.reference_codes,
+        power_curve: [0; 3],
+        point_corrections: [0; 3],
+        attenuation: parameters.initial_attenuation,
+    };
+    if let PhyTxPowerMode::Bluetooth { .. } = mode {
+        crate::analog::i2c::write_byte(
+            counter,
+            registers,
+            TX_CAP_BYTE,
+            tx_cap_value(parameters.capacitance, 6),
+            record,
+            WaitSite::TxCalibrationField,
+        )?;
+    }
+    let mut channel = Some(PointChannel::FIRST);
+    while let Some(this) = channel {
+        crate::analog::rfpll::set_table_frequency::<D, K>(
+            counter,
+            registers,
+            this.at(&CHANNEL_FREQUENCIES),
+            record,
+            WaitSite::TxPowerFrequency,
+        )?;
+        if mode == PhyTxPowerMode::Wifi {
+            crate::analog::i2c::write_byte(
+                counter,
+                registers,
+                TX_CAP_BYTE,
+                tx_cap_value(parameters.capacitance, this.at(&CHANNEL_CODES)),
+                record,
+                WaitSite::TxCalibrationField,
+            )?;
+            if this == PointChannel::FIRST {
+                points.reference_codes = reference_codes::<D, K>(
+                    counter,
+                    registers,
+                    parameters.clear_tone_after_ready,
+                    record,
+                    site,
+                )?;
+            }
+        }
+        let base_attenuation = mode.base_attenuation();
+        let outcome = power_control_point::<D, K>(
+            counter,
+            registers,
+            PhyPowerControlPointRequest {
+                identity: this.get(),
+                target: 56_i16.wrapping_sub(i16::from(parameters.target_adjustment)),
+                tone_selector: mode.tone_selector(),
+                base_attenuation,
+                initial_serial_error: i16::from(points.attenuation).wrapping_sub(base_attenuation),
+                power_offset: parameters.power_offset,
+                reference_codes: points.reference_codes,
+                // `phy_tx_pwctrl_init_cal_new` forces the vendor's
+                // `phy_param[0x1aa] = 1` around all three point searches.
+                clear_tone_after_ready: true,
+            },
+            record,
+            site,
+        )?;
+        *this.slot(&mut points.point_corrections) = outcome.correction;
+        let point = if this.get() == 1 {
+            outcome.correction.wrapping_add(2)
+        } else {
+            outcome.correction
+        };
+        *this.slot(&mut points.power_curve) = point;
+        points.attenuation = point.wrapping_add(base_attenuation as i8) as u8;
+        channel = this.next();
+    }
+    Ok(points)
+}
+
+/// The SAR's two reference codes: the reference tone, then for each code
+/// its control written and four tone conversions; then the last control.
+fn reference_codes<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    clear_tone_after_ready: bool,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<[i16; 2], PhyFault> {
+    use oer_chips_esp32s31_hal::radio::phy::power_detector::write_reference;
+    let [first, second, last] = REFERENCE_CONTROLS;
+    crate::hardware::configure_phy_power_control_tone(registers, 0x80, 0x50);
+    let mut codes = [0_i16; 2];
+    for (code, control) in codes.iter_mut().zip([first, second]) {
+        write_reference(registers, control);
+        *code = crate::tx::sar::tone_sar::<D, K>(
+            counter,
+            registers,
+            FOUR_SAMPLES,
+            crate::tx::sar::ReadyPoll::Tone,
+            crate::tx::calibration::tone_arm(clear_tone_after_ready),
+            record,
+            site,
+        )? as i16;
+    }
+    write_reference(registers, last);
+    Ok(codes)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxPowerBindingError {
     NotDirectMmio,
 }
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyPowerControlPointMmioAction {
     ConfigureTone {
         identity: u8,
@@ -956,11 +1382,14 @@ enum PhyPowerControlPointMmioAction {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyPowerControlPointMmioBinding {
     action: PhyPowerControlPointMmioAction,
 }
 
+#[cfg(test)]
 impl PhyPowerControlPointMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyPowerControlPointAction) -> Result<Self, PhyTxPowerBindingError> {
         let action = match action {
             PhyPowerControlPointAction::ConfigureTone {
@@ -982,6 +1411,7 @@ impl PhyPowerControlPointMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1011,17 +1441,21 @@ impl PhyPowerControlPointMmioBinding {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyTxPowerMmioAction {
     ConfigureTone { selector: u16, attenuation: u8 },
     WriteReferenceControl { value: u16 },
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxPowerMmioBinding {
     action: PhyTxPowerMmioAction,
 }
 
+#[cfg(test)]
 impl PhyTxPowerMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxPowerAction) -> Result<Self, PhyTxPowerBindingError> {
         let action = match action {
             PhyTxPowerAction::ConfigureTone {
@@ -1040,6 +1474,7 @@ impl PhyTxPowerMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1067,6 +1502,7 @@ impl PhyTxPowerMmioBinding {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxPowerExternalBindingError {
     UnsupportedAction,
     IncompleteTransaction,
@@ -1074,12 +1510,15 @@ pub enum PhyTxPowerExternalBindingError {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPowerControlPointExternalBinding {
     Mmio(PhyPowerControlPointMmioBinding),
     ToneSar(crate::tx::calibration::PhyToneSarExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyPowerControlPointExternalBinding {
+    #[cfg(test)]
     pub fn lower(
         action: PhyPowerControlPointAction,
     ) -> Result<Self, PhyTxPowerExternalBindingError> {
@@ -1103,13 +1542,16 @@ impl PhyPowerControlPointExternalBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxPowerI2cBinding {
     address: Address,
     value: u8,
     transaction: crate::calibration::cold::PhyColdI2cTransaction,
 }
 
+#[cfg(test)]
 impl PhyTxPowerI2cBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxPowerAction) -> Result<Self, PhyTxPowerExternalBindingError> {
         let PhyTxPowerAction::WriteI2c { address, value } = action else {
             return Err(PhyTxPowerExternalBindingError::UnsupportedAction);
@@ -1123,10 +1565,12 @@ impl PhyTxPowerI2cBinding {
         })
     }
 
+    #[cfg(test)]
     pub const fn action(&self) -> crate::calibration::cold::PhyColdI2cAction {
         self.transaction.action()
     }
 
+    #[cfg(test)]
     pub fn start_target<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -1134,6 +1578,7 @@ impl PhyTxPowerI2cBinding {
         self.transaction.start_target(platform)
     }
 
+    #[cfg(test)]
     pub fn observe_target_edge<P: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess>(
         &mut self,
         platform: &mut P,
@@ -1144,6 +1589,7 @@ impl PhyTxPowerI2cBinding {
         self.transaction.observe_target_edge(platform)
     }
 
+    #[cfg(test)]
     pub fn into_completion(self) -> Result<PhyTxPowerCompletion, PhyTxPowerExternalBindingError> {
         match self.transaction.action() {
             crate::calibration::cold::PhyColdI2cAction::Complete(
@@ -1162,6 +1608,7 @@ impl PhyTxPowerI2cBinding {
 
 /// Exhaustive lowering of every non-terminal `phy_tx_pwctrl_init` action.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxPowerExternalBinding {
     Environment(crate::tx::calibration::PhyTxCalibrationEnvironmentExternalBinding),
     Rfpll(TableFrequency),
@@ -1171,7 +1618,9 @@ pub enum PhyTxPowerExternalBinding {
     Point(PhyPowerControlPointExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyTxPowerExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyTxPowerAction) -> Result<Self, PhyTxPowerExternalBindingError> {
         match action {
             PhyTxPowerAction::Environment(action) => {

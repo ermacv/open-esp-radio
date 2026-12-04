@@ -7,7 +7,9 @@
 //! an optional observer; they must not reconstruct the recovered hardware
 //! contract.
 
-use crate::executor::wait::{Kind, PhyShortDelay, Polled, delay, delay_observed, polled};
+#[cfg(test)]
+use crate::executor::wait::delay_observed;
+use crate::executor::wait::{Kind, PhyShortDelay, Polled, delay, polled};
 use oer_portable_cooperate::CooperativeTimer as Timer;
 
 use core::marker::PhantomData;
@@ -16,6 +18,16 @@ pub mod calibration;
 pub mod rfpll;
 mod step;
 
+#[cfg(test)]
+use crate::tx::{
+    dc_offset::{PhyTxDcAction, PhyTxDcCompletion, PhyTxDcExternalBinding},
+    dc_power_detector::{
+        PhyTxDcPwdetCompletion, PhyTxDcPwdetExternalBinding, PhyTxDcPwdetSearchCompletion,
+        PhyTxDcPwdetSearchExternalBinding,
+    },
+    power::{PhyPowerControlPointCompletion, PhyPowerControlPointExternalBinding},
+    power_detector::{PhyPwdetCompletion, PhyPwdetExternalBinding},
+};
 use crate::{
     HARDWARE_EDGE_LIMIT, PhyParamTrackingRunError, PhyRegisterRunError,
     analog::i2c::{PhyRfInitPrefixAction, PhyRfInitPrefixCompletion},
@@ -52,7 +64,7 @@ use crate::{
     target_executor::{
         PhyTargetPortError, complete_bluetooth_i2c, complete_channel_i2c, complete_final_i2c,
         complete_rxiq_adjusted_tx_i2c, complete_rxiq_gain_i2c, complete_rxiq_init_i2c,
-        complete_tx_power_i2c, complete_txiq_init_i2c, read_i2c_direct, write_i2c_direct,
+        complete_txiq_init_i2c, read_i2c_direct, write_i2c_direct,
     },
     tracking::parameters::PhyParamTrackingTransition,
     tracking::{
@@ -69,13 +81,7 @@ use crate::{
         calibration::{
             PhyPowerAttenuationCompletion, PhyPowerAttenuationExternalBinding,
             PhyToneSarCompletion, PhyToneSarExternalBinding, PhyTxCalibrationEnvironmentCompletion,
-            PhyTxCalibrationEnvironmentExternalBinding, PhyTxCapCompletion,
-            PhyTxCapExternalBinding, PhyTxCapSearchCompletion, PhyTxCapSearchExternalBinding,
-        },
-        dc_offset::{PhyTxDcAction, PhyTxDcCompletion, PhyTxDcExternalBinding},
-        dc_power_detector::{
-            PhyTxDcPwdetCompletion, PhyTxDcPwdetExternalBinding, PhyTxDcPwdetSearchCompletion,
-            PhyTxDcPwdetSearchExternalBinding,
+            PhyTxCalibrationEnvironmentExternalBinding,
         },
         iq::{
             PhyTxIqCalibrationCompletion, PhyTxIqCalibrationExternalBinding,
@@ -85,11 +91,6 @@ use crate::{
             PhyTxIqLoopbackExternalBinding, PhyTxIqMisPowerCompletion,
             PhyTxIqMisPowerExternalBinding,
         },
-        power::{
-            PhyPowerControlPointCompletion, PhyPowerControlPointExternalBinding,
-            PhyTxPowerCompletion, PhyTxPowerExternalBinding,
-        },
-        power_detector::{PhyPwdetCompletion, PhyPwdetExternalBinding},
     },
 };
 
@@ -476,6 +477,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_power_control_point(
         &self,
         binding: PhyPowerControlPointExternalBinding,
@@ -492,46 +494,6 @@ impl<
         }
     }
 
-    async fn complete_tx_power(
-        &self,
-        binding: PhyTxPowerExternalBinding,
-        registers: &mut (impl SharedPhyContext + crate::executor::step::Registers),
-        record: &mut PhyRecord,
-    ) -> Result<PhyTxPowerCompletion, PhyTargetPortError> {
-        match binding {
-            PhyTxPowerExternalBinding::Environment(binding) => {
-                Ok(PhyTxPowerCompletion::Environment(
-                    self.complete_tx_calibration_environment(binding, registers, record)
-                        .await?,
-                ))
-            }
-            PhyTxPowerExternalBinding::Rfpll(frequency) => Ok(PhyTxPowerCompletion::Rfpll(
-                crate::analog::rfpll::set_table_frequency::<D, _>(
-                    self.timer,
-                    registers,
-                    frequency,
-                    record,
-                    WaitSite::TxPowerFrequency,
-                ),
-            )),
-            PhyTxPowerExternalBinding::I2c(binding) => {
-                complete_tx_power_i2c(binding, registers, |kind, micros| {
-                    delay::<D, _>(self.timer, kind, micros)
-                })
-                .await
-            }
-            PhyTxPowerExternalBinding::Mmio(binding) => Ok(binding.execute_target(registers)),
-            PhyTxPowerExternalBinding::ToneSar(binding) => {
-                let completion = self.complete_tone_sar(binding, registers).await?;
-                Ok(PhyTxPowerCompletion::ToneSar(completion))
-            }
-            PhyTxPowerExternalBinding::Point(binding) => Ok(PhyTxPowerCompletion::Point(
-                self.complete_power_control_point(binding, registers)
-                    .await?,
-            )),
-        }
-    }
-
     async fn complete_bluetooth_tx_power(
         &self,
         binding: PhyBluetoothTxPowerExternalBinding,
@@ -542,16 +504,26 @@ impl<
             PhyBluetoothTxPowerExternalBinding::I2c(binding) => {
                 complete_bluetooth_i2c::<D>(self.timer, binding, registers).await
             }
-            PhyBluetoothTxPowerExternalBinding::Prepare(binding) => {
+            PhyBluetoothTxPowerExternalBinding::Prepare(parameters) => {
                 Ok(PhyBluetoothTxPowerCompletion::Prepare(
-                    self.complete_tx_calibration_environment(binding, registers, record)
-                        .await?,
+                    crate::tx::calibration::enter_tx_calibration(
+                        self.timer,
+                        registers,
+                        parameters,
+                        record,
+                        WaitSite::TxCalibrationEnvironment,
+                    ),
                 ))
             }
-            PhyBluetoothTxPowerExternalBinding::Cleanup(binding) => {
+            PhyBluetoothTxPowerExternalBinding::Cleanup(parameters) => {
                 Ok(PhyBluetoothTxPowerCompletion::Cleanup(
-                    self.complete_tx_calibration_environment(binding, registers, record)
-                        .await?,
+                    crate::tx::calibration::exit_tx_calibration::<D, _>(
+                        self.timer,
+                        registers,
+                        parameters,
+                        record,
+                        WaitSite::TxCalibrationEnvironment,
+                    ),
                 ))
             }
             PhyBluetoothTxPowerExternalBinding::Pbus(binding) => {
@@ -566,19 +538,26 @@ impl<
             PhyBluetoothTxPowerExternalBinding::ReadPbus(binding) => {
                 Ok(binding.execute_target(registers))
             }
-            PhyBluetoothTxPowerExternalBinding::Calibration(binding) => {
-                Ok(PhyBluetoothTxPowerCompletion::Calibration(
-                    self.complete_tx_power(binding, registers, record).await?,
-                ))
-            }
+            PhyBluetoothTxPowerExternalBinding::Calibration {
+                parameters,
+                tone_selector,
+            } => Ok(PhyBluetoothTxPowerCompletion::Calibration(
+                crate::tx::power::tx_power::<D, _>(
+                    self.timer,
+                    registers,
+                    parameters,
+                    crate::tx::power::PhyTxPowerMode::Bluetooth { tone_selector },
+                    record,
+                    WaitSite::TxPower,
+                ),
+            )),
         }
     }
 
-    async fn complete_bluetooth_tx_gain<O: PhyTargetObserver>(
+    async fn complete_bluetooth_tx_gain(
         &self,
         binding: PhyBluetoothTxGainInitExternalBinding,
         registers: &mut (impl SharedPhyContext + crate::executor::step::Registers),
-        observer: &mut O,
         record: &mut PhyRecord,
     ) -> Result<PhyBluetoothTxGainInitCompletion, PhyTargetPortError> {
         match binding {
@@ -593,29 +572,43 @@ impl<
                     ),
                 ))
             }
-            PhyBluetoothTxGainInitExternalBinding::TxCap(binding) => {
+            PhyBluetoothTxGainInitExternalBinding::TxCap(capacitance) => {
                 Ok(PhyBluetoothTxGainInitCompletion::TxCap(
-                    self.complete_tx_power(binding, registers, record).await?,
+                    crate::tx::power::bluetooth_tx_cap(self.timer, registers, capacitance, record),
                 ))
             }
-            PhyBluetoothTxGainInitExternalBinding::TxDc(binding) => {
-                Ok(PhyBluetoothTxGainInitCompletion::TxDc(
-                    self.complete_tx_dc(binding, registers, observer, record)
-                        .await?,
-                ))
-            }
+            PhyBluetoothTxGainInitExternalBinding::TxDc {
+                parameters,
+                tx_path_value,
+            } => Ok(PhyBluetoothTxGainInitCompletion::TxDc(
+                crate::tx::dc_offset::tx_dc::<D, _>(
+                    self.timer,
+                    registers,
+                    parameters,
+                    crate::tx::dc_offset::PhyTxDcMode::Bluetooth { tx_path_value },
+                    record,
+                    WaitSite::TxDcOffset,
+                ),
+            )),
             PhyBluetoothTxGainInitExternalBinding::TxPower(binding) => {
                 Ok(PhyBluetoothTxGainInitCompletion::TxPower(
                     self.complete_bluetooth_tx_power(binding, registers, record)
                         .await?,
                 ))
             }
-            PhyBluetoothTxGainInitExternalBinding::TxDcPwdet(binding) => {
-                Ok(PhyBluetoothTxGainInitCompletion::TxDcPwdet(
-                    self.complete_tx_dc_pwdet(binding, registers, record)
-                        .await?,
-                ))
-            }
+            PhyBluetoothTxGainInitExternalBinding::TxDcPwdet {
+                parameters,
+                tx_path_value,
+            } => Ok(PhyBluetoothTxGainInitCompletion::TxDcPwdet(
+                calibration::tx_dc_pwdet::<D, _, _>(
+                    self.timer,
+                    registers,
+                    parameters,
+                    crate::tx::dc_power_detector::PhyTxDcPwdetMode::Bluetooth { tx_path_value },
+                    &mut crate::tx::sar::Unwatched,
+                    record,
+                )?,
+            )),
             PhyBluetoothTxGainInitExternalBinding::ForceTxRx(force) => {
                 crate::analog::pbus::force_txrx::<D, _>(self.timer, registers, force);
                 Ok(PhyBluetoothTxGainInitCompletion::TxRxForced(force))
@@ -642,75 +635,7 @@ impl<
         }
     }
 
-    async fn complete_tx_cap_search<P>(
-        &self,
-        binding: PhyTxCapSearchExternalBinding,
-        _platform: &mut P,
-        registers: &mut (impl SharedPhyAccess + crate::executor::step::Registers),
-        record: &mut PhyRecord,
-    ) -> Result<PhyTxCapSearchCompletion, PhyTargetPortError> {
-        match binding {
-            PhyTxCapSearchExternalBinding::Mmio(binding) => Ok(binding.execute_target(registers)),
-            PhyTxCapSearchExternalBinding::Field(value) => {
-                crate::analog::i2c::write_field(
-                    self.timer,
-                    registers,
-                    value,
-                    record,
-                    WaitSite::TxCalibrationField,
-                )
-                .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
-                Ok(PhyTxCapSearchCompletion::FieldWritten)
-            }
-            PhyTxCapSearchExternalBinding::ToneSar(binding) => {
-                let completion = self.complete_tone_sar(binding, registers).await?;
-                Ok(PhyTxCapSearchCompletion::ToneSar(completion))
-            }
-        }
-    }
-
-    async fn complete_tx_cap<P>(
-        &self,
-        binding: PhyTxCapExternalBinding,
-        platform: &mut P,
-        registers: &mut (impl SharedPhyContext + crate::executor::step::Registers),
-        record: &mut PhyRecord,
-    ) -> Result<PhyTxCapCompletion, PhyTargetPortError> {
-        match binding {
-            PhyTxCapExternalBinding::Environment(binding) => Ok(PhyTxCapCompletion::Environment(
-                self.complete_tx_calibration_environment(binding, registers, record)
-                    .await?,
-            )),
-            PhyTxCapExternalBinding::Rfpll(frequency) => Ok(PhyTxCapCompletion::Rfpll(
-                crate::analog::rfpll::set_table_frequency::<D, _>(
-                    self.timer,
-                    registers,
-                    frequency,
-                    record,
-                    WaitSite::TxCapFrequency,
-                ),
-            )),
-            PhyTxCapExternalBinding::Field(value) => {
-                crate::analog::i2c::write_field(
-                    self.timer,
-                    registers,
-                    value,
-                    record,
-                    WaitSite::TxCalibrationField,
-                )
-                .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
-                Ok(PhyTxCapCompletion::FieldWritten)
-            }
-            PhyTxCapExternalBinding::Attenuation(binding) => Ok(PhyTxCapCompletion::Attenuation(
-                self.complete_power_attenuation(binding, registers).await?,
-            )),
-            PhyTxCapExternalBinding::Search(binding) => Ok(PhyTxCapCompletion::Search(
-                self.complete_tx_cap_search(binding, platform, registers, record)
-                    .await?,
-            )),
-        }
-    }
-
+    #[cfg(test)]
     async fn complete_tx_dc_pwdet_search<O: PhyTargetObserver>(
         &self,
         binding: PhyTxDcPwdetSearchExternalBinding,
@@ -758,6 +683,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_tx_dc_pwdet(
         &self,
         binding: PhyTxDcPwdetExternalBinding,
@@ -774,6 +700,7 @@ impl<
         .await
     }
 
+    #[cfg(test)]
     async fn complete_tx_dc_pwdet_with<O: PhyTargetObserver>(
         &self,
         binding: PhyTxDcPwdetExternalBinding,
@@ -1295,6 +1222,7 @@ impl<
         Err(PhyTargetPortError::HardwareEdgeTimedOut)
     }
 
+    #[cfg(test)]
     async fn complete_tx_dc<O: PhyTargetObserver>(
         &self,
         binding: PhyTxDcExternalBinding,
@@ -1335,6 +1263,7 @@ impl<
         }
     }
 
+    #[cfg(test)]
     async fn complete_pwdet<O: PhyTargetObserver>(
         &self,
         binding: PhyPwdetExternalBinding,
@@ -1407,17 +1336,33 @@ impl<
             PhyBbExternalBinding::Mmio(binding) => {
                 Ok(PhyBbInitCompletion::Mmio(binding.execute_target(registers)))
             }
-            PhyBbExternalBinding::TxDc(binding) => Ok(PhyBbInitCompletion::TxDc(
-                self.complete_tx_dc(binding, registers, observer, record)
-                    .await?,
+            PhyBbExternalBinding::TxDc(parameters) => Ok(PhyBbInitCompletion::TxDc(
+                crate::tx::dc_offset::tx_dc::<D, _>(
+                    self.timer,
+                    registers,
+                    parameters,
+                    crate::tx::dc_offset::PhyTxDcMode::Wifi,
+                    record,
+                    WaitSite::TxDcOffset,
+                ),
             )),
-            PhyBbExternalBinding::Pwdet(binding) => Ok(PhyBbInitCompletion::Pwdet(
-                self.complete_pwdet(binding, registers, observer, record)
-                    .await?,
+            PhyBbExternalBinding::Pwdet(parameters) => Ok(PhyBbInitCompletion::Pwdet(
+                crate::tx::power_detector::pwdet::<D, _>(
+                    self.timer,
+                    registers,
+                    parameters,
+                    record,
+                    WaitSite::TxPowerDetector,
+                ),
             )),
-            PhyBbExternalBinding::TxCap(binding) => Ok(PhyBbInitCompletion::TxCap(
-                self.complete_tx_cap(binding, platform, registers, record)
-                    .await?,
+            PhyBbExternalBinding::TxCap(parameters) => Ok(PhyBbInitCompletion::TxCap(
+                crate::tx::calibration::tx_cap::<D, _>(
+                    self.timer,
+                    registers,
+                    parameters,
+                    record,
+                    WaitSite::TxCap,
+                ),
             )),
             PhyBbExternalBinding::Temperature(pass) => Ok(PhyBbInitCompletion::Temperature(
                 crate::analog::temperature::temperature(
@@ -1434,13 +1379,33 @@ impl<
                     },
                 ),
             )),
-            PhyBbExternalBinding::TxPower(binding) => Ok(PhyBbInitCompletion::TxPower(
-                self.complete_tx_power(binding, registers, record).await?,
-            )),
-            PhyBbExternalBinding::TxDcPwdet(binding) => Ok(PhyBbInitCompletion::TxDcPwdet(
-                self.complete_tx_dc_pwdet(binding, registers, record)
-                    .await?,
-            )),
+            PhyBbExternalBinding::TxPower(parameters) => {
+                Ok(PhyBbInitCompletion::TxPower(crate::tx::power::tx_power::<
+                    D,
+                    _,
+                >(
+                    self.timer,
+                    registers,
+                    parameters,
+                    crate::tx::power::PhyTxPowerMode::Wifi,
+                    record,
+                    WaitSite::TxPower,
+                )))
+            }
+            PhyBbExternalBinding::TxDcPwdet(parameters) => {
+                Ok(PhyBbInitCompletion::TxDcPwdet(calibration::tx_dc_pwdet::<
+                    D,
+                    _,
+                    _,
+                >(
+                    self.timer,
+                    registers,
+                    parameters,
+                    crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
+                    &mut crate::tx::sar::Unwatched,
+                    record,
+                )?))
+            }
             PhyBbExternalBinding::Dcode => {
                 Ok(PhyBbInitCompletion::Dcode(crate::analog::dcode::dcode::<
                     D,
@@ -1461,7 +1426,7 @@ impl<
             )),
             PhyBbExternalBinding::BluetoothTxGain(binding) => {
                 Ok(PhyBbInitCompletion::BluetoothTxGain(
-                    self.complete_bluetooth_tx_gain(binding, registers, observer, record)
+                    self.complete_bluetooth_tx_gain(binding, registers, record)
                         .await?,
                 ))
             }
@@ -1650,24 +1615,22 @@ impl<
         }
     }
 
-    async fn run_calibration_tx_dc_pwdet<O: PhyTargetObserver>(
+    fn run_calibration_tx_dc_pwdet<O: PhyTargetObserver>(
         &self,
-        mut child: PhyCalibrationTxDcPwdetTransition,
+        child: PhyCalibrationTxDcPwdetTransition,
         physical: &mut oer_chips_esp32s31_hal::radio::domain::PhyLoan<'_>,
         observer: &ObserverSlot<'_, O>,
         record: &mut PhyRecord,
     ) -> Result<PhyCalibrationTrackingCompletion, PhyTargetPortError> {
-        calibration::tx_dc_pwdet_init::<D, _>(
-            child.transition_mut(),
-            physical,
-            observer,
+        let result = calibration::tx_dc_pwdet::<D, _, _>(
             self.timer,
+            physical.hardware_mut(),
+            child.parameters(),
+            crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
+            &mut calibration::Conversions(observer),
             record,
-        )
-        .await?;
-        child
-            .commit()
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)
+        )?;
+        Ok(child.complete(result))
     }
 
     async fn run_param_rfpll<'a, O: PhyTargetObserver>(
@@ -1906,16 +1869,14 @@ impl<
                 observer.with(|observer| {
                     observer.tracking_operation(Operation::TxDcPwdet, Event::PollStarted)
                 });
-                let result = TargetCompleter::<D, T>::new(self.timer)
-                    .run_calibration_tx_dc_pwdet(
-                        transition
-                            .begin_tx_dc_pwdet()
-                            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?,
-                        self.physical,
-                        &observer,
-                        transition.record_mut(),
-                    )
-                    .await;
+                let result = TargetCompleter::<D, T>::new(self.timer).run_calibration_tx_dc_pwdet(
+                    transition
+                        .begin_tx_dc_pwdet()
+                        .map_err(|_| PhyTargetPortError::UnexpectedBinding)?,
+                    self.physical,
+                    &observer,
+                    transition.record_mut(),
+                );
                 observer.with(|observer| {
                     observer.tracking_operation(Operation::TxDcPwdet, Event::PollReady)
                 });
@@ -2208,7 +2169,7 @@ pub(crate) async fn switch_phy_channel_with_hal_and_mac_restart<
         .await
 }
 
-#[cfg(feature = "radio-health")]
+#[cfg(all(test, feature = "radio-health"))]
 impl<D: PhyShortDelay, T: Timer> TargetCompleter<'_, D, T> {
     fn observe_pwdet<O: PhyTargetObserver>(
         &self,

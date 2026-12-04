@@ -6121,30 +6121,10 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/tx/calibration.rs",
-        5,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/dc_offset.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/dc_power_detector.rs",
-        2,
+        3,
         BY_PHY_PROGRAMS,
     ),
     ("chips/esp32s31/radio/phy/src/tx/iq.rs", 6, BY_PHY_PROGRAMS),
-    (
-        "chips/esp32s31/radio/phy/src/tx/power.rs",
-        2,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/power_detector.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
     (
         "chips/family/drivers/watchdog/src/policy.rs",
         1,
@@ -6207,30 +6187,10 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/tx/calibration.rs",
-        5,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/dc_offset.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/dc_power_detector.rs",
-        2,
+        3,
         BY_PHY_PROGRAMS,
     ),
     ("chips/esp32s31/radio/phy/src/tx/iq.rs", 5, BY_PHY_PROGRAMS),
-    (
-        "chips/esp32s31/radio/phy/src/tx/power.rs",
-        2,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/power_detector.rs",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
     (
         "chips/family/platform/executor/src/observation/timer.rs",
         1,
@@ -8814,12 +8774,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/calibration/registration.rs",
-        "clippy::large_enum_variant",
-        1,
-        "the heap-free registration owner retains exactly one complete calibration phase",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/calibration/registration.rs",
         "clippy::result_large_err",
         1,
         "failure must return the unique allocation-free registration owner",
@@ -8862,12 +8816,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/lib.rs",
-        "clippy::expect_used",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/lib.rs",
         "clippy::indexing_slicing",
         1,
         BY_PHY_PROGRAMS,
@@ -8887,26 +8835,14 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/radio/phy/src/tracking/calibration.rs",
         "clippy::result_large_err",
-        2,
-        "the pending variant must return the allocation-free bounded calibration owner / the pending variant must return the allocation-free complete channel owner",
+        1,
+        "the pending variant must return the allocation-free complete channel owner",
     ),
     (
         "chips/esp32s31/radio/phy/src/tracking/parameters.rs",
         "dead_code",
         1,
         "the pinned ESP32-S31 policy disables diagnostic printing",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/dc_power_detector.rs",
-        "clippy::large_enum_variant",
-        1,
-        "the allocation-free calibration root retains one bounded search transition",
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/tx/power.rs",
-        "clippy::enum_variant_names",
-        1,
-        "each completion names the tone action it answers: ConfigureTone, ToneSar, StopTone",
     ),
     (
         "chips/family/app/src/lib.rs",

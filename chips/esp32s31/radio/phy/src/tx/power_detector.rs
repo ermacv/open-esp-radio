@@ -14,8 +14,11 @@
 //! deadline. The ROM spin loop and synchronous microsecond delays are not
 //! copied.
 
+#[cfg(test)]
 use crate::analog::pbus::ForceTest;
+#[cfg(test)]
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
+#[cfg(test)]
 use oer_chips_esp32s31_hal::types::PhyClockPair;
 
 // Complete rev0 ROM `phy_pwdet_ref_code+0x24` and `+0x50` load `a0 = 4`
@@ -24,7 +27,9 @@ use oer_chips_esp32s31_hal::types::PhyClockPair;
 // returns the unsigned average.
 pub const PHY_PWDET_SAMPLES_PER_REFERENCE: u8 = 4;
 
+#[cfg(test)]
 const ENTER_PBUS_COUNT: u8 = 15;
+#[cfg(test)]
 const EXIT_PBUS_COUNT: u8 = 7;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -45,6 +50,7 @@ pub struct PhyPwdetOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPwdetFailure {
     PbusTimedOut(ForceTest),
     SarReadyDeadlineElapsed {
@@ -54,6 +60,7 @@ pub enum PhyPwdetFailure {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPwdetDelayPhase {
     ToneArmed {
         measurement_index: u8,
@@ -68,6 +75,7 @@ pub enum PhyPwdetDelayPhase {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPwdetAction {
     ConfigurePbusDebugMode,
     ForcePbus(ForceTest),
@@ -113,6 +121,7 @@ pub enum PhyPwdetAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPwdetCompletion {
     PbusDebugModeConfigured,
     PbusCompleted(ForceTest),
@@ -167,6 +176,7 @@ pub enum PhyPwdetCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPwdetTransitionError {
     WrongCompletion,
     InvalidSarSample,
@@ -174,12 +184,14 @@ pub enum PhyPwdetTransitionError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyPwdetTerminal {
     Complete(PhyPwdetOutcome),
     Failed(PhyPwdetFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyPwdetStep {
     ConfigurePbusDebugMode,
     EnterPbus {
@@ -243,6 +255,7 @@ enum PhyPwdetStep {
     Failed(PhyPwdetFailure),
 }
 
+#[cfg(test)]
 const fn enter_pbus_transaction(index: u8, parameters: PhyPwdetParameters) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x080),
@@ -278,6 +291,7 @@ const fn enter_pbus_transaction(index: u8, parameters: PhyPwdetParameters) -> Fo
     }
 }
 
+#[cfg(test)]
 const fn exit_pbus_transaction(index: u8, parameters: PhyPwdetParameters) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
@@ -293,10 +307,12 @@ const fn exit_pbus_transaction(index: u8, parameters: PhyPwdetParameters) -> For
     }
 }
 
+#[cfg(test)]
 const fn reference_control(measurement_index: u8) -> u16 {
     if measurement_index == 0 { 0 } else { 0x5555 }
 }
 
+#[cfg(test)]
 const fn delay_phase(armed: bool, measurement_index: u8, sample_index: u8) -> PhyPwdetDelayPhase {
     if armed {
         PhyPwdetDelayPhase::ToneArmed {
@@ -311,6 +327,7 @@ const fn delay_phase(armed: bool, measurement_index: u8, sample_index: u8) -> Ph
     }
 }
 
+#[cfg(test)]
 const fn terminal_after_pbus_timeout(
     terminal: PhyPwdetTerminal,
     transaction: ForceTest,
@@ -323,6 +340,7 @@ const fn terminal_after_pbus_timeout(
     }
 }
 
+#[cfg(test)]
 const fn terminal_step(terminal: PhyPwdetTerminal) -> PhyPwdetStep {
     match terminal {
         PhyPwdetTerminal::Complete(outcome) => PhyPwdetStep::Complete(outcome),
@@ -350,13 +368,16 @@ pub const fn sar_signal_reference(sample: u16, reference_codes: [i16; 2]) -> [i1
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyPwdetTransition {
     parameters: PhyPwdetParameters,
     reference_codes: [i16; 2],
     step: PhyPwdetStep,
 }
 
+#[cfg(test)]
 impl PhyPwdetTransition {
+    #[cfg(test)]
     pub const fn new(parameters: PhyPwdetParameters) -> Self {
         let step = if parameters.already_calibrated {
             PhyPwdetStep::Complete(PhyPwdetOutcome {
@@ -374,6 +395,7 @@ impl PhyPwdetTransition {
         }
     }
 
+    #[cfg(test)]
     pub const fn action(self) -> PhyPwdetAction {
         match self.step {
             PhyPwdetStep::ConfigurePbusDebugMode => PhyPwdetAction::ConfigurePbusDebugMode,
@@ -475,6 +497,7 @@ impl PhyPwdetTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyPwdetCompletion,
@@ -771,7 +794,112 @@ impl PhyPwdetTransition {
     }
 }
 
+/// The SAR's reference control before each reference measurement and
+/// after the last: rev0 ROM `phy_pwdet_ref_code`'s three stores.
+const REFERENCE_CONTROLS: [u16; 3] = [0, 0x5555, 0xaaaa];
+
+/// The four conversions of a reference code.
+const SAMPLES_PER_REFERENCE: core::num::NonZeroU8 =
+    match core::num::NonZeroU8::new(PHY_PWDET_SAMPLES_PER_REFERENCE) {
+        Some(samples) => samples,
+        None => panic!("a reference takes conversions"),
+    };
+
+/// The longest [`pwdet`] spins: the entry's fifteen force tests, the
+/// exit's seven and the work mode's two settles, and the two references'
+/// conversions.
+#[cfg(test)]
+pub(crate) const PWDET_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros()
+            + crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND.as_micros()
+            + 2 * PHY_PWDET_SAMPLES_PER_REFERENCE as u64
+                * crate::tx::sar::REFERENCE_CONVERSION_BOUND.as_micros(),
+    );
+
+/// `phy_pwdet_code_cal`, whole: nothing when the parameters say it is
+/// calibrated; otherwise PBUS in its debug mode with the entry's force
+/// tests ([`crate::tx::calibration::PbusDebug`]), inside it the
+/// calibration path ([`crate::tx::calibration::CalibrationPath`]), the
+/// tone, and for each of the two reference codes its control and the
+/// average of four conversions; then the last control.
+///
+/// SOURCE: rev0 ROM `phy_pwdet_code_cal` at `0x2f82_b432` and
+/// `phy_pwdet_ref_code`.
+///
+/// # Errors
+///
+/// [`PhyFault::Pbus`]: a force test ran out, the record keeping its
+/// command and `site`; [`PhyFault::SarReady`]: a conversion's poll never
+/// saw ready, the record keeping `site`. An entry that failed takes down
+/// the work mode alone; a later fault takes the calibration path down
+/// first.
+pub(crate) fn pwdet<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+    parameters: PhyPwdetParameters,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<PhyPwdetOutcome, crate::fault::PhyFault> {
+    use crate::tx::calibration::{CalibrationPath, PbusDebug, PhyTxCalibrationParameters};
+    if parameters.already_calibrated {
+        return Ok(PhyPwdetOutcome {
+            reference_codes: parameters.reference_codes,
+            calibrated: true,
+            measurement_performed: false,
+        });
+    }
+    let environment = PhyTxCalibrationParameters {
+        pbus_tx_path_value: parameters.pbus_tx_path_value,
+        pbus_rx_path_value: parameters.pbus_rx_path_value,
+        dco: parameters.dco,
+    };
+    crate::scope::within(
+        PbusDebug::<D, K, _>::new(counter, registers, record, environment, site),
+        |debug| {
+            let (registers, record) = debug.parts();
+            crate::scope::within(
+                CalibrationPath::new(counter, registers, record, environment, site),
+                |path| {
+                    use oer_chips_esp32s31_hal::radio::phy::power_detector::write_reference;
+                    let (registers, record) = path.parts();
+                    // Rev0 ROM `phy_pwdet_ref_code+0x1c` calls the original
+                    // `phy_start_tx_tone_step(1, 0x80, 0x50, 0, 0, 0)`.
+                    crate::hardware::configure_phy_power_control_tone(registers, 0x80, 0x50);
+                    let [first, second, last] = REFERENCE_CONTROLS;
+                    let mut reference_codes = [0_i16; 2];
+                    for (code, control) in reference_codes.iter_mut().zip([first, second]) {
+                        write_reference(registers, control);
+                        // Complete rev0 ROM `phy_pwdet_ref_code+0x26` and
+                        // `+0x52` store the raw `phy_get_tone_sar_dout_(4)`
+                        // return value directly.
+                        *code = crate::tx::sar::tone_sar::<D, K>(
+                            counter,
+                            registers,
+                            SAMPLES_PER_REFERENCE,
+                            crate::tx::sar::ReadyPoll::Reference,
+                            crate::tx::calibration::tone_arm(parameters.clear_tone_after_ready),
+                            record,
+                            site,
+                        )? as i16;
+                    }
+                    write_reference(registers, last);
+                    Ok(PhyPwdetOutcome {
+                        reference_codes,
+                        calibrated: true,
+                        measurement_performed: true,
+                    })
+                },
+            )
+        },
+    )
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPwdetBindingError {
     NotDirectMmio,
     NotReadyPoll,
@@ -783,12 +911,15 @@ pub enum PhyPwdetBindingError {
 /// executor must yield or await its own async cadence/deadline before issuing
 /// another token; this object itself cannot loop.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyPwdetReadyBinding {
     measurement_index: u8,
     sample_index: u8,
 }
 
+#[cfg(test)]
 impl PhyPwdetReadyBinding {
+    #[cfg(test)]
     pub fn new(action: PhyPwdetAction) -> Result<Self, PhyPwdetBindingError> {
         match action {
             PhyPwdetAction::PollSarReady {
@@ -802,6 +933,7 @@ impl PhyPwdetReadyBinding {
         }
     }
 
+    #[cfg(test)]
     pub fn execute_target<
         C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
     >(
@@ -831,6 +963,7 @@ impl PhyPwdetReadyBinding {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyPwdetMmioAction {
     ConfigurePbusDebugMode,
     ConfigureTxClock {
@@ -866,11 +999,14 @@ enum PhyPwdetMmioAction {
 
 /// Non-cloneable lowering for one finite PWDET MMIO action.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyPwdetMmioBinding {
     action: PhyPwdetMmioAction,
 }
 
+#[cfg(test)]
 impl PhyPwdetMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyPwdetAction) -> Result<Self, PhyPwdetBindingError> {
         let action = match action {
             PhyPwdetAction::ConfigurePbusDebugMode => PhyPwdetMmioAction::ConfigurePbusDebugMode,
@@ -924,6 +1060,7 @@ impl PhyPwdetMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -1025,6 +1162,7 @@ impl PhyPwdetMmioBinding {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPwdetPbusBindingError {
     NotPbusAction,
 }
@@ -1032,11 +1170,14 @@ pub enum PhyPwdetPbusBindingError {
 /// The force test of one action: its command, and the parent's two
 /// inputs, done or its wait run out.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyPwdetPbusBinding {
     transaction: ForceTest,
 }
 
+#[cfg(test)]
 impl PhyPwdetPbusBinding {
+    #[cfg(test)]
     pub fn new(action: PhyPwdetAction) -> Result<Self, PhyPwdetPbusBindingError> {
         match action {
             PhyPwdetAction::ForcePbus(transaction) => Ok(Self { transaction }),
@@ -1045,6 +1186,7 @@ impl PhyPwdetPbusBinding {
     }
 }
 
+#[cfg(test)]
 impl crate::analog::pbus::ParentForceTest for PhyPwdetPbusBinding {
     type Completion = PhyPwdetCompletion;
 
@@ -1062,18 +1204,22 @@ impl crate::analog::pbus::ParentForceTest for PhyPwdetPbusBinding {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPwdetTimerBindingError {
     NotTimerAction,
 }
 
 /// Consumed identity for one delay completed by an external Rust async timer.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyPwdetTimerBinding {
     phase: PhyPwdetDelayPhase,
     micros: u32,
 }
 
+#[cfg(test)]
 impl PhyPwdetTimerBinding {
+    #[cfg(test)]
     pub fn new(action: PhyPwdetAction) -> Result<Self, PhyPwdetTimerBindingError> {
         match action {
             PhyPwdetAction::DelayMicros { phase, micros } => Ok(Self { phase, micros }),
@@ -1081,10 +1227,12 @@ impl PhyPwdetTimerBinding {
         }
     }
 
+    #[cfg(test)]
     pub const fn micros(&self) -> u32 {
         self.micros
     }
 
+    #[cfg(test)]
     pub const fn into_completion(self) -> PhyPwdetCompletion {
         PhyPwdetCompletion::DelayElapsed {
             phase: self.phase,
@@ -1095,6 +1243,7 @@ impl PhyPwdetTimerBinding {
 
 /// Exhaustive lowering of every non-terminal power-detector action.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyPwdetExternalBinding {
     Mmio(PhyPwdetMmioBinding),
     Ready(PhyPwdetReadyBinding),
@@ -1102,7 +1251,9 @@ pub enum PhyPwdetExternalBinding {
     Timer(PhyPwdetTimerBinding),
 }
 
+#[cfg(test)]
 impl PhyPwdetExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyPwdetAction) -> Result<Self, PhyPwdetBindingError> {
         if let Ok(binding) = PhyPwdetMmioBinding::new(action) {
             return Ok(Self::Mmio(binding));

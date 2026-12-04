@@ -79,7 +79,7 @@ fn hardware(clock: &VirtualClock, ready_at: Option<u64>) -> Hardware<'_> {
     }
 }
 
-/// Drive `convert` to its end, the clock moved by `step` each time it waits;
+/// Drive `convert_timed` to its end, the clock moved by `step` each time it waits;
 /// the result and the polls it was pending.
 fn run(
     clock: &VirtualClock,
@@ -87,7 +87,7 @@ fn run(
     clear_tone: bool,
     step: u64,
 ) -> (Result<Sample, Error>, u32) {
-    let mut conversion = pin!(convert::<Short, _>(io, clock, clear_tone));
+    let mut conversion = pin!(convert_timed::<Short, _>(io, clock, clear_tone));
     let mut context = Context::from_waker(Waker::noop());
     let mut pending = 0;
     loop {
@@ -232,7 +232,7 @@ fn a_counting_timer_sees_the_two_settles_spun_and_the_readiness_waits() {
     let kept = Kept::default();
     let timer = PhyTimer::counted(&clock, &clock, &kept);
     let mut io = hardware(&clock, Some(2));
-    let mut conversion = pin!(convert::<Short, _>(&mut io, &timer, false));
+    let mut conversion = pin!(convert_timed::<Short, _>(&mut io, &timer, false));
     let mut context = Context::from_waker(Waker::noop());
     while conversion.as_mut().poll(&mut context).is_pending() {
         clock.advance(Duration::from_micros(1)).unwrap();

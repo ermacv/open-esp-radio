@@ -1628,3 +1628,106 @@ impl<A: Answers> Answers for EstimatorAnswers<A> {
         value.cast_unsigned()
     }
 }
+
+/// When a status reads ready: from which read of it after the last write
+/// of its command word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReadyAfter {
+    /// From the read that follows this many reads since the command's
+    /// last write.
+    After(u32),
+    /// Never.
+    Never,
+}
+
+impl ReadyAfter {
+    fn at(self, since: Option<u32>) -> bool {
+        match self {
+            Self::After(reads) => since.is_some_and(|since| since >= reads),
+            Self::Never => false,
+        }
+    }
+}
+
+/// The power detector's SAR: its ready status ready as `ready` says from
+/// the last write of the power detector's control (the conversion's
+/// trigger), its sample reading `sample` of how many samples were read
+/// before, and every other word as `rest` answers it.
+#[derive(Clone, Copy, Debug)]
+pub struct SarAnswers<A> {
+    /// When the SAR's status reads ready.
+    pub ready: ReadyAfter,
+    /// The sample of each read of the result, by the reads before it.
+    pub sample: fn(u32) -> u16,
+    /// The answers of every other word.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for SarAnswers<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::{
+            power_detector_control, power_detector_sar_control_status as status,
+            power_detector_sar_result as result,
+        };
+        if read.block != "fe" {
+            return self.rest.answer(read);
+        }
+        match read.offset {
+            status::OFFSET => {
+                if self
+                    .ready
+                    .at(read.since_write_of(power_detector_control::OFFSET))
+                {
+                    read.written() | status::SAR_READY_MASK
+                } else {
+                    read.written() & !status::SAR_READY_MASK
+                }
+            }
+            result::OFFSET => {
+                let sample = u32::from((self.sample)(read.earlier));
+                (read.written() & !result::SAR_SAMPLE_MASK)
+                    | ((sample << result::SAR_SAMPLE_MASK.trailing_zeros())
+                        & result::SAR_SAMPLE_MASK)
+            }
+            _ => self.rest.answer(read),
+        }
+    }
+}
+
+/// The TX DC comparators' word: ready as `ready` says from its own last
+/// write (the measurement's trigger), its I and Q comparators reading
+/// `comparators` of how many reads of the word came before, and every
+/// other word as `rest` answers it.
+#[derive(Clone, Copy, Debug)]
+pub struct TxDcAnswers<A> {
+    /// When the measurement reads ready.
+    pub ready: ReadyAfter,
+    /// The I and Q comparators of each read, by the reads before it.
+    pub comparators: fn(u32) -> [bool; 2],
+    /// The answers of every other word.
+    pub rest: A,
+}
+
+impl<A: Answers> Answers for TxDcAnswers<A> {
+    fn answer(&self, read: &Read<'_>) -> u32 {
+        use pac::fe::tx_dc_measurement_control_status as word;
+        if read.block != "fe" || read.offset != word::OFFSET {
+            return self.rest.answer(read);
+        }
+        let [i, q] = (self.comparators)(read.earlier);
+        let mut value = read.written()
+            & !(word::MEASUREMENT_READY_MASK
+                | word::I_COMPARATOR_HIGH_MASK
+                | word::Q_COMPARATOR_HIGH_MASK);
+        if self.ready.at(read.since_write) {
+            value |= word::MEASUREMENT_READY_MASK;
+        }
+        if i {
+            value |= word::I_COMPARATOR_HIGH_MASK;
+        }
+        if q {
+            value |= word::Q_COMPARATOR_HIGH_MASK;
+        }
+        value
+    }
+}

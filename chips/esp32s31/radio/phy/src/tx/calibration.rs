@@ -440,6 +440,7 @@ pub enum PhyToneSarCompletion {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyToneSarTransitionError {
     WrongCompletion,
+    #[cfg(test)]
     InvalidSampleCount,
     AlreadyComplete,
 }
@@ -490,6 +491,7 @@ impl PhyToneSarTransition {
         }
     }
 
+    #[cfg(test)]
     pub const fn new(request: PhyToneSarRequest) -> Result<Self, PhyToneSarTransitionError> {
         if request.samples == 0 {
             Err(PhyToneSarTransitionError::InvalidSampleCount)
@@ -851,11 +853,13 @@ pub struct PhyTxCapSearchOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCapSearchFailure {
     ToneSar(PhyToneSarFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCapSearchAction {
     ConfigureTone {
         selector: u16,
@@ -870,6 +874,7 @@ pub enum PhyTxCapSearchAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCapSearchCompletion {
     ToneConfigured {
         selector: u16,
@@ -881,12 +886,14 @@ pub enum PhyTxCapSearchCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCapSearchTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum TxCapSearchStep {
     ConfigureTone,
     WriteCandidate,
@@ -942,6 +949,7 @@ const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxCapSearchTransition {
     request: PhyTxCapSearchRequest,
     step: TxCapSearchStep,
@@ -951,7 +959,9 @@ pub struct PhyTxCapSearchTransition {
     best_sample: u16,
 }
 
+#[cfg(test)]
 impl PhyTxCapSearchTransition {
+    #[cfg(test)]
     pub const fn new(request: PhyTxCapSearchRequest) -> Self {
         Self {
             request,
@@ -966,10 +976,12 @@ impl PhyTxCapSearchTransition {
         }
     }
 
+    #[cfg(test)]
     const fn write(self, value: TxCapCandidate) -> TxCapWrite {
         value.at(&self.bank.at(&TX_CAP_WRITES))
     }
 
+    #[cfg(test)]
     pub const fn action(self) -> PhyTxCapSearchAction {
         match self.step {
             TxCapSearchStep::ConfigureTone => PhyTxCapSearchAction::ConfigureTone {
@@ -996,6 +1008,7 @@ impl PhyTxCapSearchTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyTxCapSearchCompletion,
@@ -1109,6 +1122,7 @@ pub struct PhyTxCapOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCapFailure {
     Environment(PhyTxCalibrationEnvironmentFailure),
     /// A channel's table frequency; the record keeps
@@ -1118,6 +1132,7 @@ pub enum PhyTxCapFailure {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCapAction {
     Environment(PhyTxCalibrationEnvironmentAction),
     /// A channel's table frequency, whole: its driver runs
@@ -1132,6 +1147,7 @@ pub enum PhyTxCapAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCapCompletion {
     Environment(PhyTxCalibrationEnvironmentCompletion),
     Rfpll(Result<(), PhyFault>),
@@ -1141,18 +1157,21 @@ pub enum PhyTxCapCompletion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCapTransitionError {
     WrongCompletion,
     AlreadyComplete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum TxCapTerminal {
     Complete,
     Failed(PhyTxCapFailure),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum TxCapStep {
     Enter(PhyTxCalibrationEnvironmentTransition),
     Rfpll,
@@ -1169,6 +1188,7 @@ enum TxCapStep {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxCapTransition {
     parameters: PhyTxCapParameters,
     step: TxCapStep,
@@ -1178,7 +1198,9 @@ pub struct PhyTxCapTransition {
     capacitance: [[u8; 2]; TX_CAP_CHANNELS.len()],
 }
 
+#[cfg(test)]
 impl PhyTxCapTransition {
+    #[cfg(test)]
     pub const fn new(parameters: PhyTxCapParameters) -> Self {
         Self {
             parameters,
@@ -1191,6 +1213,7 @@ impl PhyTxCapTransition {
         }
     }
 
+    #[cfg(test)]
     fn exit(&mut self, terminal: TxCapTerminal) {
         self.step = TxCapStep::Exit {
             terminal,
@@ -1198,10 +1221,12 @@ impl PhyTxCapTransition {
         };
     }
 
+    #[cfg(test)]
     fn fail(&mut self, failure: PhyTxCapFailure) {
         self.exit(TxCapTerminal::Failed(failure));
     }
 
+    #[cfg(test)]
     pub const fn action(self) -> PhyTxCapAction {
         match self.step {
             TxCapStep::Enter(transition) | TxCapStep::Exit { transition, .. } => {
@@ -1226,6 +1251,7 @@ impl PhyTxCapTransition {
         }
     }
 
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         completion: PhyTxCapCompletion,
@@ -1355,6 +1381,594 @@ impl PhyTxCapTransition {
         }
         Ok(())
     }
+}
+
+/// The longest [`enter_tx_calibration`] spins: its fifteen force tests,
+/// each at its longest; the rest are writes.
+#[cfg(test)]
+pub(crate) const ENTER_TX_CALIBRATION_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        TX_DEBUG_PBUS_COUNT as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros(),
+    );
+
+/// The longest [`exit_tx_calibration`] spins: its seven force tests, each
+/// at its longest, and the work mode's two settles.
+#[cfg(test)]
+pub(crate) const EXIT_TX_CALIBRATION_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        TX_WORK_PBUS_COUNT as u64 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros() + 1 + 2,
+    );
+
+/// The force tests of the environment's entry ([`tx_debug_pbus`]).
+const TX_DEBUG_PBUS_COUNT: u8 = 15;
+/// The force tests of its exit ([`tx_work_pbus`]).
+const TX_WORK_PBUS_COUNT: u8 = 7;
+
+/// PBUS in its debug mode and the fifteen force tests of the TX
+/// calibration's entry ([`tx_debug_pbus`]).
+///
+/// # Errors
+///
+/// [`PhyFault::Pbus`]: a force test ran out; the tests after it do not
+/// run and the record keeps its command and `site`.
+pub(crate) fn enter_debug<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+    parameters: PhyTxCalibrationParameters,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<(), PhyFault> {
+    oer_chips_family_radio_phy::pbus::configure_debug_mode(
+        &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(registers),
+    );
+    for index in 0..TX_DEBUG_PBUS_COUNT {
+        crate::analog::pbus::force(
+            counter,
+            registers,
+            tx_debug_pbus(index, parameters),
+            record,
+            site,
+        )?;
+    }
+    Ok(())
+}
+
+/// The calibration path on: the TX clock, the power detector and its
+/// calibration mode.
+pub(crate) fn calibration_path_on(
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+) {
+    use oer_chips_esp32s31_hal::radio::phy::{pbus, power_detector};
+    pbus::configure_tx_clock(registers, PhyClockPair::Enabled);
+    power_detector::configure_enabled(registers);
+    power_detector::configure_calibration_mode(registers);
+}
+
+/// The calibration path off: the tone stopped, the TX clock off, then the
+/// seven force tests of the exit ([`tx_work_pbus`]). Every write runs; the
+/// answer is the first force test that ran out, none when every one ended,
+/// each one that ran out in the record at `site`.
+pub(crate) fn calibration_path_off<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+    parameters: PhyTxCalibrationParameters,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Option<PhyFault> {
+    crate::hardware::stop_phy_power_detector_tone(registers);
+    oer_chips_esp32s31_hal::radio::phy::pbus::configure_tx_clock(registers, PhyClockPair::Disabled);
+    let mut first = None;
+    for index in 0..TX_WORK_PBUS_COUNT {
+        if let Err(fault) = crate::analog::pbus::force(
+            counter,
+            registers,
+            tx_work_pbus(index, parameters),
+            record,
+            site,
+        ) {
+            first = first.or(Some(fault));
+        }
+    }
+    first
+}
+
+/// The TX calibration's environment entered, whole: [`enter_debug`], then
+/// [`calibration_path_on`].
+///
+/// SOURCE: libphy `phy_tx_cal` family, the entry its leaves share
+/// (`phy_tx_cap_init`, `phy_tx_pwctrl_init`, `phy_txdc_cal_pwdet_init`).
+///
+/// # Errors
+///
+/// [`PhyFault::Pbus`]: a force test ran out; what follows it is not
+/// written and the record keeps its command and `site`.
+pub(crate) fn enter_tx_calibration<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+    parameters: PhyTxCalibrationParameters,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<(), PhyFault> {
+    enter_debug(counter, registers, parameters, record, site)?;
+    calibration_path_on(registers);
+    Ok(())
+}
+
+/// The TX calibration's environment left, whole: [`calibration_path_off`],
+/// then PBUS back in its work mode with its pulse
+/// ([`crate::analog::pbus::work_mode`]). Every write runs; the answer is
+/// the path's.
+pub(crate) fn exit_tx_calibration<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+    parameters: PhyTxCalibrationParameters,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Option<PhyFault> {
+    let first = calibration_path_off(counter, registers, parameters, record, site);
+    crate::analog::pbus::work_mode::<D, K>(counter, registers);
+    first
+}
+
+/// PBUS in its debug mode with the entry's force tests, a level run by
+/// [`crate::scope::within`]: [`enter_debug`] its set-up, the work mode
+/// with its pulse its take-down, which cannot fail.
+pub(crate) struct PbusDebug<'a, D, K: ?Sized, R> {
+    counter: &'a K,
+    registers: &'a mut R,
+    record: &'a mut crate::record::PhyRecord,
+    parameters: PhyTxCalibrationParameters,
+    site: crate::record::WaitSite,
+    delay: core::marker::PhantomData<D>,
+}
+
+impl<'a, D, K: ?Sized, R> PbusDebug<'a, D, K, R> {
+    pub(crate) fn new(
+        counter: &'a K,
+        registers: &'a mut R,
+        record: &'a mut crate::record::PhyRecord,
+        parameters: PhyTxCalibrationParameters,
+        site: crate::record::WaitSite,
+    ) -> Self {
+        Self {
+            counter,
+            registers,
+            record,
+            parameters,
+            site,
+            delay: core::marker::PhantomData,
+        }
+    }
+
+    /// The registers and the record, lent to the level's body.
+    pub(crate) fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+impl<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+> crate::scope::Level for PbusDebug<'_, D, K, R>
+{
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        enter_debug(
+            self.counter,
+            self.registers,
+            self.parameters,
+            self.record,
+            self.site,
+        )
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
+        crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
+        None
+    }
+}
+
+/// The calibration path, a level run by [`crate::scope::within`] inside
+/// [`PbusDebug`]: [`calibration_path_on`] its set-up, which cannot fail,
+/// [`calibration_path_off`] its take-down.
+pub(crate) struct CalibrationPath<'a, K: ?Sized, R> {
+    counter: &'a K,
+    registers: &'a mut R,
+    record: &'a mut crate::record::PhyRecord,
+    parameters: PhyTxCalibrationParameters,
+    site: crate::record::WaitSite,
+}
+
+impl<'a, K: ?Sized, R> CalibrationPath<'a, K, R> {
+    pub(crate) fn new(
+        counter: &'a K,
+        registers: &'a mut R,
+        record: &'a mut crate::record::PhyRecord,
+        parameters: PhyTxCalibrationParameters,
+        site: crate::record::WaitSite,
+    ) -> Self {
+        Self {
+            counter,
+            registers,
+            record,
+            parameters,
+            site,
+        }
+    }
+
+    /// The registers and the record, lent to the level's body.
+    pub(crate) fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+impl<
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+> crate::scope::Level for CalibrationPath<'_, K, R>
+{
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        calibration_path_on(self.registers);
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
+        calibration_path_off(
+            self.counter,
+            self.registers,
+            self.parameters,
+            self.record,
+            self.site,
+        )
+    }
+}
+
+/// The TX calibration's environment, a level run by
+/// [`crate::scope::within`]: [`enter_tx_calibration`] its set-up,
+/// [`exit_tx_calibration`] its take-down, whose force tests are recorded
+/// at [`crate::record::WaitSite::TxCalibrationEnvironment`].
+pub(crate) struct TxCalibration<'a, D, K: ?Sized, R> {
+    counter: &'a K,
+    registers: &'a mut R,
+    record: &'a mut crate::record::PhyRecord,
+    parameters: PhyTxCalibrationParameters,
+    delay: core::marker::PhantomData<D>,
+}
+
+impl<'a, D, K: ?Sized, R> TxCalibration<'a, D, K, R> {
+    pub(crate) fn new(
+        counter: &'a K,
+        registers: &'a mut R,
+        record: &'a mut crate::record::PhyRecord,
+        parameters: PhyTxCalibrationParameters,
+    ) -> Self {
+        Self {
+            counter,
+            registers,
+            record,
+            parameters,
+            delay: core::marker::PhantomData,
+        }
+    }
+
+    /// The registers and the record, lent to the level's body.
+    pub(crate) fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
+        (self.registers, self.record)
+    }
+}
+
+impl<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+> crate::scope::Level for TxCalibration<'_, D, K, R>
+{
+    fn set_up(&mut self) -> Result<(), PhyFault> {
+        enter_tx_calibration(
+            self.counter,
+            self.registers,
+            self.parameters,
+            self.record,
+            crate::record::WaitSite::TxCalibrationEnvironment,
+        )
+    }
+
+    fn take_down(&mut self) -> Option<PhyFault> {
+        exit_tx_calibration::<D, K>(
+            self.counter,
+            self.registers,
+            self.parameters,
+            self.record,
+            crate::record::WaitSite::TxCalibrationEnvironment,
+        )
+    }
+}
+
+/// The two tone conversions of an attenuation's or a point's measurement.
+const TWO_SAMPLES: core::num::NonZeroU8 = match core::num::NonZeroU8::new(2) {
+    Some(samples) => samples,
+    None => panic!("two is not zero"),
+};
+
+/// The one tone conversion of a capacitance candidate.
+const ONE_SAMPLE: core::num::NonZeroU8 = core::num::NonZeroU8::MIN;
+
+/// The arm a request's flag names: cleared after ready when it is set.
+pub(crate) const fn tone_arm(clear_tone_after_ready: bool) -> crate::tx::sar::ToneArm {
+    if clear_tone_after_ready {
+        crate::tx::sar::ToneArm::Cleared
+    } else {
+        crate::tx::sar::ToneArm::Kept
+    }
+}
+
+/// The longest [`power_attenuation`] spins: its iterations, each two tone
+/// conversions; the tone's writes are writes.
+#[cfg(test)]
+pub(crate) const POWER_ATTENUATION_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        PHY_POWER_ATTENUATION_MAX_ITERATIONS as u64
+            * 2
+            * crate::tx::sar::TONE_CONVERSION_BOUND.as_micros(),
+    );
+
+/// `phy_get_power_atten`, whole: up to
+/// [`PHY_POWER_ATTENUATION_MAX_ITERATIONS`] of the tone at an attenuation
+/// and two tone conversions, the attenuation moved by the measured power's
+/// error until it lies within ±3.
+///
+/// SOURCE: rev0 ROM `phy_get_power_atten`, size 278 bytes.
+///
+/// # Errors
+///
+/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the
+/// record keeps `site`.
+pub(crate) fn power_attenuation<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    request: PhyPowerAttenuationRequest,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<PhyPowerAttenuationOutcome, PhyFault> {
+    let mut attenuation = i16::from(request.initial_attenuation);
+    let mut previous_attenuation = 0_i16;
+    let mut previous_power = 0_i16;
+    let mut iteration = 0_u8;
+    loop {
+        crate::hardware::configure_phy_power_control_tone(
+            registers,
+            request.tone_selector,
+            attenuation as u8,
+        );
+        let sample = crate::tx::sar::tone_sar::<D, K>(
+            counter,
+            registers,
+            TWO_SAMPLES,
+            crate::tx::sar::ReadyPoll::Tone,
+            crate::tx::sar::ToneArm::Kept,
+            record,
+            site,
+        )?;
+        let power = phy_tx_power_db(sample, request.reference_codes, request.power_offset) >> 2;
+        let error = power.wrapping_sub(request.target_power);
+        if iteration != 0 && previous_attenuation < attenuation && previous_power < power {
+            attenuation = previous_attenuation.wrapping_sub(20);
+        }
+        let output = attenuation;
+        if (-3..=3).contains(&error) {
+            return Ok(PhyPowerAttenuationOutcome {
+                attenuation: output as u8,
+                iterations: iteration.wrapping_add(1),
+            });
+        }
+        let delta = if error < 1 {
+            error.wrapping_mul(3) / 4
+        } else {
+            error
+        };
+        let next = output.wrapping_add(delta).clamp(0, 120);
+        previous_attenuation = output;
+        previous_power = power;
+        attenuation = next;
+        iteration = iteration.wrapping_add(1);
+        if iteration == PHY_POWER_ATTENUATION_MAX_ITERATIONS {
+            return Ok(PhyPowerAttenuationOutcome {
+                attenuation: next as u8,
+                iterations: iteration,
+            });
+        }
+    }
+}
+
+/// The candidates of the capacitance search, both banks: 8 and 14.
+#[cfg(test)]
+const TX_CAP_CANDIDATES: u64 = 8 + 14;
+
+/// The longest one field write waits: its four observation settles.
+#[cfg(test)]
+const TX_CAP_FIELD_WRITE_MICROS: u64 =
+    crate::analog::i2c::FIELD_WRITE_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS;
+
+/// The longest [`tx_cap_search`] spins: each candidate's field write and
+/// conversion, each bank's best written.
+#[cfg(test)]
+pub(crate) const TX_CAP_SEARCH_BOUND: oer_portable_time::Duration =
+    oer_portable_time::Duration::from_micros(
+        TX_CAP_CANDIDATES
+            * (TX_CAP_FIELD_WRITE_MICROS + crate::tx::sar::TONE_CONVERSION_BOUND.as_micros())
+            + 2 * TX_CAP_FIELD_WRITE_MICROS,
+    );
+
+/// The capacitance search of one channel, whole: the tone at the request's
+/// attenuation; for each bank, every candidate from its largest down
+/// written and measured by one tone conversion, the one of the largest
+/// sample written last; then the tone stopped.
+///
+/// SOURCE: libphy `phy_tx_cap_init`'s search, as `PhyTxCapSearchTransition`
+/// recovered it.
+///
+/// # Errors
+///
+/// [`PhyFault::AnalogBus`]: a field write's wait ran out, the record keeps
+/// its byte and [`crate::record::WaitSite::TxCalibrationField`];
+/// [`PhyFault::SarReady`]: a conversion never saw ready, the record keeps
+/// `site`. The tone is not stopped: the environment's take-down stops it.
+pub(crate) fn tx_cap_search<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+    request: PhyTxCapSearchRequest,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<PhyTxCapSearchOutcome, PhyFault> {
+    crate::hardware::configure_phy_power_control_tone(
+        registers,
+        request.tone_selector,
+        request.attenuation,
+    );
+    let mut capacitance = [0_u8; 2];
+    let mut bank = Some(TxCapBank::FIRST);
+    while let Some(this) = bank {
+        let writes = this.at(&TX_CAP_WRITES);
+        let mut best = tx_cap_max(this);
+        let mut best_sample = 0_u16;
+        let mut candidate = Some(tx_cap_max(this));
+        while let Some(value) = candidate {
+            crate::analog::i2c::write_field(
+                counter,
+                registers,
+                value.at(&writes),
+                record,
+                crate::record::WaitSite::TxCalibrationField,
+            )?;
+            let sample = crate::tx::sar::tone_sar::<D, K>(
+                counter,
+                registers,
+                ONE_SAMPLE,
+                crate::tx::sar::ReadyPoll::Tone,
+                tone_arm(request.clear_tone_after_ready),
+                record,
+                site,
+            )?;
+            if sample > best_sample {
+                best_sample = sample;
+                best = value;
+            }
+            candidate = value.previous();
+        }
+        crate::analog::i2c::write_field(
+            counter,
+            registers,
+            best.at(&writes),
+            record,
+            crate::record::WaitSite::TxCalibrationField,
+        )?;
+        *this.slot(&mut capacitance) = best.get();
+        bank = this.next();
+    }
+    crate::hardware::stop_phy_power_detector_tone(registers);
+    Ok(PhyTxCapSearchOutcome { capacitance })
+}
+
+/// `phy_tx_cap_init`, whole: in the TX calibration's environment
+/// ([`TxCalibration`]), for each of channels 1, 6 and 11 its table
+/// frequency, the capacitance's two fields set to their largest, on the
+/// first channel the attenuation ([`power_attenuation`]), then the
+/// channel's search ([`tx_cap_search`]).
+///
+/// # Errors
+///
+/// [`PhyFault::Pbus`]: a force test of the environment ran out;
+/// [`PhyFault::FrequencyReady`] or [`PhyFault::AnalogBus`]: a channel's
+/// table frequency or a field write; [`PhyFault::SarReady`]: a conversion,
+/// the record keeping `site`. The environment is left on every way out.
+pub(crate) fn tx_cap<
+    D: crate::executor::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+>(
+    counter: &K,
+    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+    parameters: PhyTxCapParameters,
+    record: &mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> Result<PhyTxCapOutcome, PhyFault> {
+    crate::scope::within(
+        TxCalibration::<D, K, _>::new(counter, registers, record, parameters.environment),
+        |environment| {
+            let (registers, record) = environment.parts();
+            let mut attenuation = parameters.initial_attenuation;
+            let mut capacitance = [[0_u8; 2]; TX_CAP_CHANNELS.len()];
+            let mut channel = Some(TxCapChannel::FIRST);
+            while let Some(this) = channel {
+                crate::analog::rfpll::set_table_frequency::<D, K>(
+                    counter,
+                    registers,
+                    this.at(&TX_CAP_CHANNELS),
+                    record,
+                    crate::record::WaitSite::TxCapFrequency,
+                )?;
+                for largest in [
+                    routed!(analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_LOW, 7),
+                    routed!(analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_HIGH, 13),
+                ] {
+                    crate::analog::i2c::write_field(
+                        counter,
+                        registers,
+                        largest,
+                        record,
+                        crate::record::WaitSite::TxCalibrationField,
+                    )?;
+                }
+                if this == TxCapChannel::FIRST {
+                    attenuation = power_attenuation::<D, K>(
+                        counter,
+                        registers,
+                        PhyPowerAttenuationRequest {
+                            tone_selector: 0x80,
+                            initial_attenuation: attenuation,
+                            target_power: 0x28,
+                            power_offset: parameters.power_offset,
+                            reference_codes: parameters.reference_codes,
+                        },
+                        record,
+                        site,
+                    )?
+                    .attenuation;
+                }
+                *this.slot(&mut capacitance) = tx_cap_search::<D, K>(
+                    counter,
+                    registers,
+                    PhyTxCapSearchRequest {
+                        tone_selector: 0x80,
+                        attenuation,
+                        clear_tone_after_ready: parameters.clear_tone_after_ready,
+                    },
+                    record,
+                    site,
+                )?
+                .capacitance;
+                channel = this.next();
+            }
+            Ok(PhyTxCapOutcome {
+                capacitance: flat_capacitance(capacitance),
+                attenuation,
+            })
+        },
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1643,6 +2257,7 @@ impl PhyTxCalibrationEnvironmentMmioBinding {
 
 /// The actions this binding admits.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg(test)]
 enum PhyTxCapSearchMmioAction {
     ConfigureTone {
         selector: u16,
@@ -1653,11 +2268,14 @@ enum PhyTxCapSearchMmioAction {
 
 /// Direct tone-programming edge of the TX-capacitance search.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub struct PhyTxCapSearchMmioBinding {
     action: PhyTxCapSearchMmioAction,
 }
 
+#[cfg(test)]
 impl PhyTxCapSearchMmioBinding {
+    #[cfg(test)]
     pub fn new(action: PhyTxCapSearchAction) -> Result<Self, PhyTxCalibrationBindingError> {
         let action = match action {
             PhyTxCapSearchAction::ConfigureTone {
@@ -1674,6 +2292,7 @@ impl PhyTxCapSearchMmioBinding {
         Ok(Self { action })
     }
 
+    #[cfg(test)]
     pub fn execute_target(
         self,
         registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -1883,13 +2502,16 @@ impl PhyPowerAttenuationExternalBinding {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCapSearchExternalBinding {
     Mmio(PhyTxCapSearchMmioBinding),
     Field(crate::analog::i2c::FieldValue),
     ToneSar(PhyToneSarExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyTxCapSearchExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyTxCapSearchAction) -> Result<Self, PhyTxCapExternalBindingError> {
         match action {
             PhyTxCapSearchAction::ConfigureTone { .. } => PhyTxCapSearchMmioBinding::new(action)
@@ -1908,6 +2530,7 @@ impl PhyTxCapSearchExternalBinding {
 
 /// Exhaustive lowering of every non-terminal `phy_tx_cap_init` action.
 #[derive(Debug, Eq, PartialEq)]
+#[cfg(test)]
 pub enum PhyTxCapExternalBinding {
     Environment(PhyTxCalibrationEnvironmentExternalBinding),
     Rfpll(TableFrequency),
@@ -1916,7 +2539,9 @@ pub enum PhyTxCapExternalBinding {
     Search(PhyTxCapSearchExternalBinding),
 }
 
+#[cfg(test)]
 impl PhyTxCapExternalBinding {
+    #[cfg(test)]
     pub fn lower(action: PhyTxCapAction) -> Result<Self, PhyTxCapExternalBindingError> {
         match action {
             PhyTxCapAction::Environment(action) => {
