@@ -1,21 +1,17 @@
 //! The one OpenOCD of the stand: located in the ESP-IDF tools of the shared
-//! cache, it resets a chip through its builtin USB-JTAG, reads a halted
-//! hart's registers and programs flash.
+//! cache, it resets a chip through its builtin USB-JTAG and reads a halted
+//! hart's registers and words.
 //!
 //! A USB Serial/JTAG reset restarts only the HP system, and some chips then
 //! misbehave (see `docs/hardware-errata.md`).
-//! OpenOCD reaches the same USB device's JTAG interface, writes flash through
-//! its flasher stub and resets the CPU through the debug module, which none of
-//! those faults affect. A board is named by its MAC (`adapter serial`).
+//! OpenOCD reaches the same USB device's JTAG interface and resets the CPU
+//! through the debug module, which none of those faults affect. A board is named by its MAC (`adapter serial`).
 
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
 
-/// Longest an OpenOCD flash may take; programming several megabytes over
-/// USB JTAG takes about a minute.
-const PROGRAM_TIMEOUT: Duration = Duration::from_secs(600);
 /// Longest a reset may take.
 pub const RESET_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -192,36 +188,6 @@ impl Openocd {
         })
     }
 
-    /// The arguments that write `files` (flash offset, file), verify each
-    /// and reset the CPU after the last.
-    pub fn program_arguments(
-        &self,
-        chip: &str,
-        mac: &str,
-        files: &[(u32, PathBuf)],
-    ) -> Vec<String> {
-        let mut arguments = self.board(chip, mac);
-        for (index, (offset, file)) in files.iter().enumerate() {
-            let last = index + 1 == files.len();
-            arguments.push(String::from("-c"));
-            arguments.push(format!(
-                "program_esp {} {offset:#x} verify{}",
-                file.display(),
-                if last { " reset exit" } else { "" }
-            ));
-        }
-        arguments
-    }
-
-    /// Write `files` to the board and reset it into the application.
-    pub fn program(&self, chip: &str, mac: &str, files: &[(u32, PathBuf)]) -> crate::Result<()> {
-        if files.is_empty() {
-            return Err("nothing to flash".into());
-        }
-        self.run(&self.program_arguments(chip, mac, files), PROGRAM_TIMEOUT)
-            .map(drop)
-    }
-
     /// Run OpenOCD with `arguments`, terminating it after `timeout`: a debug
     /// session on a wedged target can block forever, even against `SIGTERM`.
     /// Its log is shown only when it fails.
@@ -299,30 +265,6 @@ mod tests {
             program: "openocd".into(),
             scripts: "/scripts".into(),
         }
-    }
-
-    #[test]
-    fn every_file_is_verified_and_only_the_last_resets() {
-        let arguments = openocd().program_arguments(
-            "chip-b",
-            "02:00:00:00:25:64",
-            &[(0x2000, "boot.bin".into()), (0x10000, "app.bin".into())],
-        );
-        assert_eq!(
-            arguments,
-            [
-                "-s",
-                "/scripts",
-                "-f",
-                "board/chip-b-builtin.cfg",
-                "-c",
-                "adapter serial 02:00:00:00:25:64",
-                "-c",
-                "program_esp boot.bin 0x2000 verify",
-                "-c",
-                "program_esp app.bin 0x10000 verify reset exit",
-            ]
-        );
     }
 
     #[test]

@@ -14,8 +14,7 @@
 //! 2. invalidates the board's known image ([`State::Writing`]) **before**
 //!    any byte of flash changes, so an interrupted or failed write leaves no
 //!    stale claim, and takes the board's next write **generation**;
-//! 3. writes the same snapshot (espflash over USB, or OpenOCD over JTAG
-//!    from a private directory the snapshot is materialized in);
+//! 3. writes the same snapshot with espflash over the board's USB;
 //! 4. publishes [`State::Written`] with the receipt and its generation.
 //!
 //! The image then still has to start; the caller starts it as its
@@ -353,22 +352,16 @@ impl Store {
     }
 }
 
-/// How a write reaches the board's flash.
+/// How a write reaches the board's flash: espflash over the board's USB
+/// Serial/JTAG `port`, for the chip espflash names `espflash_chip`.
 #[derive(Clone, Copy, Debug)]
-pub enum Transport<'a> {
-    /// espflash over the board's USB Serial/JTAG `port`, for the chip
-    /// espflash names `espflash_chip`.
-    Usb {
-        port: &'a Path,
-        espflash_chip: &'a str,
-        /// Leave the chip in its ROM loader whatever the bundle's start
-        /// policy says, so the caller starts the image with a reset of its
-        /// own (its pending start is then [`Start::PowerOn`]).
-        hold: bool,
-    },
-    /// OpenOCD's program through the chip `chip`'s debug module, which works
-    /// over any running image and resets into the written one.
-    Jtag { chip: &'a str },
+pub struct Transport<'a> {
+    pub port: &'a Path,
+    pub espflash_chip: &'a str,
+    /// Leave the chip in its ROM loader whatever the bundle's start policy
+    /// says, so the caller starts the image with a reset of its own (its
+    /// pending start is then [`Start::PowerOn`]).
+    pub hold: bool,
 }
 
 /// A bundle written into a board, its start pending.
@@ -424,10 +417,8 @@ fn usb_start(hold: bool, bundle: Start) -> Start {
 
 /// Write `bundle`, known as `image`, into the board `device` through
 /// `transport` for the command `by`: snapshot, invalidate, write the
-/// snapshot, publish the receipt. The one write of a board's flash; OpenOCD
-/// starts under `parent`.
+/// snapshot, publish the receipt. The one write of a board's flash.
 pub fn write<'a>(
-    parent: oer_tools_os_process::Parent,
     store: &'a Store,
     device: &'a DeviceId,
     bundle: &ImageBundle,
@@ -445,25 +436,13 @@ pub fn write<'a>(
     // Before the flash changes: from here until the receipt, the board
     // carries nothing anyone may rely on.
     let generation = store.begin(device, by, now)?;
-    let pending = match transport {
-        Transport::Usb {
-            port,
-            espflash_chip,
-            hold,
-        } => {
-            let start = usb_start(hold, snapshot.start);
-            crate::flash::write(port, espflash_chip, &snapshot, After::of(start))?;
-            start
-        }
-        Transport::Jtag { chip } => {
-            // OpenOCD programs files: the snapshot's, in a directory only
-            // this write uses.
-            let staging = tempfile::tempdir()?;
-            let files = snapshot.materialize(&oer_tools_os_durable::Host, staging.path())?;
-            crate::openocd::Openocd::locate(parent)?.program(chip, device, &files)?;
-            Start::Reset
-        }
-    };
+    let Transport {
+        port,
+        espflash_chip,
+        hold,
+    } = transport;
+    let pending = usb_start(hold, snapshot.start);
+    crate::flash::write(port, espflash_chip, &snapshot, After::of(pending))?;
     store.commit(
         device,
         generation,
