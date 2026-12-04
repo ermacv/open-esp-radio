@@ -106,9 +106,13 @@ fn adopt_lease(target: LaunchTarget) -> crate::Result<std::fs::File> {
 }
 
 /// The inherited `file`, held to the provider's persistent lease at
-/// `path` (owned by `uid` and `gid`, mode 0644) under its shared lock. The
-/// lock's own check holds the descriptor to `path`: the file `path` itself
-/// names, by device and inode, not through a symbolic link.
+/// `path` (owned by `uid` and `gid`, mode 0644) under its shared lock: the
+/// thin line of the `fstat` and the lock, whose answer [`inherited_lease`]
+/// decides. The lock's own check holds the descriptor to `path`: the file
+/// `path` itself names, by device and inode, not through a symbolic link
+/// (`FileLock`'s). `oer-tools-os-process` tests a removed path and a path
+/// renamed onto another file; no test holds a path that became a symbolic
+/// link to the locked file.
 #[cfg(target_os = "linux")]
 fn held_lease(
     file: std::fs::File,
@@ -116,16 +120,11 @@ fn held_lease(
     uid: u32,
     gid: u32,
 ) -> crate::Result<std::fs::File> {
-    use std::os::unix::fs::MetadataExt as _;
-
-    let metadata = file.metadata()?;
-    if !metadata.file_type().is_file()
-        || metadata.uid() != uid
-        || metadata.gid() != gid
-        || metadata.mode() & 0o777 != 0o644
-    {
-        return Err("inherited provider lease has unsafe ownership or mode".into());
-    }
+    inherited_lease(
+        &oer_tools_os_durable::Metadata::of(&file.metadata()?),
+        uid,
+        gid,
+    )?;
     // The shared lock stays with the inherited descriptor.
     Ok(oer_tools_os_process::lock::FileLock::try_lock(
         file,
@@ -135,6 +134,24 @@ fn held_lease(
     )?
     .ok_or("the provider lease is being updated")?
     .into_file())
+}
+
+/// The inherited lease, whose file is `metadata`: a regular file of `uid`
+/// and `gid`, mode 0644.
+#[cfg(target_os = "linux")]
+fn inherited_lease(
+    metadata: &oer_tools_os_durable::Metadata,
+    uid: u32,
+    gid: u32,
+) -> crate::Result<()> {
+    if metadata.kind != oer_tools_os_durable::Kind::File
+        || metadata.uid != uid
+        || metadata.gid != gid
+        || metadata.mode & 0o777 != 0o644
+    {
+        return Err("inherited provider lease has unsafe ownership or mode".into());
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -177,35 +194,48 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn an_inherited_descriptor_that_is_not_the_file_at_the_lease_s_path_is_refused() {
-        use std::{fs, os::unix::fs::PermissionsExt as _};
+    fn only_a_regular_lease_of_its_owner_with_mode_0644_is_inherited() {
+        use oer_tools_os_durable::{Kind, Metadata};
 
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("session.lock");
-        let lease = |path: &std::path::Path| {
-            fs::write(path, b"").unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
-            fs::File::open(path).unwrap()
+        let lease = Metadata {
+            kind: Kind::File,
+            len: 0,
+            mode: 0o644,
+            uid: 0,
+            gid: 0,
         };
-        let uid = rustix::process::geteuid().as_raw();
-        let gid = rustix::process::getegid().as_raw();
-        assert!(super::held_lease(lease(&path), &path, uid, gid).is_ok());
-
-        // Another file now has the lease's name.
-        let inherited = lease(&path);
-        let other = directory.path().join("other");
-        lease(&other);
-        fs::rename(&other, &path).unwrap();
-        let error = super::held_lease(inherited, &path, uid, gid).unwrap_err();
-        assert!(error.to_string().contains("removed or replaced"), "{error}");
-
-        // The lease's name is a symbolic link to the inherited file.
-        let target = directory.path().join("target");
-        let inherited = lease(&target);
-        fs::remove_file(&path).unwrap();
-        std::os::unix::fs::symlink(&target, &path).unwrap();
-        let error = super::held_lease(inherited, &path, uid, gid).unwrap_err();
-        assert!(error.to_string().contains("symbolic link"), "{error}");
+        assert!(super::inherited_lease(&lease, 0, 0).is_ok());
+        for (refused, why) in [
+            (
+                Metadata {
+                    mode: 0o666,
+                    ..lease
+                },
+                "mode",
+            ),
+            (
+                Metadata {
+                    mode: 0o600,
+                    ..lease
+                },
+                "mode",
+            ),
+            (Metadata { uid: 1000, ..lease }, "user"),
+            (Metadata { gid: 1000, ..lease }, "group"),
+            (
+                Metadata {
+                    kind: Kind::Directory,
+                    ..lease
+                },
+                "kind",
+            ),
+        ] {
+            let error = super::inherited_lease(&refused, 0, 0).unwrap_err();
+            assert!(
+                error.to_string().contains("unsafe ownership or mode"),
+                "{why}: {error}"
+            );
+        }
     }
 
     #[test]

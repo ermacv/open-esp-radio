@@ -1,52 +1,202 @@
+//! The installation, its inspection and admission on a file system in
+//! memory: the host's tree is a [`Memory`], the prepared bundle is read from
+//! it by [`InMemory`], and the system's other effects (the locks, `visudo`,
+//! the helpers) are the stand-ins below.
+
 use std::{
-    fs::{self, File, OpenOptions},
-    os::unix::fs::PermissionsExt as _,
+    io,
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::{Errno, Fault, FileSystem, Kind, Memory, Metadata, Operation};
 use sha2::{Digest as _, Sha256};
 
 use super::*;
 use crate::{
+    admission::linux::{Committed, admit_at, granted, lease_file},
     model::validate_adapters,
-    transaction::test_support::{Effects, Layout, Stage, apply, inspect_existing, policy_bytes},
+    transaction::linux::{
+        Directory, Effects, Held, Layout, LockFile, Member, Opened, Prepared, Stage, apply,
+        hostapd_idle, hostapd_pid, hostapd_pid_file, inspect_existing, lock_file, policy_bytes,
+        settle_lock, trusted_visudo,
+    },
 };
 
 const OPERATOR: &str = "fixture_test";
+/// The operator's user and group, who prepared the bundle.
+const OPERATOR_UID: u32 = 1000;
+/// The user and group the layout's files belong to: not [`Memory`]'s
+/// default owner, so every chown the installer makes shows.
+const INSTALLER: (u32, u32) = (7, 8);
+const STATE: &str = "/var/lib/open-radio/fixture/linux-net";
+const HOME: &str = "/home/fixture_test";
 const SCHEMA_15_NETWORK_CONTRACT: &str = "schema=15 station_ap=ht20,ht40,he20 legacy_ap=dsss client=ht,non-ht client_aqm=1 observer=20,40 managed=1 rfkill=restore";
 
-/// Serializes tests that hold installation locks or write executables while
-/// other tests spawn processes. A concurrent fork inherits every open
-/// descriptor until its exec, so it can briefly keep a session flock
-/// (`EAGAIN`) or a written helper (`ETXTBSY`) owned by another test.
-pub(super) fn serial() -> std::sync::MutexGuard<'static, ()> {
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+/// Every operation that changes the tree.
+const WRITES: [Operation; 10] = [
+    Operation::CreateDir,
+    Operation::RemoveDir,
+    Operation::RemoveDirAll,
+    Operation::CreateSymlink,
+    Operation::SetMode,
+    Operation::SetOwner,
+    Operation::CreateNew,
+    Operation::Copy,
+    Operation::Rename,
+    Operation::RemoveFile,
+];
+
+fn state(name: &str) -> PathBuf {
+    Path::new(STATE).join(name)
+}
+
+/// The host before any installation: the system's directories and its
+/// main sudoers file, root's, and the operator's home, the operator's.
+fn system() -> Memory {
+    let fs = Memory::new();
+    fs.put(Path::new("/etc/sudoers"), b"Defaults env_reset\n")
+        .unwrap();
+    fs.set_mode(Path::new("/etc/sudoers"), 0o440).unwrap();
+    for directory in [
+        STATE,
+        "/etc/sudoers.d",
+        "/usr/local/libexec",
+        "/usr/local/sbin",
+        HOME,
+    ] {
+        directories(&fs, Path::new(directory));
+    }
+    installer_owns(&fs, Path::new("/"));
+    fs.set_owner(Path::new(HOME), OPERATOR_UID, OPERATOR_UID)
+        .unwrap();
+    fs
+}
+
+/// `path` and every missing directory above it, mode 0755.
+fn directories(fs: &Memory, path: &Path) {
+    let mut ancestors: Vec<&Path> = path.ancestors().collect();
+    ancestors.reverse();
+    for directory in ancestors {
+        if fs.kind(directory).unwrap().is_none() {
+            fs.create_dir(directory).unwrap();
+            fs.set_mode(directory, 0o755).unwrap();
+        }
+    }
+}
+
+/// Every node at and below `path`, the operator's home and links aside,
+/// given to [`INSTALLER`], as the system's files are.
+fn installer_owns(fs: &Memory, path: &Path) {
+    let mut pending = vec![path.to_owned()];
+    while let Some(path) = pending.pop() {
+        if path == Path::new(HOME) {
+            continue;
+        }
+        match fs.symlink_metadata(&path).unwrap().kind {
+            Kind::Link => continue,
+            Kind::Directory => pending.extend(
+                fs.names(&path)
+                    .unwrap()
+                    .into_iter()
+                    .map(|name| path.join(name)),
+            ),
+            Kind::File | Kind::Other => {}
+        }
+        fs.set_owner(&path, INSTALLER.0, INSTALLER.1).unwrap();
+    }
+}
+
+/// Every node at and below `path` but links, each with its owner.
+fn owners(fs: &Memory, path: &Path) -> Vec<(PathBuf, (u32, u32))> {
+    let mut found = Vec::new();
+    let mut pending = vec![path.to_owned()];
+    while let Some(path) = pending.pop() {
+        let metadata = fs.symlink_metadata(&path).unwrap();
+        match metadata.kind {
+            Kind::Link => continue,
+            Kind::Directory => pending.extend(
+                fs.names(&path)
+                    .unwrap()
+                    .into_iter()
+                    .map(|name| path.join(name)),
+            ),
+            Kind::File | Kind::Other => {}
+        }
+        found.push((path, (metadata.uid, metadata.gid)));
+    }
+    found
+}
+
+/// The system's layout, owned by [`INSTALLER`].
+fn layout() -> Layout {
+    Layout::of(
+        Provider::LinuxNet,
+        PathBuf::from("/usr/sbin/visudo"),
+        INSTALLER.0,
+        INSTALLER.1,
+    )
+}
+
+/// The installation's transaction directories: none is left once an
+/// apply has decided.
+fn transactions(fs: &Memory) -> Vec<std::ffi::OsString> {
+    fs.names(&state("transactions")).unwrap()
+}
+
+/// Every path a change of the tree named since `fs` was made.
+fn written(fs: &Memory) -> Vec<PathBuf> {
+    WRITES
+        .into_iter()
+        .flat_map(|operation| fs.asked(operation))
+        .collect()
+}
+
+/// A lock the stand-in holds.
+struct TestLock;
+
+impl Held for TestLock {
+    fn release(self) -> crate::Result<()> {
+        Ok(())
+    }
 }
 
 struct TestEffects {
+    fs: Memory,
     fail: Option<Stage>,
     panic: Option<Stage>,
     reject_candidate: bool,
-    make_receipt_unwritable: Option<PathBuf>,
+    /// Refuse the receipt's creation (`EACCES`) from `Stage::Receipt` on.
+    refuse_receipt: bool,
+    /// The lock files another holds.
+    busy: Vec<PathBuf>,
+    /// Each lock asked, with the file it must be.
+    locked: Vec<(PathBuf, LockFile)>,
     calls: Vec<&'static str>,
 }
 
 impl TestEffects {
-    fn passing() -> Self {
+    fn passing(fs: &Memory) -> Self {
         Self {
+            fs: fs.clone(),
             fail: None,
             panic: None,
             reject_candidate: false,
-            make_receipt_unwritable: None,
+            refuse_receipt: false,
+            busy: Vec::new(),
+            locked: Vec::new(),
             calls: Vec::new(),
         }
     }
 }
 
 impl Effects for TestEffects {
+    type Lock = TestLock;
+
+    fn lock(&mut self, path: &Path, file: LockFile) -> crate::Result<Option<TestLock>> {
+        self.locked.push((path.to_owned(), file));
+        Ok((!self.busy.iter().any(|busy| busy == path)).then_some(TestLock))
+    }
+
     fn checkpoint(&mut self, stage: Stage) -> crate::Result<()> {
         if self.panic == Some(stage) {
             panic!("simulated abrupt termination at {stage:?}");
@@ -54,17 +204,16 @@ impl Effects for TestEffects {
         if self.fail == Some(stage) {
             return Err(format!("injected failure at {stage:?}").into());
         }
-        if stage == Stage::Receipt
-            && let Some(directory) = &self.make_receipt_unwritable
-        {
-            fs::set_permissions(directory, fs::Permissions::from_mode(0o555))?;
+        if stage == Stage::Receipt && self.refuse_receipt {
+            self.fs
+                .fail(Operation::CreateNew, Fault::Refuse(Errno::ACCESS));
         }
         Ok(())
     }
 
     fn validate_candidate(&mut self, _layout: &Layout, candidate: &Path) -> crate::Result<()> {
         self.calls.push("candidate-policy");
-        let policy = fs::read_to_string(candidate)?;
+        let policy = String::from_utf8(self.fs.read(candidate)?)?;
         if self.reject_candidate || !policy.contains("NOPASSWD") {
             return Err("candidate policy rejected".into());
         }
@@ -78,7 +227,7 @@ impl Effects for TestEffects {
 
     fn verify_capabilities(&mut self, helper: &Path, expected: &str) -> crate::Result<()> {
         self.calls.push("capabilities");
-        let imported = fs::read_to_string(helper)?;
+        let imported = String::from_utf8(self.fs.read(helper)?)?;
         if !imported.contains(expected) {
             return Err("capabilities mismatch".into());
         }
@@ -88,6 +237,72 @@ impl Effects for TestEffects {
     fn require_provider_idle(&mut self, _provider: Provider) -> crate::Result<()> {
         self.calls.push("provider-idle");
         Ok(())
+    }
+}
+
+/// The prepared bundle at `path` in a [`Memory`], read as the host's walk
+/// reads it: a link on the way or at a member is refused (`ELOOP`), as
+/// `O_NOFOLLOW` refuses it, before anything follows it.
+struct InMemory {
+    fs: Memory,
+    path: PathBuf,
+}
+
+struct InMemoryDirectory {
+    fs: Memory,
+    path: PathBuf,
+}
+
+/// What `path` itself is in `fs`, a link refused as `O_NOFOLLOW` refuses it.
+fn unfollowed(fs: &Memory, path: &Path) -> crate::Result<Metadata> {
+    let metadata = fs.symlink_metadata(path)?;
+    if metadata.kind == Kind::Link {
+        return Err(io::Error::from_raw_os_error(Errno::LOOP.raw_os_error()).into());
+    }
+    Ok(metadata)
+}
+
+impl Prepared for InMemory {
+    type Directory = InMemoryDirectory;
+
+    fn open(&self) -> crate::Result<InMemoryDirectory> {
+        let mut ancestors: Vec<&Path> = self.path.ancestors().collect();
+        ancestors.reverse();
+        for directory in ancestors {
+            if unfollowed(&self.fs, directory)?.kind != Kind::Directory {
+                return Err(io::Error::from_raw_os_error(Errno::NOTDIR.raw_os_error()).into());
+            }
+        }
+        Ok(InMemoryDirectory {
+            fs: self.fs.clone(),
+            path: self.path.clone(),
+        })
+    }
+}
+
+impl Directory for InMemoryDirectory {
+    fn metadata(&self) -> crate::Result<Metadata> {
+        unfollowed(&self.fs, &self.path)
+    }
+
+    fn directory(&self, name: &str) -> crate::Result<Self> {
+        let path = self.path.join(name);
+        if unfollowed(&self.fs, &path)?.kind != Kind::Directory {
+            return Err(io::Error::from_raw_os_error(Errno::NOTDIR.raw_os_error()).into());
+        }
+        Ok(Self {
+            fs: self.fs.clone(),
+            path,
+        })
+    }
+
+    fn file(&self, name: &str) -> crate::Result<Member> {
+        let path = self.path.join(name);
+        let metadata = unfollowed(&self.fs, &path)?;
+        Ok(Member {
+            metadata,
+            bytes: Box::new(io::Cursor::new(self.fs.read(&path)?)),
+        })
     }
 }
 
@@ -185,17 +400,31 @@ fn artifact_declarations(provider: Provider, suffix: &str) -> Vec<(Artifact, Vec
         .collect()
 }
 
-fn make_bundle(directory: &Path, provider: Provider, suffix: &str) -> (PathBuf, Bundle) {
-    let bundle_directory = directory.join(format!("bundle-{}-{suffix}", provider.as_str()));
+/// Put `path` in `fs` with `bytes`, the operator's, with `mode`.
+fn operator_file(fs: &Memory, path: &Path, bytes: &[u8], mode: u32) {
+    fs.put(path, bytes).unwrap();
+    fs.set_mode(path, mode).unwrap();
+    fs.set_owner(path, OPERATOR_UID, OPERATOR_UID).unwrap();
+}
+
+/// The operator's prepared bundle of `provider` named by `suffix`, in the
+/// operator's home.
+fn make_bundle(fs: &Memory, provider: Provider, suffix: &str) -> (InMemory, Bundle) {
+    let bundle_directory = Path::new(HOME).join(format!("bundle-{}-{suffix}", provider.as_str()));
     let artifact_directory = bundle_directory.join("artifacts");
-    fs::create_dir_all(&artifact_directory).unwrap();
-    fs::set_permissions(&bundle_directory, fs::Permissions::from_mode(0o700)).unwrap();
     let declarations = artifact_declarations(provider, suffix);
     for (artifact, bytes) in &declarations {
-        let path = artifact_directory.join(&artifact.file_name);
-        fs::write(&path, bytes).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(artifact.mode)).unwrap();
+        operator_file(
+            fs,
+            &artifact_directory.join(&artifact.file_name),
+            bytes,
+            artifact.mode,
+        );
     }
+    for directory in [&bundle_directory, &artifact_directory] {
+        fs.set_owner(directory, OPERATOR_UID, OPERATOR_UID).unwrap();
+    }
+    fs.set_mode(&bundle_directory, 0o700).unwrap();
     let mut bundle = Bundle {
         schema: BUNDLE_SCHEMA,
         provider,
@@ -214,12 +443,19 @@ fn make_bundle(directory: &Path, provider: Provider, suffix: &str) -> (PathBuf, 
             .collect(),
     };
     bundle.generation = bundle_hash(&bundle);
-    fs::write(
-        bundle_directory.join("bundle.json"),
-        serde_json::to_vec_pretty(&bundle).unwrap(),
+    operator_file(
+        fs,
+        &bundle_directory.join("bundle.json"),
+        &serde_json::to_vec_pretty(&bundle).unwrap(),
+        0o644,
+    );
+    (
+        InMemory {
+            fs: fs.clone(),
+            path: bundle_directory,
+        },
+        bundle,
     )
-    .unwrap();
-    (bundle_directory, bundle)
 }
 
 fn bundle_hash(bundle: &Bundle) -> String {
@@ -231,34 +467,55 @@ fn bundle_hash(bundle: &Bundle) -> String {
     )
 }
 
-fn test_apply(
-    root: &Path,
-    provider: Provider,
-    bundle: &Path,
+fn try_apply(
+    fs: &Memory,
+    bundle: &InMemory,
+    operator: &str,
     effects: &mut TestEffects,
-) -> InstallResult {
-    let layout = Layout::test(root, provider).unwrap();
+) -> crate::Result<InstallResult> {
     apply(
-        &layout,
-        provider,
+        fs,
+        &layout(),
+        Provider::LinuxNet,
         bundle,
-        OPERATOR,
-        rustix::process::geteuid().as_raw(),
+        operator,
+        OPERATOR_UID,
         effects,
     )
-    .unwrap()
+}
+
+fn test_apply(fs: &Memory, bundle: &InMemory, effects: &mut TestEffects) -> InstallResult {
+    try_apply(fs, bundle, OPERATOR, effects).unwrap()
+}
+
+fn passing_apply(fs: &Memory, bundle: &InMemory) -> InstallResult {
+    test_apply(fs, bundle, &mut TestEffects::passing(fs))
+}
+
+/// The committed generation admission finds in `fs`, [`INSTALLER`]'s.
+fn admit(fs: &Memory) -> crate::Result<Committed> {
+    admit_at(fs, Provider::LinuxNet, INSTALLER.0, INSTALLER.1, |_| Ok(()))
+        .map(|(_, committed)| committed)
+}
+
+fn current(fs: &Memory) -> PathBuf {
+    fs.read_link(&state("current")).unwrap()
+}
+
+fn target(role: ArtifactRole) -> &'static str {
+    Provider::LinuxNet
+        .artifact_specs()
+        .iter()
+        .find(|spec| spec.role == role)
+        .unwrap()
+        .target
 }
 
 // Model a committed schema-15 install directly: the new installer must not be
 // used to admit or construct the old, smaller artifact contract.
-fn six_artifact_installation() -> (tempfile::TempDir, Layout, Bundle) {
-    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../target")
-        .canonicalize()
-        .expect("fixture target directory");
-    let root = tempfile::tempdir_in(target).expect("fixture directory below target");
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    let (_, mut old) = make_bundle(root.path(), Provider::LinuxNet, "schema-15");
+fn six_artifact_installation() -> (Memory, Bundle) {
+    let fs = system();
+    let (_, mut old) = make_bundle(&fs, Provider::LinuxNet, "schema-15");
     old.runtime_contract = SCHEMA_15_NETWORK_CONTRACT.into();
     old.artifacts.retain(|artifact| {
         !matches!(
@@ -268,9 +525,7 @@ fn six_artifact_installation() -> (tempfile::TempDir, Layout, Bundle) {
     });
     old.generation = bundle_hash(&old);
     assert_eq!(old.artifacts.len(), 6);
-    let state = root.path().join("var/lib/open-radio/fixture/linux-net");
-    let generation = state.join("generations").join(&old.generation);
-    fs::create_dir_all(&generation).unwrap();
+    let generation = state("generations").join(&old.generation);
     for (artifact, bytes) in artifact_declarations(Provider::LinuxNet, "schema-15") {
         if !old
             .artifacts
@@ -280,25 +535,27 @@ fn six_artifact_installation() -> (tempfile::TempDir, Layout, Bundle) {
             continue;
         }
         let payload = generation.join(&artifact.file_name);
-        fs::write(&payload, &bytes).unwrap();
-        fs::set_permissions(&payload, fs::Permissions::from_mode(artifact.mode)).unwrap();
-        let stable = root.path().join(artifact.target.strip_prefix("/").unwrap());
+        fs.put(&payload, &bytes).unwrap();
+        fs.set_mode(&payload, artifact.mode).unwrap();
         if artifact.role.is_launcher() {
-            fs::copy(&payload, stable).unwrap();
+            fs.copy(&payload, &artifact.target).unwrap();
         } else {
-            std::os::unix::fs::symlink(state.join("current").join(&artifact.file_name), stable)
-                .unwrap();
+            fs.create_symlink(
+                &state("current").join(&artifact.file_name),
+                &artifact.target,
+            )
+            .unwrap();
         }
     }
-    fs::set_permissions(&generation, fs::Permissions::from_mode(0o555)).unwrap();
-    std::os::unix::fs::symlink(
-        Path::new("generations").join(&old.generation),
-        state.join("current"),
+    fs.set_mode(&generation, 0o555).unwrap();
+    fs.create_symlink(
+        &Path::new("generations").join(&old.generation),
+        &state("current"),
     )
     .unwrap();
-    let policy = root.path().join("etc/sudoers.d/open-radio-net");
-    fs::write(&policy, b"# installed schema-15 policy\n").unwrap();
-    fs::set_permissions(&policy, fs::Permissions::from_mode(0o440)).unwrap();
+    let policy = Path::new("/etc/sudoers.d/open-radio-net");
+    fs.put(policy, b"# installed schema-15 policy\n").unwrap();
+    fs.set_mode(policy, 0o440).unwrap();
     let receipt = InstallResult {
         schema: RECEIPT_SCHEMA,
         provider: old.provider,
@@ -307,7 +564,7 @@ fn six_artifact_installation() -> (tempfile::TempDir, Layout, Bundle) {
         source: old.source.clone(),
         artifacts: old.artifacts.clone(),
         runtime_contract: old.runtime_contract.clone(),
-        policy_sha256: oer_tools_os_durable::sha256_bytes(&fs::read(policy).unwrap()),
+        policy_sha256: oer_tools_os_durable::sha256_bytes(&fs.read(policy).unwrap()),
         previous_generation: None,
         checks: vec![],
         state: InstallState::SoftwareVerified,
@@ -318,33 +575,35 @@ fn six_artifact_installation() -> (tempfile::TempDir, Layout, Bundle) {
         primary_error: None,
         recovery_error: None,
     };
-    let receipt_path = state.join("receipt.json");
-    fs::write(&receipt_path, serde_json::to_vec_pretty(&receipt).unwrap()).unwrap();
-    fs::set_permissions(receipt_path, fs::Permissions::from_mode(0o444)).unwrap();
-    (root, layout, old)
+    fs.put(
+        &state("receipt.json"),
+        &serde_json::to_vec_pretty(&receipt).unwrap(),
+    )
+    .unwrap();
+    fs.set_mode(&state("receipt.json"), 0o444).unwrap();
+    installer_owns(&fs, Path::new("/"));
+    (fs, old)
 }
 
 #[test]
 fn six_artifact_generation_is_classified_readonly_and_upgrades_to_nine() {
-    let _serial = serial();
-    let (root, layout, old) = six_artifact_installation();
-    let state = root.path().join("var/lib/open-radio/fixture/linux-net");
-    let receipt_before = fs::read(state.join("receipt.json")).unwrap();
+    let (fs, old) = six_artifact_installation();
+    let receipt_before = fs.read(&state("receipt.json")).unwrap();
+    let before = written(&fs);
     assert_eq!(
-        inspect_existing(&layout, Provider::LinuxNet).unwrap(),
+        inspect_existing(&fs, &layout(), Provider::LinuxNet).unwrap(),
         ExistingInstallation::Versioned(old.generation.clone())
     );
-    assert_eq!(
-        fs::read(state.join("receipt.json")).unwrap(),
-        receipt_before
-    );
+    // The inspection changes nothing.
+    assert_eq!(written(&fs), before);
+    assert_eq!(fs.read(&state("receipt.json")).unwrap(), receipt_before);
     for absent in [
         "session.lock",
         "transactions",
         "transaction.json",
         "receipts",
     ] {
-        assert!(fs::symlink_metadata(state.join(absent)).is_err());
+        assert_eq!(fs.kind(&state(absent)).unwrap(), None, "{absent}");
     }
     for spec in Provider::LinuxNet.artifact_specs() {
         if !old
@@ -352,19 +611,11 @@ fn six_artifact_generation_is_classified_readonly_and_upgrades_to_nine() {
             .iter()
             .any(|artifact| artifact.role == spec.role)
         {
-            assert!(
-                fs::symlink_metadata(root.path().join(spec.target.strip_prefix('/').unwrap()))
-                    .is_err()
-            );
+            assert!(fs.symlink_metadata(Path::new(spec.target)).is_err());
         }
     }
-    let (bundle, new) = make_bundle(root.path(), Provider::LinuxNet, "nine");
-    let result = test_apply(
-        root.path(),
-        Provider::LinuxNet,
-        &bundle,
-        &mut TestEffects::passing(),
-    );
+    let (bundle, new) = make_bundle(&fs, Provider::LinuxNet, "nine");
+    let result = passing_apply(&fs, &bundle);
     assert_eq!(
         result.state,
         InstallState::SoftwareVerified,
@@ -377,21 +628,21 @@ fn six_artifact_generation_is_classified_readonly_and_upgrades_to_nine() {
     );
     assert_eq!(result.artifacts.len(), 9);
     assert_eq!(
-        inspect_existing(&layout, Provider::LinuxNet).unwrap(),
+        inspect_existing(&fs, &layout(), Provider::LinuxNet).unwrap(),
         ExistingInstallation::Versioned(new.generation)
     );
     for spec in Provider::LinuxNet.artifact_specs() {
-        assert!(
-            root.path()
-                .join(spec.target.strip_prefix('/').unwrap())
-                .is_file()
+        assert_eq!(
+            fs.kind(Path::new(spec.target)).unwrap(),
+            Some(Kind::File),
+            "{}",
+            spec.target
         );
     }
 }
 
 #[test]
 fn failed_six_to_nine_upgrade_restores_six_and_removes_added_paths() {
-    let _serial = serial();
     for stage in [
         Stage::Imported,
         Stage::LinksPrepared,
@@ -399,44 +650,35 @@ fn failed_six_to_nine_upgrade_restores_six_and_removes_added_paths() {
         Stage::Activated,
         Stage::SoftwareVerified,
     ] {
-        let (root, layout, old) = six_artifact_installation();
-        let state = root.path().join("var/lib/open-radio/fixture/linux-net");
-        let receipt_before = fs::read(state.join("receipt.json")).unwrap();
-        let policy = root.path().join("etc/sudoers.d/open-radio-net");
-        let policy_before = fs::read(&policy).unwrap();
-        let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "nine");
-        let mut effects = TestEffects::passing();
+        let (fs, old) = six_artifact_installation();
+        let receipt_before = fs.read(&state("receipt.json")).unwrap();
+        let policy = Path::new("/etc/sudoers.d/open-radio-net");
+        let policy_before = fs.read(policy).unwrap();
+        let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "nine");
+        let mut effects = TestEffects::passing(&fs);
         effects.fail = Some(stage);
-        let result = test_apply(root.path(), Provider::LinuxNet, &bundle, &mut effects);
+        let result = test_apply(&fs, &bundle, &mut effects);
         assert_eq!(
             result.state,
             InstallState::RolledBack,
             "{stage:?}: {:?}",
             result.primary_error
         );
+        assert_eq!(fs.read(&state("receipt.json")).unwrap(), receipt_before);
+        assert_eq!(fs.read(policy).unwrap(), policy_before);
         assert_eq!(
-            fs::read(state.join("receipt.json")).unwrap(),
-            receipt_before
-        );
-        assert_eq!(fs::read(&policy).unwrap(), policy_before);
-        assert_eq!(
-            inspect_existing(&layout, Provider::LinuxNet).unwrap(),
+            inspect_existing(&fs, &layout(), Provider::LinuxNet).unwrap(),
             ExistingInstallation::Versioned(old.generation)
         );
-        assert!(fs::symlink_metadata(state.join("transaction.json")).is_err());
+        assert!(fs.symlink_metadata(&state("transaction.json")).is_err());
         for role in [
             ArtifactRole::NetworkClient,
             ArtifactRole::Udhcpc,
             ArtifactRole::UdhcpcProvenance,
         ] {
-            let spec = Provider::LinuxNet
-                .artifact_specs()
-                .iter()
-                .find(|spec| spec.role == role)
-                .unwrap();
             assert!(
-                fs::symlink_metadata(root.path().join(spec.target.strip_prefix('/').unwrap()))
-                    .is_err()
+                fs.symlink_metadata(Path::new(target(role))).is_err(),
+                "{stage:?} {role:?}"
             );
         }
     }
@@ -444,160 +686,109 @@ fn failed_six_to_nine_upgrade_restores_six_and_removes_added_paths() {
 
 #[test]
 fn preview_defers_sudoers_but_apply_still_requires_an_intact_policy() {
-    let _serial = serial();
     for mode in [None, Some(0o644), Some(0o777)] {
-        let (root, layout, old) = six_artifact_installation();
-        let policy = root.path().join("etc/sudoers.d/open-radio-net");
+        let (fs, old) = six_artifact_installation();
+        let policy = Path::new("/etc/sudoers.d/open-radio-net");
         match mode {
-            None => fs::remove_file(&policy).unwrap(),
-            Some(mode) => fs::set_permissions(&policy, fs::Permissions::from_mode(mode)).unwrap(),
+            None => fs.remove_file(policy).unwrap(),
+            Some(mode) => fs.set_mode(policy, mode).unwrap(),
         }
         assert_eq!(
-            inspect_existing(&layout, Provider::LinuxNet).unwrap(),
+            inspect_existing(&fs, &layout(), Provider::LinuxNet).unwrap(),
             ExistingInstallation::Versioned(old.generation.clone())
         );
-        let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "nine");
-        assert!(
-            apply(
-                &layout,
-                Provider::LinuxNet,
-                &bundle,
-                OPERATOR,
-                rustix::process::geteuid().as_raw(),
-                &mut TestEffects::passing()
-            )
-            .is_err()
-        );
-        assert_eq!(
-            fs::read_link(
-                root.path()
-                    .join("var/lib/open-radio/fixture/linux-net/current")
-            )
-            .unwrap(),
-            Path::new("generations").join(&old.generation)
-        );
+        let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "nine");
+        assert!(try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs)).is_err());
+        assert_eq!(current(&fs), Path::new("generations").join(&old.generation));
     }
 }
 
 #[test]
 fn missing_artifact_from_installed_six_is_rejected_by_preview_and_apply() {
-    let _serial = serial();
     for generation_file in [false, true] {
         for role in [
             ArtifactRole::NetworkLauncher,
             ArtifactRole::NetworkHelper,
             ArtifactRole::HostapdProvenance,
         ] {
-            let (root, layout, old) = six_artifact_installation();
+            let (fs, old) = six_artifact_installation();
             let artifact = old
                 .artifacts
                 .iter()
                 .find(|artifact| artifact.role == role)
                 .unwrap();
             let missing = if generation_file {
-                let generation = root
-                    .path()
-                    .join("var/lib/open-radio/fixture/linux-net/generations")
-                    .join(&old.generation);
-                fs::set_permissions(&generation, fs::Permissions::from_mode(0o755)).unwrap();
-                let missing = generation.join(&artifact.file_name);
-                fs::remove_file(&missing).unwrap();
-                fs::set_permissions(&generation, fs::Permissions::from_mode(0o555)).unwrap();
-                missing
+                state("generations")
+                    .join(&old.generation)
+                    .join(&artifact.file_name)
             } else {
-                let missing = root.path().join(artifact.target.strip_prefix("/").unwrap());
-                fs::remove_file(&missing).unwrap();
-                missing
+                artifact.target.clone()
             };
-            let preview_error = inspect_existing(&layout, Provider::LinuxNet)
+            fs.remove_file(&missing).unwrap();
+            let preview_error = inspect_existing(&fs, &layout(), Provider::LinuxNet)
                 .unwrap_err()
                 .to_string();
-            let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "nine");
-            let apply_error = apply(
-                &layout,
-                Provider::LinuxNet,
-                &bundle,
-                OPERATOR,
-                rustix::process::geteuid().as_raw(),
-                &mut TestEffects::passing(),
-            )
-            .unwrap_err()
-            .to_string();
+            let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "nine");
+            let apply_error = try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs))
+                .unwrap_err()
+                .to_string();
             assert_eq!(apply_error, preview_error);
-            assert!(fs::symlink_metadata(missing).is_err());
+            assert!(fs.symlink_metadata(&missing).is_err());
         }
     }
 }
 
 #[test]
 fn unowned_new_paths_and_unexpected_existing_symlinks_are_never_overwritten() {
-    let _serial = serial();
     for (role, symlink) in [
         (ArtifactRole::NetworkClient, false),
         (ArtifactRole::NetworkClient, true),
         (ArtifactRole::NetworkHelper, true),
     ] {
-        let (root, layout, _) = six_artifact_installation();
+        let (fs, _) = six_artifact_installation();
         let spec = Provider::LinuxNet
             .artifact_specs()
             .iter()
             .find(|spec| spec.role == role)
             .unwrap();
-        let path = root.path().join(spec.target.strip_prefix('/').unwrap());
+        let path = Path::new(spec.target);
         if role == ArtifactRole::NetworkHelper {
-            fs::remove_file(&path).unwrap();
+            fs.remove_file(path).unwrap();
         }
+        let named = if role == ArtifactRole::NetworkClient {
+            spec.name
+        } else {
+            "wrong-artifact"
+        };
         if symlink {
             // Even a controlled-looking symlink is foreign for a new role.
-            std::os::unix::fs::symlink(
-                root.path()
-                    .join("var/lib/open-radio/fixture/linux-net/current")
-                    .join(if role == ArtifactRole::NetworkClient {
-                        spec.name
-                    } else {
-                        "wrong-artifact"
-                    }),
-                &path,
-            )
-            .unwrap();
+            fs.create_symlink(&state("current").join(named), path)
+                .unwrap();
         } else {
-            fs::write(&path, b"unmanaged").unwrap();
+            fs.put(path, b"unmanaged").unwrap();
         }
-        let preview_error = inspect_existing(&layout, Provider::LinuxNet)
+        let preview_error = inspect_existing(&fs, &layout(), Provider::LinuxNet)
             .unwrap_err()
             .to_string();
-        let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "nine");
-        let apply_error = apply(
-            &layout,
-            Provider::LinuxNet,
-            &bundle,
-            OPERATOR,
-            rustix::process::geteuid().as_raw(),
-            &mut TestEffects::passing(),
-        )
-        .unwrap_err()
-        .to_string();
+        let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "nine");
+        let apply_error = try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs))
+            .unwrap_err()
+            .to_string();
         assert_eq!(apply_error, preview_error);
         if symlink {
-            assert!(fs::read_link(path).unwrap().ends_with(
-                if role == ArtifactRole::NetworkClient {
-                    spec.name
-                } else {
-                    "wrong-artifact"
-                }
-            ));
+            assert!(fs.read_link(path).unwrap().ends_with(named));
         } else {
-            assert_eq!(fs::read(path).unwrap(), b"unmanaged");
+            assert_eq!(fs.read(path).unwrap(), b"unmanaged");
         }
     }
 }
 
 #[test]
 fn plans_are_provider_specific_deterministic_and_offline() {
-    let _serial = serial();
-    let root = tempfile::tempdir().unwrap();
-    let net = build_plan(root.path(), Provider::LinuxNet).unwrap();
-    assert_eq!(net, build_plan(root.path(), Provider::LinuxNet).unwrap());
+    let fs = Memory::new();
+    let root = Path::new("/checkout");
+    let net = build_plan(&fs, root, Provider::LinuxNet).unwrap();
+    assert_eq!(net, build_plan(&fs, root, Provider::LinuxNet).unwrap());
     assert_eq!(net.provider, Provider::LinuxNet);
     assert!(net.build_steps.iter().any(|step| step.contains("hostapd")));
     assert!(
@@ -607,51 +798,53 @@ fn plans_are_provider_specific_deterministic_and_offline() {
     );
     assert!(!net.automatic_hardware_checks);
     assert!(net.allowed_bluetooth_adapters.is_empty());
+
+    // A prepared source is present; a directory in its place is not.
+    let [first, second, ..] = Provider::LinuxNet.artifact_specs() else {
+        unreachable!("the provider installs more than two artifacts")
+    };
+    fs.put(&root.join(first.source), b"built").unwrap();
+    fs.put(&root.join(second.source).join("inner"), b"")
+        .unwrap();
+    let states: Vec<ArtifactState> = build_plan(&fs, root, Provider::LinuxNet)
+        .unwrap()
+        .artifacts
+        .into_iter()
+        .take(2)
+        .map(|item| item.state)
+        .collect();
+    assert_eq!(
+        states,
+        [ArtifactState::PresentUnverified, ArtifactState::Missing]
+    );
 }
 
 #[test]
 fn no_bundle_admits_a_bluetooth_adapter() {
-    let _serial = serial();
     assert_eq!(validate_adapters(&[]).unwrap(), Vec::<String>::new());
     for adapter in ["hci0", "hci2"] {
         assert!(validate_adapters(&[adapter.into()]).is_err(), "{adapter}");
     }
-    let root = tempfile::tempdir().unwrap();
-    let (bundle_path, mut bundle) = make_bundle(root.path(), Provider::LinuxNet, "adapter");
+    let fs = system();
+    let (bundle_path, mut bundle) = make_bundle(&fs, Provider::LinuxNet, "adapter");
     bundle.allowed_bluetooth_adapters = vec!["hci0".into()];
     bundle.generation = bundle_hash(&bundle);
-    fs::write(
-        bundle_path.join("bundle.json"),
-        serde_json::to_vec_pretty(&bundle).unwrap(),
+    fs.put(
+        &bundle_path.path.join("bundle.json"),
+        &serde_json::to_vec_pretty(&bundle).unwrap(),
     )
     .unwrap();
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    let error = apply(
-        &layout,
-        Provider::LinuxNet,
-        &bundle_path,
-        OPERATOR,
-        rustix::process::geteuid().as_raw(),
-        &mut TestEffects::passing(),
-    )
-    .unwrap_err()
-    .to_string();
+    let error = try_apply(&fs, &bundle_path, OPERATOR, &mut TestEffects::passing(&fs))
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("Bluetooth adapter"), "{error}");
 }
 
 #[test]
 fn fresh_repeat_and_upgrade_use_complete_generations() {
-    let _serial = serial();
-    use std::os::unix::fs::MetadataExt as _;
-
-    let root = tempfile::tempdir().unwrap();
-    let (first_path, first) = make_bundle(root.path(), Provider::LinuxNet, "first");
-    let result = test_apply(
-        root.path(),
-        Provider::LinuxNet,
-        &first_path,
-        &mut TestEffects::passing(),
-    );
+    let fs = system();
+    let (first_path, first) = make_bundle(&fs, Provider::LinuxNet, "first");
+    let result = passing_apply(&fs, &first_path);
     assert_eq!(
         result.state,
         InstallState::SoftwareVerified,
@@ -659,58 +852,84 @@ fn fresh_repeat_and_upgrade_use_complete_generations() {
         result.primary_error
     );
     assert!(result.changed);
-    let lease_path = root
-        .path()
-        .join("var/lib/open-radio/fixture/linux-net/session.lock");
-    let lease_inode = fs::metadata(&lease_path).unwrap().ino();
-    let stable = root.path().join("usr/local/sbin/open-radio-net");
+    assert!(transactions(&fs).is_empty());
+    let stable = Path::new("/usr/local/sbin/open-radio-net");
     assert_eq!(
-        fs::read(&stable).unwrap(),
+        fs.read(stable).unwrap(),
         artifact_declarations(Provider::LinuxNet, "first")[4].1
     );
+    // What the installer made it gave to the layout's owner.
+    for root in [STATE, "/usr/local", "/etc/sudoers.d"] {
+        for (path, owner) in owners(&fs, Path::new(root)) {
+            assert_eq!(owner, INSTALLER, "{}", path.display());
+        }
+    }
 
-    let repeat = test_apply(
-        root.path(),
-        Provider::LinuxNet,
-        &first_path,
-        &mut TestEffects::passing(),
-    );
+    let repeat = passing_apply(&fs, &first_path);
     assert_eq!(repeat.state, InstallState::SoftwareVerified);
     assert!(!repeat.changed);
-    assert_eq!(fs::metadata(&lease_path).unwrap().ino(), lease_inode);
 
-    let (second_path, second) = make_bundle(root.path(), Provider::LinuxNet, "second");
-    let upgrade = test_apply(
-        root.path(),
-        Provider::LinuxNet,
-        &second_path,
-        &mut TestEffects::passing(),
-    );
+    let (second_path, second) = make_bundle(&fs, Provider::LinuxNet, "second");
+    let upgrade = passing_apply(&fs, &second_path);
     assert_eq!(
         upgrade.previous_generation.as_deref(),
         Some(first.generation.as_str())
     );
     assert_eq!(upgrade.generation, second.generation);
-    assert_eq!(fs::metadata(&lease_path).unwrap().ino(), lease_inode);
     assert_eq!(
-        fs::read(&stable).unwrap(),
+        fs.read(stable).unwrap(),
         artifact_declarations(Provider::LinuxNet, "second")[4].1
     );
-    assert!(
-        root.path()
-            .join("var/lib/open-radio/fixture/linux-net/generations")
-            .join(first.generation)
-            .exists()
+    assert_eq!(
+        fs.kind(&state("generations").join(first.generation))
+            .unwrap(),
+        Some(Kind::Directory)
+    );
+    // The leases are the lock's: no installation replaces their files.
+    let written = written(&fs);
+    for lease in [
+        state("session.lock"),
+        PathBuf::from("/var/lib/open-radio/fixture/install.lock"),
+    ] {
+        assert!(!written.contains(&lease), "{}", lease.display());
+    }
+}
+
+#[test]
+fn an_installation_holds_the_installation_lock_then_the_session_lock() {
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "locks");
+    let mut effects = TestEffects::passing(&fs);
+    test_apply(&fs, &bundle, &mut effects);
+    assert_eq!(
+        effects.locked,
+        [
+            (
+                PathBuf::from("/var/lib/open-radio/fixture/install.lock"),
+                LockFile {
+                    mode: 0o600,
+                    uid: INSTALLER.0,
+                    gid: INSTALLER.1
+                }
+            ),
+            (
+                state("session.lock"),
+                LockFile {
+                    mode: 0o644,
+                    uid: INSTALLER.0,
+                    gid: INSTALLER.1
+                }
+            ),
+        ]
     );
 }
 
 #[test]
 fn post_install_dispatch_contains_only_policy_bytes_and_capabilities_checks() {
-    let _serial = serial();
-    let root = tempfile::tempdir().unwrap();
-    let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "software-only");
-    let mut effects = TestEffects::passing();
-    let result = test_apply(root.path(), Provider::LinuxNet, &bundle, &mut effects);
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "software-only");
+    let mut effects = TestEffects::passing(&fs);
+    let result = test_apply(&fs, &bundle, &mut effects);
     assert_eq!(result.state, InstallState::SoftwareVerified);
     assert_eq!(
         effects.calls,
@@ -726,44 +945,38 @@ fn post_install_dispatch_contains_only_policy_bytes_and_capabilities_checks() {
 
 #[test]
 fn invalid_candidate_rolls_back_without_replacing_old_bytes_or_policy() {
-    let _serial = serial();
-    let root = tempfile::tempdir().unwrap();
-    let (first, _) = make_bundle(root.path(), Provider::LinuxNet, "old");
-    let installed = test_apply(
-        root.path(),
-        Provider::LinuxNet,
-        &first,
-        &mut TestEffects::passing(),
-    );
-    let stable = root.path().join("usr/local/sbin/open-radio-net");
-    let policy = root.path().join("etc/sudoers.d/open-radio-net");
-    let old_bytes = fs::read(&stable).unwrap();
-    let old_policy = fs::read(&policy).unwrap();
-    let (second, _) = make_bundle(root.path(), Provider::LinuxNet, "new");
-    let mut effects = TestEffects::passing();
+    let fs = system();
+    let (first, _) = make_bundle(&fs, Provider::LinuxNet, "old");
+    let installed = passing_apply(&fs, &first);
+    let stable = Path::new("/usr/local/sbin/open-radio-net");
+    let policy = Path::new("/etc/sudoers.d/open-radio-net");
+    let old_bytes = fs.read(stable).unwrap();
+    let old_policy = fs.read(policy).unwrap();
+    let (second, _) = make_bundle(&fs, Provider::LinuxNet, "new");
+    let mut effects = TestEffects::passing(&fs);
     effects.reject_candidate = true;
-    let rejected = test_apply(root.path(), Provider::LinuxNet, &second, &mut effects);
+    let rejected = test_apply(&fs, &second, &mut effects);
     assert_eq!(rejected.state, InstallState::RolledBack);
     assert!(rejected.primary_error.unwrap().contains("candidate policy"));
-    assert_eq!(fs::read(stable).unwrap(), old_bytes);
-    assert_eq!(fs::read(policy).unwrap(), old_policy);
+    assert!(transactions(&fs).is_empty());
+    assert_eq!(fs.read(stable).unwrap(), old_bytes);
+    assert_eq!(fs.read(policy).unwrap(), old_policy);
     assert_eq!(
-        fs::read_link(
-            root.path()
-                .join("var/lib/open-radio/fixture/linux-net/current")
-        )
-        .unwrap(),
+        current(&fs),
         PathBuf::from("generations").join(installed.generation)
     );
 }
 
 #[test]
 fn effective_policy_failure_rolls_back_and_never_runs_capabilities() {
-    let _serial = serial();
     struct EffectiveReject {
         effective_calls: usize,
     }
     impl Effects for EffectiveReject {
+        type Lock = TestLock;
+        fn lock(&mut self, _: &Path, _: LockFile) -> crate::Result<Option<TestLock>> {
+            Ok(Some(TestLock))
+        }
         fn validate_candidate(&mut self, _: &Layout, _: &Path) -> crate::Result<()> {
             Ok(())
         }
@@ -780,28 +993,30 @@ fn effective_policy_failure_rolls_back_and_never_runs_capabilities() {
         }
     }
 
-    let root = tempfile::tempdir().unwrap();
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "policy-conflict");
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "policy-conflict");
     let mut effects = EffectiveReject { effective_calls: 0 };
     let result = apply(
-        &layout,
+        &fs,
+        &layout(),
         Provider::LinuxNet,
         &bundle,
         OPERATOR,
-        rustix::process::geteuid().as_raw(),
+        OPERATOR_UID,
         &mut effects,
     )
     .unwrap();
     assert_eq!(result.state, InstallState::RolledBack);
     assert!(result.primary_error.unwrap().contains("effective policy"));
     assert_eq!(effects.effective_calls, 2);
-    assert!(!root.path().join("etc/sudoers.d/open-radio-net").exists());
+    assert_eq!(
+        fs.kind(Path::new("/etc/sudoers.d/open-radio-net")).unwrap(),
+        None
+    );
 }
 
 #[test]
 fn every_control_stage_fails_closed_and_rollback_failure_is_reported() {
-    let _serial = serial();
     for stage in [
         Stage::Imported,
         Stage::LinksPrepared,
@@ -810,20 +1025,26 @@ fn every_control_stage_fails_closed_and_rollback_failure_is_reported() {
         Stage::Activated,
         Stage::SoftwareVerified,
     ] {
-        let root = tempfile::tempdir().unwrap();
-        let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "failure");
-        let mut effects = TestEffects::passing();
+        let fs = system();
+        let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "failure");
+        let mut effects = TestEffects::passing(&fs);
         effects.fail = Some(stage);
-        let result = test_apply(root.path(), Provider::LinuxNet, &bundle, &mut effects);
+        let result = test_apply(&fs, &bundle, &mut effects);
         assert_eq!(result.state, InstallState::RolledBack, "stage {stage:?}");
-        assert!(
-            !root.path().join("usr/local/sbin/open-radio-net").exists(),
+        assert_eq!(
+            fs.kind(Path::new("/usr/local/sbin/open-radio-net"))
+                .unwrap(),
+            None,
             "stage {stage:?} left a stable helper"
         );
     }
 
     struct RollbackFailure;
     impl Effects for RollbackFailure {
+        type Lock = TestLock;
+        fn lock(&mut self, _: &Path, _: LockFile) -> crate::Result<Option<TestLock>> {
+            Ok(Some(TestLock))
+        }
         fn checkpoint(&mut self, stage: Stage) -> crate::Result<()> {
             if stage == Stage::CandidateValidated || stage == Stage::Rollback {
                 return Err(format!("failure at {stage:?}").into());
@@ -840,586 +1061,517 @@ fn every_control_stage_fails_closed_and_rollback_failure_is_reported() {
             Ok(())
         }
     }
-    let root = tempfile::tempdir().unwrap();
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "rollback");
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "rollback");
     let result = apply(
-        &layout,
+        &fs,
+        &layout(),
         Provider::LinuxNet,
         &bundle,
         OPERATOR,
-        rustix::process::geteuid().as_raw(),
+        OPERATOR_UID,
         &mut RollbackFailure,
     )
     .unwrap();
     assert_eq!(result.state, InstallState::RecoveryRequired);
     assert!(result.primary_error.is_some());
     assert!(result.recovery_error.is_some());
-    assert!(
-        root.path()
-            .join("var/lib/open-radio/fixture/linux-net/transaction.json")
-            .exists()
+    assert_eq!(
+        fs.kind(&state("transaction.json")).unwrap(),
+        Some(Kind::File)
     );
-    assert!(crate::admission::test_support::admit(root.path(), Provider::LinuxNet,).is_err());
+    assert!(admit(&fs).is_err());
 }
 
 #[test]
 fn abrupt_process_loss_is_recovered_from_persisted_journal() {
-    let _serial = serial();
     for stage in [Stage::PolicyPublished, Stage::Activated] {
-        let root = tempfile::tempdir().unwrap();
-        let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-        let (bundle, expected) = make_bundle(root.path(), Provider::LinuxNet, "crash");
-        let mut crashing = TestEffects::passing();
+        let fs = system();
+        let (bundle, expected) = make_bundle(&fs, Provider::LinuxNet, "crash");
+        let mut crashing = TestEffects::passing(&fs);
         crashing.panic = Some(stage);
         let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = apply(
-                &layout,
-                Provider::LinuxNet,
-                &bundle,
-                OPERATOR,
-                rustix::process::geteuid().as_raw(),
-                &mut crashing,
-            );
+            let _ = try_apply(&fs, &bundle, OPERATOR, &mut crashing);
         }));
         assert!(crashed.is_err());
-        assert!(
-            root.path()
-                .join("var/lib/open-radio/fixture/linux-net/transaction.json")
-                .exists()
+        assert_eq!(
+            fs.kind(&state("transaction.json")).unwrap(),
+            Some(Kind::File)
         );
-        assert!(crate::admission::test_support::admit(root.path(), Provider::LinuxNet,).is_err());
+        assert!(admit(&fs).is_err());
 
-        let recovered = apply(
-            &layout,
-            Provider::LinuxNet,
-            &bundle,
-            OPERATOR,
-            rustix::process::geteuid().as_raw(),
-            &mut TestEffects::passing(),
-        )
-        .unwrap();
+        let recovered = passing_apply(&fs, &bundle);
         assert_eq!(recovered.state, InstallState::SoftwareVerified);
         assert_eq!(
-            fs::read_link(
-                root.path()
-                    .join("var/lib/open-radio/fixture/linux-net/current")
-            )
-            .unwrap(),
+            current(&fs),
             PathBuf::from("generations").join(expected.generation)
         );
-        assert!(
-            !root
-                .path()
-                .join("var/lib/open-radio/fixture/linux-net/transaction.json")
-                .exists()
-        );
+        assert_eq!(fs.kind(&state("transaction.json")).unwrap(), None);
     }
 }
 
 #[test]
 fn receipt_failure_after_commit_preserves_truth_and_next_apply_finishes_recovery() {
-    let _serial = serial();
-    let root = tempfile::tempdir().unwrap();
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    let (bundle, expected) = make_bundle(root.path(), Provider::LinuxNet, "receipt");
-    let mut effects = TestEffects::passing();
-    let receipts = root
-        .path()
-        .join("var/lib/open-radio/fixture/linux-net/receipts");
-    effects.make_receipt_unwritable = Some(receipts.clone());
-    let result = apply(
-        &layout,
-        Provider::LinuxNet,
-        &bundle,
-        OPERATOR,
-        rustix::process::geteuid().as_raw(),
-        &mut effects,
-    )
-    .unwrap();
+    let fs = system();
+    let (bundle, expected) = make_bundle(&fs, Provider::LinuxNet, "receipt");
+    let mut effects = TestEffects::passing(&fs);
+    effects.refuse_receipt = true;
+    let result = test_apply(&fs, &bundle, &mut effects);
     assert_eq!(result.state, InstallState::RecoveryRequired);
+    assert!(
+        result
+            .primary_error
+            .as_deref()
+            .is_some_and(|error| error.contains("Permission denied")),
+        "{:?}",
+        result.primary_error
+    );
     assert_eq!(
-        fs::read_link(
-            root.path()
-                .join("var/lib/open-radio/fixture/linux-net/current")
-        )
-        .unwrap(),
+        current(&fs),
         PathBuf::from("generations").join(&expected.generation)
     );
-    assert!(
-        root.path()
-            .join("var/lib/open-radio/fixture/linux-net/transaction.json")
-            .exists()
+    assert_eq!(
+        fs.kind(&state("transaction.json")).unwrap(),
+        Some(Kind::File)
     );
-    assert!(crate::admission::test_support::admit(root.path(), Provider::LinuxNet,).is_err());
+    assert_eq!(fs.kind(&state("receipt.json")).unwrap(), None);
+    assert!(admit(&fs).is_err());
 
-    fs::set_permissions(&receipts, fs::Permissions::from_mode(0o755)).unwrap();
-    let recovered = apply(
-        &layout,
-        Provider::LinuxNet,
-        &bundle,
-        OPERATOR,
-        rustix::process::geteuid().as_raw(),
-        &mut TestEffects::passing(),
-    )
-    .unwrap();
+    fs.heal();
+    let recovered = passing_apply(&fs, &bundle);
     assert_eq!(recovered.state, InstallState::SoftwareVerified);
-    assert!(
-        root.path()
-            .join("var/lib/open-radio/fixture/linux-net/receipt.json")
-            .exists()
-    );
-    assert!(crate::admission::test_support::admit(root.path(), Provider::LinuxNet,).is_ok());
+    assert_eq!(fs.kind(&state("receipt.json")).unwrap(), Some(Kind::File));
+    assert!(admit(&fs).is_ok());
 }
 
 #[test]
 fn source_replacement_symlink_and_partial_installation_are_rejected() {
-    let _serial = serial();
-    let root = tempfile::tempdir().unwrap();
-    let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "source");
-    let replaced = bundle.join("artifacts/open-radio-net");
-    fs::set_permissions(&replaced, fs::Permissions::from_mode(0o755)).unwrap();
-    fs::write(replaced, b"replaced").unwrap();
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    assert!(
-        apply(
-            &layout,
-            Provider::LinuxNet,
-            &bundle,
-            OPERATOR,
-            rustix::process::geteuid().as_raw(),
-            &mut TestEffects::passing(),
-        )
-        .is_err()
-    );
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "source");
+    fs.put(&bundle.path.join("artifacts/open-radio-net"), b"replaced")
+        .unwrap();
+    let error = try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("changed after preparation"), "{error}");
 
-    let root = tempfile::tempdir().unwrap();
-    let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "symlink");
-    let original = bundle.join("artifacts/open-radio-net");
-    fs::remove_file(&original).unwrap();
-    std::os::unix::fs::symlink("/bin/true", &original).unwrap();
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    assert!(
-        apply(
-            &layout,
-            Provider::LinuxNet,
-            &bundle,
-            OPERATOR,
-            rustix::process::geteuid().as_raw(),
-            &mut TestEffects::passing(),
-        )
-        .is_err()
-    );
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "symlink");
+    let original = bundle.path.join("artifacts/open-radio-net");
+    fs.remove_file(&original).unwrap();
+    fs.put(Path::new("/bin/true"), b"a program of the host")
+        .unwrap();
+    fs.create_symlink(Path::new("/bin/true"), &original)
+        .unwrap();
+    let error = try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("symbolic links"), "{error}");
 
-    let root = tempfile::tempdir().unwrap();
-    let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "partial");
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    fs::write(
-        root.path().join("usr/local/sbin/open-radio-net"),
-        b"unmanaged",
-    )
-    .unwrap();
-    assert!(
-        apply(
-            &layout,
-            Provider::LinuxNet,
-            &bundle,
-            OPERATOR,
-            rustix::process::geteuid().as_raw(),
-            &mut TestEffects::passing(),
-        )
-        .is_err()
-    );
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "partial");
+    fs.put(Path::new("/usr/local/sbin/open-radio-net"), b"unmanaged")
+        .unwrap();
+    assert!(try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs)).is_err());
 }
 
 #[test]
 fn manifest_traversal_operator_mismatch_and_writable_bundle_are_rejected() {
-    let _serial = serial();
-    let root = tempfile::tempdir().unwrap();
-    let (bundle_path, mut bundle) = make_bundle(root.path(), Provider::LinuxNet, "manifest");
+    let fs = system();
+    let (bundle_path, mut bundle) = make_bundle(&fs, Provider::LinuxNet, "manifest");
     bundle.artifacts[0].target = PathBuf::from("/usr/local/libexec/../escape");
     bundle.generation = bundle_hash(&bundle);
-    fs::write(
-        bundle_path.join("bundle.json"),
-        serde_json::to_vec(&bundle).unwrap(),
+    fs.put(
+        &bundle_path.path.join("bundle.json"),
+        &serde_json::to_vec(&bundle).unwrap(),
     )
     .unwrap();
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    assert!(
-        apply(
-            &layout,
-            Provider::LinuxNet,
-            &bundle_path,
-            OPERATOR,
-            rustix::process::geteuid().as_raw(),
-            &mut TestEffects::passing(),
-        )
-        .is_err()
-    );
+    let error = try_apply(&fs, &bundle_path, OPERATOR, &mut TestEffects::passing(&fs))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unexpected artifact declaration"), "{error}");
 
-    let root = tempfile::tempdir().unwrap();
-    let (bundle_path, _) = make_bundle(root.path(), Provider::LinuxNet, "operator");
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    assert!(
-        apply(
-            &layout,
-            Provider::LinuxNet,
-            &bundle_path,
-            "another_operator",
-            rustix::process::geteuid().as_raw(),
-            &mut TestEffects::passing(),
-        )
-        .is_err()
-    );
-    fs::set_permissions(&bundle_path, fs::Permissions::from_mode(0o777)).unwrap();
-    assert!(
-        apply(
-            &layout,
-            Provider::LinuxNet,
-            &bundle_path,
-            OPERATOR,
-            rustix::process::geteuid().as_raw(),
-            &mut TestEffects::passing(),
-        )
-        .is_err()
-    );
+    let fs = system();
+    let (bundle_path, _) = make_bundle(&fs, Provider::LinuxNet, "operator");
+    let error = try_apply(
+        &fs,
+        &bundle_path,
+        "another_operator",
+        &mut TestEffects::passing(&fs),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("provider contract is invalid"), "{error}");
+    for (path, mode, refusal) in [
+        (bundle_path.path.clone(), 0o777, "bundle directory"),
+        (
+            bundle_path.path.join("bundle.json"),
+            0o666,
+            "bundle manifest",
+        ),
+        (
+            bundle_path.path.join("artifacts"),
+            0o775,
+            "artifact directory",
+        ),
+    ] {
+        let before = fs.metadata(&path).unwrap().mode;
+        fs.set_mode(&path, mode).unwrap();
+        let error = try_apply(&fs, &bundle_path, OPERATOR, &mut TestEffects::passing(&fs))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(refusal), "{refusal}: {error}");
+        fs.set_mode(&path, before).unwrap();
+    }
+    // Another user's bundle is refused, however safe its modes.
+    fs.set_owner(&bundle_path.path, 1001, 1001).unwrap();
+    let error = try_apply(&fs, &bundle_path, OPERATOR, &mut TestEffects::passing(&fs))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("owned by the operator"), "{error}");
 }
 
 #[test]
 fn unmanaged_installation_requires_explicit_recovery_without_replacing_files() {
-    let _serial = serial();
-    let root = tempfile::tempdir().unwrap();
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    let stable = root.path().join("usr/local/sbin/open-radio-net");
-    fs::write(&stable, b"unmanaged helper").unwrap();
-    fs::set_permissions(&stable, fs::Permissions::from_mode(0o555)).unwrap();
-    let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "new");
-    let error = apply(
-        &layout,
-        Provider::LinuxNet,
-        &bundle,
-        OPERATOR,
-        rustix::process::geteuid().as_raw(),
-        &mut TestEffects::passing(),
-    )
-    .unwrap_err();
+    let fs = system();
+    let stable = Path::new("/usr/local/sbin/open-radio-net");
+    fs.put(stable, b"unmanaged helper").unwrap();
+    fs.set_mode(stable, 0o555).unwrap();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "new");
+    let error = try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs)).unwrap_err();
     assert!(error.to_string().contains("unmanaged fixture file"));
-    assert_eq!(fs::read(stable).unwrap(), b"unmanaged helper");
-    assert!(
-        !root
-            .path()
-            .join("var/lib/open-radio/fixture/linux-net/current")
-            .exists()
-    );
+    assert_eq!(fs.read(stable).unwrap(), b"unmanaged helper");
+    assert_eq!(fs.kind(&state("current")).unwrap(), None);
 }
 
 #[test]
 fn an_active_session_or_another_installation_refuses_an_upgrade() {
-    let _serial = serial();
-    let root = tempfile::tempdir().unwrap();
-    let (net_bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "net");
-    test_apply(
-        root.path(),
-        Provider::LinuxNet,
-        &net_bundle,
-        &mut TestEffects::passing(),
-    );
-    assert!(root.path().join("usr/local/sbin/open-radio-net").exists());
-
-    let lock_path = root
-        .path()
-        .join("var/lib/open-radio/fixture/linux-net/session.lock");
-    let lock = oer_tools_os_process::lock::FileLock::try_lock(
-        File::open(&lock_path).unwrap(),
-        &lock_path,
-        oer_tools_os_process::lock::Mode::Shared,
-        oer_tools_os_process::lock::Moved::Fixed,
-    )
-    .unwrap()
-    .unwrap();
-    let (upgrade, _) = make_bundle(root.path(), Provider::LinuxNet, "upgrade");
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    let error = apply(
-        &layout,
-        Provider::LinuxNet,
-        &upgrade,
-        OPERATOR,
-        rustix::process::geteuid().as_raw(),
-        &mut TestEffects::passing(),
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("active HIL session"));
-    drop(lock);
-
-    let install_lock_path = root.path().join("var/lib/open-radio/fixture/install.lock");
-    let install_lock = oer_tools_os_process::lock::FileLock::try_lock(
-        OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&install_lock_path)
-            .unwrap(),
-        &install_lock_path,
-        oer_tools_os_process::lock::Mode::Exclusive,
-        oer_tools_os_process::lock::Moved::Fixed,
-    )
-    .unwrap()
-    .unwrap();
-    let error = apply(
-        &layout,
-        Provider::LinuxNet,
-        &upgrade,
-        OPERATOR,
-        rustix::process::geteuid().as_raw(),
-        &mut TestEffects::passing(),
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(error.contains("another fixture installation"));
-    drop(install_lock);
+    let fs = system();
+    let (net_bundle, installed) = make_bundle(&fs, Provider::LinuxNet, "net");
+    passing_apply(&fs, &net_bundle);
+    let (upgrade, _) = make_bundle(&fs, Provider::LinuxNet, "upgrade");
+    for (busy, refusal) in [
+        (state("session.lock"), "active HIL session"),
+        (
+            PathBuf::from("/var/lib/open-radio/fixture/install.lock"),
+            "another fixture installation",
+        ),
+    ] {
+        let mut effects = TestEffects::passing(&fs);
+        effects.busy = vec![busy];
+        let before = written(&fs);
+        let error = try_apply(&fs, &upgrade, OPERATOR, &mut effects)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(refusal), "{error}");
+        // Nothing past the layout's directories, already there, is touched.
+        assert_eq!(written(&fs), before, "{refusal}");
+        assert!(effects.calls.is_empty(), "{refusal}: {:?}", effects.calls);
+        assert_eq!(
+            current(&fs),
+            PathBuf::from("generations").join(&installed.generation)
+        );
+    }
 }
 
 #[test]
 fn missing_launcher_is_incomplete_not_an_implicit_upgrade_path() {
-    let _serial = serial();
-    let root = tempfile::tempdir().unwrap();
-    let (first, _) = make_bundle(root.path(), Provider::LinuxNet, "installed");
-    test_apply(
-        root.path(),
-        Provider::LinuxNet,
-        &first,
-        &mut TestEffects::passing(),
-    );
-    let launcher = root
-        .path()
-        .join("usr/local/libexec/open-radio-net-launcher");
-    fs::remove_file(&launcher).unwrap();
-    let (upgrade, _) = make_bundle(root.path(), Provider::LinuxNet, "new");
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    let error = apply(
-        &layout,
-        Provider::LinuxNet,
-        &upgrade,
-        OPERATOR,
-        rustix::process::geteuid().as_raw(),
-        &mut TestEffects::passing(),
-    )
-    .unwrap_err();
+    let fs = system();
+    let (first, _) = make_bundle(&fs, Provider::LinuxNet, "installed");
+    passing_apply(&fs, &first);
+    let launcher = Path::new("/usr/local/libexec/open-radio-net-launcher");
+    fs.remove_file(launcher).unwrap();
+    let (upgrade, _) = make_bundle(&fs, Provider::LinuxNet, "new");
+    let error = try_apply(&fs, &upgrade, OPERATOR, &mut TestEffects::passing(&fs)).unwrap_err();
     assert!(error.to_string().contains("partial or inconsistent"));
-    assert!(!launcher.exists());
+    assert_eq!(fs.kind(launcher).unwrap(), None);
 }
 
 #[test]
 fn writable_or_symlinked_destination_and_writable_active_generation_are_rejected() {
-    let _serial = serial();
-    let root = tempfile::tempdir().unwrap();
-    let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "paths");
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    let state = root.path().join("var/lib/open-radio/fixture/linux-net");
-    fs::set_permissions(&state, fs::Permissions::from_mode(0o777)).unwrap();
-    assert!(
-        apply(
-            &layout,
-            Provider::LinuxNet,
-            &bundle,
-            OPERATOR,
-            rustix::process::geteuid().as_raw(),
-            &mut TestEffects::passing(),
-        )
-        .is_err()
-    );
-    fs::set_permissions(&state, fs::Permissions::from_mode(0o755)).unwrap();
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "paths");
+    fs.set_mode(Path::new(STATE), 0o777).unwrap();
+    assert!(try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs)).is_err());
+    fs.set_mode(Path::new(STATE), 0o755).unwrap();
 
-    let destination = root.path().join("usr/local/libexec");
-    fs::remove_dir(&destination).unwrap();
-    std::os::unix::fs::symlink(root.path().join("etc"), &destination).unwrap();
-    assert!(
-        apply(
-            &layout,
-            Provider::LinuxNet,
-            &bundle,
-            OPERATOR,
-            rustix::process::geteuid().as_raw(),
-            &mut TestEffects::passing(),
-        )
-        .is_err()
-    );
+    let destination = Path::new("/usr/local/libexec");
+    fs.remove_dir(destination).unwrap();
+    fs.create_symlink(Path::new("/etc"), destination).unwrap();
+    let error = try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("symlink"), "{error}");
 
-    let root = tempfile::tempdir().unwrap();
-    let (bundle, expected) = make_bundle(root.path(), Provider::LinuxNet, "active-mode");
-    let result = test_apply(
-        root.path(),
-        Provider::LinuxNet,
-        &bundle,
-        &mut TestEffects::passing(),
-    );
+    // A destination another user owns is refused.
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "owner");
+    fs.set_owner(Path::new("/usr/local/sbin"), OPERATOR_UID, 0)
+        .unwrap();
+    let error = try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not securely owned"), "{error}");
+
+    let fs = system();
+    let (bundle, expected) = make_bundle(&fs, Provider::LinuxNet, "active-mode");
+    let result = passing_apply(&fs, &bundle);
     assert_eq!(result.state, InstallState::SoftwareVerified);
-    let generation = root
-        .path()
-        .join("var/lib/open-radio/fixture/linux-net/generations")
-        .join(expected.generation);
-    fs::set_permissions(&generation, fs::Permissions::from_mode(0o777)).unwrap();
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    assert!(
-        apply(
-            &layout,
-            Provider::LinuxNet,
-            &bundle,
-            OPERATOR,
-            rustix::process::geteuid().as_raw(),
-            &mut TestEffects::passing(),
-        )
-        .is_err()
-    );
+    fs.set_mode(&state("generations").join(expected.generation), 0o777)
+        .unwrap();
+    assert!(try_apply(&fs, &bundle, OPERATOR, &mut TestEffects::passing(&fs)).is_err());
 }
 
 #[test]
 fn installed_provider_leases_survive_modeled_run_cleanup() {
-    let _serial = serial();
-    let root = tempfile::tempdir().unwrap();
-    let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "persistent-lease");
-    let result = test_apply(
-        root.path(),
-        Provider::LinuxNet,
-        &bundle,
-        &mut TestEffects::passing(),
-    );
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "persistent-lease");
+    let mut effects = TestEffects::passing(&fs);
+    let result = test_apply(&fs, &bundle, &mut effects);
     assert_eq!(result.state, InstallState::SoftwareVerified);
+    // The leases live with the installation, not in the volatile `/run`.
+    for (lease, _) in &effects.locked {
+        assert!(
+            lease.starts_with("/var/lib/open-radio/fixture"),
+            "{lease:?}"
+        );
+    }
 
-    fs::create_dir_all(root.path().join("run/unrelated-volatile-state")).unwrap();
-    fs::write(
-        root.path()
-            .join("run/unrelated-volatile-state/boot-volatile"),
-        b"modeled volatile state",
-    )
+    let volatile = Path::new("/run/unrelated-volatile-state/boot-volatile");
+    fs.put(volatile, b"modeled volatile state").unwrap();
+    fs.remove_file(volatile).unwrap();
+    fs.remove_dir(volatile.parent().unwrap()).unwrap();
+
+    let mut leases = Vec::new();
+    let (_, committed) = admit_at(&fs, Provider::LinuxNet, INSTALLER.0, INSTALLER.1, |lease| {
+        leases.push(lease.to_owned());
+        Ok(())
+    })
     .unwrap();
-    fs::remove_dir_all(root.path().join("run/unrelated-volatile-state")).unwrap();
-
-    let admission = crate::admission::test_support::admit(root.path(), Provider::LinuxNet).unwrap();
-    assert!(
-        admission
-            .artifact(ArtifactRole::NetworkHelper)
-            .unwrap()
-            .is_file()
+    assert_eq!(leases, [state("session.lock")]);
+    assert_eq!(
+        fs.kind(
+            &committed
+                .artifact(&fs, ArtifactRole::NetworkHelper)
+                .unwrap()
+        )
+        .unwrap(),
+        Some(Kind::File)
     );
-    drop(admission);
 
-    let (upgrade, _) = make_bundle(root.path(), Provider::LinuxNet, "after-run-cleanup");
-    let result = test_apply(
-        root.path(),
-        Provider::LinuxNet,
-        &upgrade,
-        &mut TestEffects::passing(),
-    );
+    let (upgrade, _) = make_bundle(&fs, Provider::LinuxNet, "after-run-cleanup");
+    let result = passing_apply(&fs, &upgrade);
     assert_eq!(result.state, InstallState::SoftwareVerified);
-    assert!(!root.path().join("run/unrelated-volatile-state").exists());
+    assert_eq!(
+        fs.kind(Path::new("/run/unrelated-volatile-state")).unwrap(),
+        None
+    );
+}
+
+/// An open lock or lease file, as its `fstat` answers.
+fn lock_metadata(mode: u32) -> Metadata {
+    Metadata {
+        kind: Kind::File,
+        len: 0,
+        mode,
+        uid: 0,
+        gid: 0,
+    }
+}
+
+#[test]
+fn a_lock_file_of_another_type_owner_or_mode_is_refused() {
+    let path = Path::new("/var/lib/open-radio/fixture/install.lock");
+    let lock = LockFile {
+        mode: 0o600,
+        uid: 0,
+        gid: 0,
+    };
+    assert!(lock_file(&lock_metadata(0o600), path, lock).is_ok());
+    for (metadata, why) in [
+        (lock_metadata(0o666), "mode"),
+        (lock_metadata(0o644), "mode"),
+        (
+            Metadata {
+                uid: OPERATOR_UID,
+                ..lock_metadata(0o600)
+            },
+            "user",
+        ),
+        (
+            Metadata {
+                gid: OPERATOR_UID,
+                ..lock_metadata(0o600)
+            },
+            "group",
+        ),
+        (
+            Metadata {
+                kind: Kind::Directory,
+                ..lock_metadata(0o600)
+            },
+            "kind",
+        ),
+    ] {
+        let error = lock_file(&metadata, path, lock).unwrap_err().to_string();
+        assert!(
+            error.contains("unsafe ownership or mode") && error.contains("install.lock"),
+            "{why}: {error}"
+        );
+    }
+}
+
+#[test]
+fn only_a_lock_file_this_open_created_takes_the_locks_mode() {
+    let path = Path::new("/var/lib/open-radio/fixture/install.lock");
+    let lock = LockFile {
+        mode: 0o644,
+        uid: 0,
+        gid: 0,
+    };
+    let fstat = |fs: &Memory| {
+        let fs = fs.clone();
+        move || fs.metadata(path)
+    };
+    // Created under a narrower umask, it is given the lock's mode.
+    let fs = Memory::new();
+    fs.put(path, b"").unwrap();
+    fs.set_mode(path, 0o600).unwrap();
+    let before = fs.asked(Operation::SetMode).len();
+    settle_lock(&fs, path, lock, Opened::Created, fstat(&fs)).unwrap();
+    assert_eq!(fs.metadata(path).unwrap().mode, 0o644);
+    assert_eq!(fs.asked(Operation::SetMode)[before..], [path]);
+    // One that was there keeps its mode, and is refused for it.
+    let fs = Memory::new();
+    fs.put(path, b"").unwrap();
+    fs.set_mode(path, 0o666).unwrap();
+    let before = fs.asked(Operation::SetMode).len();
+    let error = settle_lock(&fs, path, lock, Opened::Existing, fstat(&fs))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unsafe ownership or mode"), "{error}");
+    assert_eq!(fs.metadata(path).unwrap().mode, 0o666);
+    assert_eq!(fs.asked(Operation::SetMode).len(), before);
+    // A refused chmod is the answer, and no fstat follows it.
+    let fs = Memory::new();
+    fs.put(path, b"").unwrap();
+    fs.fail(Operation::SetMode, Fault::Refuse(Errno::PERM));
+    let error = settle_lock(&fs, path, lock, Opened::Created, || {
+        panic!("no fstat after a refused chmod")
+    })
+    .unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<io::Error>()
+            .map(io::Error::raw_os_error),
+        Some(Some(Errno::PERM.raw_os_error()))
+    );
 }
 
 #[test]
 fn admission_rejects_unsafe_persistent_lease_and_parent_metadata() {
-    let _serial = serial();
-    fn installed_root() -> (tempfile::TempDir, PathBuf) {
-        let root = tempfile::tempdir().unwrap();
-        let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "unsafe");
-        test_apply(
-            root.path(),
-            Provider::LinuxNet,
-            &bundle,
-            &mut TestEffects::passing(),
-        );
-        let lock = root
-            .path()
-            .join("var/lib/open-radio/fixture/linux-net/session.lock");
-        (root, lock)
+    // The open lease: a regular file of root's, mode 0644.
+    assert!(lease_file(&lock_metadata(0o644), Provider::LinuxNet, 0, 0).is_ok());
+    for metadata in [
+        lock_metadata(0o666),
+        lock_metadata(0o600),
+        Metadata {
+            kind: Kind::Directory,
+            ..lock_metadata(0o644)
+        },
+        Metadata {
+            uid: OPERATOR_UID,
+            ..lock_metadata(0o644)
+        },
+        Metadata {
+            gid: OPERATOR_UID,
+            ..lock_metadata(0o644)
+        },
+    ] {
+        let error = lease_file(&metadata, Provider::LinuxNet, 0, 0)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unsafe ownership or mode"), "{error}");
     }
+    // A lease an installation holds is refused until it is given back.
+    assert_eq!(granted(Some(7), Provider::LinuxNet).unwrap(), 7);
+    let error = granted(None::<()>, Provider::LinuxNet)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("is being updated"), "{error}");
 
-    let (root, lock) = installed_root();
-    fs::set_permissions(&lock, fs::Permissions::from_mode(0o666)).unwrap();
-    assert!(crate::admission::test_support::admit(root.path(), Provider::LinuxNet,).is_err());
-    let (upgrade, _) = make_bundle(root.path(), Provider::LinuxNet, "unsafe-upgrade");
-    let layout = Layout::test(root.path(), Provider::LinuxNet).unwrap();
-    assert!(
-        apply(
-            &layout,
-            Provider::LinuxNet,
-            &upgrade,
-            OPERATOR,
-            rustix::process::geteuid().as_raw(),
-            &mut TestEffects::passing(),
-        )
-        .is_err()
-    );
-    assert_eq!(
-        fs::metadata(&lock).unwrap().permissions().mode() & 0o777,
-        0o666
-    );
-
-    let (root, lock) = installed_root();
-    fs::remove_file(&lock).unwrap();
-    std::os::unix::fs::symlink("receipt.json", &lock).unwrap();
-    assert!(crate::admission::test_support::admit(root.path(), Provider::LinuxNet,).is_err());
-
-    let (root, lock) = installed_root();
-    fs::remove_file(&lock).unwrap();
-    fs::create_dir(&lock).unwrap();
-    assert!(crate::admission::test_support::admit(root.path(), Provider::LinuxNet,).is_err());
-
-    let (root, _) = installed_root();
-    let state = root.path().join("var/lib/open-radio/fixture/linux-net");
-    fs::set_permissions(&state, fs::Permissions::from_mode(0o777)).unwrap();
-    assert!(crate::admission::test_support::admit(root.path(), Provider::LinuxNet,).is_err());
+    // The directories above the lease, before it is opened.
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "unsafe");
+    passing_apply(&fs, &bundle);
+    for directory in [STATE, "/var/lib/open-radio/fixture"] {
+        fs.set_mode(Path::new(directory), 0o777).unwrap();
+        let mut opened = false;
+        let error = admit_at(&fs, Provider::LinuxNet, INSTALLER.0, INSTALLER.1, |_| {
+            opened = true;
+            Ok(())
+        })
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(!opened, "{directory}");
+        assert!(error.contains("unsafe type, ownership or mode"), "{error}");
+        fs.set_mode(Path::new(directory), 0o755).unwrap();
+    }
+    // The lease's own refusal ends the admission.
+    let error = admit_at(
+        &fs,
+        Provider::LinuxNet,
+        INSTALLER.0,
+        INSTALLER.1,
+        |_| -> crate::Result<()> { Err("no lease".into()) },
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    assert_eq!(error, "no lease");
+    assert!(admit(&fs).is_ok());
 }
 
 #[test]
 fn admission_rejects_pending_or_invalid_committed_state_without_fallback() {
-    let _serial = serial();
-    fn installed_root() -> tempfile::TempDir {
-        let root = tempfile::tempdir().unwrap();
-        let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "state");
-        test_apply(
-            root.path(),
-            Provider::LinuxNet,
-            &bundle,
-            &mut TestEffects::passing(),
-        );
-        root
+    fn installed_root() -> Memory {
+        let fs = system();
+        let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "state");
+        passing_apply(&fs, &bundle);
+        fs
     }
 
-    let root = installed_root();
-    let state = root.path().join("var/lib/open-radio/fixture/linux-net");
-    fs::remove_file(state.join("current")).unwrap();
-    assert!(crate::admission::test_support::admit(root.path(), Provider::LinuxNet,).is_err());
+    let fs = installed_root();
+    fs.remove_file(&state("current")).unwrap();
+    assert!(admit(&fs).is_err());
 
-    let root = installed_root();
-    let state = root.path().join("var/lib/open-radio/fixture/linux-net");
-    fs::remove_file(state.join("current")).unwrap();
-    fs::write(state.join("current"), b"generations/not-a-selector").unwrap();
-    assert!(crate::admission::test_support::admit(root.path(), Provider::LinuxNet,).is_err());
+    let fs = installed_root();
+    fs.remove_file(&state("current")).unwrap();
+    fs.put(&state("current"), b"generations/not-a-selector")
+        .unwrap();
+    assert!(admit(&fs).is_err());
 
-    let root = installed_root();
-    let state = root.path().join("var/lib/open-radio/fixture/linux-net");
-    std::os::unix::fs::symlink("missing", state.join("transaction.json")).unwrap();
-    let error = crate::admission::test_support::admit(root.path(), Provider::LinuxNet)
-        .err()
-        .unwrap()
-        .to_string();
+    let fs = installed_root();
+    fs.create_symlink(Path::new("missing"), &state("transaction.json"))
+        .unwrap();
+    let error = admit(&fs).err().unwrap().to_string();
     assert!(error.contains("recovery-required"));
 
-    let root = installed_root();
-    let receipt = root
-        .path()
-        .join("var/lib/open-radio/fixture/linux-net/receipt.json");
-    fs::set_permissions(&receipt, fs::Permissions::from_mode(0o644)).unwrap();
-    fs::write(&receipt, b"{}\n").unwrap();
-    fs::set_permissions(&receipt, fs::Permissions::from_mode(0o444)).unwrap();
-    assert!(crate::admission::test_support::admit(root.path(), Provider::LinuxNet,).is_err());
+    let fs = installed_root();
+    fs.put(&state("receipt.json"), b"{}\n").unwrap();
+    assert!(admit(&fs).is_err());
+
+    let fs = installed_root();
+    fs.set_owner(&state("receipt.json"), OPERATOR_UID, OPERATOR_UID)
+        .unwrap();
+    assert!(admit(&fs).is_err());
 }
 
 #[test]
 fn policy_never_grants_installer_or_runner() {
-    let _serial = serial();
-    let directory = tempfile::tempdir().unwrap();
-    let (_, bundle) = make_bundle(directory.path(), Provider::LinuxNet, "policy");
+    let fs = system();
+    let (_, bundle) = make_bundle(&fs, Provider::LinuxNet, "policy");
     let policy = String::from_utf8(policy_bytes(&bundle).unwrap()).unwrap();
     assert!(!policy.contains("fixture-install"));
     assert!(!policy.contains("cargo"));
@@ -1431,42 +1583,108 @@ fn policy_never_grants_installer_or_runner() {
 
 #[test]
 fn station_runtime_and_dhcp_provenance_are_admitted_by_their_generation_bytes() {
-    let _serial = serial();
-    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../target")
-        .canonicalize()
-        .expect("valid station artifact fixture");
-    let root = tempfile::tempdir_in(target).expect("valid station artifact fixture");
-    let (bundle, _) = make_bundle(root.path(), Provider::LinuxNet, "station");
-    test_apply(
-        root.path(),
-        Provider::LinuxNet,
-        &bundle,
-        &mut TestEffects::passing(),
-    );
-    let lease = crate::admission::test_support::admit(root.path(), Provider::LinuxNet)
-        .expect("valid station artifact fixture");
+    let fs = system();
+    let (bundle, _) = make_bundle(&fs, Provider::LinuxNet, "station");
+    passing_apply(&fs, &bundle);
+    let lease = admit(&fs).expect("valid station artifact fixture");
     for role in [
         ArtifactRole::NetworkClient,
         ArtifactRole::Udhcpc,
         ArtifactRole::UdhcpcProvenance,
     ] {
         let path = lease
-            .artifact(role)
+            .artifact(&fs, role)
             .expect("valid station artifact fixture");
-        let original = fs::read(&path).expect("valid station artifact fixture");
-        let mode = fs::metadata(&path)
-            .expect("valid station artifact fixture")
-            .permissions();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
-            .expect("valid station artifact fixture");
-        fs::write(&path, b"changed artifact").expect("valid station artifact fixture");
-        fs::set_permissions(&path, mode.clone()).expect("valid station artifact fixture");
-        assert!(lease.artifact(role).is_err());
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
-            .expect("valid station artifact fixture");
-        fs::write(&path, original).expect("valid station artifact fixture");
-        fs::set_permissions(&path, mode).expect("valid station artifact fixture");
-        assert!(lease.artifact(role).is_ok());
+        let original = fs.read(&path).expect("valid station artifact fixture");
+        fs.put(&path, b"changed artifact").unwrap();
+        assert!(lease.artifact(&fs, role).is_err());
+        fs.put(&path, &original).unwrap();
+        assert!(lease.artifact(&fs, role).is_ok());
+        let mode = fs.metadata(&path).unwrap().mode;
+        fs.set_mode(&path, 0o755).unwrap();
+        assert!(lease.artifact(&fs, role).is_err());
+        fs.set_mode(&path, mode).unwrap();
+        assert!(lease.artifact(&fs, role).is_ok());
+    }
+}
+
+#[test]
+fn only_a_root_owned_hostapd_pid_file_names_the_running_hostapd() {
+    let root = Metadata {
+        kind: Kind::File,
+        len: 5,
+        mode: 0o644,
+        uid: 0,
+        gid: 0,
+    };
+    assert!(hostapd_pid_file(&root).is_ok());
+    for metadata in [
+        Metadata {
+            mode: 0o664,
+            ..root
+        },
+        Metadata {
+            mode: 0o646,
+            ..root
+        },
+        Metadata {
+            uid: OPERATOR_UID,
+            ..root
+        },
+        Metadata {
+            gid: OPERATOR_UID,
+            ..root
+        },
+        Metadata {
+            kind: Kind::Other,
+            ..root
+        },
+    ] {
+        let error = hostapd_pid_file(&metadata).unwrap_err().to_string();
+        assert!(error.contains("unsafe ownership or mode"), "{error}");
+    }
+    assert_eq!(hostapd_pid(b"4242\n").unwrap(), 4242);
+    for text in [&b""[..], b"four", b"-1", b"4242 4243", b"\xff42"] {
+        let error = hostapd_pid(text).unwrap_err().to_string();
+        assert!(error.contains("malformed"), "{text:?}: {error}");
+    }
+    assert!(hostapd_idle(false).is_ok());
+    let error = hostapd_idle(true).unwrap_err().to_string();
+    assert!(error.contains("running hostapd"), "{error}");
+}
+
+#[test]
+fn only_a_root_owned_visudo_nobody_else_writes_validates_the_policy() {
+    let visudo = Metadata {
+        kind: Kind::File,
+        len: 1,
+        mode: 0o755,
+        uid: 0,
+        gid: 0,
+    };
+    assert!(trusted_visudo(&visudo).is_ok());
+    for metadata in [
+        Metadata {
+            mode: 0o775,
+            ..visudo
+        },
+        Metadata {
+            mode: 0o757,
+            ..visudo
+        },
+        Metadata {
+            uid: OPERATOR_UID,
+            ..visudo
+        },
+        Metadata {
+            gid: OPERATOR_UID,
+            ..visudo
+        },
+        Metadata {
+            kind: Kind::Directory,
+            ..visudo
+        },
+    ] {
+        assert!(trusted_visudo(&metadata).is_err(), "{metadata:?}");
     }
 }

@@ -3,20 +3,27 @@
 `oer-tools-os-durable` owns the file primitives every repository tool shares.
 Each one that touches a file takes the file system as a value its caller
 passes (`FileSystem`, object-safe, stateless, answering the kernel's
-`io::Error`; `kind` answers what a path names, `None` only for `ENOENT`,
-and keeps every other error): `Host`, std's and the kernel's, in
-production, and `Memory`
-(feature `test-support`) in a test. `Memory` is a tree of directories and
-files in the test's memory that answers each operation with the kernel's
-error numbers; a test fails a chosen operation (`fail`, `fail_after`: a
-refusal with an errno, or a write cut short), reads the paths each
-operation was asked for (`asked`) and crashes it (`crash`), which keeps a
-file's content as its handle last synced it and a directory's names as it
-was last synced. Its new files and directories take their mode less a
-umask of 0o022. Its symbolic links (`symlink`) are followed as the kernel
-follows them, `..` included, and a resolution past 40 links is refused
-(`ELOOP`, `path_resolution(7)`); it has no owners, and a directory's names
-(`read_dir`) come sorted, where the host gives the kernel's order.
+`io::Error`; `kind` answers what a path names, through a symbolic link,
+`None` only for `ENOENT` (a dangling link included), and keeps every other
+error; only `symlink_metadata` answers a link itself): `Host`, std's and
+the kernel's, in production, and `Memory` (feature `test-support`) in a
+test. `Host` makes one call of std or the kernel per operation and decides
+nothing; it is the thin line to the disk, and no test reaches it.
+`Memory` is a tree of directories, files and symbolic links in the test's
+memory that answers each operation with the kernel's error numbers; a test
+fails a chosen operation (`fail`, `fail_after`: a refusal with an errno,
+or a write cut short), reads the paths each operation was asked for
+(`asked`) and crashes it (`crash`), which keeps a file's content as its
+handle last synced it and a directory's names as it was last synced. Its
+new files and directories take their mode less a umask of 0o022, and each
+node has an owner, `OWNER` (0:0) until `set_owner` gives it away. It has
+one caller, who may do anything: no mode or owner refuses an operation,
+and a refusal is a `fail`. Its symbolic links (`symlink`,
+`create_symlink`) are followed as the kernel follows them, `..` included,
+and a resolution past 40 links is refused (`ELOOP`, `path_resolution(7)`);
+a directory's names (`read_dir`) come sorted, where the host gives the
+kernel's order. The module's doc lists the rest of its differences from
+the host.
 
 - `atomic_write` and `atomic_json` replace a file atomically (the missing
   directories created and each synced in the one that holds it, a

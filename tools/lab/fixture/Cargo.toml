@@ -21,6 +21,7 @@ sha2 = { workspace = true }
 tempfile = { workspace = true }
 
 [dev-dependencies]
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 oer-portable-clock = { path = "../../../portable/clock" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
