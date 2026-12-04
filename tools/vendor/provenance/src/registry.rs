@@ -231,7 +231,7 @@ impl Found {
 /// file inventory; every file for `""`) and their `SOURCE` blocks.
 fn production_words(
     scan: &Scan<'_>,
-    repo: &crate::files::Files,
+    repo: &crate::files::Files<'_>,
     directory: &str,
     found: &mut Found,
 ) -> Result<()> {
@@ -290,8 +290,11 @@ fn production_words(
 /// The function names of the platform's ROM summaries at `path`: each one
 /// cites its function whatever the name's shape (`memset` is code there, not
 /// prose). No file, no names.
-fn summary_names(path: &Path) -> Result<BTreeSet<String>> {
-    let Ok(text) = std::fs::read_to_string(path) else {
+fn summary_names(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: &Path,
+) -> Result<BTreeSet<String>> {
+    let Ok(text) = oer_tools_os_durable::inputs::Inputs::default().read_to_string(fs, path) else {
         return Ok(BTreeSet::new());
     };
     let table: toml::Table =
@@ -381,7 +384,7 @@ fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Resu
     let scanned = Project::new(root, chip)?;
     let citable = citable_chips(root)?;
     let mut found = Found::default();
-    let repo = crate::files::Files::load(parent, root)?;
+    let repo = crate::files::Files::load(parent, &oer_tools_os_durable::Host, root)?;
     for directory in PRODUCTION {
         production_words(
             &Scan {
@@ -430,7 +433,7 @@ fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Resu
         && let Some(summaries) = rom.summaries
     {
         rom_summary_citations(
-            summary_names(&root.join(summaries))?,
+            summary_names(&oer_tools_os_durable::Host, &root.join(summaries))?,
             &rom.elf,
             &mut qualified,
         );

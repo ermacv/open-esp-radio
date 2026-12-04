@@ -9,7 +9,8 @@
 //! Run this exhaustive check explicitly with
 //! `cargo test -p oer-tools-analysis-riscv-decode --test llvm_reference -- --ignored`.
 //! It uses only the pinned toolchain's llvm-tools component, with no
-//! environment override, and writes probes into its own temporary directory.
+//! environment override, and hands it the probes through a pipe: no file is
+//! written.
 #![cfg_attr(
     test,
     expect(
@@ -26,7 +27,11 @@
 )]
 
 use oer_tools_analysis_riscv_decode::{Extensions, decode};
-use std::{fs, path::PathBuf, process::Command};
+use std::{
+    io::Write as _,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
 
 const ATTRIBUTES: &str = "+m,+a,+f,+c,+zba,+zbb,+zbs,+zcb,+zcmp";
 
@@ -90,14 +95,29 @@ fn elf(code: &[u8]) -> Vec<u8> {
 /// LLVM's text for each probe, by probe index: every probe occupies `slot`
 /// bytes.
 fn disassemble(code: &[u8], slot: usize) -> Vec<Option<String>> {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("probes.o");
-    fs::write(&path, elf(code)).unwrap();
-    let output = Command::new(objdump())
-        .args(["-d", "-M", "no-aliases", &format!("--mattr={ATTRIBUTES}")])
-        .arg(&path)
-        .output()
+    let mut child = Command::new(objdump())
+        .args([
+            "-d",
+            "-M",
+            "no-aliases",
+            &format!("--mattr={ATTRIBUTES}"),
+            "-",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .expect("llvm-objdump runs");
+    let mut input = child.stdin.take().expect("the probes' pipe");
+    let probes = elf(code);
+    // The pipe is written beside the reads of its answer, so neither side
+    // waits for the other's buffer.
+    let writer = std::thread::spawn(move || input.write_all(&probes));
+    let output = child.wait_with_output().expect("llvm-objdump answers");
+    writer
+        .join()
+        .unwrap()
+        .expect("the probes reach llvm-objdump");
     assert!(
         output.status.success(),
         "{}",

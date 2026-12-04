@@ -94,8 +94,7 @@ mod tests {
 
     #[test]
     fn this_checkout_registers_functions() {
-        let repository = crate::artifacts::repository();
-        let root = repository.path();
-        assert!(!registered(root, "esp32s31").unwrap().is_empty());
+        let registry = include_str!("../../../../chips/esp32s31/vendor/facts/provenance.toml");
+        assert!(!parse(registry).unwrap().is_empty());
     }
 }

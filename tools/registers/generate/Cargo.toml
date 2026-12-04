@@ -17,6 +17,8 @@ oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-analysis-blobray-domain = { path = "../../analysis/blobray-domain" }
 oer-tools-analysis-blobray-application = { path = "../../analysis/blobray-application" }
+oer-tools-os-clock = { path = "../../os/clock" }
+oer-portable-clock = { path = "../../../portable/clock" }
 oer-tools-analysis-riscv-lift = { path = "../../analysis/riscv-lift" }
 oer-tools-analysis-riscv-model = { path = "../../analysis/riscv-model" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }

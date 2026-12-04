@@ -95,16 +95,15 @@ mod tests {
 
     #[test]
     fn paths_follow_the_chip_directory() {
-        let repository = root();
-        let root = repository.path();
-        for name in supported(root).unwrap() {
-            let Ok(chip) = Project::new(root, &name) else {
-                continue;
-            };
-            assert!(root.join(chip.artifacts()).exists());
+        for name in ["esp32c5", "esp32s31"] {
+            let chip = Project(name.to_owned());
             assert_eq!(
                 chip.artifacts(),
                 format!("chips/{name}/vendor/artifacts.toml")
+            );
+            assert_eq!(
+                chip.provenance_registry(),
+                format!("chips/{name}/vendor/facts/provenance.toml")
             );
         }
     }

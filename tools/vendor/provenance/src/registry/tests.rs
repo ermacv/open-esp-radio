@@ -1,4 +1,5 @@
 use super::*;
+use oer_tools_os_durable::Memory;
 
 #[test]
 fn identifiers_skip_short_words_and_numbers() {
@@ -34,10 +35,10 @@ fn identifiers_skip_short_words_and_numbers() {
 
 #[test]
 fn only_comment_blocks_opened_by_the_marker_are_cited() {
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(
-        directory.path().join("a.rs"),
-        "// Unrelated rcGetRate prose.\n\
+    let fs = Memory::new();
+    fs.put(
+        &Path::new(ROOT).join("chip-a/a.rs"),
+        b"// Unrelated rcGetRate prose.\n\
          fn x() {}\n\
          /// SOURCE: complete\n\
          /// `hal_mac_tx_set_ppdu` body.\n\
@@ -45,10 +46,7 @@ fn only_comment_blocks_opened_by_the_marker_are_cited() {
          // rcUpdateRate after the block\n",
     )
     .unwrap();
-    let chip_dir = directory.path().join("chip-a");
-    std::fs::create_dir(&chip_dir).unwrap();
-    std::fs::rename(directory.path().join("a.rs"), chip_dir.join("a.rs")).unwrap();
-    let words = scan(directory.path(), "chip-a").0;
+    let words = scan(&fs, "chip-a").0;
     assert!(words.contains("hal_mac_tx_set_ppdu"));
     assert!(!words.contains("rcGetRate"));
     assert!(!words.contains("rcUpdateRate"));
@@ -62,27 +60,28 @@ fn supported() -> Vec<String> {
 /// references.
 #[test]
 fn another_chips_directory_is_not_scanned() {
-    let directory = tempfile::tempdir().unwrap();
+    let fs = Memory::new();
     for (chip, symbol) in [
         ("chip-a", "bt_bb_v2_init_cmplx"),
         ("chip-b", "ieee802154_txon_delay_set"),
     ] {
-        let crate_dir = directory.path().join("hardware").join(chip);
-        std::fs::create_dir_all(&crate_dir).unwrap();
-        std::fs::write(
-            crate_dir.join("a.rs"),
-            format!("// SOURCE: `{symbol}` body.\nfn x() {{}}\n"),
+        fs.put(
+            &Path::new(ROOT).join("hardware").join(chip).join("a.rs"),
+            format!("// SOURCE: `{symbol}` body.\nfn x() {{}}\n").as_bytes(),
         )
         .unwrap();
     }
-    let (words, problems) = scan(directory.path(), "chip-a");
+    let (words, problems) = scan(&fs, "chip-a");
     assert!(words.contains("bt_bb_v2_init_cmplx"));
     assert!(!words.contains("ieee802154_txon_delay_set"));
     assert!(problems.is_empty(), "{problems:?}");
 }
 
-/// Words and violations of a scan of `chip` under `directory`.
-fn scan(directory: &Path, chip: &str) -> (BTreeSet<String>, Vec<String>) {
+/// The tree a scan reads in memory.
+const ROOT: &str = "/checkout";
+
+/// Words and violations of a scan of `chip` under [`ROOT`] in `fs`.
+fn scan(fs: &Memory, chip: &str) -> (BTreeSet<String>, Vec<String>) {
     let supported = supported();
     let mut found = Found::default();
     production_words(
@@ -91,7 +90,7 @@ fn scan(directory: &Path, chip: &str) -> (BTreeSet<String>, Vec<String>) {
             supported: &supported,
             citable: &supported,
         },
-        &crate::files::Files::from_dir(directory).unwrap(),
+        &crate::files::Files::from_dir(fs, Path::new(ROOT)).unwrap(),
         "",
         &mut found,
     )
@@ -106,16 +105,16 @@ fn scan(directory: &Path, chip: &str) -> (BTreeSet<String>, Vec<String>) {
 /// A chip-neutral block cites only the chips it names, and names at least one.
 #[test]
 fn neutral_blocks_cite_the_chips_they_name() {
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(
-        directory.path().join("a.rs"),
-        "// SOURCE(chip-a): `bt_bb_v2_init_cmplx`\nfn x() {}\n\
+    let fs = Memory::new();
+    fs.put(
+        &Path::new(ROOT).join("a.rs"),
+        b"// SOURCE(chip-a): `bt_bb_v2_init_cmplx`\nfn x() {}\n\
          // SOURCE(chip-a,chip-b)[TAG]: `phy_get_data_sat`\nfn y() {}\n\
          // SOURCE: `phy_i2c_init1`\nfn z() {}\n",
     )
     .unwrap();
-    let (dut, s31_problems) = scan(directory.path(), "chip-a");
-    let (peer, c5_problems) = scan(directory.path(), "chip-b");
+    let (dut, s31_problems) = scan(&fs, "chip-a");
+    let (peer, c5_problems) = scan(&fs, "chip-b");
     assert!(dut.contains("bt_bb_v2_init_cmplx") && dut.contains("phy_get_data_sat"));
     assert!(!peer.contains("bt_bb_v2_init_cmplx") && peer.contains("phy_get_data_sat"));
     assert!(!dut.contains("phy_i2c_init1") && !peer.contains("phy_i2c_init1"));
@@ -133,10 +132,10 @@ fn neutral_blocks_cite_the_chips_they_name() {
 /// define a function it names; a block citing only a standard passes.
 #[test]
 fn an_untagged_neutral_block_fails_only_the_chips_it_cites() {
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(
-        directory.path().join("a.rs"),
-        "// SOURCE: `phy_i2c_init1` body\nfn x() {}\n\
+    let fs = Memory::new();
+    fs.put(
+        &Path::new(ROOT).join("a.rs"),
+        b"// SOURCE: `phy_i2c_init1` body\nfn x() {}\n\
          // SOURCE: IEEE Std 802.11-2020 12.7.1.6.2 (KDF)\nfn y() {}\n",
     )
     .unwrap();
@@ -148,7 +147,7 @@ fn an_untagged_neutral_block_fails_only_the_chips_it_cites() {
             supported: &supported,
             citable: &supported,
         },
-        &crate::files::Files::from_dir(directory.path()).unwrap(),
+        &crate::files::Files::from_dir(&fs, Path::new(ROOT)).unwrap(),
         "",
         &mut found,
     )
@@ -213,21 +212,21 @@ fn accepting_reports_how_the_fingerprint_moves() {
 
 #[test]
 fn rom_summaries_cite_their_functions_whatever_the_name_s_shape() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("functions.toml");
-    assert!(summary_names(&path).unwrap().is_empty());
-    std::fs::write(
-        &path,
-        "[[function]]\nname = \"memset\"\naddress = 1\nframe = 0\n",
+    let fs = Memory::new();
+    let path = Path::new("/checkout/chips/chip-a/facts/rom/functions.toml");
+    assert!(summary_names(&fs, path).unwrap().is_empty());
+    fs.put(
+        path,
+        b"[[function]]\nname = \"memset\"\naddress = 1\nframe = 0\n",
     )
     .unwrap();
     // A plain lowercase word is prose in a SOURCE block, a citation here.
     assert_eq!(
-        summary_names(&path).unwrap(),
+        summary_names(&fs, path).unwrap(),
         BTreeSet::from(["memset".to_owned()])
     );
-    std::fs::write(&path, "[[function]]\naddress = 1\n").unwrap();
-    assert!(summary_names(&path).is_err());
+    fs.put(path, b"[[function]]\naddress = 1\n").unwrap();
+    assert!(summary_names(&fs, path).is_err());
 }
 
 #[test]

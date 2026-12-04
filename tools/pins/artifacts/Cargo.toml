@@ -20,4 +20,5 @@ oer-tools-os-durable = { path = "../../os/durable" }
 workspace = true
 
 [dev-dependencies]
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 tempfile = { workspace = true }

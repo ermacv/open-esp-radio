@@ -11,6 +11,7 @@ readme = "README.md"
 
 [dependencies]
 oer-tools-os-process = { path = "../../os/process" }
+oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-analysis-function-identity = { path = "../../analysis/function-identity" }
@@ -19,7 +20,7 @@ oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
 toml = { workspace = true }
 
 [dev-dependencies]
-tempfile = { workspace = true }
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 
 [lints]
 workspace = true

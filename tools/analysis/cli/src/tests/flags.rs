@@ -1,20 +1,11 @@
 //! `--pointer-chains` and `--analyze-named` through the command line, on one
 //! relocatable object built here.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::expect_used,
-        clippy::indexing_slicing,
-        reason = "test code: the helpers outside `#[test]` functions may panic"
-    )
-)]
 use object::{
     Architecture, BinaryFormat, Endianness, RelocationFlags, SectionKind, SymbolFlags, SymbolKind,
     SymbolScope,
     write::{Object, Relocation, Symbol, SymbolSection},
 };
 use serde_json::Value;
-use std::process::Command;
 
 /// `through_pointer` reads the field at 212 of the pointer stored in `ptr`;
 /// `reader` and `other` each read one absolute word.
@@ -93,22 +84,18 @@ fn fixture() -> Vec<u8> {
     object.write().expect("fixture ELF")
 }
 
-fn blobray(arguments: &[&str]) -> std::process::Output {
-    let temp = tempfile::tempdir().expect("temporary directory");
-    let path = temp.path().join("fixture.o");
-    std::fs::write(&path, fixture()).expect("fixture");
-    let input = format!("fixture={}", path.display());
-    let mut command = Command::new(env!("CARGO_BIN_EXE_blobray"));
-    command.args(["--format", "json"]);
+/// `blobray --format json COMMAND --input fixture=fixture.o REST`.
+fn blobray(arguments: &[&str]) -> super::Output {
     let (name, rest) = arguments.split_first().expect("a command");
-    command.args([name, "--input", input.as_str()]).args(rest);
-    command.output().expect("blobray runs")
+    let mut words = vec!["--format", "json", name, "--input", "fixture=fixture.o"];
+    words.extend(rest);
+    super::blobray(&words, &[("fixture.o", &fixture())])
 }
 
 fn document(arguments: &[&str]) -> Value {
     let output = blobray(arguments);
     assert!(
-        output.status.success(),
+        output.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -189,16 +176,16 @@ fn a_named_analysis_analyzes_the_named_function_alone() {
 #[test]
 fn a_named_analysis_without_a_name_is_refused() {
     let output = blobray(&["register-accesses", "--analyze-named"]);
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status, 2);
 }
 
 fn help(command: &str) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_blobray"))
-        .args([command, "--help"])
-        .output()
-        .expect("blobray runs");
-    assert!(output.status.success());
-    String::from_utf8(output.stdout).expect("help text")
+    use clap::CommandFactory as _;
+    super::Cli::command()
+        .find_subcommand_mut(command)
+        .expect("the command")
+        .render_long_help()
+        .to_string()
 }
 
 #[test]

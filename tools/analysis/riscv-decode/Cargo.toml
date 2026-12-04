@@ -11,9 +11,6 @@ description = "RV32 instruction decoding over rv-asm with the F, Zicsr, Zba, Zbb
 [dependencies]
 rv-asm = { workspace = true }
 
-[dev-dependencies]
-tempfile = { workspace = true }
-
 [lints]
 workspace = true
 
