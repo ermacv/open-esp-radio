@@ -100,13 +100,12 @@ pub struct PcRelativeUse {
     pub unknown: Option<UnknownUse>,
 }
 
-/// Prepared once for both resolvers and diagnostics. Borrowing the image,
+/// Prepared once for the resolver and diagnostics. Borrowing the image,
 /// analysis and types prevents mixing DIE/section identities across ELFs.
 pub struct FunctionPointerAudit<'a, 'elf> {
     pub(super) image: &'a ImageFacts<'elf>,
     pub(super) analysis: &'a Analysis,
     pub(super) types: &'a TypeFacts,
-    pub(super) locations: Locations,
     pub(super) uses: BTreeMap<u32, Vec<AddressUseAudit>>,
     pc_relative: Vec<PcRelativeUse>,
 }
@@ -403,7 +402,6 @@ pub fn audit_function_addresses<'a, 'elf>(
         image,
         analysis,
         types,
-        locations,
         uses,
         pc_relative,
     })

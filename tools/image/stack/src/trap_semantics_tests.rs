@@ -1,6 +1,6 @@
 use super::*;
 use oer_tools_analysis_riscv_analysis::{
-    FunctionInput, PreparedReferences, research, writes::closes_local_graph,
+    FunctionInput, PreparedReferences, research, closes_local_graph,
 };
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;

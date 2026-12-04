@@ -95,9 +95,8 @@ fn with_audit_of(
     .unwrap();
 }
 
-fn assert_both(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candidate: bool) {
+fn assert_global(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candidate: bool) {
     let global = function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
-    let typed = typed_function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
     let site = |name| {
         analysis.functions[&named(analysis, name)]
             .transfers
@@ -107,8 +106,6 @@ fn assert_both(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candid
             .site
     };
     let global = global.get(site("global")).expect("global field");
-    let typed = typed.get(site("_start")).expect("local field");
-    assert_eq!(global.targets, typed.targets);
     assert_eq!(
         global.targets.contains(&named(analysis, "different")),
         candidate
@@ -149,27 +146,16 @@ fn a_pc_relative_address_reaches_a_typed_word_store() {
             assert_eq!(proof.stores.len(), 1);
             assert!(proof.barrier.is_none());
         }
-        assert_both(analysis, audit, false);
+        assert_global(analysis, audit, false);
         Ok(())
     });
 }
 
-/// Everything the audit and both resolvers answer, in one comparable form.
-fn answers(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>) -> String {
+/// Everything the audit and the resolver answer, in one comparable form.
+fn answers(audit: &FunctionPointerAudit<'_, '_>) -> String {
     let global = function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
-    let typed = typed_function_pointer_resolutions(audit, &mut ledger(), &mut || Ok(())).unwrap();
-    let mut loads = Vec::new();
-    for facts in analysis.functions.values() {
-        for load in facts.target_loads.values().flatten() {
-            loads.push(
-                audit
-                    .load_field(facts.function.address, load.site, &mut || Ok(()))
-                    .unwrap(),
-            );
-        }
-    }
     format!(
-        "{:?}\n{:?}\n{global:?}\n{typed:?}\n{loads:?}",
+        "{:?}\n{:?}\n{global:?}",
         audit.uses().collect::<Vec<_>>(),
         audit.pc_relative_uses()
     )
@@ -213,12 +199,12 @@ fn a_store_through_a_moved_base_keeps_the_location_of_its_alias() {
                 .flatten()
                 .any(|location| { location.start <= store.site && store.site < location.end })
         );
-        filtered = answers(analysis, audit);
+        filtered = answers(audit);
         Ok(())
     });
     let (_, every) = every_pc_debug(&elf);
-    with_audit_of(&elf, &every, |_, analysis, audit| {
-        assert_eq!(answers(analysis, audit), filtered);
+    with_audit_of(&elf, &every, |_, _, audit| {
+        assert_eq!(answers(audit), filtered);
         Ok(())
     });
 }
@@ -353,7 +339,7 @@ fn assert_barrier(elf: &[u8], reason: UnknownUse) {
                 .any(|u| matches!(u.evidence, StorageEvidence::Typed(_))),
             "known static storage must remain alongside the unknown use"
         );
-        assert_both(analysis, audit, true);
+        assert_global(analysis, audit, true);
         Ok(())
     });
 }
@@ -394,7 +380,7 @@ fn label_identity_pairs_nonadjacent_uses_even_with_equal_symbol_names() {
                 > image.address_uses()[p.high.unwrap()].relocation.at + 4
         );
         assert_eq!(p.target, Some(function));
-        assert_both(analysis, audit, false);
+        assert_global(analysis, audit, false);
         Ok(())
     });
 }
@@ -444,7 +430,7 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
                 audit.uses().all(|(function, _)| function != owner),
                 "an AUIPC label is not an address use of its containing function"
             );
-            assert_both(analysis, audit, true);
+            assert_global(analysis, audit, true);
             Ok(())
         });
     }
@@ -547,7 +533,7 @@ fn an_unknown_store_or_another_unknown_use_blocks_both_resolvers_exclusion() {
             uses.iter()
                 .any(|u| matches!(u.evidence, StorageEvidence::Unknown(_)))
         );
-        assert_both(analysis, audit, true);
+        assert_global(analysis, audit, true);
         Ok(())
     });
 }
@@ -576,7 +562,7 @@ fn equal_numeric_addresses_in_distinct_elfs_cannot_share_pair_or_type_facts() {
     })
     .unwrap();
     with_audit(&second, |_, analysis, audit| {
-        assert_both(analysis, audit, false);
+        assert_global(analysis, audit, false);
         Ok(())
     });
 }

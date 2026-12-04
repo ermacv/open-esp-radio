@@ -8,8 +8,6 @@ use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 
 mod alignment;
-mod contextual;
-mod word;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Value {
@@ -968,13 +966,10 @@ pub(super) fn analyze(
         None,
         false,
         false,
-        None,
-        None,
         &mut AdmittedVec::new(memory),
         edges
             .iter()
-            .all(|edge| writes::closes_local_edge(edge.target, edge.relation, edge.external)),
-        None,
+            .all(|edge| closes_local_edge(edge.target, edge.relation, edge.external)),
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -990,11 +985,8 @@ pub(super) fn analyze_with<'m>(
     abi: Option<CallAbi>,
     symbolic_spills: bool,
     relocated_loads: bool,
-    stack_calls: Option<&writes::StackCalls<'_>>,
-    stack_context: Option<&crate::stack_context::StackContext<'_>>,
     noreturn: &mut AdmittedVec<'_, u64>,
     closed_graph: bool,
-    context: Option<&mut writes::context::ContextRun<'_, 'm>>,
 ) -> Result<(SemanticSummary, [u64; 2])> {
     let symbols = Symbols::new(if symbolic { nodes.len() } else { 0 }, memory, control)?;
     analyze_with_symbols(
@@ -1009,11 +1001,8 @@ pub(super) fn analyze_with<'m>(
         abi,
         symbolic_spills,
         relocated_loads,
-        stack_calls,
-        stack_context,
         noreturn,
         closed_graph,
-        context,
         symbols,
     )
 }
@@ -1031,11 +1020,8 @@ fn analyze_with_symbols<'m, 's>(
     abi: Option<CallAbi>,
     symbolic_spills: bool,
     relocated_loads: bool,
-    stack_calls: Option<&'s writes::StackCalls<'s>>,
-    stack_context: Option<&'s crate::stack_context::StackContext<'s>>,
     noreturn: &mut AdmittedVec<'_, u64>,
     closed_graph: bool,
-    context: Option<&mut writes::context::ContextRun<'_, 'm>>,
     mut symbols: Symbols<'s>,
 ) -> Result<(SemanticSummary, [u64; 2])> {
     control.phase(RunPhase::AnalyzeValues)?;
@@ -1062,16 +1048,6 @@ fn analyze_with_symbols<'m, 's>(
     symbols.symbolic_spills = symbolic_spills;
     symbols.relocated_loads = relocated_loads;
     symbols.memory_words = symbolic_spills && closed_graph;
-    // Saved call proofs require all incoming paths to be modeled again in
-    // this run. Reuse the current graph's shared closure result, including
-    // decode gaps, before either fixed-point or emission-time application.
-    symbols.stack_calls = match stack_calls {
-        Some(calls) if closed_graph && calls.current_context(input, stack_context, control)? => {
-            Some(calls)
-        }
-        _ => None,
-    };
-    symbols.stack_context = stack_context;
     let mut states = reserve_vec::<Option<State>>(nodes.len())?;
     states.resize(nodes.len(), None);
     let mut queued = reserve_vec::<bool>(nodes.len())?;
@@ -1192,38 +1168,6 @@ fn analyze_with_symbols<'m, 's>(
         memory,
         control,
     )?;
-    if let Some(context) = context {
-        context.proof = contextual::analyze(
-            context.context,
-            closed_graph,
-            input,
-            nodes,
-            edges,
-            &operations,
-            &states,
-            &relations,
-            isa,
-            &mut symbols,
-            memory,
-            control,
-        )?;
-        if let Some(query) = context.query {
-            context.word = word::analyze(
-                context.context,
-                query,
-                closed_graph,
-                input,
-                nodes,
-                edges,
-                &operations,
-                &states,
-                isa,
-                &mut symbols,
-                memory,
-                control,
-            )?;
-        }
-    }
     // Emit after convergence. Re-evaluation below only reuses stable DAG nodes.
     let mut emitted = 0;
     let mut summary = SemanticSummary {
@@ -1582,12 +1526,9 @@ fn analyze_with_symbols<'m, 's>(
 }
 
 struct Symbols<'a> {
-    stack_calls: Option<&'a writes::StackCalls<'a>>,
-    stack_context: Option<&'a crate::stack_context::StackContext<'a>>,
     symbolic_spills: bool,
     relocated_loads: bool,
     memory_words: bool,
-    word_range: Option<word::Range>,
     sets: Sets<'a>,
     records: AdmittedVec<'a, (u64, Expression)>,
     slots: AdmittedVec<'a, Option<u32>>,
@@ -1609,9 +1550,6 @@ impl<'a> Symbols<'a> {
             symbolic_spills: false,
             relocated_loads: false,
             memory_words: false,
-            word_range: None,
-            stack_calls: None,
-            stack_context: None,
             sets: Sets::new(memory),
             records: AdmittedVec::new(memory),
             slots: AdmittedVec::new(memory),
@@ -1721,11 +1659,6 @@ impl<'a> Symbols<'a> {
         input: &FunctionInput<'_>,
         c: &mut dyn RunControl,
     ) -> Result<Value> {
-        if self.word_range.is_some()
-            && let Some(value) = word::binary(self, site, op, a, b, c)?
-        {
-            return Ok(value);
-        }
         let simple = self.sets.binary(a, b, c, |a, b| integer(op, a, b))?;
         if simple != Value::Unknown {
             return Ok(simple);
@@ -1809,62 +1742,6 @@ impl<'a> Symbols<'a> {
             },
             _ => None,
         })
-    }
-    fn word_value(
-        &self,
-        value: Value,
-        owner: u64,
-        c: &mut dyn RunControl,
-    ) -> Result<writes::WriteValue> {
-        use writes::{WriteBase, WriteValue};
-        Ok(match self.word_address(value, 32, c)? {
-            Some(WordAddress::Stack(offset)) => WriteValue::base(WriteBase::Stack {
-                function: owner,
-                offset,
-            }),
-            Some(WordAddress::Absolute(address)) => WriteValue::base(WriteBase::Address(address)),
-            Some(WordAddress::Expression { base, offset }) => match self.records.get(base as usize)
-            {
-                Some((_, Expression::EntryRegister { register })) => CallAbi::RiscvInteger
-                    .argument_word(*register)
-                    .map_or(WriteValue::UNKNOWN, |word| WriteValue::Base {
-                        base: WriteBase::Argument(word as u8),
-                        offset,
-                    }),
-                _ => WriteValue::UNKNOWN,
-            },
-            None => WriteValue::UNKNOWN,
-        })
-    }
-    fn import_word_value(
-        &mut self,
-        value: writes::WriteValue,
-        owner: u64,
-        input: &FunctionInput<'_>,
-        site: u64,
-        c: &mut dyn RunControl,
-    ) -> Result<Value> {
-        use writes::{WriteBase, WriteValue};
-        let WriteValue::Base {
-            base,
-            offset: delta,
-        } = value
-        else {
-            return Ok(Value::Unknown);
-        };
-        let base = match base {
-            WriteBase::Stack { function, offset } if function == owner => Value::Stack(offset),
-            WriteBase::Address(address) => Value::Constant(address),
-            WriteBase::Argument(word) if word < 8 => self.expression(
-                u64::MAX,
-                Expression::EntryRegister {
-                    register: word + 10,
-                },
-                c,
-            )?,
-            _ => return Ok(Value::Unknown),
-        };
-        self.binary(site, IntegerOp::Add, base, Value::Constant(delta), input, c)
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -2010,97 +1887,6 @@ fn evaluate(
     }
     if op.opaque_call {
         state = unknown_state();
-        if let Some(calls) = symbols.stack_calls
-            && abi == Some(CallAbi::RiscvInteger)
-            && input.image.is_some()
-            && op.relocation.is_none()
-            && !node.conflict
-        {
-            let target = match op.callee {
-                Some(CalleeAt::Address(address)) => Value::Image(address),
-                None => match node.decoded.flow.through_register() {
-                    Some((base, displacement, true)) => indirect_target(
-                        incoming[base as usize],
-                        displacement,
-                        &mut symbols.sets,
-                        c,
-                    )?,
-                    _ => Value::Unknown,
-                },
-                _ => Value::Unknown,
-            };
-            let target = public(target, input, &symbols.sets);
-            for (at, value) in incoming.slots.iter().flatten() {
-                let WordAddress::Stack(at) = at else {
-                    continue;
-                };
-                if calls.preserves(
-                    input.extent.start,
-                    node.offset,
-                    &target,
-                    |r| public(incoming[r as usize], input, &symbols.sets),
-                    *at,
-                    c,
-                )? {
-                    state.remember(*at, *value);
-                }
-            }
-            let mut arguments = [writes::WriteValue::UNKNOWN; 8];
-            for (word, argument) in arguments.iter_mut().enumerate() {
-                *argument = symbols.word_value(incoming[word + 10], input.extent.start, c)?;
-            }
-            if let Some(word) = calls.word(
-                input.extent.start,
-                node.offset,
-                &target,
-                &arguments,
-                symbols.stack_context,
-                c,
-            )? {
-                let source = symbols.import_word_value(
-                    word.contents.source,
-                    input.extent.start,
-                    input,
-                    node.offset,
-                    c,
-                )?;
-                let destination = symbols.import_word_value(
-                    word.contents.destination,
-                    input.extent.start,
-                    input,
-                    node.offset,
-                    c,
-                )?;
-                if let Some(destination) = symbols.word_address(destination, 32, c)? {
-                    let captured = if word.contents.source_unchanged_before_load {
-                        symbols
-                            .word_address(source, 32, c)?
-                            .and_then(|source| incoming.word(source))
-                    } else {
-                        None
-                    };
-                    let value = match captured {
-                        Some(value) => value,
-                        None => symbols.expression(
-                            node.offset,
-                            Expression::CallWord {
-                                callsite: node.offset,
-                                owner: word.contents.origin.function,
-                                load: word.contents.load,
-                                load_order: word.contents.load_order,
-                                store: word.contents.store,
-                                store_order: word.contents.store_order,
-                                width: word.contents.width,
-                                stack_assumption: word.stack_assumption,
-                                source: public(source, input, &symbols.sets),
-                            },
-                            c,
-                        )?,
-                    };
-                    state.capture_word(destination, value);
-                }
-            }
-        }
         if let Some(abi) = abi {
             for r in abi.preserved() {
                 state[usize::from(r)] = incoming[usize::from(r)];
@@ -2539,11 +2325,8 @@ mod tests {
                 None,
                 false,
                 false,
-                None,
-                None,
                 &mut AdmittedVec::new(&memory),
                 true,
-                None,
                 symbols,
             )
             .unwrap();
@@ -2836,11 +2619,8 @@ mod tests {
                     None,
                     false,
                     false,
-                    None,
-                    None,
                     &mut AdmittedVec::new(&memory),
                     true,
-                    None,
                 )
                 .expect("mixed target analysis");
                 let facts =
@@ -3012,13 +2792,10 @@ mod tests {
                 None,
                 false,
                 false,
-                None,
-                None,
                 &mut AdmittedVec::new(&memory),
                 edges.iter().all(|edge| {
-                    writes::closes_local_edge(edge.target, edge.relation, edge.external)
+                    closes_local_edge(edge.target, edge.relation, edge.external)
                 }),
-                None,
             )
             .unwrap();
             (summary.complete, sink.0)
@@ -3555,13 +3332,10 @@ mod tests {
             None,
             false,
             false,
-            None,
-            None,
             &mut AdmittedVec::new(&memory),
             edges
                 .iter()
-                .all(|edge| writes::closes_local_edge(edge.target, edge.relation, edge.external)),
-            None,
+                .all(|edge| closes_local_edge(edge.target, edge.relation, edge.external)),
         )
         .unwrap();
         sink.0
