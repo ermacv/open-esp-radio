@@ -98,7 +98,6 @@ use oer_tools_chip_profile::policy::StackPolicy;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-pub use around::{BootFiles, around};
 use oer_tools_image_bundle::{CheckRecord, CheckResult, CheckedElf};
 pub use oer_tools_image_checks::{Check, CheckInput, CheckOutcome, Enforced, Gates};
 
@@ -418,13 +417,13 @@ pub(crate) fn output(
         .wait_with_output_until(oer_tools_os_process::deadline::Deadline::never())
 }
 
-/// The mode of a replaced file of the compile cache: its owner's alone.
-const REPLACED_FILE_MODE: u32 = 0o600;
+/// The mode of a new file of the compile cache: its owner's alone.
+const CACHE_FILE_MODE: u32 = 0o600;
 
 /// Copy `source` to `target` in `fs` unless `target` already holds the same
 /// bytes, so that an unchanged file keeps the timestamp Cargo compares. A
-/// changed one is replaced atomically and durably, a file created at
-/// [`REPLACED_FILE_MODE`].
+/// changed one is written plainly, a new file at [`CACHE_FILE_MODE`]; one
+/// cut short differs from `source` and is written again by the next build.
 fn replace_if_changed(
     fs: &dyn oer_tools_os_durable::FileSystem,
     source: &Path,
@@ -434,12 +433,8 @@ fn replace_if_changed(
     if fs.read(target).is_ok_and(|existing| existing == bytes) {
         return Ok(());
     }
-    Ok(oer_tools_os_durable::atomic_write(
-        fs,
-        target,
-        &bytes,
-        REPLACED_FILE_MODE,
-    )?)
+    oer_tools_os_durable::write(fs, target, &bytes, CACHE_FILE_MODE)
+        .map_err(|error| format!("{}: {error}", target.display()).into())
 }
 
 /// What `path` itself names, without following a link: `None` when nothing
@@ -457,8 +452,8 @@ pub(crate) fn entry_kind(
     }
 }
 
-/// Write `bytes` as the new file `path` in `fs`: a file of a fresh staging
-/// directory, so one already there is refused.
+/// Write `bytes` as the new file `path` in `fs`: a file of a build's
+/// emptied output, so one already there is refused.
 pub(crate) fn write_new(
     fs: &dyn oer_tools_os_durable::FileSystem,
     path: &Path,
@@ -469,20 +464,16 @@ pub(crate) fn write_new(
         .map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
-/// Write `bytes` as the file `path` in `fs`, in place of one already there
-/// (as `std::fs::write`, with a new file for the old one's name).
+/// Write `bytes` as the file `path` in `fs`, a plain write as
+/// `std::fs::write` makes: a new file, or the one already there emptied and
+/// written.
 pub(crate) fn write_over(
     fs: &dyn oer_tools_os_durable::FileSystem,
     path: &Path,
     bytes: &[u8],
 ) -> Result<()> {
-    match fs.remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("{}: {error}", path.display()).into());
-        }
-        _ => {}
-    }
-    write_new(fs, path, bytes)
+    oer_tools_os_durable::write(fs, path, bytes, oer_tools_os_durable::NEW_FILE_MODE)
+        .map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
 /// Copy the compiled `source` out of the compile cache, which a later build
@@ -552,18 +543,12 @@ pub(crate) fn apply_outcome(
     if failed.is_empty() {
         return Ok(());
     }
-    oer_tools_os_durable::atomic_json(
+    let mut checks = serde_json::to_vec_pretty(&bundle.checks)?;
+    checks.push(b'\n');
+    write_over(
         fs,
         &bundle.path(oer_tools_image_bundle::files::CHECKS),
-        &bundle.checks,
-    )
-    .map_err(|error| match error {
-        // Not replaced, or replaced and not known to be durable: either
-        // fails this call.
-        error @ (oer_tools_os_durable::ReplaceError::NotReplaced(_)
-        | oer_tools_os_durable::ReplaceError::NotKnownDurable(_)) => {
-            Box::<dyn std::error::Error + Send + Sync>::from(error)
-        }
-    })?;
+        &checks,
+    )?;
     Err(format!("requested checks did not pass: {}", failed.join("; ")).into())
 }

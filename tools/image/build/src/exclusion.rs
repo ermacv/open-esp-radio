@@ -4,7 +4,7 @@
 //!
 //! - [`Lease`]: one build owns a bundle's output; a second build of it
 //!   is refused at once ([`OutputHeld`]) and may be run again once the
-//!   first ends. Its [`Staging`] does the build's directory work in the
+//!   first ends. Its [`Building`] does the build's directory work in the
 //!   file system its caller passes;
 //! - a checkout's compile cache ([`crate::compile_cache`]) is used by one
 //!   build at a time, from its Cargo run until its outputs are copied out,
@@ -102,7 +102,7 @@ impl Hold for FileLock {
     }
 }
 
-/// The one build of the bundle in its output: a [`Staging`] is made from
+/// The one build of the bundle in its output: a [`Building`] is made from
 /// it alone, so a build writes only an output it holds.
 pub struct Lease<H: Hold> {
     output: PathBuf,
@@ -167,18 +167,15 @@ pub fn lease(output: &Path) -> Result<Lease<FileLock>> {
 }
 
 /// The request of `output`'s lease: exclusive, of the lease file beside
-/// its staging directory, so a lease outlives the directory a build
-/// replaces. Every output a build stages is in a checkout's `target/`
-/// (`images::output`, `probe::target_dir`).
+/// the output, so a lease outlives the directory a build empties. Every
+/// output a build writes is in a checkout's `target/` (`images::output`,
+/// `probe::target_dir`).
 fn lease_request(output: &Path) -> Result<Request<PathBuf>> {
-    let directory = oer_tools_image_bundle::staging_directory(output)?;
-    let parent = directory
-        .parent()
-        .ok_or("a staging directory has a parent")?;
     let name = output
         .file_name()
         .ok_or("an output names a directory")?
         .to_string_lossy();
+    let parent = output.parent().ok_or("an output has a parent")?;
     Ok(Request {
         path: parent.join(format!(".{name}.build.lease")),
         mode: Mode::Exclusive,
@@ -187,35 +184,32 @@ fn lease_request(output: &Path) -> Result<Request<PathBuf>> {
 }
 
 /// One build of the bundle in its lease's output, its only one: the build
-/// fills the staging directory, a sibling of the output, and
-/// [`Staging::publish`] moves it into place once the whole build succeeded.
-/// A build that fails leaves the bundle published before untouched and its
-/// staging directory, with its build log, until the next build of the
-/// output starts.
-pub struct Staging<H: Hold> {
+/// empties the output and writes the bundle's files there, and
+/// [`Building::publish`] writes the manifest last once the whole build
+/// succeeded. A build that fails leaves its files, its build log among them,
+/// and no manifest, until the next build of the output empties it.
+pub struct Building<H: Hold> {
     lease: Lease<H>,
-    directory: PathBuf,
 }
 
-impl<H: Hold> Staging<H> {
-    /// Start the build `lease` holds in `fs`: an empty staging directory.
+impl<H: Hold> Building<H> {
+    /// Start the build `lease` holds in `fs`: an empty output directory.
     /// A refusal releases the lease as its owner drops it.
     pub fn begin(fs: &dyn FileSystem, lease: Lease<H>) -> Result<Self> {
-        let directory = oer_tools_image_bundle::staging_directory(&lease.output)?;
-        oer_tools_image_bundle::remove_directory(fs, &directory)?;
-        create_directories(fs, &directory, Durability::Cached)?;
-        Ok(Self { lease, directory })
+        oer_tools_image_bundle::remove_directory(fs, &lease.output)?;
+        create_directories(fs, &lease.output, Durability::Cached)?;
+        Ok(Self { lease })
     }
 
-    /// Where the build writes the bundle's files.
+    /// Where the build writes the bundle's files: the output.
     pub fn directory(&self) -> &Path {
-        &self.directory
+        &self.lease.output
     }
 
-    /// Publish `bundle`, built in [`Staging::directory`], in `fs` as the
-    /// bundle in the output, then release the build's lease. The published
-    /// bundle stands whatever the release answers: its failure is reported
-    /// beside it.
+    /// Publish `bundle`, built in [`Building::directory`], in `fs`: write
+    /// its manifest, then release the build's lease. The published bundle
+    /// stands whatever the release answers: its failure is reported beside
+    /// it.
     pub fn publish(
         self,
         fs: &dyn FileSystem,
@@ -223,9 +217,8 @@ impl<H: Hold> Staging<H> {
     ) -> Result<oer_tools_image_bundle::ImageBundle> {
         let Self {
             lease: Lease { output, hold },
-            ..
         } = self;
-        let published = bundle.publish(fs, &output)?;
+        let published = bundle.publish(fs)?;
         if let Err(error) = hold.release() {
             eprintln!(
                 "the bundle {} is published; its lock was not released: {error}",

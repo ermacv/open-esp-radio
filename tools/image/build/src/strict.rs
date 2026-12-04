@@ -64,25 +64,89 @@ pub(crate) fn build_with_retry(
     Ok(())
 }
 
-/// Whether the runtime link that `published` (or `output`, where a linker
-/// run wrote one) records in `fs` is the one of `elf`, `specification` and
-/// `linker`; if so, its record and fragment are restored into `output`.
+/// The placement record and fragment of the runtime link the last build of
+/// an output left there, read before the build empties it: what a link
+/// Cargo reports Fresh, which runs no linker, is validated against.
+pub(crate) struct PreviousLink {
+    placement: Vec<u8>,
+    fragment: Vec<u8>,
+}
+
+/// The runtime link the last build left in `output` in `fs`; none when the
+/// output holds no record and fragment.
+pub(crate) fn previous_link(fs: &dyn FileSystem, output: &Path) -> Result<Option<PreviousLink>> {
+    let read = |file: &str| -> Result<Option<Vec<u8>>> {
+        let path = output.join(file);
+        match fs.read(&path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("{}: {error}", path.display()).into()),
+        }
+    };
+    Ok(match (read(PLACEMENT)?, read(FRAGMENT)?) {
+        (Some(placement), Some(fragment)) => Some(PreviousLink {
+            placement,
+            fragment,
+        }),
+        _ => None,
+    })
+}
+
+/// Build the runtime with `build`, then validate its link in `output` in
+/// `fs` ([`restore_if_matching`] against `previous`); a link that does not
+/// match is built once more after its package is invalidated.
+pub(crate) fn build_reusing(
+    fs: &dyn FileSystem,
+    build: impl FnMut(bool) -> Result<()>,
+    output: &Path,
+    previous: Option<&PreviousLink>,
+    elf: &Path,
+    specification: &Path,
+    linker: &Path,
+) -> Result<()> {
+    build_with_retry(build, || {
+        restore_if_matching(fs, output, previous, elf, specification, linker)
+    })
+}
+
+/// Whether the runtime link that `output` records in `fs` (where a linker
+/// run wrote one), else `previous`, is the one of `elf`, `specification` and
+/// `linker`; if so, `previous`'s record and fragment are restored into
+/// `output`.
 pub(crate) fn restore_if_matching(
     fs: &dyn FileSystem,
     output: &Path,
-    published: &Path,
+    previous: Option<&PreviousLink>,
     elf: &Path,
     specification: &Path,
     linker: &Path,
 ) -> Result<bool> {
-    // A linker invocation writes into staging. Cargo Fresh leaves it absent,
-    // so validate the published record and restore it with its exact fragment.
-    let source = if matches!(fs.kind(&output.join(PLACEMENT)), Ok(Some(Kind::File))) {
-        output
+    // A linker run writes its record and fragment into the output. Cargo
+    // Fresh runs no linker and leaves them absent: validate the record the
+    // last build left, read before the output was emptied, and restore it
+    // with its exact fragment.
+    let written;
+    let (link, restore) = if matches!(fs.kind(&output.join(PLACEMENT)), Ok(Some(Kind::File))) {
+        let fragment = match fs.read(&output.join(FRAGMENT)) {
+            Ok(fragment) => fragment,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        written = PreviousLink {
+            placement: fs.read(&output.join(PLACEMENT))?,
+            fragment,
+        };
+        (&written, false)
     } else {
-        published
+        match previous {
+            Some(previous) => (previous, true),
+            None => return Ok(false),
+        }
     };
-    let placement = match Placement::read(fs, source) {
+    let placement: Placement = match std::str::from_utf8(&link.placement)
+        .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.into() })
+        .and_then(|text| toml::from_str(text).map_err(Into::into))
+    {
         Ok(placement) => placement,
         Err(error) => {
             eprintln!("runtime placement record cannot validate the link: {error}");
@@ -95,18 +159,12 @@ pub(crate) fn restore_if_matching(
     if !fingerprint.matches(fs, elf, specification, linker)? {
         return Ok(false);
     }
-    let fragment = match fs.read(&source.join(FRAGMENT)) {
-        Ok(fragment) => fragment,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error.into()),
-    };
-    if fragment != placement.fragment().as_bytes() {
+    if link.fragment != placement.fragment().as_bytes() {
         return Ok(false);
     }
-    if source != output {
-        for file in [FRAGMENT, PLACEMENT] {
-            crate::write_over(fs, &output.join(file), &fs.read(&source.join(file))?)?;
-        }
+    if restore {
+        crate::write_over(fs, &output.join(FRAGMENT), &link.fragment)?;
+        crate::write_over(fs, &output.join(PLACEMENT), &link.placement)?;
     }
     Ok(true)
 }
@@ -203,17 +261,41 @@ mod tests {
         let text = toml::to_string(&placed).unwrap();
         // No published record yet: nothing to reuse.
         assert!(
-            !restore_if_matching(&fs, &output, &published, &elf, &specification, &linker).unwrap()
+            !restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &specification,
+                &linker
+            )
+            .unwrap()
         );
         fs.put(&published.join(PLACEMENT), text.as_bytes()).unwrap();
         // A record without its fragment is not reused.
         assert!(
-            !restore_if_matching(&fs, &output, &published, &elf, &specification, &linker).unwrap()
+            !restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &specification,
+                &linker
+            )
+            .unwrap()
         );
         fs.put(&published.join(FRAGMENT), placed.fragment().as_bytes())
             .unwrap();
         assert!(
-            restore_if_matching(&fs, &output, &published, &elf, &specification, &linker).unwrap()
+            restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &specification,
+                &linker
+            )
+            .unwrap()
         );
         assert_eq!(fs.read(&output.join(PLACEMENT)).unwrap(), text.as_bytes());
         assert_eq!(
@@ -228,22 +310,53 @@ mod tests {
         // specification does not match.
         fs.put(&elf, b"another build").unwrap();
         assert!(
-            !restore_if_matching(&fs, &output, &published, &elf, &specification, &linker).unwrap()
+            !restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &specification,
+                &linker
+            )
+            .unwrap()
         );
         fs.put(&elf, b"unchanged").unwrap();
         fs.put(&linker, b"another linker").unwrap();
         assert!(
-            !restore_if_matching(&fs, &output, &published, &elf, &specification, &linker).unwrap()
+            !restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &specification,
+                &linker
+            )
+            .unwrap()
         );
         fs.put(&linker, b"unchanged").unwrap();
         fs.remove_file(&specification).unwrap();
         assert!(
-            !restore_if_matching(&fs, &output, &published, &elf, &specification, &linker).unwrap()
+            !restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &specification,
+                &linker
+            )
+            .unwrap()
         );
         fs.put(&specification, b"unchanged").unwrap();
         assert!(
-            !restore_if_matching(&fs, &output, &published, &elf, &root.join("other"), &linker)
-                .unwrap()
+            !restore_if_matching(
+                &fs,
+                &output,
+                previous_link(&fs, &published).unwrap().as_ref(),
+                &elf,
+                &root.join("other"),
+                &linker
+            )
+            .unwrap()
         );
     }
 

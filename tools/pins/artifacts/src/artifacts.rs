@@ -100,8 +100,9 @@ fn merge_into(fs: &dyn FileSystem, from: &Path, into: &Path) -> Result<()> {
 }
 
 /// The verified file of the fetched artifact `id` of `chip` in the
-/// host-wide [`store`]: an error naming `cargo pins fetch` when it is
-/// missing, and naming the pin when it differs.
+/// host-wide [`store`]: when it is missing or differs from its pin (a fetch
+/// that failed or was cut short), an error naming the pin and the
+/// `cargo pins fetch` that writes it again.
 pub fn fetched(root: &Path, chip: &str, id: &str) -> Result<PathBuf> {
     let manifest = Manifest::load(root, chip)?;
     let artifact = manifest.artifact(id)?;
@@ -113,15 +114,31 @@ pub fn fetched(root: &Path, chip: &str, id: &str) -> Result<PathBuf> {
         return Err(format!("`{id}` is a firmware build output, not a fetched artifact").into());
     };
     let path = cache_directory(&store()?, source)?.join(&artifact.path);
-    if !path.is_file() {
+    fetched_as_pinned(&Host, path, chip, id, pin)
+}
+
+/// `path` in `fs`, the fetched artifact `id` of `chip`, when its SHA-256 is
+/// `pin`; otherwise the refusal naming the fetch that writes it again.
+fn fetched_as_pinned(
+    fs: &dyn FileSystem,
+    path: PathBuf,
+    chip: &str,
+    id: &str,
+    pin: &str,
+) -> Result<PathBuf> {
+    if !crate::is_file(fs, &path) {
         return Err(format!(
             "the pinned `{id}` artifact {} is missing: run `cargo pins fetch --chip {chip} {id}`",
             path.display()
         )
         .into());
     }
-    if !verified(&path, pin)? {
-        return Err(format!("{} differs from its pin {pin}", path.display()).into());
+    if !verified_in(fs, &path, pin)? {
+        return Err(format!(
+            "{} differs from its pin {pin}: run `cargo pins fetch --chip {chip} {id}` again",
+            path.display()
+        )
+        .into());
     }
     Ok(path)
 }
@@ -144,13 +161,14 @@ fn github(repository: &str) -> Result<&str> {
         .ok_or_else(|| format!("unsupported repository {repository}").into())
 }
 
-/// Download `url` into `destination` through a `.partial` file; `curl`
-/// starts under `parent`.
+/// Download `url` into `destination`, written plainly; `curl` starts under
+/// `parent`. A download that fails or is cut short leaves a file its pin
+/// refuses on use, which the next fetch writes again.
 pub(crate) fn download(parent: Parent, url: &str, destination: &Path) -> Result<()> {
     if let Some(directory) = destination.parent() {
-        std::fs::create_dir_all(directory)?;
+        std::fs::create_dir_all(directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
     }
-    let partial = destination.with_extension("partial");
     let mut curl = Program::new("curl");
     curl.args([
         "--fail",
@@ -159,30 +177,12 @@ pub(crate) fn download(parent: Parent, url: &str, destination: &Path) -> Result<
         "--location",
         "--output",
     ])
-    .arg(&partial)
+    .arg(destination)
     .arg(url);
-    let status = Child::spawn(parent, &mut curl)?.wait()?;
-    if !status.success() {
-        return Err(after_cleanup(
-            format!("download failed: {url}"),
-            &partial,
-            std::fs::remove_file(&partial),
-        )
-        .into());
+    if !Child::spawn(parent, &mut curl)?.wait()?.success() {
+        return Err(format!("download failed: {url}").into());
     }
-    std::fs::rename(&partial, destination)?;
     Ok(())
-}
-
-/// `refusal` once the file it would leave at `left` was removed: itself when
-/// nothing stays there (the file is gone, or was never made), else with the
-/// file that stays and why.
-fn after_cleanup(refusal: String, left: &Path, cleanup: std::io::Result<()>) -> String {
-    match cleanup {
-        Ok(()) => refusal,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => refusal,
-        Err(error) => format!("{refusal}; {} was not removed: {error}", left.display()),
-    }
 }
 
 /// The artifact of `source` pinned as `pin`, fetched into the checkout's
@@ -520,6 +520,40 @@ mod tests {
     use oer_tools_os_durable::Memory;
 
     #[test]
+    fn a_missing_or_cut_artifact_is_refused_naming_the_fetch_that_writes_it_again() {
+        let fs = Memory::new();
+        let path = Path::new("/store/s/libphy.a");
+        let bytes = b"the pinned bytes";
+        let pin = oer_tools_os_durable::sha256_bytes(bytes);
+        let refusal = |fs: &Memory| {
+            fetched_as_pinned(fs, path.to_owned(), "esp32s31", "libphy", &pin)
+                .unwrap_err()
+                .to_string()
+        };
+        let missing = refusal(&fs);
+        assert!(
+            missing.contains("is missing: run `cargo pins fetch --chip esp32s31 libphy`"),
+            "{missing}"
+        );
+        // A download cut short leaves the first bytes; the refusal names the
+        // pin and the fetch to run again.
+        fs.put(path, &bytes[..4]).unwrap();
+        let cut = refusal(&fs);
+        assert!(
+            cut.ends_with(&format!(
+                "differs from its pin {pin}: run `cargo pins fetch --chip esp32s31 libphy` again"
+            )),
+            "{cut}"
+        );
+        // The fetch that writes it again makes it the pinned file.
+        fs.put(path, bytes).unwrap();
+        assert_eq!(
+            fetched_as_pinned(&fs, path.to_owned(), "esp32s31", "libphy", &pin).unwrap(),
+            path
+        );
+    }
+
+    #[test]
     fn an_artifact_selection_keeps_only_the_named_artifacts() {
         let artifact = |id: &str| Artifact {
             id: id.to_owned(),
@@ -567,31 +601,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_refusal_names_the_file_its_cleanup_could_not_remove() {
-        let refusal = || "download failed: u".to_owned();
-        let partial = Path::new("/store/a.partial");
-        // Nothing was written, or it is gone: the refusal alone.
-        assert_eq!(
-            after_cleanup(refusal(), partial, Err(std::io::ErrorKind::NotFound.into())),
-            refusal()
-        );
-        assert_eq!(after_cleanup(refusal(), partial, Ok(())), refusal());
-        // What the host refuses to remove stays, and is named.
-        let left = after_cleanup(
-            refusal(),
-            partial,
-            Err(std::io::ErrorKind::IsADirectory.into()),
-        );
-        assert!(
-            left.starts_with(&format!(
-                "download failed: u; {} was not removed: ",
-                partial.display()
-            )),
-            "{left}"
-        );
     }
 
     #[test]

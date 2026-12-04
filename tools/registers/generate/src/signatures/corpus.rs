@@ -147,22 +147,25 @@ pub(super) fn capture(
     for name in &names {
         command.arg("--symbol").arg(name);
     }
-    fs::create_dir_all(output)?;
-    let partial = output.join("calls.json.partial");
+    fs::create_dir_all(output).map_err(|error| format!("{}: {error}", output.display()))?;
+    // Blobray writes the capture plainly; a capture that fails or is cut
+    // short is written again by the next run.
+    let path = output.join("calls.json");
     eprintln!(
         "signatures: every named call of {} pinned {chip} binaries",
         inputs.len()
     );
-    command.stdout(fs::File::create(&partial)?);
+    command
+        .stdout(fs::File::create(&path).map_err(|error| format!("{}: {error}", path.display()))?);
     if !oer_tools_os_process::owned::Child::spawn(parent, &mut command)?
         .wait()?
         .success()
     {
-        return Err(format!("Blobray call capture failed; see {}", partial.display()).into());
+        return Err(format!("Blobray call capture failed; see {}", path.display()).into());
     }
-    let path = output.join("calls.json");
-    fs::rename(partial, &path)?;
-    let document: Document = serde_json::from_slice(&fs::read(path)?)?;
+    let document: Document = serde_json::from_slice(
+        &fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?,
+    )?;
     finish(document, inputs, &names, &defined)
 }
 

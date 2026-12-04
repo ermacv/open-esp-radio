@@ -252,9 +252,8 @@ mod tests {
         let root = Path::new(ROOT);
         let profile = profile();
         let output = output(root, "esp32s31-boot-smoke");
-        let staging = oer_tools_image_bundle::staging_directory(&output).unwrap();
         let mut built = ImageBundle::new(
-            &staging,
+            &output,
             &profile,
             profile.facts.flash.clone().unwrap(),
             package_build(),
@@ -267,7 +266,7 @@ mod tests {
             check: "interrupts".into(),
             result: oer_tools_image_bundle::CheckResult::Failed("no bound".into()),
         });
-        let published = built.publish(&fs, &output).unwrap();
+        let published = built.publish(&fs).unwrap();
         let loaded = bundle(&fs, root, "esp32s31-boot-smoke").unwrap();
         assert_eq!(loaded.checks, published.checks);
         assert!(loaded.snapshot(&fs).is_ok());
@@ -279,10 +278,9 @@ mod tests {
         let root = Path::new(ROOT);
         let profile = profile();
         let output = output(root, "esp32s31-timer-facts");
-        let staging = oer_tools_image_bundle::staging_directory(&output).unwrap();
         for purpose in [Purpose::Analysis, Purpose::Flash] {
             let mut built = ImageBundle::new(
-                &staging,
+                &output,
                 &profile,
                 profile.facts.flash.clone().unwrap(),
                 package_build(),
@@ -291,7 +289,7 @@ mod tests {
             for segment in built.segments() {
                 fs.put(&segment.file, b"fixture").unwrap();
             }
-            built.publish(&fs, &output).unwrap();
+            built.publish(&fs).unwrap();
             // Both commands' write_image uses this loader, then the common
             // board writer requests a flash snapshot before writing.
             let loaded = bundle(&fs, root, "esp32s31-timer-facts").unwrap();

@@ -180,7 +180,9 @@ specification and produce no analysis fragment or placement record.
 `strict-text.x` is included inside `.isr.text`; an empty fragment preserves the first image. A cached runtime link is reused only when the SHA-256 fingerprint
 in `strict-placement.toml` matches the final ELF, image linker, specification
 and analysis inputs, and the fragment matches
-the placement record. Only a
+the placement record. A link Cargo reports Fresh runs no linker: the record
+and fragment the last build left in the output, read before the build
+empties it, are validated and written into the output again. Only a
 mismatch invalidates the runtime package through Cargo and rebuilds it once;
 dependencies remain cached. A second mismatch fails the build. The bootstrap
 has no such invalidation or interrupt analysis; its cache-off placement audit
@@ -199,13 +201,15 @@ the runtime's fragment and placement record.
 A build takes its output's lease (`.<name>.build.lease` beside it: a second
 build of the same output is refused at once with `another build holds
 <output>: run this build again once that build ends`, exit code 1; the
-kernel's lock keeps no holder, so the refusal names none), fills the sibling staging directory
-`.<name>.staging` and publishes it whole ([publication](../bundle/README.md#publication)).
-A build that fails publishes nothing: the staging directory keeps the failed
-build's `build.log` and `checks.json` until the next build of that output.
-`around` makes the bundle of an application encoded earlier (a run's archive,
-a vendor ESP-IDF build), so replays and foreign applications are flashed the
-same way.
+kernel's lock keeps no holder, so the refusal names none), empties the output
+and writes the bundle there, its manifest last
+([publication](../bundle/README.md#publication)). A build that fails or is cut
+short writes no manifest: the output keeps its `build.log` and, when a
+requested check failed, `checks.json`, and loads as no bundle (``image `<name>` is
+not built``) until the next build of that output writes it again.
+A catalog ESP-IDF build's bundle is made around its application and the
+bootloader and partition table of its own build, so a foreign application is
+flashed the same way.
 
 ## Flash map
 
@@ -472,7 +476,7 @@ Build exclusion has one mechanism, the foundation's file lock
 (`oer_tools_os_process::lock::FileLock`, shared or exclusive): one build at a
 time in the shared compile cache (`exclusion::compile_cache`, `<cache>/build.lock`,
 waiting, held from the Cargo run until the ELF is copied out), one
-build per output (`exclusion::Staging`, refusing), the host's image build
+build per output (`exclusion::Lease`, refusing; `exclusion::Building` holds it), the host's image build
 slots (`exclusion::slot` under `host_build_root()/tokens`: half the cores, at
 2 GB each), and the ESP-IDF cache (exclusive while its tree and tools change,
 then downgraded to shared for the builds). Each site releases its lock

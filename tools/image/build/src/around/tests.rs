@@ -1,7 +1,9 @@
 use super::*;
 use crate::exclusion::tests::lease;
 use crate::tests::{ROOT, flash_profiles, partition_tables};
-use oer_tools_os_durable::Memory;
+use oer_chips_family_facts::Boot;
+use oer_tools_chip_profile::Profile;
+use oer_tools_os_durable::{Errno, Fault, Memory, Operation};
 
 /// The first tracked chip with images; a catalog image of it boots through
 /// its own ESP-IDF bootloader.
@@ -39,29 +41,45 @@ fn file(fs: &Memory, name: &str, bytes: &[u8]) -> std::path::PathBuf {
     path
 }
 
+/// The bundle published in `output` in `fs` of `application` with the boot
+/// files `bootloader` and `partition_table` of a catalog build for the chip
+/// of `profile`.
+pub(crate) fn given(
+    fs: &Memory,
+    output: &Path,
+    profile: &Profile,
+    application: &Path,
+    bootloader: &Path,
+    partition_table: &Path,
+) -> Result<ImageBundle> {
+    let flash = profile.facts.flash.clone().unwrap();
+    esp_idf(
+        fs,
+        lease(output),
+        &EspIdfChip {
+            id: &profile.facts.id,
+            rust_target: &profile.facts.rust_target,
+            espflash_chip: &profile.facts.espflash_chip,
+            flash: &flash,
+        },
+        application,
+        bootloader,
+        partition_table,
+    )
+}
+
 #[test]
 fn boot_files_of_another_chip_or_no_boot_files_are_refused() {
     let fs = tree();
-    let root = Path::new(ROOT);
     let application = file(&fs, "app.bin", b"application");
     let (mut bootloader, table) = boot_files(&fs);
     bootloader[12] ^= 0x40;
     let foreign = file(&fs, "foreign.bin", &bootloader);
     let table = file(&fs, "table.bin", &table);
     let output = Path::new("/work/bundle");
-    let error = around(
-        &fs,
-        lease(output),
-        root,
-        &profile(),
-        &application,
-        BootFiles::Given {
-            bootloader: &foreign,
-            partition_table: &table,
-        },
-    )
-    .unwrap_err()
-    .to_string();
+    let error = given(&fs, output, &profile(), &application, &foreign, &table)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("chip id"), "{error}");
     // Nothing was staged or published.
     assert_eq!(fs.kind(output).unwrap(), None);
@@ -71,24 +89,12 @@ fn boot_files_of_another_chip_or_no_boot_files_are_refused() {
 #[test]
 fn an_esp_idf_bundle_takes_its_catalog_boot_files_and_has_no_ota_selection() {
     let fs = tree();
-    let root = Path::new(ROOT);
     let application = file(&fs, "app.bin", b"application");
     let (bootloader_bytes, table_bytes) = boot_files(&fs);
     let bootloader = file(&fs, "bootloader.bin", &bootloader_bytes);
     let table = file(&fs, "partition-table.bin", &table_bytes);
     let output = Path::new("/work/bundle");
-    let bundle = around(
-        &fs,
-        lease(output),
-        root,
-        &profile(),
-        &application,
-        BootFiles::Given {
-            bootloader: &bootloader,
-            partition_table: &table,
-        },
-    )
-    .unwrap();
+    let bundle = given(&fs, output, &profile(), &application, &bootloader, &table).unwrap();
     assert_eq!(bundle.boot, Boot::EspIdfBootloader);
     assert_eq!(bundle.otadata(), None);
     let segments = bundle.segments();
@@ -108,97 +114,60 @@ fn an_esp_idf_bundle_takes_its_catalog_boot_files_and_has_no_ota_selection() {
     fs.remove_file(&bundle.partitions()).unwrap();
     let error = ImageBundle::load(&fs, output).unwrap_err().to_string();
     assert!(error.contains("partition table"), "{error}");
-    let elf = file(&fs, "app.elf", b"");
-    assert!(
-        around(
-            &fs,
-            lease(Path::new("/work/other")),
-            root,
-            &profile(),
-            &application,
-            BootFiles::Encode {
-                elf: &elf,
-                build: crate::tests::package_build(),
-            },
-        )
-        .is_err()
-    );
 }
 
 #[test]
-fn a_run_flashes_a_copy_holding_exactly_its_archived_application() {
+fn a_failed_rebuild_leaves_no_bundle_and_the_next_build_writes_it_again() {
     let fs = tree();
-    let root = Path::new(ROOT);
-    let application = file(&fs, "app.bin", b"application");
-    let (bootloader_bytes, table_bytes) = boot_files(&fs);
-    let bootloader = file(&fs, "bootloader.bin", &bootloader_bytes);
-    let table = file(&fs, "table.bin", &table_bytes);
-    let built = around(
-        &fs,
-        lease(Path::new("/work/built")),
-        root,
-        &profile(),
-        &application,
-        BootFiles::Given {
-            bootloader: &bootloader,
-            partition_table: &table,
-        },
-    )
-    .unwrap();
-    let archived = file(&fs, "archived.bin", b"application");
-    let copy = built
-        .with_application(&fs, &archived, Path::new("/work/run"))
-        .unwrap();
-    assert_eq!(fs.read(&copy.application()).unwrap(), b"application");
-    assert_eq!(fs.read(&copy.bootloader()).unwrap(), bootloader_bytes);
-    assert_eq!(ImageBundle::load(&fs, &copy.directory).unwrap(), copy);
-    let other = file(&fs, "other.bin", b"other");
-    assert!(
-        built
-            .with_application(&fs, &other, Path::new("/work/refused"))
-            .is_err()
-    );
-}
-
-#[test]
-fn a_failed_rebuild_leaves_the_published_bundle_untouched() {
-    let fs = tree();
-    let root = Path::new(ROOT);
     let application = file(&fs, "app.bin", b"application");
     let (bootloader_bytes, table_bytes) = boot_files(&fs);
     let bootloader = file(&fs, "bootloader.bin", &bootloader_bytes);
     let table = file(&fs, "table.bin", &table_bytes);
     let output = Path::new("/work/bundle");
-    let published = around(
-        &fs,
-        lease(output),
-        root,
-        &profile(),
-        &application,
-        BootFiles::Given {
-            bootloader: &bootloader,
-            partition_table: &table,
-        },
-    )
-    .unwrap();
-    // The rebuild copies its new application, then fails encoding the boot
-    // files of an empty ELF.
+    let published = given(&fs, output, &profile(), &application, &bootloader, &table).unwrap();
+    // The rebuild writes its new application, then the disk fills while it
+    // writes the bootloader.
     let replacement = file(&fs, "new.bin", b"replacement");
-    let elf = file(&fs, "app.elf", b"");
-    assert!(
-        around(
-            &fs,
-            lease(output),
-            root,
-            &profile(),
-            &replacement,
-            BootFiles::Encode {
-                elf: &elf,
-                build: crate::tests::package_build(),
-            },
-        )
-        .is_err()
+    fs.fail_after(
+        Operation::Write,
+        1,
+        Fault::Short {
+            written: 3,
+            error: Errno::NOSPC,
+        },
     );
-    assert_eq!(ImageBundle::load(&fs, output).unwrap(), published);
-    assert_eq!(fs.read(&published.application()).unwrap(), b"application");
+    assert!(given(&fs, output, &profile(), &replacement, &bootloader, &table).is_err());
+    fs.heal();
+    // The output holds the failed build's application and no manifest: no
+    // bundle loads from it.
+    assert!(ImageBundle::load(&fs, output).is_err());
+    assert_eq!(fs.read(&published.application()).unwrap(), b"replacement");
+    // The next build writes it again.
+    let rebuilt = given(&fs, output, &profile(), &application, &bootloader, &table).unwrap();
+    assert_eq!(ImageBundle::load(&fs, output).unwrap(), rebuilt);
+    assert_eq!(rebuilt, published);
+}
+
+#[test]
+fn inputs_that_lie_in_the_output_are_read_before_it_is_emptied() {
+    let fs = tree();
+    let (bootloader_bytes, table_bytes) = boot_files(&fs);
+    // A rebuild from the files of the bundle it replaces.
+    let output = Path::new("/work/bundle");
+    let application = output.join("app.bin");
+    let bootloader = output.join("bootloader.bin");
+    let table = output.join("partition-table.bin");
+    fs.put(&application, b"application").unwrap();
+    fs.put(&bootloader, &bootloader_bytes).unwrap();
+    fs.put(&table, &table_bytes).unwrap();
+    let bundle = given(&fs, output, &profile(), &application, &bootloader, &table).unwrap();
+    assert_eq!(
+        bundle
+            .segments()
+            .iter()
+            .map(|segment| fs.read(&segment.file).unwrap())
+            .collect::<Vec<_>>(),
+        [bootloader_bytes, table_bytes, b"application".to_vec()]
+    );
+    assert_eq!(ImageBundle::load(&fs, output).unwrap(), bundle);
 }

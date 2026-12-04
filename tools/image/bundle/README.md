@@ -32,7 +32,7 @@ the application was built from (`build`): a package of the workspace with its
 choice (`Build::Package(BuildChoice)`: the features asked for, whether the
 defaults were on, the instrumentation classes they compiled), or an ESP-IDF
 catalog project (`Build::EspIdf`), which has no such choice. A constructor
-takes it; `with_application` keeps the original's. Older schemas must be
+takes it. Older schemas must be
 rebuilt; a missing purpose never defaults to `Flash`, and a missing build is
 refused, never read as an empty choice.
 
@@ -45,16 +45,16 @@ receipt and writes over USB. The shared snapshot reader refuses
 `Analysis` before supplying bytes to any writer, including `cargo fw` and HIL.
 `ImageBundle::segments` is what a flash writes: bootloader, partition table and
 application at the flash map's offsets, the OTA selection last. Board support
-writes these files and encodes nothing. `with_application` makes the bundle of
-an application archived earlier around this bundle's boot files; the copy keeps
-the original purpose and build.
+writes these files and encodes nothing.
 
 ## Publication
 
-A bundle is published whole. A builder fills the staging directory
-(`staging_directory`: `.<name>.staging` beside the output) and
-`ImageBundle::publish` records each flash file's SHA-256 and length in
-`bundle.json` and renames the staging directory into place. A build that fails
-never publishes, so the bundle published before stays as it was.
+A bundle is written plainly in its output directory. A builder empties the
+directory and writes the bundle's files there, and `ImageBundle::publish`
+records each flash file's SHA-256 and length in `bundle.json`, the bundle's
+last file. A build that fails or is cut short leaves an incomplete bundle:
+without `bundle.json` it does not load, and a flash file rewritten under an
+older manifest fails its digest. The next build of the output empties it and
+writes it again.
 
 Run host regressions with `cargo test -p oer-tools-image-bundle`.

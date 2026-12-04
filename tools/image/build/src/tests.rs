@@ -44,24 +44,48 @@ fn an_unchanged_embedded_runtime_keeps_its_timestamp() {
     let source = Path::new("/cache/runtime.bin");
     let target = Path::new("/cache/bootstrap/stage-two-runtime.bin");
     fs.put(source, b"runtime").unwrap();
+    fs.create_dir(Path::new("/cache/bootstrap")).unwrap();
     replace_if_changed(&fs, source, target).unwrap();
     assert_eq!(fs.read(target).unwrap(), b"runtime");
-    assert_eq!(fs.asked(Operation::Rename).len(), 1);
-    // The owner's alone, as the temporary file it was before.
+    assert_eq!(fs.asked(Operation::Create).len(), 1);
+    // The owner's alone.
     assert_eq!(fs.metadata(target).unwrap().mode & 0o7777, 0o600);
     // The same bytes again: nothing is written, so the timestamp Cargo
     // compares stays.
     replace_if_changed(&fs, source, target).unwrap();
-    assert_eq!(fs.asked(Operation::Rename).len(), 1);
-    assert_eq!(fs.asked(Operation::CreateNew).len(), 1);
+    assert_eq!(fs.asked(Operation::Create).len(), 1);
     fs.put(source, b"changed").unwrap();
     replace_if_changed(&fs, source, target).unwrap();
     assert_eq!(fs.read(target).unwrap(), b"changed");
-    assert_eq!(fs.asked(Operation::Rename).len(), 2);
-    assert_eq!(fs.metadata(target).unwrap().mode & 0o7777, 0o600);
+    assert_eq!(fs.asked(Operation::Create).len(), 2);
+    // A copy cut short differs from its source: the next build writes it
+    // again.
+    fs.put(target, b"chan").unwrap();
+    replace_if_changed(&fs, source, target).unwrap();
+    assert_eq!(fs.read(target).unwrap(), b"changed");
     // A source that cannot be read replaces nothing.
     assert!(replace_if_changed(&fs, Path::new("/cache/missing.bin"), target).is_err());
     assert_eq!(fs.read(target).unwrap(), b"changed");
+}
+
+#[test]
+fn a_file_written_again_is_the_one_there_emptied_and_a_new_one_is_created() {
+    let fs = Memory::new();
+    let path = Path::new("/sizes/summary.json");
+    fs.put(path, b"the last summary, longer").unwrap();
+    fs.set_mode(path, 0o600).unwrap();
+    write_over(&fs, path, b"this one").unwrap();
+    assert_eq!(fs.read(path).unwrap(), b"this one");
+    // Written in place: nothing is removed, and the file keeps its mode.
+    assert!(fs.asked(Operation::RemoveFile).is_empty());
+    assert_eq!(fs.metadata(path).unwrap().mode & 0o7777, 0o600);
+    let new = Path::new("/sizes/new.json");
+    write_over(&fs, new, b"first").unwrap();
+    assert_eq!(fs.read(new).unwrap(), b"first");
+    // A directory under the name is refused and kept.
+    fs.put(Path::new("/sizes/held/inner"), b"").unwrap();
+    assert!(write_over(&fs, Path::new("/sizes/held"), b"x").is_err());
+    assert_eq!(fs.read(Path::new("/sizes/held/inner")).unwrap(), b"");
 }
 
 /// Enforced checks of the runtime's stack and its interrupt stacks, and
@@ -76,6 +100,14 @@ fn requested(placement: bool) -> Gates {
         panics: false,
         audit: None,
     }
+}
+
+/// A file system holding the empty directory `/bundle` of [`empty_bundle`],
+/// as a build's [`crate::exclusion::Building`] leaves it.
+fn bundle_fs() -> Memory {
+    let fs = Memory::new();
+    fs.create_dir(Path::new("/bundle")).unwrap();
+    fs
 }
 
 /// An empty bundle in `/bundle` of the first tracked chip with a flash map.
@@ -110,7 +142,7 @@ fn outcome(results: &[(&str, CheckResult)]) -> CheckOutcome {
 
 #[test]
 fn passed_and_not_applicable_checks_are_recorded_and_pass() {
-    let fs = Memory::new();
+    let fs = bundle_fs();
     let mut bundle = empty_bundle();
     let checks = requested(false);
     let results = [
@@ -151,7 +183,7 @@ fn passed_and_not_applicable_checks_are_recorded_and_pass() {
 
 #[test]
 fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
-    let fs = Memory::new();
+    let fs = bundle_fs();
     let mut bundle = empty_bundle();
     let checks = requested(true);
     let results = [
@@ -198,7 +230,7 @@ fn a_requested_check_with_missing_data_or_no_result_fails_the_build() {
 
 #[test]
 fn a_reported_check_that_does_not_pass_is_a_warning() {
-    let fs = Memory::new();
+    let fs = bundle_fs();
     let mut bundle = empty_bundle();
     let checks = Gates {
         enforced: Enforced::Reported,
@@ -398,7 +430,7 @@ fn only_interrupts_rejects_failed_missing_and_absent_results() {
         Some(CheckResult::MissingContract("no interrupt table".into())),
         None,
     ] {
-        let fs = Memory::new();
+        let fs = bundle_fs();
         let mut bundle = empty_bundle();
         let checks = Gates {
             enforced: Enforced::Only([Check::Interrupts].into()),
@@ -448,7 +480,7 @@ fn enforced_frame_configuration_errors_and_missing_results_still_reject_both_elf
             Some(CheckResult::Failed("invalid frame exception".into())),
             None,
         ] {
-            let fs = Memory::new();
+            let fs = bundle_fs();
             let mut bundle = empty_bundle();
             let checks = Gates {
                 enforced: Enforced::Only([Check::Frames, Check::Interrupts].into()),
@@ -479,7 +511,7 @@ fn enforced_frame_configuration_errors_and_missing_results_still_reject_both_elf
 fn frame_and_panic_warnings_pass_but_stack_bound_failures_still_reject() {
     for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
         for enforced in [Enforced::All, Enforced::Only([Check::Interrupts].into())] {
-            let fs = Memory::new();
+            let fs = bundle_fs();
             let checks = Gates {
                 enforced,
                 ..Gates::all(oer_tools_image_checks::interrupts::Required::Product)
@@ -523,7 +555,7 @@ fn frame_and_panic_warnings_pass_but_stack_bound_failures_still_reject() {
 #[test]
 fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
     for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
-        let fs = Memory::new();
+        let fs = bundle_fs();
         let mut bundle = empty_bundle();
         let checks = Gates {
             enforced: Enforced::Only([Check::Interrupts].into()),
@@ -563,7 +595,7 @@ fn only_interrupts_reports_failed_runtime_and_bootstrap_stacks() {
 
 #[test]
 fn only_interrupts_passes_with_the_executor_invariant_warning() {
-    let fs = Memory::new();
+    let fs = bundle_fs();
     let mut bundle = empty_bundle();
     let checks = Gates {
         enforced: Enforced::Only([Check::Interrupts].into()),
@@ -592,7 +624,7 @@ fn only_all_enforces_the_callers_audit() {
         Enforced::Only([Check::Stack, Check::Placement, Check::Interrupts].into()),
         Enforced::Reported,
     ] {
-        let fs = Memory::new();
+        let fs = bundle_fs();
         let mut bundle = empty_bundle();
         let all = enforced == Enforced::All;
         let checks = Gates {
@@ -617,7 +649,7 @@ fn only_all_enforces_the_callers_audit() {
 
 #[test]
 fn a_failed_stack_check_fails_the_build_only_when_the_image_declares_its_task_stacks_proven() {
-    let fs = Memory::new();
+    let fs = bundle_fs();
     let results = [("stack", CheckResult::Failed("unresolved sites".into()))];
     let checks = Gates {
         enforced: Enforced::Only([Check::Frames].into()),

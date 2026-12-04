@@ -4,8 +4,8 @@
 //! process below `CARGO_TARGET_TMPDIR` (`<name>-<pid>`), the one exception
 //! of the repository's test rule for a program of the pinned toolchain.
 //! Every program starts at the checkout's root, so `rust-toolchain.toml`
-//! pins rustc as it pins Cargo; lld's path comes from the sysroot rustc
-//! prints in this test's own working directory, the pinned one under Cargo.
+//! pins rustc as it pins Cargo; lld's path comes from the sysroot the
+//! pinned rustc prints at the checkout's root.
 //! Its inputs stay in this process's memory:
 //! rustc reads its source on its standard input, lld its object and its
 //! scripts, the product's `bootstrap/sections.x` and `flash-sections.x`

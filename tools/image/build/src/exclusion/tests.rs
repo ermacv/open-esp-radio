@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_os_durable::{Errno, Fault, Kind, Memory, Operation};
+use oer_tools_os_durable::{Errno, Fault, Memory, Operation};
 use std::{cell::Cell, rc::Rc};
 
 /// A build's hold in a test: it holds nothing of the host and counts its
@@ -74,20 +74,15 @@ fn a_build_slot_is_one_of_the_host_s_slots() {
 }
 
 #[test]
-fn an_output_s_lease_is_exclusive_and_lies_beside_its_staging_directory() {
+fn an_output_s_lease_is_exclusive_and_lies_beside_it() {
     let output = Path::new("/checkout/target/fw/station");
     let request = lease_request(output).unwrap();
     // One build holds the output: a second is refused, not admitted beside it.
     assert_eq!(request.mode, Mode::Exclusive);
     assert_eq!(request.moved, Moved::Checkout);
     let lease = request.path;
+    // Beside the output, not in it: a build empties its output.
     assert_eq!(lease, Path::new("/checkout/target/fw/.station.build.lease"));
-    assert_eq!(
-        lease.parent(),
-        oer_tools_image_bundle::staging_directory(output)
-            .unwrap()
-            .parent()
-    );
     assert_ne!(
         lease_request(Path::new("/checkout/target/fw/probe"))
             .unwrap()
@@ -140,39 +135,42 @@ fn bundle(directory: &Path) -> oer_tools_image_bundle::ImageBundle {
 }
 
 #[test]
-fn a_build_starts_empty_and_releases_its_lease_once_published() {
+fn a_build_starts_in_its_emptied_output_and_releases_its_lease_once_published() {
     let fs = Memory::new();
     let output = Path::new("/target/fw/station");
-    let staging = oer_tools_image_bundle::staging_directory(output).unwrap();
-    // A failed build's staging directory, with its log, is there.
-    fs.put(&staging.join("build.log"), b"failed").unwrap();
+    // A failed build's files, with its log, are there.
+    fs.put(&output.join("build.log"), b"failed").unwrap();
     let held = lease(output);
     let released = Rc::clone(&held.hold.0);
     assert_eq!(held.output(), output);
-    let build = Staging::begin(&fs, held).unwrap();
-    assert_eq!(build.directory(), staging);
-    assert!(fs.names(&staging).unwrap().is_empty());
+    let build = Building::begin(&fs, held).unwrap();
+    assert_eq!(build.directory(), output);
+    assert!(fs.names(output).unwrap().is_empty());
     assert_eq!(released.get(), 0);
-    let bundle = staged(&fs, &staging);
+    let bundle = staged(&fs, output);
     let published = build.publish(&fs, bundle).unwrap();
     assert_eq!(published.directory, output);
-    assert_eq!(fs.kind(output).unwrap(), Some(Kind::Directory));
+    assert_eq!(
+        oer_tools_image_bundle::ImageBundle::load(&fs, output).unwrap(),
+        published
+    );
     assert_eq!(released.get(), 1);
+    // Written in place: nothing is renamed into the output.
+    assert!(fs.asked(Operation::Rename).is_empty());
 }
 
 #[test]
-fn a_refused_publication_leaves_the_published_bundle_and_ends_its_lease_without_a_release() {
+fn a_refused_publication_leaves_no_bundle_and_ends_its_lease_without_a_release() {
     let fs = Memory::new();
     let output = Path::new("/target/fw/station");
-    let first = Staging::begin(&fs, lease(output)).unwrap();
-    let staging = first.directory().to_owned();
-    let bundle = staged(&fs, &staging);
-    let published = first.publish(&fs, bundle).unwrap();
+    let first = Building::begin(&fs, lease(output)).unwrap();
+    let bundle = staged(&fs, first.directory());
+    first.publish(&fs, bundle).unwrap();
     let held = lease(output);
     let released = Rc::clone(&held.hold.0);
-    let second = Staging::begin(&fs, held).unwrap();
-    // A bundle that names a file its staging directory does not hold is
-    // refused before anything moves.
+    let second = Building::begin(&fs, held).unwrap();
+    // A bundle that names a file its output does not hold is refused
+    // before its manifest is written.
     let mut broken = staged(&fs, second.directory());
     broken.otadata = true;
     assert_eq!(
@@ -184,6 +182,17 @@ fn a_refused_publication_leaves_the_published_bundle_and_ends_its_lease_without_
     // The refusal drops the hold unreleased: a lock file's descriptor
     // closes, and the kernel ends its lock.
     assert_eq!(released.get(), 0);
+    // The output holds the failed build's files and no manifest: nothing
+    // loads until the next build writes it again.
+    assert_eq!(
+        fs.kind(&output.join(oer_tools_image_bundle::MANIFEST))
+            .unwrap(),
+        None
+    );
+    assert!(oer_tools_image_bundle::ImageBundle::load(&fs, output).is_err());
+    let third = Building::begin(&fs, lease(output)).unwrap();
+    let bundle = staged(&fs, third.directory());
+    let published = third.publish(&fs, bundle).unwrap();
     assert_eq!(
         oer_tools_image_bundle::ImageBundle::load(&fs, output).unwrap(),
         published
@@ -191,72 +200,23 @@ fn a_refused_publication_leaves_the_published_bundle_and_ends_its_lease_without_
 }
 
 #[test]
-fn a_refused_start_keeps_what_was_there_and_ends_its_lease_without_a_release() {
+fn a_refused_start_ends_its_lease_without_a_release() {
     let output = Path::new("/target/fw/station");
-    let staging = oer_tools_image_bundle::staging_directory(output).unwrap();
-    // The failed build's staging directory cannot be removed: it stays,
-    // with its log.
+    // The failed build's output cannot be emptied: it stays, with its log.
     let fs = Memory::new();
-    fs.put(&staging.join("build.log"), b"failed").unwrap();
+    fs.put(&output.join("build.log"), b"failed").unwrap();
     fs.fail(Operation::RemoveDirAll, Fault::Refuse(Errno::ACCESS));
     let held = lease(output);
     let released = Rc::clone(&held.hold.0);
-    assert!(Staging::begin(&fs, held).is_err());
+    assert!(Building::begin(&fs, held).is_err());
     assert_eq!(released.get(), 0);
-    assert_eq!(fs.read(&staging.join("build.log")).unwrap(), b"failed");
-    // The staging directory cannot be made: there is none.
+    assert_eq!(fs.read(&output.join("build.log")).unwrap(), b"failed");
+    // The output cannot be made: there is none.
     let fs = Memory::new();
     fs.fail(Operation::CreateDir, Fault::Refuse(Errno::ACCESS));
     let held = lease(output);
     let released = Rc::clone(&held.hold.0);
-    assert!(Staging::begin(&fs, held).is_err());
-    assert_eq!(released.get(), 0);
-    assert_eq!(fs.kind(&staging).unwrap(), None);
-    // Neither touched an output.
-    assert_eq!(fs.kind(output).unwrap(), None);
-}
-
-#[test]
-fn a_publication_that_fails_between_its_renames_leaves_the_old_bundle_aside_and_no_output() {
-    let fs = Memory::new();
-    let output = Path::new("/target/fw/station");
-    let first = Staging::begin(&fs, lease(output)).unwrap();
-    let bundle = staged(&fs, first.directory());
-    let published = first.publish(&fs, bundle).unwrap();
-    let held = lease(output);
-    let released = Rc::clone(&held.hold.0);
-    let second = Staging::begin(&fs, held).unwrap();
-    let staging = second.directory().to_owned();
-    let bundle = staged(&fs, &staging);
-    // The manifest's rename and the old bundle's rename aside pass; the
-    // staging directory's rename into the output fails.
-    let renames = fs.asked(Operation::Rename).len();
-    fs.fail_after(Operation::Rename, 2, Fault::Refuse(Errno::IO));
-    assert!(second.publish(&fs, bundle).is_err());
-    let asked = fs.asked(Operation::Rename);
-    let replaced = Path::new("/target/fw/.station.replaced");
-    assert_eq!(asked.get(renames + 1), Some(&output.to_path_buf()));
-    assert_eq!(asked.get(renames + 2), Some(&staging));
-    fs.heal();
-    // No output; the old bundle lies aside whole, the new one in staging,
-    // and the hold ends unreleased.
+    assert!(Building::begin(&fs, held).is_err());
     assert_eq!(released.get(), 0);
     assert_eq!(fs.kind(output).unwrap(), None);
-    // The old bundle loads where it lies aside (its digests hold): the same
-    // segments, by offset and name.
-    let segments = |bundle: &oer_tools_image_bundle::ImageBundle| {
-        bundle
-            .segments()
-            .into_iter()
-            .map(|segment| {
-                (
-                    segment.offset,
-                    segment.file.file_name().map(ToOwned::to_owned),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    let aside = oer_tools_image_bundle::ImageBundle::load(&fs, replaced).unwrap();
-    assert_eq!(segments(&aside), segments(&published));
-    assert!(oer_tools_image_bundle::ImageBundle::load(&fs, &staging).is_ok());
 }

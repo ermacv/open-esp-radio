@@ -19,7 +19,13 @@ fn no_sysroot(_: &OsStr) -> Result<PathBuf> {
 
 #[test]
 fn a_non_empty_override_names_the_program() {
-    for tool in Tool::ALL {
+    for tool in [
+        Tool::Rustc,
+        Tool::Cargo,
+        Tool::LlvmNm,
+        Tool::LlvmObjcopy,
+        Tool::LlvmObjdump,
+    ] {
         let program = program_in(
             tool,
             environment(&[(tool.variable(), "/opt/x")]),
@@ -75,17 +81,30 @@ fn llvm_tools_come_from_the_sysroot_of_the_selected_rustc() {
 }
 
 #[test]
-fn every_recorded_tool_is_listed_once_with_llvm_objdump() {
-    let names: Vec<_> = Tool::ALL.into_iter().map(Tool::name).collect();
-    assert_eq!(
-        names,
-        ["rustc", "cargo", "llvm-objcopy", "llvm-nm", "llvm-objdump"]
-    );
-}
-
-#[test]
 fn the_host_triple_is_the_host_line_of_rustc_verbose_version() {
     let verbose = "rustc 1.95.0\nbinary: rustc\nhost: x86_64-unknown-linux-gnu\nrelease: 1.95.0\n";
     assert_eq!(super::host_of(verbose).unwrap(), "x86_64-unknown-linux-gnu");
     assert!(super::host_of("rustc 1.95.0\n").is_err());
+}
+
+#[test]
+fn the_sysroot_is_asked_of_rustc_at_the_checkout_root() {
+    let root = Path::new("/checkout");
+    let asked = std::cell::RefCell::new(Vec::new());
+    let bin = sysroot_bin_at(root, |directory, arguments| {
+        asked.borrow_mut().push(directory.to_owned());
+        Ok(match arguments {
+            ["--print", "sysroot"] => "/pinned/sysroot\n".to_owned(),
+            ["-vV"] => "rustc 1.0\nhost: x86_64-unknown-linux-gnu\n".to_owned(),
+            _ => return Err("an unexpected question".into()),
+        })
+    })
+    .unwrap();
+    assert_eq!(
+        bin,
+        Path::new("/pinned/sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin")
+    );
+    // Both questions are asked where the pin lies, never in the caller's
+    // directory.
+    assert_eq!(asked.into_inner(), [root, root]);
 }

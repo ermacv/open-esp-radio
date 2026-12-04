@@ -3113,6 +3113,7 @@ name = "oer-tools-repository-toolchain"
 version = "0.1.0"
 dependencies = [
  "oer-tools-os-process",
+ "oer-tools-repository-checkout",
 ]
 
 [[package]]
