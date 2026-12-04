@@ -2716,7 +2716,6 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "tempfile",
  "toml",
 ]
 
