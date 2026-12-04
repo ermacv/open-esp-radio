@@ -23,8 +23,8 @@ use oer_tools_lab_arbiter::{
     journal::Journal,
     readiness::{Confirmation, Recovery},
 };
-use oer_tools_lab_board::stand::{Board, BoardConsole, ProfiledBoard, Via};
-use oer_tools_lab_client::protocol::{FlashVia, Operation};
+use oer_tools_lab_board::stand::{Board, BoardConsole, ProfiledBoard};
+use oer_tools_lab_client::protocol::Operation;
 use oer_tools_lab_model::{ResetStep, Stand, rom::ResetPath};
 use oer_tools_lab_records::{
     claims::{AIR, Claim, covers},
@@ -273,7 +273,6 @@ impl StandDrivers {
         bundle: &str,
         image: &ImageIdentity,
         owner: &str,
-        via: FlashVia,
         skip_carried: bool,
     ) -> Result<serde_json::Value> {
         let bundle = oer_tools_image_bundle::ImageBundle::load(
@@ -285,12 +284,8 @@ impl StandDrivers {
         if skip_carried && let Some(receipt) = board.carries(&store, &bundle).map_err(text)? {
             return Ok(serde_json::json!({ "written": false, "receipt": receipt }));
         }
-        let via = match via {
-            FlashVia::Usb => Via::Usb,
-            FlashVia::Jtag => Via::Jtag,
-        };
         let receipt = board
-            .flash(&store, &bundle, &image.name, via, &image.origin)
+            .flash(&store, &bundle, &image.name, &image.origin)
             .map_err(text)?;
         self.journal_flash(board, owner, image, &receipt)?;
         Ok(serde_json::json!({ "written": true, "receipt": receipt }))
@@ -476,12 +471,11 @@ impl Drivers for StandDrivers {
                 bundle,
                 image,
                 owner,
-                via,
                 skip_carried,
             } => {
                 let (board, _turn) = self.board(board, claims, &stop)?;
                 let board = self.profiled(board)?;
-                self.flash(&board, bundle, image, owner, *via, *skip_carried)
+                self.flash(&board, bundle, image, owner, *skip_carried)
             }
             Operation::FlashConsole {
                 board,

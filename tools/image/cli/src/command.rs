@@ -10,7 +10,7 @@ use std::{
 use oer_tools_lab_model as stand;
 
 use oer_tools_lab_client::client::{Client, Running};
-use oer_tools_lab_client::protocol::{FlashVia, LeaseRequest, Operation};
+use oer_tools_lab_client::protocol::{LeaseRequest, Operation};
 use oer_tools_lab_records::claims::Claim;
 
 use crate::image;
@@ -100,7 +100,6 @@ fn write_image(
                 origin: std::env::args().collect::<Vec<_>>().join(" "),
             },
             owner: oer_tools_lab_client::owner::from_environment()?.to_string(),
-            via: FlashVia::Usb,
             skip_carried: false,
         },
         &mut std::io::sink(),

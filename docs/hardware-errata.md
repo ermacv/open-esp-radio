@@ -75,7 +75,8 @@ fault.
 - Firmware for the ESP32-C5 must not add the MODEM state to that map unless it
   also avoids USB Serial/JTAG resets.
 - Any other ESP-IDF image on an ESP32-C5 rev 1.0 without the workaround is
-  reset or flashed through JTAG, not over USB Serial/JTAG.
+  reset through JTAG, not over USB Serial/JTAG. No tool of the tree writes
+  flash through JTAG.
 
 **Limits.** Observed on one board of revision v1.0. Other revisions and
 boards are unverified.

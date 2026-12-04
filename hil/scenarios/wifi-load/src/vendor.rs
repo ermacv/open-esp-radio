@@ -40,7 +40,7 @@ use oer_tools_lab_arbiter::{
 };
 use oer_tools_lab_client::{
     client::Client,
-    protocol::{FlashVia, LeaseRequest, Operation},
+    protocol::{LeaseRequest, Operation},
 };
 use oer_tools_lab_model::peer_line::{self, Line};
 use serde_json::{Value, json};
@@ -329,7 +329,6 @@ fn leased(
                 origin: std::env::args().collect::<Vec<_>>().join(" "),
             },
             owner: owner.to_owned(),
-            via: FlashVia::Usb,
             skip_carried: true,
         },
         &mut std::io::sink(),

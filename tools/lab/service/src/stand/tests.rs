@@ -68,7 +68,6 @@ fn only_a_router_operation_needs_the_air() {
                 origin: "test".to_owned(),
             },
             owner: "ann".to_owned(),
-            via: FlashVia::Usb,
             skip_carried: false,
         },
         Operation::FlashConsole {
