@@ -909,7 +909,7 @@ fn room_for(count: usize) -> Result<u64, String> {
     }
     let last = taken
         .last()
-        .map(|copy| rustix::fd::AsRawFd::as_raw_fd(copy))
+        .map(rustix::fd::AsRawFd::as_raw_fd)
         .ok_or("no number was taken")?;
     u64::try_from(last)
         .map_err(|error| error.to_string())?
