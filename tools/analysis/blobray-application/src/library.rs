@@ -5,6 +5,8 @@ use crate::*;
 use oer_tools_analysis_blobray_analysis::navigation::Facts;
 use oer_tools_analysis_elf::{SymbolKind, classify as elf};
 use std::collections::BTreeSet;
+#[cfg(test)]
+mod blocked_tests;
 mod queries;
 #[cfg(test)]
 mod selection_tests;
@@ -88,7 +90,7 @@ pub enum LibraryOutcome<'a> {
         function: &'a LibraryFunction,
         /// As [`AnalyzedFunction::member`].
         member: Option<&'a [u8]>,
-        error: &'a Error,
+        reason: FunctionBlock,
     },
     /// Code no function is selected or analyzed from.
     Gap {
@@ -99,17 +101,6 @@ pub enum LibraryOutcome<'a> {
 }
 
 type Visit<'v> = dyn FnMut(LibraryOutcome<'_>, &mut dyn RunControl) -> Result<()> + 'v;
-
-/// Errors that block one function's analysis without failing the others.
-fn blocks_function(error: &Error) -> bool {
-    matches!(
-        error.code,
-        ErrorCode::NeedsExtent
-            | ErrorCode::Incompatible
-            | ErrorCode::InvalidRequest
-            | ErrorCode::Unavailable
-    )
-}
 
 /// Analyze every captured function. With call summaries, the first analysis
 /// records the direct-call graph; the second emits final records in callee-first
@@ -444,7 +435,8 @@ impl ElfSink for Selection {
 
 /// Research the function `symbol` defines in the prepared `object` into
 /// `sink`. `references` keeps each section's prepared relocations for the
-/// object's other functions.
+/// object's other functions. A fact of the function that blocks its
+/// analysis is the inner refusal; every error ends the operation.
 #[allow(clippy::too_many_arguments)]
 fn research_function<'m>(
     object: &mut oer_tools_analysis_blobray_artifacts::PreparedObject<'_, '_>,
@@ -466,10 +458,15 @@ fn research_function<'m>(
     memory: &'m WorkingMemory,
     control: &mut dyn RunControl,
     sink: &mut dyn FunctionSink,
-) -> Result<(
-    oer_tools_analysis_riscv_analysis::AnalysisSummary,
-    oer_tools_analysis_riscv_analysis::ProvenTables<'m, JumpDispatch>,
-)> {
+) -> Result<
+    std::result::Result<
+        (
+            oer_tools_analysis_riscv_analysis::AnalysisSummary,
+            oer_tools_analysis_riscv_analysis::ProvenTables<'m, JumpDispatch>,
+        ),
+        FunctionBlock,
+    >,
+> {
     let mut position = RunPosition {
         phase: RunPhase::AnalyzeFunction,
         input: Some(input),
@@ -632,15 +629,13 @@ fn analyze_object(
     if functions.is_empty() {
         return Ok(());
     }
-    let mut entered = false;
-    let result = oer_tools_analysis_blobray_artifacts::with_prepared_object(
+    let prepared = oer_tools_analysis_blobray_artifacts::with_prepared_object(
         bytes,
         &payload,
         read_only,
         memory,
         control,
         |prepared, c| {
-            entered = true;
             let bytes = prepared.bytes();
             let mut unreadable = |error: Error, c: &mut dyn RunControl| {
                 if error.code != ErrorCode::Integrity {
@@ -703,7 +698,7 @@ fn analyze_object(
                     c,
                     &mut sink,
                 );
-                match researched {
+                match researched? {
                     Ok((summary, found)) => visit(
                         LibraryOutcome::Analyzed(Box::new(AnalyzedFunction {
                             limits: FunctionLimits::value_events(summary.limit_events),
@@ -722,36 +717,33 @@ fn analyze_object(
                         })),
                         c,
                     )?,
-                    Err(error) if blocks_function(&error) => visit(
+                    Err(reason) => visit(
                         LibraryOutcome::Blocked {
                             function,
                             member: defined,
-                            error: &error,
+                            reason,
                         },
                         c,
                     )?,
-                    Err(error) => return Err(error),
                 }
             }
             Ok(())
         },
-    );
-    match result {
-        Err(error) if !entered && blocks_function(&error) => {
-            for function in &functions {
-                visit(
-                    LibraryOutcome::Blocked {
-                        function,
-                        member: defined,
-                        error: &error,
-                    },
-                    control,
-                )?;
-            }
-            Ok(())
+    )?;
+    // An object outside the profile blocks each of its functions.
+    if let Err(outside) = prepared {
+        for function in &functions {
+            visit(
+                LibraryOutcome::Blocked {
+                    function,
+                    member: defined,
+                    reason: FunctionBlock::Object(outside),
+                },
+                control,
+            )?;
         }
-        other => other,
     }
+    Ok(())
 }
 
 fn summary_failure(
@@ -989,7 +981,7 @@ pub fn register_accesses(
             Ok(())
         }
         LibraryOutcome::Blocked {
-            function, error, ..
+            function, reason, ..
         } => {
             if !assumptions.selects(function.name.as_deref()) {
                 return Ok(());
@@ -998,7 +990,7 @@ pub fn register_accesses(
             emit(
                 &RegisterAccess::Blocked {
                     function: function.clone(),
-                    error: error.clone(),
+                    reason,
                 },
                 c,
             )

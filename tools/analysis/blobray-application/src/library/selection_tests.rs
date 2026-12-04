@@ -138,7 +138,7 @@ fn records(
                         a.records.to_vec(),
                     );
                 }
-                LibraryOutcome::Blocked { error, .. } => return Err(error.clone()),
+                LibraryOutcome::Blocked { reason, .. } => panic!("fixture blocked: {reason}"),
                 LibraryOutcome::Gap { reason, .. } => panic!("fixture gap: {reason}"),
             }
             Ok(())

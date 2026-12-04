@@ -15,8 +15,17 @@ order:
   (`member`, none for an object that is no member), its records,
   control-flow coverage and value semantics summary; `complete()` requires
   both to be complete;
-- `Blocked`: a function that cannot be analyzed, with its `member` and the
-  error; its behavior is unknown;
+- `Blocked`: a function that cannot be analyzed, with its `member` and its
+  `FunctionBlock` reason, a fact of the function, its section or its object:
+  `unknown-extent` (a symbol without a size), `extent-outside-section` (an odd
+  start or an extent past its section), `no-file-bytes` (a `NOBITS` section),
+  `relocations` (`non-static-symbol-table`, `several-relocation-sections`,
+  `non-symbol-target`), `mapping-isa` (a mapping symbol beyond RV32) or
+  `object` (`not-rv32-object`, `dynamic-loading`, `runtime-relocations`,
+  `rv32e`, `quad-float-abi`); its behavior is unknown. A function of an object
+  that is not a supported RV32 ELF is both: the object is a `Gap` (no code of
+  it is read) and each function symbol the inventory found in it is `Blocked`
+  with `object`, so a comparison of builds still names it;
 - `Gap`: code no function is selected from, such as an object that is not a
   supported RV32 ELF, an unavailable thin member or an executable section with
   no function symbol.
@@ -79,11 +88,11 @@ the operation, and a completed analysis is never discarded for them. A
 relocation to a `.L` local label in a read-only string section
 (`SHF_STRINGS`) shows the escaped text there in quotes; labels of other data,
 such as jump tables, get no text. The JSON document is
-`{"schema":12,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`:
+`{"schema":13,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`:
 an `analyzed` function carries its coverage, its value-semantics summary,
 `complete` and every record (instructions, blocks, edges, references,
 expressions, values, memory accesses, conditions and return values); a
-`blocked` one carries the error that stopped it. `jump_tables` distinguishes
+`blocked` one carries its `reason`. `jump_tables` distinguishes
 `{kind: "table", site, first_case, entries}` (original index order, including
 duplicates) from `{kind: "target-set", site, targets}` (the complete sorted
 union of possible targets, without entry or case numbers). The human view
@@ -280,7 +289,7 @@ executable sections of RV32 ET_REL objects or static ET_EXEC images. Aliases
 and occurrences in different tables remain separate functions even when their
 names, addresses and bytes match. ET_REL addresses are section-relative;
 ET_EXEC addresses belong to the image. A nonzero symbol size supplies the
-extent; a zero-sized symbol is blocked with `needs-extent`, and no
+extent; a zero-sized symbol is blocked with `unknown-extent`, and no
 neighboring-symbol heuristic is used. No function boundaries are inferred from
 disassembly.
 
@@ -346,8 +355,10 @@ Named external references need no chosen implementation or final address.
 
 Coverage has independent `decoding`, `control_flow` and `references` fields for
 this local scope. A partial function is an analyzed outcome, not a failure.
-Missing extents (`needs-extent`) and unsupported selections block that function
-only; integrity failures and exhausted limits fail the whole call.
+A fact of the function, its section or its object blocks that function only,
+with its reason. Every error fails the whole call with its own code: an input
+whose bytes break their format (`integrity`), a fault of the tool
+(`invariant`) and exhausted limits.
 
 Memory admission includes one full ELF object, a 1 MiB operation envelope,
 the concrete relocation/symbol structure sizes and retained name capacities,

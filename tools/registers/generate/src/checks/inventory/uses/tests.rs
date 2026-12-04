@@ -1,11 +1,11 @@
 use super::*;
 use crate::checks::inventory::{DeclaredField, DeclaredRegister, declared_words};
 use oer_tools_analysis_blobray_domain::{
-    CallTarget, ImageRegion, LibraryFunction, PartialCauses, ReadLimit, ReadLimitKind, ReadSink,
-    ReadUse,
+    CallTarget, FunctionBlock, ImageRegion, LibraryFunction, PartialCauses, ReadLimit,
+    ReadLimitKind, ReadSink, ReadUse,
 };
 use oer_tools_analysis_riscv_model::{
-    AbstractValue, Error, ErrorCode, ObjectId, ObjectLocation, SymbolId, SymbolTableKind,
+    AbstractValue, ObjectId, ObjectLocation, SymbolId, SymbolTableKind,
 };
 use serde_json::Value;
 
@@ -731,7 +731,7 @@ fn coverage_and_assumptions_survive_the_report() {
                 name: Some(b"blocked".to_vec()),
                 symbol: symbol(b"fixture"),
             },
-            error: Error::new(ErrorCode::Unavailable, "unavailable"),
+            reason: FunctionBlock::UnknownExtent,
         },
     ];
     let (inputs, regions, declared) = (inputs(), regions(), BTreeMap::new());
@@ -1045,7 +1045,7 @@ fn independent_input_limits_are_summed_and_retained_in_inventory_json() {
     let json: Value =
         serde_json::from_slice(&std::fs::read(directory.path().join("report.json")).unwrap())
             .unwrap();
-    assert_eq!(json["schema"], 1);
+    assert_eq!(json["schema"], 2);
     let limited = &json["analysis_resources"]["limited"];
     assert_eq!(limited["functions"], 2);
     assert_eq!(limited["results"], 7);

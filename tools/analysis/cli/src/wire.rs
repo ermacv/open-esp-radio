@@ -2,16 +2,18 @@
 //!
 //! The renderer emits these shapes and typed clients decode them; payloads are
 //! the application/domain records themselves, not copies of their schemas.
-use oer_tools_analysis_blobray_domain::{LibraryFunction, RegisterAccess, RegisterAccessSummary};
+use oer_tools_analysis_blobray_domain::{
+    FunctionBlock, LibraryFunction, RegisterAccess, RegisterAccessSummary,
+};
 use oer_tools_analysis_riscv_model::{
-    ArtifactId, CallAbi, Error, FunctionCoverage, FunctionRecord, ReadOnlyWindow, SemanticSummary,
+    ArtifactId, CallAbi, FunctionCoverage, FunctionRecord, ReadOnlyWindow, SemanticSummary,
 };
 use serde::{Deserialize, Serialize};
 
 /// Schema of the `register-accesses` document
-/// (`{"schema":13,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"records":[...],"groups":[...],"summary":{...}}`;
+/// (`{"schema":14,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"records":[...],"groups":[...],"summary":{...}}`;
 /// `groups` only with `--group-by`, `call_results` only for selected result sources).
-pub const REGISTER_ACCESSES_SCHEMA: u32 = 13;
+pub const REGISTER_ACCESSES_SCHEMA: u32 = 14;
 
 /// One analyzed input of a `register-accesses` document, by position.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -63,9 +65,9 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// Schema of the `function-records` document
-/// (`{"schema":12,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`).
+/// (`{"schema":13,"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"functions":[...]}`).
 /// A name no input defines is refused before the analysis.
-pub const FUNCTION_RECORDS_SCHEMA: u32 = 12;
+pub const FUNCTION_RECORDS_SCHEMA: u32 = 13;
 pub const FIELD_ACCESSES_SCHEMA: u32 = 7;
 pub const CALLERS_SCHEMA: u32 = 6;
 
@@ -150,7 +152,7 @@ pub enum NamedFunction {
     /// It cannot be analyzed; its behavior is unknown.
     Blocked {
         function: LibraryFunction,
-        error: Error,
+        reason: FunctionBlock,
     },
 }
 

@@ -493,15 +493,18 @@ fn blobray(parent: oer_tools_os_process::Parent) -> ExitCode {
 /// deadline, 70 a fault of the tool itself. Clap's usage errors are 2.
 ///
 /// These are refusals, not unreadable inputs: the bytes are what they claim.
-/// - `Incompatible`: a well-formed input outside the profile the tool
-///   analyzes (a dynamic image, an ISA beyond RV32, a compressed section).
+/// - `Incompatible`: a well-formed input outside what the requested
+///   operation reads (a compressed data section, data of an object or
+///   section outside the profile, a function `mmio-diff` cannot fingerprint).
 /// - `Unavailable`: the request asks for what the inputs do not hold (an
 ///   object whose bytes its container does not carry, an audit without a
 ///   fixed point).
 /// - `NeedsExtent`: the request names data without a size; it needs an
 ///   explicit range or a sized symbol.
-/// - `LinkBlocked`: the image declares a calling convention the analysis
-///   does not link against (RV32E, the quad-float ABI).
+///
+/// A function the analysis cannot read (no size, outside the profile, in
+/// an object outside it) is no error: it is reported blocked with its
+/// reason, and the run goes on.
 fn exit_status(code: ErrorCode) -> u8 {
     match code {
         ErrorCode::Integrity | ErrorCode::Io | ErrorCode::DiskFull => 3,
@@ -512,7 +515,6 @@ fn exit_status(code: ErrorCode) -> u8 {
         | ErrorCode::NotFound
         | ErrorCode::Incompatible
         | ErrorCode::Unavailable
-        | ErrorCode::LinkBlocked
         | ErrorCode::NeedsExtent
         | ErrorCode::Conflict => 1,
     }
@@ -863,11 +865,11 @@ fn function_records(
                     });
                 }
                 app::library::LibraryOutcome::Blocked {
-                    function, error, ..
+                    function, reason, ..
                 } if wanted(function) => {
                     functions.push(oer_tools_analysis_cli::wire::NamedFunction::Blocked {
                         function: function.clone(),
-                        error: error.clone(),
+                        reason,
                     });
                 }
                 _ => {}
@@ -946,10 +948,10 @@ fn function_records(
                             writeln!(out, "{}", oer_tools_analysis_cli::jump_table::human(table))
                         })
                     }),
-                    oer_tools_analysis_cli::wire::NamedFunction::Blocked { function, error } => {
+                    oer_tools_analysis_cli::wire::NamedFunction::Blocked { function, reason } => {
                         writeln!(
                             out,
-                            "{} (input {}): blocked: {error}",
+                            "{} (input {}): blocked: {reason}",
                             String::from_utf8_lossy(function.name.as_deref().unwrap_or_default()),
                             function.input
                         )
@@ -2277,7 +2279,6 @@ mod cli_tests {
             (ErrorCode::Incompatible, 1),
             (ErrorCode::Unavailable, 1),
             (ErrorCode::NeedsExtent, 1),
-            (ErrorCode::LinkBlocked, 1),
             (ErrorCode::Conflict, 1),
             (ErrorCode::Integrity, 3),
             (ErrorCode::Io, 3),

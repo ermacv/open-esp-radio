@@ -287,8 +287,10 @@ fn unanalyzable_functions_and_foreign_objects_are_reported_not_skipped() {
     assert_eq!(summary.functions, 0);
     assert!(records.iter().any(|r| matches!(
         r,
-        RegisterAccess::Blocked { function, error }
-            if function.input == 0 && error.code == ErrorCode::NeedsExtent
+        RegisterAccess::Blocked {
+            function,
+            reason: FunctionBlock::UnknownExtent,
+        } if function.input == 0
     )));
     assert!(records.iter().any(|r| matches!(
         r,

@@ -10,8 +10,9 @@ pub struct DataView<'a> {
 }
 impl PreparedObject<'_, '_> {
     pub fn validate_data_symbol(&self, occurrence: &ObjectId, symbol: &SymbolId) -> Result<()> {
-        self.selected_symbol(occurrence, symbol)?;
-        Ok(())
+        self.selected_symbol(occurrence, symbol)?
+            .map(|_| ())
+            .ok_or_else(|| invalid("symbol belongs to another object or physical table"))
     }
 
     /// Resolve an exact physical span, including NOBITS, without materializing bytes.
@@ -32,7 +33,9 @@ impl PreparedObject<'_, '_> {
                 length,
             } => (object::SectionIndex(*section as usize), *offset, *length),
             DataSelector::Symbol { symbol, length } => {
-                let symbol = self.selected_symbol(occurrence, symbol)?;
+                let symbol = self
+                    .selected_symbol(occurrence, symbol)?
+                    .ok_or_else(|| invalid("symbol belongs to another object or physical table"))?;
                 let index = symbol
                     .section_index()
                     .ok_or_else(|| invalid("data symbol has no defined section"))?;
@@ -138,7 +141,10 @@ impl PreparedObject<'_, '_> {
         let file_range = location
             .file_range
             .ok_or_else(|| invalid("data has no captured file bytes (NOBITS)"))?;
-        self.prepare_section(index, occurrence, control)?;
+        // A section the profile does not read refuses the request for its
+        // data, as it blocks a function in it.
+        self.prepare_section(index, occurrence, control)?
+            .map_err(|block| Error::new(ErrorCode::Incompatible, block.to_string()))?;
         let section = self.file.section_by_index(index).map_err(parse)?;
         let data = section.data().map_err(parse)?;
         let bytes = data

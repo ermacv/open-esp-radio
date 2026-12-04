@@ -16,20 +16,21 @@ fn allocation() -> Error {
 }
 // https://riscv-non-isa.github.io/riscv-elf-psabi-doc/#_mapping_symbol
 // ISA-qualified markers delimit code too. They do not expand decoder support.
-fn kind(name: &[u8]) -> Result<Option<bool>> {
+fn kind(name: &[u8]) -> std::result::Result<Option<bool>, MappingBeyondRv32> {
     if name == b"$d" || name.starts_with(b"$d.") {
         Ok(Some(true))
     } else if name == b"$x" || name.starts_with(b"$x.") || name.starts_with(b"$xrv32") {
         Ok(Some(false))
     } else if name.starts_with(b"$xrv") {
-        Err(Error::new(
-            ErrorCode::Incompatible,
-            "mapping ISA is outside RV32",
-        ))
+        Err(MappingBeyondRv32)
     } else {
         Ok(None)
     }
 }
+/// A mapping symbol of the section names an ISA beyond RV32: its code is
+/// outside the profile the analysis decodes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MappingBeyondRv32;
 /// The name of a symbol of the section being mapped: one that cannot be read
 /// is an invalid mapping symbol. Other sections' symbols are never read.
 fn name<'d>(symbol: &oer_tools_analysis_elf::RawSymbol<'d>) -> Result<&'d [u8]> {
@@ -37,12 +38,14 @@ fn name<'d>(symbol: &oer_tools_analysis_elf::RawSymbol<'d>) -> Result<&'d [u8]> 
         .name
         .ok_or_else(|| invalid("invalid mapping symbol name"))
 }
+/// The data ranges the mapping symbols of `section_index` mark, or the
+/// mapping beyond RV32 one of them declares.
 pub fn data_ranges<'a>(
     file: &oer_tools_analysis_elf::Elf<'_>,
     section_index: usize,
     memory: &'a WorkingMemory,
     control: &mut dyn RunControl,
-) -> Result<DataRanges<'a>> {
+) -> Result<std::result::Result<DataRanges<'a>, MappingBeyondRv32>> {
     let section = file
         .section(section_index)
         .map_err(|_| invalid("invalid mapping section"))?;
@@ -53,7 +56,13 @@ pub fn data_ranges<'a>(
     let mut count = 0usize;
     for symbol in file.raw_symbols() {
         control.checkpoint(1)?;
-        if symbol.section == Some(section_index) && kind(name(&symbol)?)?.is_some() {
+        if symbol.section != Some(section_index) {
+            continue;
+        }
+        let Ok(found) = kind(name(&symbol)?) else {
+            return Ok(Err(MappingBeyondRv32));
+        };
+        if found.is_some() {
             count = count
                 .checked_add(1)
                 .ok_or_else(|| invalid("mapping count overflow"))?;
@@ -78,7 +87,8 @@ pub fn data_ranges<'a>(
         if symbol.section != Some(section_index) {
             continue;
         }
-        let Some(is_data) = kind(name(&symbol)?)? else {
+        // Every mapping symbol of the section was classified above.
+        let Ok(Some(is_data)) = kind(name(&symbol)?) else {
             continue;
         };
         if symbol.global
@@ -111,10 +121,10 @@ pub fn data_ranges<'a>(
             });
         }
     }
-    Ok(DataRanges {
+    Ok(Ok(DataRanges {
         ranges,
         _capacity: capacity,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -158,6 +168,7 @@ mod tests {
             &memory,
             &mut || Ok(()),
         )
+        .unwrap()
         .unwrap()
         .ranges;
         assert_eq!(
@@ -224,7 +235,31 @@ mod tests {
             &mut || Ok(()),
         )
         .unwrap()
+        .unwrap()
         .ranges;
         assert!(ranges.is_empty());
+    }
+
+    #[test]
+    fn a_mapping_symbol_beyond_rv32_is_the_sections_refusal_not_an_error() {
+        let memory = WorkingMemory::new(1 << 20).unwrap();
+        let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+        let text = object.section_id(StandardSection::Text);
+        object.append_section_data(text, &[0; 8], 4);
+        object.add_symbol(Symbol {
+            name: b"$xrv64i2p1".to_vec(),
+            value: 0,
+            size: 0,
+            kind: SymbolKind::Label,
+            scope: SymbolScope::Compilation,
+            weak: false,
+            section: SymbolSection::Section(text),
+            flags: SymbolFlags::None,
+        });
+        let bytes = object.write().unwrap();
+        let elf = oer_tools_analysis_elf::Elf::parse(&bytes).unwrap();
+        let index = elf.section_by_name(".text").unwrap().index;
+        let refused = data_ranges(&elf, index, &memory, &mut || Ok(())).unwrap();
+        assert!(matches!(refused, Err(MappingBeyondRv32)));
     }
 }

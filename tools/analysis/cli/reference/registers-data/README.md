@@ -265,7 +265,7 @@ Human groups show the four classes, sinks, precision and reasons; observations
 with different `reads` remain separate entries. Write-replacement masks retain their expression meaning.
 Read selection comes only from the load's `reads` dataflow.
 
-The JSON document streams `{"schema":13,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"records":[...],"groups":[...],"summary":{...}}`;
+The JSON document streams `{"schema":14,"analysis_resources":{...},"inputs":[...],"abi":...,"call_summaries":...,"read_only":[...],"records":[...],"groups":[...],"summary":{...}}`;
 `records` holds the selected records and `groups` appears only with
 `--group-by`.
 `inputs` lists each input's role and SHA-256. A record is an `observation` (the
@@ -273,7 +273,8 @@ function, the record ordinal and exact original fact, the address or null, its
 alternative index, an unresolved address's `indexed` progression when it has
 one and a write-replacement mask for a preserving store), a `call-result`
 (as described above), a `blocked`
-function whose analysis stopped (for example an unknown extent), or a `gap`
+function with the `reason` its analysis could not start (for example
+`unknown-extent`; [function analysis](../analysis/README.md#function-analysis-contract)), or a `gap`
 naming code no function was selected from: an unsupported object, a thin
 archive member, a malformed container or an ELF diagnostic. The summary counts
 analyzed, partial and blocked functions, gaps, observations, unresolved and

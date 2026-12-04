@@ -21,7 +21,7 @@ pub enum FunctionResult<T> {
     Matched(T),
     Blocked {
         function: LibraryFunction,
-        error: Error,
+        reason: FunctionBlock,
     },
 }
 
@@ -120,11 +120,11 @@ pub fn field_accesses(
                     }
                 }
                 LibraryOutcome::Blocked {
-                    function, error, ..
+                    function, reason, ..
                 } => emit(
                     &FunctionResult::Blocked {
                         function: function.clone(),
-                        error: error.clone(),
+                        reason,
                     },
                     c,
                 )?,
@@ -174,11 +174,11 @@ pub fn call_arguments(
                     }
                 }
                 LibraryOutcome::Blocked {
-                    function, error, ..
+                    function, reason, ..
                 } => emit(
                     &FunctionResult::Blocked {
                         function: function.clone(),
-                        error: error.clone(),
+                        reason,
                     },
                     c,
                 )?,
@@ -226,11 +226,11 @@ pub fn callers(
                     }
                 }
                 LibraryOutcome::Blocked {
-                    function, error, ..
+                    function, reason, ..
                 } => emit(
                     &CallerResult::Function(FunctionResult::Blocked {
                         function: function.clone(),
-                        error: error.clone(),
+                        reason,
                     }),
                     c,
                 )?,

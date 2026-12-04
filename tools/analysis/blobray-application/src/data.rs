@@ -88,5 +88,7 @@ fn read(
                 bytes,
             })
         },
-    )
+    )?
+    // An object outside the profile refuses the request for its data.
+    .map_err(|outside| Error::new(ErrorCode::Incompatible, outside.to_string()))
 }

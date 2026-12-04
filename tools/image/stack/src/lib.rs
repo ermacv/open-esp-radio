@@ -517,6 +517,12 @@ pub fn analyze(
 
 /// Analyze with an image-wide illegal-instruction fact, established at Unknown
 /// by [`prove_traps`] before applying Terminal to any function.
+/// An image the analysis' static profile refuses is a refusal of the
+/// request to bound it: the stack tool has no other answer for it.
+pub(crate) fn outside_profile(outside: oer_tools_analysis_riscv_model::OutsideProfile) -> Error {
+    Error::new(ErrorCode::Incompatible, outside.to_string())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn analyze_with_traps(
     image: &ImageFacts<'_>,
@@ -727,7 +733,8 @@ fn inspect_function_as(
         work.push(&mut jumps, table_jump(function, *site, entries), control)?;
     }
     let references = PreparedReferences::empty();
-    let view = ProgramView::new(image.bytes(), image.file(), &[], memory, control)?;
+    let view = ProgramView::new(image.bytes(), image.file(), &[], memory, control)?
+        .map_err(outside_profile)?;
     research_following_tables_with_options(
         FunctionInput {
             traps,

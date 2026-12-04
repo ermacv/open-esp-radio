@@ -82,20 +82,20 @@ impl Region {
                 .is_some_and(|end| end <= self.address + self.size)
     }
 }
-fn bad(message: impl Into<String>) -> Error {
-    Error::new(ErrorCode::LinkBlocked, message)
-}
-/// The ELF-declared floating-point calling convention of an RV32 image.
-pub fn abi(file: &oer_tools_analysis_elf::Elf<'_>) -> Result<RiscvAbi> {
+/// The ELF-declared floating-point calling convention of an RV32 image, or
+/// the convention outside the profile it declares.
+pub fn abi(
+    file: &oer_tools_analysis_elf::Elf<'_>,
+) -> std::result::Result<RiscvAbi, OutsideProfile> {
     let flags = rv32::header_flags(file.header_flags());
     if flags.rve {
-        return Err(bad("RV32E is outside the RV32 integer-register profile"));
+        return Err(OutsideProfile::Rv32e);
     }
     match flags.float_abi {
         rv32::FloatAbi::Soft => Ok(RiscvAbi::Ilp32),
         rv32::FloatAbi::Single => Ok(RiscvAbi::Ilp32f),
         rv32::FloatAbi::Double => Ok(RiscvAbi::Ilp32d),
-        rv32::FloatAbi::Quad => Err(bad("unsupported ELF floating-point ABI")),
+        rv32::FloatAbi::Quad => Err(OutsideProfile::QuadFloatAbi),
     }
 }
 fn invalid(message: &str) -> Error {
@@ -137,27 +137,27 @@ impl<'a> ProgramView<'a> {
     /// `read_only` windows: a writable section all of whose bytes lie in one
     /// holds constants. Dynamic loading, runtime relocations and
     /// writable code are outside its profile; thread-local templates are
-    /// ordinary data, thread-local storage itself is never memory.
+    /// ordinary data, thread-local storage itself is never memory. An image
+    /// outside that profile is the inner refusal.
     pub fn new(
         bytes: &'a [u8],
         file: &oer_tools_analysis_elf::Elf<'_>,
         read_only: &[ReadOnlyWindow],
         memory: &'a WorkingMemory,
         c: &mut dyn RunControl,
-    ) -> Result<Self> {
+    ) -> Result<std::result::Result<Self, OutsideProfile>> {
         for header in file.program_headers() {
             c.checkpoint(1)?;
             if matches!(
                 header.kind,
                 ProgramHeaderKind::Dynamic | ProgramHeaderKind::Interpreter
             ) {
-                return Err(Error::new(
-                    ErrorCode::Incompatible,
-                    "dynamic loading is outside the static image profile",
-                ));
+                return Ok(Err(OutsideProfile::DynamicLoading));
             }
         }
-        abi(file).map_err(|e| Error::new(ErrorCode::Incompatible, e.message))?;
+        if let Err(outside) = abi(file) {
+            return Ok(Err(outside));
+        }
         let sections = file.sections().count();
         let capacity = memory.reserve(
             (sections as u64).saturating_mul(std::mem::size_of::<Region>() as u64),
@@ -173,16 +173,10 @@ impl<'a> ProgramView<'a> {
         for section in file.sections() {
             c.checkpoint(1)?;
             if section.kind == SectionKind::Dynamic {
-                return Err(Error::new(
-                    ErrorCode::Incompatible,
-                    "dynamic loading is outside the static image profile",
-                ));
+                return Ok(Err(OutsideProfile::DynamicLoading));
             }
             if section.allocated && matches!(section.kind, SectionKind::Rel | SectionKind::Rela) {
-                return Err(Error::new(
-                    ErrorCode::Incompatible,
-                    "runtime relocation sections are outside the static image profile",
-                ));
+                return Ok(Err(OutsideProfile::RuntimeRelocations));
             }
             if !section.allocated || section.nobits || section.size == 0 {
                 continue;
@@ -245,12 +239,12 @@ impl<'a> ProgramView<'a> {
                 return Err(invalid("overlapping loaded sections"));
             }
         }
-        Ok(Self {
+        Ok(Ok(Self {
             bytes,
             capture_id: file.capture_id(),
             regions,
             _capacity: capacity,
-        })
+        }))
     }
     /// Verify that a section's captured bytes are the file-backed bytes
     /// loaded at its VMA; whether they may change at run time.
@@ -403,7 +397,7 @@ pub(crate) mod tests {
     fn view(bytes: &[u8], read_only: &[ReadOnlyWindow]) -> Result<Option<[u8; 4]>> {
         let file = oer_tools_analysis_elf::Elf::parse(bytes).unwrap();
         let memory = WorkingMemory::new(1 << 20).unwrap();
-        let view = ProgramView::new(bytes, &file, read_only, &memory, &mut || Ok(()))?;
+        let view = ProgramView::new(bytes, &file, read_only, &memory, &mut || Ok(()))?.unwrap();
         let mut word = [0; 4];
         let known = view.read_constant(0x3000, &mut word, &mut || Ok(()))?;
         Ok(known.then_some(word))
@@ -493,7 +487,9 @@ pub(crate) mod tests {
             start: 0x4000,
             length: 0x1000,
         }];
-        let view = ProgramView::new(&bytes, &file, &window, &memory, &mut || Ok(())).unwrap();
+        let view = ProgramView::new(&bytes, &file, &window, &memory, &mut || Ok(()))
+            .unwrap()
+            .unwrap();
         let fetch = |at| {
             view.executable_bytes(at, 4, &mut || Ok(()))
                 .map(<[u8]>::to_vec)
