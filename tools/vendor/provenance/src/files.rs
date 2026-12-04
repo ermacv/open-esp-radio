@@ -4,9 +4,10 @@
 
 use std::{
     collections::BTreeSet,
-    fs,
     path::{Path, PathBuf},
 };
+
+use oer_tools_os_durable::{FileSystem, Kind};
 
 use crate::Result;
 
@@ -18,24 +19,34 @@ fn skipped(path: &str) -> bool {
         .any(|component| SKIPPED.contains(&component))
 }
 
-/// The files of one tree, repository-relative.
-pub struct Files {
+/// The files of one tree in a file system, repository-relative.
+pub struct Files<'a> {
+    fs: &'a dyn FileSystem,
     root: PathBuf,
     files: BTreeSet<String>,
 }
 
-impl Files {
+impl<'a> Files<'a> {
     /// The Git checkout at `root` when it holds `.git`, otherwise every file
     /// below `root`; Git starts under `parent`.
-    pub fn load(parent: oer_tools_os_process::Parent, root: &Path) -> Result<Self> {
-        if root.join(".git").exists() {
-            Self::from_git(parent, root)
+    pub fn load(
+        parent: oer_tools_os_process::Parent,
+        fs: &'a dyn FileSystem,
+        root: &Path,
+    ) -> Result<Self> {
+        if matches!(fs.kind(&root.join(".git")), Ok(Some(_))) {
+            Self::from_git(parent, fs, root)
         } else {
-            Self::from_dir(root)
+            Self::from_dir(fs, root)
         }
     }
 
-    fn from_git(parent: oer_tools_os_process::Parent, root: &Path) -> Result<Self> {
+    /// The files Git lists: what it prints is read by no test.
+    fn from_git(
+        parent: oer_tools_os_process::Parent,
+        fs: &'a dyn FileSystem,
+        root: &Path,
+    ) -> Result<Self> {
         let list = |arguments: &[&str]| -> Result<Vec<String>> {
             let output = oer_tools_repository_checkout::git::output(parent, root, arguments)
                 .map_err(|error| format!("git ls-files failed: {error}"))?;
@@ -51,33 +62,37 @@ impl Files {
         files.extend(list(&["ls-files", "-z", "--others", "--exclude-standard"])?);
         let files = files
             .into_iter()
-            .filter(|path| root.join(path).is_file())
+            .filter(|path| matches!(fs.kind(&root.join(path)), Ok(Some(Kind::File))))
             .collect();
         Ok(Self {
+            fs,
             root: root.to_owned(),
             files,
         })
     }
 
     /// Every file below `root`.
-    pub fn from_dir(root: &Path) -> Result<Self> {
+    pub fn from_dir(fs: &'a dyn FileSystem, root: &Path) -> Result<Self> {
         let mut files = BTreeSet::new();
         let mut pending = vec![PathBuf::new()];
         while let Some(relative) = pending.pop() {
             let directory = root.join(&relative);
-            let entries = fs::read_dir(&directory)
+            let entries = fs
+                .read_dir(&directory)
                 .map_err(|error| format!("cannot list {}: {error}", directory.display()))?;
             for entry in entries {
-                let entry = entry.map_err(|error| error.to_string())?;
-                let path = relative.join(entry.file_name());
+                let path = relative.join(entry);
                 let name = path.to_string_lossy().replace('\\', "/");
                 if skipped(&name) {
                     continue;
                 }
-                if entry
-                    .file_type()
+                // The entry itself, as a directory listing names it: a link
+                // is not followed.
+                if fs
+                    .symlink_metadata(&root.join(&path))
                     .map_err(|error| error.to_string())?
-                    .is_dir()
+                    .kind
+                    == Kind::Directory
                 {
                     pending.push(path);
                 } else {
@@ -86,6 +101,7 @@ impl Files {
             }
         }
         Ok(Self {
+            fs,
             root: root.to_owned(),
             files,
         })
@@ -97,14 +113,15 @@ impl Files {
     }
 
     /// The files below `directory`.
-    pub fn below<'a>(&'a self, directory: &'a str) -> impl Iterator<Item = &'a str> {
+    pub fn below<'b>(&'b self, directory: &'b str) -> impl Iterator<Item = &'b str> {
         let prefix = format!("{}/", directory.trim_end_matches('/'));
         self.files().filter(move |file| file.starts_with(&prefix))
     }
 
     /// The text of `file`.
     pub fn read(&self, file: &str) -> Result<String> {
-        fs::read_to_string(self.root.join(file))
+        oer_tools_os_durable::inputs::Inputs::default()
+            .read_to_string(self.fs, &self.root.join(file))
             .map_err(|error| format!("cannot read {file}: {error}").into())
     }
 }

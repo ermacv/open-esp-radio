@@ -1,32 +1,9 @@
 //! End-to-end callers and argument queries over synthetic captured ELF inputs.
-#![cfg_attr(
-    test,
-    allow(
-        clippy::allow_attributes,
-        clippy::allow_attributes_without_reason,
-        reason = "test code: what the in-tests options of clippy.toml do not cover"
-    )
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
-#![allow(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::unwrap_used,
-    reason = "test code: a test may panic"
-)]
-#[allow(dead_code)]
-mod support;
+use super::support;
 use oer_tools_analysis_blobray_application::in_process::Executable;
 use oer_tools_analysis_blobray_application::references::{StoredScan, Targets};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, RunControl, WorkingMemory};
 use serde_json::{Value, json};
-use std::process::Command;
 
 // (name, address, size, ELF type, ELF section).
 type Sym<'a> = (&'a str, u32, u32, u8, u16);
@@ -121,21 +98,29 @@ fn image(base: u32, code: &[u32], symbols: &[Sym<'_>], tables: bool) -> Vec<u8> 
     b
 }
 
-fn invoke(command: &str, inputs: &[Vec<u8>], extra: &[&str]) -> std::process::Output {
-    let temp = tempfile::tempdir().unwrap();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_blobray"));
-    cmd.args(["--format", "json", command, "--symbol", "target"]);
-    for (i, bytes) in inputs.iter().enumerate() {
-        let path = temp.path().join(format!("{i}.elf"));
-        std::fs::write(&path, bytes).unwrap();
-        cmd.args(["--input", &format!("input{i}={}", path.display())]);
+fn invoke(command: &str, inputs: &[Vec<u8>], extra: &[&str]) -> super::Output {
+    let names: Vec<String> = (0..inputs.len()).map(|i| format!("{i}.elf")).collect();
+    let bindings: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| format!("input{i}={name}"))
+        .collect();
+    let mut words = vec!["--format", "json", command, "--symbol", "target"];
+    for binding in &bindings {
+        words.extend(["--input", binding.as_str()]);
     }
-    cmd.args(extra).output().unwrap()
+    words.extend(extra);
+    let files: Vec<(&str, &[u8])> = names
+        .iter()
+        .map(String::as_str)
+        .zip(inputs.iter().map(Vec::as_slice))
+        .collect();
+    super::blobray(&words, &files)
 }
 fn query(command: &str, inputs: &[Vec<u8>]) -> Value {
     let output = invoke(command, inputs, &[]);
     assert!(
-        output.status.success(),
+        output.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -410,7 +395,7 @@ fn scanning_cli_never_emits_a_success_document_after_work_exhaustion() {
         .unwrap();
     let budget = (u64::MAX - meter.0 - 1).to_string();
     let output = invoke("callers", &[bytes], &["--max-work-units", &budget]);
-    assert!(!output.status.success());
+    assert!(!output.success());
     assert!(
         output.stdout.is_empty(),
         "partial success must not be emitted"

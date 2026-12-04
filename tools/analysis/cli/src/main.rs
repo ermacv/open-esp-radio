@@ -35,6 +35,8 @@
         clippy::disallowed_macros,
         clippy::unreachable,
         clippy::arithmetic_side_effects,
+        clippy::allow_attributes,
+        clippy::allow_attributes_without_reason,
         reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
@@ -55,6 +57,8 @@ use std::io::Write;
 use std::{ffi::OsString, path::PathBuf, process::ExitCode};
 mod chip_facts;
 mod command_tree;
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Copy, Default, ValueEnum)]
 enum Format {
@@ -411,7 +415,7 @@ impl InProcessOptions {
     fn resources(
         &self,
         memory: &oer_tools_analysis_riscv_model::WorkingMemory,
-        control: &app::in_process::Limits,
+        control: &app::in_process::Limits<impl oer_portable_clock::Clock>,
         limited: AnalysisLimited,
     ) -> Result<AnalysisResources> {
         Ok(AnalysisResources::new(
@@ -436,19 +440,27 @@ impl InProcessOptions {
                 .ok_or_else(|| invalid("working memory limit overflow"))?,
         )
     }
-    /// The operation's limits, its deadline counted from now; a deadline
-    /// the clock cannot represent is refused naming `--timeout-secs`.
-    fn control(&self) -> Result<app::in_process::Limits> {
+    /// The operation's limits on `clock`, its deadline counted from now; a
+    /// deadline the clock cannot represent is refused naming
+    /// `--timeout-secs`.
+    fn control<C: oer_portable_clock::Clock>(
+        &self,
+        clock: C,
+    ) -> Result<app::in_process::Limits<C>> {
         let timeout = self.timeout().duration;
-        let deadline = std::time::Instant::now()
-            .checked_add(timeout)
-            .ok_or_else(|| {
+        let deadline = clock
+            .deadline_after(oer_tools_os_clock::span(timeout))
+            .map_err(|oer_portable_clock::TimeOverflow| {
                 invalid(&format!(
                     "--timeout-secs {}: the clock cannot represent a deadline that far ahead",
                     timeout.as_secs()
                 ))
             })?;
-        Ok(app::in_process::Limits::new(self.work_units(), deadline))
+        Ok(app::in_process::Limits::new(
+            self.work_units(),
+            clock,
+            deadline,
+        ))
     }
 }
 
@@ -474,15 +486,28 @@ fn blobray(parent: oer_tools_os_process::Parent) -> ExitCode {
             return ExitCode::from(error.exit_code() as u8);
         }
     };
-    match run(parent, cli.command, cli.format) {
+    match run(
+        cli.command,
+        &mut HostInputs { parent },
+        Answer {
+            clock: oer_tools_os_clock::HostClock::new(),
+            format: cli.format,
+            sink: &mut std::io::stdout().lock(),
+        },
+    ) {
         Ok(status) => status,
         Err(error) => {
-            match cli.format {
-                Format::Human => eprintln!("blobray: {error}"),
-                Format::Json => eprintln!("{}", serde_json::json!({"schema": 1, "error": error})),
-            }
+            eprintln!("{}", rendered_error(&error, cli.format));
             ExitCode::from(exit_status(error.code))
         }
+    }
+}
+
+/// The line a failed run writes to standard error in `format`.
+fn rendered_error(error: &Error, format: Format) -> String {
+    match format {
+        Format::Human => format!("blobray: {error}"),
+        Format::Json => serde_json::json!({"schema": 1, "error": error}).to_string(),
     }
 }
 
@@ -531,9 +556,26 @@ fn parse_error_json(args: &[OsString], error: &clap::Error) -> Option<String> {
         .then(|| serde_json::json!({"schema": 1, "error": invalid(&error.to_string())}).to_string())
 }
 
-/// The command's body; a pinned input the store lacks is fetched under
-/// `parent`.
-fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -> Result<ExitCode> {
+/// How a command answers: its deadline counted on `clock`, its answer
+/// written to `sink` in `format`.
+struct Answer<'a, C, W> {
+    clock: C,
+    format: Format,
+    sink: &'a mut W,
+}
+
+/// The command's body over the inputs `files` gives, answered as `answer`
+/// says.
+fn run(
+    command: Command,
+    files: &mut impl Inputs,
+    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
+) -> Result<ExitCode> {
+    let Answer {
+        clock,
+        format,
+        sink,
+    } = answer;
     let named = command.named();
     match command {
         Command::RegisterAccesses {
@@ -563,7 +605,7 @@ fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -
                 .collect::<Result<Vec<_>>>()?;
             let filter = app::access_groups::AccessFilter { words, functions };
             register_accesses(
-                parse_inputs(parent, inputs)?,
+                parse_inputs(files, inputs)?,
                 RegisterQuery {
                     named: &named,
                     ranges,
@@ -577,7 +619,12 @@ fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -
                     ..assumptions.analysis()
                 },
                 limits,
-                format,
+                files,
+                Answer {
+                    clock,
+                    format,
+                    sink,
+                },
             )
         }
         Command::FunctionRecords {
@@ -586,12 +633,17 @@ fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -
             assumptions,
             limits,
         } => function_records(
-            parse_inputs(parent, inputs)?,
+            parse_inputs(files, inputs)?,
             &named,
             functions,
             assumptions.analysis(),
             limits,
-            format,
+            files,
+            Answer {
+                clock,
+                format,
+                sink,
+            },
         ),
         Command::FieldAccesses {
             inputs,
@@ -600,12 +652,17 @@ fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -
             assumptions,
             limits,
         } => field_accesses(
-            parse_inputs(parent, inputs)?,
+            parse_inputs(files, inputs)?,
             offset,
             width,
             assumptions.analysis(),
             limits,
-            format,
+            files,
+            Answer {
+                clock,
+                format,
+                sink,
+            },
         ),
         Command::Callers {
             inputs,
@@ -613,12 +670,17 @@ fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -
             assumptions,
             limits,
         } => callers(
-            parse_inputs(parent, inputs)?,
+            parse_inputs(files, inputs)?,
             &named,
             symbols,
             assumptions.analysis(),
             limits,
-            format,
+            files,
+            Answer {
+                clock,
+                format,
+                sink,
+            },
         ),
         Command::CallArguments {
             inputs,
@@ -626,12 +688,17 @@ fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -
             assumptions,
             limits,
         } => call_arguments(
-            parse_inputs(parent, inputs)?,
+            parse_inputs(files, inputs)?,
             &named,
             symbols,
             assumptions.analysis(),
             limits,
-            format,
+            files,
+            Answer {
+                clock,
+                format,
+                sink,
+            },
         ),
         Command::MmioDiff {
             old,
@@ -640,29 +707,49 @@ fn run(parent: oer_tools_os_process::Parent, command: Command, format: Format) -
             assumptions,
             limits,
         } => mmio_diff(
-            parse_inputs(parent, old)?,
-            parse_inputs(parent, new)?,
+            parse_inputs(files, old)?,
+            parse_inputs(files, new)?,
             ranges,
             assumptions.analysis(),
             limits,
-            format,
+            files,
+            Answer {
+                clock,
+                format,
+                sink,
+            },
         ),
         Command::Symbols {
             inputs,
             pattern,
             limits,
-        } => symbols(parse_inputs(parent, inputs)?, pattern, limits, format),
+        } => symbols(
+            parse_inputs(files, inputs)?,
+            pattern,
+            limits,
+            files,
+            Answer {
+                clock,
+                format,
+                sink,
+            },
+        ),
         Command::Strings {
             inputs,
             object,
             min_length,
             limits,
         } => strings(
-            parse_inputs(parent, inputs)?,
+            parse_inputs(files, inputs)?,
             object,
             min_length,
             limits,
-            format,
+            files,
+            Answer {
+                clock,
+                format,
+                sink,
+            },
         ),
     }
 }
@@ -675,18 +762,24 @@ fn field_accesses(
     width: Option<u8>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
-    format: Format,
+    files: &mut impl Inputs,
+    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
 ) -> Result<ExitCode> {
+    let Answer {
+        clock,
+        format,
+        sink,
+    } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
-            std::fs::read(&input.path)
+            files
+                .read(&input.path)
                 .map(app::in_process::Executable::new)
-                .map_err(io_error)
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control()?;
+    let mut control = limits.control(clock)?;
     let mut functions = Vec::new();
     let mut blocked = Vec::new();
     let summary = app::library::field_accesses(
@@ -715,7 +808,7 @@ fn field_accesses(
         gaps,
         ..
     } = summary.analysis;
-    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::FieldAccessesDocument {
@@ -802,18 +895,24 @@ fn function_records(
     names: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
-    format: Format,
+    files: &mut impl Inputs,
+    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
 ) -> Result<ExitCode> {
+    let Answer {
+        clock,
+        format,
+        sink,
+    } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
-            std::fs::read(&input.path)
+            files
+                .read(&input.path)
                 .map(app::in_process::Executable::new)
-                .map_err(io_error)
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control()?;
+    let mut control = limits.control(clock)?;
     app::names::refuse_absent(&executables, named, &memory, &mut control)?;
     // Image names are presentation, built before the analysis on the same
     // control: one budget for the whole operation, and a completed analysis
@@ -892,7 +991,7 @@ fn function_records(
         }
     }
     limited.project_results(&projected);
-    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::FunctionRecordsDocument {
@@ -972,15 +1071,21 @@ fn mmio_diff(
     ranges: Vec<oer_tools_analysis_blobray_domain::ImageRegion>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
-    format: Format,
+    files: &mut impl Inputs,
+    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
 ) -> Result<ExitCode> {
-    let read = |inputs: Vec<Input>| -> Result<(Vec<Input>, Vec<app::in_process::Executable>)> {
+    let Answer {
+        clock,
+        format,
+        sink,
+    } = answer;
+    let mut read = |inputs: Vec<Input>| -> Result<(Vec<Input>, Vec<app::in_process::Executable>)> {
         let executables = inputs
             .iter()
             .map(|input| {
-                std::fs::read(&input.path)
+                files
+                    .read(&input.path)
                     .map(app::in_process::Executable::new)
-                    .map_err(io_error)
             })
             .collect::<Result<Vec<_>>>()?;
         Ok((inputs, executables))
@@ -988,7 +1093,7 @@ fn mmio_diff(
     let (old_inputs, old) = read(old)?;
     let (new_inputs, new) = read(new)?;
     let memory = limits.memory()?;
-    let mut control = limits.control()?;
+    let mut control = limits.control(clock)?;
     let (diff, limited) = app::mmio_diff::mmio_diff(
         &old,
         &new,
@@ -998,7 +1103,7 @@ fn mmio_diff(
         &memory,
         &mut control,
     )?;
-    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::MmioDiffDocument {
@@ -1029,18 +1134,24 @@ fn symbols(
     inputs: Vec<Input>,
     pattern: Option<String>,
     limits: InProcessOptions,
-    format: Format,
+    files: &mut impl Inputs,
+    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
 ) -> Result<ExitCode> {
+    let Answer {
+        clock,
+        format,
+        sink,
+    } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
-            std::fs::read(&input.path)
+            files
+                .read(&input.path)
                 .map(app::in_process::Executable::new)
-                .map_err(io_error)
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control()?;
+    let mut control = limits.control(clock)?;
     let mut rows = Vec::new();
     for (index, (input, executable)) in inputs.iter().zip(&executables).enumerate() {
         let inventory = app::captured::inventory(executable, &memory, &mut control)?;
@@ -1051,7 +1162,7 @@ fn symbols(
             pattern.as_deref(),
         ));
     }
-    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::SymbolsDocument {
@@ -1093,18 +1204,24 @@ fn strings(
     member: Option<String>,
     minimum: std::num::NonZeroUsize,
     limits: InProcessOptions,
-    format: Format,
+    files: &mut impl Inputs,
+    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
 ) -> Result<ExitCode> {
+    let Answer {
+        clock,
+        format,
+        sink,
+    } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
-            std::fs::read(&input.path)
+            files
+                .read(&input.path)
                 .map(app::in_process::Executable::new)
-                .map_err(io_error)
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control()?;
+    let mut control = limits.control(clock)?;
     let rows = app::symbols::string_rows(
         &executables,
         member.as_deref(),
@@ -1112,7 +1229,7 @@ fn strings(
         &memory,
         &mut control,
     )?;
-    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::StringsDocument {
@@ -1172,10 +1289,66 @@ fn invalid(message: &str) -> Error {
     Error::new(ErrorCode::InvalidRequest, message)
 }
 
-/// One `ROLE=PATH` or `ROLE=pin:CHIP/ID` input binding.
+/// One `ROLE=PATH` or `ROLE=pin:CHIP/ID` input, at the file it names.
 struct Input {
     role: String,
     path: PathBuf,
+}
+
+/// What one `--input` names, before the file is looked for.
+#[derive(Debug, PartialEq)]
+struct Binding {
+    role: String,
+    location: Location,
+}
+
+/// Where a binding's file lies.
+#[derive(Debug, PartialEq)]
+enum Location {
+    /// A path the caller gives.
+    Path(PathBuf),
+    /// The pinned vendor artifact `id` of `chip`.
+    Pin { chip: String, id: String },
+}
+
+/// Where the inputs a command names come from: the host's files and the
+/// vendor store ([`HostInputs`]), or bytes in memory in a test.
+trait Inputs {
+    /// The file `binding` names.
+    fn resolve(&mut self, binding: Binding) -> Result<Input>;
+    /// The bytes of the file at `path`.
+    fn read(&mut self, path: &std::path::Path) -> Result<Vec<u8>>;
+}
+
+/// The host's files, and the vendor store whose pins are fetched under
+/// `parent`; held by no test.
+struct HostInputs {
+    parent: oer_tools_os_process::Parent,
+}
+
+impl Inputs for HostInputs {
+    /// A pin fetched and verified against its SHA-256; a path that does
+    /// not lie in the vendor store, which a vendor artifact is read by its
+    /// pin instead.
+    fn resolve(&mut self, Binding { role, location }: Binding) -> Result<Input> {
+        let path = match location {
+            Location::Pin { chip, id } => {
+                let root = root()?;
+                chip_facts::check(&oer_tools_os_durable::Host, &root, &chip)?;
+                oer_tools_pins_artifacts::artifacts::ensure(self.parent, &root, &chip, &id)
+                    .map_err(|error| invalid(&format!("pin {chip}/{id}: {error}")))?
+            }
+            Location::Path(path) => {
+                refuse_store_path(&path)?;
+                path
+            }
+        };
+        Ok(Input { role, path })
+    }
+
+    fn read(&mut self, path: &std::path::Path) -> Result<Vec<u8>> {
+        std::fs::read(path).map_err(io_error)
+    }
 }
 
 /// The repository this tool runs in, whose pins name the vendor artifacts.
@@ -1186,19 +1359,18 @@ fn root() -> Result<PathBuf> {
         .map_err(io_error)
 }
 
-/// The inputs `values` name, each as [`parse_input`] reads it; a pin the
-/// store lacks is fetched under `parent`.
-fn parse_inputs(parent: oer_tools_os_process::Parent, values: Vec<OsString>) -> Result<Vec<Input>> {
+/// The inputs `values` name, each read by [`parse_binding`] and resolved
+/// by `files` in turn.
+fn parse_inputs(files: &mut impl Inputs, values: Vec<OsString>) -> Result<Vec<Input>> {
     values
         .into_iter()
-        .map(|value| parse_input(parent, value))
+        .map(|value| files.resolve(parse_binding(value)?))
         .collect()
 }
 
 /// `ROLE=PATH`, or `ROLE=pin:CHIP/ID` for the pinned vendor artifact `ID`
-/// of `CHIP`, fetched and verified against its SHA-256. A vendor artifact
-/// is read only by its pin: a path into the vendor store is refused.
-fn parse_input(parent: oer_tools_os_process::Parent, value: OsString) -> Result<Input> {
+/// of `CHIP`.
+fn parse_binding(value: OsString) -> Result<Binding> {
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     let bytes = value.as_os_str().as_bytes();
     let split = bytes
@@ -1217,15 +1389,18 @@ fn parse_input(parent: oer_tools_os_process::Parent, value: OsString) -> Result<
         let (chip, id) = pin
             .split_once('/')
             .ok_or_else(|| invalid("expected pin:CHIP/ID"))?;
-        let root = root()?;
-        chip_facts::check(&root, chip)?;
-        let path = oer_tools_pins_artifacts::artifacts::ensure(parent, &root, chip, id)
-            .map_err(|error| invalid(&format!("pin {pin}: {error}")))?;
-        return Ok(Input { role, path });
+        return Ok(Binding {
+            role,
+            location: Location::Pin {
+                chip: chip.to_owned(),
+                id: id.to_owned(),
+            },
+        });
     }
-    let path = PathBuf::from(OsString::from_vec(value.to_vec()));
-    refuse_store_path(&path)?;
-    Ok(Input { role, path })
+    Ok(Binding {
+        role,
+        location: Location::Path(PathBuf::from(OsString::from_vec(value.to_vec()))),
+    })
 }
 
 /// Refuse `path` when it lies in the vendor store: a vendor artifact is
@@ -1233,17 +1408,24 @@ fn parse_input(parent: oer_tools_os_process::Parent, value: OsString) -> Result<
 fn refuse_store_path(path: &std::path::Path) -> Result<()> {
     let store = oer_tools_pins_artifacts::artifacts::store()
         .map_err(|error| invalid(&format!("vendor store: {error}")))?;
-    refuse_inside(path, &[&store, &root()?.join("target/vendor")])
+    refuse_inside(
+        &oer_tools_os_durable::Host,
+        path,
+        &[&store, &root()?.join("target/vendor")],
+    )
 }
 
-/// Refuse `path` when it resolves below one of `stores`.
-fn refuse_inside(path: &std::path::Path, stores: &[&std::path::Path]) -> Result<()> {
-    let Ok(resolved) = path.canonicalize() else {
+/// Refuse `path` when it resolves in `fs` below one of `stores`.
+fn refuse_inside(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: &std::path::Path,
+    stores: &[&std::path::Path],
+) -> Result<()> {
+    let Ok(resolved) = fs.canonicalize(path) else {
         return Ok(());
     };
     if stores.iter().any(|store| {
-        store
-            .canonicalize()
+        fs.canonicalize(store)
             .is_ok_and(|store| resolved.starts_with(store))
     }) {
         return Err(invalid(&format!(
@@ -1302,14 +1484,20 @@ fn register_accesses(
     query: RegisterQuery<'_>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
-    format: Format,
+    files: &mut impl Inputs,
+    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
 ) -> Result<ExitCode> {
+    let Answer {
+        clock,
+        format,
+        sink,
+    } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
-            std::fs::read(&input.path)
+            files
+                .read(&input.path)
                 .map(app::in_process::Executable::new)
-                .map_err(io_error)
         })
         .collect::<Result<Vec<_>>>()?;
     let roles: Vec<&str> = inputs.iter().map(|input| input.role.as_str()).collect();
@@ -1319,8 +1507,11 @@ fn register_accesses(
         query,
         assumptions,
         &limits,
-        format,
-        &mut std::io::stdout().lock(),
+        Answer {
+            clock,
+            format,
+            sink,
+        },
     )
 }
 
@@ -1339,11 +1530,15 @@ fn register_accesses_document(
     }: RegisterQuery<'_>,
     assumptions: app::library::Assumptions<'_>,
     limits: &InProcessOptions,
-    format: Format,
-    sink: &mut impl Write,
+    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
 ) -> Result<ExitCode> {
+    let Answer {
+        clock,
+        format,
+        sink,
+    } = answer;
     let memory = limits.memory()?;
-    let mut control = limits.control()?;
+    let mut control = limits.control(clock)?;
     app::names::refuse_absent(executables, named, &memory, &mut control)?;
     let mut out: Vec<u8> = Vec::new();
     let json = matches!(format, Format::Json);
@@ -1549,18 +1744,24 @@ fn call_arguments(
     symbols: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
-    format: Format,
+    files: &mut impl Inputs,
+    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
 ) -> Result<ExitCode> {
+    let Answer {
+        clock,
+        format,
+        sink,
+    } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
-            std::fs::read(&input.path)
+            files
+                .read(&input.path)
                 .map(app::in_process::Executable::new)
-                .map_err(io_error)
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control()?;
+    let mut control = limits.control(clock)?;
     app::names::refuse_absent(&executables, named, &memory, &mut control)?;
     let mut callers = Vec::new();
     let mut blocked = Vec::new();
@@ -1587,7 +1788,7 @@ fn call_arguments(
             Ok(())
         },
     )?;
-    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::CallArgumentsDocument {
@@ -1678,18 +1879,24 @@ fn callers(
     symbols: Vec<String>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,
-    format: Format,
+    files: &mut impl Inputs,
+    answer: Answer<'_, impl oer_portable_clock::Clock, impl Write>,
 ) -> Result<ExitCode> {
+    let Answer {
+        clock,
+        format,
+        sink,
+    } = answer;
     let executables = inputs
         .iter()
         .map(|input| {
-            std::fs::read(&input.path)
+            files
+                .read(&input.path)
                 .map(app::in_process::Executable::new)
-                .map_err(io_error)
         })
         .collect::<Result<Vec<_>>>()?;
     let memory = limits.memory()?;
-    let mut control = limits.control()?;
+    let mut control = limits.control(clock)?;
     app::names::refuse_absent(&executables, named, &memory, &mut control)?;
     let mut callers = Vec::new();
     let mut blocked = Vec::new();
@@ -1723,7 +1930,7 @@ fn callers(
         ..
     } = summary.analysis;
     let scan = summary.scan;
-    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut out = std::io::BufWriter::new(sink);
     match format {
         Format::Json => {
             let document = oer_tools_analysis_cli::wire::CallersDocument {
@@ -1840,33 +2047,52 @@ mod input_tests {
 
     #[test]
     fn a_path_into_a_vendor_store_is_refused_and_others_pass() {
-        let store = tempfile::tempdir().unwrap();
-        let other = tempfile::tempdir().unwrap();
-        let pinned = store.path().join("libphy.a");
-        let own = other.path().join("image.elf");
-        std::fs::write(&pinned, b"x").unwrap();
-        std::fs::write(&own, b"x").unwrap();
-        let error = refuse_inside(&pinned, &[store.path()]).unwrap_err();
+        let fs = oer_tools_os_durable::Memory::new();
+        let store = std::path::Path::new("/cache/vendor");
+        let pinned = store.join("libphy.a");
+        let own = std::path::Path::new("/work/image.elf");
+        fs.put(&pinned, b"x").unwrap();
+        fs.put(own, b"x").unwrap();
+        fs.symlink(store, std::path::Path::new("/checkout/target/vendor"))
+            .unwrap();
+        let error = refuse_inside(&fs, &pinned, &[store]).unwrap_err();
         assert!(error.to_string().contains("ROLE=pin:CHIP/ID"), "{error}");
-        refuse_inside(&own, &[store.path()]).unwrap();
+        // A path through a link into the store is the store's.
+        let linked = std::path::Path::new("/checkout/target/vendor/libphy.a");
+        refuse_inside(&fs, linked, &[store]).unwrap_err();
+        refuse_inside(&fs, own, &[store]).unwrap();
+        // A path that names nothing is the reader's to refuse.
+        refuse_inside(&fs, std::path::Path::new("/work/none.elf"), &[store]).unwrap();
     }
 
     #[test]
     fn a_pin_names_its_chip_and_id() {
-        let error = parse_input(
-            oer_tools_os_process::Parent::test_owner(),
-            "lib=pin:libphy".into(),
-        )
-        .err()
-        .unwrap();
+        let error = parse_binding("lib=pin:libphy".into()).unwrap_err();
         assert!(error.to_string().contains("pin:CHIP/ID"), "{error}");
-        let error = parse_input(
-            oer_tools_os_process::Parent::test_owner(),
-            "lib=pin:esp32s31/no-such-artifact".into(),
-        )
-        .err()
-        .unwrap();
-        assert!(error.to_string().contains("no-such-artifact"), "{error}");
+        assert_eq!(
+            parse_binding("lib=pin:esp32s31/libphy".into()).unwrap(),
+            Binding {
+                role: "lib".into(),
+                location: Location::Pin {
+                    chip: "esp32s31".into(),
+                    id: "libphy".into()
+                }
+            }
+        );
+        assert_eq!(
+            parse_binding("image=a=b.elf".into()).unwrap(),
+            Binding {
+                role: "image".into(),
+                location: Location::Path("a=b.elf".into())
+            }
+        );
+        for (value, refusal) in [
+            ("image.elf", "expected ROLE=PATH"),
+            ("image=", "input path is empty"),
+        ] {
+            let error = parse_binding(value.into()).unwrap_err().to_string();
+            assert!(error.contains(refusal), "{value}: {error}");
+        }
     }
 }
 
@@ -1874,6 +2100,11 @@ mod input_tests {
 mod cli_tests {
     use super::*;
     use clap::CommandFactory as _;
+
+    /// Virtual time, which stands still: no deadline on it passes.
+    fn clock() -> oer_portable_time_virtual::VirtualClock<1> {
+        oer_portable_time_virtual::VirtualClock::new()
+    }
 
     #[test]
     fn the_inventory_profile_is_a_profile_of_the_command_line() {
@@ -1941,7 +2172,7 @@ mod cli_tests {
         let resources = limits
             .resources(
                 &memory,
-                &limits.control().expect("deadline"),
+                &limits.control(clock()).expect("deadline"),
                 AnalysisLimited::default(),
             )
             .expect("resource report");
@@ -1966,7 +2197,7 @@ mod cli_tests {
             let report = limits
                 .resources(
                     &memory,
-                    &limits.control().expect("deadline"),
+                    &limits.control(clock()).expect("deadline"),
                     AnalysisLimited::default(),
                 )
                 .expect("report");
@@ -2079,9 +2310,10 @@ mod cli_tests {
             panic!("symbols");
         };
         assert_eq!(limits.timeout().ms, u64::MAX / 1000 * 1000);
-        // The clock decides whether it holds a deadline this far ahead; either
-        // answer is a value, and asking cannot panic.
-        let _deadline = limits.control();
+        // The time contract's clock holds no deadline this far ahead: it is
+        // refused, naming the flag.
+        let error = limits.control(clock()).err().expect("beyond the clock");
+        assert!(error.to_string().contains("--timeout-secs"), "{error}");
     }
 
     /// An object of two functions, `first` and `second`, each loading the
@@ -2151,8 +2383,11 @@ mod cli_tests {
             },
             assumptions.analysis(),
             &limits,
-            format,
-            &mut sink,
+            Answer {
+                clock: clock(),
+                format,
+                sink: &mut sink,
+            },
         );
         (result, sink)
     }
@@ -2186,10 +2421,7 @@ mod cli_tests {
             &[],
             &oer_tools_analysis_riscv_lift::RiscvDecoder,
             &memory,
-            &mut app::in_process::Limits::new(
-                low,
-                std::time::Instant::now() + std::time::Duration::from_secs(60),
-            ),
+            &mut app::in_process::Limits::new(low, clock(), oer_portable_time_virtual::START),
             &mut |_, _| {
                 records += 1;
                 Ok(())

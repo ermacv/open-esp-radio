@@ -17,12 +17,51 @@ const ABI_ASSEMBLY: &[(&str, &[&str])] = &[
     ),
 ];
 
-// These source inputs are compiled by the host analysis tests, not linked
-// into firmware. Assembly inside string literals needs no exception.
+// These source inputs are the text of the host analysis tests' committed
+// objects, assembled by hand with the pinned toolchain
+// (`tools/analysis/cli/tests/fixtures/README.md`), not linked into firmware.
+// Assembly inside string literals needs no exception.
 const HOST_COMPILER_FIXTURES: &[&str] = &[
     "tools/analysis/cli/tests/fixtures/argument_summaries.rs",
     "tools/analysis/cli/tests/fixtures/call_results.rs",
+    "tools/analysis/cli/tests/fixtures/collision_caller.rs",
+    "tools/analysis/cli/tests/fixtures/collision_other.rs",
+    "tools/analysis/cli/tests/fixtures/contract_conflicts.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_01.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_02.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_03.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_04.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_05.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_06.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_07.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_08.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_09.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_10.rs",
+    "tools/analysis/cli/tests/fixtures/exact_sinks_11.rs",
+    "tools/analysis/cli/tests/fixtures/finite_rmw.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_01.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_02.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_03.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_04.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_05.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_06.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_07.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_08.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_09.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_10.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_11.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_12.rs",
+    "tools/analysis/cli/tests/fixtures/idf_contracts_13.rs",
+    "tools/analysis/cli/tests/fixtures/linked_alias_caller.rs",
+    "tools/analysis/cli/tests/fixtures/linked_caller.rs",
+    "tools/analysis/cli/tests/fixtures/linked_rom.rs",
+    "tools/analysis/cli/tests/fixtures/named_callee_external.rs",
+    "tools/analysis/cli/tests/fixtures/preservation_witnesses.rs",
     "tools/analysis/cli/tests/fixtures/read_uses.rs",
+    "tools/analysis/cli/tests/fixtures/refused_audit_memory.rs",
+    "tools/analysis/cli/tests/fixtures/shared_port.rs",
+    "tools/analysis/cli/tests/fixtures/stored_provenance.rs",
+    "tools/analysis/cli/tests/fixtures/stored_scoped.rs",
     "tools/analysis/cli/tests/fixtures/unknown_stack.rs",
 ];
 

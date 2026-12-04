@@ -19,11 +19,14 @@ oer-tools-analysis-blobray-analysis = { path = "../blobray-analysis" }
 oer-tools-analysis-blobray-domain = { path = "../blobray-domain" }
 oer-tools-analysis-riscv-model = { path = "../riscv-model" }
 oer-tools-analysis-blobray-artifacts = { path = "../blobray-artifacts" }
+oer-portable-clock = { path = "../../../portable/clock" }
+oer-portable-time = { path = "../../../portable/time" }
 
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+oer-portable-time-virtual = { path = "../../../portable/time-virtual" }
 oer-tools-analysis-riscv-lift = { path = "../riscv-lift" }
 object = { workspace = true, features = ["elf", "read", "std", "write"] }
 

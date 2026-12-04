@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use oer_tools_os_durable::{FileSystem, Host, Kind};
 use oer_tools_os_process::{Program, Result};
 
 /// This package's directory, relative to the repository root: the marker of
@@ -46,8 +47,13 @@ pub struct Checkout {
 impl Checkout {
     /// The checkout at `root`, which must hold the repository manifest.
     pub fn new(root: impl AsRef<Path>) -> Result<Self> {
-        let root = root.as_ref().canonicalize()?;
-        if !root.join("Cargo.toml").is_file() {
+        Self::in_files(&Host, root.as_ref())
+    }
+
+    /// The checkout at `root` in `fs`.
+    fn in_files(fs: &dyn FileSystem, root: &Path) -> Result<Self> {
+        let root = fs.canonicalize(root)?;
+        if !is_file(fs, &root.join("Cargo.toml")) {
             return Err(format!("repository manifest missing: {}", root.display()).into());
         }
         Ok(Self { root })
@@ -92,10 +98,20 @@ pub fn built_root() -> PathBuf {
 /// The top directory of the checkout of this repository containing
 /// `directory`: the nearest ancestor that holds this package.
 pub fn checkout_of(directory: &Path) -> Option<PathBuf> {
+    checkout_in(&Host, directory)
+}
+
+/// [`checkout_of`] in `fs`.
+fn checkout_in(fs: &dyn FileSystem, directory: &Path) -> Option<PathBuf> {
     directory
         .ancestors()
-        .find(|candidate| candidate.join(PACKAGE).join("Cargo.toml").is_file())
-        .and_then(|candidate| candidate.canonicalize().ok())
+        .find(|candidate| is_file(fs, &candidate.join(PACKAGE).join("Cargo.toml")))
+        .and_then(|candidate| fs.canonicalize(candidate).ok())
+}
+
+/// Whether `path` is a file in `fs`, through a link: what `Path::is_file` says.
+fn is_file(fs: &dyn FileSystem, path: &Path) -> bool {
+    matches!(fs.kind(path), Ok(Some(Kind::File)))
 }
 
 #[cfg(test)]
@@ -107,34 +123,73 @@ mod tests {
         assert!(env!("CARGO_MANIFEST_DIR").ends_with(PACKAGE));
     }
 
+    /// A checkout in memory at `/work/checkout`: its manifest and this
+    /// package's.
+    fn tree() -> oer_tools_os_durable::Memory {
+        let fs = oer_tools_os_durable::Memory::new();
+        let root = Path::new("/work/checkout");
+        fs.put(&root.join("Cargo.toml"), b"").unwrap();
+        fs.put(&root.join(PACKAGE).join("Cargo.toml"), b"").unwrap();
+        fs.create_dir(&root.join("hil")).unwrap();
+        fs.create_dir(&root.join("hil/host")).unwrap();
+        fs
+    }
+
     #[test]
-    fn the_built_checkout_holds_the_repository_manifest() {
-        let checkout = Checkout::new(built_root()).unwrap();
-        assert!(checkout.root.join(PACKAGE).join("Cargo.toml").is_file());
+    fn a_checkout_holds_the_repository_manifest_and_is_found_from_its_subdirectories() {
+        let fs = tree();
+        let root = Path::new("/work/checkout");
+        let checkout = Checkout::in_files(&fs, root).unwrap();
+        assert_eq!(checkout.root, root);
+        for directory in [
+            root.to_path_buf(),
+            root.join("hil/host"),
+            root.join(PACKAGE),
+        ] {
+            assert_eq!(checkout_in(&fs, &directory).as_deref(), Some(root));
+        }
+    }
+
+    #[test]
+    fn a_checkout_is_found_through_a_link_as_its_canonical_directory() {
+        let fs = tree();
+        fs.symlink(Path::new("/work/checkout"), Path::new("/home/linked"))
+            .unwrap();
+        let found = checkout_in(&fs, Path::new("/home/linked/hil/host")).unwrap();
+        assert_eq!(found, Path::new("/work/checkout"));
+        assert_eq!(Checkout::in_files(&fs, &found).unwrap().root, found);
         assert_eq!(
-            checkout_of(&checkout.root.join("tools/repository/checkout/src")),
-            Some(checkout.root)
+            Checkout::in_files(&fs, Path::new("/home/linked"))
+                .unwrap()
+                .root,
+            found
         );
     }
 
     #[test]
     fn a_directory_outside_any_checkout_has_none() {
-        let directory = tempfile::tempdir().unwrap();
-        assert_eq!(checkout_of(directory.path()), None);
-        assert!(Checkout::new(directory.path()).is_err());
+        let fs = tree();
+        fs.create_dir(Path::new("/elsewhere")).unwrap();
+        assert_eq!(checkout_in(&fs, Path::new("/elsewhere")), None);
+        assert!(Checkout::in_files(&fs, Path::new("/elsewhere")).is_err());
+        // A manifest alone is not a checkout of this repository.
+        fs.put(Path::new("/other/Cargo.toml"), b"").unwrap();
+        assert_eq!(checkout_in(&fs, Path::new("/other")), None);
+        assert!(Checkout::in_files(&fs, Path::new("/missing")).is_err());
     }
 
     #[test]
     fn a_nested_checkout_is_found_from_its_subdirectories() {
-        let directory = tempfile::tempdir().unwrap();
-        let nested = directory.path().join("work");
-        std::fs::create_dir_all(nested.join(PACKAGE)).unwrap();
-        std::fs::write(nested.join(PACKAGE).join("Cargo.toml"), "").unwrap();
-        std::fs::write(nested.join("Cargo.toml"), "").unwrap();
-        std::fs::create_dir_all(nested.join("hil/host")).unwrap();
-        let found = checkout_of(&nested.join("hil/host")).unwrap();
-        assert_eq!(found, nested.canonicalize().unwrap());
-        assert_eq!(Checkout::new(&found).unwrap().root, found);
+        let fs = tree();
+        let nested = Path::new("/work/checkout/target/worktrees/nested");
+        fs.put(&nested.join(PACKAGE).join("Cargo.toml"), b"")
+            .unwrap();
+        fs.put(&nested.join("Cargo.toml"), b"").unwrap();
+        fs.create_dir(&nested.join("hil")).unwrap();
+        fs.create_dir(&nested.join("hil/host")).unwrap();
+        let found = checkout_in(&fs, &nested.join("hil/host")).unwrap();
+        assert_eq!(found, nested);
+        assert_eq!(Checkout::in_files(&fs, &found).unwrap().root, found);
     }
 }
 
