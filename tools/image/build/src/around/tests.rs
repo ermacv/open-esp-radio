@@ -147,3 +147,27 @@ fn a_failed_rebuild_leaves_no_bundle_and_the_next_build_writes_it_again() {
     assert_eq!(ImageBundle::load(&fs, output).unwrap(), rebuilt);
     assert_eq!(rebuilt, published);
 }
+
+#[test]
+fn inputs_that_lie_in_the_output_are_read_before_it_is_emptied() {
+    let fs = tree();
+    let (bootloader_bytes, table_bytes) = boot_files(&fs);
+    // A rebuild from the files of the bundle it replaces.
+    let output = Path::new("/work/bundle");
+    let application = output.join("app.bin");
+    let bootloader = output.join("bootloader.bin");
+    let table = output.join("partition-table.bin");
+    fs.put(&application, b"application").unwrap();
+    fs.put(&bootloader, &bootloader_bytes).unwrap();
+    fs.put(&table, &table_bytes).unwrap();
+    let bundle = given(&fs, output, &profile(), &application, &bootloader, &table).unwrap();
+    assert_eq!(
+        bundle
+            .segments()
+            .iter()
+            .map(|segment| fs.read(&segment.file).unwrap())
+            .collect::<Vec<_>>(),
+        [bootloader_bytes, table_bytes, b"application".to_vec()]
+    );
+    assert_eq!(ImageBundle::load(&fs, output).unwrap(), bundle);
+}

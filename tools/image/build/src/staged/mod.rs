@@ -43,6 +43,9 @@ pub(crate) struct CompileInput<'a> {
     /// The highest hot level the image takes.
     hot: Option<oer_tools_image_checks::linker::hot::Level>,
     output: &'a Path,
+    /// The runtime link the last build left in the output, read before the
+    /// output was emptied.
+    previous_link: Option<&'a crate::strict::PreviousLink>,
     log: &'a BuildLog<'a>,
 }
 
@@ -94,8 +97,11 @@ pub(crate) fn build<H: Hold>(
     let root = spec.root.as_path();
     let bootstrap_package = profile.bootstrap_package();
     let flash = profile.facts.flash.clone().ok_or("no flash map")?;
-    // Every file goes into the emptied output; the manifest is written only
-    // once the whole build succeeded.
+    // The last build's runtime link is read before its output is emptied:
+    // a link Cargo reports Fresh is validated against it. Every file then
+    // goes into the emptied output; the manifest is written only once the
+    // whole build succeeded.
+    let previous_link = crate::strict::previous_link(fs, lease.output())?;
     let building = Building::begin(fs, lease)?;
     let output = building.directory().to_owned();
     let build = oer_tools_image_bundle::Build::Package(oer_tools_image_bundle::BuildChoice {
@@ -143,6 +149,7 @@ pub(crate) fn build<H: Hold>(
             panics,
             hot,
             output: &output,
+            previous_link: previous_link.as_ref(),
             log: &log,
         },
         &mut bundle,

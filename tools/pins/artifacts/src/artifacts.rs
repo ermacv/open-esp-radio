@@ -166,7 +166,8 @@ fn github(repository: &str) -> Result<&str> {
 /// refuses on use, which the next fetch writes again.
 pub(crate) fn download(parent: Parent, url: &str, destination: &Path) -> Result<()> {
     if let Some(directory) = destination.parent() {
-        std::fs::create_dir_all(directory)?;
+        std::fs::create_dir_all(directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
     }
     let mut curl = Program::new("curl");
     curl.args([

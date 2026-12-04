@@ -331,7 +331,7 @@ fn runtime_links_match(
         // The runtime script defines this boundary. The package's other
         // binary uses a standalone script and writes no placement record.
         if elf.symbol("__runtime_image_start").is_some()
-            && !strict::restore_if_matching(fs, output, output, image, specification, linker)?
+            && !strict::restore_if_matching(fs, output, None, image, specification, linker)?
         {
             return Ok(false);
         }

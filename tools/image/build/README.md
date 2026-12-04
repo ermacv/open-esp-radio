@@ -180,7 +180,9 @@ specification and produce no analysis fragment or placement record.
 `strict-text.x` is included inside `.isr.text`; an empty fragment preserves the first image. A cached runtime link is reused only when the SHA-256 fingerprint
 in `strict-placement.toml` matches the final ELF, image linker, specification
 and analysis inputs, and the fragment matches
-the placement record. Only a
+the placement record. A link Cargo reports Fresh runs no linker: the record
+and fragment the last build left in the output, read before the build
+empties it, are validated and written into the output again. Only a
 mismatch invalidates the runtime package through Cargo and rebuilds it once;
 dependencies remain cached. A second mismatch fails the build. The bootstrap
 has no such invalidation or interrupt analysis; its cache-off placement audit
@@ -474,7 +476,7 @@ Build exclusion has one mechanism, the foundation's file lock
 (`oer_tools_os_process::lock::FileLock`, shared or exclusive): one build at a
 time in the shared compile cache (`exclusion::compile_cache`, `<cache>/build.lock`,
 waiting, held from the Cargo run until the ELF is copied out), one
-build per output (`exclusion::Staging`, refusing), the host's image build
+build per output (`exclusion::Lease`, refusing; `exclusion::Building` holds it), the host's image build
 slots (`exclusion::slot` under `host_build_root()/tokens`: half the cores, at
 2 GB each), and the ESP-IDF cache (exclusive while its tree and tools change,
 then downgraded to shared for the builds). Each site releases its lock

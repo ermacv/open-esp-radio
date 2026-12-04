@@ -42,15 +42,6 @@ pub enum Tool {
 }
 
 impl Tool {
-    /// Every tool.
-    pub const ALL: [Self; 5] = [
-        Self::Rustc,
-        Self::Cargo,
-        Self::LlvmObjcopy,
-        Self::LlvmNm,
-        Self::LlvmObjdump,
-    ];
-
     /// The tool's program name.
     pub fn name(self) -> &'static str {
         match self {

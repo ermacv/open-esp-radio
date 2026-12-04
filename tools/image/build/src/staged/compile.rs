@@ -25,6 +25,7 @@ pub(crate) fn cargo(
         panics,
         hot,
         output,
+        previous_link,
         log,
     } = *input;
     let root = spec.root.as_path();
@@ -101,16 +102,15 @@ pub(crate) fn cargo(
             Ok(())
         };
         if strict {
-            strict::build_with_retry(&mut build, || {
-                strict::restore_if_matching(
-                    &Host,
-                    output,
-                    &spec.output,
-                    &release.join(&spec.application.binary),
-                    &specification,
-                    &crate::compiler::linker_target(root).join("debug/oer-image-linker"),
-                )
-            })?;
+            strict::build_reusing(
+                &Host,
+                &mut build,
+                output,
+                previous_link,
+                &release.join(&spec.application.binary),
+                &specification,
+                &crate::compiler::linker_target(root).join("debug/oer-image-linker"),
+            )?;
         } else {
             build(false)?;
         }

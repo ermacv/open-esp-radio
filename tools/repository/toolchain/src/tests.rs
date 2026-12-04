@@ -19,7 +19,13 @@ fn no_sysroot(_: &OsStr) -> Result<PathBuf> {
 
 #[test]
 fn a_non_empty_override_names_the_program() {
-    for tool in Tool::ALL {
+    for tool in [
+        Tool::Rustc,
+        Tool::Cargo,
+        Tool::LlvmNm,
+        Tool::LlvmObjcopy,
+        Tool::LlvmObjdump,
+    ] {
         let program = program_in(
             tool,
             environment(&[(tool.variable(), "/opt/x")]),
