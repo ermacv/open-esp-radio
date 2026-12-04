@@ -33,7 +33,9 @@ struct Inner {
 /// declaration made while waits block moves the time for them. So time
 /// moved for a declaration passes no blocked wait's deadline.
 enum Pending {
-    /// The waits that block now, one a waker.
+    /// The waits that block now, one a waker, each until a deadline later
+    /// than now: a wait blocks only before its deadline, and time moves
+    /// for the waits that block by waking every one it reaches.
     Blocked(Vec<Blocked>),
     /// Unanswered waits declared while none blocked: each ends the next
     /// wait that blocks at its deadline.
@@ -66,19 +68,15 @@ impl VirtualTime {
     pub fn unanswered(&self) {
         let woken = {
             let mut inner = self.lock();
-            let now = inner.clock.now();
             match &mut inner.pending {
                 Pending::Unanswered(count) => {
                     *count = count.saturating_add(1);
                     return;
                 }
                 Pending::Blocked(waits) => {
-                    let Some(deadline) = waits
-                        .iter()
-                        .map(|wait| wait.deadline)
-                        .filter(|deadline| *deadline > now)
-                        .min()
-                    else {
+                    // Every blocked deadline is later than now: none, and
+                    // only then, when no wait blocks.
+                    let Some(deadline) = waits.iter().map(|wait| wait.deadline).min() else {
                         inner.pending = Pending::Unanswered(NonZeroUsize::MIN);
                         return;
                     };
