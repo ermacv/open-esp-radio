@@ -505,7 +505,6 @@ mod endings {
                         timer, registers, request, record,
                     )
                 })
-                .0
             };
             let sar = |rest: Stack| SarAnswers {
                 ready: ReadyAfter::After(0),
@@ -514,7 +513,7 @@ mod endings {
             };
             let mut clean =
                 JournalLog::new(sar(stack(PbusAnswers::Idle(HostIdle::AtFirstRead), idle())));
-            assert!(calibrate(&mut clean).is_ok(), "{variant:?}");
+            assert!(calibrate(&mut clean).0.is_ok(), "{variant:?}");
             let accesses = clean.accesses();
             let mut points = faults(
                 PbusCommand::of(&accesses).len(),
@@ -530,9 +529,18 @@ mod endings {
                     answers.ready = ReadyAfter::Never;
                 }
                 let mut log = JournalLog::new(answers);
-                let result = calibrate(&mut log);
+                let (result, record) = calibrate(&mut log);
                 let end = end(&log.accesses());
                 assert!(result.is_err(), "{variant:?} {name}");
+                if name.starts_with("pbus") {
+                    // The environment's exit runs last, every force of it
+                    // stuck: the record keeps the exit's site.
+                    assert_eq!(
+                        record.last().map(|last| last.site),
+                        Some(WaitSite::TxCalibrationEnvironment),
+                        "{variant:?} {name}"
+                    );
+                }
                 // The correction mode is left, the loopback's clocks are
                 // off and the tone is not armed at every fault.
                 assert_eq!(end.modes.tx, Some(true), "{variant:?} {name}: {end:?}");
@@ -618,6 +626,15 @@ mod endings {
         assert!(root(&mut clean).is_ok());
         let accesses = clean.accesses();
         let clean_end = end(&accesses);
+        // The transmit path's five TX-off forces: the clean run's last.
+        let debug_forces = |accesses: &[Access]| -> Vec<PbusCommand> {
+            PbusCommand::of(accesses)
+                .into_iter()
+                .filter(|command| command.debug)
+                .collect()
+        };
+        let clean_forces = debug_forces(&accesses);
+        let tx_off = &clean_forces[clean_forces.len() - 5..];
         let mut points: Vec<(String, Receive)> = faults(
             PbusCommand::of(&accesses).len(),
             AnalogCommand::of(&accesses).len(),
@@ -664,6 +681,15 @@ mod endings {
                 );
                 continue;
             }
+            // The take-down writes every TX-off force past a fault, a
+            // fault of these forces included: the last forces in the debug
+            // mode are the clean run's.
+            let forces = debug_forces(&log.accesses());
+            assert_eq!(
+                forces.get(forces.len().saturating_sub(5)..),
+                Some(tx_off),
+                "{name}"
+            );
             // PBUS is back in its work mode at every fault of a level.
             assert_eq!(
                 end.pbus.work_mode_after_last_command,

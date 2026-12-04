@@ -706,8 +706,8 @@ pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
         (INTERNAL_DCODE_0, INTERNAL_DCODE_1)
     };
     let codes = [
-        read_field(counter, registers, first, record, site)? & 0x3f,
-        read_field(counter, registers, second, record, site)? & 0x3f,
+        read_field(counter, registers, first, record, site)?,
+        read_field(counter, registers, second, record, site)?,
     ];
     Ok(Dcodes { external, codes })
 }

@@ -71,6 +71,9 @@ fn the_adjusted_tx_coefficient_follows_channel_temperature_and_d_codes() {
             "{temperature}"
         );
     }
+    // The second D-code's high part: 8 is 8 * 3 low and (8 >> 3) * 9
+    // high, 7 + 24 + 9.
+    assert_eq!(at(coefficient, 6, 90, [0, 0], [0, 8]), [5, 40]);
     // Channel one: (0x985 - 2412) / 5 = 5 more.
     assert_eq!(at(coefficient, 1, 90, [0, 0], [0, 0]), [5, 12]);
     // The signed fields: 0x3b is -5, 0x45 is -59.

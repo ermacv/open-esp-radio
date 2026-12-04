@@ -965,6 +965,25 @@ mod transmit {
                     .collect::<Vec<_>>(),
                 "{dcode:?}"
             );
+            // The first code to the first code's byte, the second to the
+            // second's.
+            {
+                use crate::analog::i2c::analog_i2c::rfpll::{
+                    dcode_0_source_select::EXTERNAL_DCODE_0,
+                    dcode_1_source_select::EXTERNAL_DCODE_1,
+                };
+                let addresses: Vec<_> = tail[1..=dcode_writes.len()]
+                    .iter()
+                    .map(|command| command.address)
+                    .collect();
+                if !dcode_writes.is_empty() {
+                    assert_eq!(
+                        addresses,
+                        [EXTERNAL_DCODE_0.address(), EXTERNAL_DCODE_1.address()],
+                        "{dcode:?}"
+                    );
+                }
+            }
             assert!(
                 tail[1 + dcode_writes.len()..]
                     .iter()
@@ -972,6 +991,263 @@ mod transmit {
                 "{tail:?}"
             );
         }
+    }
+
+    /// The search of `phy_rfcal_txiq` aims at the power 0x40, and the
+    /// cover runs at the attenuation the search found. A power within 3 of
+    /// the target stops the search at once at its start; 0x44, one past,
+    /// moves it, and the cover's mismatch powers stand at what it found,
+    /// the inverted 12 below.
+    #[test]
+    fn the_calibration_aims_at_0x40_and_covers_at_the_attenuation_found() {
+        // A constant sample and a power offset whose power is in `powers`.
+        let at_power = |powers: core::ops::RangeInclusive<i16>| {
+            (0..0x100_i16)
+                .flat_map(|offset| (0..0x1000_u16).map(move |sample| (sample, offset)))
+                .find(|(sample, offset)| {
+                    powers.contains(
+                        &(crate::tx::calibration::phy_tx_power_db(
+                            *sample,
+                            REFERENCE_CODES,
+                            *offset,
+                        ) >> 2),
+                    )
+                })
+                .expect("a sample of that power")
+        };
+        for (powers, moved) in [(0x40 - 3..=0x40 + 3, false), (0x44..=0x44, true)] {
+            let (sample, power_offset) = at_power(powers.clone());
+            let (result, record, steps) =
+                traced(sampled(move |_| sample), |counter, registers, record| {
+                    tx_iq_calibration::<RomShortDelay, _, _>(
+                        counter,
+                        registers,
+                        PhyTxIqCalibrationRequest {
+                            power_offset,
+                            ..calibration(PhyTxIqCalibrationVariant::Initial)
+                        },
+                        record,
+                    )
+                });
+            let outcome = result.expect("the calibration ends");
+            assert_eq!(record, PhyRecord::Clean);
+            assert_eq!(outcome.attenuation != 0x40, moved, "{powers:?}");
+            let found = outcome.attenuation;
+            let attenuations: Vec<u8> = steps
+                .iter()
+                .zip(steps.iter().skip(1))
+                .filter_map(|pair| match pair {
+                    (
+                        Step::Tx(TransmitEvent::TonePath0 { step, .. }),
+                        Step::Iq(IqEvent::ToneMismatch {
+                            polarity: 4 | 0, ..
+                        }),
+                    ) => Some(*step),
+                    _ => None,
+                })
+                .collect();
+            // The cover's seven pairs, then the tone word given back.
+            assert_eq!(
+                attenuations[..14],
+                [found.saturating_sub(12), found].repeat(7),
+                "{powers:?}"
+            );
+        }
+    }
+
+    /// The D-codes' source select names the codes read: set, the
+    /// external codes beside it; clear, the internal ones.
+    #[test]
+    fn the_d_codes_are_read_from_the_source_their_select_names() {
+        use crate::analog::i2c::analog_i2c::rfpll::{
+            dcode_0_source_select::{DCODE_0_SOURCE_SELECT, EXTERNAL_DCODE_0},
+            dcode_1_source_select::{DCODE_1_SOURCE_SELECT, EXTERNAL_DCODE_1},
+            internal_dcode_0::INTERNAL_DCODE_0,
+            internal_dcode_1::INTERNAL_DCODE_1,
+        };
+        for external in [true, false] {
+            let select = u8::from(external);
+            let bytes =
+                move |address: Address| {
+                    if address == EXTERNAL_DCODE_0.address() {
+                        Some(EXTERNAL_DCODE_0.insert_truncated(
+                            DCODE_0_SOURCE_SELECT.insert_truncated(0, select),
+                            0x15,
+                        ))
+                    } else if address == EXTERNAL_DCODE_1.address() {
+                        Some(EXTERNAL_DCODE_1.insert_truncated(
+                            DCODE_1_SOURCE_SELECT.insert_truncated(0, select),
+                            0x2a,
+                        ))
+                    } else if address == INTERNAL_DCODE_0.address() {
+                        Some(INTERNAL_DCODE_0.insert_truncated(0, 0x0b))
+                    } else if address == INTERNAL_DCODE_1.address() {
+                        Some(INTERNAL_DCODE_1.insert_truncated(0, 0x31))
+                    } else {
+                        None
+                    }
+                };
+            let answers = SarAnswers {
+                ready: ReadyAfter::After(0),
+                sample: |_| 0,
+                rest: PbusOver {
+                    pbus: PbusAnswers::Idle(HostIdle::AtFirstRead),
+                    rest: ReadyAtOnce::new(bytes),
+                },
+            };
+            let (result, record, _) = traced(answers, |counter, registers, record| {
+                crate::tx::iq::read_dcodes(counter, registers, record, WaitSite::TxIqField)
+            });
+            assert_eq!(record, PhyRecord::Clean);
+            assert_eq!(
+                result,
+                Ok(crate::tx::iq::Dcodes {
+                    external,
+                    codes: if external { [0x15, 0x2a] } else { [0x0b, 0x31] },
+                }),
+                "{external}"
+            );
+        }
+    }
+
+    /// `phy_txiq_cal_init`'s whole order: the direct frequency 0x985 first,
+    /// as the synthesizer's procedure alone writes it; every tone at the
+    /// selector 0x80; the Initial phase (no loopback), the temperature, the
+    /// Loopback phase (the loopback's one enable); the outcome's
+    /// coefficients the two phases' in that order, as each phase's end of
+    /// the correction mode wrote them.
+    #[test]
+    fn the_root_runs_its_phases_in_order_at_0x985_and_the_selector_0x80() {
+        use crate::analog::i2c::analog_i2c::bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE;
+        let samples = |conversion: u32| {
+            // The first phase's images apart, the second's alike: the
+            // phases' coefficients differ.
+            let signal = if conversion < 120 && conversion % 16 >= 4 {
+                45
+            } else {
+                40
+            };
+            sample_of_signal(signal)
+        };
+        let (_, _, frequency) = traced(locking(samples), |counter, registers, record| {
+            crate::analog::rfpll::set_frequency::<RomShortDelay, _>(
+                counter,
+                registers,
+                crate::analog::rfpll::RfpllFrequencyRequest {
+                    crystal_selector: 0,
+                    frequency_code: 0x985,
+                    offset: 0,
+                },
+                record,
+                WaitSite::TxIqInitFrequency,
+            )
+        });
+        let (result, record, steps) = traced(locking(samples), |counter, registers, record| {
+            tx_iq_init::<RomShortDelay, _, _>(
+                counter,
+                registers,
+                parameters(0x50, [0x21, 0x1e]),
+                record,
+            )
+        });
+        let outcome = result.expect("the root ends");
+        assert_eq!(record, PhyRecord::Clean);
+        assert!(!frequency.is_empty());
+        assert_eq!(steps[..frequency.len()], frequency[..]);
+        // Every armed tone and every selectors' write at 0x80.
+        for step in &steps {
+            match step {
+                Step::Tx(TransmitEvent::TonePath0 {
+                    armed: true,
+                    selector_high,
+                    ..
+                }) => assert_eq!(*selector_high, 0x80 / 4),
+                Step::Tx(TransmitEvent::ToneSelectors { path_0, .. }) => {
+                    assert_eq!(*path_0, 0x80 % 4)
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            steps
+                .iter()
+                .any(|step| matches!(step, Step::Tx(TransmitEvent::ToneSelectors { .. })))
+        );
+        // The loopback is enabled once, in the second phase: after the
+        // first phase's end of the correction mode.
+        let enable = Step::Analog(AnalogCommand {
+            address: TX_IQ_LOOPBACK_ENABLE.address(),
+            written: Some(TX_IQ_LOOPBACK_ENABLE.insert_truncated(0, 1)),
+        });
+        let enables: Vec<usize> = steps
+            .iter()
+            .enumerate()
+            .filter_map(|(index, step)| (*step == enable).then_some(index))
+            .collect();
+        // The ends of the correction mode: a TX correction's write with
+        // both mode bits set after one with the high bit clear.
+        let mut ends = Vec::new();
+        let mut begun = false;
+        for (index, step) in steps.iter().enumerate() {
+            if let Step::Iq(IqEvent::TxCorrection {
+                gain, phase, high, ..
+            }) = step
+            {
+                if *high && begun {
+                    ends.push((index, *gain, *phase));
+                }
+                begun = !*high;
+            }
+        }
+        let [(first_end, gain_0, phase_0), (_, gain_1, phase_1)] = ends[..] else {
+            panic!("two phases: {ends:?}");
+        };
+        assert_eq!(enables.len(), 1, "{enables:?}");
+        assert!(first_end < enables[0], "{first_end} {enables:?}");
+        let packed = |gain: i8, phase: i8| {
+            (u16::from(gain as u8 & 0x3f) << 7) | u16::from(phase as u8 & 0x7f)
+        };
+        assert_ne!(packed(gain_0, phase_0), packed(gain_1, phase_1));
+        assert_eq!(
+            outcome.coefficient,
+            [packed(gain_0, phase_0), packed(gain_1, phase_1)]
+        );
+    }
+
+    /// A temperature read between the phases that fails keeps the root's
+    /// temperature site: a DAC outside the sensor's table.
+    #[test]
+    fn the_root_s_temperature_fault_keeps_its_site() {
+        use crate::analog::i2c::analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC;
+        use crate::record::Transaction;
+        fn answer(address: Address) -> Option<u8> {
+            if address == I2C_SARADC_TSENS_DAC.address() {
+                Some(I2C_SARADC_TSENS_DAC.insert_truncated(0, 1))
+            } else {
+                locked(address)
+            }
+        }
+        let answers = SarAnswers {
+            ready: ReadyAfter::After(0),
+            sample: |conversion: u32| sample_of_signal(40 + (conversion % 7) as u16),
+            rest: PbusOver {
+                pbus: PbusAnswers::Idle(HostIdle::AtFirstRead),
+                rest: ReadyAtOnce::new(answer as fn(Address) -> Option<u8>),
+            },
+        };
+        let (result, record, _) = traced(answers, |counter, registers, record| {
+            tx_iq_init::<RomShortDelay, _, _>(
+                counter,
+                registers,
+                parameters(0x50, [0x21, 0x1e]),
+                record,
+            )
+        });
+        assert_eq!(result.map(|_| ()), Err(PhyFault::TemperatureDac));
+        assert_eq!(
+            record.last().map(|last| (last.site, last.transaction)),
+            Some((WaitSite::TxIqTemperature, Transaction::TemperatureDac(1)))
+        );
     }
 }
 
@@ -1130,6 +1406,56 @@ mod receive {
                 control(0x3ff, false, false),
             ]
         );
+    }
+
+    /// An estimate reads its result once it is ready and before its
+    /// disable; one that never reads ready reads none.
+    #[test]
+    fn an_estimate_reads_its_result_after_ready_and_before_its_disable() {
+        use crate::rx::iq::rx_iq_mismatch;
+        use oer_chips_esp32s31_hal::radio::phy::registers::journal::EstimatorReads;
+        for (ready, reads) in [(EstimatorReady::After(0), 1), (EstimatorReady::Never, 0)] {
+            let mut log = JournalLog::new(estimating_when(
+                ready,
+                0,
+                SignalWords::Constant(words(259, 2)),
+            ));
+            let (result, _) = on(&mut log, |counter, registers, record| {
+                rx_iq_mismatch::<RomShortDelay, _>(
+                    counter,
+                    registers,
+                    0x4000,
+                    14,
+                    record,
+                    WaitSite::RxIqGain,
+                )
+            });
+            assert_eq!(result.is_ok(), reads == 1, "{ready:?}");
+            let accesses = log.accesses();
+            // The disable's first write: the measurement off after it was
+            // on.
+            let mut measured = false;
+            let disable = accesses
+                .iter()
+                .position(|access| {
+                    EstimatorControl::of(core::slice::from_ref(access))
+                        .iter()
+                        .any(|write| {
+                            let off = measured && !write.measurement;
+                            measured |= write.measurement;
+                            off
+                        })
+                })
+                .expect("the estimator is disabled");
+            assert_eq!(
+                (
+                    EstimatorReads::of(&accesses[..disable]).measurements,
+                    EstimatorReads::of(&accesses[disable..]).measurements,
+                ),
+                (reads, 0),
+                "{ready:?}"
+            );
+        }
     }
 
     /// `phy_rxiq_cover_mg_mp`: the estimator's control `1 << exponent` in
@@ -1343,6 +1669,23 @@ mod receive {
             (dip(words(259, 4)), 6, -4, 4, true),
             // (6, -4), (10, -4) in turn: (32 + 2) >> 2 and (-16 + 2) >> 2.
             (SignalWords::InPairs(a, words(261, 2)), 8, -4, 4, false),
+            // (0, 0) twice: the first calibration is never near the zero
+            // before it; the second is.
+            (SignalWords::Constant(words(256, 0)), 0, 0, 2, true),
+            // (6, -4), (10, -4), (8, -4), (6, -4): the gains' sum 30 rounds
+            // up at the half, (30 + 2) >> 2.
+            (
+                SignalWords::Dip {
+                    words: a,
+                    low: words(261, 2),
+                    from: 2,
+                    count: 3,
+                },
+                8,
+                -4,
+                4,
+                false,
+            ),
         ] {
             let (result, record, steps) =
                 traced(estimating(0, signal), |counter, registers, record| {
@@ -1532,6 +1875,19 @@ mod receive {
             }
             expected.extend([attenuation, attenuation]);
             assert_eq!(tones, expected, "{accumulator:#x}");
+            // Each pass's power at the estimator's control 0x3ff.
+            let powers = steps
+                .iter()
+                .filter(|step| {
+                    **step
+                        == Step::Estimator(EstimatorControl {
+                            control: 0x3ff,
+                            start: true,
+                            measurement: true,
+                        })
+                })
+                .count();
+            assert_eq!(powers, passes, "{accumulator:#x}");
         }
         // A zero D-code writes neither.
         let (_, _, steps) = traced(
@@ -1556,6 +1912,59 @@ mod receive {
                 ..
             })
         )));
+    }
+
+    /// The search's DC offset begins at I and Q 0x100, and the second
+    /// pass's begins where the first pass's ended.
+    #[test]
+    fn the_gain_search_carries_its_dc_offset_into_its_second_pass() {
+        let answers = EstimatorAnswers {
+            // An I and a Q of (0x004e_2500 >> 6) / 0xfa1 = 20 and -20,
+            // outside the offset's threshold.
+            dc: [0x004e_2500, -0x004e_2500, 0x0007_ff80],
+            ..estimating(0x0007_ff80, SignalWords::Constant(words(259, 2)))
+        };
+        let (result, record, steps) = traced(answers, |counter, registers, record| {
+            rx_iq_gain::<RomShortDelay, _>(
+                counter,
+                registers,
+                PhyRxIqGainParameters {
+                    pbus_rx_path_value: 0x21,
+                    channel_6_dcode: [0x21, 0x1e],
+                    adjusted_tx: ADJUSTED,
+                },
+                record,
+            )
+        });
+        result.expect("the search ends");
+        assert_eq!(record, PhyRecord::Clean);
+        let forces: Vec<PbusCommand> = forces(&steps)
+            .into_iter()
+            .map(|force| PbusCommand {
+                debug: true,
+                ..force
+            })
+            .collect();
+        let is = |force: &PbusCommand, selector: Selector, path: PbusPath| {
+            PbusCommand { value: 0, ..*force } == at(selector, path, 0)
+        };
+        // Each DC offset's set-up: its I and Q, then both second paths at
+        // 0x100.
+        let setups: Vec<usize> = (0..forces.len().saturating_sub(3))
+            .filter(|&index| {
+                forces[index + 2] == at(Selector::DcoA, PbusPath::Second, 0x100)
+                    && forces[index + 3] == at(Selector::DcoB, PbusPath::Second, 0x100)
+                    && is(&forces[index], Selector::DcoA, PbusPath::First)
+            })
+            .collect();
+        let pair = |index: usize| (forces[index].value, forces[index + 1].value);
+        let [first, second] = setups[..] else {
+            panic!("two passes: {setups:?}");
+        };
+        assert_eq!(pair(first), (0x100, 0x100));
+        // The first pass's twelve rounds move I down and Q up by 20 each:
+        // the second pass begins at 256 - 240 and 256 + 240.
+        assert_eq!(pair(second), (16, 496));
     }
 
     /// The steps that mark the root's levels: force tests, analog
@@ -1745,5 +2154,44 @@ mod receive {
         );
         take_down.push(Step::Tx(TransmitEvent::PbusMode { work: true }));
         assert_eq!(levels[levels.len() - take_down.len()..], take_down[..]);
+    }
+
+    /// `phy_rxiq_cal_init` begins with the direct frequency 0x985, as the
+    /// synthesizer's procedure alone writes it.
+    #[test]
+    fn the_root_begins_at_the_frequency_0x985() {
+        let answers = || estimating(0x0080_0000, SignalWords::Constant(words(259, 2)));
+        let (_, _, frequency) = traced(answers(), |counter, registers, record| {
+            crate::analog::rfpll::set_frequency::<RomShortDelay, _>(
+                counter,
+                registers,
+                crate::analog::rfpll::RfpllFrequencyRequest {
+                    crystal_selector: 0,
+                    frequency_code: 0x985,
+                    offset: 0,
+                },
+                record,
+                WaitSite::RxIqInitFrequency,
+            )
+        });
+        let (result, record, steps) = traced(answers(), |counter, registers, record| {
+            rx_iq_init::<RomShortDelay, _, _>(
+                counter,
+                registers,
+                PhyRxIqInitParameters {
+                    crystal_selector: 0,
+                    pbus_rx_path_value: 0x21,
+                    capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
+                    channel_6_dcode: [0x21, 0x1e],
+                    adjusted_tx: ADJUSTED,
+                    coefficients: [0; 4],
+                },
+                record,
+            )
+        });
+        result.expect("the root ends");
+        assert_eq!(record, PhyRecord::Clean);
+        assert!(!frequency.is_empty());
+        assert_eq!(steps[..frequency.len()], frequency[..]);
     }
 }
