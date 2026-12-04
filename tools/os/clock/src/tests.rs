@@ -13,9 +13,8 @@ use oer_portable_time::{Duration, Instant};
 use crate::{Received, Unread, VirtualTime, WaitClock, mailbox, span};
 
 /// Virtual time that tells the test each wait about to block and counts the
-/// waits that ended. A wait it lets block is woken by its mailbox or by the
-/// time's declaration, never by `PATIENCE`: a missed wake hangs the test
-/// instead of passing after it.
+/// waits that ended. A wait that blocks is woken by its mailbox or by the
+/// time's declaration: a missed wake hangs the test.
 struct Watched {
     time: Arc<VirtualTime>,
     blocking: Mutex<mpsc::Sender<Instant>>,
@@ -45,11 +44,10 @@ impl oer_portable_clock::Clock for Watched {
 impl WaitClock for Watched {
     fn wake_at(&self, deadline: Instant, waker: &Waker) -> std::time::Duration {
         let timeout = self.time.wake_at(deadline, waker);
-        if timeout.is_zero() {
-            return timeout;
+        if !timeout.is_zero() {
+            self.blocking.lock().unwrap().send(deadline).unwrap();
         }
-        self.blocking.lock().unwrap().send(deadline).unwrap();
-        std::time::Duration::from_secs(24 * 60 * 60)
+        timeout
     }
 
     fn ended(&self, waker: &Waker) {
@@ -97,6 +95,47 @@ fn a_blocked_wait_ends_at_its_deadline_once_declared_unanswered() {
     assert_eq!(waited.join().unwrap(), Received::Deadline);
     assert_eq!(clock.now(), deadline);
     assert_eq!(clock.ended.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_declaration_wakes_every_wait_up_to_the_earliest_deadline_and_no_later_one() {
+    let (clock, blocks) = Watched::new();
+    let (_early_sender, early) = mailbox::<u32>();
+    let (_same_sender, same) = mailbox::<u32>();
+    let (_late_sender, late) = mailbox::<u32>();
+    let first = after(&*clock, 10);
+    let second = after(&*clock, 20);
+    let wait = |mailbox: crate::Mailbox<u32>, deadline| {
+        let waiting = Arc::clone(&clock);
+        std::thread::spawn(move || (mailbox.receive(&*waiting, deadline), waiting.now()))
+    };
+    let late = wait(late, second);
+    assert_eq!(blocks.recv(), Ok(second));
+    let early = wait(early, first);
+    assert_eq!(blocks.recv(), Ok(first));
+    let same = wait(same, first);
+    assert_eq!(blocks.recv(), Ok(first));
+    clock.time.unanswered();
+    assert_eq!(early.join().unwrap(), (Received::Deadline, first));
+    assert_eq!(same.join().unwrap(), (Received::Deadline, first));
+    assert_eq!(clock.ended.load(Ordering::SeqCst), 2);
+    assert_eq!(clock.now(), first, "the later wait still blocks");
+    clock.time.unanswered();
+    assert_eq!(late.join().unwrap(), (Received::Deadline, second));
+}
+
+#[test]
+fn declarations_made_before_any_wait_end_the_next_waits_in_turn() {
+    let time = VirtualTime::new();
+    let (_sender, mailbox) = mailbox::<u32>();
+    time.unanswered();
+    time.unanswered();
+    let first = after(&*time, 10);
+    assert_eq!(mailbox.receive(&*time, first), Received::Deadline);
+    assert_eq!(time.now(), first);
+    let second = after(&*time, 5);
+    assert_eq!(mailbox.receive(&*time, second), Received::Deadline);
+    assert_eq!(time.now(), second);
 }
 
 #[test]

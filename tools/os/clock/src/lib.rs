@@ -29,13 +29,13 @@ mod virtual_time;
 
 pub use mailbox::{Mailbox, Received, Sender, Unread, mailbox};
 #[cfg(any(test, feature = "test-support"))]
-pub use virtual_time::{PATIENCE, VirtualTime};
+pub use virtual_time::VirtualTime;
 
 /// The time a host wait is bounded by.
 pub trait WaitClock: oer_portable_clock::Clock + Send + Sync {
     /// A wait until `deadline` is about to block: `waker` is woken when
     /// `deadline` comes. The answer is how long the wait may block before
-    /// it looks at the clock again.
+    /// it looks at the clock again; `Duration::MAX` blocks until a wake.
     fn wake_at(&self, deadline: Instant, waker: &Waker) -> std::time::Duration;
 
     /// The wait that `waker` wakes ended: it is woken no more.

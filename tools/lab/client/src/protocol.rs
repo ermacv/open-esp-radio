@@ -26,10 +26,8 @@ use serde::{Deserialize, Serialize};
 /// operation. Version 3 added [`Reply::Ready`]; version 4
 /// [`Operation::FlashConsole`]; version 5 names the rows of a router's queue
 /// file the kernel's buffer cut (`oer_tools_lab_records::station_link::queue`),
-/// which a version 4 client cannot parse; version 6 reports a drain
-/// ([`Status::draining`]), which a version 6 client cannot parse from a
-/// version 5 service.
-pub const PROTOCOL: u32 = 6;
+/// which a version 4 client cannot parse.
+pub const PROTOCOL: u32 = 5;
 /// The token a command runs under: its client joins the lease the token
 /// belongs to, for no more than the token allows, instead of queueing.
 pub const LEASE_ENV: &str = "OER_LAB_LEASE";
@@ -408,8 +406,6 @@ pub struct Status {
     /// Resources whose driver runs a recovery.
     pub recovering: Vec<String>,
     pub resources: Vec<(String, Readiness)>,
-    /// The service grants no more: it is being replaced.
-    pub draining: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

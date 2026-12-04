@@ -35,7 +35,9 @@ packages' tests. Its link runs on virtual time (`oer-tools-os-clock`'s
 `VirtualTime`): time stands still until the device says it
 answers nothing to what the link waits for (`Device::unanswered`), which
 moves it to that wait's deadline; an answered wait never sees its deadline.
-The clock's `PATIENCE`, of the host's time, only ends a hung test.
+The virtual time reads no host time: a wait nobody declares unanswered
+blocks until it is woken, so a missed wake hangs the test and no verdict
+depends on the host's time.
 
 ```console
 cargo test -p oer-tools-hil-link
