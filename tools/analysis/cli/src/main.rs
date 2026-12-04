@@ -488,18 +488,29 @@ fn blobray(parent: oer_tools_os_process::Parent) -> ExitCode {
 
 /// The exit status of a run that failed with `code`: 1 a request the
 /// inputs refuse (an absent name, a conflict), 3 an input that cannot be
-/// read, 4 a spent work or memory budget, 5 a passed deadline, 70 a fault
-/// of the tool itself. Clap's usage errors are 2.
+/// read or a file system that failed (`Io`, and `DiskFull`, which only an
+/// I/O error produces), 4 a spent work or memory budget, 5 a passed
+/// deadline, 70 a fault of the tool itself. Clap's usage errors are 2.
+///
+/// These are refusals, not unreadable inputs: the bytes are what they claim.
+/// - `Incompatible`: a well-formed input outside the profile the tool
+///   analyzes (a dynamic image, an ISA beyond RV32, a compressed section).
+/// - `Unavailable`: the request asks for what the inputs do not hold (an
+///   object whose bytes its container does not carry, an audit without a
+///   fixed point).
+/// - `NeedsExtent`: the request names data without a size; it needs an
+///   explicit range or a sized symbol.
+/// - `LinkBlocked`: the image declares a calling convention the analysis
+///   does not link against (RV32E, the quad-float ABI).
 fn exit_status(code: ErrorCode) -> u8 {
     match code {
-        ErrorCode::Integrity | ErrorCode::Io => 3,
+        ErrorCode::Integrity | ErrorCode::Io | ErrorCode::DiskFull => 3,
         ErrorCode::ResourceLimited | ErrorCode::LocalBudgetExceeded(_) => 4,
         ErrorCode::TimedOut => 5,
         ErrorCode::Invariant => 70,
         ErrorCode::InvalidRequest
         | ErrorCode::NotFound
         | ErrorCode::Incompatible
-        | ErrorCode::DiskFull
         | ErrorCode::Unavailable
         | ErrorCode::LinkBlocked
         | ErrorCode::NeedsExtent
@@ -2261,8 +2272,14 @@ mod cli_tests {
         for (code, status) in [
             (ErrorCode::InvalidRequest, 1),
             (ErrorCode::NotFound, 1),
+            (ErrorCode::Incompatible, 1),
+            (ErrorCode::Unavailable, 1),
+            (ErrorCode::NeedsExtent, 1),
+            (ErrorCode::LinkBlocked, 1),
+            (ErrorCode::Conflict, 1),
             (ErrorCode::Integrity, 3),
             (ErrorCode::Io, 3),
+            (ErrorCode::DiskFull, 3),
             (ErrorCode::ResourceLimited, 4),
             (ErrorCode::TimedOut, 5),
             (ErrorCode::Invariant, 70),

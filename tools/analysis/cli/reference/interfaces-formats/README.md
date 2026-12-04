@@ -94,9 +94,9 @@ the names of a `--signatures` file are a dictionary, not a query.
 | Exit | Meaning | Error codes |
 | --- | --- | --- |
 | 0 | The answer, partial research included | |
-| 1 | The request cannot be answered as asked | `invalid-request`, `not-found`, `incompatible`, `disk-full`, `unavailable`, `link-blocked`, `needs-extent`, `conflict` |
+| 1 | The request cannot be answered as asked | `invalid-request`, `not-found`, `incompatible`, `unavailable`, `link-blocked`, `needs-extent`, `conflict` |
 | 2 | The command line does not parse | (clap) |
-| 3 | An input is not what it claims, or cannot be read | `integrity`, `io` |
+| 3 | An input is not what it claims, or the file system failed | `integrity`, `io`, `disk-full` |
 | 4 | The work units or the working memory are spent | `resource-limited`, `local-budget-exceeded` |
 | 5 | The deadline passed | `timed-out` |
 | 70 | The tool's own invariant broke | `invariant` |
