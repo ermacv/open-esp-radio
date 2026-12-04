@@ -5,21 +5,59 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 LC_ALL=C
 export LC_ALL
 
-HOSTAPD_PID=/run/open-radio-hostapd.pid
-DNSMASQ_PID=/run/open-radio-dnsmasq.pid
-CTRL_DIR=/run/open-radio-hostapd
-STATE_DIR=/run/open-radio-net
-PHY_STATE="$STATE_DIR/phy"
-MAC_STATE="$STATE_DIR/mac"
-RFKILL_ID_STATE="$STATE_DIR/rfkill-id"
-RFKILL_SOFT_STATE="$STATE_DIR/rfkill-soft"
-WPA_PID="$STATE_DIR/wpa-supplicant.pid"
-WPA_CONFIG="$STATE_DIR/wpa-supplicant.conf"
-AP_CONFIG="$STATE_DIR/hostapd.conf"
-WPA_CTRL=/run/open-radio-wpa-control
+# The helper runs from the checkout under the operator: its programs are the
+# checkout's, and its state, its daemons' control sockets, pid files and
+# leases lie in the operator's runtime directory
+# (`oer_tools_lab_fixture::linux_net` names the same places).
+SELF=$(/usr/bin/readlink -f "$0")
+ROOT=${SELF%/tools/lab/linux-net/open-radio-net}
+# CAP_NET_BIND_SERVICE (10), CAP_NET_ADMIN (12) and CAP_NET_RAW (13).
+AMBIENT=0x3400
+HOSTAPD="$ROOT/target/hil/hostapd/hostapd"
+UDHCPC="$ROOT/target/hil/udhcpc/busybox"
+CLIENT_TOOL="$ROOT/target/debug/open-radio-net-client"
+README=tools/lab/linux-net/README.md
+
+# The state's places, for the operations that keep state.
+use_state() {
+    RUN_DIR="${XDG_RUNTIME_DIR:?}/open-esp-radio/linux-net"
+    HOSTAPD_PID="$RUN_DIR/hostapd.pid"
+    DNSMASQ_PID="$RUN_DIR/dnsmasq.pid"
+    DNSMASQ_LEASES="$RUN_DIR/dnsmasq.leases"
+    CTRL_DIR="$RUN_DIR/hostapd"
+    STATE_DIR="$RUN_DIR"
+    PHY_STATE="$STATE_DIR/phy"
+    MAC_STATE="$STATE_DIR/mac"
+    RFKILL_ID_STATE="$STATE_DIR/rfkill-id"
+    RFKILL_SOFT_STATE="$STATE_DIR/rfkill-soft"
+    WPA_PID="$STATE_DIR/wpa-supplicant.pid"
+    WPA_CONFIG="$STATE_DIR/wpa-supplicant.conf"
+    AP_CONFIG="$STATE_DIR/hostapd.conf"
+    WPA_CTRL="$RUN_DIR/wpa-control"
+    /bin/mkdir -p -m 0700 "$RUN_DIR"
+}
+
+# Whether the checkout's build $1 is there; else name it and the command $2
+# that makes it.
+built() {
+    if test -x "$1"; then
+        return 0
+    fi
+    echo "open-radio-net: $1 is missing; build it with \`$2\` ($README)" >&2
+    return 1
+}
+
+HOSTAPD_BUILD="cargo stand fixture build-hostapd"
+UDHCPC_BUILD="cargo stand fixture build-udhcpc"
+CLIENT_BUILD="CARGO_TARGET_DIR=target cargo build --locked -p oer-tools-lab-fixture-helpers"
+
+# An operation's build, which it cannot run without.
+need() {
+    built "$1" "$2" || exit 69
+}
 
 usage() {
-    echo "usage: open-radio-net {capabilities|identity|ap|client|client-dhcp|client-aqm|monitor|monitor-1|monitor-6|monitor-11|observer|managed|stop|status|usb-reset|kernel-log}" >&2
+    echo "usage: open-radio-net {capabilities|identity|ap|client|client-dhcp|monitor|monitor-1|monitor-6|monitor-11|observer|managed|stop|status|usb-reset|kernel-log}" >&2
     exit 64
 }
 
@@ -52,14 +90,16 @@ stop_pidfile() {
 stop_radio_services() {
     radio_cleanup_status=0
     if test -f "$STATE_DIR/client-session.json" || test -f "$STATE_DIR/client-lease.json"; then
-        "$CLIENT_TOOL" stop-dhcp || radio_cleanup_status=1
+        if built "$CLIENT_TOOL" "$CLIENT_BUILD"; then
+            "$CLIENT_TOOL" stop-dhcp || radio_cleanup_status=1
+        else
+            radio_cleanup_status=1
+        fi
     fi
     stop_pidfile "$WPA_PID" || radio_cleanup_status=1
     stop_pidfile "$DNSMASQ_PID" || radio_cleanup_status=1
     stop_pidfile "$HOSTAPD_PID" || radio_cleanup_status=1
     /usr/bin/iw dev mon0 del 2>/dev/null || true
-    /usr/bin/wpa_cli -g /run/wpa_supplicant/global interface_remove wlan0 \
-        >/dev/null 2>&1 || true
     /usr/bin/ip link set wlan0 down 2>/dev/null || true
     /usr/bin/ip address flush dev wlan0 2>/dev/null || true
     /bin/rm -f "$WPA_CONFIG" "$AP_CONFIG" || radio_cleanup_status=1
@@ -71,38 +111,6 @@ stop_radio_services() {
 
 discard_pending_client() {
     /bin/rm -f "$STATE_DIR/client-pending.conf" "$STATE_DIR/client-pending.json"
-}
-
-NM_UNMANAGED_CONFIG=/run/NetworkManager/conf.d/90-open-radio-hil.conf
-
-take_network_manager_ownership() {
-    # A reconnect between `ip link set down` and the nl80211 type/channel
-    # transaction produces EBUSY and leaves a nominal monitor interface
-    # without a channel context. The HIL helper, rather than a background
-    # desktop policy, owns wlan0 until the explicit `managed` action.
-    #
-    # `nmcli device set managed no` belongs to one netdev. Every recreated
-    # wlan0 is a new device that NetworkManager claimed and reconnected to
-    # the desktop uplink during the private supplicant's 4-way handshake.
-    # A per-boot configuration match on the interface name also covers every
-    # netdev created until `managed` removes it.
-    if ! test -e "$NM_UNMANAGED_CONFIG"; then
-        /bin/mkdir -p /run/NetworkManager/conf.d || return
-        /usr/bin/printf '[device-open-radio-hil]\nmatch-device=interface-name:wlan0\nmanaged=0\n' \
-            >"$NM_UNMANAGED_CONFIG" || return
-        /usr/bin/nmcli general reload conf || return
-    fi
-    /usr/bin/nmcli device set wlan0 managed no 2>/dev/null || true
-}
-
-release_network_manager_ownership() {
-    release_nm_status=0
-    if test -e "$NM_UNMANAGED_CONFIG"; then
-        /bin/rm -f "$NM_UNMANAGED_CONFIG" || release_nm_status=1
-        /usr/bin/nmcli general reload conf || release_nm_status=1
-    fi
-    /usr/bin/nmcli device set wlan0 managed yes || release_nm_status=1
-    return "$release_nm_status"
 }
 
 remember_wifi_identity() {
@@ -188,13 +196,9 @@ recreate_managed_interface() {
         /usr/bin/iw dev wlan0 del
     fi
     restore_managed_interface
-    # NetworkManager's `managed no` property belongs to the old netdev. The
-    # recreated wdev is a new device and can otherwise be claimed immediately
-    # by the desktop's global supplicant, which was observed reconnecting it
-    # to the normal uplink while the private HIL supplicant remained scanning.
-    take_network_manager_ownership
-    /usr/bin/wpa_cli -g /run/wpa_supplicant/global interface_remove wlan0 \
-        >/dev/null 2>&1 || true
+    # NetworkManager leaves every wlan0 to the fixture: the stand's
+    # `keyfile.unmanaged-devices` (tools/lab/router/stand/networkmanager),
+    # which `cargo stand doctor` checks, is authoritative for each new netdev.
     /usr/bin/ip address flush dev wlan0 2>/dev/null || true
 }
 
@@ -243,7 +247,7 @@ read_ap_profile() {
 }
 
 write_ap_profile() {
-    printf 'interface=wlan0\ndriver=nl80211\nctrl_interface=%s\nctrl_interface_group=network\n' "$CTRL_DIR"
+    printf 'interface=wlan0\ndriver=nl80211\nctrl_interface=%s\n' "$CTRL_DIR"
     if test "$ap_phy" = dsss; then
         printf 'ssid2=%s\ncountry_code=%s\nhw_mode=b\nchannel=%s\n' "$ap_ssid_hex" "$ap_country" "$ap_channel"
         printf 'supported_rates=10 20 55 110\nbasic_rates=10 20\nwmm_enabled=0\n'
@@ -257,45 +261,39 @@ write_ap_profile() {
 
 start_ap() {
     read_ap_profile
-    take_network_manager_ownership
     remember_wifi_identity
     acquire_wifi_rfkill
     stop_radio_services
     restore_managed_interface
     /usr/bin/ip link set wlan0 up
-    /bin/mkdir -p "$STATE_DIR"
-    /bin/chmod 0700 "$STATE_DIR"
     umask 077
     write_ap_profile >"$AP_CONFIG"
     /bin/rm -rf "$CTRL_DIR"
-    /bin/mkdir -m 0750 "$CTRL_DIR"
-    /bin/chown root:network "$CTRL_DIR"
+    /bin/mkdir -m 0700 "$CTRL_DIR"
     # Daemonization otherwise discards the scan/coexistence decision made
-    # after startup. Keep it readable by the fixture owner until cleanup.
+    # after startup. Keep it readable by the operator until cleanup.
     : >"$CTRL_DIR/hostapd.log"
-    /bin/chown root:network "$CTRL_DIR/hostapd.log"
-    /bin/chmod 0640 "$CTRL_DIR/hostapd.log"
     # The installed hostapd can omit CONFIG_DEBUG_FILE. Capture its foreground
     # output instead of relying on -f (which can silently do nothing).
-    (exec 9<&-; exec /usr/bin/setsid /usr/bin/stdbuf -oL -eL "$HOSTAPD" -d "$AP_CONFIG") \
+    (exec /usr/bin/setsid /usr/bin/stdbuf -oL -eL "$HOSTAPD" -d "$AP_CONFIG") \
         </dev/null >"$CTRL_DIR/hostapd.log" 2>&1 &
     printf '%s\n' "$!" >"$HOSTAPD_PID"
     # The Rust owner attaches to hostapd's control socket and waits for ENABLED.
     if test "$ap_phy" != dsss; then
         /usr/bin/ip address add "$ap_address" dev wlan0
-        (exec 9<&-; /usr/bin/dnsmasq \
+        /usr/bin/dnsmasq \
             --conf-file=/dev/null \
             --interface=wlan0 \
             --bind-interfaces \
             --dhcp-range="$ap_dhcp,1h" \
-            --pid-file="$DNSMASQ_PID")
+            --dhcp-leasefile="$DNSMASQ_LEASES" \
+            --pid-file="$DNSMASQ_PID"
     fi
 }
 
 start_monitor() {
     frequency=$1
     width=$2
-    take_network_manager_ownership
     remember_wifi_identity
     acquire_wifi_rfkill
     stop_radio_services
@@ -305,7 +303,8 @@ start_monitor() {
     # after changing wlan0's type. That made both DOWN-before-frequency and
     # UP-before-frequency sequences fail with EBUSY. Destroy the managed wdev
     # and create a genuine standalone monitor wdev instead. PHY/MAC identity
-    # is retained in root-owned /run so `managed` can always recreate wlan0.
+    # is retained in the operator's runtime directory so `managed` can always
+    # recreate wlan0.
     /usr/bin/iw dev wlan0 del
     /usr/bin/iw phy "$phy" interface add mon0 type monitor addr "$mac"
     # The standalone iwlwifi wdev acquires its firmware channel context when
@@ -317,8 +316,6 @@ start_monitor() {
 
 start_client() {
     umask 077
-    /bin/mkdir -p "$STATE_DIR"
-    /bin/chmod 0700 "$STATE_DIR"
     # Validate the complete typed request before changing the radio. Only the
     # address mode and frequency leave the private profile renderer.
     setup=$("$CLIENT_TOOL" profile)
@@ -327,21 +324,17 @@ $setup
 EOF
     test -z "$extra"
 
-    take_network_manager_ownership
     remember_wifi_identity
     acquire_wifi_rfkill
     stop_radio_services
     recreate_managed_interface
     /usr/bin/ip link set wlan0 up
-    /bin/mkdir -p "$STATE_DIR"
-    /bin/chmod 0700 "$STATE_DIR"
     /bin/rm -rf "$WPA_CTRL"
-    /bin/mkdir -m 0770 "$WPA_CTRL"
-    /bin/chgrp network "$WPA_CTRL"
+    /bin/mkdir -m 0700 "$WPA_CTRL"
 
     /bin/mv "$STATE_DIR/client-pending.conf" "$WPA_CONFIG"
     /bin/mv "$STATE_DIR/client-pending.json" "$STATE_DIR/client-network.json"
-    (exec 9<&-; /usr/bin/wpa_supplicant -B -P "$WPA_PID" -i wlan0 -c "$WPA_CONFIG" >/dev/null 2>&1)
+    /usr/bin/wpa_supplicant -B -P "$WPA_PID" -i wlan0 -c "$WPA_CONFIG" >/dev/null 2>&1
     # The Rust owner subscribes before ENABLE_NETWORK and waits on events.
     /usr/bin/iw dev wlan0 set power_save off
     case "$address" in none|dhcp) ;; *) /usr/bin/ip address add "$address" dev wlan0;; esac
@@ -349,51 +342,48 @@ EOF
 
 restore_managed() {
     managed_restore_status=0
-    take_network_manager_ownership || managed_restore_status=1
     remember_wifi_identity || managed_restore_status=1
     stop_radio_services || managed_restore_status=1
     discard_pending_client || managed_restore_status=1
     restore_managed_interface || managed_restore_status=1
-    release_network_manager_ownership || managed_restore_status=1
     restore_wifi_rfkill || managed_restore_status=1
     return "$managed_restore_status"
 }
 
 if test "$1" != capabilities; then
-    if test "${OPEN_RADIO_GENERATION_BOUND-}" != linux-net; then
-        exec /usr/local/libexec/open-radio-net-launcher "$@"
+    # The network operations run with the launcher's three capabilities,
+    # raised ambient for this shell and every program it starts. A direct
+    # call re-enters through the launcher once.
+    ambient=$(/usr/bin/awk '$1 == "CapAmb:" { print $2 }' /proc/self/status)
+    if test "$(( 0x$ambient & AMBIENT ))" -ne "$(( AMBIENT ))"; then
+        LAUNCHER="${HOME:?}/.local/libexec/oer-net-caps"
+        if test "${OPEN_RADIO_NET_ENTERED-}" = 1; then
+            echo "open-radio-net: $LAUNCHER did not raise its capabilities ($README)" >&2
+            exit 77
+        fi
+        if test ! -x "$LAUNCHER"; then
+            echo "open-radio-net: $LAUNCHER is missing or not executable ($README, one-time setup)" >&2
+            exit 77
+        fi
+        OPEN_RADIO_NET_ENTERED=1
+        export OPEN_RADIO_NET_ENTERED
+        exec "$LAUNCHER" \
+            --inh-caps +net_admin,+net_raw,+net_bind_service \
+            --ambient-caps +net_admin,+net_raw,+net_bind_service \
+            -- /bin/sh "$SELF" "$@"
     fi
-    BOUND_GENERATION_DIR=${OPEN_RADIO_GENERATION_DIR-}
-    case "$BOUND_GENERATION_DIR" in
-        /var/lib/open-radio/fixture/linux-net/generations/*) ;;
-        *)
-            echo "open-radio-net is not running from an installed generation" >&2
-            exit 70
-            ;;
-    esac
-    unset OPEN_RADIO_GENERATION_BOUND OPEN_RADIO_GENERATION_DIR
-    if ! /usr/bin/flock -n -s 9; then
-        echo "linux-net fixture software lease was not inherited" >&2
-        exit 75
-    fi
-    if test "$(/usr/bin/readlink /proc/self/fd/9)" != /var/lib/open-radio/fixture/linux-net/session.lock; then
-        echo "linux-net fixture software lease has an unexpected identity" >&2
-        exit 75
-    fi
-    HOSTAPD="$BOUND_GENERATION_DIR/open-radio-hostapd"
-    CLIENT_TOOL="$BOUND_GENERATION_DIR/open-radio-net-client"
-    test -x "$HOSTAPD"
-    test -x "$CLIENT_TOOL"
+    unset OPEN_RADIO_NET_ENTERED
 fi
 
 case "$1" in
     capabilities)
-        /usr/bin/printf 'schema=16 station_ap=ht20,ht40,he20 legacy_ap=dsss client=ht,non-ht client_security=open,wpa2 client_ipv4=none,static,dhcp client_session=status,ping,disconnect client_ping=100x1s client_aqm=1 observer=20,40 managed=1 rfkill=restore\n'
+        /usr/bin/printf 'schema=17 station_ap=ht20,ht40,he20 legacy_ap=dsss client=ht,non-ht client_security=open,wpa2 client_ipv4=none,static,dhcp client_session=status,ping,disconnect client_ping=100x1s observer=20,40 managed=1 rfkill=restore\n'
         ;;
     identity)
         if test -e /sys/class/net/wlan0/phy80211; then
             /usr/bin/basename "$(/usr/bin/readlink /sys/class/net/wlan0/phy80211)"
         else
+            use_state
             phy=$(/bin/cat "$PHY_STATE")
             case "$phy" in phy[0-9]*) ;; *) exit 1;; esac
             test -d "/sys/class/ieee80211/$phy"
@@ -401,24 +391,19 @@ case "$1" in
         fi
         ;;
     ap)
+        need "$HOSTAPD" "$HOSTAPD_BUILD"
+        use_state
         start_ap
         ;;
     client)
+        need "$CLIENT_TOOL" "$CLIENT_BUILD"
+        use_state
         start_client
         ;;
     client-dhcp)
+        need "$CLIENT_TOOL" "$CLIENT_BUILD"
+        need "$UDHCPC" "$UDHCPC_BUILD"
         exec "$CLIENT_TOOL" dhcp
-        ;;
-    client-aqm)
-        # The mac80211 AQM counters of the client's one station, its AP:
-        # TID 0's drops and overlimits, packets the client dropped before
-        # they became frames.
-        phy=$(/usr/bin/basename "$(/usr/bin/readlink /sys/class/net/wlan0/phy80211)")
-        test -n "$phy"
-        set -- /sys/kernel/debug/ieee80211/"$phy"/netdev:wlan0/stations/*/aqm
-        test "$#" -eq 1
-        test -r "$1"
-        /usr/bin/awk '$1 == 0 { printf "tid0_aqm_drops=%s\ntid0_aqm_overlimit=%s\n", $6, $8; found = 1 } END { exit !found }' "$1"
         ;;
     monitor)
         # Compatibility mode: retain an associated/AP wlan0 and add a monitor
@@ -430,12 +415,15 @@ case "$1" in
         /usr/bin/ip link set mon0 up
         ;;
     monitor-1)
+        use_state
         start_monitor 2412 HT20
         ;;
     monitor-6)
+        use_state
         start_monitor 2437 HT20
         ;;
     monitor-11)
+        use_state
         start_monitor 2462 HT20
         ;;
     observer)
@@ -443,12 +431,15 @@ case "$1" in
         test -z "$extra"
         case "$frequency" in 24[1-6][27]|2472) ;; *) usage;; esac
         case "$width" in HT20|HT40+|HT40-) ;; *) usage;; esac
+        use_state
         start_monitor "$frequency" "$width"
         ;;
     managed)
+        use_state
         restore_managed
         ;;
     stop)
+        use_state
         stop_status=0
         stop_radio_services || stop_status=1
         discard_pending_client || stop_status=1

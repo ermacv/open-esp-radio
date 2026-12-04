@@ -2,7 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::{fmt, net::Ipv4Addr};
 
-pub const CONTRACT: &str = "schema=16 station_ap=ht20,ht40,he20 legacy_ap=dsss client=ht,non-ht client_security=open,wpa2 client_ipv4=none,static,dhcp client_session=status,ping,disconnect client_ping=100x1s client_aqm=1 observer=20,40 managed=1 rfkill=restore";
+pub const CONTRACT: &str = "schema=17 station_ap=ht20,ht40,he20 legacy_ap=dsss client=ht,non-ht client_security=open,wpa2 client_ipv4=none,static,dhcp client_session=status,ping,disconnect client_ping=100x1s observer=20,40 managed=1 rfkill=restore";
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -83,11 +83,20 @@ impl Profile {
         }
         Ok(())
     }
-    /// Only the private root-owned configuration file receives this string.
-    pub fn supplicant(&self) -> Result<String> {
+    /// Only the operator's private configuration file receives this
+    /// string. The supplicant's control socket lies in `control`, which
+    /// must be one plain word of the configuration: a UTF-8 path without
+    /// space or control characters.
+    pub fn supplicant(&self, control: &std::path::Path) -> Result<String> {
         self.validate()?;
+        let control = control
+            .to_str()
+            .filter(|path| {
+                !path.is_empty() && !path.chars().any(|c| c.is_whitespace() || c.is_control())
+            })
+            .ok_or("station control directory is not one plain word")?;
         let mut config = format!(
-            "ctrl_interface=DIR=/run/open-radio-wpa-control GROUP=network\np2p_disabled=1\nmac_addr=0\npreassoc_mac_addr=0\nnetwork={{\n    disabled=1\n    ssid={}\n    scan_freq={}\n",
+            "ctrl_interface=DIR={control}\np2p_disabled=1\nmac_addr=0\npreassoc_mac_addr=0\nnetwork={{\n    disabled=1\n    ssid={}\n    scan_freq={}\n",
             self.ssid_hex, self.frequency_mhz
         );
         match self.security {

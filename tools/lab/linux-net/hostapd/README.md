@@ -1,9 +1,8 @@
 # Linux fixture hostapd
 
 `cargo stand fixture build-hostapd` owns downloading, SHA-256 verification,
-patching, configuration, compilation and parser verification. `cargo stand fixture
-install --provider linux-net` runs the same build before handing the terminal to
-sudo. No prebuilt binary from
+patching, configuration, compilation and parser verification, without root.
+No prebuilt binary from
 `/tmp` or an unrelated system package is used.
 
 The source is [hostapd 2.12](https://w1.fi/releases/hostapd-2.12.tar.gz), pinned
@@ -18,9 +17,7 @@ The provenance records source/config/patch/builder hashes, compiler and library
 versions, and the resulting binary hash. Reuse requires matching inputs and
 binary hash. Build outputs use the current Linux compiler and system libraries;
 this does not promise identical binaries across different host toolchains.
-The installer copies provenance and hostapd into the same active root-owned
-generation as the network helper; the stable path resolves through that
-generation.
+The network helper runs `target/hil/hostapd/hostapd` from the checkout.
 
 The helper selects `noscan=0` for normal coexistence. Explicit `force-ht40`
 selects `noscan=1` for HT40 only. In this patch, `noscan` skips both the initial

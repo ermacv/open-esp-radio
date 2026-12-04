@@ -8,7 +8,7 @@ publish = false
 
 [features]
 # The Linux socket address rustix does not model (`linux_socket`); the HIL
-# fixtures enable it, the root fixture installer does not.
+# fixture helpers enable it.
 linux-socket = []
 # The test owner (`stub::Parent::test_owner`) for other packages' tests:
 # they turn it on under `[dev-dependencies]`, and no product build does.

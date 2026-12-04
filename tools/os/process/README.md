@@ -192,13 +192,10 @@ stub covers the tool's death for it.
 Every program a tool of this repository starts in production code is
 started by the stub, with these exceptions, each named at its site:
 
-- `exec`, which replaces the process and makes no child: the fixture
-  launcher's two (`tools/lab/fixture/src/launcher.rs`: the installed
-  launcher, then the helper that keeps the lease) and the pass-through
+- `exec`, which replaces the process and makes no child: the pass-through
   compiler of `tools/image/large-values`;
-- a program that needs the terminal, a `foreground::Child`: `sudo` running
-  the fixture installer (`tools/lab/cli/src/fixture_install.rs`), polled to
-  its end without a bound and without reading cancellation;
+- a program that needs the terminal, a `foreground::Child`: the command
+  `cargo stand lease` runs on a terminal (`tools/lab/cli/src/service.rs`);
 - a program whose parent is Cargo: the build script of
   `tools/image/large-values` asks the compiler for its sysroot;
 - test code: the tests' own commands and `tools/test/ui-cases`, a harness

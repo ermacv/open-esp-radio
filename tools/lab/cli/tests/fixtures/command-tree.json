@@ -333,24 +333,10 @@
       "fixture"
     ],
     "subcommands": [
-      "install",
       "build-hostapd",
       "build-udhcpc"
     ],
     "flags": [],
-    "forwards": false
-  },
-  {
-    "path": [
-      "stand",
-      "fixture",
-      "install"
-    ],
-    "subcommands": [],
-    "flags": [
-      "--provider",
-      "--dry-run"
-    ],
     "forwards": false
   },
   {

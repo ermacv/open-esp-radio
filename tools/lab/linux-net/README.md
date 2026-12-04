@@ -1,25 +1,96 @@
 # Linux network fixture
 
-Use the Linux fixture software installation
-route from the repository root:
+`open-radio-net` is the stand host's network helper on `wlan0`: an access
+point (`ap`), a station (`client`, `client-dhcp`), a monitor (`monitor`,
+`monitor-1|6|11`, `observer`), the return to the managed interface
+(`managed`, `stop`), and `identity`, `status`, `usb-reset`, `kernel-log`
+and `capabilities`. It runs from the checkout under the operator: nothing
+installs it and nothing of it runs as root. A direct call re-enters
+through the launcher, a copy of `setpriv` that raises `CAP_NET_ADMIN`,
+`CAP_NET_RAW` and `CAP_NET_BIND_SERVICE` as ambient capabilities for the
+helper and every program it starts (`iw`, `ip`, `rfkill`, `hostapd`,
+`dnsmasq`, `wpa_supplicant`, `udhcpc`). Its state, its daemons' control
+sockets, pid files and leases lie in
+`$XDG_RUNTIME_DIR/open-esp-radio/linux-net/`; the private supplicant's
+control socket is its `wpa-control/`
+(`oer_tools_lab_fixture::linux_net::supplicant_dir`).
+
+The helper is restricted to `wlan0`; the capabilities are not: they reach
+every interface and every port below 1024 of the host.
+
+Every operation but `capabilities` re-enters through the launcher when its
+capabilities are not raised; `capabilities` needs neither the launcher nor
+`$HOME` nor `$XDG_RUNTIME_DIR`. A launcher that is missing or not
+executable, or one that did not raise the capabilities, ends the helper
+with exit 77 and a line naming its path and this README. An operation
+reads `$XDG_RUNTIME_DIR` only when it keeps state (`identity` without
+`wlan0`, `ap`, `client`, `monitor-1|6|11`, `observer`, `managed`, `stop`),
+and checks only the builds it runs: `ap` hostapd, `client` the client
+tool, `client-dhcp` the client tool and udhcpc. A missing build ends the
+operation with exit 69 and a line naming its path and the command that
+builds it. `stop` and `managed` need the client tool only to end a DHCP
+session left behind; without it they name it the same way, do the rest of
+their work and end with exit 1.
+
+## One-time setup
+
+As the operator, from the checkout root. The helper takes its programs
+from the checkout: `target/hil/hostapd/hostapd`, `target/hil/udhcpc/busybox`
+and `target/debug/open-radio-net-client`.
 
 ```console
-cargo stand fixture install --provider linux-net --dry-run
-cargo stand fixture install --provider linux-net
+install -D -m 0700 /usr/bin/setpriv ~/.local/libexec/oer-net-caps
+cargo stand fixture build-hostapd
+cargo stand fixture build-udhcpc
+CARGO_TARGET_DIR=target cargo build --locked -p oer-tools-lab-fixture-helpers
 ```
 
-Run Cargo as the unprivileged operator; it requests sudo only for installation.
+Then once as root:
 
-Preparation requires Linux, Cargo, a C compiler, make, pkg-config, libnl3 and
-OpenSSL development files, curl, tar and patch. It builds the pinned
-[hostapd input](hostapd/README.md), the pinned udhcpc client, the finite probe
-helper and the versioned network helper without privileges. Interactive sudo
-is used only for the final root-owned staging, policy validation and activation.
+```console
+sudo setcap cap_net_admin,cap_net_raw,cap_net_bind_service+p ~/.local/libexec/oer-net-caps
+sudo install -m 0644 tools/lab/linux-net/udev/53-oer-linux-net.rules /etc/udev/rules.d/
+sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=misc --subsystem-match=usb
+sudo usermod -aG systemd-journal "$USER"
+sudo loginctl enable-linger "$USER"
+```
 
-The provider is deliberately restricted to `wlan0`. Installing it does not
-discover or assign adapters, change network state, start hostapd, reset rfkill,
-open serial/SSH, flash a DUT or transmit RF. Those effects belong to explicit
-fixture checks and the scenarios that lease the station equipment.
+- `setcap` gives the launcher its three capabilities, permitted only; the
+  launcher raises them ambient. A rebuild of the checkout's programs keeps
+  them, since the launcher is not a build output. The home's file system
+  must not be mounted `nosuid`, and the caller must not run with
+  `NoNewPrivileges=`.
+- The udev rules give the group `uucp` (the stand user's group of the hub
+  rule) write on `/dev/rfkill`, which `rfkill` opens read-write, and on the
+  boards' USB devices (303a:1001), which `usbreset` writes.
+- `systemd-journal` reads the kernel's log (`kernel-log`); a member of
+  `adm` or `wheel` reads it already. A new group takes effect at the next
+  login.
+- `enable-linger` keeps `$XDG_RUNTIME_DIR` from boot, without a login.
+
+Daemons of a run from before this setup (root `hostapd`, `dnsmasq` or
+`wpa_supplicant`, with pid files in `/run`) are not reached by the
+operator's `stop`: reboot once before the first run.
+
+`cargo stand doctor` checks each of them and names the command that is
+missing. NetworkManager leaves `wlan0` to the helper through the stand's
+permanent `keyfile.unmanaged-devices`
+(`tools/lab/router/stand/networkmanager/oer-unmanaged.conf`), which the
+doctor checks too.
+
+The probe's packet socket needs `CAP_NET_RAW`; it runs through the same
+launcher:
+
+```console
+~/.local/libexec/oer-net-caps --inh-caps +net_raw --ambient-caps +net_raw -- target/debug/open-radio-probe
+```
+
+The builds need Linux, Cargo, a C compiler, make, pkg-config, libnl3 and
+OpenSSL development files, curl, tar and patch
+([hostapd input](hostapd/README.md)). Neither the builds nor the setup
+discover or assign adapters, change network state, start hostapd, reset
+rfkill, open serial or SSH, flash a DUT or transmit RF. Those effects belong
+to explicit fixture checks and the scenarios that lease the station.
 
 ## Station contract
 
@@ -45,8 +116,8 @@ Example profile (fictitious SSID):
 {"ssid_hex":"4c6162","security":"open","frequency_mhz":2437,"phy":"ht","ipv4":{"mode":"dhcp"}}
 ```
 
-Send the profile over stdin to `sudo -n /usr/local/sbin/open-radio-net client`.
-After association, start `sudo -n /usr/local/sbin/open-radio-net client-dhcp`
+Send the profile over stdin to `tools/lab/linux-net/open-radio-net client`.
+After association, start `tools/lab/linux-net/open-radio-net client-dhcp`
 with piped stdin/stdout. It emits one JSON object per line:
 
 ```json
@@ -76,7 +147,7 @@ the fixture's ordinary managed-interface/rfkill state, with the permanent
 NetworkManager exclusion still in place.
 
 The DHCP binary is BusyBox 1.38.0 with only its `udhcpc` applet. BusyBox is
-GPL-2.0-only, built locally from verified source and installed only on this
+GPL-2.0-only, built locally from verified source and run only on this
 host; it is not committed, included in CI artifacts or redistributed.
 Its source archive is verified by SHA-256, with the build configuration in provenance.
 The [upstream-derived source hash](https://raw.githubusercontent.com/buildroot/buildroot/master/package/busybox/busybox.hash)
@@ -86,9 +157,8 @@ is pinned in `oer_tools_lab_fixture::udhcpc`. Build it without root or RF:
 cargo stand fixture build-udhcpc
 ```
 
-The runtime binary and provenance are installed with the other artifacts
-of one generation. Source/configuration and cached build outputs live under
+The source, configuration, binary and provenance live under
 `target/hil/udhcpc`; no system DHCP package or NetworkManager takeover is
-required. Schema 16 requires the station JSON profile and an exact capability
-check before operating the fixture. Callers retain their fixture leases until
+required. Schema 17 requires the station JSON profile and an exact capability
+check before operating the fixture. Callers retain their station claim until
 the foreground session exits and allow 20 seconds for its cancellation cleanup.

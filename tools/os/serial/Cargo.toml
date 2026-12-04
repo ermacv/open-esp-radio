@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-description = "Ownership of an open serial port's descriptor, apart from the root fixture installer's dependencies"
+description = "Ownership of an open serial port's descriptor, apart from the fixture helpers' dependencies"
 
 [dependencies]
 serialport = { workspace = true }

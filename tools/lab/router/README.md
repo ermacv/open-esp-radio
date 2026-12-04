@@ -314,22 +314,12 @@ unmanaged-devices=interface-name:wlan0
 ```
 
 `nmcli -t -f DEVICE,STATE device` then shows `wlan0` as `unmanaged` (or
-not at all). For a run only, a fixture writes
-`/run/NetworkManager/conf.d/90-open-radio-hil.conf`, ran
-`nmcli general reload conf` and `nmcli device set wlan0 managed no`, and
-removes the file (and sets `managed yes`) on release:
-
-```ini
-[device-open-radio-hil]
-match-device=interface-name:wlan0
-managed=0
-```
-
-`nmcli device set … managed no` alone is not enough: it binds one netdev,
-and every recreated `wlan0` is a new device that NetworkManager took back
-and reconnected mid-handshake. A reconnect between `ip link set down` and
-the nl80211 type or channel change gives `EBUSY` and leaves a monitor
-interface without a channel.
+not at all); `cargo stand doctor` checks both. The setting cannot be
+overruled: it holds for every netdev named `wlan0`, also one a fixture
+recreates, so NetworkManager neither claims nor reconnects it and a fixture
+changes nothing of NetworkManager's. A reconnect between `ip link set down`
+and the nl80211 type or channel change would give `EBUSY` and leave a
+monitor interface without a channel.
 
 ### hostapd (Linux access point fixture)
 
@@ -346,7 +336,6 @@ interface without a channel.
   interface=wlan0
   driver=nl80211
   ctrl_interface=<dir>
-  ctrl_interface_group=network
   noscan=<0|1>
   ht_coex=1
   auth_algs=1
@@ -385,9 +374,8 @@ interface without a channel.
   before starting one on the same interface; racing it gave an intermittent
   20 s scan with no frame sent.
 - NetworkManager's global supplicant lives in `/run/wpa_supplicant`: use a
-  private `ctrl_interface=DIR=<dir> GROUP=network` and remove the
-  interface from the global one
-  (`wpa_cli -g /run/wpa_supplicant/global interface_remove wlan0`).
+  private `ctrl_interface=DIR=<dir>`, a directory of the operator's. The
+  permanent `unmanaged-devices` keeps `wlan0` out of the global one.
 - Global options `p2p_disabled=1` (a P2P wdev raced teardown on the Intel
   PHY), `mac_addr=0`, `preassoc_mac_addr=0` (no randomization); network
   block `disabled=1`, `key_mgmt=WPA-PSK`, `proto=RSN`, `pairwise=CCMP`,

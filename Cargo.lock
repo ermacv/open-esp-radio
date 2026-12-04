@@ -2869,8 +2869,6 @@ dependencies = [
 name = "oer-tools-lab-fixture"
 version = "0.1.0"
 dependencies = [
- "clap",
- "libc",
  "oer-portable-clock",
  "oer-portable-time",
  "oer-portable-time-virtual",
@@ -2878,11 +2876,8 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "oer-tools-os-durable",
  "oer-tools-os-process",
- "oer-tools-repository-checkout",
- "rustix",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -2891,17 +2886,6 @@ name = "oer-tools-lab-fixture-helpers"
 version = "0.1.0"
 dependencies = [
  "libc",
- "oer-tools-lab-fixture",
- "oer-tools-os-process",
- "rustix",
- "serde_json",
-]
-
-[[package]]
-name = "oer-tools-lab-fixture-install"
-version = "0.1.0"
-dependencies = [
- "clap",
  "oer-tools-lab-fixture",
  "oer-tools-os-process",
  "rustix",

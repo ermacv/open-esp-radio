@@ -118,7 +118,14 @@ fn socket() -> Result<OwnedFd> {
 pub fn run(parent: Parent) -> Result<()> {
     let _signals = oer_tools_os_process::install_signal_handlers()?;
     let control = Control::new(std::io::stdin())?;
-    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    // The probe's lock lies in the network helper's state directory.
+    let state = oer_tools_lab_fixture::linux_net::state_dir()?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&state)?;
+    let path = state.join("probe.lock");
     let lock = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -126,14 +133,14 @@ pub fn run(parent: Parent) -> Result<()> {
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open("/run/open-radio-probe.lock")?;
+        .open(&path)?;
     let lock = oer_tools_os_process::lock::FileLock::try_lock(
         lock,
-        std::path::Path::new("/run/open-radio-probe.lock"),
+        &path,
         oer_tools_os_process::lock::Mode::Exclusive,
         oer_tools_os_process::lock::Moved::Fixed,
     )?
-    .ok_or("another probe holds /run/open-radio-probe.lock")?;
+    .ok_or_else(|| format!("another probe holds {}", path.display()))?;
     let config: Config =
         serde_json::from_str(&control.line(Instant::now() + std::time::Duration::from_secs(10))?)?;
     config.validate()?;
